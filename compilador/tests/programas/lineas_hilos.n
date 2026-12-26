@@ -1,0 +1,63 @@
+// Varios hilos piden líneas a la vez: cada una va entera a uno solo, y no se pierde ninguna (std/console.n).
+use std.console;
+use std.parse;
+use std.task;
+
+struct Suma {
+    lineas: I64;
+    total: I64;
+    malas: I64;
+    hilos: I64;
+}
+
+// Cada línea es un número, dos puntos y tantas eñes como diga.
+async fn Lee() -> Suma {
+    var s = Suma(0, 0, 0, 1);
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                s.lineas += 1;
+                let parts = line.Split(":");
+                let n = parse.I64(parts[0]).Or(-1);
+                if Len(parts) != 2 or parts[1] != "ñ".Repeat(n) {
+                    s.malas += 1;
+                }
+                s.total += n;
+            },
+            Ok(None) => {
+                return s;
+            },
+            Err(e) => {
+                s.malas += 1;
+            }
+        }
+    }
+}
+
+async fn Todo() {
+    region r(capacity: 0, executor: migrable) {
+        var handles: List<TaskHandle<Suma>> = [];
+        for k in 0..<4 {
+            edit handles.Push(r.Spawn(Lee()));
+        }
+        var all = Suma(0, 0, 0, 0);
+        for h in await task.All(move handles) {
+            match h {
+                Completed(s) => {
+                    all.lineas += s.lineas;
+                    all.total += s.total;
+                    all.malas += s.malas;
+                    all.hilos += s.hilos;
+                },
+                Cancelled => {
+                    Print("mal");
+                }
+            }
+        }
+        Print("{all.lineas} líneas, {all.total}, {all.malas} malas, {all.hilos} hilos");
+    }
+}
+
+fn Main() {
+    task.Run(Todo());
+}

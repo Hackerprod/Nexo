@@ -121,7 +121,9 @@ struct Machine<'p, 'h> {
     drops: Vec<bool>,
     /// Hay recursos: soltar tiene efectos y un orden.
     resources: bool,
-    strings: HashMap<*const u8, Rc<String>>,
+    strings: HashMap<*const u8, Rc<String>, std::hash::BuildHasherDefault<ByAddress>>,
+    /// Sitio para los argumentos de una externa, de una llamada a otra.
+    spare: (Vec<rt::Ext>, Vec<(usize, *mut V, T)>),
     /// Las listas constantes que se leen donde están.
     fixed: HashMap<F, Box<V>>,
     chunks: Vec<Box<[V]>>,
@@ -361,7 +363,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
             halt: p.threads.then(|| host.tasks.homes().clone()),
             host, limits, fuel: limits.fuel, frames: limits.frames, shared,
-            strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, paused: None, sink: Box::new(V::Nil), hot: None, turn: 0, old: vec![], stuck: Default::default(), held: [None, None], seat: 0, aside: vec![],
+            strings: HashMap::default(), spare: (vec![], vec![]), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, paused: None, sink: Box::new(V::Nil), hot: None, turn: 0, old: vec![], stuck: Default::default(), held: [None, None], seat: 0, aside: vec![],
             quick: if limits.frames == MAX_FRAMES { quick::find(p) } else { vec![] },
         }
     }
@@ -551,7 +553,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             let here = f.locals;
             let l = |x: &L| unsafe { deref(here.add(*x as usize)) };
             let ty = |x: &L| func.locals[*x as usize].ty;
-            macro_rules! set { ($to:expr, $v:expr) => {{ let v = $v; unsafe { *l($to) = v } }}; }
+            macro_rules! set { ($to:expr, $v:expr) => {{ let v = $v; unsafe { put(l($to), v) } }}; }
             macro_rules! at { ($place:expr) => {{ let (at, _) = self.place(&f, func, $place)?; unsafe { &*at } }}; }
             match &func.code[pc] {
                 Inst::Const(d, c) => set!(d, self.constant(c, ty(d))),
@@ -564,7 +566,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 Inst::Store(p, o) => {
                     let (to, t) = self.place(&f, func, p)?;
                     let v = self.val(&f, func, o, t);
-                    unsafe { *to = v }
+                    unsafe { put(to, v) }
                 }
                 Inst::Ref(d, p) => { let (to, _) = self.place(&f, func, p)?; unsafe { *f.locals.add(*d as usize) = V::P(to) } }
                 Inst::Static(d, g) => { let to = self.fixed(*g); unsafe { *f.locals.add(*d as usize) = V::P(to) } }
@@ -668,6 +670,11 @@ impl<'p, 'h> Machine<'p, 'h> {
                     }
                     if self.drops[t as usize] { let v = unsafe { std::mem::replace(&mut *from, V::Nil) }; self.drop(v, t); }
                 }
+                // Con enteros de 64 bits, lo de casi siempre.
+                Inst::Bin(d, op, a, b, t) if let TyDef::Int(IntKind::I64) = self.def(*t) && let Some(v) = {
+                    let get = |o: &Opnd| match o { Opnd::Const(Const::Int(x)) => *x as i64, Opnd::Local(x) => int(unsafe { &*l(x) }), _ => unreachable!("entero") };
+                    plain(*op, get(a), get(b))
+                } => set!(d, V::I(v)),
                 Inst::Bin(d, op, a, b, t) => {
                     let (a, b) = (self.val(&f, func, a, *t), self.val(&f, func, b, *t));
                     set!(d, self.binary(*op, a, b, *t)?)
@@ -852,7 +859,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let next = self.frame(*callee, l(d));
                     for (i, slot) in target.locals.iter().enumerate() {
                         let v = match args.get(i) { Some(a) => self.arg(&f, func, a, slot.ty)?, None => V::Nil };
-                        unsafe { *next.locals.add(i) = v }
+                        unsafe { put(next.locals.add(i), v) }
                     }
                     stack.push(std::mem::replace(&mut f, next));
                     func = target;
@@ -867,9 +874,8 @@ impl<'p, 'h> Machine<'p, 'h> {
                     set!(d, V::I(v))
                 }
                 Inst::CallExt(d, name, args) => {
-                    let mut list = Vec::with_capacity(args.len());
+                    let (mut list, mut back) = std::mem::take(&mut self.spare);
                     // Un parámetro `edit` sale de su sitio y vuelve: así no se copia.
-                    let mut back = vec![];
                     for (i, a) in args.iter().enumerate() {
                         let (v, t) = match a {
                             Arg::Val(o) => { let t = self.opnd_type(func, o); (self.val(&f, func, o, t), t) }
@@ -909,10 +915,12 @@ impl<'p, 'h> Machine<'p, 'h> {
                         }
                         _ => call(&mut list, self.host),
                     };
-                    for (i, place, t) in back {
+                    for (i, place, t) in back.drain(..) {
                         let v = self.from_ext(t, std::mem::replace(&mut list[i], Ext::Unit));
                         unsafe { *place = v }
                     }
+                    list.clear();
+                    self.spare = (list, back);
                     let v = self.from_ext(ty(d), r);
                     set!(d, v);
                     // Lo que llega de otro hilo puede ser de un programa más nuevo.
@@ -999,7 +1007,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                         if func.task.is_some() { V::I(0) } else { V::E(0, Box::default()) }
                     };
                     self.release(&f);
-                    unsafe { *f.dest = v }
+                    unsafe { put(f.dest, v) }
                     let Some(back) = stack.pop() else { return Ok(()) };
                     f = back;
                     func = &self.p.funcs[f.func as usize];
@@ -1534,6 +1542,29 @@ pub fn short_name(name: &str) -> &str {
 }
 /// Una referencia puede no tener valor todavía.
 fn clone_ref(v: &V) -> V { match v { V::P(p) => V::P(*p), _ => V::Nil } }
+/// Deja un valor en un sitio, y suelta el que había si tiene algo que soltar. SAFETY: `at` apunta a un valor vivo.
+#[inline(always)]
+unsafe fn put(at: *mut V, v: V) {
+    if let V::Nil | V::I(_) | V::F(_) | V::P(_) = unsafe { &*at } { unsafe { at.write(v) } } else { unsafe { *at = v } }
+}
+/// Una cuenta con enteros de 64 bits. `None`: no cabe, o es de las raras.
+#[inline(always)]
+fn plain(op: Bin, a: i64, b: i64) -> Option<i64> {
+    match op {
+        Bin::Add => a.checked_add(b), Bin::Sub => a.checked_sub(b), Bin::Mul => a.checked_mul(b),
+        Bin::Lt => Some(i64::from(a < b)), Bin::Le => Some(i64::from(a <= b)), Bin::Gt => Some(i64::from(a > b)), Bin::Ge => Some(i64::from(a >= b)),
+        Bin::Eq => Some(i64::from(a == b)), Bin::Ne => Some(i64::from(a != b)),
+        _ => None,
+    }
+}
+/// Para una tabla cuya clave es una dirección: revolverla más no la hace mejor.
+#[derive(Default)]
+struct ByAddress(u64);
+impl std::hash::Hasher for ByAddress {
+    fn finish(&self) -> u64 { self.0 }
+    fn write(&mut self, bytes: &[u8]) { for b in bytes { self.0 = (self.0 ^ u64::from(*b)).wrapping_mul(0x9E37_79B9_7F4A_7C15); } }
+    fn write_usize(&mut self, x: usize) { self.0 = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15); self.0 ^= self.0 >> 32; }
+}
 /// Sigue una referencia. SAFETY: `at` apunta a un valor vivo.
 #[inline(always)]
 unsafe fn deref(at: *mut V) -> *mut V { if let V::P(to) = unsafe { &*at } { *to } else { at } }

@@ -28,7 +28,7 @@
 #include <stdbool.h>
 
 enum {
-    NX_END = 1,
+    NX_GONE = 1,
     NX_EXIT = -9300,
     NX_CONSOLE_READ = -9001,
     NX_CONSOLE_WRITE = -9002,
@@ -523,52 +523,6 @@ static inline int64_t nx_clock(void) {
 }
 #endif
 
-/* ---- Lectura por líneas ---- */
-
-#define NX_CHUNK 65536
-typedef struct {
-    NxHandle h;
-    int64_t at, n;
-    bool started;
-    char p[NX_CHUNK];
-} NxFile;
-
-static inline bool nx_mark(const char *p, int64_t n) { return n >= 3 && memcmp(p, "\xEF\xBB\xBF", 3) == 0; }
-
-/* Texto leído del sistema: quita la marca BOM si toca y comprueba el UTF-8. Consume b. */
-static inline int64_t nx_text_read(nx_sb *b, bool mark, nx_str *out) {
-    nx_str all = nx_sb_done(b);
-    const char *p = nx_str_p(&all);
-    int64_t n = nx_str_n(&all), skip = mark && nx_mark(p, n) ? 3 : 0;
-    bool good = nx_utf8_valid(p + skip, n - skip);
-    if (good) nx_put_str(out, nx_str_slice(&all, skip, n - skip));
-    nx_str_drop(&all);
-    return good ? 0 : NX_NOT_UTF8;
-}
-static inline int64_t nx_next_line(NxFile *f, nx_str *out, int64_t on_failure) {
-    nx_sb b = {0};
-    bool any = false, done = false, mark = !f->started;
-    while (!done) {
-        if (f->at == f->n) {
-            f->at = 0;
-            if (on_failure == NX_CONSOLE_READ) { int64_t got; nx_hot_rest(); got = nx_os_read(f->h, f->p, NX_CHUNK); nx_hot_back(); f->n = got; }
-            else f->n = nx_os_read(f->h, f->p, NX_CHUNK);
-            if (f->n < 0) { f->n = 0; nx_free(b.b); return on_failure; }
-            if (f->n == 0) break;
-        }
-        any = true;
-        const char *hit = (const char *)memchr(f->p + f->at, '\n', (size_t)(f->n - f->at));
-        int64_t end = hit ? hit - f->p : f->n;
-        nx_sb_put(&b, f->p + f->at, end - f->at);
-        done = hit != NULL;
-        f->at = end + done;
-    }
-    if (!any) return NX_END;
-    if (done && b.b && b.b->used && b.b->data[b.b->used - 1] == '\r') b.b->used--;
-    f->started = true;
-    return nx_text_read(&b, mark, out);
-}
-
 /* ---- Consola, argumentos y reloj ---- */
 
 static inline bool nx_interactive(void) {
@@ -601,15 +555,103 @@ static inline int nx_app_finish(int64_t code) {
     }
     return (int)nx_exit.status;
 }
-NX_OWN(static NxFile *nx_input;) /* con lo que se ha leído y aún no se ha pedido: en una recarga sigue siendo la misma */
-static inline int64_t nx_console_read_line(nx_str *out) {
+/* Lo que se ha leído y aún no se ha pedido: `p[at..n]`. En una recarga sigue siendo lo mismo. Cada byte se nombra por su sitio en toda la
+   entrada, y así quien vuelve sabe si otro hilo se lo ha llevado. `turn` lo tiene quien lee del sistema, y solo él mueve `p`. */
+#define NX_CHUNK 65536
+typedef struct {
+    NxHandle h;
+    char *p;
+    int64_t at, n, c, base; /* `base`: el sitio de `p[0]` */
+#ifdef NX_THREADS
+    nx_mutex data, turn;
+#endif
+} NxInput;
+#ifdef NX_THREADS
+#define NX_CLOSE_IN(m) nx_mutex_lock(&in->m)
+#define NX_OPEN_IN(m) nx_mutex_unlock(&in->m)
+#else
+#define NX_CLOSE_IN(m) ((void)0)
+#define NX_OPEN_IN(m) ((void)0)
+#endif
+NX_OWN(static NxInput *nx_input;)
+static NX_COLD NxInput *nx_console_open(void) {
+    nx_gate_close();
+    NxInput *in = nx_input;
+    if (!in) {
+        in = (NxInput *)nx_get_zero(sizeof *in);
+        if (!in) nx_oom();
+        in->h = nx_os_stdin();
+#ifdef NX_THREADS
+        nx_mutex_make(&in->data);
+        nx_mutex_make(&in->turn);
+#endif
+        NX_PUT(&nx_input, in);
+    }
+    nx_gate_open();
+    return in;
+}
+static inline NxInput *nx_console_input(void) { NxInput *in = NX_PEEK(&nx_input); return in ? in : nx_console_open(); }
+/* Dónde está el primer `byte` que nadie ha pedido, sin mirar otra vez lo de antes de `seen`. Si no está, `-1 - fin` de lo leído.
+   `start`: dónde empieza lo que nadie ha pedido. */
+static inline int64_t nx_console_find(int64_t byte, int64_t seen, int64_t *start) {
+    NxInput *in = nx_console_input();
+    NX_CLOSE_IN(data);
+    int64_t from = in->base + in->at, end = in->base + in->n;
+    *start = from;
+    if (seen > from) from = seen < end ? seen : end;
+    const char *hit = from < end ? (const char *)memchr(in->p + (from - in->base), (int)byte, (size_t)(end - from)) : NULL;
+    int64_t at = hit ? in->base + (hit - in->p) : -1 - end;
+    NX_OPEN_IN(data);
+    return at;
+}
+/* Espera a que haya algo leído después de `seen`: hasta dónde, o el mismo `seen` si se acabó la entrada. */
+static int64_t nx_console_fill(int64_t seen) {
     nx_out_flush();
     if (nx_out_failed()) return NX_CONSOLE_WRITE;
-    if (!nx_input) {
-        nx_input = (NxFile *)nx_zalloc(sizeof *nx_input);
-        nx_input->h = nx_os_stdin();
+    NxInput *in = nx_console_input();
+    nx_hot_rest();
+    NX_CLOSE_IN(turn);
+    NX_CLOSE_IN(data);
+    int64_t end = in->base + in->n, got = 0;
+    if (end <= seen) {
+        if (in->at == in->n) { in->base += in->n; in->at = in->n = 0; }
+        if (in->at && in->c - in->n < NX_CHUNK) {
+            memmove(in->p, in->p + in->at, (size_t)(in->n - in->at));
+            in->base += in->at;
+            in->n -= in->at;
+            in->at = 0;
+        }
+        /* Lo justo para una línea larga, y otra vez poco cuando ya se ha pedido. */
+        int64_t want = in->c - in->n < NX_CHUNK ? (in->n + NX_CHUNK) * 2 : !in->n && in->c > NX_CHUNK * 8 ? NX_CHUNK * 2 : in->c;
+        if (want != in->c) {
+            in->p = (char *)nx_get_more(in->p, (size_t)want);
+            if (!in->p) nx_oom();
+            in->c = want;
+        }
+        char *to = in->p + in->n;
+        NX_OPEN_IN(data);
+        got = nx_os_read(in->h, to, NX_CHUNK);
+        NX_CLOSE_IN(data);
+        if (got > 0) in->n += got;
+        end = in->base + in->n;
     }
-    return nx_next_line(nx_input, out, NX_CONSOLE_READ);
+    NX_OPEN_IN(data);
+    NX_OPEN_IN(turn);
+    nx_hot_back();
+    return got < 0 ? NX_CONSOLE_READ : end;
+}
+/* Pasa a `out` los `count` bytes desde `from`, y quita además los `skip` siguientes. 1: ya no están ahí, se los llevó otro hilo. */
+static inline int64_t nx_console_take(nx_str *out, int64_t from, int64_t count, int64_t skip) {
+    NxInput *in = nx_console_input();
+    int64_t code = NX_GONE;
+    NX_CLOSE_IN(data);
+    if (in->base + in->at == from && count >= 0 && skip >= 0 && in->at + count + skip <= in->n) {
+        nx_part part = {(uint8_t *)in->p + in->at, count};
+        code = nx_text_add_bytes(out, part) ? 0 : NX_NOT_UTF8;
+        in->at += count + skip;
+    }
+    NX_OPEN_IN(data);
+    return code;
 }
 /* El argumento `at`, con los bytes de un nombre. Falso si no hay tantos. */
 static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {

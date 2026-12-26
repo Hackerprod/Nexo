@@ -596,13 +596,22 @@ fn console_matches() {
         let Ext::Bytes(arg) = &after[1] else { panic!() };
         call("console_write", vec![s(std::str::from_utf8(arg).unwrap()), Ext::Bool(true)]);
     }
+    let mut seen = 0;
     loop {
-        let (Ext::Int(code), after) = call("console_read_line", vec![s("")]) else { panic!() };
+        let (Ext::Int(at), after) = call("console_find", vec![Ext::Int(10), Ext::Int(seen), Ext::Int(-7)]) else { panic!() };
+        let Ext::Int(start) = after[2] else { panic!() };
+        let mut end = at;
+        if at < 0 {
+            end = -1 - at;
+            let (Ext::Int(more), _) = call("console_fill", vec![Ext::Int(end)]) else { panic!() };
+            if more > end { seen = end; continue; }
+            if start == end { break; }
+        }
+        let (Ext::Int(code), after) = call("console_take", vec![s(""), Ext::Int(start), Ext::Int(end - start), Ext::Int(i64::from(at >= 0))]) else { panic!() };
         call("console_write", vec![s(&format!("{code} ")), Ext::Bool(false)]);
         call("console_write", vec![after[0].clone(), Ext::Bool(true)]);
-        if code == rt::code::END {
-            break;
-        }
+        let (Ext::Int(gone), _) = call("console_take", vec![s(""), Ext::Int(start - 1), Ext::Int(0), Ext::Int(0)]) else { panic!() };
+        assert_eq!(gone, rt::code::GONE);
     }
     assert_eq!(native(&args, &input), String::from_utf8(shown.lock().unwrap().clone()).unwrap());
 }

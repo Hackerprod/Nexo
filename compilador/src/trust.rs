@@ -31,7 +31,7 @@ impl Class {
             Memory => "Tocan por dentro un valor o una tarea. No hacen cuentas",
             State => "Guardan algo que dura más que quien lo apunta",
             System => "Una llamada al sistema, y se quedan",
-            Pending => "Lo que falta: leer líneas de la consola y el planificador de tareas, que con los atómicos de `std.mem` ya puede ser Nexo",
+            Pending => "Lo que falta: el planificador de tareas",
             Crypto => "Las del sistema",
         }
     }
@@ -101,8 +101,11 @@ pub const LEAVES: &[(&str, Class, &str)] = &[
     ("mock_id", State, "Numera los recursos de mentira de las pruebas del lenguaje"),
     ("mock_log", State, "Apunta lo que hacen los recursos de mentira de las pruebas del lenguaje"),
     ("mock_next", State, "Recursos de mentira para las pruebas del lenguaje"),
+    ("console_find", State, "Busca un byte en lo que se ha leído de la consola y nadie ha pedido todavía"),
+    ("console_take", State, "Pasa a un texto unos bytes de los que se han leído de la consola, y mira que sean UTF-8"),
     ("app_interrupt", System, "Ctrl+C y la señal de terminar"),
     ("cli_arg", System, "Un argumento de los que se dieron al programa, en bytes"),
+    ("console_fill", System, "Lee un trozo de la consola"),
     ("console_write", System, "Escribir, con el mismo búfer que `Print`"),
     ("console_write_error", System, "Escribir en la salida de errores"),
     ("dir_next", System, "El siguiente nombre de una carpeta abierta"),
@@ -136,7 +139,6 @@ pub const LEAVES: &[(&str, Class, &str)] = &[
     ("test_dir", System, "La carpeta que `nexo test` da a cada prueba"),
     ("time_ticks", System, "El reloj que no retrocede"),
     ("time_unix_millis", System, "La hora"),
-    ("console_read_line", Pending, "Leer un trozo es del sistema. Separar líneas, quitar el BOM y mirar el UTF-8 puede ser Nexo"),
     ("net_watch", Pending, "Apunta en el planificador qué conexión espera una tarea. Va con `task_open`"),
     ("task_alarm", Pending, "El planificador, igual que `task_open`"),
     ("task_close", Pending, "El planificador, igual que `task_open`"),

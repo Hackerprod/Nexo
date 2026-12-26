@@ -42,7 +42,7 @@ fn nobody_touches_the_same_at_once() {
 
     // Los programas del contrato que reparten entre hilos.
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut all = vec![here.join("tests/programas/memoria_hilos.n")];
+    let mut all = vec![here.join("tests/programas/memoria_hilos.n"), here.join("tests/programas/lineas_hilos.n")];
     for e in std::fs::read_dir(here.join("contrato/valido")).unwrap().flatten().map(|e| e.path()) {
         let main = if e.is_dir() { e.join("raiz.n") } else { e.clone() };
         let texts: Vec<String> = if e.is_dir() { std::fs::read_dir(&e).unwrap().flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()).collect() } else { vec![std::fs::read_to_string(&e).unwrap()] };
@@ -54,7 +54,8 @@ fn nobody_touches_the_same_at_once() {
         let exe = dir.join(format!("p{}", all.iter().position(|q| q == p).unwrap()));
         let o = Command::new(env!("CARGO_BIN_EXE_nexo")).arg("build").arg(p).arg("--cc").arg(&cc).arg("-o").arg(&exe).output().unwrap();
         assert!(o.status.success(), "{}: {}", p.display(), String::from_utf8_lossy(&o.stderr));
-        Command::new(&exe).current_dir(p.parent().unwrap()).env("TSAN_OPTIONS", &options).output().unwrap();
+        let input = std::fs::File::open(p.with_extension("in")).map_or_else(|_| std::process::Stdio::null(), Into::into);
+        Command::new(&exe).current_dir(p.parent().unwrap()).env("TSAN_OPTIONS", &options).stdin(input).output().unwrap();
     }); });
     seen("programas con hilos");
 

@@ -112,7 +112,7 @@ static const nx_hot_host* nx_host;
 #define nx_hot_me NX_OF(21, nx_hot_seat)
 #define nx_hot_stop NX_OF(22, volatile int)
 #define nx_heap NX_OF(23, struct nx_heap_s)
-#define nx_input NX_OF(25, NxFile*)
+#define nx_input NX_OF(25, NxInput*)
 #define nx_mock_used ((int64_t*)nx_host->at(26))
 #define nx_hot_hold() nx_host->hold()
 typedef char nx_hot_obuf[65536];
@@ -211,11 +211,15 @@ static void nx_mutex_make(nx_mutex* m) { pthread_mutexattr_t a; pthread_mutexatt
 #define NX_READ(p) _InterlockedCompareExchange64((volatile __int64*)(p), 0, 0)
 #define NX_SWAP_IF(p, old, new) (_InterlockedCompareExchange64((volatile __int64*)(p), (new), (old)) == (old))
 #define NX_RELEASE(p) ((void)_InterlockedExchange64((volatile __int64*)(p), 0))
+#define NX_PEEK(p) (*(p)) /* un puntero que se pone una vez */
+#define NX_PUT(p, x) ((void)_InterlockedExchange64((volatile __int64*)(p), (__int64)(x)))
 #else
 #define NX_ADD(p, n) __atomic_add_fetch((p), (n), __ATOMIC_ACQ_REL)
 #define NX_READ(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #define NX_SWAP_IF(p, old, new) __sync_bool_compare_and_swap((p), (old), (new))
 #define NX_RELEASE(p) __atomic_store_n((p), 0, __ATOMIC_RELEASE)
+#define NX_PEEK(p) __atomic_load_n((p), __ATOMIC_ACQUIRE) /* un puntero que se pone una vez */
+#define NX_PUT(p, x) __atomic_store_n((p), (x), __ATOMIC_RELEASE)
 #endif
 NX_OWN(NX_STATE nx_mutex nx_gate;)
 #define nx_gate_close() nx_mutex_lock(&nx_gate)
@@ -227,6 +231,8 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #define NX_ADD(p, n) (*(p) += (n))
 #define NX_READ(p) (*(p))
 #define NX_SWAP_IF(p, old, new) (*(p) = (new), 1)
+#define NX_PEEK(p) (*(p))
+#define NX_PUT(p, x) (*(p) = (x))
 #define nx_gate_close() ((void)0)
 #define nx_gate_open() ((void)0)
 #define NX_SELF() ((nx_i64)0)

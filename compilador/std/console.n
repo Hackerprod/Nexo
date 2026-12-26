@@ -1,6 +1,13 @@
 // Consola: salida, errores y entrada por líneas.
 @extern("console_write") fn RawWrite(s: view String, line: view Bool) -> I64;
-@extern("console_read_line") fn RawReadLine(out: edit String) -> I64;
+// La entrada. Cada byte se nombra por su sitio en todo lo que ha entrado, para que varios hilos puedan pedir líneas a la vez.
+// Dónde está el primer `byte` sin pedir, sin volver a mirar antes de `seen`. Si no está, `-1 - fin` de lo leído. Deja en `start` dónde
+// empieza lo que nadie ha pedido.
+@extern("console_find") fn RawFind(byte: view I64, seen: view I64, start: edit I64) -> I64;
+// Muestra lo escrito y espera a que haya algo leído después de `seen`. Dice hasta dónde: `seen`, si se acabó la entrada.
+@extern("console_fill") fn RawFill(seen: view I64) -> I64;
+// Añade a `out` esos bytes y quita además los `skip` siguientes. 1: se los llevó otro hilo.
+@extern("console_take") fn RawTake(out: edit String, from: view I64, count: view I64, skip: view I64) -> I64;
 
 fn Done(code: view I64) -> Result<(), I64> {
     if code != 0 { return Err(code); }
@@ -16,11 +23,38 @@ pub fn PrintError(s: view String) -> Result<(), I64> with no_alloc, no_suspend {
 
 // Una línea sin su salto, o None cuando se acaba la entrada.
 pub fn ReadLine() -> Result<Option<String>, I64> with no_suspend {
-    var line = "";
-    let code = RawReadLine(edit line);
-    if code == 1 { return Ok(None); }
-    if code != 0 { return Err(code); }
-    return Ok(Some(line));
+    var seen = 0;
+    while true {
+        var start = 0;
+        var end = RawFind(10, seen, edit start);
+        // El salto de línea, que se quita con ella.
+        var skip = 1;
+        if end < 0 {
+            end = -1 - end;
+            let more = RawFill(end);
+            if more < 0 { return Err(more); }
+            if more > end { seen = end; continue; }
+            // Se acabó: lo que quede es una línea sin salto.
+            if end == start { return Ok(None); }
+            skip = 0;
+        }
+        var line = "";
+        let size = end - start;
+        let code = RawTake(edit line, start, size, skip);
+        if code != 0 {
+            if code < 0 { return Err(code); }
+            continue;
+        }
+        // El retorno de Windows no es de la línea, si detrás iba el salto.
+        if ByteAt(line, size - 1) == 13 { if skip == 1 { line = Cut(line, 0, size - 1); } }
+        if start == 0 { line = Unmarked(line); }
+        return Ok(Some(move line));
+    }
+}
+// Sin la marca con que empiezan algunos textos (BOM).
+fn Unmarked(line: view String) -> String {
+    let marked = ByteAt(line, 0) == 239 and ByteAt(line, 1) == 187 and ByteAt(line, 2) == 191;
+    return if marked then Cut(line, 3, line.ByteLen()) else line;
 }
 
 // Escribe la pregunta y lee la respuesta. Da un texto vacío si se acaba la entrada.

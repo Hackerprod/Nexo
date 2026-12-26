@@ -403,14 +403,14 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 125 funciones externas distintas, en 138 declaraciones.
+Hay 127 funciones externas distintas, en 140 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
 | Memoria | 55 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 11 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 35 | Una llamada al sistema, y se quedan |
-| Se puede partir | 21 | Lo que falta: leer líneas de la consola y el planificador de tareas, que con los atómicos de `std.mem` ya puede ser Nexo |
+| Estado | 13 | Guardan algo que dura más que quien lo apunta |
+| Sistema | 36 | Una llamada al sistema, y se quedan |
+| Se puede partir | 20 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
 
 | Función | Módulos | Clase | Qué puede hacer | Por qué |
@@ -475,6 +475,8 @@ Hay 125 funciones externas distintas, en 138 declaraciones.
 | `app_exit_status` | cli | Estado | entra o sale del programa | Lee el código con que acaba el programa |
 | `app_last` | prelude | Estado | entra o sale del programa | Lee el código del último fallo de este hilo |
 | `app_note` | prelude | Estado | entra o sale del programa | Apunta el último fallo de este hilo: `Main` lo devuelve cuando el que lo apuntó ya acabó |
+| `console_find` | console | Estado | entra o sale del programa | Busca un byte en lo que se ha leído de la consola y nadie ha pedido todavía |
+| `console_take` | console | Estado | reserva memoria, entra o sale del programa | Pasa a un texto unos bytes de los que se han leído de la consola, y mira que sean UTF-8 |
 | `mock_blocking_open` | prelude | Estado | entra o sale del programa, puede esperar | Abre un recurso de mentira que tarda: `MockBlockingOpen`, de las pruebas del lenguaje |
 | `mock_id` | prelude | Estado | entra o sale del programa | Numera los recursos de mentira de las pruebas del lenguaje |
 | `mock_inspect` | prelude | Estado | entra o sale del programa | Mira un recurso de mentira: `MockInspect`, de las pruebas del lenguaje |
@@ -483,6 +485,7 @@ Hay 125 funciones externas distintas, en 138 declaraciones.
 | `mock_open` | prelude | Estado | entra o sale del programa | Abre un recurso de mentira: `MockOpen`, de las pruebas del lenguaje |
 | `app_interrupt` | http | Sistema | entra o sale del programa | Ctrl+C y la señal de terminar |
 | `cli_arg` | cli | Sistema | reserva memoria, entra o sale del programa | Un argumento de los que se dieron al programa, en bytes |
+| `console_fill` | console | Sistema | entra o sale del programa, puede esperar | Lee un trozo de la consola |
 | `console_write` | console | Sistema | entra o sale del programa | Escribir, con el mismo búfer que `Print` |
 | `console_write_error` | prelude | Sistema | entra o sale del programa | Escribir en la salida de errores |
 | `dir_next` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | El siguiente nombre de una carpeta abierta |
@@ -516,7 +519,6 @@ Hay 125 funciones externas distintas, en 138 declaraciones.
 | `test_dir` | test | Sistema | reserva memoria | La carpeta que `nexo test` da a cada prueba |
 | `time_ticks` | net, time | Sistema | entra o sale del programa | El reloj que no retrocede |
 | `time_unix_millis` | time | Sistema | entra o sale del programa | La hora |
-| `console_read_line` | console | Se puede partir | reserva memoria, entra o sale del programa, puede esperar | Leer un trozo es del sistema. Separar líneas, quitar el BOM y mirar el UTF-8 puede ser Nexo |
 | `net_watch` | net | Se puede partir | reserva memoria, entra o sale del programa, puede esperar | Apunta en el planificador qué conexión espera una tarea. Va con `task_open` |
 | `task_alarm` | http, task | Se puede partir | reserva memoria | El planificador, igual que `task_open` |
 | `task_close` | task | Se puede partir | nada más | El planificador, igual que `task_open` |

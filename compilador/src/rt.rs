@@ -29,9 +29,9 @@ pub enum Ext {
 /// Un parámetro `edit` se cambia dentro de `args`; quien llama lo escribe de vuelta.
 pub type ExtFn = fn(&mut [Ext], &mut Host) -> Ext;
 
-/// Códigos de error. `END` no es un fallo: es el final de la entrada.
+/// Códigos de error. `GONE` no es un fallo: otro hilo se llevó esa línea.
 pub mod code {
-    pub const END: i64 = 1;
+    pub const GONE: i64 = 1;
     /// `app.Fail(mensaje)`.
     pub const APP: i64 = -1;
     /// `cli.Exit` y lo que escribe `cli`: el programa acaba con su propio código.
@@ -103,7 +103,7 @@ externs! {
     };
     "text_find_byte" => |a, _| {
         let from = usize::try_from(i(a, 2)).unwrap_or(usize::MAX);
-        let hit = s(a, 0).as_bytes().get(from..).and_then(|rest| rest.iter().position(|b| i64::from(*b) == i(a, 1)));
+        let hit = u8::try_from(i(a, 1)).ok().and_then(|byte| seek(s(a, 0).as_bytes().get(from..)?, byte));
         Ext::Int(hit.map_or(-1, |at| (at + from) as i64))
     };
     "text_slice" => |a, _| {
@@ -148,10 +148,19 @@ externs! {
     // Consola, argumentos y reloj.
     "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
     "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
-    "console_read_line" => |a, h| match h.read_line() {
-        Ok(None) => Ext::Int(code::END),
-        Ok(Some(line)) => put(a, 0, Ok(string(&line))),
-        Err(failure) => Ext::Int(failure),
+    // La entrada: `rt/nx_std.h`, «Lo que se ha leído y aún no se ha pedido».
+    "console_find" => |a, h| {
+        let (start, at) = hold(&h.world.input).find(i(a, 0) as u8, i(a, 1));
+        a[2] = Ext::Int(start);
+        Ext::Int(at)
+    };
+    "console_fill" => |a, h| Ext::Int(h.world.fill(i(a, 0)));
+    "console_take" => |a, h| {
+        let Some(bytes) = hold(&h.world.input).take(i(a, 1), i(a, 2), i(a, 3)) else { return Ext::Int(code::GONE) };
+        let Ok(text) = String::from_utf8(bytes) else { return Ext::Int(code::NOT_UTF8) };
+        let Ext::Str(out) = &mut a[0] else { bad("String") };
+        if out.is_empty() { *out = Rc::new(text); } else { Rc::make_mut(out).push_str(&text); }
+        Ext::Int(0)
     };
     "cli_arg" => |a, h| {
         let Some(arg) = usize::try_from(i(a, 0)).ok().and_then(|at| h.world.args.get(at)) else { return Ext::Bool(false) };
@@ -410,6 +419,8 @@ pub struct Host {
 /// Consola, argumentos y archivos abiertos del programa que se ejecuta. Lo usan todos sus hilos, cada cosa con su cerrojo.
 struct World {
     input: Mutex<Input>,
+    /// De donde sale, para quien lee: mientras espera, los demás pueden pedir lo que ya se ha leído.
+    from: Mutex<Box<dyn BufRead + Send>>,
     output: Mutex<Output>,
     /// Hay una persona mirando: cada escritura se ve al momento.
     interactive: bool,
@@ -420,7 +431,30 @@ struct World {
     started: Instant,
     arenas: AtomicI64,
 }
-struct Input { from: Box<dyn BufRead + Send>, at_start: bool }
+/// Dónde está el primer `byte`: con lo que tiene la biblioteca de Rust para saltárselo, que mira muchos a la vez.
+fn seek(mut rest: &[u8], byte: u8) -> Option<usize> {
+    let all = rest;
+    let n = rest.skip_until(byte).ok()?;
+    (n > 0 && all[n - 1] == byte).then(|| n - 1)
+}
+/// Lo leído que aún no se ha pedido, `bytes[at..]`. Cada byte se nombra por su sitio en toda la entrada; `base` es el del primero.
+#[derive(Default)]
+struct Input { bytes: Vec<u8>, at: usize, base: i64 }
+impl Input {
+    fn end(&self) -> i64 { self.base + self.bytes.len() as i64 }
+    fn find(&self, byte: u8, seen: i64) -> (i64, i64) {
+        let start = self.base + self.at as i64;
+        let from = (seen.clamp(start, self.end()) - self.base) as usize;
+        (start, seek(&self.bytes[from..], byte).map_or(-1 - self.end(), |k| self.base + (from + k) as i64))
+    }
+    fn take(&mut self, from: i64, count: i64, skip: i64) -> Option<Vec<u8>> {
+        let (count, skip) = (usize::try_from(count).ok()?, usize::try_from(skip).ok()?);
+        if self.base + self.at as i64 != from { return None; }
+        let out = self.bytes.get(self.at..self.at + count + skip)?[..count].to_vec();
+        self.at += count + skip;
+        Some(out)
+    }
+}
 struct Output { normal: Box<dyn Write + Send>, errors: Box<dyn Write + Send> }
 /// Recursos simulados. `used`: respuestas ya usadas de cada cola.
 #[derive(Default)]
@@ -475,6 +509,25 @@ impl World {
     }
 }
 
+impl World {
+    /// Espera a que haya algo leído después de `seen`: hasta dónde, o el mismo `seen` si se acabó la entrada.
+    fn fill(&self, seen: i64) -> i64 {
+        if !self.flush() { return code::CONSOLE_WRITE; }
+        let mut from = hold(&self.from);
+        let end = hold(&self.input).end();
+        if end > seen { return end; }
+        let more = loop { match from.fill_buf() { Ok(b) => break b, Err(e) if e.kind() == io::ErrorKind::Interrupted => {} Err(_) => return code::CONSOLE_READ } };
+        let n = more.len();
+        let mut input = hold(&self.input);
+        input.base += input.at as i64;
+        let at = std::mem::take(&mut input.at);
+        input.bytes.drain(..at);
+        input.bytes.extend_from_slice(more);
+        from.consume(n);
+        input.end()
+    }
+}
+
 impl Host {
     /// La consola de este proceso.
     pub fn system(args: Vec<OsString>) -> Self {
@@ -487,7 +540,8 @@ impl Host {
     }
     fn new(from: Box<dyn BufRead + Send>, normal: Box<dyn Write + Send>, errors: Box<dyn Write + Send>, args: Vec<OsString>, interactive: bool) -> Self {
         let world = World {
-            input: Mutex::new(Input { from, at_start: true }),
+            input: Mutex::default(),
+            from: Mutex::new(from),
             output: Mutex::new(Output { normal, errors }),
             interactive,
             args,
@@ -544,11 +598,24 @@ impl Host {
         let _ = self.print_error(&format!("mock-resource:{what}:{}:{tag}", id - 1));
     }
 
+    /// Una línea para la consola interactiva, que lee de donde lee su programa: igual que `std/console.n`.
     pub fn read_line(&mut self) -> Result<Option<String>, i64> {
-        let mut input = hold(&self.world.input);
-        if !self.world.flush() { return Err(code::CONSOLE_WRITE); }
-        let Input { from, at_start } = &mut *input;
-        next_line(from, at_start, code::CONSOLE_READ)
+        let mut seen = 0;
+        loop {
+            let (start, at) = hold(&self.world.input).find(b'\n', seen);
+            let mut end = at;
+            if at < 0 {
+                end = -1 - at;
+                let more = self.world.fill(end);
+                if more < 0 { return Err(more); }
+                if more > end { seen = end; continue; }
+                if end == start { return Ok(None); }
+            }
+            let Some(mut line) = hold(&self.world.input).take(start, end - start, i64::from(at >= 0)) else { continue };
+            if at >= 0 && line.last() == Some(&b'\r') { line.pop(); }
+            if start == 0 && line.starts_with(b"\xEF\xBB\xBF") { line.drain(..3); }
+            return String::from_utf8(line).map(Some).map_err(|_| code::NOT_UTF8);
+        }
     }
 
     fn note(&mut self, detail: &str, failed: i64) -> Ext {
@@ -589,34 +656,6 @@ impl Host {
         let Open::File(f) = &mut *hold(&open) else { return Ext::Int(code::CLOSED) };
         let Some(rest) = usize::try_from(from).ok().and_then(|from| bytes.get(from..)).filter(|r| !r.is_empty()) else { return Ext::Int(0) };
         Ext::Int(match again(|| f.write(rest)) { Ok(0) => code::DISK_FULL, Ok(put) => put as i64, Err(e) => failure(&e) })
-    }
-}
-
-/// Lee hasta LF y quita el LF o CRLF. Al principio de la entrada quita la marca BOM.
-fn next_line(
-    input: &mut dyn BufRead,
-    at_start: &mut bool,
-    on_failure: i64,
-) -> Result<Option<String>, i64> {
-    let mut line = Vec::new();
-    if input.read_until(b'\n', &mut line).map_err(|_| on_failure)? == 0 {
-        return Ok(None);
-    }
-    if line.last() == Some(&b'\n') {
-        line.pop();
-        if line.last() == Some(&b'\r') {
-            line.pop();
-        }
-    }
-    if std::mem::take(at_start) {
-        strip_mark(&mut line);
-    }
-    String::from_utf8(line).map(Some).map_err(|_| code::NOT_UTF8)
-}
-
-fn strip_mark(bytes: &mut Vec<u8>) {
-    if bytes.starts_with(b"\xEF\xBB\xBF") {
-        bytes.drain(..3);
     }
 }
 
