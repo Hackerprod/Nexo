@@ -44,7 +44,7 @@ jobs:
           import json, os
           maquina = {"linux-arm": "ubuntu-24.04-arm", "mac-arm": "macos-15", "linux": "ubuntu-24.04", "windows": "windows-2025"}
           # Lo que más tarda, repartido.
-          grupos = ["contrato cli paquetes documentacion guia tablas", "fuzz nexo red librerias_c biblioteca aplicaciones", "costes comparar escala errores formato derivacion",
+          grupos = ["contrato cli paquetes documentacion guia tablas", "fuzz nexo nexo_orden red librerias_c biblioteca aplicaciones", "costes comparar escala errores formato derivacion",
                     "consola bucles pruebas python compatibilidad", "recarga tipos"]
           solo = os.environ["PRUEBAS"].split()
           if solo: grupos = [g for g in (" ".join(t for t in g.split() if t in solo) for g in grupos) if g]
@@ -71,15 +71,20 @@ jobs:
         working-directory: .
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.99.1 --profile minimal
-      - run: cargo test --release --no-run --locked
-      - name: Los ejecutables, con los nombres sin su huella
+      - run: cargo test --release --no-run --locked --message-format=json > hecho.json
+      - name: Los ejecutables de prueba, por su nombre
         run: |
           mkdir -p hecho target/listo
-          for f in target/release/deps/*; do
-            case "$f" in *.d|*.rlib|*.rmeta|*.o|*.pdb|*.lib|*.exp|*.dSYM) continue;; esac
-            n=$(basename "$f" .exe); cp "$f" "target/listo/${n%-*}"
-          done
-          tar czf hecho/pruebas.tar.gz target/listo target/release/nexo*
+          $(command -v python3 || command -v python) -I - <<'FIN'
+          import json, shutil
+          for l in open("hecho.json", encoding="utf-8"):
+              m = json.loads(l)
+              if m["reason"] != "compiler-artifact" or not m["executable"] or not m["profile"]["test"]: continue
+              n = m["target"]["name"] + ("_orden" if "bin" in m["target"]["kind"] else "")
+              shutil.copy2(m["executable"], "target/listo/" + n + (".exe" if m["executable"].endswith(".exe") else ""))
+          FIN
+          mkdir -p target/tmp
+          tar czf hecho/pruebas.tar.gz target/listo target/tmp target/release/nexo*
           ls -l target/listo hecho
       - uses: actions/upload-artifact@v4
         with:
