@@ -272,7 +272,7 @@ static void nx_hot_leave(void) {
 #define nx_hot_came(n) ((void)0)
 #endif
 #define nx_hot_rest() NX_SHOW(nx_hot_me.still, 1)
-#define nx_hot_back() do { nx_hot_me.still = 0; nx_hot_fence(); if (NX_UNLIKELY(NX_SEE(nx_hot_stop))) nx_hot_hold(); } while (0)
+#define nx_hot_back() do { NX_SHOW(nx_hot_me.still, 0); nx_hot_fence(); if (NX_UNLIKELY(NX_SEE(nx_hot_stop))) nx_hot_hold(); } while (0)
 #else
 #define nx_hot_rest() ((void)0)
 #define nx_hot_back() ((void)0)

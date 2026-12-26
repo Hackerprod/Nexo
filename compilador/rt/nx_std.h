@@ -551,7 +551,8 @@ static inline int64_t nx_next_line(NxFile *f, nx_str *out, int64_t on_failure) {
     while (!done) {
         if (f->at == f->n) {
             f->at = 0;
-            f->n = nx_os_read(f->h, f->p, NX_CHUNK);
+            if (on_failure == NX_CONSOLE_READ) { int64_t got; nx_hot_rest(); got = nx_os_read(f->h, f->p, NX_CHUNK); nx_hot_back(); f->n = got; }
+            else f->n = nx_os_read(f->h, f->p, NX_CHUNK);
             if (f->n < 0) { f->n = 0; nx_free(b.b); return on_failure; }
             if (f->n == 0) break;
         }

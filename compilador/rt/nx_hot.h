@@ -42,7 +42,7 @@ static void nx_hot_nap(int us) {
 #endif
 NX_STATE void nx_hot_hold(void) {
   nx_hot_end *all, *e;
-  do { NX_SHOW(nx_hot_me.still, 1); while (NX_SEE(nx_hot_stop) == 1) nx_hot_nap(50); nx_hot_me.still = 0; nx_hot_fence(); } while (NX_SEE(nx_hot_stop) == 1);
+  do { NX_SHOW(nx_hot_me.still, 1); while (NX_SEE(nx_hot_stop) == 1) nx_hot_nap(50); NX_SHOW(nx_hot_me.still, 0); nx_hot_fence(); } while (NX_SEE(nx_hot_stop) == 1);
   nx_gate_close(); all = nx_hot_ends; nx_hot_ends = 0; NX_HOT_SWAP(&nx_hot_stop, 2, 0); nx_gate_open();
   while ((e = all) != 0) { all = e->next; e->run(); nx_free(e); } /* lo que sobra de los valores de antes, que lo cierra el programa */
 }
@@ -53,7 +53,8 @@ static void* nx_hot_park(int h, void** z, void* s, nx_hot_slot* k) {
   nx_hot_hold();
   me->k = 0; go = q.go; NX_HOT_OUT(q);
   if (go == NX_HOT_BACK) go = 0;
-  return go || !k->way || k->way == nx_hot_park ? go : k->way(h, z, s, k);
+  if (go) return go;
+  { void* (*way)(int, void**, void*, nx_hot_slot*) = NX_SEE(k->way); return !way || way == nx_hot_park ? 0 : way(h, z, s, k); }
 }
 #ifdef NX_USE_task_new
 #define NX_HOT_DEAL (&nx_tk)
@@ -133,9 +134,9 @@ static void nx_hot_put(const nx_hot_gen* g) {
   int i;
   nx_hot_parts[nx_hot_n++] = g->part;
   nx_files = g->files;
-  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way = (void* (*)(int, void**, void*, nx_hot_slot*))g->ends[g->links[i].way];
+  for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way, (void* (*)(int, void**, void*, nx_hot_slot*))g->ends[g->links[i].way]);
   nx_hot_fence();
-  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->to = g->ends[g->links[i].to];
+  for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->to, g->ends[g->links[i].to]);
 }
 /* El código de un cambio se queda para siempre, porque algo a medias puede volver a él; pero lo normal es que nadie vuelva. Sus páginas, que son las
    del archivo, se sueltan cuando ya han llegado otros dos: si hacen falta, el sistema las trae otra vez. Las que se escriben no se tocan. */
@@ -185,14 +186,14 @@ static const char* nx_hot_load(const char* path) {
   { const char* said = "y está ocupado en algo de fuera que no acaba, como leer un archivo, o en una cuenta larga"; void* (**was)(int, void**, void*, nx_hot_slot*); nx_i64 n = 0, k; int t;
     for (i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) n++;
     was = (void* (**)(int, void**, void*, nx_hot_slot*))malloc((size_t)(n + 1) * sizeof *was); if (!was) return "e no queda memoria";
-    nx_hot_stop = 1; nx_hot_fence();
-    for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) { was[n++] = nx_hot_parts[i].slots[k]->way; nx_hot_parts[i].slots[k]->way = nx_hot_park; }
+    NX_SHOW(nx_hot_stop, 1); nx_hot_fence();
+    for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) { was[n++] = nx_hot_parts[i].slots[k]->way; NX_SHOW(nx_hot_parts[i].slots[k]->way, nx_hot_park); }
     nx_hot_fence();
     for (t = 0; t < 150 && !nx_hot_quiet(); t++) nx_hot_nap(200);
     if (t < 150) { nx_hot_live all; all.seats = nx_hot_room.first; all.parts = nx_hot_parts; all.n = nx_hot_n; all.tasks = nx_hot_tasks; all.shell = nx_hot_inside; all.later = nx_hot_later; said = g->alive(&all); }
-    for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) nx_hot_parts[i].slots[k]->way = was[n++];
+    for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) { NX_SHOW(nx_hot_parts[i].slots[k]->way, was[n]); n++; }
     if (*said == 'a') nx_hot_put(g);
-    nx_hot_fence(); nx_hot_stop = nx_hot_ends ? 2 : 0; free(was);
+    nx_hot_fence(); NX_SHOW(nx_hot_stop, nx_hot_ends ? 2 : 0); free(was);
     if (said != bad) { snprintf(bad, sizeof bad, "%s", said); }
     if (*bad == 'a') nx_hot_cold((void*)start);
     /* No ha cambiado nada: nadie tiene nada suyo. */

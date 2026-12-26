@@ -165,7 +165,7 @@ static nx_i64 nx_task_next(void) {
 #endif
     if (v->an && (w = v->alarms[0].at - nx_task_clock()) < 0) w = 0;
     if (w) nx_out_flush(); /* lo escrito se ve antes de esperar */
-    if (v->wn) { nx_hot_rest(); nx_tk.doze(w); nx_hot_back(); }
+    if (v->wn) nx_tk.doze(w); /* dice ella cuándo espera */
 #ifdef NX_THREADS
     else if (!nx_far_wait(w)) return 0;
 #else

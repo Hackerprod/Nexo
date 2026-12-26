@@ -896,7 +896,13 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let r = match &hot {
                         Some(h) if alive::shows(name) => {
                             self.show(h, &mut f, stack, &mut back, false);
-                            if alive::waits(name) { h.gate.rest(self.seat); }
+                            // Mientras espera, quien cambia los valores puede estar copiando este mismo texto, y sin hilos su cuenta no es atómica:
+                            // el que se va a sustituir se suelta después.
+                            let mut held = vec![];
+                            if alive::waits(name) {
+                                for (i, ..) in &back { if let Ext::Str(s) = &mut list[*i] { let own = Rc::new(String::clone(s)); held.push(std::mem::replace(s, own)); } }
+                                h.gate.rest(self.seat);
+                            }
                             let r = call(&mut list, self.host);
                             if alive::waits(name) { h.gate.back(self.seat); }
                             r

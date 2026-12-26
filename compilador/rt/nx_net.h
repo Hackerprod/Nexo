@@ -126,12 +126,16 @@ static inline int64_t nx_net_wait(const nx_res *r, nx_bool write, int64_t ms) {
     struct timeval t = { (long)(ms / 1000), (long)(ms % 1000 * 1000) };
     FD_ZERO(&ready); FD_SET(c->s, &ready);
     FD_ZERO(&bad); FD_SET(c->s, &bad);
+    nx_hot_rest();
     int got = select(0, write ? NULL : &ready, write ? &ready : NULL, &bad, &t);
 #else
     struct pollfd ready = { c->s, write ? POLLOUT : POLLIN, 0 };
+    nx_hot_rest();
     int got = poll(&ready, 1, (int)ms);
 #endif
-    if (got < 0 && !nx_net_again(nx_net_errno())) return nx_net_failure(nx_net_errno());
+    int bad_end = got < 0 ? nx_net_errno() : 0;
+    nx_hot_back();
+    if (got < 0 && !nx_net_again(bad_end)) return nx_net_failure(bad_end);
     return got > 0 ? 0 : NX_LATER;
 }
 /* El número con que el sistema conoce una conexión, para `nx_net_any`. */
@@ -145,12 +149,15 @@ static inline int64_t nx_net_any(const nx_i64s *list, int64_t ms) {
 #endif
     for (int64_t i = 0; i < list->n; i++) { all[i].fd = (NxSocket)list->p[i]; all[i].events = POLLIN; }
     nx_out_flush();
+    nx_hot_rest();
 #ifdef _WIN32
     int got = WSAPoll(all, (ULONG)list->n, (int)ms);
 #else
     int got = poll(all, (nfds_t)list->n, (int)ms);
 #endif
-    int64_t code = got < 0 && !nx_net_again(nx_net_errno()) ? nx_net_failure(nx_net_errno()) : NX_LATER;
+    int bad = got < 0 ? nx_net_errno() : 0;
+    nx_hot_back();
+    int64_t code = got < 0 && !nx_net_again(bad) ? nx_net_failure(bad) : NX_LATER;
     for (int64_t i = 0; got > 0 && i < list->n; i++) if (all[i].revents) { code = i; break; }
     nx_free(all);
     return code;
@@ -233,7 +240,9 @@ static inline int64_t nx_net_find(const nx_str *host, nx_str *out) {
     char *name = nx_str_cz(host);
     memset(&hints, 0, sizeof hints);
     hints.ai_socktype = SOCK_STREAM;
+    nx_hot_rest();
     int failed = getaddrinfo(name, NULL, &hints, &all);
+    nx_hot_back();
     nx_free(name);
     if (failed || !all) return NX_NO_HOST;
     for (struct addrinfo *a = all; a; a = a->ai_next) nx_net_name(a->ai_addr, (socklen_t)a->ai_addrlen, true, "\n", out);
@@ -503,6 +512,7 @@ typedef WSAPOLLFD nx_pollfd;
 typedef struct pollfd nx_pollfd;
 #define nx_poll(p, n, ms) poll(p, (nfds_t)(n), ms)
 #endif
+static int nx_net_poll(nx_pollfd *all, nx_i64 n, int ms) { int got; nx_hot_rest(); got = nx_poll(all, n, ms); nx_hot_back(); return got; }
 static NX_LOCAL nx_pollfd *nx_polled; /* lo prepara nx_net_watch */
 static NX_LOCAL nx_i64 nx_polled_room;
 #ifdef NX_THREADS
@@ -540,7 +550,7 @@ static void nx_net_doze(nx_i64 ms) {
     if (!n && ms < 0) return;
     if (ms > 60000) ms = 60000;
 #ifdef _WIN32
-    if (!n) { Sleep((DWORD)ms); return; }
+    if (!n) { nx_hot_rest(); Sleep((DWORD)ms); nx_hot_back(); return; }
 #endif
 #ifdef NX_THREADS
     struct nx_home *me = nx_homes + nx_tk.home;
@@ -554,14 +564,14 @@ static void nx_net_doze(nx_i64 ms) {
         all[n].fd = nx_shaker;
         all[n].events = POLLIN;
     }
-    if (nx_poll(all, n + shared, (int)ms) < 0) for (i = 0; i < n; i++) all[i].revents = 0;
+    if (nx_net_poll(all, n + shared, (int)ms) < 0) for (i = 0; i < n; i++) all[i].revents = 0;
     if (shared) {
         char b[64];
         nx_gate_close(); me->polling = 0; nx_gate_open();
         while (recv(nx_shaker, b, sizeof b, 0) > 0) {}
     }
 #else
-    if (nx_poll(all, n, (int)ms) < 0) for (i = 0; i < n; i++) all[i].revents = 0;
+    if (nx_net_poll(all, n, (int)ms) < 0) for (i = 0; i < n; i++) all[i].revents = 0;
 #endif
     now = nx_net_now();
     for (i = 0; i < n; i++) {
