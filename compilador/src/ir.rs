@@ -312,8 +312,8 @@ pub enum Inst {
     Keep(Opnd, Opnd),
     Fetch(L, Opnd),
     /// Aquí se ejecuta el cuerpo de esta función `async`, o el de una que no se sabe, y con `true`
-    /// además hay que esperarla. No hace nada: es para los contratos.
-    Runs(Option<F>, bool),
+    /// además hay que esperarla. Lo último, qué efectos puede tener si no se sabe cuál es. No hace nada: es para los contratos.
+    Runs(Option<F>, bool, u8),
     /// Abre un `Common`: el destino es un `Held`, que no cuenta como otro que lo tiene. Fallo si ya
     /// estaba abierto aquí.
     Lock(L, Place),

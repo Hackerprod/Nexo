@@ -292,7 +292,7 @@ pub struct Checker {
     /// La región más interior del cuerpo que se está bajando: es la de un tipo que no dice la suya.
     pub region_here: Option<T>,
     /// Lo que `cancel` y `drop` prometen de una función `async`, hasta saber quién suelta su marco.
-    pub late: HashMap<F, Vec<(With, usize)>>,
+    pub late: HashMap<F, Vec<(u8, At)>>,
     /// Algún módulo usa funciones `async`: hace falta `std.task`.
     tasks: bool,
     tests: Vec<Test>,
@@ -750,8 +750,8 @@ impl Checker {
     /// ¿Es un tipo sin closures ni regiones? Esas nacen en un cuerpo concreto y no se pueden pedir de antemano.
     pub fn portable(&self, t: T) -> bool {
         match self.types.get(t) {
-            Ty::Closure(_) | Ty::Region(_) | Ty::Gen(..) | Ty::Future(_, true) => false,
-            Ty::List(x) | Ty::Future(x, _) => self.portable(*x),
+            Ty::Closure(_) | Ty::Region(_) | Ty::Gen(..) | Ty::Future(_, true, _) => false,
+            Ty::List(x) | Ty::Future(x, ..) => self.portable(*x),
             Ty::Adt(_, a) => a.iter().all(|x| self.portable(*x)),
             _ => true,
         }
@@ -955,7 +955,7 @@ impl Checker {
         Some(match self.types.get(t).clone() {
             Ty::Param(o, i) if o == owner => args.get(i as usize).copied().flatten()?,
             Ty::List(e) => { let e = self.subst(e, owner, args)?; self.types.add(Ty::List(e)) }
-            Ty::Future(e, h) => { let e = self.subst(e, owner, args)?; self.types.add(Ty::Future(e, h)) }
+            Ty::Future(e, h, p) => { let e = self.subst(e, owner, args)?; self.types.add(Ty::Future(e, h, p)) }
             Ty::Adt(d, a) => {
                 let a = a.iter().map(|x| self.subst(*x, owner, args)).collect::<Option<Vec<_>>>()?;
                 self.types.add(Ty::Adt(d, a))
@@ -1613,7 +1613,7 @@ impl Checker {
     /// El mismo tipo, con sus trabajos `async` pudiendo tener algo prestado.
     fn holding(&mut self, t: T) -> T {
         let t = match self.types.get(t).clone() {
-            Ty::Future(e, _) => { let e = self.holding(e); Ty::Future(e, true) }
+            Ty::Future(e, _, p) => { let e = self.holding(e); Ty::Future(e, true, p) }
             Ty::List(e) => { let e = self.holding(e); Ty::List(e) }
             Ty::Adt(a, x) => { let x = x.into_iter().map(|x| self.holding(x)).collect(); Ty::Adt(a, x) }
             _ => return t,
@@ -1683,7 +1683,7 @@ impl Checker {
     /// Un tipo público no puede nombrar otro que fuera no se ve.
     fn check_exported(&self, m: usize, t: &Type) -> R<()> {
         let TypeKind::Path(p, args) = &t.kind else {
-            if let TypeKind::Named(_, v) = &t.kind { return self.check_exported(m, v); }
+            if let TypeKind::Named(_, v) | TypeKind::Work(v, _) = &t.kind { return self.check_exported(m, v); }
             if let TypeKind::Dyn(bs) = &t.kind { return self.check_bounds(m, bs); }
             return Ok(());
         };
@@ -1708,6 +1708,7 @@ impl Checker {
     }
     /// ¿Se ve desde fuera el tipo que nombra `t`?
     fn shown(&self, m: usize, t: &Type) -> bool {
+        if let TypeKind::Work(t, _) = &t.kind { return self.shown(m, t); }
         let TypeKind::Path(p, args) = &t.kind else { return true };
         args.iter().all(|a| self.shown(m, a)) && match self.known(m, p) { Some(Item::Adt(a)) => self.adts[a].decl.public, _ => true }
     }
@@ -1939,6 +1940,11 @@ impl Checker {
                 self.use_dyn(bs.clone(), e.module, t.span)?;
                 return Ok(self.mk_dyn(bs));
             }
+            TypeKind::Work(t, w) => {
+                let t = self.ty(t, e)?;
+                let Ty::Future(x, held, _) = *self.types.get(t) else { return Err(self.diag(e.module, w.span, "NX-E0102", format!("este contrato es el de un trabajo `async`, y esto es `{}`", self.tname(t)))) };
+                return Ok(self.types.add(Ty::Future(x, held, Some(Pledge::of(w)))));
+            }
             TypeKind::Named(n, _) => return Err(self.diag(e.module, n.span, "NX-E0102", format!("aquí no hay ningún parámetro `{}`", n.name))),
         };
         let none = |s: &Self| if args.is_empty() { Ok(()) } else {
@@ -1967,7 +1973,7 @@ impl Checker {
             if n == "Future" {
                 if args.len() != 1 { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`Future` lleva 1 argumento de tipo, lo que dará, y hay {}", args.len()))); }
                 let x = self.ty(&args[0], e)?;
-                return Ok(self.types.add(Ty::Future(x, false)));
+                return Ok(self.types.add(Ty::Future(x, false, None)));
             }
         }
         match self.resolve_path(e.module, p)? {
@@ -2134,7 +2140,7 @@ impl Checker {
         let any = |mut ts: &mut dyn Iterator<Item = T>| Iterator::find_map(&mut ts, |t| self.region_in(t, which));
         match self.types.get(t) {
             Ty::Region(k) => which(*k).then_some(*k),
-            Ty::List(e) | Ty::Gen(_, e) | Ty::Future(e, _) | Ty::Held(e) => self.region_in(*e, which),
+            Ty::List(e) | Ty::Gen(_, e) | Ty::Future(e, ..) | Ty::Held(e) => self.region_in(*e, which),
             Ty::Adt(_, a) => any(&mut a.iter().copied()),
             Ty::Dyn(b) => any(&mut b.iter().flat_map(RBound::types)),
             Ty::Closure(i) => { let c = &self.closures[*i]; any(&mut c.caps.iter().map(|c| c.2).chain(c.params.iter().map(|p| p.1)).chain([c.ret])) }
@@ -2145,7 +2151,7 @@ impl Checker {
     pub fn carries(&self, t: T, c: usize) -> bool {
         match self.types.get(t) {
             Ty::Closure(i) => *i == c || self.closures[*i].caps.iter().any(|x| self.carries(x.2, c)),
-            Ty::List(e) | Ty::Future(e, _) => self.carries(*e, c),
+            Ty::List(e) | Ty::Future(e, ..) => self.carries(*e, c),
             Ty::Adt(_, a) => a.iter().any(|x| self.carries(*x, c)),
             _ => false,
         }
@@ -2156,7 +2162,7 @@ impl Checker {
             Ty::Region(_) => self.types.add(Ty::Region(0)),
             Ty::List(e) => { let e = self.erased(e); self.types.add(Ty::List(e)) }
             Ty::Gen(f, e) => { let e = self.erased(e); self.types.add(Ty::Gen(f, e)) }
-            Ty::Future(e, _) => { let e = self.erased(e); self.types.add(Ty::Future(e, false)) }
+            Ty::Future(e, _, p) => { let e = self.erased(e); self.types.add(Ty::Future(e, false, p)) }
             Ty::Held(e) => { let e = self.erased(e); self.types.add(Ty::Held(e)) }
             Ty::Adt(a, args) => { let args = args.into_iter().map(|t| self.erased(t)).collect(); self.types.add(Ty::Adt(a, args)) }
             Ty::Dyn(bs) => { let bs = bs.iter().map(|b| b.map(&mut |t| Some(self.erased(t))).unwrap()).collect(); self.mk_dyn(bs) }
@@ -2271,8 +2277,8 @@ impl Checker {
         if let Ty::Closure(i) = self.types.get(t) { let c = &self.closures[*i]; return Some((c.params.clone(), c.ret, c.calls)); }
         self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { calls, params, ret, .. } => Some((params, ret, calls)), _ => None })
     }
-    /// ¿Vale `r` donde se espera `want`? Un trabajo que no depende de nadie vale por uno que podría.
-    pub fn gives(&self, r: T, want: T) -> bool { r == want || matches!((self.types.get(r), self.types.get(want)), (Ty::Future(a, false), Ty::Future(b, true)) if a == b) }
+    /// ¿Vale `r` donde se espera `want`? Un trabajo que no depende de nadie vale por uno que podría. Lo que prometa se mira al final.
+    pub fn gives(&self, r: T, want: T) -> bool { r == want || matches!((self.types.get(r), self.types.get(want)), (Ty::Future(a, x, _), Ty::Future(b, y, _)) if a == b && (*y || !*x)) }
     /// De quién son los préstamos que da o se queda llamar a `t`.
     pub fn call_flow(&mut self, t: T) -> Flow {
         if let Ty::Closure(i) = self.types.get(t) { return self.closures[*i].flow.clone(); }
@@ -2452,7 +2458,8 @@ impl Checker {
                 format!("fn({}) -> {}", p.join(", "), self.tname(c.ret))
             }
             Ty::Gen(_, i) => format!("generador de {}", self.tname(*i)),
-            Ty::Future(e, _) => format!("Future<{}>", self.tname(*e)),
+            Ty::Future(e, _, None) => format!("Future<{}>", self.tname(*e)),
+            Ty::Future(e, _, Some(p)) => format!("(Future<{}> {})", self.tname(*e), p.text()),
             Ty::Held(e) => self.tname(*e),
             Ty::Resource(n) => (*n).into(),
             Ty::Region(0) => "una región".into(),
@@ -2476,7 +2483,8 @@ impl Checker {
             Ty::List(e) => format!("List<{}>", self.full_name(*e)),
             Ty::Closure(c) => format!("closure#{}", self.closures[*c].func),
             Ty::Gen(f, _) => format!("gen#{f}"),
-            Ty::Future(e, _) => format!("Future<{}>", self.full_name(*e)),
+            Ty::Future(e, _, None) => format!("Future<{}>", self.full_name(*e)),
+            Ty::Future(e, _, Some(p)) => format!("(Future<{}> {})", self.full_name(*e), p.text()),
             _ => self.tname(t),
         }
     }
@@ -2520,7 +2528,7 @@ impl Checker {
                 Ty::Adt(a, args) if Some(a) == self.special.raw => TyDef::Raw(args[0]),
                 Ty::Adt(a, args) if Some(a) == self.special.shared => TyDef::Shared(args[0]),
                 Ty::Adt(a, args) if Some(a) == self.special.common => TyDef::Common(args[0]),
-                Ty::Future(e, _) => TyDef::Future(e),
+                Ty::Future(e, ..) => TyDef::Future(e),
                 Ty::Held(e) => TyDef::Held(e),
                 Ty::Adt(a, args) if let Some(cols) = self.columns(i as T) => {
                     let Ty::Adt(row, _) = *self.types.get(args[0]) else { unreachable!() };

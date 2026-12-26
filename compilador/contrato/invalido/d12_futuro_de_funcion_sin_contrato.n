@@ -1,0 +1,4 @@
+// D11 §5.3. El trabajo que da una función recibida dice qué promete, aunque nada sea público.
+//! NX-E1202 `Future<I64>`
+fn Pedir<F: Call() -> Future<I64> with {call(unrestricted)}>(f: view F) { Drop(f()); }
+fn Main() { }

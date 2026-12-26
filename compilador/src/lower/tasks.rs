@@ -15,6 +15,10 @@ pub(super) struct Crew {
     depth: usize,
 }
 
+/// La función que ejecuta un trabajo `async`, cuando se sabe. `at`: dónde se preparó, si fue en esta función.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Known { pub f: F, pub node: Node, pub at: Option<Span> }
+
 const PENDING: &str = "lo usa un trabajo `async` que todavía no ha acabado";
 
 impl Crew { pub(super) fn open(&self, regions: &[u32]) -> bool { regions.contains(&self.region) } }
@@ -80,7 +84,7 @@ impl Lower<'_> {
     }
     /// Lo que presta no puede ir a donde dure más que lo prestado. `other`: qué se dice de una closure.
     pub(super) fn no_refs<X>(&self, t: T, s: Span, other: &str) -> Out<X> {
-        fn future(c: &Checker, t: T) -> bool { match c.types.get(t) { Ty::Future(_, h) => *h, Ty::List(e) => future(c, *e), Ty::Adt(_, a) => a.iter().any(|x| future(c, *x)), _ => false } }
+        fn future(c: &Checker, t: T) -> bool { match c.types.get(t) { Ty::Future(_, h, _) => *h, Ty::List(e) => future(c, *e), Ty::Adt(_, a) => a.iter().any(|x| future(c, *x)), _ => false } }
         if future(self.c, t) { return self.err(s, "NX-E1205", "este trabajo `async` usa variables de esta función, y podría durar más que ellas").help2("espéralo aquí con `await`; o haz que su función reciba esos valores con `move`, y así son suyos; o, si son lo que recibe esta función y es lo que devuelve, dilo en su firma: `-> Future<T> from(x)`"); }
         self.err(s, "NX-E1104", other)
     }
@@ -102,7 +106,7 @@ impl Lower<'_> {
             return self.err(e.span, "NX-E1201", "`await` solo se usa dentro de una función `async`").help2("declárala `async fn`; desde una función normal, con `use std.task`: `task.Run(Trabajo())`");
         }
         let mark = self.borrows.len();
-        let w = want.map(|t| self.c.types.add(Ty::Future(t, false)));
+        let w = want.map(|t| self.c.types.add(Ty::Future(t, false, None)));
         let mut v = self.expr(x, w)?;
         if v.ty == NEVER { return Ok(v); }
         if self.is_handle(v.ty) {
@@ -111,13 +115,13 @@ impl Lower<'_> {
             let f = self.task_fn("Join");
             v = self.invoke(f, args, vec![IArg::Val(o)], e.span)?;
         }
-        let Ty::Future(t, _) = *self.c.types.get(v.ty) else {
+        let Ty::Future(t, ..) = *self.c.types.get(v.ty) else {
             let d = self.diag(x.span, "NX-E0102", format!("`await` espera un trabajo `async`, y esto es `{}`", self.n(v.ty)));
             return Err(if matches!(self.c.types.get(v.ty), Ty::Adt(..)) { d } else { d.help("quita `await`: el valor ya está") });
         };
         self.no_guards(mark, e.span, "a esperar")?;
         let Opnd::Local(f) = self.own(v, x.span)? else { unreachable!("futuro") };
-        let known = self.whose(f, e.span);
+        let (known, may) = self.whose(f, e.span);
         self.at = e.span;
         // Si han pedido que esta tarea acabe, no sigue: quien la lleva suelta su marco.
         let c = self.tmp(BOOL);
@@ -126,7 +130,7 @@ impl Lower<'_> {
         self.emit(Inst::Yield(Opnd::Const(Const::Unit)));
         self.patch(go);
         let top = self.here();
-        self.emit(Inst::Runs(known, false));
+        self.emit(Inst::Runs(known, false, may));
         self.emit(Inst::Poll(c, Place::local(f)));
         let done = self.br_false(Opnd::Local(c));
         self.emit(Inst::Yield(Opnd::Const(Const::Unit)));
@@ -138,14 +142,51 @@ impl Lower<'_> {
         self.borrows.truncate(mark);
         Ok(self.val(t, r))
     }
-    /// La función cuyo cuerpo ejecuta el futuro de este local, si se sabe. Lo apunta como una llamada.
-    fn whose(&mut self, l: L, s: Span) -> Option<F> {
-        let Some((f, node)) = self.futures.get(&l).copied() else {
-            self.draft.unknown(crate::own::ALLOC | crate::own::IO | crate::own::BLOCK, s, "hace un `Future` recibido, y no se sabe qué hace".into());
-            return None;
-        };
-        self.draft.calls.push((node, s));
-        Some(f)
+    /// La función cuyo cuerpo ejecuta el futuro de este local, si se sabe, y lo que puede hacer si no. Lo apunta como una llamada.
+    fn whose(&mut self, l: L, s: Span) -> (Option<F>, u8) {
+        if let Some(k) = self.futures.get(&l).copied() {
+            self.draft.calls.push((k.node, s));
+            return (Some(k.f), 0);
+        }
+        let may = crate::own::ANY & if let Ty::Future(_, _, Some(p)) = self.c.types.get(self.locals[l as usize].ty) { !p.resume } else { u8::MAX };
+        self.draft.unknown(may, s, crate::own::HIRED.into());
+        (None, may)
+    }
+    /// Un trabajo de tipo `have` se da donde se espera uno que cumpla `want`: se mira al final, cuando se sepa qué hace cada función.
+    pub(super) fn pledged(&mut self, have: T, known: Option<Known>, want: Pledge, s: Span) {
+        let Ty::Future(_, _, old) = *self.c.types.get(have) else { return };
+        if old == Some(want) { return; }
+        let (open, inner) = (self.env.open, !self.env.open && !self.env.args.is_empty());
+        for (op, mask) in want.each() {
+            if mask == 0 { continue; }
+            let at = |why: Option<String>| At::Work { file: self.file, at: s, op, why, inner };
+            let (who, at) = match (old, known) {
+                (Some(p), _) => {
+                    let less = mask & !p.each().iter().find(|x| x.0 == op).unwrap().1;
+                    (Node::Bits(less), at(Some(format!("el suyo no promete `{}`", crate::own::words(!less)))))
+                }
+                // Sale de otra función, así que su marco ya se reservó.
+                (None, Some(Known { at: None, .. })) if op == "create" => (Node::Bits(crate::own::ALLOC), at(Some("lo da una función, y su marco sale de ella".into()))),
+                (None, Some(Known { at: Some(x), .. })) if op == "create" => (Node::Frame(self.file, x.start, x.end), at(None)),
+                (None, Some(k)) if op == "resume" => (k.node, at(None)),
+                (None, Some(Known { node: Node::Asked(f), .. })) => {
+                    let d = &self.c.fns[f].decl;
+                    let said = d.with.as_ref().and_then(|w| w.ops.iter().find(|x| x.0.name == op)).map_or(0, |x| crate::own::bits(&x.1));
+                    (Node::Bits(mask & !said), at(Some(format!("viene de `{}`, y ese trait no lo promete de `{op}`: escríbelo en su firma con `with`", d.name.name))))
+                }
+                // Lo que suelta su marco se sabe cuando está hecha.
+                (None, Some(k)) => {
+                    if open { continue; }
+                    let at = at(None);
+                    match self.c.funcs.get(k.f as usize).and_then(|f| f.as_ref()?.task?.closer) {
+                        Some(c) => (Node::Made(c), at),
+                        None => { self.c.late.entry(k.f).or_default().push((mask, at)); continue; }
+                    }
+                }
+                (None, None) => (Node::Bits(if op == "create" { crate::own::ALLOC } else { crate::own::ANY | crate::own::SUSPEND }), at(Some("de este no se sabe cuál es, porque su tipo no lleva contrato".into()))),
+            };
+            self.c.promises.push(Promise { who, mask, at });
+        }
     }
 
     /// `with m.Lock() as v { … }`: nadie más lo abre hasta el final del bloque.
@@ -262,7 +303,7 @@ impl Lower<'_> {
         }
         let w = self.expr(value, None)?;
         if w.ty == NEVER { return Ok(Some(w)); }
-        let Ty::Future(t, _) = *self.c.types.get(w.ty) else { return self.err(value.span, "NX-E0102", format!("`Spawn` recibe un trabajo `async` y hay `{}`", self.n(w.ty))).help2(&format!("llama a una función `async` sin esperarla: `{name}.Spawn(Trabajo())`")); };
+        let Ty::Future(t, ..) = *self.c.types.get(w.ty) else { return self.err(value.span, "NX-E0102", format!("`Spawn` recibe un trabajo `async` y hay `{}`", self.n(w.ty))).help2(&format!("llama a una función `async` sin esperarla: `{name}.Spawn(Trabajo())`")); };
         if self.c.has_refs(t) { return self.no_refs(t, value.span, "una tarea no puede dar una closure que presta variables"); }
         let Some(k) = self.crews.iter().position(|c| c.region == id) else { return self.err(e.span, "NX-E1201", format!("`{name}` no se abrió en esta función `async`: sus tareas acabarían después")).help2("lanza la tarea donde se abre la región"); };
         let Opnd::Local(f) = self.held(w, false, value.span)? else { unreachable!("futuro") };
@@ -281,9 +322,9 @@ impl Lower<'_> {
         self.borrows.truncate(mark);
         self.spawned.extend(used.into_iter().map(|b| (id, Borrow { owner: None, why: "lo usa una tarea hasta el final de su región", ..b })));
         self.crews[k].used = true;
-        let known = self.whose(f, e.span);
+        let (known, may) = self.whose(f, e.span);
         self.at = e.span;
-        self.emit(Inst::Runs(known, true));
+        self.emit(Inst::Runs(known, true, may));
         let g = self.crews[k].local;
         let launch = self.task_fn(if self.crews[k].far { "LaunchFar" } else { "Launch" });
         self.invoke(launch, vec![t, v.ty], vec![IArg::Ref(Place::local(g)), IArg::Ref(place), IArg::Val(Opnd::Local(f))], e.span).map(Some)

@@ -1,0 +1,6 @@
+// D12 §4. En una genérica cuenta lo que promete el trait de su trabajo, sin esperar a saber el tipo.
+//! NX-E0415 `(move f).Dame()`
+trait Fuente { async fn Dame(self: move) -> I64 with {create(unrestricted), resume(no_alloc), cancel(no_io), drop(no_io)}; }
+fn Soltar(t: move (Future<I64> with {create(unrestricted), resume(no_io), cancel(no_io), drop(no_io)})) { Drop(t); }
+fn Usar<F: Fuente>(f: move F) { Soltar((move f).Dame()); }
+fn Main() { }

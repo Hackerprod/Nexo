@@ -6,7 +6,7 @@ use crate::ast::AdtBody;
 use crate::check::*;
 use crate::dynamic::What;
 use crate::ir::*;
-use crate::own::{At, Node, Promise};
+use crate::own::{Node, Promise};
 use crate::types::*;
 use std::collections::{HashMap, HashSet};
 
@@ -151,7 +151,7 @@ impl Checker {
             let id = self.funcs.len() as F;
             self.hooks.done.insert(id);
             self.funcs.push(Some(b.finish(name)));
-            for (w, m) in self.late.remove(&(f as F)).unwrap_or_default() { self.promises.push(Promise { who: Node::Made(id), mask: crate::own::mask(Some(&w)), at: At::With(m, w) }); }
+            for (mask, at) in self.late.remove(&(f as F)).unwrap_or_default() { self.promises.push(Promise { who: Node::Made(id), mask, at }); }
             self.funcs[f].as_mut().unwrap().task.as_mut().unwrap().closer = Some(id);
         }
         new

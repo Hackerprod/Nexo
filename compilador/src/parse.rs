@@ -65,6 +65,8 @@ pub enum Lack {
     Bound,
     /// `Call…` en algo público, con un `with` que no dice estas operaciones.
     Partial(Vec<&'static str>),
+    /// Un `Future<T>` del que no se puede saber cuál es, sin contrato o sin alguna de sus cuatro operaciones.
+    Work(Vec<&'static str>),
 }
 impl Gap {
     /// `holds`: lo que la función cumple hoy, si se sabe.
@@ -77,6 +79,8 @@ impl Gap {
                 _ => format!("detrás del resultado, escribe `with unrestricted`: no promete nada. {ORDER}"),
             }),
             Lack::Async(n) => d("NX-E1202", format!("`{n}` es `async` y pública: su contrato dice qué promete cada operación, `create`, `resume`, `cancel` y `drop`")).help(format!("escribe `{}`{}. Donde prometa algo, ponlo en vez de `unrestricted`. {ORDER}", self.whole, holds.filter(|h| *h != "unrestricted").map_or(String::new(), |h| format!("; hoy, `resume` cumple `{h}`")))),
+            Lack::Work(ops) if ops.is_empty() => d("NX-E1202", "aquí no se sabe qué trabajo `async` llegará, así que su tipo dice qué promete".into()).help(format!("escribe `{}`, o lo que exijas en vez de `unrestricted`. {ORDER}", self.whole)),
+            Lack::Work(ops) => d("NX-E1202", format!("el contrato de un trabajo `async` dice las cuatro operaciones, y falta {}", ops.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(", "))).help(format!("escribe `{}`, o lo que exijas en vez de `unrestricted`. {ORDER}", self.whole)),
             Lack::Bound => d("NX-E0417", "esta función recibida no dice qué promete".into()).help(format!("detrás de su resultado, escribe `{}`, o lo que exijas en vez de `unrestricted`. {ORDER}", self.whole)),
             Lack::Partial(ops) => d("NX-E1112", format!("en algo público, el contrato de una función recibida dice las cuatro operaciones, y falta {}", ops.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(", "))).help(format!("escribe `{}`, o lo que exijas en vez de `unrestricted`. {ORDER}", self.whole)),
         }
@@ -94,13 +98,13 @@ const BOUND: [&str; 4] = ["create", "copy", "call", "drop"];
 fn open_map(ops: &[&str]) -> String { format!(" {}", written(None, ops)) }
 
 fn parse_file(file: u32, toks: Vec<Token>) -> (Vec<Decl>, Vec<(u32, Mark)>, Vec<Diag>, Vec<Gap>) {
-    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: false, bad: vec![], public: false, gaps: vec![] };
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: false, bad: vec![], public: false, stored: false, gaps: vec![] };
     let mut out = vec![];
     while !p.at_eof() {
         let (start, from) = (p.start(), p.i);
         match p.decl() {
             Ok(d) => out.push(d),
-            Err(e) => { p.bad.push(*e); (p.depth, p.public) = (0, false); if p.next_decl(from) { continue; } break; }
+            Err(e) => { p.bad.push(*e); (p.depth, p.public, p.stored) = (0, false, false); if p.next_decl(from) { continue; } break; }
         }
         let bare = match out.last().unwrap() {
             Decl::Fn(f) => f.body.is_none(),
@@ -126,7 +130,7 @@ pub struct Entry {
 }
 
 pub fn parse_entry(file: u32, toks: Vec<Token>) -> R<Entry> {
-    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: true, bad: vec![], public: false, gaps: vec![] };
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: true, bad: vec![], public: false, stored: false, gaps: vec![] };
     let mut out = Entry { decls: vec![], stmts: vec![], shows: false, open: false };
     loop {
         if !p.bad.is_empty() { return Err(Box::new(p.bad.swap_remove(0))); }
@@ -169,12 +173,13 @@ pub fn parse_entry(file: u32, toks: Vec<Token>) -> R<Entry> {
 
 /// Dónde está escrito un contrato `with`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Contract { Fn, Async, Closure, Bound }
+enum Contract { Fn, Async, Closure, Bound, /** El de `(Future<T> with { … })`. */ Work }
 
 /// `loose`: el final del texto también termina una sentencia.
 /// `bad`: errores que no impidieron seguir leyendo.
-/// `public`: lo que se lee es parte de algo público. `gaps`: contratos que faltan.
-struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)>, loose: bool, bad: Vec<Diag>, public: bool, gaps: Vec<Gap> }
+/// `public`: lo que se lee es parte de algo público. `stored`: es el tipo de algo que se guarda, o lo que da una función
+/// recibida. `gaps`: contratos que faltan.
+struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)>, loose: bool, bad: Vec<Diag>, public: bool, stored: bool, gaps: Vec<Gap> }
 
 /// Las operaciones de `ops` que `w` no dice, y cómo se añaden, cada una en su sitio.
 fn missing(w: &With, ops: &[&'static str]) -> Option<(Vec<&'static str>, Vec<(u32, u32, String)>)> {
@@ -342,6 +347,13 @@ impl P {
         self.public = was;
         Ok(x)
     }
+    /// El tipo de algo que se guarda, o de lo que da una función recibida: ahí un `Future` puede ser cualquiera.
+    fn kept_ty(&mut self) -> R<Type> {
+        let was = std::mem::replace(&mut self.stored, true);
+        let t = self.ty()?;
+        self.stored = was;
+        Ok(t)
+    }
     fn decl_open(&mut self) -> R<Decl> {
         let start = self.start();
         let mut derives = vec![];
@@ -421,7 +433,7 @@ impl P {
                         return self.err_here("un campo guarda su propio valor: no lleva `view`, `edit` ni `move`");
                     }
                     let seen = self.public && public;
-                    let ty = self.within(seen, Self::ty)?;
+                    let ty = self.within(seen, Self::kept_ty)?;
                     if self.is("=") {
                         let t = &self.toks[self.i];
                         let d = Diag::new(self.file, t.start, t.end, "NX-E0002", format!("el campo `{}` no puede llevar un valor por defecto", name.name)).help("dáselo al crearlo, o escribe una función que devuelva el struct ya relleno: sus parámetros sí pueden llevarlo");
@@ -462,7 +474,7 @@ impl P {
                                 self.bad.push(*d);
                                 self.i += 2;
                             }
-                            payload.push(self.ty()?);
+                            payload.push(self.kept_ty()?);
                             if !self.eat(",") { break; }
                         }
                         self.need(")")?;
@@ -853,7 +865,7 @@ impl P {
                 self.restrictions(&mut list)?;
                 self.need(")")?;
                 if ops.iter().any(|x| x.name == op.name) { return Err(at(self, op.span, format!("`{}` está dos veces", op.name))); }
-                if op.name == if place == Contract::Async { "resume" } else { "call" } { items = list.clone(); }
+                if op.name == if matches!(place, Contract::Async | Contract::Work) { "resume" } else { "call" } { items = list.clone(); }
                 parts.push((op.clone(), list));
                 ops.push(op);
                 self.trailing("}");
@@ -864,8 +876,8 @@ impl P {
             if ops.is_empty() { return Err(at(self, whole, "este contrato está vacío".into()).help("di qué promete: `with { call(no_io) }`")); }
             for op in &ops {
                 match (op.name.as_str(), place) {
-                    ("create" | "resume" | "cancel" | "drop", Contract::Async) => {}
-                    (_, Contract::Async) => return Err(at(self, op.span, format!("`{}` no es una operación de una función `async`", op.name)).help("sus operaciones son `create`, `resume`, `cancel` y `drop`")),
+                    ("create" | "resume" | "cancel" | "drop", Contract::Async | Contract::Work) => {}
+                    (_, Contract::Async | Contract::Work) => return Err(at(self, op.span, format!("`{}` no es una operación de {}", op.name, if place == Contract::Work { "un trabajo `async`" } else { "una función `async`" })).help("sus operaciones son `create`, `resume`, `cancel` y `drop`")),
                     ("call", _) => {}
                     ("create" | "copy" | "drop", Contract::Closure | Contract::Bound) => {}
                     _ => return Err(at(self, op.span, format!("`{}` no es una operación de {}", op.name, if place == Contract::Fn { "una función" } else { "una closure" })).help(if place == Contract::Fn { "aquí solo cabe `call`" } else { "sus operaciones son `create`, `copy`, `call` y `drop`" })),
@@ -878,6 +890,7 @@ impl P {
             }
         } else {
             self.restrictions(&mut items)?;
+            if place == Contract::Work { return Err(at(self, self.span(start), "el contrato de un trabajo recibido dice a qué operación se refiere".into()).help("escribe `with {create(…), resume(…), cancel(…), drop(…)}`")); }
             if place == Contract::Bound { return Err(at(self, self.span(start), "el contrato de una función recibida dice a qué operación se refiere".into()).help("escribe `with { call(…) }`")); }
         }
         for (i, x) in items.iter().enumerate() {
@@ -935,7 +948,7 @@ impl P {
                     }
                 }
                 self.need(")")?;
-                let ret = if self.eat("->") { self.ty()? } else { Type { kind: TypeKind::Unit, span: self.span(start) } };
+                let ret = if self.eat("->") { self.kept_ty()? } else { Type { kind: TypeKind::Unit, span: self.span(start) } };
                 let origins = self.provenance()?;
                 let with = self.with_clause(Contract::Bound, self.public)?;
                 let (span, at) = (self.span(start), self.prev_end());
@@ -983,9 +996,7 @@ impl P {
         self.enter()?;
         let start = self.start();
         let kind = if self.eat("(") {
-            if !self.is(")") { return self.unsupported("un tipo entre paréntesis (tupla o `Future`)"); }
-            self.bump();
-            TypeKind::Unit
+            if self.eat(")") { TypeKind::Unit } else if self.word("Future") { self.work()? } else { return self.unsupported("un tipo entre paréntesis, que no sea `(Future<T> with { … })`"); }
         } else if self.kw("fn") {
             return self.err_here("una función no es un tipo que se pueda escribir").map_err(|d| d.help("recíbela con un parámetro de tipo: `fn Usar<F: Call(view I64) -> I64>(f: view F)`, y dentro `f(3)`. Con `CallMut` puede cambiar lo que captura. Para guardar varias distintas juntas, `dyn (Call(view I64) -> I64)`"));
         } else if self.eat_kw("dyn") {
@@ -1008,10 +1019,34 @@ impl P {
                 loop { args.push(self.type_arg()?); if !self.eat(",") { break; } }
                 self.close_angle()?;
             }
+            if (self.public || self.stored) && p.len() == 1 && p[0].name == "Future" {
+                let at = self.prev_end();
+                self.gaps.push(Gap { span: self.span(start), edits: vec![(start, start, "(".into()), (at, at, format!("{})", open_map(&ASYNC)))], whole: format!("(Future<…>{})", open_map(&ASYNC)), kind: Lack::Work(vec![]) });
+            }
             TypeKind::Path(p, args)
         };
         self.depth -= 1;
         Ok(Type { kind, span: self.span(start) })
+    }
+
+    /// Lo que sigue a `(` en `(Future<T> with { … })`.
+    fn work(&mut self) -> R<TypeKind> {
+        let from = self.start();
+        self.bump();
+        if !self.is("<") { return self.expected("`<`, y detrás lo que dará el trabajo: `(Future<I64> with { … })`"); }
+        self.need_as("<", Mark::Angle)?;
+        let arg = self.type_arg()?;
+        self.close_angle()?;
+        let name = Ident { name: "Future".into(), span: Span { start: from, end: from + 6 } };
+        let of = Type { kind: TypeKind::Path(vec![name], vec![arg]), span: self.span(from) };
+        let Some(with) = self.with_clause(Contract::Work, true)? else {
+            let d = self.err_here::<TypeKind>("los paréntesis de un `Future` son para su contrato").unwrap_err();
+            return Err(d.help(format!("escribe `(Future<…>{})`, o quita los paréntesis", open_map(&ASYNC))));
+        };
+        if let Some((lost, edits)) = missing(&with, &ASYNC) { self.gaps.push(Gap { span: with.span, edits, whole: written(Some(&with), &ASYNC), kind: Lack::Work(lost) }); }
+        if !self.is(")") { return self.expected("`)`"); }
+        self.bump();
+        Ok(TypeKind::Work(Box::new(of), with))
     }
 
     /// Un tipo, `Item: I64` o `tamano: 4`.
@@ -1504,7 +1539,7 @@ impl P {
                     out.push(match p {
                         Part::Text(s) => StrPart::Text(s),
                         Part::Hole(toks) => {
-                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![], loose: false, bad: vec![], public: false, gaps: vec![] };
+                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![], loose: false, bad: vec![], public: false, stored: false, gaps: vec![] };
                             let e = sub.expr()?;
                             self.bad.append(&mut sub.bad);
                             self.gaps.append(&mut sub.gaps);

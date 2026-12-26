@@ -112,6 +112,8 @@ pub enum Node {
     Bits(u8),
     /// Un método de un trait, sin saber de qué tipo: lo que no promete.
     Asked(usize),
+    /// Preparar el trabajo `async` de este sitio: archivo, principio y final. Reserva si su marco sale de la función.
+    Frame(u32, u32, u32),
 }
 /// Lo que hace un cuerpo genérico, sin saber sus tipos.
 #[derive(Default, Clone, Debug)]
@@ -122,6 +124,8 @@ pub struct Draft {
     /// Los sitios que reservan sea cual sea el tipo, y lo que está dentro de un bucle: para `cost.rs`.
     pub points: Vec<(Span, crate::cost::Cause)>,
     pub again: std::collections::HashSet<(u32, u32)>,
+    /// Dónde prepara un trabajo `async` cuyo marco se reserva.
+    pub frames: Vec<(u32, u32, u32)>,
 }
 impl Draft {
     /// Algo que podría hacer cualquiera de estos efectos.
@@ -138,6 +142,9 @@ pub enum At {
     Span(u32, Span),
     /// Una función que se entrega, y la operación de la que su cota pide algo: `create`, `copy` o `drop`.
     Op(u32, Span, &'static str),
+    /// Un trabajo `async` que se da donde se espera uno con contrato, y la operación que promete algo. `why`: si no se sabe cuál
+    /// es, por qué no vale. `inner`: en una versión de una función genérica, que solo falla por lo que le dieron.
+    Work { file: u32, at: Span, op: &'static str, why: Option<String>, inner: bool },
     /// Una constante o un valor por defecto.
     Const(u32, Span),
     Guard(Loc),
@@ -147,7 +154,7 @@ pub enum At {
 #[derive(Clone, Debug)]
 pub struct Promise { pub who: Node, pub mask: u8, pub at: At }
 
-const ANY: u8 = ALLOC | IO | BLOCK;
+pub const ANY: u8 = ALLOC | IO | BLOCK;
 
 /// Efectos de una instrucción por sí misma, y a quién llama.
 pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node>) -> u8 {
@@ -172,11 +179,13 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::Next(_, p) => { let t = c.place_ty(locals, p); if let Ty::Gen(g, _) = *c.types.get(t) { to.push(Node::Made(g)); } SUSPEND }
         Inst::Yield(_) => SUSPEND,
         Inst::MakeFuture(_, _, _, cell) => if cell.is_some() { 0 } else { ALLOC },
-        Inst::Runs(f, waits) => { if let Some(f) = f { to.push(Node::Made(*f)); } (if f.is_some() { 0 } else { ANY }) | if *waits { SUSPEND } else { 0 } }
+        Inst::Runs(f, waits, may) => { if let Some(f) = f { to.push(Node::Made(*f)); } (if f.is_some() { 0 } else { *may }) | if *waits { SUSPEND } else { 0 } }
         Inst::Lock(..) => BLOCK,
         Inst::Drop(p) if let Some(f) = left_open(c, locals, p) => { to.push(Node::Made(f)); 0 }
         // El marco: lo que tenía se suelta antes, parte por parte.
         Inst::Drop(p) if let Ty::Gen(f, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && c.funcs.get(f as usize).is_some_and(|f| f.as_ref().is_some_and(|f| f.task.is_some())) => 0,
+        // En un marco que se suelta a medias puede haber empezado: es cancelarlo. En lo demás, nadie lo ha avanzado todavía.
+        Inst::Drop(p) if let Ty::Future(_, _, Some(x)) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && matches!(c.types.get(locals[p.base as usize].ty), Ty::Gen(..)) => ANY & !(x.cancel & x.drop),
         Inst::Drop(p) => { let t = c.place_ty(locals, p); closing(c, t, &mut vec![], to) }
         Inst::Call(_, g, _) => { to.push(Node::Made(*g)); 0 }
         // Lo que diga su contrato: en un `unsafe mod` se cree lo que está escrito.
@@ -219,6 +228,7 @@ pub fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> 
         // Cuando el programa ya está entero, cerrarlo es una llamada, y se cuenta allí.
         Ty::Dyn(_) if c.physical => return 0,
         Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => return if c.copyable(t) { 0 } else { ANY & !c.call_rest(t).drop },
+        Ty::Future(_, _, Some(x)) => return ANY & !x.drop,
         // No se sabe hasta dónde llegó ni qué tiene abierto.
         Ty::Future(..) => return ANY,
         Ty::List(e) => vec![e],
@@ -263,6 +273,7 @@ pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
         let mut to = vec![];
         let e = effects_of(c, &f.locals, i, &mut to);
         let at = Span { start: f.locs[k].start, end: f.locs[k].end };
+        if let Inst::MakeFuture(_, _, _, None) = i { draft.frames.push((f.locs[k].file, at.start, at.end)); }
         draft.calls.extend(to.into_iter().filter(|n| !matches!(n, Node::Made(_))).map(|n| (n, at)));
         match subject(c, &f.locals, i) {
             Some(t) if e != 0 && (c.types.has_param(t) || c.has_dyn(t)) => {
@@ -311,12 +322,15 @@ pub struct Effects<'c> {
     pub all: Vec<u8>,
     /// Lo mismo, de cada definición genérica.
     pub drafts: HashMap<Node, u8>,
+    /// Dónde se prepara un trabajo cuyo marco se reserva.
+    frames: std::collections::HashSet<(u32, u32, u32)>,
 }
 
 impl Effects<'_> {
     fn node(&self, n: Node) -> u8 {
         match n {
             Node::Bits(b) => b,
+            Node::Frame(f, s, e) => if self.frames.contains(&(f, s, e)) { ALLOC } else { 0 },
             Node::Asked(f) => !mask(self.c.fns[f].decl.with.as_ref()) & ALL,
             Node::Made(f) => self.all.get(f as usize).copied().unwrap_or(0),
             Node::Closure(i) if (self.c.closures[i].func as usize) < self.all.len() => self.all[self.c.closures[i].func as usize],
@@ -331,7 +345,7 @@ impl Effects<'_> {
             Node::Fn(f) => format!("`{}{}`", self.c.fns[f].prefix, self.c.fns[f].decl.name.name),
             Node::Closure(_) => "una closure".into(),
             Node::Asked(f) => format!("`{}.{}`", self.c.traits[self.c.trait_of(f).unwrap()].name, self.c.fns[f].decl.name.name),
-            Node::Bits(_) | Node::Needs(_) => "lo que recibe".into(),
+            Node::Bits(_) | Node::Needs(_) | Node::Frame(..) => "lo que recibe".into(),
         }
     }
     /// El camino hasta quien tiene el efecto: «llama a `B`, que llama a `C`, que reserva memoria en x.n:3».
@@ -354,6 +368,7 @@ impl Effects<'_> {
                     let at = self.first[&(f as usize, b)];
                     let (file, text) = &self.c.files[at.file as usize];
                     let place = if at.end > 0 && !file.starts_with("std/") { format!(" en {file}:{}", crate::diag::position(text, at.start).0) } else { String::new() };
+                    if let Some(x) = self.c.funcs[f as usize].as_ref().and_then(|f| vague(self.c, f, at)) { return link(&format!("{x}{place}")); }
                     let unshares = b == ALLOC && self.c.funcs[f as usize].as_ref().is_some_and(|f| f.code.iter().zip(&f.locs).any(|(i, l)| *l == at && matches!(i, Inst::Unique(_))));
                     // El marco de un trabajo que no se queda donde se prepara: `frames.rs`.
                     let frame = self.c.funcs[f as usize].as_ref().filter(|_| b == ALLOC).and_then(|f| f.code.iter().zip(&f.locs).find_map(|(i, l)| if let (Inst::MakeFuture(_, g, _, None), true) = (i, *l == at) { Some(*g) } else { None }));
@@ -373,9 +388,20 @@ impl Effects<'_> {
     }
 }
 
+/// Lo que hay en ese sitio, si es un trabajo recibido: sin contrato no se sabe qué hace, y con él, puede hacer lo que no prometa.
+fn vague(c: &Checker, f: &Func, at: Loc) -> Option<String> {
+    f.code.iter().zip(&f.locs).filter(|x| *x.1 == at).find_map(|(i, _)| match i {
+        Inst::Runs(None, ..) => Some(HIRED.to_owned()),
+        Inst::Drop(p) if p.proj.is_empty() && matches!(c.types.get(f.locals[p.base as usize].ty), Ty::Future(..)) => Some(LEFT.to_owned()),
+        _ => None,
+    })
+}
+pub const HIRED: &str = "hace un trabajo recibido, y su tipo no lo promete: pídelo con `resume(…)` en `(Future<…> with {…})`";
+pub const LEFT: &str = "suelta un trabajo recibido, y su tipo no lo promete: pídelo con `drop(…)` en `(Future<…> with {…})`";
+
 /// Lo que hace cada función del programa, también por medio de las que llama.
 pub fn measure(c: &mut Checker) -> Effects<'_> {
-    let (mut own, mut calls, mut first) = (vec![], vec![], HashMap::new());
+    let (mut own, mut calls, mut first, mut frames) = (vec![], vec![], HashMap::new(), std::collections::HashSet::new());
     // Una constante se calcula al compilar: usarla solo cuesta montar otra vez su valor.
     let fixed: Vec<Option<bool>> = { let mut v = vec![None; c.funcs.len()]; for k in 0..c.consts.len() { if let Some(f) = c.consts[k].func { v[f as usize] = Some(builds(c, c.consts[k].decl_ty)); } } v };
     for k in 0..c.funcs.len() {
@@ -384,6 +410,7 @@ pub fn measure(c: &mut Checker) -> Effects<'_> {
             let dead = doomed(c, &f);
             for (n, i) in f.code.iter().enumerate() {
                 if dead[n] { continue; }
+                if let Inst::MakeFuture(_, _, _, None) = i { let l = f.locs[n]; frames.insert((l.file, l.start, l.end)); }
                 let x = effects_of(c, &f.locals, i, &mut to);
                 for b in EACH { if x & b != 0 { first.entry((k, b)).or_insert(f.locs[n]); } }
                 e |= x;
@@ -399,6 +426,7 @@ pub fn measure(c: &mut Checker) -> Effects<'_> {
         calls.push(to.into_iter().filter_map(|n| if let Node::Made(f) = n { Some(f) } else { None }).collect::<Vec<_>>());
     }
     let c = &*c;
+    frames.extend(c.drafts.values().flat_map(|d| &d.frames));
     let mut all = own.clone();
     loop {
         let mut changed = false;
@@ -409,7 +437,7 @@ pub fn measure(c: &mut Checker) -> Effects<'_> {
         }
         if !changed { break; }
     }
-    let mut fx = Effects { c, own, first, calls, all, drafts: c.drafts.iter().map(|(n, d)| (*n, d.bits)).collect() };
+    let mut fx = Effects { c, own, first, calls, all, drafts: c.drafts.iter().map(|(n, d)| (*n, d.bits)).collect(), frames };
     loop {
         let next: HashMap<Node, u8> = c.drafts.iter().map(|(n, d)| (*n, d.calls.iter().fold(fx.drafts[n], |e, g| e | fx.node(g.0)))).collect();
         if next == fx.drafts { return fx; }
@@ -507,9 +535,9 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     let made: HashMap<F, usize> = c.instances.iter().filter(|x| !x.0.1.is_empty()).map(|((f, _), i)| (*i, *f)).collect();
     // Una genérica que cumple con lo que piden sus cotas solo puede fallar porque alguien le dio lo que no las cumple.
     let blameless = |p: &Promise| matches!(p.who, Node::Made(i) if made.get(&i).is_some_and(|f| fx.drafts.contains_key(&Node::Fn(*f)) && fx.node(Node::Fn(*f)) & p.mask == 0));
-    let given = c.promises.iter().any(|p| matches!(p.at, At::Span(..) | At::Op(..)) && fx.node(p.who) & p.mask != 0);
+    let given = c.promises.iter().any(|p| matches!(p.at, At::Span(..) | At::Op(..) | At::Work { inner: false, .. }) && fx.node(p.who) & p.mask != 0);
     for p in &c.promises {
-        if given && matches!(p.at, At::With(..)) && blameless(p) { continue; }
+        if given && (matches!(p.at, At::With(..)) && blameless(p) || matches!(p.at, At::Work { inner: true, .. })) { continue; }
         // Sin regiones en el programa, nadie puede ocupar sitio en una.
         let bad = fx.node(p.who) & p.mask & if c.special.region.is_none() { !REGION } else { u8::MAX };
         if bad == 0 { continue; }
@@ -528,6 +556,14 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
                 "copy" => "no captures listas, o quita lo que exige la cota".into(),
                 _ => "no captures lo que hace algo al cerrarse, o quita lo que exige la cota".into(),
             })),
+            At::Work { file, at, op, why, .. } => {
+                let does = match *op { "create" => "prepararlo", "resume" => "hacerlo", "cancel" => "cancelarlo", _ => "soltarlo" };
+                let why = match why { Some(w) => w.clone(), None if *op == "create" => "su marco se reserva aquí".into(), None => fx.why(p.who, first) };
+                out.push(*Diag::new(*file, at.start, at.end, code(first), format!("aquí se espera un trabajo con `{op}({})`, y {does} no lo cumple: {why}", word(first))).help(match *op {
+                    "create" => "prepararlo no reserva si se espera o se suelta en la misma función, o en otra que no se lo lleve; si se devuelve o se guarda, quita `no_alloc` de `create`".into(),
+                    _ => format!("evita esa parte, o quita `{}` de `{op}` en el tipo que se espera", word(first)),
+                }));
+            }
             At::Const(file, s) => out.push(*Diag::new(*file, s.start, s.end, "NX-E1316", format!("esto se calcula al compilar y {}", fx.why(p.who, first))).help("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")),
             // Con otro tipo dentro ya se dijo.
             At::Storage(file, s, _) if out.iter().any(|d| (d.file, d.start, d.code) == (*file, s.start, "NX-E1603")) => {}

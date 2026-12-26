@@ -144,7 +144,7 @@ pub struct Lower<'c> {
     /// A dónde apunta cada puntero sin sitio propio.
     origins: std::collections::HashMap<L, L>,
     /// Qué función ejecuta cada futuro, si se sabe.
-    futures: std::collections::HashMap<L, (F, Node)>,
+    futures: std::collections::HashMap<L, tasks::Known>,
     /// Los tipos de lo que se lleva cada uno.
     carries: std::collections::HashMap<L, Vec<T>>,
     /// Cuántas variables había al abrir cada ámbito.
@@ -203,7 +203,7 @@ fn promise(c: &mut Checker, w: &With, who: Node, late: Option<F>, module: usize)
         let w = With { items: items.clone(), ops: vec![], span: w.span };
         match op.name.as_str() {
             // Preparar una función `async` no hace nada, ni reserva: `frames.rs`.
-            "cancel" | "drop" => if let Some(id) = late { c.late.entry(id).or_default().push((w, module)); },
+            "cancel" | "drop" => if let Some(id) = late { c.late.entry(id).or_default().push((crate::own::mask(Some(&w)), At::With(module, w))); },
             _ => {}
         }
     }
@@ -1354,12 +1354,13 @@ impl<'c> Lower<'c> {
 
     fn expect(&mut self, v: &Val, t: T, s: Span) -> Out<()> {
         if v.ty == t || v.ty == NEVER || t == NEVER && self.tainted { return Ok(()); }
-        // Uno que no depende de nadie vale donde se espera uno que podría.
-        if let (Ty::Future(a, false), Ty::Future(b, true)) = (self.c.types.get(v.ty), self.c.types.get(t)) && a == b { return Ok(()); }
-        // La biblioteca de tareas espera lo que recibe: no guarda nada más allá de la llamada.
-        if let (Ty::Future(a, true), Ty::Future(b, false)) = (self.c.types.get(v.ty), self.c.types.get(t)) {
-            if a == b && self.lax { return Ok(()); }
-            if a == b { return self.no_refs(v.ty, s, ""); }
+        if let (Ty::Future(a, lent, _), Ty::Future(b, may, want)) = (self.c.types.get(v.ty), self.c.types.get(t)) && a == b {
+            // Uno que no depende de nadie vale donde se espera uno que podría. Al revés no, salvo en la biblioteca de tareas, que
+            // espera lo que recibe: no guarda nada más allá de la llamada.
+            let (lent, may, want) = (*lent, *may, *want);
+            if lent && !may && !self.lax { return self.no_refs(v.ty, s, ""); }
+            if let Some(w) = want { let known = if let VK::Tmp(l) = v.k { self.futures.get(&l).copied() } else { None }; self.pledged(v.ty, known, w, s); }
+            return Ok(());
         }
         if let Ty::Region(k) = *self.c.types.get(v.ty) && k > 0 {
             let r = self.c.regions[k as usize - 1].clone();
@@ -1982,7 +1983,7 @@ impl<'c> Lower<'c> {
         let params: Vec<_> = sig.params.iter().map(|p| (p.mode, self.c.subst(p.ty, o, &full).unwrap())).collect();
         let mut ret = self.c.subst(sig.ret, o, &full).unwrap();
         let is_async = self.c.fns[f].decl.is_async;
-        if is_async { let held = params.iter().any(|(m, t)| by_ref(&self.c.types, *m, *t) || self.c.is_slice(*t)); ret = self.c.types.add(Ty::Future(ret, held)); }
+        if is_async { let held = params.iter().any(|(m, t)| by_ref(&self.c.types, *m, *t) || self.c.is_slice(*t)); ret = self.c.types.add(Ty::Future(ret, held, None)); }
         let id = self.c.closures.len();
         let func = self.c.funcs.len() as F;
         let mut flow = self.c.fn_flow(f);
@@ -2154,7 +2155,7 @@ impl<'c> Lower<'c> {
         self.no_rows(&a, &flow, ret, e.span)?;
         let how = std::iter::once(if calls == Calls::Edit { Mode::Edit } else { Mode::View }).chain(modes).collect();
         self.emit_call(Inst::Call(l, func, a), how, flow);
-        if let Ty::Closure(i) = *self.c.types.get(ct) && let Some((f, node, held)) = self.c.closures[i].makes.clone() { self.futures.insert(l, (f, node)); self.carries.insert(l, held); }
+        if let Ty::Closure(i) = *self.c.types.get(ct) && let Some((f, node, held)) = self.c.closures[i].makes.clone() { self.futures.insert(l, tasks::Known { f, node, at: None }); self.carries.insert(l, held); }
         Ok(self.val(ret, l))
     }
     fn can_edit_closure(&mut self, p: &Place, s: Span) -> Out<()> {
@@ -2449,7 +2450,7 @@ impl<'c> Lower<'c> {
         }
         let mark = self.borrows.len();
         let skip = usize::from(recv.is_some());
-        let want = if d.is_async { want.and_then(|w| match self.c.types.get(w) { Ty::Future(t, _) => Some(*t), _ => None }) } else { want };
+        let want = if d.is_async { want.and_then(|w| match self.c.types.get(w) { Ty::Future(t, ..) => Some(*t), _ => None }) } else { want };
         if let Some(w) = want && !d.is_gen {
             // Una pista: si no encaja, el error saldrá al comparar el resultado.
             let mut s2 = sol.clone();
@@ -2490,7 +2491,7 @@ impl<'c> Lower<'c> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
         let sol: Vec<_> = ts.iter().map(|t| Some(*t)).collect();
         let mut ret = self.c.subst(sig.ret, o, &sol).unwrap();
-        if d.is_async { let held = self.holds(&out, &ts); ret = self.c.types.add(Ty::Future(ret, held)); }
+        if d.is_async { let held = self.holds(&out, &ts); ret = self.c.types.add(Ty::Future(ret, held, None)); }
         for a in &out { if let IArg::Val(v) = a { self.release(v); } }
         self.at = s;
         let (modes, flow): (Vec<_>, _) = (sig.params.iter().map(|p| p.mode).collect(), self.c.fn_flow(f));
@@ -2508,7 +2509,7 @@ impl<'c> Lower<'c> {
                 ("shared_alone", [IArg::Ref(x)]) => Some(Inst::Alone(0, x.clone())),
                 ("task_fetch", [IArg::Val(id)]) => Some(Inst::Fetch(0, id.clone())),
                 ("task_finish", [IArg::Ref(f)]) => Some(Inst::Finish(0, f.clone())),
-                ("task_advance", [IArg::Ref(f)]) => { self.emit(Inst::Runs(None, false)); Some(Inst::Poll(0, f.clone())) }
+                ("task_advance", [IArg::Ref(f)]) => { self.emit(Inst::Runs(None, false, crate::own::ANY)); Some(Inst::Poll(0, f.clone())) }
                 ("task_keep", [IArg::Val(id), IArg::Val(f)]) => { self.emit(Inst::Keep(id.clone(), f.clone())); return Ok(self.cval(UNIT, Const::Unit)); }
                 ("task_pause", []) => { self.emit(Inst::Yield(Opnd::Const(Const::Unit))); return Ok(self.cval(UNIT, Const::Unit)); }
                 _ => None,
@@ -2537,7 +2538,7 @@ impl<'c> Lower<'c> {
             let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name);
             let bits = !crate::own::mask(d.with.as_ref());
             let l = self.owned_tmp(ret);
-            if d.is_async { let g = if self.env.open { 0 } else { self.c.dispatch(ts[0], crate::dynamic::What::Work(tr, d.name.name.clone())) }; self.futures.insert(l, (g, Node::Asked(f))); } else { self.draft.unknown(bits, s, n); }
+            if d.is_async { let g = if self.env.open { 0 } else { self.c.dispatch(ts[0], crate::dynamic::What::Work(tr, d.name.name.clone())) }; self.futures.insert(l, tasks::Known { f: g, node: Node::Asked(f), at: Some(s) }); } else { self.draft.unknown(bits, s, n); }
             self.emit_call(Inst::Call(l, g, out), modes, flow);
             return Ok(self.val(ret, l));
         }
@@ -2573,7 +2574,7 @@ impl<'c> Lower<'c> {
             return Ok(self.val(gt, l));
         }
         let l = self.owned_tmp(ret);
-        if d.is_async { if d.body.is_some() { self.futures.insert(l, (id, node)); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } else { self.futures.insert(l, (0, Node::Asked(f))); } self.emit_call(Inst::MakeFuture(l, id, out, None), modes, flow); return Ok(self.val(ret, l)); }
+        if d.is_async { if d.body.is_some() { self.futures.insert(l, tasks::Known { f: id, node, at: Some(s) }); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } else { self.futures.insert(l, tasks::Known { f: 0, node: Node::Asked(f), at: Some(s) }); } self.emit_call(Inst::MakeFuture(l, id, out, None), modes, flow); return Ok(self.val(ret, l)); }
         self.emit_call(Inst::Call(l, id, out), modes, flow);
         Ok(self.val(ret, l))
     }
@@ -2606,6 +2607,11 @@ impl<'c> Lower<'c> {
     }
     fn meets(&mut self, t: T, b: &RBound, s: Span) -> Out<()> {
                 if self.c.satisfies(t, b) {
+                    if let RBound::Call { ret, .. } = *b && let Ty::Future(_, _, Some(want)) = *self.c.types.get(ret) && let Some((_, have, _)) = self.c.callable(t) {
+                        let known = if let Ty::Closure(i) = *self.c.types.get(t) { self.c.closures[i].makes.as_ref().map(|(f, node, _)| tasks::Known { f: *f, node: *node, at: None }) } else { None };
+                        let at = self.given.iter().rev().find(|x| x.0 == t).map_or(s, |x| x.1);
+                        self.pledged(have, known, want, at);
+                    }
                     if let RBound::Call { rest, .. } = *b && rest != Rest::default() { self.meets_rest(t, rest, s); }
                     if let RBound::Call { mask, .. } = *b && mask != 0 {
                         let at = At::Span(self.file, self.given.iter().rev().find(|x| x.0 == t).map_or(s, |x| x.1));
@@ -2642,14 +2648,14 @@ impl<'c> Lower<'c> {
                             let says = match x { loans::Excess::From(_) => "from(…)", loans::Excess::Later(_) => "result_from(…)", loans::Excess::Retains(..) => "retains(…, in: …)" };
                             return self.err(s, "NX-E1320", format!("aquí se pide una función que no se quede con nada, y de esta, {what}")).help2(&format!("si es tuya la función que la recibe, dilo en su cota: `Call(…) -> … {says}`"));
                         }
-                        if let Some((ps, r, Calls::Once)) = self.c.callable(t) && *calls != Calls::Once && ps == *params && r == *ret {
+                        if let Some((ps, r, Calls::Once)) = self.c.callable(t) && *calls != Calls::Once && ps == *params && self.c.gives(r, *ret) {
                             let d = self.diag(s, "NX-E1113", format!("esta closure se entrega al llamarla, y aquí se pide `{}`: una que se pueda llamar más veces", calls.name()));
                             return Err(if matches!(self.c.types.get(r), Ty::Future(..)) { d.help("pasa una función con nombre, `async fn Trabajo(…)`, o una closure normal que la llame: `fn [copy x](y: view T) { return Trabajo(x, y); }`") } else { d.help("captura con `copy` y no entregues lo capturado con `move`; o, si es tuya la función que la recibe, pide `CallOnce`") });
                         }
                         if let Ty::Closure(k) = *self.c.types.get(t) && *calls == Calls::Many && self.c.closures[k].calls == Calls::Edit {
                             return self.err(s, "NX-E0102", "esta closure cambia lo que capturó, y aquí hace falta una que solo lo lea").help2("para ir cambiando algo, recorre la lista con `for x in xs { … }`");
                         }
-                        if let Some((_, r, _)) = self.c.callable(t) && let (Ty::Future(x, true), Ty::Future(y, false)) = (self.c.types.get(r), self.c.types.get(*ret)) && x == y {
+                        if let Some((_, r, _)) = self.c.callable(t) && let (Ty::Future(x, true, _), Ty::Future(y, false, _)) = (self.c.types.get(r), self.c.types.get(*ret)) && x == y {
                             return self.err(s, "NX-E1205", "el trabajo `async` que da esta función usa lo que se le presta, y aquí se pide uno que no dependa de nadie").help2("haz que reciba con `move` lo que usa el trabajo, y así es suyo");
                         }
                         let p: Vec<_> = params.iter().map(|(m, t)| format!("{} {}", mode_name(*m), self.n(*t))).collect();

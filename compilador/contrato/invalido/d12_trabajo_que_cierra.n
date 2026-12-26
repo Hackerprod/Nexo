@@ -1,0 +1,7 @@
+// D12 §4 y §5. Soltarlo o cancelarlo cierra lo que lleva: también se comprueba.
+//! NX-E0415 `Lleva(Nota(1))`
+struct Nota { n: I64; }
+impl Resource for Nota { fn Close(self: edit) { Print(self.n); } }
+async fn Lleva(x: move Nota) -> I64 { return x.n; }
+fn Soltar(t: move (Future<I64> with {create(unrestricted), resume(unrestricted), cancel(no_io), drop(no_io)})) with no_io { Drop(t); }
+fn Main() { Soltar(Lleva(Nota(1))); }

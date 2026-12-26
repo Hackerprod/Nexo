@@ -439,7 +439,7 @@ impl Inst {
     pub(crate) fn renumber(&mut self, t: &dyn Fn(T) -> T, f: &dyn Fn(F) -> F) {
         match self {
             Inst::Bin(.., x) | Inst::Un(.., x) | Inst::Cast(.., x) | Inst::Trunc(.., x) => *x = t(*x),
-            Inst::Call(_, g, _) | Inst::MakeFuture(_, g, ..) | Inst::Static(_, g) | Inst::Runs(Some(g), _) => *g = f(*g),
+            Inst::Call(_, g, _) | Inst::MakeFuture(_, g, ..) | Inst::Static(_, g) | Inst::Runs(Some(g), ..) => *g = f(*g),
             _ => {}
         }
     }

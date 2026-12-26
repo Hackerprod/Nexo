@@ -24,6 +24,8 @@ pub enum TypeKind {
     Bool(bool),
     /// `dyn Trait` o `dyn (A and B)`.
     Dyn(Vec<Bound>),
+    /// `(Future<T> with { … })`: un trabajo `async` cualquiera que cumpla ese contrato.
+    Work(Box<Type>, With),
 }
 #[derive(Clone, Debug)]
 pub struct Type { pub kind: TypeKind, pub span: Span }

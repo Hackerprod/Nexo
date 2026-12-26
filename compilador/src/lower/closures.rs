@@ -73,7 +73,7 @@ impl Lower<'_> {
             params.push((p.name.name.clone(), p.mode, t));
         }
         let ret = match &c.ret { Some(t) => Some(self.ty(t)?), None => match (c.is_async, sig.and_then(|s| s.ret)) {
-            (true, Some(t)) => if let Ty::Future(t, _) = *self.c.types.get(t) { Some(t) } else { None },
+            (true, Some(t)) => if let Ty::Future(t, ..) = *self.c.types.get(t) { Some(t) } else { None },
             (_, t) => t,
         } };
         // En una `async`, su cuerpo es otra función: la que hace el trabajo.
@@ -216,7 +216,7 @@ impl Lower<'_> {
             flow.later = said.later;
             flow.retains = said.retains;
         }
-        Ok((func, Node::Closure(id), self.c.types.add(Ty::Future(t, held)), flow))
+        Ok((func, Node::Closure(id), self.c.types.add(Ty::Future(t, held, None)), flow))
     }
     /// Lo que hace llamar a una closure `async`: pasar lo que tiene, y sus argumentos, al trabajo.
     fn starts(&mut self, id: usize, job: F, node: Node, ret: T, s: Span) {

@@ -60,7 +60,7 @@ impl Checker {
     pub fn is_dyn(&self, t: T) -> bool { matches!(self.types.get(t), Ty::Dyn(_)) }
     /// ¿Lleva un `dyn` a la vista?
     pub fn has_dyn(&self, t: T) -> bool {
-        match self.types.get(t) { Ty::Dyn(_) => true, Ty::List(e) | Ty::Gen(_, e) | Ty::Future(e, _) => self.has_dyn(*e), Ty::Adt(_, a) => a.iter().any(|x| self.has_dyn(*x)), _ => false }
+        match self.types.get(t) { Ty::Dyn(_) => true, Ty::List(e) | Ty::Gen(_, e) | Ty::Future(e, ..) => self.has_dyn(*e), Ty::Adt(_, a) => a.iter().any(|x| self.has_dyn(*x)), _ => false }
     }
     pub fn dyn_name(&self, bs: &[RBound]) -> String {
         let list = |v: Vec<String>| if v.is_empty() { String::new() } else { format!("<{}>", v.join(", ")) };
@@ -283,7 +283,7 @@ impl Checker {
         let ps: Vec<(Mode, T)> = sig.params.iter().map(|p| (p.mode, self.subst(p.ty, o, &full).unwrap())).collect();
         let ret = self.subst(sig.ret, o, &full).unwrap();
         let is_async = self.fns[f].decl.is_async;
-        let ret = if is_async { self.types.add(Ty::Future(ret, false)) } else { ret };
+        let ret = if is_async { self.types.add(Ty::Future(ret, false, None)) } else { ret };
         let (mut b, rest) = self.header(&ps, ret);
         let mode = ps[0].0;
         self.each_variant(&mut b, vs, |s, b, p, v| {

@@ -1,0 +1,4 @@
+// D11 §5.2. `call` es de una función, no de un trabajo.
+//! NX-E0417 `call`
+fn Soltar(f: move (Future<I64> with {call(no_io)})) { Drop(f); }
+fn Main() { }

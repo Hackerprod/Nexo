@@ -7,7 +7,16 @@ impl Lower<'_> {
     pub(super) fn fit(&mut self, v: Val, t: T, s: Span) -> Out<Val> {
         // Una lista vale donde se espera una vista de ella.
         if self.c.is_slice(t) && v.ty != t && self.c.items(v.ty) == self.c.items(t) { return Ok(match self.see(v, None, false, s)? { Some(v) => self.val(t, v.at), None => self.never() }); }
-        if v.ty == t || v.ty == NEVER || !self.c.is_dyn(t) { self.expect(&v, t, s)?; return Ok(v); }
+        if v.ty == t || v.ty == NEVER || !self.c.is_dyn(t) {
+            self.expect(&v, t, s)?;
+            // Desde aquí, de un trabajo solo se sabe lo que dice su contrato.
+            if v.ty != t && let Ty::Future(_, _, Some(_)) = self.c.types.get(t) && let VK::Tmp(l) = v.k {
+                self.locals[l as usize].ty = t;
+                self.futures.remove(&l);
+                return Ok(Val { ty: t, ..v });
+            }
+            return Ok(v);
+        }
         self.suits(&v, t, s)?;
         let ty = v.ty;
         if self.c.has_refs(ty) { return self.err(s, "NX-E1104", format!("esto mira algo que es de otro, y un `{}` puede durar más", self.n(t))).help2("en una closure, captura con `copy` o `move`; de una vista, guarda una copia; o préstalo a una función que reciba `view dyn …`"); }

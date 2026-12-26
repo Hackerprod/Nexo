@@ -1,0 +1,5 @@
+// D12 §4. De un `Future<T>` a secas no se sabe nada, y no se supone que cumpla.
+//! NX-E0415 `move t`
+fn Estricta(t: move (Future<I64> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(no_io)})) { Drop(t); }
+fn Pasar(t: move Future<I64>) { Estricta(move t); }
+fn Main() { }

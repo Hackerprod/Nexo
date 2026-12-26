@@ -1,0 +1,42 @@
+// D12 §4 y D15 §3.5. Un trabajo que se recibe sin saber cuál es dice qué promete, y con eso promete quien lo recibe: esperado, soltado
+// sin empezar, guardado, lanzado como tarea o cancelado a medias.
+//> 7
+//> empieza
+//> cierra a
+//> -1
+//> empieza
+//> cierra b
+//> 1
+//> 1
+//> 2
+//> cierra c
+//> 3
+//> 9
+//> 0
+use std.task
+type Fuera = (Future<I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(no_io), drop(no_io)});
+struct R { n: String; }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+async fn Hoja(n: view I64) -> I64 { await task.Yield(); return n; }
+async fn ConR(r: move R) -> I64 { Print("empieza"); await task.Sleep(50); return 1; }
+type Con = (Future<I64> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)});
+async fn Espera(m: move Fuera) -> I64 { return await move m; }
+async fn Limite(m: move Con) -> I64 { return (await task.Timeout(move m, 5)).Or(-1); }
+async fn EnTarea(m: move Con) -> I64 { region r(capacity: 0) { let h = r.Spawn(move m); return match await move h { Completed(x) => { value: x; }, Cancelled => { value: -2; } }; } }
+fn Elige(b: view Bool) -> Con { let x: Con = if b then Hoja(1) else Hoja(2); return move x; }
+fn Cuenta(xs: view List<I64>) -> Con from(xs) { return Largo(xs); }
+async fn Largo(xs: view List<I64>) -> I64 { await task.Yield(); return Len(xs); }
+async fn P() {
+    Print(await Espera(Hoja(7)));
+    Print(await Limite(ConR(R("a"))));
+    Print(await EnTarea(ConR(R("b"))));
+    Print(await Elige(true)); Print(await Elige(false));
+    var v: Con = Hoja(1); v = ConR(R("c")); Drop(v);
+    let xs = [1, 2, 3];
+    Print(await Cuenta(xs));
+    let o: Option<Con> = Some(Hoja(9));
+    match move o { Some(move w) => { Print(await move w); }, None => {} }
+    let fs: List<dyn (CallOnce() -> Con with {call(unrestricted)})> = [];
+    Print(Len(fs));
+}
+fn Main() { task.Run(P()); }

@@ -61,7 +61,7 @@ pub struct Group { ids: List<I64>; }
 
 // Hace un trabajo entero desde una función normal, con las tareas que lance, y da su resultado.
 // Bloquea este hilo hasta el final: dentro de otro trabajo se usa `await`, que deja pasar a los demás.
-pub fn Run<T>(work: move Future<T>) -> T from(work) with unrestricted {
+pub fn Run<T>(work: move (Future<T> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)})) -> T from(work) with unrestricted {
     RawOpen();
     let id = RawNew();
     RawKeep(id, move work);
@@ -204,7 +204,7 @@ pub async fn All<T, R: memory.Region>(handles: move List<TaskHandle<T, R>>) -> L
 }
 
 // `work`, si acaba en ese tiempo; si no, se cancela y sale `None`.
-pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+pub async fn Timeout<T>(work: move (Future<T> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}), millis: view I64) -> Option<T> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     region r(capacity: 0) {
         let h = r.Spawn(move work);
         let end = RawClock() + millis;

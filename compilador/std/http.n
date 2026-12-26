@@ -412,7 +412,7 @@ pub async fn Attend<F: CallMut(view Request) -> Result<Response, I64> with {crea
 //
 //     async fn Responder(req: move http.Request) -> Result<http.Response, I64> { … }
 //     fn Main() -> Result<(), I64> { return task.Run(http.AttendAsync(http.Bind("127.0.0.1:8090")?, Responder)) }
-pub async fn AttendAsync<F: CallMut(move Request) -> Future<Result<Response, I64>> with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(server: move Server, handler: move F) -> Result<(), I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+pub async fn AttendAsync<F: CallMut(move Request) -> (Future<Result<Response, I64>> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}) with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(server: move Server, handler: move F) -> Result<(), I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     return await Keep(move server, Patient(task.NewMutex(move handler)), Nobody);
 }
 
@@ -464,17 +464,17 @@ impl Whole for Direct {
         }
     }
 }
-impl<F: CallMut(move Request) -> Future<Result<Response, I64>> with {call(unrestricted)}> Answer for Patient<F> {
+impl<F: CallMut(move Request) -> (Future<Result<Response, I64>> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}) with {call(unrestricted)}> Answer for Patient<F> {
     async fn Handle(self: view, limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool) -> Option<net.Stream> {
         return await Swap(limits, seat, move c, keep, self);
     }
 }
-impl<F: CallMut(move Request) -> Future<Result<Response, I64>> with {call(unrestricted)}> Whole for Patient<F> {
+impl<F: CallMut(move Request) -> (Future<Result<Response, I64>> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}) with {call(unrestricted)}> Whole for Patient<F> {
     async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64> {
         return await Begin(self.handler, move request);
     }
 }
-fn Begin<F: CallMut(move Request) -> Future<Result<Response, I64>> with {call(unrestricted)}>(handler: view task.Mutex<F>, request: move Request) -> Future<Result<Response, I64>> {
+fn Begin<F: CallMut(move Request) -> (Future<Result<Response, I64>> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}) with {call(unrestricted)}>(handler: view task.Mutex<F>, request: move Request) -> Future<Result<Response, I64>> {
     with handler.Lock() as h { return edit h(move request); }
 }
 fn Nobody(request: view Request) -> Result<Response, I64> { return Err(-9601); }
@@ -1029,12 +1029,12 @@ async fn StartParts(x: view Exchange, w: edit Wire, status: view I64, headers: v
 // si es después, se corta la conexión, y quien llama ve que falta el final.
 //
 //     async fn Responder(x: move http.Exchange) -> Result<(), I64> { … }
-pub async fn AttendParts<F: CallMut(move Exchange) -> Future<Result<(), I64>> with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(server: move Server, handler: move F) -> Result<(), I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+pub async fn AttendParts<F: CallMut(move Exchange) -> (Future<Result<(), I64>> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}) with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(server: move Server, handler: move F) -> Result<(), I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     return await Keep(move server, Flow(task.NewMutex(move handler)), Nobody);
 }
 struct Flow<F> { handler: task.Mutex<F>; }
 
-impl<F: CallMut(move Exchange) -> Future<Result<(), I64>> with {call(unrestricted)}> Answer for Flow<F> {
+impl<F: CallMut(move Exchange) -> (Future<Result<(), I64>> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}) with {call(unrestricted)}> Answer for Flow<F> {
     async fn Handle(self: view, limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool) -> Option<net.Stream> {
         var s = move c;
         edit s.Limit(limits.request);
@@ -1054,7 +1054,7 @@ impl<F: CallMut(move Exchange) -> Future<Result<(), I64>> with {call(unrestricte
         }
     }
 }
-fn Launch<F: CallMut(move Exchange) -> Future<Result<(), I64>> with {call(unrestricted)}>(handler: view task.Mutex<F>, x: move Exchange) -> Future<Result<(), I64>> {
+fn Launch<F: CallMut(move Exchange) -> (Future<Result<(), I64>> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}) with {call(unrestricted)}>(handler: view task.Mutex<F>, x: move Exchange) -> Future<Result<(), I64>> {
     with handler.Lock() as h { return edit h(move x); }
 }
 

@@ -1,0 +1,29 @@
+// D11 §5.3 y D12 §4. Lo que da una función recibida también es un trabajo con contrato, y vale en genéricas, en un `dyn` y con préstamos.
+//> 6
+//> 12
+//> 3
+//> 15
+use std.task
+
+type Callado = (Future<I64> with {create(unrestricted), resume(no_io, no_block), cancel(no_io, no_block), drop(no_io, no_block)});
+
+async fn Mas(x: view I64) -> I64 { await task.Yield(); return x + 1; }
+async fn Doble(t: move Callado) -> I64 with no_io, no_block { return 2 * await move t; }
+fn Iniciar<F: CallOnce(view I64) -> Callado with {call(no_io, no_suspend), drop(no_io)}>(f: move F) -> Callado with no_io, no_suspend { return move f(5); }
+fn Cadena<F: Call(view I64) -> Callado with {call(no_io)}>(f: view F, x: view I64) -> Callado with no_io { return Doble(f(x)); }
+async fn Largo(xs: view List<I64>) -> I64 with no_io, no_block { await task.Yield(); return Len(xs); }
+fn Medir(xs: view List<I64>) -> Callado from(xs) with no_io { return Largo(xs); }
+async fn Suma(fs: move List<dyn (Call(view I64) -> Callado with {call(no_io), drop(no_io)})>) -> I64 with no_io {
+    var total = 0;
+    for f in fs { total += await f(total); }
+    return total;
+}
+
+async fn Todo() {
+    Print(await Iniciar(async fn(x: view I64) -> I64 { return x + 1; }));
+    Print(await Cadena(Mas, 5));
+    let xs = [1, 2, 3];
+    Print(await Medir(xs));
+    Print(await Suma([Mas, fn(x: view I64) -> Callado { return Doble(Mas(x)); }, fn(x: view I64) -> Callado { return Mas(x * 2); }]));
+}
+fn Main() { task.Run(Todo()); }

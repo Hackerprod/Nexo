@@ -1,0 +1,4 @@
+// D12 §4. Quien recibe un trabajo no puede prometer lo que su tipo no pide.
+//! NX-E0415 `no_io`
+async fn Hacer(t: move (Future<I64> with {create(unrestricted), resume(no_alloc), cancel(no_io), drop(no_io)})) -> I64 with no_io { return await move t; }
+fn Main() { }

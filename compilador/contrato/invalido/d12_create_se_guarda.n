@@ -1,7 +1,7 @@
 // D12 §5. Guardar un trabajo dentro de otra cosa sí reserva.
 //! NX-E0412 `no_alloc`
 use std.task
-struct Caja { f: Future<I64>; }
+struct Caja { f: (Future<I64> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}); }
 async fn Hoja() -> I64 { return 1; }
 async fn Guarda() -> I64 with no_alloc { let c = Caja(Hoja()); return await move c.f; }
 fn Main() { Print(task.Run(Guarda())); }

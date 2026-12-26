@@ -1,0 +1,5 @@
+// D12 §5. Guardar un trabajo reserva su marco, y ahí no se pide otra cosa.
+//! NX-E0412 `Hoja()`
+struct Caja { t: (Future<I64> with {create(no_alloc), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}); }
+async fn Hoja() -> I64 { return 1; }
+fn Main() { let c = Caja(t: Hoja()); }

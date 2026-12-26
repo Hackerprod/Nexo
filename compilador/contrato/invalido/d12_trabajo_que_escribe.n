@@ -1,0 +1,7 @@
+// D12 §4. Un trabajo que escribe no vale donde se pide uno que no.
+//! NX-E0415 `Habla()`
+use std.task
+type Callado = (Future<I64> with {create(unrestricted), resume(no_io), cancel(no_io), drop(no_io)});
+async fn Habla() -> I64 { Print("hola"); return 1; }
+async fn Hacer(t: move Callado) -> I64 with no_io { return await move t; }
+fn Main() { Print(task.Run(Hacer(Habla()))); }

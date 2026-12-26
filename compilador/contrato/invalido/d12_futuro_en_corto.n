@@ -1,0 +1,4 @@
+// D11 §5.2. El contrato de un trabajo recibido dice a qué operación se refiere.
+//! NX-E0417 `with no_io`
+fn Soltar(f: move (Future<I64> with no_io)) { Drop(f); }
+fn Main() { }

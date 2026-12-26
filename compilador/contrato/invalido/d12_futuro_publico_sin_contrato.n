@@ -1,0 +1,4 @@
+// D12 §4. En algo público, un trabajo recibido dice qué promete.
+//! NX-E1202 `Future<I64>`
+pub fn Soltar(f: move Future<I64>) with unrestricted { Drop(f); }
+fn Main() { }

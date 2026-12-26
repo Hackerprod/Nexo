@@ -1,0 +1,4 @@
+// D12 §4 y D15 §3.5. Lo que se guarda puede ser cualquier trabajo: su tipo dice qué promete.
+//! NX-E1202 `Future<I64>`
+struct Caja { f: Future<I64>; }
+fn Main() { }

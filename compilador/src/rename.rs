@@ -345,6 +345,7 @@ impl Walk<'_> {
             TypeKind::Unit | TypeKind::Int(_) | TypeKind::Bool(_) => {}
             TypeKind::Named(n, v) => { self.of_type(n); self.ty(v); }
             TypeKind::Dyn(bs) => self.bounds(bs),
+            TypeKind::Work(t, _) => self.ty(t),
             TypeKind::Path(p, args) => {
                 match self.types.iter().rev().find(|x| x.0 == p[0].name).map(|x| x.1.clone()) {
                     Some(t) => { self.put(&p[0].name, p[0].span, t); for n in &p[1..] { self.of_type(n); } }

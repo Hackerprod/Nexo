@@ -7,7 +7,7 @@
 //> 5
 use std.task
 
-struct Caja { f: Future<I64>; }
+struct Caja { f: (Future<I64> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}); }
 async fn Hoja(n: move I64) -> I64 with no_alloc { await task.Yield(); return n + 1; }
 fn Devuelve(n: move I64) -> Future<I64> { return Hoja(n); }
 async fn Fib(n: move I64) -> I64 { if n < 2 { return n; } return await Fib(n - 1) + await Fib(n - 2); }

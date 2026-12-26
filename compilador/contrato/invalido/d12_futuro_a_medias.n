@@ -1,0 +1,4 @@
+// D12 §4. El contrato de un trabajo recibido dice las cuatro operaciones, también en lo privado.
+//! NX-E1202 `with {resume(no_io), drop(no_io)}`
+fn Soltar(f: move (Future<I64> with {resume(no_io), drop(no_io)})) { Drop(f); }
+fn Main() { }

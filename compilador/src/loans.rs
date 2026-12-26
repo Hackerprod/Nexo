@@ -135,9 +135,9 @@ impl Checker {
     fn lends_part(&mut self, t: T, open: bool, seen: &mut HashSet<T>, cut: &mut bool) -> bool {
         match self.types.get(t).clone() {
             Ty::Closure(i) => self.closures[i].caps.clone().iter().any(|(_, m, t)| *m == CapMode::Ref || self.lends_in(*t, open, seen, cut)),
-            Ty::Future(_, true) => true,
+            Ty::Future(_, true, _) => true,
             Ty::Adt(..) if self.is_slice(t) => true,
-            Ty::List(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen, cut),
+            Ty::List(e) | Ty::Future(e, ..) | Ty::Held(e) => self.lends_in(e, open, seen, cut),
             Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common, self.special.loose].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen, cut)),
             Ty::Adt(a, args) => (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.lends_in(p, open, seen, cut))),
             // Una vista se copia, se muestra y se compara: esas cotas no dicen nada.
