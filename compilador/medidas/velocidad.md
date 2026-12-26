@@ -6,7 +6,7 @@ mismo programa en los tres lenguajes, y los tres escriben lo mismo, letra a letr
 - **Cómo se mide**: segundos de procesador y la memoria más alta, mediana de nueve vueltas intercaladas después de una que no cuenta, todas
   en la misma CPU. «Antes» es Nexo 0.8.0 (c5bed2aa) con el mismo código fuente.
 - **Con qué se compila**: Nexo, `nexo build` sin más. Rust, `-C opt-level=3`. C++, `-O3 -std=c++20` con g++ 13 en Linux y `/O2 /std:c++20`
-  con Visual C++ 19.44 en el PC. Lo que Nexo escribe en C lo compila clang 18 con `-O2` en Linux y Visual C++ con `/O2` en el PC.
+  con Visual C++ 19.44 en el PC. Lo que Nexo escribe en C lo compila clang 18 con `-O2` en Linux (`-O3` desde el 26 de diciembre) y Visual C++ con `/O2` en el PC.
 - **Para repetirlo**: `cargo test --release --test velocidad -- --ignored --nocapture`. `NEXO_ANTES=ruta` añade otro Nexo.
 
 ## Linux
@@ -71,6 +71,67 @@ PC del propietario, con Visual C++:
 - Con gcc en vez de clang, en Linux, BFS y MAP quedan cerca de 1,3 veces C++, y LEV en 1,2.
 - En RLE, C++ y Nexo en el PC escriben los ceros; Rust y clang piden la memoria ya a cero, y por eso ocupan la mitad.
 - Envíos, palabras, claves, listas y cuerpos salen igual o algo mejor que en las tablas de arriba.
+
+## Frente a Blood
+
+26 de diciembre de 2026. Veintiún casos que escribió otro agente para comparar Nexo 5e9224ff con Blood 0.0.19, en `medidas/velocidad/blood`, sin
+tocar. Los datos y cómo repetirlo: `datos.py` y `medir.py`, ahí mismo.
+
+**Blood no se ha ejecutado aquí.** Lo publicado dice cuántas veces tardaba Nexo lo de Blood en la máquina de aquel agente; aquí se miden, en otra, los dos
+Nexo, y se multiplica. «De serie» es `nexo build`. «Con todo» es como se midió allí: `-O3 -march=x86-64-v3`, que pide un procesador de 2013 o
+posterior y por eso no es lo de serie: ya no hace falta para nada de esto.
+
+| Caso | Antes | Ahora | Ahora / antes | Antes / Blood | Ahora / Blood | Con todo, antes | Con todo, ahora |
+|---|---|---|---|---|---|---|---|
+| nbody | 290 ms | 198 ms | 0,68 | 1,58 | 1,08 | 1,76 | 1,28 |
+| norma espectral | 1892 ms | 416 ms | 0,22 | 4,43 | 0,97 | 0,95 | 0,94 |
+| fannkuch | 257 ms | 239 ms | 0,93 | 1,06 | 0,98 | 0,98 | 1,02 |
+| mandelbrot | 1200 ms | 1199 ms | 1,00 | 1,00 | 1,00 | 0,99 | 0,99 |
+| árboles | 712 ms | 299 ms | 0,42 | 1,89 | 0,80 | 1,81 | 0,83 |
+| JSON, twitter | 235 ms | 138 ms | 0,59 | 5,20 | 3,05 | 4,85 | 2,82 |
+| JSON, citm catalog | 190 ms | 91 ms | 0,48 | 6,56 | 3,16 | 5,78 | 2,80 |
+| JSON, canada | 393 ms | 182 ms | 0,46 | 6,73 | 3,11 | 6,22 | 2,84 |
+| JSON, gsoc-2018 | 247 ms | 150 ms | 0,61 | 2,87 | 1,74 | 2,59 | 1,72 |
+| JSON, filtro de 15 MB | 167 ms | 100 ms | 0,60 | 6,60 | 3,94 | 6,32 | 3,76 |
+| decimales, canada | 19 ms | 16 ms | 0,85 | 4,58 | 3,87 | 4,67 | 4,02 |
+| decimales, mesh | 9 ms | 8 ms | 0,90 | 4,26 | 3,85 | 4,45 | 4,10 |
+| decimales, floats | 295 ms | 248 ms | 0,84 | 5,12 | 4,32 | 5,35 | 4,53 |
+| URL | 169 ms | 158 ms | 0,94 | 1,41 | 1,32 | 1,35 | 1,33 |
+| CSV, plain ascii | 159 ms | 117 ms | 0,73 | 2,35 | 1,72 | 1,70 | 1,63 |
+| CSV, plain ascii (fnv) | 157 ms | 111 ms | 0,71 | 1,77 | 1,26 | 1,24 | 1,29 |
+| CSV, plain ascii (suma) | 156 ms | 110 ms | 0,70 | 2,51 | 1,76 | 1,75 | 1,77 |
+| CSV, mixed quotes | 158 ms | 131 ms | 0,83 | 3,35 | 2,77 | 2,82 | 2,82 |
+| CSV, heavy escapes | 130 ms | 124 ms | 0,96 | 2,13 | 2,04 | 2,12 | 2,32 |
+| CSV, wide 50col | 274 ms | 225 ms | 0,82 | 2,50 | 2,04 | 2,20 | 2,14 |
+| CSV, unicode utf8 | 153 ms | 125 ms | 0,82 | 2,95 | 2,41 | 2,49 | 2,46 |
+
+En JSON, la medida es contra el documento compacto de Blood, que apunta al texto de entrada. Contra sus valores propios, que es lo que da Nexo,
+queda en 1,00 (twitter), 0,42 (citm), 0,63 (canada) y 0,95 (gsoc).
+
+En el PC del propietario, con Visual C++ y los datos inventados de `datos.py`, de antes a ahora: árboles, de 1159 a 344 ms; JSON, entre 0,47 y 0,61;
+el filtro, de 230 a 134 ms; los dos millones de decimales, de 357 a 257; norma espectral, de 620 a 517; fannkuch, de 227 a 162; nbody, igual (365);
+URL, de 256 a 245. En CSV va de 0,70 a 1,30 según el archivo y la vuelta, con mucho ruido: no se puede decir que cambie. Mandelbrot escribe en
+`/dev/stdout`, que en Windows no existe.
+
+Qué lo frenaba:
+
+- **Decimales.** El lector comprobaba letra a letra y multiplicaba 64 por 64 bits a trozos. Además, dos tercios del tiempo de esas tres filas son del
+  programa, que saca los bits de cada número a base de restas, porque no había otra forma. Con `math.Bits` y `text.NumberAt`
+  (`blood/con_lo_nuevo/float.n`), los dos millones de números bajan de 248 a 108 ms, 1,9 veces Blood.
+- **JSON.** Cada texto y cada número se copiaban antes de leerlos.
+- **Árboles y JSON.** `malloc` para bloques de 16 a 100 bytes.
+- **Norma espectral.** Una función de tres líneas con sus comprobaciones le parecía grande al compilador de C, y no la metía en el bucle.
+- **nbody.** Bucles de cinco vueltas dentro de otro de cinco, que el compilador de C no desplegaba.
+
+Qué queda por encima y por qué:
+
+- **CSV y URL** recorren el archivo byte a byte y hacen una cuenta con cada uno. Lo mismo en C, sin ninguna comprobación, tarda entre un 0 y un 18 % menos que Nexo.
+  Blood usa ahí su biblioteca de CSV, que salta de ocho en ocho bytes: la diferencia es del programa.
+- **El filtro** hace el árbol entero de 15 MB para mirar dos campos de cada fila.
+- **nbody**, 1,08: quedan las comprobaciones al cambiar cada elemento.
+
+En los quince programas de arriba, que no son de esta comparación, la media baja un 4 %. Los peores son KMP (+4 %) y LEV (+2 %); el mejor, envíos copiando
+las claves (-24 %). Compilar un programa de 10.000 líneas cuesta lo mismo, y su ejecutable pasa de 371 a 429 KB.
 
 ## Qué se compara
 
