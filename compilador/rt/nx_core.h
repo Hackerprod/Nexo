@@ -453,7 +453,7 @@ NX_STATE nx_span_s nx_span = { NX_NOWHERE, 0, 0 };
 #ifdef NX_THREADS
 /* Un hilo empieza sin montón. Lo toma la primera vez que pide algo, y no lo cambia hasta que acaba. */
 static void* nx_heap_first(size_t n);
-static nx_heap_s nx_heap_none = { nx_heap_first, nx_slab_less, nx_slab_away, NX_NOWHERE, 0, 0, 0, 0, 0, 0, 0, 0, {0} };
+NX_STATE nx_heap_s nx_heap_none = { nx_heap_first, nx_slab_less, nx_slab_away, NX_NOWHERE, 0, 0, 0, 0, 0, 0, 0, 0, {0} };
 NX_STATE NX_LOCAL nx_heap_s* nx_heap_mine = &nx_heap_none;
 #else
 NX_STATE nx_heap_s nx_heap = { nx_slab_more, nx_slab_less, nx_slab_away, NX_NOWHERE, 0, 0, 0, 0, 0, 0, 0, 0, {0} };
@@ -475,7 +475,7 @@ static void nx_span_open(void) {
 }
 #ifdef NX_THREADS
 #define NX_HEAPS 96
-static nx_heap_s nx_heaps[NX_HEAPS];
+NX_STATE nx_heap_s nx_heaps[NX_HEAPS];
 static void nx_heap_take(void) {
   int i;
   if (nx_heap_mine != &nx_heap_none) return;
@@ -487,11 +487,7 @@ static void nx_heap_take(void) {
   }
 }
 static void* nx_heap_first(size_t n) { nx_heap_take(); return nx_heap_mine == &nx_heap_none ? malloc(n) : nx_slab_more(n); }
-/* Este hilo acaba. */
 static void nx_heap_leave(void) { nx_heap_s* h = nx_heap_mine; if (h != &nx_heap_none) { nx_heap_mine = &nx_heap_none; NX_ADD(&h->taken, -1); } }
-#else
-#define nx_heap_take() ((void)0)
-#define nx_heap_leave() ((void)0)
 #endif
 /* Un taco vacío, o ninguno. */
 static nx_slab* nx_slab_take(void) {
@@ -568,6 +564,13 @@ extern NX_LOCAL nx_heap_s* nx_heap_mine;
 extern nx_heap_s nx_heap;
 #endif
 #endif
+/* Este hilo acaba: su montón queda para otro. */
+#ifdef NX_GUEST
+#define nx_heap_leave() ((void)nx_host->at(24))
+#elif !defined(NX_THREADS)
+#define nx_heap_take() ((void)0)
+#define nx_heap_leave() ((void)0)
+#endif
 #define NX_SLAB_OF(p) ((nx_slab*)((uintptr_t)(p) & ~(uintptr_t)(NX_SLAB - 1)))
 /* Lo que suelta un hilo que aún no tiene montón también puede ser de aquí: el tramo se sabe siempre. */
 #if defined(NX_THREADS) && !defined(NX_GUEST)
@@ -605,6 +608,7 @@ static void* nx_get_more(void* old, size_t n) {
   memcpy(p, old, had); nx_free(old); return p;
 }
 #else
+#define nx_heap_leave() ((void)0)
 #define nx_get(n) malloc((n) != 0 ? (n) : 1)
 #define nx_get_zero(n) calloc(1, (n) != 0 ? (n) : 1)
 #define nx_get_more(p, n) realloc((p), (n) != 0 ? (n) : 1)
