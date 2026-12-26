@@ -288,7 +288,9 @@ static void nx_hot_look(void) {
     for (at = nexo + strlen(nexo) + 1, i = 0; i < nx_hot_files; i++, at += strlen(at) + 1)
 #endif
     { nx_i64 m = nx_hot_mark(at); if (m != nx_hot_marks[i] && m != -1) { nx_hot_marks[i] = m; some = 1; } }
-    if (!some || !nx_hot_spawn(nexo, nx_hot_dir, &in, &out)) continue;
+    if (!some) continue;
+    /* si el sistema no deja ahora, en la próxima vuelta */
+    if (!nx_hot_spawn(nexo, nx_hot_dir, &in, &out)) { for (i = 0; i < nx_hot_files; i++) nx_hot_marks[i] = -2; continue; }
     nx_hot_talk(in, out); nx_hot_shut(in); nx_hot_shut(out);
 #ifndef _WIN32
     waitpid(nx_hot_pid, 0, 0);

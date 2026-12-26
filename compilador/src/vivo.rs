@@ -56,7 +56,10 @@ pub fn save(path: &str, p: &Program, o: &Options) {
     // `archivos` es lo último: si está, está todo.
     for (name, bytes) in [("fuentes", pack(&parts(path, p, o))), ("archivos", list.into_bytes())] {
         let temp = dir.join(format!("{name}.{}", std::process::id()));
-        if std::fs::write(&temp, bytes).is_err() || std::fs::rename(&temp, dir.join(name)).is_err() { let _ = std::fs::remove_file(&temp); return; }
+        // En Windows, quien mira los archivos nuevos (el antivirus) puede tenerlo abierto un momento.
+        let put = || std::fs::write(&temp, &bytes).and_then(|()| std::fs::rename(&temp, dir.join(name)));
+        let done = (0..20).any(|n| { if n > 0 { std::thread::sleep(std::time::Duration::from_millis(5 * n)); } put().is_ok() });
+        if !done { let _ = std::fs::remove_file(&temp); eprintln!("aviso: este ejecutable no se podrá cambiar en marcha: no se puede escribir en {}", dir.display()); return; }
     }
     let mut old: Vec<_> = std::fs::read_dir(&all).into_iter().flatten().flatten().filter_map(|e| Some((std::fs::metadata(e.path().join("archivos")).and_then(|m| m.modified()).ok()?, e.path()))).collect();
     old.sort();
@@ -95,7 +98,7 @@ pub fn help(dir: &str) -> u8 {
     let json = std::env::var("NEXO_RELOAD").is_ok_and(|v| v == "json");
     let Some(all) = std::fs::read(Path::new(dir).join("fuentes")).ok().and_then(|b| unpack(&b)).filter(|a| a.len() > 6 && a.len() % 2 == 1) else { eprintln!("recarga: falta lo que dejó `nexo build`; constrúyelo otra vez"); return 2 };
     if all[0] != env!("CARGO_PKG_VERSION") || std::env::set_current_dir(&all[1]).is_err() { eprintln!("recarga: el ejecutable se hizo con otro Nexo, o en una carpeta que ya no está; constrúyelo otra vez"); return 2; }
-    let Ok(room) = Workspace::new() else { return 2 };
+    let Ok(room) = Workspace::new() else { eprintln!("recarga: no se puede escribir en la carpeta de archivos temporales"); return 2 };
     // Cuando se cierra la entrada, el programa ha acabado.
     let (tell, heard) = std::sync::mpsc::channel();
     let gone = room.path().to_owned();

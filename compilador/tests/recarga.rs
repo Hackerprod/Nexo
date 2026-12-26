@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[path = "recarga/live.rs"]
 mod live;
 use live::*;
-both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_changed_task_is_dropped_as_it_was random_changes_match_a_clean_start }
+both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was random_changes_match_a_clean_start }
 
 const COUNTER: &str = r#"use std.console;
 const greeting: String = comptime "hola";
@@ -292,6 +292,42 @@ fn Main() { task.Run(All()); }
         }
     }
     assert!(turns > 12);
+    p.end();
+}
+
+/// Un `Mutex` que se disputan varios hilos todo el tiempo: el cambio llega también mientras se espera a que lo suelte otro.
+#[test]
+fn a_disputed_lock_takes_the_change() {
+    let mut p = Live::start("disputa", r#"use std.console;
+use std.task;
+fn Mark() -> I64 { return 0; }
+fn Note(all: view task.Mutex<List<I64>>, me: view I64, mark: view I64) { with all.Lock() as l { l[me] = mark; } }
+async fn Worker(all: move task.Mutex<List<I64>>, me: move I64) {
+    while true {
+        for i in 0..<200 { Note(all, me, Mark()); }
+        await task.Yield();
+    }
+}
+async fn Reader(all: move task.Mutex<List<I64>>) {
+    while true { match console.ReadLine() { Ok(Some(line)) => { with all.Lock() as l { Print("{l}"); } }, _ => { return; } } }
+}
+async fn All() {
+    let all = task.NewMutex<List<I64>>([0, 0, 0, 0]);
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<()>> = [];
+        for i in 0..<4 { edit hands.Push(r.Spawn(Worker(all, i))); }
+        await Reader(all);
+        for h in hands { r.RequestCancel(h); }
+    }
+}
+fn Main() { task.Run(All()); }
+"#);
+    p.ask("x");
+    for n in 0..if NATIVE.get() { 5 } else { 60 } {
+        p.applied(&format!("return {n};"), &format!("return {};", n + 1));
+        let end = Instant::now() + LONG;
+        while p.ask("x") != format!("[{0}, {0}, {0}, {0}]", n + 1) { assert!(Instant::now() < end); }
+    }
     p.end();
 }
 

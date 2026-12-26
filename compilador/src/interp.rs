@@ -802,12 +802,16 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let (door, me) = (atom(&mut parts[1]), self.host.tasks.home() + 1);
                     let mut turns = 0;
                     // Con varios hilos puede tenerlo otro: es un momento, porque nadie espera con uno abierto.
+                    let mut change = false;
                     while let Err(who) = door.compare_exchange(0, me, SeqCst, SeqCst) {
                         if who == me { return fail("este `Mutex` ya está abierto aquí"); }
-                        watch!(pc);
+                        change = bell && (homes.as_ref().is_some_and(|h| h.halted().load(Relaxed)) || hot.as_ref().is_some_and(|h| h.turn() != self.turn));
+                        if change { break; }
                         turns += 1;
                         if turns > 100 { std::thread::yield_now(); } else { std::hint::spin_loop(); }
                     }
+                    // Fuera de la espera: `watch!` vuelve a empezar la instrucción, que aún no ha abierto nada.
+                    if change { watch!(pc); f.pc = pc; continue; }
                     let v = V::C(x.clone());
                     set!(d, v);
                     watch!(f.pc);
