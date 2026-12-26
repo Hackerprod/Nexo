@@ -107,8 +107,12 @@ de la biblioteca de C de Linux.
 - **Memoria pequeña.** Lo que ocupa hasta 1024 bytes sale de trozos de 64 KB, uno por tamaño (`nx_get` y `nx_free`, en `nx_core.h`), y lo
   demás, de `malloc`. Pedir y soltar son tres o cuatro instrucciones. De quién es un puntero se sabe por su dirección: todos los trozos están en
   un mismo tramo de 64 GB, que se reserva sin ocuparlo. Los que quedan vacíos se vuelven a usar, y si sobran muchos su memoria vuelve al sistema.
-  No es para varios hilos: con `executor: migrable`, en un módulo de Python, en 32 bits, con `NX_PLAIN` (que es como se usa con
-  AddressSanitizer) y si no se puede reservar el tramo, todo va con `malloc`. Una versión que entra en marcha usa los trozos de la primera.
+  Con `executor: migrable` cada hilo tiene sus trozos (`nx_heap_s`), y pedir o soltar lo suyo no lleva cerrojo ni instrucción atómica. Lo que
+  suelta un hilo y es de otro se deja en una pila de su dueño (`far`), que la recoge cuando se le acaba un trozo. Los de un hilo que termina los
+  hereda el siguiente que empiece. En un módulo de Python, en 32 bits, con `NX_PLAIN` (que es como se usa con AddressSanitizer) y si no se puede
+  reservar el tramo, todo va con `malloc`. Una versión que entra en marcha usa los trozos de la primera.
+- **UTF-8.** Lo que viene de fuera se mira de 32 en 32 bytes mientras sea ASCII, y si no, con una tabla de 256 filas en la que cada byte desplaza
+  la suya (`nx_utf8_valid`): ningún salto depende de qué letra es, así que un texto en español o en chino cuesta por byte lo mismo.
 - **Atajos de `nexo run`.** `src/interp/quick.rs` hace en Rust las funciones de texto más usadas del preámbulo, porque interpretarlas letra a
   letra cuesta cien veces más. Mandan las de Nexo, que son las del ejecutable. Un atajo que no sabe contestar deja que se interprete. Quien
   cambie una de esas funciones cambia su atajo; `tests/biblioteca.rs` y `tests/comparar.rs` comparan los dos motores.

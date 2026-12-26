@@ -45,6 +45,9 @@
 - Un bucle que añade a una lista en cada vuelta pide el sitio de una vez.
 - Leer un JSON tarda la mitad, y leer un número escrito, la tercera parte: van de ocho en ocho bytes y sin copiar cada trozo antes.
 - Pedir y soltar memoria en trozos pequeños cuesta mucho menos: un programa que hace y deshace árboles tarda menos de la mitad.
+- Lo mismo vale con varios hilos: cada uno pide y suelta en lo suyo, sin esperar a los demás.
+- Leer un archivo con acentos o con letras que no son latinas cuesta menos: mirar que sea UTF-8 no depende ya de qué letras lleva. Y añadir un texto a
+  otro vacío no lo copia.
 - Los bucles de pocas vueltas, como los de un vector de tres o una matriz de cuatro por cuatro, se escriben vuelta a vuelta, y las funciones pequeñas
   se meten en quien las llama. Con números decimales se nota entre un tercio y cuatro veces.
 - `nexo build` pide a gcc y a clang `-O3` en vez de `-O2`. Compilar cuesta lo mismo y un ejecutable ocupa un 15 % más. Sigue valiendo para cualquier

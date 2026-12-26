@@ -78,19 +78,6 @@ static inline uint32_t nx_scalar(const char *text, int64_t *at) {
     *at += 4;
     return (uint32_t)(p[0] & 7) << 18 | (uint32_t)(p[1] & 63) << 12 | (uint32_t)(p[2] & 63) << 6 | (p[3] & 63u);
 }
-/* Bytes del carácter que empieza en p, o 0 si no es UTF-8 válido. */
-static inline int nx_utf8_step(const unsigned char *p, int64_t left) {
-    unsigned char a = p[0], lo = 0x80, hi = 0xBF;
-    int n;
-    if (a < 0x80) return 1;
-    if (a < 0xC2 || a > 0xF4) return 0;
-    if (a < 0xE0) n = 2;
-    else if (a < 0xF0) { n = 3; if (a == 0xE0) lo = 0xA0; if (a == 0xED) hi = 0x9F; }
-    else { n = 4; if (a == 0xF0) lo = 0x90; if (a == 0xF4) hi = 0x8F; }
-    if (left < n || p[1] < lo || p[1] > hi) return 0;
-    for (int i = 2; i < n; i++) if ((p[i] & 0xC0) != 0x80) return 0;
-    return n;
-}
 /* Mira UTF-8 byte a byte sin ningún salto: cada byte da una fila con el estado siguiente de cada estado, de seis en seis bits, y el estado es cuánto
    desplazarla. Con texto que no es solo inglés, un salto por letra no se acierta casi nunca. 0: está mal, y de ahí no sale; 6: hasta aquí, bien. */
 #define NX_2(x) x, x

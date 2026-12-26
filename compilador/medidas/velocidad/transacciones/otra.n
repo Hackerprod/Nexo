@@ -1,0 +1,1611 @@
+// La aplicación de transacciones de `app.n`, con las mismas respuestas, escrita de otra manera. Lo que cambia:
+// - Cada línea se lee del texto del archivo, sin copiarla ni montar un `Json`. Lo raro lo lee el lector estricto de siempre.
+// - Una fila son 40 bytes. Sus textos van seguidos en uno por archivo.
+// - Los índices son listas ordenadas por cuenta y por región y día, no filas enlazadas, y se hacen a la vez.
+// - Quien queda libre toma el archivo, la consulta o la conexión siguiente: nadie espera a una tanda.
+// Strict JSON parser adapted from the pinned Nexo standard library, with duplicate-key
+// tracking, syntax/value distinction for out-of-range integers and Unicode surrogates.
+use std.json;
+use std.text;
+use std.parse;
+use std.fs;
+use std.cli;
+use std.console;
+use std.core;
+use std.net;
+use std.task;
+
+fn AtByte(bytes: view Slice<U8>, at: view I64) -> I64 {
+    if at < 0 or at >= Len(bytes) {
+        return -1;
+    }
+    return I64(bytes[at]);
+}
+
+fn ByteText(bytes: view Slice<U8>, a: view I64, b: view I64) -> String {
+    return bytes[a..<b].ToText().Or("");
+}
+
+struct NestFrame {
+    kind: I64;
+    state: I64;
+    keys: List<String>;
+}
+
+struct Parser {
+    bytes: Bytes;
+    size: I64;
+    at: I64;
+    badText: Bool;
+    duplicate: Bool;
+}
+
+extend Parser {
+    fn Peek(self: view) -> I64 {
+        return AtByte(self.bytes, self.at);
+    }
+
+    fn Fail(self: view, what: view String) -> I64 {
+        return 1;
+    }
+
+    fn Space(self: edit) {
+        while true {
+            let b = self.Peek();
+            if b != 32 and b != 10 and b != 13 and b != 9 {
+                return;
+            }
+            self.at += 1;
+        }
+    }
+
+    fn Word(self: edit, word: view String, value: view json.Json) -> Result<json.Json, I64> {
+        let end = self.at + word.ByteLen();
+        if end > self.size or ByteText(self.bytes, self.at, end) != word {
+            return Err(self.Fail("valor desconocido"));
+        }
+        self.at = end;
+        return Ok(value);
+    }
+
+    fn Value(self: edit, depth: view I64) -> Result<json.Json, I64> {
+        edit self.Space();
+        let b = self.Peek();
+        if b == 34 {
+            return Ok(json.Json.Text(edit self.Text()?));
+        }
+        if b == 45 or b >= 48 and b <= 57 {
+            return edit self.Number();
+        }
+        if b == 123 or b == 91 {
+            self.at += 1;
+            if b == 123 and depth == 0 {
+                return edit self.Object(1);
+            }
+            // Nested values are never valid field values in this schema, but their
+            // syntax and keys must still be fully validated, even at maximum line depth.
+            edit self.Nested(b)?;
+            return Ok(json.Json.List([]));
+        }
+        if b == 116 {
+            return edit self.Word("true", json.Json.Bool(true));
+        }
+        if b == 102 {
+            return edit self.Word("false", json.Json.Bool(false));
+        }
+        if b == 110 {
+            return edit self.Word("null", json.Json.Null);
+        }
+        return Err(self.Fail(if b < 0 then "falta un valor" else "se esperaba un valor"));
+    }
+
+    fn Nested(self: edit, root: view I64) -> Result<(), I64> {
+        var stack: List<NestFrame> = [NestFrame(root, 0, [])];
+        while Len(stack) > 0 {
+            edit self.Space();
+            let idx = Len(stack) - 1;
+            let kind = stack[idx].kind;
+            let state = stack[idx].state;
+            let b = self.Peek();
+            let closing = if kind == 91 then 93 else 125;
+            // 0: initial key/value or end, 1: required key/value after comma,
+            // 2: comma/end after value, 3: value following object key and colon.
+            if state == 2 {
+                if b == closing {
+                    self.at += 1;
+                    Drop(edit stack.Pop());
+                    continue;
+                }
+                if b != 44 {
+                    return Err(1);
+                }
+                self.at += 1;
+                stack[idx].state = 1;
+                continue;
+            }
+            if state == 0 and b == closing {
+                self.at += 1;
+                Drop(edit stack.Pop());
+                continue;
+            }
+            if kind == 123 and state != 3 {
+                if b != 34 {
+                    return Err(1);
+                }
+                let name = edit self.Text()?;
+                for key in stack[idx].keys {
+                    if key == name {
+                        self.duplicate = true;
+                    }
+                }
+                edit stack[idx].keys.Push(name);
+                edit self.Space();
+                if self.Peek() != 58 {
+                    return Err(1);
+                }
+                self.at += 1;
+                stack[idx].state = 3;
+                continue;
+            }
+            stack[idx].state = 2;
+            if b == 91 or b == 123 {
+                self.at += 1;
+                edit stack.Push(NestFrame(b, 0, []));
+            } else {
+                Drop(edit self.Value(1)?);
+            }
+        }
+        return Ok(());
+    }
+
+    fn Object(self: edit, depth: view I64) -> Result<json.Json, I64> {
+        var fields: List<Entry<String, json.Json>> = [];
+        edit self.Space();
+        if self.Peek() == 125 {
+            self.at += 1;
+            return Ok(json.Json.Object(move fields));
+        }
+        while true {
+            edit self.Space();
+            if self.Peek() != 34 {
+                return Err(self.Fail("se esperaba el nombre de un campo entre comillas"));
+            }
+            let name = edit self.Text()?;
+            edit self.Space();
+            if self.Peek() != 58 {
+                return Err(self.Fail("se esperaba `:`"));
+            }
+            self.at += 1;
+            for f in fields {
+                if f.Key == name {
+                    self.duplicate = true;
+                }
+            }
+            Push(edit fields, Entry(move name, edit self.Value(depth)?));
+            edit self.Space();
+            let b = self.Peek();
+            if b != 44 and b != 125 {
+                return Err(self.Fail("se esperaba `,` o `}}`"));
+            }
+            self.at += 1;
+            if b == 125 {
+                return Ok(json.Json.Object(move fields));
+            }
+        }
+    }
+
+    fn Digits(self: edit) -> Result<(), I64> {
+        let start = self.at;
+        while self.Peek() >= 48 and self.Peek() <= 57 {
+            self.at += 1;
+        }
+        if self.at == start {
+            return Err(self.Fail("se esperaba una cifra"));
+        }
+        return Ok(());
+    }
+
+    fn Number(self: edit) -> Result<json.Json, I64> {
+        let start = self.at;
+        if self.Peek() == 45 {
+            self.at += 1;
+        }
+        let first = self.at;
+        edit self.Digits()?;
+        if AtByte(self.bytes, first) == 48 and self.at > first + 1 {
+            return Err(self.Fail("un número no empieza por 0"));
+        }
+        var whole = true;
+        if self.Peek() == 46 {
+            whole = false;
+            self.at += 1;
+            edit self.Digits()?;
+        }
+        if self.Peek() == 101 or self.Peek() == 69 {
+            whole = false;
+            self.at += 1;
+            if self.Peek() == 43 or self.Peek() == 45 {
+                self.at += 1;
+            }
+            edit self.Digits()?;
+        }
+        if whole {
+            let digits = ByteText(self.bytes, start, self.at);
+            match parse.I64(digits) {
+                Ok(n) => {
+                    return Ok(json.Json.Int(n));
+                },
+                Err(_) => {}
+            }
+        }
+        return Ok(json.Json.Float(0.0));
+    }
+
+    fn Text(self: edit) -> Result<String, I64> {
+        self.at += 1;
+        var out = "";
+        var start = self.at;
+        while true {
+            let b = self.Peek();
+            if b < 32 {
+                return Err(self.Fail(if b < 0 then "falta cerrar las comillas" else "carácter de control dentro del texto"));
+            }
+            if b != 34 and b != 92 {
+                self.at += 1;
+                continue;
+            }
+            edit out.Append(ByteText(self.bytes, start, self.at));
+            self.at += 1;
+            if b == 34 {
+                return Ok(move out);
+            }
+            edit self.Escape(edit out)?;
+            start = self.at;
+        }
+    }
+
+    fn Escape(self: edit, out: edit String) -> Result<(), I64> {
+        let b = self.Peek();
+        self.at += 1;
+        match b {
+            34 => {
+                edit out.Append("\"");
+            },
+            92 => {
+                edit out.Append("\\");
+            },
+            47 => {
+                edit out.Append("/");
+            },
+            110 => {
+                edit out.Append("\n");
+            },
+            114 => {
+                edit out.Append("\r");
+            },
+            116 => {
+                edit out.Append("\t");
+            },
+            98 => {
+                return edit self.Scalar(8, edit out);
+            },
+            102 => {
+                return edit self.Scalar(12, edit out);
+            },
+            117 => {
+                let high = edit self.Hex()?;
+                if high < 55296 or high > 56319 {
+                    if high >= 56320 and high <= 57343 {
+                        self.badText = true;
+                        return Ok(());
+                    }
+                    return edit self.Scalar(high, edit out);
+                }
+                // Los caracteres fuera del plano básico van en dos mitades.
+                if self.Peek() != 92 or AtByte(self.bytes, self.at + 1) != 117 {
+                    self.badText = true;
+                    return Ok(());
+                }
+                let saved = self.at;
+                self.at += 2;
+                let low = edit self.Hex()?;
+                if low < 56320 or low > 57343 {
+                    self.at = saved;
+                    self.badText = true;
+                    return Ok(());
+                }
+                return edit self.Scalar(65536 + (high - 55296) * 1024 + low - 56320, edit out);
+            },
+            _ => {
+                self.at -= 1;
+                return Err(self.Fail("escape desconocido"));
+            }
+        }
+        return Ok(());
+    }
+
+    fn Scalar(self: edit, code: view I64, out: edit String) -> Result<(), I64> {
+        match text.FromScalars([code]) {
+            Ok(c) => {
+                edit out.Append(c);
+                return Ok(());
+            },
+            Err(_) => {
+                self.badText = true;
+                return Ok(());
+            }
+        }
+    }
+
+    fn Hex(self: edit) -> Result<I64, I64> {
+        var n = 0;
+        for _ in 0..<4 {
+            let b = self.Peek();
+            var digit = -1;
+            if b >= 48 and b <= 57 {
+                digit = b - 48;
+            }
+            if b >= 97 and b <= 102 {
+                digit = b - 87;
+            }
+            if b >= 65 and b <= 70 {
+                digit = b - 55;
+            }
+            if digit < 0 {
+                return Err(self.Fail("se esperaban cuatro cifras hexadecimales"));
+            }
+            n = n * 16 + digit;
+            self.at += 1;
+        }
+        return Ok(n);
+    }
+}
+
+struct Parsed {
+    value: json.Json;
+    duplicate: Bool;
+    badText: Bool;
+}
+
+fn ParseJson(bytes: move Bytes) -> Result<Parsed, I64> {
+    if bytes.ToText().IsErr() {
+        return Err(1);
+    }
+    var p = Parser(move bytes, 0, 0, false, false);
+    p.size = Len(p.bytes);
+    let value = edit p.Value(0)?;
+    edit p.Space();
+    if p.at != p.size {
+        return Err(1);
+    }
+    return Ok(Parsed(move value, p.duplicate, p.badText));
+}
+
+const names: List<String> = comptime ["id", "account", "ts", "region", "product", "amount", "status", "channel", "merchant", "note"];
+const lows: List<I64> = comptime [1, 1, 0, 0, 1, -100000000, 0];
+const highs: List<I64> = comptime [9007199254740991, 1000000, 4102444799, 31, 20000, 100000000, 3];
+
+struct Row {
+    id: I64;
+    account: U32;
+    ts: U32;
+    area: U8;
+    product: U16;
+    amount: I32;
+    status: U8;
+    channel: U8;
+    merchant: String;
+    note: String;
+    nextAccount: I64;
+    nextRegion: I64;
+}
+
+fn BuildRow(j: view json.Json, csv: view Bool, badText: view Bool) -> Result<Row, I64> {
+    let fields = j.Fields();
+    if Len(fields) != 10 {
+        return Err(2);
+    }
+    for name in names {
+        var count = 0;
+        for f in fields {
+            if f.Key == name {
+                count += 1;
+            }
+        }
+        if count != 1 {
+            return Err(2);
+        }
+    }
+    if badText {
+        return Err(3);
+    }
+    var n: List<I64> = [];
+    for i in 0..<7 {
+        let v = j.Get(names[i]).AsInt().Or(lows[i] - 1);
+        if v < lows[i] or v > highs[i] {
+            return Err(3);
+        }
+        edit n.Push(v);
+    }
+    let c = j.Get("channel").AsText().Or("");
+    let ch = if c == "web" then 0 else if c == "app" then 1 else if c == "pos" then 2 else -1;
+    if ch < 0 or (csv and ch != 2) or (not csv and ch == 2) {
+        return Err(3);
+    }
+    let m = j.Get("merchant").AsText().OrErr(3)?;
+    let t = j.Get("note").AsText().OrErr(3)?;
+    if t.ByteLen() > 1024 {
+        return Err(3);
+    }
+    return Ok(Row(n[0], U32(n[1]), U32(n[2]), U8(n[3]), U16(n[4]), I32(n[5]), U8(n[6]), U8(ch), m, t, -1, -1));
+}
+
+fn Integer(s: view String) -> Option<I64> {
+    let bs = s.ToBytes();
+    let at = if AtByte(bs, 0) == 45 then 1 else 0;
+    if Len(bs) <= at or (AtByte(bs, at) == 48 and Len(bs) > at + 1) {
+        return None;
+    }
+    for i in at..<Len(bs) {
+        if bs[i] < 48 or bs[i] > 57 {
+            return None;
+        }
+    }
+    return parse.I64(s).Value();
+}
+
+fn CsvRow(fields: view List<String>) -> Result<Row, I64> {
+    if Len(fields) != 10 {
+        return Err(2);
+    }
+    var jsonFields: List<Entry<String, json.Json>> = [];
+    for i in 0..<10 {
+        let v = if i < 7 then json.Json.Int(Integer(fields[i]).Or(lows[i] - 1)) else json.Json.Text(fields[i]);
+        edit jsonFields.Push(Entry(names[i], move v));
+    }
+    return BuildRow(json.Json.Object(move jsonFields), true, false);
+}
+
+fn ReadJsonFile(rows: edit List<Row>, bs: view Bytes) -> Result<(), I64> {
+    var start = 0;
+    for i in 0..=Len(bs) {
+        if i < Len(bs) and bs[i] != 10 {
+            continue;
+        }
+        if i == Len(bs) and i == start {
+            break;
+        }
+        let end = if i > start and bs[i - 1] == 13 then i - 1 else i;
+        let parsed = ParseJson(bs[start..<end].ToList())?;
+        if parsed.duplicate {
+            return Err(2);
+        }
+        let row = BuildRow(parsed.value, false, parsed.badText)?;
+        edit rows.Push(move row);
+        start = i + 1;
+    }
+    return Ok(());
+}
+
+fn ReadCsvFile(rows: edit List<Row>, bs: view Bytes) -> Result<(), I64> {
+    if bs.ToText().IsErr() {
+        return Err(1);
+    }
+    var at = 0;
+    var first = true;
+    while at < Len(bs) {
+        let recordStart = at;
+        var fields: List<String> = [];
+        while true {
+            var value = "";
+            if AtByte(bs, at) == 34 {
+                at += 1;
+                var start = at;
+                while true {
+                    if at >= Len(bs) {
+                        return Err(1);
+                    }
+                    if bs[at] == 34 {
+                        edit value.Append(ByteText(bs, start, at));
+                        at += 1;
+                        if AtByte(bs, at) != 34 {
+                            break;
+                        }
+                        edit value.Append("\"");
+                        at += 1;
+                        start = at;
+                    } else {
+                        at += 1;
+                    }
+                }
+            } else {
+                let start = at;
+                while at < Len(bs) and bs[at] != 44 and bs[at] != 10 and bs[at] != 13 {
+                    if bs[at] == 34 {
+                        return Err(1);
+                    }
+                    at += 1;
+                }
+                value = ByteText(bs, start, at);
+            }
+            edit fields.Push(move value);
+            let b = AtByte(bs, at);
+            if b == 44 {
+                at += 1;
+                continue;
+            }
+            if b != 10 and b != 13 and b != -1 {
+                return Err(1);
+            }
+            if b == 13 and AtByte(bs, at + 1) != 10 {
+                return Err(1);
+            }
+            if first {
+                if b == -1 {
+                    return Err(2);
+                }
+                if ByteText(bs, recordStart, at) != "id,account,ts,region,product,amount,status,channel,merchant,note" {
+                    return Err(2);
+                }
+                first = false;
+            } else {
+                let row = CsvRow(fields)?;
+                edit rows.Push(move row);
+            }
+            at += if b == 13 then 2 else if b == 10 then 1 else 0;
+            break;
+        }
+    }
+    if first {
+        return Err(2);
+    }
+    return Ok(());
+}
+
+// ---- Filas ----
+struct Fact {
+    id: I64;
+    ts: U32;
+    account: U32;
+    amount: I32;
+    merchantAt: U32;
+    merchantLen: U32;
+    noteAt: U32;
+    noteLen: U16;
+    product: U16;
+    shard: U8;
+    area: U8;
+    status: U8;
+    channel: U8;
+}
+
+struct Part {
+    rows: List<Fact>;
+    texts: String;
+    number: I64;
+    error: String;
+}
+
+fn At(t: view String, at: view I64) -> I64 {
+    return if at < t.ByteLen() then I64(t.ByteAt(at)) else -1;
+}
+
+fn Slow(p: edit Part, row: view Row) {
+    let m = p.texts.ByteLen();
+    edit p.texts.Append(row.merchant);
+    let n = p.texts.ByteLen();
+    edit p.texts.Append(row.note);
+    edit p.rows.Push(Fact(row.id, row.ts, row.account, row.amount, U32(m), U32(row.merchant.ByteLen()), U32(n), U16(row.note.ByteLen()), row.product, U8(p.number), row.area, row.status, row.channel));
+}
+
+struct Draft {
+    n: Array<I64, length: 7>;
+    channel: I64;
+    merchantAt: I64;
+    merchantLen: I64;
+    noteAt: I64;
+    noteLen: I64;
+}
+
+fn NewDraft() -> Draft {
+    return Draft([0, 0, 0, 0, 0, 0, 0], -1, 0, 0, 0, 0);
+}
+
+// Si todo está en su rango, la guarda. Si no, que lo cuente el lector estricto.
+fn Keep(p: edit Part, d: view Draft, csv: view Bool) -> Bool {
+    for i in 0..<7 {
+        if d.n[i] < lows[i] or d.n[i] > highs[i] {
+            return false;
+        }
+    }
+    if d.channel < 0 or csv != (d.channel == 2) or d.noteLen > 1024 {
+        return false;
+    }
+    edit p.rows.Push(Fact(d.n[0], U32(d.n[2]), U32(d.n[1]), I32(d.n[5]), U32(d.merchantAt), U32(d.merchantLen), U32(d.noteAt), U16(d.noteLen), U16(d.n[4]), U8(p.number), U8(d.n[3]), U8(d.n[6]), U8(d.channel)));
+    return true;
+}
+
+fn FieldOf(key: view String) -> I64 {
+    return if key == "id" then 0 else if key == "account" then 1 else if key == "ts" then 2 else if key == "region" then 3 else if key == "product" then 4 else if key == "amount" then 5 else if key == "status" then 6 else if key == "channel" then 7 else if key == "merchant" then 8 else if key == "note" then 9 else -1;
+}
+
+fn ChannelOf(c: view String) -> I64 {
+    return if c == "web" then 0 else if c == "app" then 1 else if c == "pos" then 2 else -1;
+}
+
+// Un entero sin ceros delante, y dónde acaba; o -1.
+fn WholeAt(t: view String, at: view I64, out: edit I64) -> I64 {
+    let first = if At(t, at) == 45 then at + 1 else at;
+    if At(t, first) == 48 and At(t, first + 1) >= 48 and At(t, first + 1) <= 57 {
+        return -1;
+    }
+    match text.NumberAt(t, at) {
+        Ok(n) => {
+            match n.Int {
+                Some(x) => {
+                    out = x;
+                    return n.End;
+                },
+                None => {
+                    return -1;
+                }
+            }
+        },
+        Err(_) => {
+            return -1;
+        }
+    }
+}
+
+// Un objeto en una línea, con los diez campos una vez cada uno. Falso si no es de los normales.
+fn JsonRow(t: view String, from: view I64, to: view I64, p: edit Part) -> Bool {
+    if At(t, from) != 123 {
+        return false;
+    }
+    var d = NewDraft();
+    var seen: U32 = 0;
+    var at = from + 1;
+    while true {
+        if At(t, at) != 34 {
+            return false;
+        }
+        let start = at + 1;
+        at = start;
+        while At(t, at) >= 97 {
+            at += 1;
+        }
+        if At(t, at) != 34 {
+            return false;
+        }
+        let field = FieldOf(t.SliceBytes(start, at).Or(""));
+        if field < 0 or seen.BitAnd(U32(1).ShiftLeft(field)) != 0 or At(t, at + 1) != 58 {
+            return false;
+        }
+        seen += U32(1).ShiftLeft(field);
+        at += 2;
+        if At(t, at) == 32 {
+            at += 1;
+        }
+        if field < 7 {
+            var n = 0;
+            at = WholeAt(t, at, edit n);
+            if at < 0 {
+                return false;
+            }
+            d.n[field] = n;
+        } else {
+            if At(t, at) != 34 {
+                return false;
+            }
+            at += 1;
+            var piece = at;
+            let begin = p.texts.ByteLen();
+            while true {
+                let b = At(t, at);
+                if b == 34 {
+                    break;
+                }
+                if b < 32 {
+                    return false;
+                }
+                if b == 92 {
+                    let e = At(t, at + 1);
+                    if e != 34 and e != 92 and e != 110 {
+                        return false;
+                    }
+                    edit p.texts.Append(t.SliceBytes(piece, at).Or(""));
+                    edit p.texts.Append(if e == 34 then "\"" else if e == 92 then "\\" else "\n");
+                    at += 2;
+                    piece = at;
+                } else {
+                    at += 1;
+                }
+            }
+            if field == 7 {
+                d.channel = ChannelOf(t.SliceBytes(piece, at).Or(""));
+            } else {
+                edit p.texts.Append(t.SliceBytes(piece, at).Or(""));
+                if field == 8 {
+                    d.merchantAt = begin;
+                    d.merchantLen = p.texts.ByteLen() - begin;
+                } else {
+                    d.noteAt = begin;
+                    d.noteLen = p.texts.ByteLen() - begin;
+                }
+            }
+            at += 1;
+        }
+        let b = At(t, at);
+        at += 1;
+        if b == 125 {
+            return at == to and seen == 1023 and Keep(edit p, d, false);
+        }
+        if b != 44 {
+            return false;
+        }
+        if At(t, at) == 32 {
+            at += 1;
+        }
+    }
+}
+
+fn JsonPart(p: edit Part, t: view String) -> Result<(), I64> {
+    var start = 0;
+    let size = t.ByteLen();
+    while start < size {
+        var i = start;
+        while i < size and t.ByteAt(i) != 10 {
+            i += 1;
+        }
+        let end = if i > start and t.ByteAt(i - 1) == 13 then i - 1 else i;
+        if not JsonRow(t, start, end, edit p) {
+            let parsed = ParseJson(t.SliceBytes(start, end).Or("").ToBytes())?;
+            if parsed.duplicate {
+                return Err(2);
+            }
+            Slow(edit p, BuildRow(parsed.value, false, parsed.badText)?);
+        }
+        start = i + 1;
+    }
+    return Ok(());
+}
+
+const header: String = comptime "id,account,ts,region,product,amount,status,channel,merchant,note";
+
+// Falso si hay algo que no sea lo normal: entonces lee el archivo entero el lector estricto.
+fn CsvPart(p: edit Part, t: view String) -> Bool {
+    let size = t.ByteLen();
+    var at = header.ByteLen();
+    if not t.StartsWith(header) {
+        return false;
+    }
+    if At(t, at) == 13 {
+        at += 1;
+    }
+    if At(t, at) != 10 {
+        return false;
+    }
+    at += 1;
+    while at < size {
+        var d = NewDraft();
+        for field in 0..<10 {
+            if field < 7 {
+                var n = 0;
+                at = WholeAt(t, at, edit n);
+                if at < 0 {
+                    return false;
+                }
+                d.n[field] = n;
+            } else {
+                let begin = p.texts.ByteLen();
+                var piece = at;
+                if At(t, at) == 34 {
+                    at += 1;
+                    piece = at;
+                    while true {
+                        let b = At(t, at);
+                        if b < 0 {
+                            return false;
+                        }
+                        at += 1;
+                        if b == 34 {
+                            edit p.texts.Append(t.SliceBytes(piece, at - 1).Or(""));
+                            if At(t, at) != 34 {
+                                break;
+                            }
+                            piece = at;
+                            at += 1;
+                        }
+                    }
+                } else {
+                    while true {
+                        let b = At(t, at);
+                        if b == 44 or b == 10 or b == 13 or b < 0 {
+                            break;
+                        }
+                        if b == 34 {
+                            return false;
+                        }
+                        at += 1;
+                    }
+                    edit p.texts.Append(t.SliceBytes(piece, at).Or(""));
+                }
+                let length = p.texts.ByteLen() - begin;
+                if field == 7 {
+                    d.channel = ChannelOf(p.texts.SliceBytes(begin, begin + length).Or(""));
+                } else if field == 8 {
+                    d.merchantAt = begin;
+                    d.merchantLen = length;
+                } else {
+                    d.noteAt = begin;
+                    d.noteLen = length;
+                }
+            }
+            if field < 9 {
+                if At(t, at) != 44 {
+                    return false;
+                }
+                at += 1;
+            }
+        }
+        if At(t, at) == 13 {
+            at += 1;
+            if At(t, at) != 10 {
+                return false;
+            }
+        }
+        if at < size and At(t, at) != 10 {
+            return false;
+        }
+        at += 1;
+        if not Keep(edit p, d, true) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn FilePath(dir: view String, number: view I64) -> String {
+    let shard = number / 2;
+    return "{dir}/shard{if shard < 10 then "00" else "0"}{shard}.{if number % 2 == 1 then "csv" else "jsonl"}";
+}
+
+fn ReadPart(dir: view String, number: view I64) -> Part {
+    var p = Part([], "", number, "");
+    let path = FilePath(dir, number);
+    let csv = number % 2 == 1;
+    match fs.ReadBytes(path) {
+        Err(_) => {
+            p.error = "IO";
+        },
+        Ok(bs) => {
+            var result: Result<(), I64> = Ok(());
+            match bs.ToText() {
+                Ok(t) => {
+                    if not csv {
+                        result = JsonPart(edit p, t);
+                    } else if not CsvPart(edit p, t) {
+                        p = Part([], "", number, "");
+                        result = Strict(edit p, bs, true);
+                    }
+                },
+                // Lo que haya antes de la línea que no es UTF-8 puede estar mal por otra cosa.
+                Err(_) => {
+                    result = Strict(edit p, bs, csv);
+                }
+            }
+            match result {
+                Ok(_) => {},
+                Err(e) => {
+                    p.error = if e == 2 then "BAD_SCHEMA" else if e == 3 then "BAD_VALUE" else if csv then "BAD_CSV" else "BAD_JSON";
+                }
+            }
+        }
+    }
+    return p;
+}
+
+fn Strict(p: edit Part, bs: view Bytes, csv: view Bool) -> Result<(), I64> {
+    var rows: List<Row> = [];
+    if csv {
+        ReadCsvFile(edit rows, bs)?;
+    } else {
+        ReadJsonFile(edit rows, bs)?;
+    }
+    for row in rows {
+        Slow(edit p, row);
+    }
+    return Ok(());
+}
+
+// ---- Índices ----
+struct Dataset {
+    rows: List<Fact>;
+    texts: List<String>;
+    primary: Map<I64, I64>;
+    accounts: Order;
+    days: Order;
+    jcount: I64;
+    ccount: I64;
+}
+
+// Las filas ordenadas por una clave pequeña: las de `k` son `rows[start[k]..<start[k + 1]]`.
+struct Order {
+    start: List<U32>;
+    rows: List<U32>;
+}
+
+fn DayKey(r: view Fact) -> I64 {
+    return I64(r.area) * 47483 + I64(r.ts) / 86400;
+}
+
+fn OrderBy(rows: view List<Fact>, account: view Bool) -> Order {
+    let size = if account then 1000001 else 32 * 47483;
+    var start: List<U32> = core.FillList(U32(0), size + 2);
+    for r in rows {
+        let k = if account then I64(r.account) else DayKey(r);
+        start[k + 2] += 1;
+    }
+    for k in 2..<size + 2 {
+        start[k] += start[k - 1];
+    }
+    // Al repartir, `start[k + 1]` avanza hasta donde empieza la siguiente.
+    var out: List<U32> = core.FillList(U32(0), Len(rows));
+    var i: U32 = 0;
+    for r in rows {
+        let k = if account then I64(r.account) else DayKey(r);
+        out[I64(start[k + 1])] = i;
+        start[k + 1] += 1;
+        i += 1;
+    }
+    return Order(move start, move out);
+}
+
+struct Ids {
+    map: Map<I64, I64>;
+    twice: I64;
+}
+
+fn IdsOf(rows: view List<Fact>) -> Ids {
+    var map = NewMap<I64, I64>();
+    for i in 0..<Len(rows) {
+        edit map.Set(rows[i].id, i);
+        if map.Len() != i + 1 {
+            return Ids(move map, I64(rows[i].shard));
+        }
+    }
+    return Ids(move map, -1);
+}
+
+fn Failed(dir: view String, what: view String, number: view I64) -> I64 {
+    return cli.Exit(2, "{what} {FilePath(dir, number)}");
+}
+
+struct Joined {
+    rows: List<Fact>;
+    texts: List<String>;
+    bad: Option<String>;
+    number: I64;
+    jcount: I64;
+    ccount: I64;
+}
+
+fn Join(given: move List<Part>) -> Joined {
+    var parts = move given;
+    var all = Joined([], [], None, -1, 0, 0);
+    var total = 0;
+    for p in parts {
+        total += Len(p.rows);
+    }
+    edit all.rows.Reserve(total);
+    for edit p in parts {
+        if p.error != "" {
+            all.bad = Some(p.error);
+            all.number = p.number;
+            break;
+        }
+        edit all.rows.Append(p.rows);
+        if p.number % 2 == 1 {
+            all.ccount += Len(p.rows);
+        } else {
+            all.jcount += Len(p.rows);
+        }
+        p.rows = [];
+        edit all.texts.Push(Replace(edit p.texts, ""));
+    }
+    return all;
+}
+
+fn Checked(dir: view String, all: move Joined, ids: move Ids, accounts: move Order, days: move Order) -> Result<Dataset, I64> {
+    if ids.twice >= 0 {
+        return Err(Failed(dir, "DUPLICATE_ID", ids.twice));
+    }
+    match all.bad {
+        Some(what) => {
+            return Err(Failed(dir, what, all.number));
+        },
+        None => {}
+    }
+    return Ok(Dataset(move all.rows, move all.texts, move ids.map, move accounts, move days, all.jcount, all.ccount));
+}
+
+fn Load(dir: view String) -> Result<Dataset, I64> {
+    var parts: List<Part> = [];
+    for i in 0..<128 {
+        edit parts.Push(ReadPart(dir, i));
+    }
+    let all = Join(move parts);
+    let ids = IdsOf(all.rows);
+    let accounts = OrderBy(all.rows, true);
+    let days = OrderBy(all.rows, false);
+    return Checked(dir, all, ids, accounts, days);
+}
+
+async fn PartJob(dir: view String, numbers: move task.Channel<I64>) -> List<Part> {
+    var out: List<Part> = [];
+    while true {
+        match numbers.TryReceive() {
+            Some(i) => {
+                edit out.Push(ReadPart(dir, i));
+            },
+            None => {
+                return out;
+            }
+        }
+    }
+}
+
+async fn OrderJob(rows: view List<Fact>, account: move Bool) -> Order {
+    return OrderBy(rows, account);
+}
+
+async fn IdsJob(rows: view List<Fact>) -> Ids {
+    return IdsOf(rows);
+}
+
+fn Numbers(count: view I64) -> task.Channel<I64> {
+    let c = task.NewChannel<I64>(count + 1);
+    for i in 0..<count {
+        Drop(c.TrySend(i));
+    }
+    c.Close();
+    return c;
+}
+
+async fn LoadParallel(dir: move String, workers: move I64) -> Result<Dataset, I64> {
+    var slots: List<Part> = [];
+    for i in 0..<128 {
+        edit slots.Push(Part([], "", i, "IO"));
+    }
+    region parsers(capacity: 0, executor: migrable) {
+        let numbers = Numbers(128);
+        var handles: List<TaskHandle<List<Part>>> = [];
+        for _ in 0..<workers {
+            edit handles.Push(parsers.Spawn(PartJob(dir, numbers)));
+        }
+        var all = await task.All(move handles);
+        while true {
+            match Pop(edit all) {
+                Some(move done) => {
+                    match move done {
+                        Completed(move some) => {
+                            var few = move some;
+                            for edit p in few {
+                                let at = p.number;
+                                Drop(Replace(edit slots[at], Replace(edit p, Part([], "", at, ""))));
+                            }
+                        },
+                        Cancelled => {
+                            return Err(cli.Exit(2, "IO cancelled import"));
+                        }
+                    }
+                },
+                None => {
+                    break;
+                }
+            }
+        }
+    }
+    let all = Join(move slots);
+    var ids = Ids(NewMap<I64, I64>(), -1);
+    var accounts = Order([], []);
+    var days = Order([], []);
+    region index(capacity: 0, executor: migrable) {
+        let first = index.Spawn(IdsJob(all.rows));
+        let second = index.Spawn(OrderJob(all.rows, true));
+        let third = index.Spawn(OrderJob(all.rows, false));
+        match await move first {
+            Completed(move x) => {
+                ids = move x;
+            },
+            Cancelled => {}
+        }
+        match await move second {
+            Completed(move x) => {
+                accounts = move x;
+            },
+            Cancelled => {}
+        }
+        match await move third {
+            Completed(move x) => {
+                days = move x;
+            },
+            Cancelled => {}
+        }
+    }
+    return Checked(dir, all, ids, accounts, days);
+}
+
+fn Ready(d: view Dataset) -> String {
+    return "{{\"ready\":true,\"records\":{Len(d.rows)},\"json\":{d.jcount},\"csv\":{d.ccount}}}";
+}
+
+fn Encode(s: view String) -> String {
+    return json.Encode(s).Or("null");
+}
+
+fn RowText(d: view Dataset, r: view Fact) -> String {
+    let texts = d.texts[I64(r.shard)];
+    let merchant = texts.SliceBytes(I64(r.merchantAt), I64(r.merchantAt) + I64(r.merchantLen)).Or("");
+    let note = texts.SliceBytes(I64(r.noteAt), I64(r.noteAt) + I64(r.noteLen)).Or("");
+    let ch = if r.channel == 0 then "web" else if r.channel == 1 then "app" else "pos";
+    return "{{\"id\":{r.id},\"account\":{r.account},\"ts\":{r.ts},\"region\":{r.area},\"product\":{r.product},\"amount\":{r.amount},\"status\":{r.status},\"channel\":\"{ch}\",\"merchant\":{Encode(merchant)},\"note\":{Encode(note)}}}";
+}
+
+fn Bad(qid: view I64) -> Answer {
+    return Answer(400, "{{\"qid\":{qid},\"error\":\"BAD_QUERY\"}}");
+}
+
+struct Answer {
+    status: I64;
+    body: String;
+}
+
+fn Good(body: move String) -> Answer {
+    return Answer(200, move body);
+}
+
+fn IntField(j: view json.Json, name: view String, lo: view I64, hi: view I64) -> Result<I64, I64> {
+    let n = j.Get(name).AsInt().OrErr(0)?;
+    if n < lo or n > hi {
+        return Err(0);
+    }
+    return Ok(n);
+}
+
+fn CountFields(j: view json.Json, expected: view I64) -> Bool {
+    return Len(j.Fields()) == expected;
+}
+
+@derive(PartialEq, Order)
+struct DetailKey {
+    reverseTs: I64;
+    id: I64;
+    idx: I64;
+}
+
+@derive(PartialEq, Order)
+struct ProductKey {
+    reverseSum: I64;
+    reverseCount: I64;
+    product: I64;
+}
+
+fn KeepDetail(top: edit List<DetailKey>, key: move DetailKey, limit: view I64) {
+    if Len(top) == limit and key >= top[Len(top) - 1] {
+        return;
+    }
+    var pos = Len(top);
+    while pos > 0 and key < top[pos - 1] {
+        pos -= 1;
+    }
+    if Len(top) == limit {
+        Drop(edit top.Pop());
+    }
+    Drop(edit top.Insert(pos, move key));
+}
+
+fn KeepProduct(top: edit List<ProductKey>, key: move ProductKey, k: view I64) {
+    if Len(top) == k and key >= top[Len(top) - 1] {
+        return;
+    }
+    var pos = Len(top);
+    while pos > 0 and key < top[pos - 1] {
+        pos -= 1;
+    }
+    if Len(top) == k {
+        Drop(edit top.Pop());
+    }
+    Drop(edit top.Insert(pos, move key));
+}
+
+fn GetRow(d: view Dataset, qid: view I64, j: view json.Json) -> Result<Answer, I64> {
+    if not CountFields(j, 3) {
+        return Err(0);
+    }
+    let id = IntField(j, "id", 1, 9007199254740991)?;
+    let idx = d.primary.Get(id).Or(-1);
+    let row = if idx < 0 then "null" else RowText(d, d.rows[idx]);
+    return Ok(Good("{{\"qid\":{qid},\"op\":\"get\",\"row\":{row}}}"));
+}
+
+fn Account(d: view Dataset, qid: view I64, j: view json.Json) -> Result<Answer, I64> {
+    if not CountFields(j, 6) {
+        return Err(0);
+    }
+    let account = IntField(j, "account", 1, 1000000)?;
+    let start = IntField(j, "start", 0, 4102444800)?;
+    let end = IntField(j, "end", start, 4102444800)?;
+    let limit = IntField(j, "limit", 1, 100)?;
+    var count = 0;
+    var sum = 0;
+    var top: List<DetailKey> = [];
+    edit top.Reserve(limit);
+    for at in I64(d.accounts.start[account])..<I64(d.accounts.start[account + 1]) {
+        let idx = I64(d.accounts.rows[at]);
+        let r = d.rows[idx];
+        let ts = I64(r.ts);
+        if ts >= start and ts < end {
+            count += 1;
+            sum += I64(r.amount);
+            KeepDetail(edit top, DetailKey(-ts, r.id, idx), limit);
+        }
+    }
+    var rows = "";
+    for i in 0..<Len(top) {
+        if i > 0 {
+            edit rows.Append(",");
+        }
+        edit rows.Append(RowText(d, d.rows[top[i].idx]));
+    }
+    return Ok(Good("{{\"qid\":{qid},\"op\":\"account\",\"count\":{count},\"sum\":{sum},\"rows\":[{rows}]}}"));
+}
+
+fn Report(d: view Dataset, qid: view I64, j: view json.Json) -> Result<Answer, I64> {
+    if not CountFields(j, 8) {
+        return Err(0);
+    }
+    let reg = IntField(j, "region", 0, 31)?;
+    let start = IntField(j, "start", 0, 4102444800)?;
+    let end = IntField(j, "end", start, 4102444800)?;
+    let status = IntField(j, "status", 0, 3)?;
+    let minAmount = IntField(j, "min_amount", -100000000, 100000000)?;
+    let k = IntField(j, "k", 1, 30)?;
+    var counts = core.FillList(0, 20001);
+    var sums = core.FillList(0, 20001);
+    var products: List<I64> = [];
+    var count = 0;
+    var sum = 0;
+    var min = 100000001;
+    var max = -100000001;
+    if end > start {
+        let first = reg * 47483 + start / 86400;
+        let last = reg * 47483 + (end - 1) / 86400;
+        for at in I64(d.days.start[first])..<I64(d.days.start[last + 1]) {
+            let r = d.rows[I64(d.days.rows[at])];
+            let t = I64(r.ts);
+            let a = I64(r.amount);
+            if t >= start and t < end and I64(r.status) == status and a >= minAmount {
+                let p = I64(r.product);
+                if counts[p] == 0 {
+                    edit products.Push(p);
+                }
+                counts[p] += 1;
+                sums[p] += a;
+                count += 1;
+                sum += a;
+                if a < min {
+                    min = a;
+                }
+                if a > max {
+                    max = a;
+                }
+            }
+        }
+    }
+    var top: List<ProductKey> = [];
+    edit top.Reserve(k);
+    for p in products {
+        KeepProduct(edit top, ProductKey(-sums[p], -counts[p], p), k);
+    }
+    var rows = "";
+    for i in 0..<Len(top) {
+        if i > 0 {
+            edit rows.Append(",");
+        }
+        let p = top[i].product;
+        edit rows.Append("{{\"product\":{p},\"count\":{counts[p]},\"sum\":{sums[p]}}}");
+    }
+    let low = if count == 0 then "null" else "{min}";
+    let high = if count == 0 then "null" else "{max}";
+    return Ok(Good("{{\"qid\":{qid},\"op\":\"report\",\"count\":{count},\"sum\":{sum},\"min\":{low},\"max\":{high},\"top\":[{rows}]}}"));
+}
+
+fn Query(d: view Dataset, bs: move Bytes) -> Answer {
+    if Len(bs) > 4096 {
+        return Bad(-1);
+    }
+    match ParseJson(move bs) {
+        Err(_) => {
+            return Bad(-1);
+        },
+        Ok(p) => {
+            if p.duplicate {
+                return Bad(-1);
+            }
+            let qid = IntField(p.value, "qid", 0, 2147483647).Or(-1);
+            if qid < 0 or p.badText {
+                return Bad(qid);
+            }
+            let op = p.value.Get("op").AsText().Or("");
+            let result = if op == "get" then GetRow(d, qid, p.value) else if op == "account" then Account(d, qid, p.value) else if op == "report" then Report(d, qid, p.value) else Err(0);
+            return result.Or(Bad(qid));
+        }
+    }
+}
+
+fn Batch(d: view Dataset, path: view String) -> Result<(), I64> {
+    console.Println(Ready(d))?;
+    let bs = fs.ReadBytes(path).OrErr(cli.Exit(2, "IO {path}"))?;
+    var start = 0;
+    for i in 0..=Len(bs) {
+        if i < Len(bs) and bs[i] != 10 {
+            continue;
+        }
+        if i == Len(bs) and i == start {
+            break;
+        }
+        let end = if i > start and bs[i - 1] == 13 then i - 1 else i;
+        let answer = if end - start > 4096 then Bad(-1) else Query(d, bs[start..<end].ToList());
+        console.Println(answer.body)?;
+        start = i + 1;
+    }
+    return Ok(());
+}
+
+struct Line {
+    from: I64;
+    to: I64;
+}
+
+struct Done {
+    at: I64;
+    body: String;
+}
+
+async fn QueryJob(d: view Dataset, bs: view Bytes, lines: view List<Line>, numbers: move task.Channel<I64>) -> List<Done> {
+    var out: List<Done> = [];
+    while true {
+        match numbers.TryReceive() {
+            Some(i) => {
+                let line = lines[i];
+                let answer = if line.to - line.from > 4096 then Bad(-1) else Query(d, bs[line.from..<line.to].ToList());
+                edit out.Push(Done(i, answer.body));
+            },
+            None => {
+                return out;
+            }
+        }
+    }
+}
+
+async fn BatchParallel(d: view Dataset, path: move String, workers: move I64) -> Result<(), I64> {
+    console.Println(Ready(d))?;
+    let bs = fs.ReadBytes(path).OrErr(cli.Exit(2, "IO {path}"))?;
+    var lines: List<Line> = [];
+    var start = 0;
+    while start < Len(bs) {
+        var end = start;
+        while end < Len(bs) and bs[end] != 10 {
+            end += 1;
+        }
+        edit lines.Push(Line(start, if end > start and bs[end - 1] == 13 then end - 1 else end));
+        start = end + 1;
+    }
+    var bodies: List<String> = core.FillList("", Len(lines));
+    region jobs(capacity: 0, executor: migrable) {
+        let numbers = Numbers(Len(lines));
+        var handles: List<TaskHandle<List<Done>>> = [];
+        for _ in 0..<workers {
+            edit handles.Push(jobs.Spawn(QueryJob(d, bs, lines, numbers)));
+        }
+        for done in await task.All(move handles) {
+            match done {
+                Completed(some) => {
+                    for x in some {
+                        bodies[x.at] = x.body;
+                    }
+                },
+                Cancelled => {
+                    return Err(cli.Exit(2, "IO cancelled query"));
+                }
+            }
+        }
+    }
+    for body in bodies {
+        console.Println(body)?;
+    }
+    return Ok(());
+}
+
+// Strict bounded HTTP/1.1 framing over native Nexo sockets, retaining raw body bytes
+// so malformed UTF-8 receives the same BAD_QUERY JSON as batch.
+struct Request {
+    method: String;
+    path: String;
+    body: Bytes;
+}
+
+fn Respond(d: view Dataset, req: move Request) -> Answer {
+    if req.path == "/health" {
+        if req.method != "GET" {
+            return Answer(405, "{{\"error\":\"METHOD_NOT_ALLOWED\"}}");
+        }
+        return Good(Ready(d));
+    }
+    if req.path != "/query" {
+        return Answer(404, "{{\"error\":\"NOT_FOUND\"}}");
+    }
+    if req.method != "POST" {
+        return Answer(405, "{{\"error\":\"METHOD_NOT_ALLOWED\"}}");
+    }
+    if Len(req.body) > 4096 {
+        return Answer(413, "{{\"error\":\"TOO_LARGE\"}}");
+    }
+    return Query(d, move req.body);
+}
+
+async fn ReadRequest(stream: edit net.Stream) -> Result<Request, I64> {
+    edit stream.Limit(10000);
+    let line = (await edit stream.ReadLine(16384)?).OrErr(400)?;
+    let parts = line.Split(" ");
+    if Len(parts) != 3 or parts[2] != "HTTP/1.1" {
+        return Err(400);
+    }
+    let method = parts[0];
+    let path = parts[1].Split("?")[0];
+    var size = -1;
+    var headers = line.ByteLen() + 2;
+    while true {
+        let head = (await edit stream.ReadLine(16384)?).OrErr(400)?;
+        headers += head.ByteLen() + 2;
+        if headers > 16384 {
+            return Err(400);
+        }
+        if head == "" {
+            break;
+        }
+        let colon = head.IndexOf(":").Or(-1);
+        if colon <= 0 {
+            return Err(400);
+        }
+        let key = head.SliceBytes(0, colon).Or("").ToLower();
+        let value = head.SliceBytes(colon + 1, head.ByteLen()).Or("").Trim();
+        if key == "transfer-encoding" {
+            return Err(400);
+        }
+        if key == "content-length" {
+            if size >= 0 {
+                return Err(400);
+            }
+            size = Integer(value).Or(-1);
+            if size < 0 {
+                return Err(400);
+            }
+            if size > 65536 {
+                return Err(413);
+            }
+        }
+    }
+    if method == "POST" and size < 0 {
+        return Err(400);
+    }
+    if size < 0 {
+        size = 0;
+    }
+    var body: Bytes = [];
+    edit body.Reserve(size);
+    while Len(body) < size {
+        let part = (await edit stream.Read(size - Len(body))?).OrErr(400)?;
+        edit body.Append(part);
+    }
+    return Ok(Request(method, path, move body));
+}
+
+async fn WriteAnswer(stream: edit net.Stream, answer: move Answer) -> Result<(), I64> {
+    let reason = if answer.status == 200 then "OK" else if answer.status == 400 then "Bad Request" else if answer.status == 413 then "Payload Too Large" else if answer.status == 404 then "Not Found" else if answer.status == 405 then "Method Not Allowed" else "Internal Server Error";
+    let head = "HTTP/1.1 {answer.status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {answer.body.ByteLen()}\r\nConnection: close\r\n\r\n";
+    await edit stream.Write(head)?;
+    return await edit stream.Write(answer.body);
+}
+
+async fn Connection(d: view Dataset, stream: move net.Stream) {
+    var conn = move stream;
+    var answer = Bad(-1);
+    match await ReadRequest(edit conn) {
+        Ok(move req) => {
+            answer = Respond(d, move req);
+        },
+        Err(code) => {
+            if code == 413 {
+                answer = Answer(413, "{{\"error\":\"TOO_LARGE\"}}");
+            }
+        }
+    }
+    Drop(await WriteAnswer(edit conn, move answer));
+    await (move conn).Finish();
+}
+
+async fn Attend(d: view Dataset, listener: view net.Listener) -> Result<(), I64> {
+    while true {
+        await Connection(d, await listener.Next(10000)?);
+    }
+}
+
+async fn AttendAll(d: view Dataset, listener: move net.Listener, workers: move I64) -> Result<(), I64> {
+    region pool(capacity: 0, executor: migrable) {
+        var handles: List<TaskHandle<Result<(), I64>>> = [];
+        for _ in 0..<workers {
+            edit handles.Push(pool.Spawn(Attend(d, listener)));
+        }
+        for x in await task.All(move handles) {
+            match x {
+                Completed(r) => {
+                    r?;
+                },
+                Cancelled => {}
+            }
+        }
+    }
+    return Ok(());
+}
+
+fn Serve(d: move Dataset, port: view I64, workers: view I64) -> Result<(), I64> {
+    let listener = net.Listen("127.0.0.1:{port}").OrErr(cli.Exit(2, "IO bind"))?;
+    console.Println(Ready(d))?;
+    if workers > 1 {
+        return task.Run(AttendAll(d, move listener, workers));
+    }
+    return task.Run(Attend(d, listener));
+}
+
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    if Len(args) != 7 {
+        return Err(cli.Exit(2, "BAD_ARGS"));
+    }
+    let mode = args[0];
+    if mode != "batch" and mode != "serve" {
+        return Err(cli.Exit(2, "BAD_ARGS"));
+    }
+    var dir = "";
+    var path = "";
+    var threads = 0;
+    var port = 0;
+    for i in 0..<3 {
+        let key = args[i * 2 + 1];
+        let val = args[i * 2 + 2];
+        if key == "--data" and dir == "" {
+            dir = val;
+        } else if key == "--threads" and threads == 0 {
+            threads = Integer(val).Or(-1);
+        } else if key == "--queries" and mode == "batch" and path == "" {
+            path = val;
+        } else if key == "--port" and mode == "serve" and port == 0 {
+            port = Integer(val).Or(-1);
+        } else {
+            return Err(cli.Exit(2, "BAD_ARGS"));
+        }
+    }
+    if dir == "" or threads < 1 or threads > 32 or (mode == "batch" and path == "") or (mode == "serve" and (port < 1 or port > 65535)) {
+        return Err(cli.Exit(2, "BAD_ARGS"));
+    }
+    let d = if threads == 1 then Load(dir)? else task.Run(LoadParallel(dir, threads))?;
+    if mode == "batch" {
+        if threads == 1 {
+            return Batch(d, path);
+        }
+        return task.Run(BatchParallel(d, path, threads));
+    }
+    return Serve(move d, port, threads);
+}
