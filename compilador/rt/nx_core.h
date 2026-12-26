@@ -396,7 +396,7 @@ static NX_NORETURN NX_COLD void nx_audit(nx_u64 at, const char* what, nx_u64 n) 
    salen de un tramo de direcciones que se aparta una vez: por la dirección se sabe si algo es de aquí y en qué taco está.
    Un taco vacío sirve para cualquier tamaño, y si sobran muchos se devuelve su memoria al sistema. Si no se puede apartar el tramo, o se acaba, se
    pide a la biblioteca de C, como lo grande. También en un módulo de Python y cuando se vigila la memoria.
-   Con varios hilos, cada uno tiene su montón y sus tacos, y solo él los toca. Lo que suelta otro se deja en `far`, la lista de recados del dueño, que la
+   Con varios hilos, cada uno tiene su montón y sus tacos, y solo él los toca. Lo que suelta otro se deja en `back`, la lista de recados del dueño, que la
    recoge cuando se queda sin sitios. El montón de un hilo que acaba, con lo que aún viva dentro, es para el siguiente que empiece. */
 #if defined(__SANITIZE_ADDRESS__)
 #define NX_PLAIN
@@ -419,7 +419,7 @@ typedef struct nx_heap_s {
   void* (*more)(size_t n); void (*less)(nx_slab* s); void (*away)(nx_slab* s, void* p);
   uintptr_t base; char *at, *end; size_t had; /* el tramo, que es de todos, y lo que queda del último trozo que se le pidió */
   nx_slab* idle; size_t warm, live;
-  nx_i64 far, taken;
+  nx_i64 back, taken;
   nx_slab* open[NX_SMALL_MOST / 16 + 1]; /* los que tienen sitio, por tamaño */
 } nx_heap_s;
 #ifndef NX_GUEST
@@ -518,13 +518,13 @@ static nx_slab* nx_slab_take(void) {
 static void nx_slab_give(nx_slab* s, void* p) { *(void**)p = s->free; s->free = p; if (!--s->used | s->full) nx_slab_less(s); }
 static nx_bool nx_heap_far(void) {
   nx_i64 all; void* p;
-  if (!NX_READ(&nx_heap.far)) return 0;
-  do all = NX_READ(&nx_heap.far); while (!NX_SWAP_IF(&nx_heap.far, all, 0));
+  if (!NX_READ(&nx_heap.back)) return 0;
+  do all = NX_READ(&nx_heap.back); while (!NX_SWAP_IF(&nx_heap.back, all, 0));
   for (p = (void*)(intptr_t)all; p;) { void* next = *(void**)p; nx_slab_give((nx_slab*)((uintptr_t)p & ~(uintptr_t)(NX_SLAB - 1)), p); p = next; }
   return 1;
 }
 static void nx_slab_away(nx_slab* s, void* p) {
-  nx_i64 old; do { old = NX_READ(&s->heap->far); *(void**)p = (void*)(intptr_t)old; } while (!NX_SWAP_IF(&s->heap->far, old, (nx_i64)(intptr_t)p));
+  nx_i64 old; do { old = NX_READ(&s->heap->back); *(void**)p = (void*)(intptr_t)old; } while (!NX_SWAP_IF(&s->heap->back, old, (nx_i64)(intptr_t)p));
 }
 /* No quedaba nada soltado en el primero de su tamaño. */
 static void* nx_slab_more(size_t n) {
