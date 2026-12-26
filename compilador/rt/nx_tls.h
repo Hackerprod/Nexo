@@ -125,7 +125,8 @@ static bool nx_tls_load(void) {
     nx_gate_close();
     if (!nx_ssl.state) {
 #ifdef __APPLE__
-        const char *names[] = { "libssl.3.dylib", "/opt/homebrew/lib/libssl.3.dylib", "/usr/local/lib/libssl.3.dylib", 0 };
+        /* macOS no trae uno que se pueda usar: el de Homebrew, enlazado o no, o el de MacPorts */
+        const char *names[] = { "libssl.3.dylib", "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib", "/usr/local/opt/openssl@3/lib/libssl.3.dylib", "/opt/homebrew/lib/libssl.3.dylib", "/usr/local/lib/libssl.3.dylib", "/opt/local/lib/libssl.3.dylib", 0 };
 #else
         const char *names[] = { "libssl.so.3", "libssl.so.1.1", "libssl.so", 0 };
 #endif

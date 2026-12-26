@@ -1066,7 +1066,7 @@ fn Explain(code: view I64) -> String {
         -9509 => { return "la dirección no es de este equipo"; },
         -9510 => { return "no hay camino hasta el equipo"; },
         -9511 => { return "las pruebas no usan la red; ábrela con `nexo test --net`"; },
-        -9520 => { return "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`)"; },
+        -9520 => { return "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`), y en macOS, `brew install openssl@3`"; },
         -9521 => { return "el certificado del servidor ha caducado o aún no vale"; },
         -9522 => { return "el certificado es de otro equipo, no de este"; },
         -9523 => { return "nadie de confianza firma el certificado del servidor"; },

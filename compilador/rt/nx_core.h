@@ -112,6 +112,8 @@ static const nx_hot_host* nx_host;
 #define nx_hot_me NX_OF(21, nx_hot_seat)
 #define nx_hot_stop NX_OF(22, volatile int)
 #define nx_heap NX_OF(23, struct nx_heap_s)
+#define nx_input NX_OF(25, NxFile*)
+#define nx_mock_used ((int64_t*)nx_host->at(26))
 #define nx_hot_hold() nx_host->hold()
 typedef char nx_hot_obuf[65536];
 #else

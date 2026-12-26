@@ -115,6 +115,9 @@ jobs:
         with:
           name: pruebas-${{ matrix.equipo }}
           path: compilador/hecho
+      - name: El cifrado, que macOS no trae
+        if: matrix.equipo == 'mac-arm'
+        run: brew list openssl@3 > /dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q openssl@3
       - name: El equipo
         run: |
           tar xzf hecho/pruebas.tar.gz

@@ -149,7 +149,10 @@ mod system {
     fn ssl() -> Result<&'static Loaded, i64> {
         static LOADED: OnceLock<Option<Loaded>> = OnceLock::new();
         LOADED.get_or_init(|| {
-            let names: &[&CStr] = if cfg!(target_os = "macos") { &[c"libssl.3.dylib", c"/opt/homebrew/lib/libssl.3.dylib", c"/usr/local/lib/libssl.3.dylib"] } else { &[c"libssl.so.3", c"libssl.so.1.1", c"libssl.so"] };
+            let names: &[&CStr] = if cfg!(target_os = "macos") {
+                // macOS no trae uno que se pueda usar: el de Homebrew, enlazado o no, o el de MacPorts.
+                &[c"libssl.3.dylib", c"/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib", c"/usr/local/opt/openssl@3/lib/libssl.3.dylib", c"/opt/homebrew/lib/libssl.3.dylib", c"/usr/local/lib/libssl.3.dylib", c"/opt/local/lib/libssl.3.dylib"]
+            } else { &[c"libssl.so.3", c"libssl.so.1.1", c"libssl.so"] };
             // SAFETY: cargar una librería del sistema y buscar en ella. 2 = RTLD_NOW.
             unsafe {
                 let lib = names.iter().map(|n| dlopen(n.as_ptr(), 2)).find(|l| !l.is_null())?;

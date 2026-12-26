@@ -5,7 +5,7 @@ use std::time::Duration;
 mod live;
 use live::*;
 
-both! { values_are_converted_wherever_they_are simple_changes_need_nothing a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
+both! { lines_arrive_while_values_change values_are_converted_wherever_they_are simple_changes_need_nothing a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
 
 /// Un programa con un bucle que lee órdenes: `decls` fuera, `before` antes del bucle y `turn` en cada vuelta, con la orden en `line`.
 fn program(decls: &str, before: &str, turn: &str) -> String {
@@ -50,6 +50,40 @@ fn values_are_converted_wherever_they_are() {
         ("U(\"f\", 6)", "U(\"f\", true, \"6\")"), ("U(\"g\", 7)", "U(\"g\", true, \"7\")"), ("U(\"h\", 8)", "U(\"h\", true, \"8\")"), ("U(\"i\", 9)", "U(\"i\", true, \"9\")"), ("U(\"j\", 10)", "U(\"j\", true, \"10\")")], 10);
     assert_eq!(p.ask("y"), "a<1> b<2> c<3> d<4> e<5> f<6> g<7> h<8> i<9> <9> j<10> y");
     p.end();
+}
+
+/// Quien espera una línea está quieto mientras espera, y no después: si llega justo cuando se convierten los valores, la memoria que pide para ella no
+/// se mezcla con la que se pide para ellos. Las líneas no paran de llegar en todos los cambios, y no se pierde ni se estropea ninguna.
+#[test]
+fn lines_arrive_while_values_change() {
+    use std::io::Write;
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering::SeqCst}};
+    let kind = |old: &str, a: &str, b: &str, make: &str| format!("struct {old} {{ n: String; {a}; }}\nstruct U {{ n: String; {b}; }}\nimpl reload.Upgrade<{old}> for U {{ fn Upgrade(old: view {old}) -> Result<U, String> {UP} {{ return Ok(U(\"{{old.n}}.\", {make})); }} }}\n");
+    let src = |types: &str, value: &str| program(types, &format!("var xs: List<U> = []; for i in 0..<20000 {{ edit xs.Push(U(\"nombre {{i}}\", {value})); }} var n = 0;"),
+        "n += 1; var k = \"\"; for i in 0..<1 + n % 9 { k = \"{k}{xs[n * 7 % 20000].n.StartsWith(\"nombre {n * 7 % 20000}\")}\"; } Print(\"{n} {line} {k == \"true\".Repeat(1 + n % 9)}\");");
+    let mut p = Live::start("llegan", &src("struct U { n: String; k: I64; }", "i"));
+    p.ask("0");
+    let (stop, mut input) = (Arc::new(AtomicBool::new(false)), p.input.take().unwrap());
+    let over = stop.clone();
+    let feed = std::thread::spawn(move || {
+        let mut n = 1;
+        while !over.load(SeqCst) { writeln!(input, "{n}{}", "ñ".repeat(n % 60)).unwrap(); n += 1; if n % 8 == 0 { std::thread::sleep(Duration::from_micros(100)); } }
+        n
+    });
+    for turn in 0..4 {
+        let next = if turn % 2 == 0 { src(&kind("UV1", "k: I64", "k: String", "\"<{old.k}>\""), "\"{i}\"") } else { src(&kind("UV2", "k: String", "k: I64", "old.k.ByteLen()"), "i") };
+        let old = p.src.clone();
+        let said = p.edit(&old, &next);
+        assert!(said.contains("\"applied\"") && said.contains("\"converted\":20000"), "{said}");
+    }
+    stop.store(true, SeqCst);
+    let sent = feed.join().unwrap();
+    let (mut lines, code) = (vec![], p.child.wait().unwrap());
+    while let Ok(l) = p.out.recv_timeout(LONG) { lines.push(l); }
+    assert!(code.success(), "{code:?} {:?} {:?}", lines.last(), p.notes.try_iter().collect::<Vec<_>>());
+    assert_eq!(lines.len(), sent);
+    for (n, l) in lines.iter().enumerate().take(sent - 1) { assert_eq!(*l, format!("{} {}{} true", n + 2, n + 1, "ñ".repeat((n + 1) % 60))); }
+    std::fs::remove_dir_all(&p.dir).unwrap();
 }
 
 /// Lo que se hace solo: otro orden, un campo de menos, una variante más y en otro sitio.

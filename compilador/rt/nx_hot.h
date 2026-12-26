@@ -17,6 +17,7 @@ static void* nx_hot_at(int i) {
     case 23: nx_heap_take(); return &nx_heap;
     case 24: nx_heap_leave(); return 0;
 #endif
+    case 25: return &nx_input; case 26: return nx_mock_used;
     default: return 0;
   }
 }

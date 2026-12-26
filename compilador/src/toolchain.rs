@@ -295,7 +295,7 @@ pub fn run(p: &Program, mut options: Options, args: &[OsString], json: bool) -> 
 fn missing_symbols(text: &str) -> Vec<&str> {
     let mut out: Vec<&str> = vec![];
     for line in text.lines() {
-        let name = [("undefined reference to `", '\''), ("undefined symbol: ", ' '), ("external symbol ", ' '), ("mbolo externo ", ' ')].iter()
+        let name = [("undefined reference to `", '\''), ("undefined symbol: ", ' '), ("external symbol ", ' '), ("mbolo externo ", ' '), ("  \"_", '"')].iter()
             .find_map(|(before, end)| line.split_once(before).map(|(_, rest)| rest.split(*end).next().unwrap_or(rest)));
         if let Some(name) = name.map(|n| n.trim_start_matches("__imp_")) && !out.contains(&name) { out.push(name); }
     }

@@ -601,15 +601,15 @@ static inline int nx_app_finish(int64_t code) {
     }
     return (int)nx_exit.status;
 }
+NX_OWN(static NxFile *nx_input;) /* con lo que se ha leído y aún no se ha pedido: en una recarga sigue siendo la misma */
 static inline int64_t nx_console_read_line(nx_str *out) {
-    static NxFile *input;
     nx_out_flush();
     if (nx_out_failed()) return NX_CONSOLE_WRITE;
-    if (!input) {
-        input = (NxFile *)nx_zalloc(sizeof *input);
-        input->h = nx_os_stdin();
+    if (!nx_input) {
+        nx_input = (NxFile *)nx_zalloc(sizeof *nx_input);
+        nx_input->h = nx_os_stdin();
     }
-    return nx_next_line(input, out, NX_CONSOLE_READ);
+    return nx_next_line(nx_input, out, NX_CONSOLE_READ);
 }
 /* El argumento `at`, con los bytes de un nombre. Falso si no hay tantos. */
 static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {
@@ -763,9 +763,9 @@ static inline nx_str nx_mock_env(void) {
     if (f) fclose(f);
     return nx_sb_done(&b);
 }
+NX_OWN(static int64_t nx_mock_used[4];)
 static inline int64_t nx_mock_next(int64_t queue) {
-    static int64_t used[4];
-    return used[queue]++;
+    return nx_mock_used[queue]++;
 }
 static inline int64_t nx_mock_id(const nx_res *r) { return r->id - 1; }
 static inline void nx_mock_log(const nx_str *event) {

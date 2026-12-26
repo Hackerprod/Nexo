@@ -427,7 +427,7 @@ fn errors_match() {
 #[test]
 fn errors_and_paths_do_what_they_say() {
     let mut cases = vec![];
-    for (code, text) in [(0, "0"), (30, "el número no cabe en su tipo (30)"), (-9211, "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos (-9211)"), (-9520, "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`) (-9520)"), (-9801, "el canal está cerrado (-9801)"), (-12345, "-12345"), (i64::MIN, "-9223372036854775808")] {
+    for (code, text) in [(0, "0"), (30, "el número no cabe en su tipo (30)"), (-9211, "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos (-9211)"), (-9520, "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`), y en macOS, `brew install openssl@3` (-9520)"), (-9801, "el canal está cerrado (-9801)"), (-12345, "-12345"), (i64::MIN, "-9223372036854775808")] {
         cases.push((format!("error {code}"), text.to_owned()));
     }
     for (code, text) in [(-1, "falta: el año"), (-9300, "falta: el año"), (-9201, "no existe el archivo o la carpeta: falta: el año (-9201)"), (7, "7")] {
@@ -540,6 +540,16 @@ fn files_do_what_they_say() {
     let want = std::fs::read_to_string(here.join("archivos.txt")).unwrap().replace('\r', "");
     // En Windows, media pareja de UTF-16 es un solo carácter que no se puede escribir.
     let want = if cfg!(windows) { want.replace("n\u{fffd}\u{fffd}\u{fffd}", "n\u{fffd}") } else { want };
+    // En macOS un nombre que no es UTF-8 no es de ningún archivo, y no se puede crear.
+    let want = if cfg!(target_os = "macos") {
+        let bad = "la ruta no es válida: BASE/n\u{fffd}\u{fffd}\u{fffd} (-9206)";
+        want.lines().map(|l| match l.split_once(": ") {
+            Some((w, _)) if w.contains("raro") => format!("{w}: {bad}\n"),
+            Some(("listar", x)) if x.contains("-9211") => "listar: [a, l, m, t.txt, v]\n".into(),
+            Some(("listar todo", _)) => "listar todo: 5\n".into(),
+            _ => format!("{l}\n"),
+        }).collect()
+    } else { want };
     let exe = empty("programa").join("archivos.exe");
     let built = Command::new(env!("CARGO_BIN_EXE_nexo")).arg("build").arg(here.join("archivos.n")).arg("-o").arg(&exe).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
