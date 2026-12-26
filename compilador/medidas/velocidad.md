@@ -313,3 +313,19 @@ Veinte mil llamadas con palabras cortas, o una con un texto de veinte mil palabr
 | Leer un número | 11 | 46 | 8,8 |
 | `Split` | 3 | 52 | 3 |
 | `ScalarLen` | 0,016 | 81 | 0,12 |
+
+## Leer líneas de la consola
+
+26 de diciembre de 2026, Linux x86-64, un contenedor con cuatro procesadores de 2,1 GHz. Nanosegundos por línea, la mediana de cinco vueltas o más. «Antes» es la 0.9, con
+la lectura en C y en Rust; «ahora», escrita en Nexo. La entrada es un archivo de 3 millones de líneas de unos 15 bytes, y otro de 1 millón de unos 120, con el salto de Windows.
+
+| Programa | Antes | Ahora |
+|---|---|---|
+| Ejecutable, contar líneas cortas | 84 | 35 |
+| Ejecutable, contar líneas largas | 119 | 92 |
+| Ejecutable, leer líneas largas y escribirlas | 279 | 99 |
+| `nexo run`, contar líneas cortas | 642 | 635 |
+| `nexo run`, contar líneas largas | 706 | 728 |
+
+- El intérprete varía hasta un 20 % de una vez a otra en esta máquina: ahí no se distingue el antes del ahora.
+- Leer y escribir gana más porque la salida se muestra al ir a esperar más entrada, y no antes de cada línea.

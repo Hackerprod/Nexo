@@ -117,12 +117,12 @@ De F2 falta que el propietario dé por bueno compilar por medio de C (D04), lo q
 
 La batería entera es todo `tests/`, más las pruebas de `src`: los programas de `contrato/` en los dos motores, la recarga en caliente con hilos y
 con cambios de tipo, las librerías de C, la red y el cifrado, Python, la caché, los programas al azar y la vigilancia de carreras. Pasada el 26 de
-diciembre de 2026 con c2f04dc4, y `biblioteca.rs` en macOS con e309a0f2, que solo cambia esa prueba:
+diciembre de 2026 con b64cd4c2, que lleva ya lo posterior a la 0.9:
 
 | Plataforma | Dónde | Compilador de C | Qué no se aplica |
 |---|---|---|---|
 | Linux x86-64 | Contenedor con Ubuntu 24.04 | clang 18 y gcc 13 | Nada |
-| Windows x86-64 | PC del propietario | Visual C++ | `tests/carreras.rs`, porque Visual C++ no tiene ThreadSanitizer, y cuatro pruebas de cosas de Unix: argumentos que no son UTF-8, guardar con `nexo fmt` cuando no se puede, `.so` ya compiladas y parar con una señal |
+| Windows x86-64 | GitHub, `windows-2025` | Visual C++ | `tests/carreras.rs`, porque Visual C++ no tiene ThreadSanitizer, y cuatro pruebas de cosas de Unix: argumentos que no son UTF-8, guardar con `nexo fmt` cuando no se puede, `.so` ya compiladas y parar con una señal |
 | Linux arm64 | GitHub, `ubuntu-24.04-arm` | clang 18 | Nada |
 | macOS arm64 | GitHub, `macos-15` | El clang de Xcode | Abrir un archivo cuyo nombre no es UTF-8: el sistema no los admite, y se prueba que lo dice. Y escribir en una consola llena, que se prueba con `/dev/full`, de Linux |
 
@@ -131,6 +131,8 @@ diciembre de 2026 con c2f04dc4, y `biblioteca.rs` en macOS con e309a0f2, que sol
 - HTTPS en macOS necesita el OpenSSL de Homebrew: el sistema no ofrece uno a los programas en C. Usar el cifrado propio de Apple no está decidido.
 - Fuera de la lista de §4.2, y sin probar: Windows en ARM, macOS en Intel y Linux con páginas de 64 KB, donde los trozos pequeños de memoria que
   se sueltan no se devuelven al sistema hasta acabar.
+- En el PC del propietario, con Windows, la última batería entera es la de c2f04dc4. Falta repetirla allí con lo posterior, y medir otra vez la
+  velocidad: la de leer líneas solo está medida en Linux.
 - Se lanza a mano desde Actions, `ci.yml`, eligiendo los equipos.
 
 ### Perfil de Python
