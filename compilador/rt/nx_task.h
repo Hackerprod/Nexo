@@ -314,6 +314,7 @@ static void nx_far_work(nx_i64 home) {
   nx_task_close(); nx_out_flush(); nx_hot_leave();
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_free(nx_tk.quits.p); nx_str_drop(&nx_last.detail);
   if (nx_tk.leave) nx_tk.leave();
+  nx_heap_leave();
 }
 #ifdef _WIN32
 static DWORD WINAPI nx_far_start(LPVOID x) { nx_far_work((nx_i64)(intptr_t)x); return 0; }

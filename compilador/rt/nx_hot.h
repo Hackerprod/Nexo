@@ -14,7 +14,7 @@ static void* nx_hot_at(int i) {
 #endif
     case 19: return &nx_caller; case 20: return &nx_hot_calls; case 21: return &nx_hot_me; case 22: return (void*)&nx_hot_stop;
 #ifndef NX_PLAIN
-    case 23: return &nx_heap;
+    case 23: nx_heap_take(); return &nx_heap;
 #endif
     default: return 0;
   }
