@@ -1,6 +1,10 @@
 # Novedades de Nexo
 
-## Siguiente versión
+## 0.9
+
+Un programa cambia sin pararlo, con sus datos vivos, y reparte el trabajo entre varios hilos también con `nexo run`. Lo mismo escrito va más
+deprisa: en las comparaciones con Rust y C++ de `medidas/velocidad.md`, casi todo queda por debajo de vez y media. Y todas las pruebas se pasan en
+Linux, Windows y macOS, en x86-64 y en ARM.
 
 **Nuevo**
 

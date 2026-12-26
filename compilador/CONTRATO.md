@@ -567,7 +567,7 @@ porque duran lo que quieran; y recibir como `Future<T>` a secas un trabajo que p
 
 ## Lo que falta de D15, D16 y D17
 
-A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se dice.
+A 26 de diciembre, con la 0.9. Lo que el propietario ha descartado o aplazado se dice.
 
 **D15, la sintaxis.** De los programas de EX01 a EX07, copiados tal cual, se aceptan todos. De la forma completa (§3.5) faltan:
 
