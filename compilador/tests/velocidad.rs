@@ -133,7 +133,8 @@ fn make(p: &Pair, dir: &Path, data: &str, all: bool) -> Built {
         let mut c = Command::new(&cc);
         c.current_dir(dir);
         if cfg!(windows) { c.args(["/nologo", "/O2", "/std:c++20", "/EHsc", "/utf-8", "/DNDEBUG"]).arg(source("cpp")).arg(format!("/Fe:{}", exe("cpp").display())); }
-        else { c.args(["-O3", "-std=c++20", "-DNDEBUG"]).arg(source("cpp")).arg("-o").arg(exe("cpp")); }
+        // Sin juntar una suma y un producto en una sola cuenta, que en ARM es lo normal y da otros decimales: ni Nexo ni Rust lo hacen.
+        else { c.args(["-O3", "-std=c++20", "-DNDEBUG", "-ffp-contract=off"]).arg(source("cpp")).arg("-o").arg(exe("cpp")); }
         match c.output() {
             Ok(out) if out.status.success() => exes.push(("c++", exe("cpp"))),
             Ok(out) => panic!("{c:?}\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),

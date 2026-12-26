@@ -31,6 +31,29 @@ mismo programa en los tres lenguajes, y los tres escriben lo mismo, letra a letr
 | listas | 0,738 s, 58 MB | 0,360 s, 58 MB | 0,209 s, 59 MB | 0,391 s, 62 MB | 1,72 | 0,92 |
 | cuerpos | 0,174 s, 8 MB | 0,185 s, 8 MB | 0,112 s, 9 MB | 0,146 s, 9 MB | 1,65 | 1,27 |
 
+## ARM
+
+26 de diciembre de 2026, con 4690cb82, en las máquinas de GitHub. Son equipos compartidos: valen para comparar los tres lenguajes entre sí, no con las otras tablas.
+
+Linux, `ubuntu-24.04-arm`, con clang 18:
+
+| Programa | Nexo | Rust | C++ | Nexo / Rust | Nexo / C++ |
+|---|---|---|---|---|---|
+| envíos, copiando las claves | 0,395 s, 86 MB | 0,613 s, 159 MB | 0,639 s, 104 MB | 0,64 | 0,62 |
+| envíos, con vistas | 0,310 s, 80 MB | 0,477 s, 107 MB | 0,576 s, 89 MB | 0,65 | 0,54 |
+| palabras | 0,306 s, 72 MB | 0,340 s, 28 MB | 0,337 s, 33 MB | 0,90 | 0,91 |
+| claves | 0,877 s, 80 MB | 0,692 s, 104 MB | 0,519 s, 86 MB | 1,27 | 1,69 |
+| listas | 0,382 s, 47 MB | 0,291 s, 51 MB | 0,401 s, 73 MB | 1,32 | 0,95 |
+| MATMUL | 0,083 s, 9 MB | 0,083 s, 8 MB | 0,084 s, 9 MB | 1,00 | 0,99 |
+| STENCIL | 0,058 s, 54 MB | 0,047 s, 54 MB | 0,048 s, 55 MB | 1,25 | 1,21 |
+| LEV | 0,139 s, 5 MB | 0,119 s, 5 MB | 0,090 s, 5 MB | 1,17 | 1,54 |
+| BFS | 0,123 s, 20 MB | 0,110 s, 20 MB | 0,099 s, 21 MB | 1,12 | 1,24 |
+| RADIX | 0,049 s, 25 MB | 0,044 s, 24 MB | 0,045 s, 26 MB | 1,11 | 1,07 |
+| KMP | 0,116 s, 26 MB | 0,115 s, 26 MB | 0,095 s, 27 MB | 1,01 | 1,23 |
+| MAP | 0,187 s, 49 MB | 0,130 s, 48 MB | 0,120 s, 50 MB | 1,44 | 1,56 |
+| CRC32 | 0,156 s, 34 MB | 0,155 s, 33 MB | 0,157 s, 35 MB | 1,01 | 0,99 |
+| RLE | 0,042 s, 35 MB | 0,067 s, 34 MB | 0,083 s, 67 MB | 0,63 | 0,51 |
+
 ## La batería de nueve programas
 
 25 de diciembre de 2026. Nueve programas clásicos que escribió otro agente, sin tocar, en `medidas/velocidad/bateria`, con los mismos datos
