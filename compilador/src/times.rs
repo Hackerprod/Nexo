@@ -43,11 +43,12 @@ pub fn report() -> String {
 }
 
 /// Lo más que ocupó este proceso, y el mayor de los que lanzó. 0: no se sabe.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn memory() -> (u64, u64) {
-    // struct rusage: dos `timeval` y catorce `long`; el primero es `ru_maxrss`, en KiB.
+    // struct rusage: dos `timeval` y catorce `long`; el primero es `ru_maxrss`, en KiB, y en macOS en bytes.
+    const UNIT: u64 = if cfg!(target_os = "macos") { 1 } else { 1024 };
     unsafe extern "C" { fn getrusage(who: i32, usage: *mut i64) -> i32; }
-    let peak = |who| { let mut u = [0i64; 18]; if unsafe { getrusage(who, u.as_mut_ptr()) } == 0 { u[4] as u64 * 1024 } else { 0 } };
+    let peak = |who| { let mut u = [0i64; 18]; if unsafe { getrusage(who, u.as_mut_ptr()) } == 0 { u[4] as u64 * UNIT } else { 0 } };
     (peak(0), peak(-1))
 }
 #[cfg(windows)]
@@ -69,5 +70,14 @@ pub fn process(handle: *mut std::ffi::c_void) -> Option<(u64, u64)> {
     let ok = unsafe { K32GetProcessMemoryInfo(handle, &mut out, size) };
     (ok != 0).then_some((out.used as u64, out.peak_set as u64))
 }
-#[cfg(not(any(target_os = "linux", windows)))]
+/// La memoria que macOS le cuenta a un proceso, la misma que enseña el Monitor de Actividad.
+#[cfg(target_os = "macos")]
+pub fn process(id: u32) -> Option<u64> {
+    // struct rusage_info_v0: 16 bytes de identidad y diez números de 64 bits; el octavo es `ri_phys_footprint`.
+    unsafe extern "C" { fn proc_pid_rusage(pid: i32, flavor: i32, out: *mut u64) -> i32; }
+    let mut out = [0u64; 12];
+    // SAFETY: `out` mide lo que la versión 0, que es la que se pide.
+    (unsafe { proc_pid_rusage(id as i32, 0, out.as_mut_ptr()) } == 0).then_some(out[9])
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn memory() -> (u64, u64) { (0, 0) }

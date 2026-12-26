@@ -34,7 +34,7 @@ typedef int NxSocket;
 #define nx_net_shut(s) close(s)
 #define NX_SHUT_WRITE SHUT_WR
 #define NX_WAITING 4096
-#ifdef MSG_NOSIGNAL
+#if defined(MSG_NOSIGNAL) && !defined(__APPLE__) /* en macOS se dice al abrir la conexión: `nx_net_made` */
 #define NX_SEND_FLAGS MSG_NOSIGNAL
 #else
 #define NX_SEND_FLAGS 0
@@ -273,6 +273,9 @@ static inline nx_res nx_net_made(NxSocket s, bool listener) {
     c->listener = listener;
     nx_net_free_wait(s);
     if (!listener) (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof on);
+#ifdef __APPLE__ /* enviar a quien ya se ha ido es un error, y no una señal que acaba el programa */
+    (void)setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+#endif
     nx_res r = { (int64_t)(intptr_t)c, 0 };
     nx_track(r, nx_drop_RawSocket);
     return r;

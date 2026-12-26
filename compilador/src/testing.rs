@@ -480,7 +480,9 @@ fn memory(c: &Child) -> Option<u64> {
     // El proceso sigue abierto mientras viva `c`.
     crate::times::process(c.as_raw_handle().cast()).map(|(now, _)| now)
 }
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+fn memory(c: &Child) -> Option<u64> { crate::times::process(c.id()) }
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn memory(_: &Child) -> Option<u64> { None }
 
 // ---- Resultado ----

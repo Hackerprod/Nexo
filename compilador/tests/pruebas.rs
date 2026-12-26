@@ -243,7 +243,7 @@ fn TestDespues() { }
     // Con la red abierta, escuchar va bien y la prueba que esperaba el error falla.
     let (_, out, _) = nexo(&dir, &["sub", "--net", "--filter", "TestRed"]);
     assert!(out.contains("se esperaba un error y hay un valor: 1"), "{out}");
-    if cfg!(any(target_os = "linux", windows)) {
+    if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         let (_, out, _) = nexo(&dir, &["m.n", "--memory", "100"]);
         assert!(out.contains("usa más de 100 MB de memoria"), "{out}");
     }

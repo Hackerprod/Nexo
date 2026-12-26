@@ -227,13 +227,21 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
                 // Lo que falte se dice ahora, y no al cargarla.
                 command.args(if cfg!(target_os = "macos") { &["-undefined", "dynamic_lookup"][..] } else if cfg!(windows) { &[][..] } else { &["-Wl,-z,defs"][..] });
             }
-            command.args(&parts).args(&linked.sources).arg("-o").arg(&made).args(&linked.files);
+            command.args(&parts).args(&linked.sources).arg("-o").arg(&made);
+            for f in &linked.files {
+                // Con su ruta, una que no lleve escrito su nombre solo valdría mientras estuviera ahí.
+                match (f.parent(), f.file_name()) {
+                    (Some(dir), Some(name)) if cfg!(target_os = "linux") && f.extension().is_some_and(|e| e == "so") => { command.arg("-L").arg(dir).arg(format!("-l:{}", name.to_string_lossy())); }
+                    _ => { command.arg(f); }
+                }
+            }
             command.args(linked.system.iter().map(|n| format!("-l{n}")));
             if !cfg!(windows) {
                 let mut folders: Vec<_> = linked.files.iter().filter_map(|f| f.parent()).collect();
                 folders.dedup();
                 for f in &folders { command.arg(format!("-Wl,-rpath,{}", f.display())); }
                 if !folders.is_empty() && cfg!(target_os = "linux") { command.arg("-Wl,-rpath,$ORIGIN"); }
+                if !folders.is_empty() && cfg!(target_os = "macos") { command.arg("-Wl,-rpath,@loader_path"); }
             }
             command.args(if cfg!(windows) { &["-lws2_32"][..] } else { if cfg!(target_os = "linux") { &["-pthread", "-lm", "-ldl"][..] } else { &["-pthread", "-lm"] } });
         }
@@ -262,6 +270,7 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
         }
         return Err(rejected(compiler, folder.keep().join("programa.c"), &String::from_utf8_lossy(&text)));
     }
+    if cfg!(target_os = "macos") { for f in &linked.files { by_folder(f, &made); } }
     install(&made, &options.output)?;
     let beside = options.output.parent().unwrap_or(Path::new(""));
     for dll in &linked.beside {
@@ -291,6 +300,17 @@ fn missing_symbols(text: &str) -> Vec<&str> {
         if let Some(name) = name.map(|n| n.trim_start_matches("__imp_")) && !out.contains(&name) { out.push(name); }
     }
     out
+}
+
+/// En macOS cada librería lleva escrito dónde se la busca. Si solo dice su nombre, como las que se acaban de hacer, se busca en la carpeta desde la
+/// que se ejecuta el programa. Aquí pasa a buscarse, como en Linux, donde estaba y al lado del ejecutable.
+fn by_folder(library: &Path, made: &Path) {
+    let Ok(out) = Command::new("otool").arg("-D").arg(library).output() else { return };
+    let text = String::from_utf8_lossy(&out.stdout);
+    let Some(name) = text.lines().nth(1).map(str::trim).filter(|n| !n.starts_with(['/', '@'])) else { return };
+    let Some(file) = library.file_name() else { return };
+    // Si no se puede, queda como lo dejó el enlazador.
+    let _ = Command::new("install_name_tool").args(["-change", name, &format!("@rpath/{}", file.to_string_lossy())]).arg(made).output();
 }
 
 fn install(made: &Path, output: &Path) -> Result<(), String> {

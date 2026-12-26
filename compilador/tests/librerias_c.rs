@@ -25,15 +25,22 @@ fn source_library_runs() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn compiled_libraries_run() {
     let dir = folder("c_compilada");
+    let shared = if cfg!(target_os = "macos") { "libvista.dylib" } else { "libvista.so" };
     let program = std::fs::read_to_string(dir.join("usa_panel.n")).unwrap().replace("panel.c", "vista");
     std::fs::write(dir.join("usa_panel.n"), program).unwrap();
     let sh = |line: &str| assert!(Command::new("sh").current_dir(&dir).args(["-c", line]).status().unwrap().success(), "{line}");
-    sh("cc -shared -fPIC -o libvista.so panel.c");
+    sh(&format!("cc -shared -fPIC -o {shared} panel.c"));
     assert_eq!(nexo(&dir, &["run", "usa_panel.n"]), (0, expected(), String::new()));
-    sh("rm libvista.so && mkdir otra && cc -c panel.c -o panel.o && ar rcs otra/libvista.a panel.o");
+    // El ejecutable la encuentra desde cualquier carpeta, y también si los dos se llevan juntos a otra.
+    assert_eq!(nexo(&dir, &["build", "usa_panel.n", "-o", "junto/salida"]).0, 0);
+    let from_root = || String::from_utf8(Command::new(dir.join("junto/salida")).current_dir("/").output().unwrap().stdout).unwrap();
+    assert_eq!(from_root(), expected());
+    sh(&format!("mv {shared} junto"));
+    assert_eq!(from_root(), expected());
+    sh("mkdir otra && cc -c panel.c -o panel.o && ar rcs otra/libvista.a panel.o");
     assert_eq!(nexo(&dir, &["build", "usa_panel.n", "-L", "otra", "-o", "salida"]).0, 0);
     let o = Command::new(dir.join("salida")).output().unwrap();
     assert_eq!(String::from_utf8(o.stdout).unwrap(), expected());

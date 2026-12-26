@@ -41,14 +41,15 @@ const PAIRS: &[Pair] = &[
 #[derive(Clone, Copy)]
 struct Cost { seconds: f64, megas: f64 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn wait(child: Child) -> (bool, Cost) {
     unsafe extern "C" { fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut [i64; 18]) -> i32; }
     let (mut status, mut usage) = (0, [0i64; 18]);
     let pid = child.id() as i32;
     assert_eq!(unsafe { wait4(pid, &mut status, 0, &mut usage) }, pid);
-    let seconds = (usage[0] + usage[2]) as f64 + (usage[1] + usage[3]) as f64 / 1e6;
-    (status == 0, Cost { seconds, megas: usage[4] as f64 / 1024.0 })
+    // En macOS las millonésimas son de 32 bits, y la memoria va en bytes.
+    let seconds = (usage[0] + usage[2]) as f64 + (usage[1] as i32 + usage[3] as i32) as f64 / 1e6;
+    (status == 0, Cost { seconds, megas: usage[4] as f64 / if cfg!(target_os = "macos") { 1048576.0 } else { 1024.0 } })
 }
 
 #[cfg(windows)]
@@ -80,7 +81,7 @@ fn wait(mut child: Child) -> (bool, Cost) {
     (good, Cost { seconds: cycles as f64 / hertz, megas: memory[1] as f64 / 1048576.0 })
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn wait(mut child: Child) -> (bool, Cost) {
     let from = Instant::now();
     (child.wait().unwrap().success(), Cost { seconds: from.elapsed().as_secs_f64(), megas: 1.0 })
