@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[path = "recarga/live.rs"]
 mod live;
 use live::*;
-both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was random_changes_match_a_clean_start }
+both! { a_slow_save_is_one_change a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was random_changes_match_a_clean_start }
 
 const COUNTER: &str = r#"use std.console;
 const greeting: String = comptime "hola";
@@ -50,6 +50,18 @@ fn a_body_changes_and_the_state_stays() {
     assert!(p.status.contains("\"functions\":[\"Step\"]"), "{}", p.status);
     let last = p.end();
     assert!(last[0].starts_with("fin "), "{last:?}");
+}
+
+/// Quien guarda vacía el archivo y luego lo escribe. Si tarda entre lo uno y lo otro, no es un programa con errores.
+#[test]
+fn a_slow_save_is_one_change() {
+    let mut p = Live::start("despacio", COUNTER);
+    p.ask("a");
+    std::fs::write(p.dir.join("p.n"), "").unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    p.applied("\"hola\"", "\"adiós\"");
+    assert!(p.ask("a").starts_with("adiós "));
+    p.end();
 }
 
 /// H1b: el bucle de `Main` no acaba nunca, y aun así cambia, con sus variables.

@@ -42,7 +42,7 @@ static void nx_hot_nap(int us) {
 #endif
 NX_STATE void nx_hot_hold(void) {
   nx_hot_end *all, *e;
-  do { nx_hot_me.still = 1; while (nx_hot_stop == 1) nx_hot_nap(50); nx_hot_me.still = 0; nx_hot_fence(); } while (nx_hot_stop == 1);
+  do { NX_SHOW(nx_hot_me.still, 1); while (NX_SEE(nx_hot_stop) == 1) nx_hot_nap(50); nx_hot_me.still = 0; nx_hot_fence(); } while (NX_SEE(nx_hot_stop) == 1);
   nx_gate_close(); all = nx_hot_ends; nx_hot_ends = 0; NX_HOT_SWAP(&nx_hot_stop, 2, 0); nx_gate_open();
   while ((e = all) != 0) { all = e->next; e->run(); nx_free(e); } /* lo que sobra de los valores de antes, que lo cierra el programa */
 }
@@ -62,7 +62,7 @@ static void* nx_hot_park(int h, void** z, void* s, nx_hot_slot* k) {
 #endif
 static nx_bool nx_hot_quiet(void) {
   nx_hot_seat* s; nx_bool yes = NX_READ(&nx_hot_room.coming) == 0;
-  nx_gate_close(); for (s = nx_hot_room.first; s; s = s->next) if (!s->still) yes = 0;
+  nx_gate_close(); for (s = nx_hot_room.first; s; s = s->next) if (!NX_SEE(s->still)) yes = 0;
   nx_gate_open(); return yes;
 }
 static void nx_hot_tasks(void (*each)(void*)) {

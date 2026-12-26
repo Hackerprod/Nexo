@@ -237,6 +237,14 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #else
 #define nx_hot_fence() __sync_synchronize()
 #endif
+/* Un aviso entre hilos sin nadie que cierre: quien lo ve, ve también todo lo que se escribió antes de darlo. En x86 cuesta lo que leer y escribir. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define NX_SEE(x) (x)
+#define NX_SHOW(x, v) ((x) = (v))
+#else
+#define NX_SEE(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
+#define NX_SHOW(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
+#endif
 NX_OWN(NX_STATE NX_LOCAL nx_hot_call* nx_hot_calls;)
 NX_OWN(NX_STATE NX_LOCAL nx_hot_seat nx_hot_me;)
 NX_OWN(NX_STATE volatile int nx_hot_stop;) /* 1: parad todos; 2: hay algo que cerrar */
@@ -263,8 +271,8 @@ static void nx_hot_leave(void) {
 #define nx_hot_leave() ((void)0)
 #define nx_hot_came(n) ((void)0)
 #endif
-#define nx_hot_rest() (nx_hot_me.still = 1)
-#define nx_hot_back() do { nx_hot_me.still = 0; nx_hot_fence(); if (NX_UNLIKELY(nx_hot_stop)) nx_hot_hold(); } while (0)
+#define nx_hot_rest() NX_SHOW(nx_hot_me.still, 1)
+#define nx_hot_back() do { nx_hot_me.still = 0; nx_hot_fence(); if (NX_UNLIKELY(NX_SEE(nx_hot_stop))) nx_hot_hold(); } while (0)
 #else
 #define nx_hot_rest() ((void)0)
 #define nx_hot_back() ((void)0)
@@ -438,11 +446,18 @@ static nx_bool nx_heap_ready(void* p, size_t n) {
   return mprotect(p, n, PROT_READ | PROT_WRITE) == 0;
 #endif
 }
-static void nx_heap_return(void* p, size_t n) {
+/* Devuelve la memoria de un taco, menos su primera página, que dice qué es. Hay equipos con páginas de 16 KB, como los Mac de ahora, y de 64. */
+static void nx_heap_return(char* s) {
 #ifdef _WIN32
-  VirtualFree(p, n, MEM_DECOMMIT);
+  VirtualFree(s + 4096, NX_SLAB - 4096, MEM_DECOMMIT);
 #else
-  madvise(p, n, MADV_DONTNEED);
+  size_t page = (size_t)sysconf(_SC_PAGESIZE);
+  if (page >= NX_SLAB) return;
+#ifdef __APPLE__
+  madvise(s + page, NX_SLAB - page, MADV_FREE_REUSABLE);
+#else
+  madvise(s + page, NX_SLAB - page, MADV_DONTNEED);
+#endif
 #endif
 }
 static void* nx_slab_more(size_t n);
@@ -495,6 +510,8 @@ static nx_slab* nx_slab_take(void) {
   if (s) {
 #ifdef _WIN32
     if (s->cold && !nx_heap_ready((char*)s + 4096, NX_SLAB - 4096)) return 0;
+#elif defined(__APPLE__)
+    if (s->cold) { size_t page = (size_t)sysconf(_SC_PAGESIZE); madvise((char*)s + page, NX_SLAB - page, MADV_FREE_REUSE); }
 #endif
     nx_heap.idle = s->next; if (!s->cold) nx_heap.warm--;
     return s;
@@ -553,7 +570,7 @@ static void nx_slab_less(nx_slab* s) {
   nx_heap.live--;
   s->cold = nx_heap.warm > 256 + nx_heap.live;
   if (!s->cold) { s->next = nx_heap.idle; nx_heap.idle = s; nx_heap.warm++; return; }
-  nx_heap_return((char*)s + 4096, NX_SLAB - 4096);
+  nx_heap_return((char*)s);
   /* Los que tienen su memoria se dan antes. */
   s->next = nx_heap.idle->next; nx_heap.idle->next = s;
 }

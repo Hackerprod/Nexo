@@ -152,6 +152,7 @@ impl<S: Sink> Watcher<S> {
         let mut seen: BTreeMap<String, Mark> = texts.keys().map(|n| (n.clone(), None)).collect();
         drop(p);
         let mut rest = Duration::ZERO;
+        let mut empty: Option<Instant> = None;
         loop {
             std::thread::sleep(rest);
             let start = Instant::now();
@@ -162,6 +163,9 @@ impl<S: Sink> Watcher<S> {
             // Un editor puede escribir en varias veces, y un cambio, tocar varios archivos. Uno que falta está a punto de volver.
             std::thread::sleep(Duration::from_millis(30));
             if now.iter().any(|(n, m)| m.is_none() || mark(n) != *m) { rest = Duration::from_millis(10); continue; }
+            // Uno vacío suele estar a medio guardar: primero se vacía y luego se escribe. Si sigue así un segundo, es que lo quieren así.
+            if now.iter().any(|(n, m)| matches!(m, Some((_, 0))) && seen[n] != *m) && *empty.get_or_insert(start) + Duration::from_secs(1) > start { rest = Duration::from_millis(10); continue; }
+            empty = None;
             let read: Option<BTreeMap<String, u64>> = now.keys().map(|n| Some((n.clone(), print(without_mark(&std::fs::read(n).ok()?))))).collect();
             let Some(read) = read else { continue };
             seen = now;

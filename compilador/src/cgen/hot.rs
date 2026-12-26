@@ -241,11 +241,11 @@ impl Gen<'_> {
         let func = &self.p.funcs[f as usize];
         if let Some(t) = &func.task {
             let list: String = (0..func.params).chain([t.result]).map(|l| format!("(void*)&{},", self.var(l))).collect();
-            return format!(" if(NX_UNLIKELY({k}.to!=0)&&!s->at){{void* z0[]={{{list}0}};if({k}.way(-1,z0,s,&{k}))return s->head.run(s);}}\n");
+            return format!(" if(NX_UNLIKELY(NX_SEE({k}.to)!=0)&&!s->at){{void* z0[]={{{list}0}};if({k}.way(-1,z0,s,&{k}))return s->head.run(s);}}\n");
         }
         let params = &func.locals[..func.params as usize];
         let types: Vec<String> = params.iter().map(|l| format!("{}{}", self.c(l.ty), if l.is_ref { "*" } else { "" })).collect();
-        format!(" if(NX_UNLIKELY({k}.to!=0))return (({}(*)({})){k}.to)({});\n", self.c(func.ret), if types.is_empty() { "void".into() } else { types.join(",") }, (0..params.len()).map(|i| format!("l{i}")).collect::<Vec<_>>().join(","))
+        format!(" if(NX_UNLIKELY(NX_SEE({k}.to)!=0))return (({}(*)({})){k}.to)({});\n", self.c(func.ret), if types.is_empty() { "void".into() } else { types.join(",") }, (0..params.len()).map(|i| format!("l{i}")).collect::<Vec<_>>().join(","))
     }
     /// Los locales de `list` para otra función: las copias, y dónde está cada uno. Y cómo se recogen después los que pueden apuntar a algo que
     /// mientras ha cambiado de sitio.
@@ -284,7 +284,7 @@ impl Gen<'_> {
         let held: BTreeSet<L> = if self.framed { list.iter().copied().collect() } else { let all = self.roots.get_or_insert_with(|| roots(self.p, func)); list.iter().flat_map(|l| all[*l as usize].iter().copied()).collect() };
         let (copies, at, back) = self.hand(&list.iter().map(|l| (*l, held.contains(l))).collect::<Vec<_>>());
         let follow = if self.framed { format!("if({k}.way({i},z,s,&{k}))return s->head.run(s);") } else { format!("void* g={k}.way({i},z,0,&{k});if(g){}{back}", self.go_on("g")) };
-        let _ = writeln!(self.o, " if(nx_did){{nx_did=0;if(NX_UNLIKELY({k}.way!=0)){{{copies}void* z[]={{{at}0}};{follow}}}}}");
+        let _ = writeln!(self.o, " if(nx_did){{nx_did=0;if(NX_UNLIKELY(NX_SEE({k}.way)!=0)){{{copies}void* z[]={{{at}0}};{follow}}}}}");
     }
     /// Una llamada que puede tardar, `text`: mientras dura, está apuntado qué hay aquí, y al volver se mira si ha cambiado (H3).
     pub(super) fn during(&self, i: usize, text: String) -> String {
