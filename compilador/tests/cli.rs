@@ -94,12 +94,15 @@ fn Main() -> Result<(), I64> {
 }
 "#;
 
-/// Un nombre que el sistema admite y no es Unicode llega entero al programa, y sirve para abrir el archivo.
-#[cfg(any(windows, target_os = "linux"))]
+/// Un nombre que el sistema admite y no es Unicode llega entero al programa, y sirve para abrir el archivo. En macOS todos lo son: va uno con una
+/// letra en dos escalares, que tampoco se puede cambiar por la otra forma de escribirla.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn paths_that_are_not_text() {
     use std::ffi::{OsStr, OsString};
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    let name = OsString::from("an\u{303}o 🙂.txt");
+    #[cfg(target_os = "linux")]
     let name: OsString = std::os::unix::ffi::OsStringExt::from_vec(b"a\xff\xf0\x9fb.txt".to_vec());
     #[cfg(windows)]
     let name: OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0x61, 0xD800, 0x62, 0xDC01, 0x2E, 0x74]);
@@ -115,7 +118,7 @@ fn paths_that_are_not_text() {
     let args: [&OsStr; 2] = [from.as_os_str(), &option];
     let interp = Command::new(NEXO).arg("run").arg(&src).arg("--").args(args).output().unwrap();
     let said = |o: std::process::Output| String::from_utf8_lossy(&o.stdout).replace('\r', "") + &String::from_utf8_lossy(&o.stderr);
-    let want = "true false\nfalse false\ntrue 4 true\n";
+    let want = if cfg!(target_os = "macos") { "true true\nfalse true\ntrue 4 false\n" } else { "true false\nfalse false\ntrue 4 true\n" };
     assert_eq!(said(interp), want);
     assert_eq!(std::fs::read(&to).unwrap(), b"hola");
     std::fs::remove_file(&to).unwrap();

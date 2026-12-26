@@ -32,7 +32,12 @@ fn old_programs_still_do_the_same() {
             let got = format!("codigo {}\n{}--- errores\n{}", o.status.code().unwrap_or(-1), text(&o.stdout), text(&o.stderr));
             // Un nombre más corto delante mueve la columna de un fallo, no su línea.
             let loose = |s: &str| s.lines().map(|l| match l.rsplit_once(':') { Some((a, n)) if l.starts_with("fallo:") && n.parse::<u32>().is_ok() => a, _ => l }.to_owned() + "\n").collect::<String>();
-            if loose(&got) != loose(&text(&std::fs::read(path.with_extension("salida")).unwrap())) { wrong.push(format!("{}:\n{got}", path.display())); }
+            let mut want = text(&std::fs::read(path.with_extension("salida")).unwrap());
+            // En macOS ningún nombre de archivo deja de ser UTF-8, y eso es lo que tiene que decir.
+            if cfg!(target_os = "macos") && name == "d10_rutas_del_sistema.n" {
+                want = "codigo 1\nes texto: false true\n--- errores\nerror: la ruta no es válida: ruta-de-prueba/x\u{fffd}\u{fffd}\u{fffd}.t (-9206)\n".into();
+            }
+            if loose(&got) != loose(&want) { wrong.push(format!("{}:\n{got}", path.display())); }
             count += 1;
         }
     }

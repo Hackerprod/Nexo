@@ -648,6 +648,8 @@ fn failure(error: &io::Error) -> i64 {
         E::StorageFull | E::QuotaExceeded => code::DISK_FULL,
         E::DirectoryNotEmpty => code::NOT_EMPTY,
         E::ResourceBusy | E::ExecutableFileBusy => code::IN_USE,
+        // EILSEQ: en macOS un nombre tiene que ser UTF-8.
+        _ if error.raw_os_error() == Some(if cfg!(target_os = "macos") { 92 } else { 84 }) => code::BAD_PATH,
         _ => code::OTHER_FILE,
     }
 }

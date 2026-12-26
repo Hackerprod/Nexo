@@ -449,7 +449,7 @@ static inline int64_t nx_os_error(void) {
     case EACCES: case EPERM: case EROFS: return NX_DENIED;
     case EEXIST: return NX_EXISTS;
     case EISDIR: return NX_IS_DIR;
-    case ENAMETOOLONG: return NX_BAD_PATH;
+    case ENAMETOOLONG: case EILSEQ: return NX_BAD_PATH; /* lo segundo, en macOS: ahí un nombre tiene que ser UTF-8 */
     case ENOSPC: case EDQUOT: return NX_DISK_FULL;
 #if ENOTEMPTY != EEXIST
     case ENOTEMPTY: return NX_NOT_EMPTY;

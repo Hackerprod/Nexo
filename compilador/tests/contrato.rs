@@ -34,11 +34,17 @@ fn run(program: &mut Command, folder: &Path) -> (String, String, Option<i32>) {
     (text(&o.stdout), text(&o.stderr), o.status.code())
 }
 
+/// Lo que no puede pasar igual en macOS: allí ningún nombre de archivo deja de ser UTF-8. El programa se ejecuta, y tiene que decirlo así.
+const MAC: (&str, &str, &str, i32) = ("d10_rutas_del_sistema", "es texto: false true\n", "error: la ruta no es válida: ruta-de-prueba/x\u{fffd}\u{fffd}\u{fffd}.t (-9206)\n", 1);
+
 fn valid(name: &str, path: &Path, tmp: &Path) -> Result<(), String> {
     let src = std::fs::read_to_string(path).unwrap();
     let code = src.lines().find_map(|l| l.strip_prefix("//x ")).map_or(0, |n| n.trim().parse().unwrap());
-    let want = (marked(&src, "//>"), marked(&src, "//~"), Some(code));
+    let mut want = (marked(&src, "//>"), marked(&src, "//~"), Some(code));
     let (folder, file) = (path.parent().unwrap(), path.file_name().unwrap());
+    let mac = cfg!(target_os = "macos") && name == MAC.0;
+    if mac { want = (MAC.1.into(), MAC.2.into(), Some(MAC.3)); }
+    let run = |c: &mut Command, folder: &Path| { let r = run(c, folder); if mac { let _ = std::fs::remove_dir_all(folder.join("ruta-de-prueba")); } r };
     let got = run(Command::new(NEXO).arg("run").arg(file), folder);
     if got != want { return Err(format!("intérprete: {got:?}\nse esperaba: {want:?}")); }
     let exe = tmp.join(name).with_extension("exe");
