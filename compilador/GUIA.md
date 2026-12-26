@@ -20,7 +20,7 @@ Hola, Ana
 | Orden | Qué hace |
 |---|---|
 | `nexo run hola.n` | Lo ejecuta. Lo que escribas detrás son los argumentos del programa |
-| `nexo check hola.n` | Solo busca errores. Con `--costs` dice también dónde reserva memoria cada función, y con `--expand`, qué código escribe cada `@derive` |
+| `nexo check hola.n` | Solo busca errores. Con `--costs` dice también dónde reserva memoria cada función, con `--trust`, en qué se confía sin comprobarlo, y con `--expand`, qué código escribe cada `@derive` |
 | `nexo repl` | Abre la consola: escribes código y ves el resultado, como en «Probar cosas en la consola» |
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
@@ -402,7 +402,7 @@ struct Punto {
 
 enum Forma {
     Circulo(Punto, F64),
-    Caja(F64, F64)
+    Caja(ancho: F64, alto: F64)
 }
 
 extend Forma {
@@ -419,7 +419,7 @@ extend Forma {
 }
 
 fn Main() {
-    let formas = [Forma.Circulo(Punto(x: 0.0, y: 0.0), 2.0), Forma.Caja(3.0, 4.0)];
+    let formas = [Forma.Circulo(Punto(x: 0.0, y: 0.0), 2.0), Forma.Caja(ancho: 3.0, alto: 4.0)];
     for f in formas {
         Print(f.Area());
     }
@@ -434,6 +434,8 @@ fn Main() {
   nombre suelto recoge el valor: `otro => { … }`.
 - Cada caso va entre llaves y, si el `match` da un valor, lo entrega con `value:`. Un `if` con valor se escribe
   `if a then 1 else 2`.
+- Los datos de una variante pueden llevar nombre, todos o ninguno. Con él se dan en orden o con etiquetas, como los argumentos de una
+  función: `Forma.Caja(3.0, alto: 4.0)`. En un `match` van siempre por su orden. El de `Some`, `Ok` y `Err` se llama `v`: `Some(v: 1)`.
 - `match` es la única forma de mirar dentro: no hay `if let` ni `while let`. Lo que se examina no se cambia dentro.
 - Un struct se crea con todos sus campos, en orden o por su nombre: `Punto(x: 1.0, y: 2.0)`. No llevan valores por defecto.
 - Un tipo que se contiene a sí mismo lo hace dentro de una lista: `Suma(List<Expr>)`. Para árboles que se recorren mucho o
@@ -1002,6 +1004,34 @@ pub async fn Esperar(ms: view I64) with {create(no_alloc), resume(no_io), cancel
 Prepararla no reserva memoria si se espera o se suelta en la misma función. Sí reserva quien la devuelve, la guarda dentro de otra cosa o la
 lanza con `Spawn`, y una que se llama a sí misma.
 
+**Un trabajo recibido sin saber cuál es** lleva su contrato en el tipo, entre paréntesis: `(Future<T> with {…})`, con las mismas cuatro
+operaciones. Quien lo da tiene que cumplirlo, y quien lo recibe puede prometer con él.
+
+```nexo
+use std.task;
+
+type Pedido = (Future<I64> with {create(unrestricted), resume(no_io), cancel(no_io), drop(no_io)});
+
+async fn Suma(a: view I64, b: view I64) -> I64 {
+    await task.Yield();
+    return a + b;
+}
+
+pub async fn Doble(pedido: move Pedido) -> I64 with {create(unrestricted), resume(no_io), cancel(no_io), drop(no_io)} {
+    return 2 * await move pedido;
+}
+
+fn Main() {
+    Print(task.Run(Doble(Suma(3, 4))));
+}
+```
+```salida
+14
+```
+
+Hace falta donde no se ve qué trabajo es: en una función `pub`, en el campo de un tipo y en lo que devuelve una función recibida. En una función
+privada se puede escribir `Future<T>` a secas, y entonces no se supone nada de él. Si se da uno que promete menos, el error señala cuál y qué hace.
+
 ### Dónde reserva memoria cada función
 
 `nexo check programa.n --costs` lo dice sin ejecutar nada, con la línea y a quién se llama hasta llegar.
@@ -1059,6 +1089,27 @@ media.n
 - `--filter Suma` enseña solo las funciones con ese texto en el nombre. `--json` lo da para otra herramienta: en
   `functions`, cada sitio lleva `kind`, `calls`, `origin`, `repeats` y `certainty`, que es `verified`, `estimated` o `unknown`.
 - Lo que cuesta preparar el mensaje de un fallo no se cuenta.
+
+### En qué se confía sin comprobarlo
+
+Una librería de C, un `unsafe mod` y lo que la biblioteca no hace en Nexo se creen. `nexo check programa.n --trust` lo enseña todo, también lo de los
+paquetes que se usan:
+
+```
+$ nexo check raices.n --trust
+c.n: módulo de confianza, con la librería de C `m`
+  1: `Raiz` llama a `sqrt`, de C; se cree que cumple `no_io`, `no_alloc`
+      la llama `Main`
+
+De la biblioteca, lo que puede llegar a usar:
+  Memoria, 2: `text_byte_at`, `text_byte_len`
+```
+
+- De cada función se dice qué hay detrás, qué se cree de ella y quién la llama. De una de un `unsafe mod` escrita en Nexo, a cuáles llega.
+- Sale de lo que el compilador ya ha comprobado: cuenta también lo que se alcanza por una closure, un genérico o un nombre reexportado, y copiar
+  y soltar un tipo con `@storage`.
+- Con `--json`, `modules` dice de qué paquete es cada módulo, con su versión y la suma de su contenido, y `functions` lleva de cada función `kind`
+  (`runtime`, `c` o `trusted`), `symbol`, `signature`, `effects`, `promises`, `reaches` y `used_by`.
 
 ## Tablas: por filas o por columnas
 
@@ -2824,4 +2875,4 @@ En la biblioteca: archivos por partes (se leen enteros) y un sitio de donde baja
 dependencias son carpetas de tu disco. Un mapa entero no se puede imprimir ni comparar: se
 recorre con `Entries()`.
 
-En el lenguaje: dos partes de una lista a la vez para cambiarlas, nombres en los datos de una variante, tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.
+En el lenguaje: dos partes de una lista a la vez para cambiarlas, tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.

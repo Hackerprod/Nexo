@@ -1,5 +1,30 @@
 # Novedades de Nexo
 
+## Siguiente versión
+
+**Nuevo**
+
+- **`nexo check --trust` dice en qué se confía sin comprobarlo**: las librerías de C, los módulos `unsafe mod` del programa y de sus paquetes, y lo que usa
+  de la biblioteca que no es Nexo. De cada función, qué hay detrás, qué contrato se le cree, a cuáles llega y quién la llama. Con `--json`, para otro
+  programa. Está en la guía, en «En qué se confía sin comprobarlo».
+- **Un trabajo recibido sin saber cuál es dice qué promete**: `(Future<T> with {create(…), resume(…), cancel(…), drop(…)})`. Con él, quien lo espera, lo
+  guarda, lo lanza como tarea o lo cancela puede prometer también. Se pide en una función `pub`, en el campo de un tipo y en lo que devuelve una función
+  recibida, y un programa que ahí ponía `Future<T>` a secas ya no compila; `nexo fmt --add-contracts` lo escribe.
+- **Los datos de una variante pueden llevar nombre**: `Caja(ancho: I64, alto: I64)` se crea con `Forma.Caja(3, alto: 2)`. El de `Some`, `Ok` y `Err` se
+  llama `v`. Si un cambio en marcha los cambia de nombre o de sitio, pide `reload.Upgrade`, como con los campos de un `struct`.
+- **`console.ReadLine` está escrita en Nexo**, y varios hilos pueden pedir líneas a la vez.
+
+**Arreglado**
+
+- En un ejecutable, si varios hilos llamaban a la vez a `console.ReadLine`, se perdían y se mezclaban líneas.
+
+**Más rápido, con el mismo programa**
+
+- Leer líneas de la consola tarda menos de la mitad en un ejecutable si son cortas, 35 ns en vez de 83, y la cuarta parte menos si son de cien letras. La salida
+  se muestra al ir a esperar más entrada, y no antes de cada línea: un programa que lee y escribe líneas tarda la tercera parte. Con `nexo run`, lo mismo
+  que antes.
+- `nexo run` hace más deprisa las cuentas con enteros y las llamadas: un bucle que solo calcula tarda un 40 % menos.
+
 ## 0.9
 
 Un programa cambia sin pararlo, con sus datos vivos, y reparte el trabajo entre varios hilos también con `nexo run`. Lo mismo escrito va más

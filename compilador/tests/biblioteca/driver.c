@@ -74,9 +74,9 @@ static int nx_program(void) {
             nx_str_drop(&text);
         }
         nx_free(arg.p);
-        for (int64_t start = 0, seen = 0;;) {
+        for (int64_t start = 0, seen = 0, before = 0;;) {
             nx_str line = nx_str_lit("");
-            int64_t end = nx_console_find('\n', seen, &start), more = 0;
+            int64_t end = nx_console_find('\n', seen, &start, &before), more = 0;
             if (end < 0) {
                 seen = -1 - end;
                 more = nx_console_fill(seen);
@@ -86,6 +86,7 @@ static int nx_program(void) {
             int64_t code = nx_console_take(&line, start, (end < 0 ? seen : end) - start, end >= 0);
             nx_out_i64(code);
             nx_out_bytes(" ", 1);
+            nx_out_i64(before);
             nx_console_write(&line, true);
             nx_str_drop(&line);
             if (nx_console_take(&line, start - 1, 0, 0) != NX_GONE) return 1;

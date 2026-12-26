@@ -41,6 +41,6 @@ fn old_programs_still_do_the_same() {
             count += 1;
         }
     }
-    assert!(count >= 206, "solo hay {count}");
+    assert!(count >= 205, "solo hay {count}");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

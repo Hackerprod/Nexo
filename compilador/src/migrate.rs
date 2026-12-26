@@ -78,7 +78,7 @@ impl Checker {
             if let Some(new) = new { out.insert((*f, *start), (*end, new.into())); }
         }
         // Un contrato que no promete nada: el programa hace lo mismo.
-        for (m, g) in &self.gaps { contracts::fill(&mut out, self.modules[*m].file, std::slice::from_ref(g)); }
+        for (m, g) in self.gaps.iter().rev() { contracts::fill(&mut out, self.modules[*m].file, std::slice::from_ref(g)); }
         out
     }
 }

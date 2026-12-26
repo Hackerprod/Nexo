@@ -608,7 +608,7 @@ A 26 de diciembre, con la 0.9. Lo que el propietario ha descartado o aplazado se
 - `List`, `String` y las closures siguen dentro del compilador y de C (M09, M10). Una lista escrita en Nexo ya hace lo mismo, y más lenta al
   añadir, copiar y quitar. `Map`, `Option` y `Result` ya están en Nexo.
 - Los operadores de los números los hace el compilador, sin pasar por un trait escrito en Nexo (M09a).
-- Quedan 20 funciones externas que se pueden partir: leer líneas de la consola y el planificador de tareas.
+- De lo que se puede partir, queda el planificador de tareas, en 20 funciones externas. Leer líneas de la consola ya es Nexo.
   El planificador se queda fuera por ahora, medido: su cola y sus turnos, escritos en Nexo, cuestan 9 ns por turno en un ejecutable, de los 21 que
   cuesta hoy uno entero; pero en `nexo run` cada turno pasaría de 0,9 a unos 3 µs. Y necesita algo que Nexo no tiene: un estado propio de cada
   hilo al que lleguen `Spawn` y `Sleep` sin recibirlo. Los hilos, los cerrojos y la espera de la red seguirían fuera igual.

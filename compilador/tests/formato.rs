@@ -525,6 +525,13 @@ fn Main() {}
         &format!("pub async fn K() -> dyn ({ALL}) with {{create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}} {{"), &format!("let f: dyn ({ONE}) = fn() {{")] { assert!(new.contains(w), "falta {w}:\n{new}"); }
     assert_eq!(ran(&d, &["check", "a.n"]).0, 0);
     assert_eq!(ran(&d, &["fmt", "--check", "--add-contracts", "a.n"]).0, 0);
+    // Dos contratos que acaban en el mismo sitio: el de dentro va antes.
+    files(&d, &[("a.n", "pub fn A(f: view I64) -> Future<I64> { return H(f); }\nstruct S { a: Option<Future<I64>>; }\nasync fn H(n: view I64) -> I64 { return n; }\nfn C<F: CallOnce(view I64) -> Future<I64>>(f: move F) -> Future<I64> { return (move f)(1); }\nfn Main() {}\n")]);
+    assert_eq!(ran(&d, &["fmt", "--add-contracts", "a.n"]).0, 0);
+    let new = read(&d, "a.n");
+    const JOB: &str = "(Future<I64> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)})";
+    for w in [format!("pub fn A(f: view I64) -> {JOB} with unrestricted {{"), format!("    a: Option<{JOB}>;"), format!("fn C<F: CallOnce(view I64) -> {JOB} with {{call(unrestricted)}}>(f: move F) -> Future<I64> {{")] { assert!(new.contains(&w), "falta {w}:\n{new}"); }
+    assert_eq!(ran(&d, &["check", "a.n"]).0, 0);
     // Sin pedirlo, no se añade: dar forma no juzga el programa.
     files(&d, &[("a.n", "pub fn A() {}\n")]);
     assert_eq!(ran(&d, &["fmt", "--check", "a.n"]).0, 0);

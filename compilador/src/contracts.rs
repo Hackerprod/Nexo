@@ -13,9 +13,9 @@ pub fn put<K: Ord>(edits: &mut Edits<K>, at: K, end: u32, text: &str) {
     let e = edits.entry(at).or_insert((end, String::new()));
     e.1 += text;
 }
-/// Apunta lo que escriben estos contratos en el archivo `file`.
+/// Apunta lo que escriben estos contratos en el archivo `file`. Van por su principio: donde acaban dos a la vez, lo de dentro se escribe antes.
 pub fn fill(edits: &mut Edits<(u32, u32)>, file: u32, gaps: &[Gap]) {
-    for (start, end, text) in gaps.iter().flat_map(|g| &g.edits) { put(edits, (file, *start), *end, text); }
+    for (start, end, text) in gaps.iter().rev().flat_map(|g| &g.edits) { put(edits, (file, *start), *end, text); }
 }
 /// `text` con esos cambios.
 pub fn apply<'a>(text: &str, edits: impl Iterator<Item = (u32, &'a (u32, String))>) -> String {

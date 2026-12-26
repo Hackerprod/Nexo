@@ -598,8 +598,9 @@ fn console_matches() {
     }
     let mut seen = 0;
     loop {
-        let (Ext::Int(at), after) = call("console_find", vec![Ext::Int(10), Ext::Int(seen), Ext::Int(-7)]) else { panic!() };
-        let Ext::Int(start) = after[2] else { panic!() };
+        let (Ext::Int(at), after) = call("console_find", vec![Ext::Int(10), Ext::Int(seen), Ext::Int(-7), Ext::Int(-7)]) else { panic!() };
+        let (Ext::Int(start), Ext::Int(before)) = (&after[2], &after[3]) else { panic!() };
+        let (start, before) = (*start, *before);
         let mut end = at;
         if at < 0 {
             end = -1 - at;
@@ -608,7 +609,7 @@ fn console_matches() {
             if start == end { break; }
         }
         let (Ext::Int(code), after) = call("console_take", vec![s(""), Ext::Int(start), Ext::Int(end - start), Ext::Int(i64::from(at >= 0))]) else { panic!() };
-        call("console_write", vec![s(&format!("{code} ")), Ext::Bool(false)]);
+        call("console_write", vec![s(&format!("{code} {before}")), Ext::Bool(false)]);
         call("console_write", vec![after[0].clone(), Ext::Bool(true)]);
         let (Ext::Int(gone), _) = call("console_take", vec![s(""), Ext::Int(start - 1), Ext::Int(0), Ext::Int(0)]) else { panic!() };
         assert_eq!(gone, rt::code::GONE);

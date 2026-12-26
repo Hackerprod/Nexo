@@ -2,8 +2,8 @@
 @extern("console_write") fn RawWrite(s: view String, line: view Bool) -> I64;
 // La entrada. Cada byte se nombra por su sitio en todo lo que ha entrado, para que varios hilos puedan pedir líneas a la vez.
 // Dónde está el primer `byte` sin pedir, sin volver a mirar antes de `seen`. Si no está, `-1 - fin` de lo leído. Deja en `start` dónde
-// empieza lo que nadie ha pedido.
-@extern("console_find") fn RawFind(byte: view I64, seen: view I64, start: edit I64) -> I64;
+// empieza lo que nadie ha pedido, y en `before`, el byte que va delante del encontrado, o -1.
+@extern("console_find") fn RawFind(byte: view I64, seen: view I64, start: edit I64, before: edit I64) -> I64;
 // Muestra lo escrito y espera a que haya algo leído después de `seen`. Dice hasta dónde: `seen`, si se acabó la entrada.
 @extern("console_fill") fn RawFill(seen: view I64) -> I64;
 // Añade a `out` esos bytes y quita además los `skip` siguientes. 1: se los llevó otro hilo.
@@ -26,9 +26,11 @@ pub fn ReadLine() -> Result<Option<String>, I64> with no_suspend {
     var seen = 0;
     while true {
         var start = 0;
-        var end = RawFind(10, seen, edit start);
-        // El salto de línea, que se quita con ella.
+        var before = 0;
+        var end = RawFind(10, seen, edit start, edit before);
+        // El salto de línea se quita con ella, y el retorno de Windows, si va delante.
         var skip = 1;
+        if before == 13 { end -= 1; skip = 2; }
         if end < 0 {
             end = -1 - end;
             let more = RawFill(end);
@@ -39,14 +41,11 @@ pub fn ReadLine() -> Result<Option<String>, I64> with no_suspend {
             skip = 0;
         }
         var line = "";
-        let size = end - start;
-        let code = RawTake(edit line, start, size, skip);
+        let code = RawTake(edit line, start, end - start, skip);
         if code != 0 {
             if code < 0 { return Err(code); }
             continue;
         }
-        // El retorno de Windows no es de la línea, si detrás iba el salto.
-        if ByteAt(line, size - 1) == 13 { if skip == 1 { line = Cut(line, 0, size - 1); } }
         if start == 0 { line = Unmarked(line); }
         return Ok(Some(move line));
     }

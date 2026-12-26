@@ -150,8 +150,8 @@ externs! {
     "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
     // La entrada: `rt/nx_std.h`, «Lo que se ha leído y aún no se ha pedido».
     "console_find" => |a, h| {
-        let (start, at) = hold(&h.world.input).find(i(a, 0) as u8, i(a, 1));
-        a[2] = Ext::Int(start);
+        let (start, at, before) = hold(&h.world.input).find(i(a, 0) as u8, i(a, 1));
+        (a[2], a[3]) = (Ext::Int(start), Ext::Int(before));
         Ext::Int(at)
     };
     "console_fill" => |a, h| Ext::Int(h.world.fill(i(a, 0)));
@@ -442,10 +442,11 @@ fn seek(mut rest: &[u8], byte: u8) -> Option<usize> {
 struct Input { bytes: Vec<u8>, at: usize, base: i64 }
 impl Input {
     fn end(&self) -> i64 { self.base + self.bytes.len() as i64 }
-    fn find(&self, byte: u8, seen: i64) -> (i64, i64) {
+    fn find(&self, byte: u8, seen: i64) -> (i64, i64, i64) {
         let start = self.base + self.at as i64;
         let from = (seen.clamp(start, self.end()) - self.base) as usize;
-        (start, seek(&self.bytes[from..], byte).map_or(-1 - self.end(), |k| self.base + (from + k) as i64))
+        let Some(k) = seek(&self.bytes[from..], byte) else { return (start, -1 - self.end(), -1) };
+        (start, self.base + (from + k) as i64, if from + k > self.at { i64::from(self.bytes[from + k - 1]) } else { -1 })
     }
     fn take(&mut self, from: i64, count: i64, skip: i64) -> Option<Vec<u8>> {
         let (count, skip) = (usize::try_from(count).ok()?, usize::try_from(skip).ok()?);
@@ -602,8 +603,8 @@ impl Host {
     pub fn read_line(&mut self) -> Result<Option<String>, i64> {
         let mut seen = 0;
         loop {
-            let (start, at) = hold(&self.world.input).find(b'\n', seen);
-            let mut end = at;
+            let (start, at, before) = hold(&self.world.input).find(b'\n', seen);
+            let (mut end, skip) = if before == 13 { (at - 1, 2) } else { (at, i64::from(at >= 0)) };
             if at < 0 {
                 end = -1 - at;
                 let more = self.world.fill(end);
@@ -611,8 +612,7 @@ impl Host {
                 if more > end { seen = end; continue; }
                 if end == start { return Ok(None); }
             }
-            let Some(mut line) = hold(&self.world.input).take(start, end - start, i64::from(at >= 0)) else { continue };
-            if at >= 0 && line.last() == Some(&b'\r') { line.pop(); }
+            let Some(mut line) = hold(&self.world.input).take(start, end - start, skip) else { continue };
             if start == 0 && line.starts_with(b"\xEF\xBB\xBF") { line.drain(..3); }
             return String::from_utf8(line).map(Some).map_err(|_| code::NOT_UTF8);
         }

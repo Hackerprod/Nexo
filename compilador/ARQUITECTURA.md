@@ -27,6 +27,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/interp/quick.rs` | Atajos de `nexo run` para las funciones de texto de la biblioteca | nativo |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
+| `src/trust.rs` | `nexo check --trust`: en qué se confía sin comprobarlo, y las tablas de CONTRATO.md | lenguaje |
 | `src/notes.rs` | A qué se refiere cada nombre escrito, dicho por el comprobador si se le pide | lenguaje |
 | `src/repl.rs`, `session.rs`, `lower/session.rs` | `nexo repl`: el texto y las órdenes; la sesión; su cuerpo en IR | herramientas |
 | `src/testing.rs`, `doc.rs`, `std/test.n` | `nexo test` y los ejemplos de la documentación | herramientas |
@@ -499,6 +500,8 @@ Un tipo que llevaría dentro más de cien mil campos y más de sesenta mil funci
 | `tests/consola.rs` | La consola da lo mismo que `nexo run`, y las sesiones de `tests/consola/` y de la guía |
 | `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores; los primeros, también optimizados. `NEXO_FUZZ=5000` para más |
 | `tests/costes.rs` | Lo que dice `nexo check --costs`, contando las reservas de verdad |
+| `tests/confianza.rs` | Que en lo que dice `nexo check --trust` no falte nada de lo que de verdad se ejecuta, y que CONTRATO.md lleve sus tablas |
+| `tests/lineas.rs` | `console.ReadLine` con toda clase de entradas, a trozos y con varios hilos |
 | `tests/escala.rs` | Un programa de miles de líneas, la caché tras cada clase de cambio y lo desmesurado. Con `-- --ignored --nocapture`, la medida de `medidas/escala.md` |
 | `tests/recarga.rs`, `tipos.rs` | Cambios en un programa en marcha, y cambios de tipo con valores vivos, en los dos motores |
 | `tests/carreras.rs` | Con ThreadSanitizer, que dos hilos no toquen lo mismo a la vez: tareas entre hilos y recarga. En x86 ve también lo que solo falla en ARM |

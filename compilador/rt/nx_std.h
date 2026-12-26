@@ -592,8 +592,8 @@ static NX_COLD NxInput *nx_console_open(void) {
 }
 static inline NxInput *nx_console_input(void) { NxInput *in = NX_PEEK(&nx_input); return in ? in : nx_console_open(); }
 /* Dónde está el primer `byte` que nadie ha pedido, sin mirar otra vez lo de antes de `seen`. Si no está, `-1 - fin` de lo leído.
-   `start`: dónde empieza lo que nadie ha pedido. */
-static inline int64_t nx_console_find(int64_t byte, int64_t seen, int64_t *start) {
+   `start`: dónde empieza lo que nadie ha pedido. `before`: el byte de delante del encontrado, o -1. */
+static inline int64_t nx_console_find(int64_t byte, int64_t seen, int64_t *start, int64_t *before) {
     NxInput *in = nx_console_input();
     NX_CLOSE_IN(data);
     int64_t from = in->base + in->at, end = in->base + in->n;
@@ -601,6 +601,7 @@ static inline int64_t nx_console_find(int64_t byte, int64_t seen, int64_t *start
     if (seen > from) from = seen < end ? seen : end;
     const char *hit = from < end ? (const char *)memchr(in->p + (from - in->base), (int)byte, (size_t)(end - from)) : NULL;
     int64_t at = hit ? in->base + (hit - in->p) : -1 - end;
+    *before = at > *start ? (uint8_t)hit[-1] : -1;
     NX_OPEN_IN(data);
     return at;
 }
