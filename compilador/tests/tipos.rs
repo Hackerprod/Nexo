@@ -83,6 +83,8 @@ fn lines_arrive_while_values_change() {
     assert!(code.success(), "{code:?} {:?} {:?}", lines.last(), p.notes.try_iter().collect::<Vec<_>>());
     assert_eq!(lines.len(), sent);
     for (n, l) in lines.iter().enumerate().take(sent - 1) { assert_eq!(*l, format!("{} {}{} true", n + 2, n + 1, "ñ".repeat((n + 1) % 60))); }
+    // Cuando ya nadie puede avisar, tampoco usa la carpeta el `nexo` que preparaba los cambios.
+    p.notes.iter().for_each(drop);
     std::fs::remove_dir_all(&p.dir).unwrap();
 }
 
