@@ -35,6 +35,8 @@
 - `nexo build --debug` de un programa grande fallaba si repartía tareas entre hilos y se compilaba con gcc, o si usaba una librería de C.
 - Cada cambio en marcha de un ejecutable dejaba 1,5 MB más en el `nexo` que los prepara. Tras cien cambios se queda en 28 MB en vez de 172, y un servidor
   pequeño, en 5 en vez de 11.
+- Con `nexo run`, un cambio que llegaba mientras un hilo esperaba a que otro soltase un `Mutex` podía parar el programa con «este `Mutex` ya está abierto aquí».
+- Un ejecutable perdía un cambio si en ese momento el sistema no le dejaba lanzar `nexo`. Ahora lo vuelve a intentar.
 - `nexo repl` se cerraba al escribir una función `async` con una región sin haber puesto antes `use std.task`.
 
 **Más rápido, con el mismo programa**

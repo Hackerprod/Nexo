@@ -133,6 +133,52 @@ Qué queda por encima y por qué:
 En los quince programas de arriba, que no son de esta comparación, la media baja un 4 %. Los peores son KMP (+4 %) y LEV (+2 %); el mejor, envíos copiando
 las claves (-24 %). Compilar un programa de 10.000 líneas cuesta lo mismo, y su ejecutable pasa de 371 a 429 KB.
 
+## La aplicación de transacciones
+
+26 de diciembre de 2026, en Linux, 4 procesadores. La escribió otro agente para comparar Nexo 06e8b1da con Blood, C++ y Rust: lee 6,4 millones de filas de
+JSONL y CSV (2,3 GB), hace sus índices en memoria y contesta 1.200 consultas, por lote o por HTTP. Aquí va con los datos enteros y **su programa sin
+tocar** (`app.n`), con el Nexo de antes y con el de ahora, y con las versiones en Rust y C++ de la misma comparación. `otra.n` es la misma aplicación,
+con las mismas respuestas, escrita de otra manera. Medianas de tres vueltas, y todas las salidas son iguales. Cómo repetirlo: `medidas/velocidad/transacciones`.
+
+| Hilos | | app.n, antes | app.n, ahora | otra.n, ahora | Rust | C++ |
+|---|---|---|---|---|---|---|
+| 1 | cargar e indexar | 23,2 s | 16,9 s | 10,9 s | 11,4 s | 14,3 s |
+| 1 | las 1.200 consultas | 3,48 s | 2,92 s | 0,38 s | 0,33 s | 1,05 s |
+| 1 | HTTP, 16 clientes | 365/s | 353/s | 2407/s | 2276/s | 1930/s |
+| 1 | memoria | 3,39 GiB | 3,27 GiB | 3,33 GiB | 2,02 GiB | 3,26 GiB |
+| 4 | cargar e indexar | 8,9 s | 7,6 s | 3,7 s | 4,0 s | 6,0 s |
+| 4 | las 1.200 consultas | 3,51 s | 3,15 s | 0,14 s | 0,18 s | 0,74 s |
+| 4 | HTTP, 16 clientes | 668/s | 654/s | 3559/s | 3007/s | 3190/s |
+| 4 | memoria | 3,51 GiB | 3,38 GiB | 3,35 GiB | 2,10 GiB | 3,34 GiB |
+| 8 | cargar e indexar | 8,9 s | 7,9 s | 3,7 s | 3,9 s | 5,7 s |
+| 8 | las 1.200 consultas | 3,37 s | 2,99 s | 0,14 s | 0,19 s | 0,78 s |
+| 8 | HTTP, 16 clientes | 627/s | 652/s | 2868/s | 3160/s | 3051/s |
+| 8 | memoria | 3,52 GiB | 3,42 GiB | 3,35 GiB | 2,25 GiB | 3,40 GiB |
+
+Con 8 hilos no hay más que 4 procesadores. El cliente de HTTP es Python y no da para mucho más de 3.500 por segundo: entre los tres últimos no dice quién gana.
+**Blood no se ha ejecutado aquí.** En la máquina de aquel agente tardaba, con 1, 4 y 8 hilos, 18,7, 9,6 y 8,4 s en todo el lote; Nexo, 44,9, 24,0 y 17,7;
+C++, 21,3, 10,2 y 7,9; y Rust, 16,6, 7,8 y 6,1.
+
+Qué era de Nexo, y ya no:
+
+- **La memoria con varios hilos** salía entera de `malloc`. Ahora cada hilo tiene la suya.
+- **Mirar que un texto es UTF-8** costaba un salto por letra, y los textos de estos archivos tienen acentos.
+- **Añadir a un texto vacío** copiaba el otro.
+
+Qué es del programa:
+
+- **Esperas.** Lee los archivos, contesta las consultas y atiende las conexiones en tandas: cada una espera al más lento de la suya. Por eso HTTP no
+  cambia con el Nexo de ahora.
+- **Su lector de JSON** es una copia del que tenía la biblioteca, letra a letra, y no le llega lo que ha mejorado el de `std.json`. Copia cada línea y monta un árbol
+  por fila.
+- **Las filas** ocupan 96 bytes y van enlazadas: recorrer las de una cuenta es ir a buscar cada una a la memoria. En Rust y en C++ son listas ordenadas, y
+  en `otra.n` también.
+
+Qué le faltaba a la biblioteca: leer un texto o un número en su sitio sin copiarlo (ya están `ByteAt` y `text.NumberAt`, y es lo que usa `otra.n`). Siguen
+faltando un `std.csv`, saber si un JSON repite una clave, y que `std.http` entregue un cuerpo que no es UTF-8 en vez de rechazarlo él.
+
+En los 21 casos de Blood y en los quince programas, estos últimos cambios no se notan: entre 0,96 y 1,03 con el ruido de la máquina.
+
 ## Qué se compara
 
 - **Envíos** lee un millón de líneas y saca un informe en JSON. En «copiando las claves», cada guía ya vista se guarda como un texto propio. El
