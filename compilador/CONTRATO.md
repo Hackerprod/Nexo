@@ -109,9 +109,29 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Compilación a escala (T26) | Hecho para F2 | `medidas/escala.md`: 10.000 y 100.000 líneas de un corpus sintético variado, con desglose, p95, memoria y ocho clases de cambio. Todas las puertas de §4.3 se pasan y, salvo compilar optimizado 100.000 líneas de golpe, también se llega a las metas. Queda para F6 el proyecto de verdad de ese tamaño |
 | Backend rápido de prueba (D04) | No hace falta hoy | §4.3 lo activa si una puerta no se pasa, y se pasan todas. `nexo run` no genera código |
 | Diagnósticos con causa y arreglo (T25) | Hecho, menos lo que miden personas | `tests/errores.rs` |
-| Plataformas de §4.2 | A medias | Linux y Windows x86-64, completos. macOS y Linux en ARM, sin probar |
+| Plataformas de §4.2 | Hecho | Las cuatro pasan la batería entera en máquinas de verdad: «Plataformas» |
 
-De F2 falta que el propietario dé por bueno compilar por medio de C (D04), lo que él ha aplazado, y macOS y ARM.
+De F2 falta que el propietario dé por bueno compilar por medio de C (D04), lo que él ha aplazado.
+
+### Plataformas
+
+La batería entera es todo `tests/`, más las pruebas de `src`: los programas de `contrato/` en los dos motores, la recarga en caliente con hilos y
+con cambios de tipo, las librerías de C, la red y el cifrado, Python, la caché, los programas al azar y la vigilancia de carreras. Pasada el 26 de
+diciembre de 2026 con @@:
+
+| Plataforma | Dónde | Compilador de C | Qué no se aplica |
+|---|---|---|---|
+| Linux x86-64 | Contenedor con Ubuntu 24.04 | clang 18 y gcc 13 | Nada |
+| Windows x86-64 | PC del propietario | Visual C++ | `tests/carreras.rs`: Visual C++ no tiene ThreadSanitizer |
+| Linux arm64 | GitHub, `ubuntu-24.04-arm` | clang 18 | Nada |
+| macOS arm64 | GitHub, `macos-15` | El clang de Xcode | Abrir un archivo cuyo nombre no es UTF-8: el sistema no los admite, y se prueba que lo dice |
+
+- En ARM, `atomics` y cancelación (§4.2) se prueban con `tests/carreras.rs`, `recarga.rs`, `tipos.rs` y los programas de tareas; la ABI, con
+  `librerias_c.rs` y `python.rs`; el rendimiento, en `medidas/velocidad.md`, sin puerta propia todavía.
+- HTTPS en macOS necesita el OpenSSL de Homebrew: el sistema no ofrece uno a los programas en C. Usar el cifrado propio de Apple no está decidido.
+- Fuera de la lista de §4.2, y sin probar: Windows en ARM, macOS en Intel y Linux con páginas de 64 KB, donde los trozos pequeños de memoria que
+  se sueltan no se devuelven al sistema hasta acabar.
+- Se lanza a mano desde Actions, `ci.yml`, eligiendo los equipos.
 
 ### Perfil de Python
 

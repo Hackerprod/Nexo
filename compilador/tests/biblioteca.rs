@@ -540,11 +540,12 @@ fn files_do_what_they_say() {
     let want = std::fs::read_to_string(here.join("archivos.txt")).unwrap().replace('\r', "");
     // En Windows, media pareja de UTF-16 es un solo carácter que no se puede escribir.
     let want = if cfg!(windows) { want.replace("n\u{fffd}\u{fffd}\u{fffd}", "n\u{fffd}") } else { want };
-    // En macOS un nombre que no es UTF-8 no es de ningún archivo, y no se puede crear.
+    // En macOS un nombre que no es UTF-8 no es de ningún archivo, y al crearlo dice que no vale.
     let want = if cfg!(target_os = "macos") {
-        let bad = "la ruta no es válida: BASE/n\u{fffd}\u{fffd}\u{fffd} (-9206)";
+        let name = "BASE/n\u{fffd}\u{fffd}\u{fffd}";
         want.lines().map(|l| match l.split_once(": ") {
-            Some((w, _)) if w.contains("raro") => format!("{w}: {bad}\n"),
+            Some(("raro", _)) => format!("raro: la ruta no es válida: {name} (-9206)\n"),
+            Some((w, _)) if w.contains("raro") => format!("{w}: no existe el archivo o la carpeta: {name} (-9201)\n"),
             Some(("listar", x)) if x.contains("-9211") => "listar: [a, l, m, t.txt, v]\n".into(),
             Some(("listar todo", _)) => "listar todo: 5\n".into(),
             _ => format!("{l}\n"),
@@ -560,7 +561,7 @@ fn files_do_what_they_say() {
         let out = run.arg(&root).output().unwrap();
         let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
         let text = text.replace('\r', "").replace(&root.display().to_string(), "BASE");
-        for (got, want) in text.lines().zip(want.lines()) { assert_eq!(got, want, "{who}"); }
+        for (got, want) in text.lines().zip(want.lines()) { assert_eq!(got, want, "{who}:\n{text}"); }
         assert_eq!(text.lines().count(), want.lines().count(), "{who}");
         assert_eq!(out.status.code(), Some(1), "{who}");
     }

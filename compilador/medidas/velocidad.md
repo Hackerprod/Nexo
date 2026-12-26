@@ -33,26 +33,47 @@ mismo programa en los tres lenguajes, y los tres escriben lo mismo, letra a letr
 
 ## ARM
 
-26 de diciembre de 2026, con 4690cb82, en las máquinas de GitHub. Son equipos compartidos: valen para comparar los tres lenguajes entre sí, no con las otras tablas.
+26 de diciembre de 2026, con c2f04dc4, en las máquinas de GitHub. Son equipos compartidos: valen para comparar los tres lenguajes entre sí, no con las otras tablas.
 
 Linux, `ubuntu-24.04-arm`, con clang 18:
 
 | Programa | Nexo | Rust | C++ | Nexo / Rust | Nexo / C++ |
 |---|---|---|---|---|---|
-| envíos, copiando las claves | 0,395 s, 86 MB | 0,613 s, 159 MB | 0,639 s, 104 MB | 0,64 | 0,62 |
-| envíos, con vistas | 0,310 s, 80 MB | 0,477 s, 107 MB | 0,576 s, 89 MB | 0,65 | 0,54 |
-| palabras | 0,306 s, 72 MB | 0,340 s, 28 MB | 0,337 s, 33 MB | 0,90 | 0,91 |
-| claves | 0,877 s, 80 MB | 0,692 s, 104 MB | 0,519 s, 86 MB | 1,27 | 1,69 |
-| listas | 0,382 s, 47 MB | 0,291 s, 51 MB | 0,401 s, 73 MB | 1,32 | 0,95 |
-| MATMUL | 0,083 s, 9 MB | 0,083 s, 8 MB | 0,084 s, 9 MB | 1,00 | 0,99 |
-| STENCIL | 0,058 s, 54 MB | 0,047 s, 54 MB | 0,048 s, 55 MB | 1,25 | 1,21 |
+| envíos, copiando las claves | 0,456 s, 86 MB | 0,668 s, 159 MB | 0,752 s, 104 MB | 0,68 | 0,61 |
+| envíos, con vistas | 0,362 s, 80 MB | 0,525 s, 107 MB | 0,701 s, 89 MB | 0,69 | 0,52 |
+| palabras | 0,325 s, 72 MB | 0,459 s, 28 MB | 0,381 s, 33 MB | 0,71 | 0,85 |
+| claves | 1,076 s, 80 MB | 0,782 s, 104 MB | 0,602 s, 86 MB | 1,38 | 1,79 |
+| listas | 0,389 s, 47 MB | 0,299 s, 51 MB | 0,411 s, 73 MB | 1,30 | 0,95 |
+| MATMUL | 0,084 s, 9 MB | 0,084 s, 8 MB | 0,089 s, 9 MB | 1,00 | 0,94 |
+| STENCIL | 0,061 s, 54 MB | 0,050 s, 54 MB | 0,050 s, 55 MB | 1,22 | 1,22 |
 | LEV | 0,139 s, 5 MB | 0,119 s, 5 MB | 0,090 s, 5 MB | 1,17 | 1,54 |
-| BFS | 0,123 s, 20 MB | 0,110 s, 20 MB | 0,099 s, 21 MB | 1,12 | 1,24 |
-| RADIX | 0,049 s, 25 MB | 0,044 s, 24 MB | 0,045 s, 26 MB | 1,11 | 1,07 |
-| KMP | 0,116 s, 26 MB | 0,115 s, 26 MB | 0,095 s, 27 MB | 1,01 | 1,23 |
-| MAP | 0,187 s, 49 MB | 0,130 s, 48 MB | 0,120 s, 50 MB | 1,44 | 1,56 |
-| CRC32 | 0,156 s, 34 MB | 0,155 s, 33 MB | 0,157 s, 35 MB | 1,01 | 0,99 |
-| RLE | 0,042 s, 35 MB | 0,067 s, 34 MB | 0,083 s, 67 MB | 0,63 | 0,51 |
+| BFS | 0,216 s, 20 MB | 0,187 s, 20 MB | 0,165 s, 21 MB | 1,15 | 1,31 |
+| RADIX | 0,055 s, 25 MB | 0,050 s, 24 MB | 0,053 s, 26 MB | 1,10 | 1,04 |
+| KMP | 0,119 s, 26 MB | 0,118 s, 25 MB | 0,097 s, 27 MB | 1,01 | 1,23 |
+| MAP | 0,293 s, 49 MB | 0,219 s, 48 MB | 0,213 s, 50 MB | 1,34 | 1,38 |
+| CRC32 | 0,158 s, 34 MB | 0,157 s, 33 MB | 0,160 s, 35 MB | 1,01 | 0,99 |
+| RLE | 0,044 s, 35 MB | 0,069 s, 34 MB | 0,086 s, 67 MB | 0,64 | 0,51 |
+| cuerpos | 0,236 s, 6 MB | 0,201 s, 5 MB | 0,249 s, 7 MB | 1,18 | 0,95 |
+
+macOS, `macos-15`, con el clang de Xcode:
+
+| Programa | Nexo | Rust | C++ | Nexo / Rust | Nexo / C++ |
+|---|---|---|---|---|---|
+| envíos, copiando las claves | 0,383 s, 108 MB | 0,437 s, 179 MB | 0,571 s, 102 MB | 0,88 | 0,67 |
+| envíos, con vistas | 0,265 s, 98 MB | 0,365 s, 132 MB | 0,544 s, 102 MB | 0,73 | 0,49 |
+| palabras | 0,273 s, 94 MB | 0,390 s, 39 MB | 0,230 s, 49 MB | 0,70 | 1,19 |
+| claves | 0,641 s, 132 MB | 0,390 s, 138 MB | 0,509 s, 113 MB | 1,64 | 1,26 |
+| listas | 0,354 s, 47 MB | 0,214 s, 71 MB | 0,306 s, 114 MB | 1,65 | 1,16 |
+| MATMUL | 0,119 s, 8 MB | 0,122 s, 8 MB | 0,122 s, 8 MB | 0,98 | 0,98 |
+| STENCIL | 0,060 s, 53 MB | 0,057 s, 53 MB | 0,057 s, 53 MB | 1,05 | 1,06 |
+| LEV | 0,206 s, 1 MB | 0,185 s, 2 MB | 0,185 s, 1 MB | 1,11 | 1,11 |
+| BFS | 0,085 s, 23 MB | 0,079 s, 23 MB | 0,072 s, 23 MB | 1,07 | 1,17 |
+| RADIX | 0,044 s, 24 MB | 0,037 s, 24 MB | 0,040 s, 24 MB | 1,20 | 1,09 |
+| KMP | 0,123 s, 25 MB | 0,140 s, 25 MB | 0,106 s, 25 MB | 0,88 | 1,17 |
+| MAP | 0,143 s, 48 MB | 0,095 s, 48 MB | 0,101 s, 48 MB | 1,49 | 1,41 |
+| CRC32 | 0,197 s, 33 MB | 0,197 s, 33 MB | 0,204 s, 33 MB | 1,00 | 0,97 |
+| RLE | 0,046 s, 34 MB | 0,089 s, 34 MB | 0,052 s, 65 MB | 0,51 | 0,89 |
+| cuerpos | 0,182 s, 5 MB | 0,145 s, 8 MB | 0,198 s, 9 MB | 1,25 | 0,92 |
 
 ## La batería de nueve programas
 

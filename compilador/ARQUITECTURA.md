@@ -500,6 +500,8 @@ Un tipo que llevaría dentro más de cien mil campos y más de sesenta mil funci
 | `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores; los primeros, también optimizados. `NEXO_FUZZ=5000` para más |
 | `tests/costes.rs` | Lo que dice `nexo check --costs`, contando las reservas de verdad |
 | `tests/escala.rs` | Un programa de miles de líneas, la caché tras cada clase de cambio y lo desmesurado. Con `-- --ignored --nocapture`, la medida de `medidas/escala.md` |
+| `tests/recarga.rs`, `tipos.rs` | Cambios en un programa en marcha, y cambios de tipo con valores vivos, en los dos motores |
+| `tests/carreras.rs` | Con ThreadSanitizer, que dos hilos no toquen lo mismo a la vez: tareas entre hilos y recarga. En x86 ve también lo que solo falla en ARM |
 | `tests/comparar.rs`, `errores.rs`, `guia.rs` | Los dos motores, los mensajes y la guía |
 
 ## Hash estructural

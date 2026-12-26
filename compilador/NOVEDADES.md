@@ -25,7 +25,7 @@
 - **Leer un texto sin copiarlo ni cortarlo.** `t.ByteAt(i)` da un byte, `text.NumberAt(t, i)` lee el número que empieza ahí y dice dónde acaba, y
   `math.Bits(x)` y `math.FromBits(n)` pasan un decimal a sus 64 bits y al revés.
 - **Linux y macOS en ARM.** Todas las pruebas se pasan ya también en máquinas ARM de verdad con los dos sistemas. En macOS, para HTTPS hace falta
-  `brew install openssl@3`, y el nombre de un archivo es siempre UTF-8: uno que no lo sea da el error de ruta que no vale.
+  `brew install openssl@3`, y el nombre de un archivo es siempre UTF-8: crear uno que no lo sea da el error de ruta que no vale.
 - En una función genérica, `await x.Leer()` cuenta lo que promete el trait de `x`. Antes no se podía prometer nada.
 
 **Arreglado**
