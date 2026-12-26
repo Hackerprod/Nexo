@@ -1,0 +1,57 @@
+// Lo que reserva un hilo lo suelta otro, muchas veces y de todos los tamaños pequeños, mientras los dos siguen pidiendo (rt/nx_core.h).
+use std.task;
+
+struct Nodo { valor: I64; texto: String; hijos: List<Nodo>; }
+
+fn Arbol(n: view I64, v: view I64) -> Nodo {
+    var hijos: List<Nodo> = [];
+    if n > 0 { for k in 0..<3 { edit hijos.Push(Arbol(n - 1, v * 3 + k)); } }
+    var texto = "nodo {v} ";
+    while texto.ByteLen() < v % 700 { texto = texto.Concat("más texto "); }
+    return Nodo(v, texto, move hijos);
+}
+fn Cuenta(n: view Nodo) -> I64 {
+    var s = n.valor % 1000 + n.texto.ByteLen();
+    for h in n.hijos { s += Cuenta(h); }
+    return s;
+}
+async fn Hacer(n: move I64, recibido: move List<Nodo>) -> List<Nodo> {
+    // Suelta lo que hizo otro hilo, y hace lo suyo.
+    var s = 0;
+    for r in recibido { s += Cuenta(r); }
+    var out: List<Nodo> = [];
+    for k in 0..<4 { edit out.Push(Arbol(4, n * 7 + k)); }
+    edit out.Push(Nodo(s, "", []));
+    return out;
+}
+async fn Vueltas() -> I64 {
+    var total = 0;
+    var tandas: List<List<Nodo>> = [[], [], [], [], [], []];
+    for vuelta in 0..<30 {
+        region r(capacity: 0, executor: migrable) {
+            var handles: List<TaskHandle<List<Nodo>>> = [];
+            for k in 0..<6 {
+                // La de cada uno pasa al siguiente.
+                let de = Replace(edit tandas[(k + vuelta) % 6], []);
+                edit handles.Push(r.Spawn(Hacer(vuelta * 6 + k, move de)));
+            }
+            var k = 0;
+            for h in await task.All(move handles) {
+                match h {
+                    Completed(xs) => {
+                        for x in xs { total += Cuenta(x) % 10007; }
+                        tandas[k] = xs;
+                    },
+                    Cancelled => {
+                        total = -1;
+                    }
+                }
+                k += 1;
+            }
+        }
+    }
+    return total;
+}
+fn Main() {
+    Print(task.Run(Vueltas()));
+}

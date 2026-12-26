@@ -91,19 +91,46 @@ static inline int nx_utf8_step(const unsigned char *p, int64_t left) {
     for (int i = 2; i < n; i++) if ((p[i] & 0xC0) != 0x80) return 0;
     return n;
 }
+/* Mira UTF-8 byte a byte sin ningún salto: cada byte da una fila con el estado siguiente de cada estado, de seis en seis bits, y el estado es cuánto
+   desplazarla. Con texto que no es solo inglés, un salto por letra no se acierta casi nunca. 0: está mal, y de ahí no sale; 6: hasta aquí, bien. */
+#define NX_2(x) x, x
+#define NX_4(x) NX_2(x), NX_2(x)
+#define NX_8(x) NX_4(x), NX_4(x)
+#define NX_16(x) NX_8(x), NX_8(x)
+#define NX_32(x) NX_16(x), NX_16(x)
+#define NX_64(x) NX_32(x), NX_32(x)
+static const uint64_t nx_utf8_rows[256] = {
+  NX_64(0x180u),NX_64(0x180u),
+  NX_16(0x1200c012306000u),
+  NX_16(0x48c012306000u),
+  NX_32(0x480312306000u),
+  NX_2(0),
+  NX_16(0x300u),NX_8(0x300u),NX_4(0x300u),NX_2(0x300u),
+  0x780u,
+  NX_8(0x480u),NX_4(0x480u),
+  0x900u,
+  NX_2(0x480u),
+  0xa80u,
+  NX_2(0x600u),0x600u,
+  0xc00u,
+  NX_8(0),NX_2(0),0
+};
 static inline bool nx_utf8_valid(const char *p, int64_t n) {
-    int64_t at = 0;
-    while (at < n) {
+    const unsigned char *u = (const unsigned char *)p;
+    uint64_t state = 6, all[4], eight;
+    int64_t at = 0, end;
+    for (;;) {
         /* Lo normal es que casi todo sea ASCII: de 32 en 32, y luego de ocho en ocho. */
-        uint64_t eight, all[4];
         while (at + 32 <= n && (memcpy(all, p + at, 32), !((all[0] | all[1] | all[2] | all[3]) & 0x8080808080808080u))) at += 32;
-        while (at + 8 <= n && (memcpy(&eight, p + at, 8), !(eight & 0x8080808080808080u))) at += 8;
-        if (at == n) break;
-        int step = nx_utf8_step((const unsigned char *)p + at, n - at);
-        if (!step) return false;
-        at += step;
+        if (at + 32 > n) while (at + 8 <= n && (memcpy(&eight, p + at, 8), !(eight & 0x8080808080808080u))) at += 8;
+        if (at == n) return true;
+        /* Y aquí, lo que no: hasta que un trozo acabe donde acaba una letra. */
+        do {
+            for (end = n - at < 32 ? n : at + 32; at < end; at++) state = nx_utf8_rows[u[at]] >> (state & 63);
+            if (!(state & 63)) return false;
+        } while (at < n && (state & 63) != 6);
+        if (at == n) return (state & 63) == 6;
     }
-    return true;
 }
 
 /* ---- Errores ---- */
@@ -204,7 +231,12 @@ static inline void nx_text_put(nx_str *s, const char *p, int64_t n) {
         ((unsigned char *)s)[NX_SHORT] += (unsigned char)n;
     } else nx_put_str(s, nx_str_concat(2, both));
 }
-static inline void nx_text_append(nx_str *s, const nx_str *other) { nx_text_put(s, nx_str_p(other), nx_str_n(other)); }
+static inline void nx_text_append(nx_str *s, const nx_str *other) {
+    int64_t n = nx_str_n(other);
+    /* Añadir a uno vacío es quedarse con el otro, si es todo lo que hay en su búfer: un trozo retendría el resto. */
+    if (n > NX_SHORT && other->b && other->n == other->b->used && !nx_str_n(s) && !nx_str_last(s, n)) nx_put_str(s, nx_str_copy(other));
+    else nx_text_put(s, nx_str_p(other), n);
+}
 /* Sitio para esos bytes más, si no lo hay ya. */
 static inline void nx_text_room(nx_str *s, int64_t bytes) {
     int64_t n = nx_str_n(s);
