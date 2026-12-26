@@ -1,0 +1,12 @@
+mod ir;
+mod ir_inst;
+use std.cli;
+use std.fs;
+use std.time;
+fn Main() -> Result<(), I64> {
+    let src = fs.ReadText(cli.Require(0)?)?;
+    let a = time.Ticks();
+    let p = ir.Load(src)?;
+    Print("{p.Types.Len()} tipos, {p.Funcs.Len()} funciones, {(time.Ticks() - a) / 1000} us");
+    return Ok(());
+}

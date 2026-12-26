@@ -1,0 +1,1456 @@
+// Analizador sintáctico: el de `parse.rs`, sin las marcas del formateador ni los contratos que faltan.
+use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, BinOp, Block, Bound, CallBound, Calls, CapKind, Capture, Closure, Decl, Expr, ExprKind, Field, FnDecl, Generic, Ident, JsonField, Members, Mode, ModeType, Op, Param, PatKind, Pattern, Provenance, Retain, Span, Stmt, StmtKind, StorageAttr, StrPart, TestSpec, Type, TypeKind, UseItem, Variant, With};
+use super.diag;
+use super.diag.Diag;
+use super.lex;
+use super.lex.{Part, Tok, Token};
+
+const maxDepth: I64 = comptime 400;
+const noArrow: String = comptime "una función sin nombre se escribe con llaves: `fn(x: view I64) -> I64 {{ return x + 1; }}`";
+const asyncOps: List<String> = comptime ["create", "resume", "cancel", "drop"];
+
+@derive(PartialEq)
+enum Contract { Fn, Async, Closure, Bound, Work }
+
+struct Parser { File: U32; Toks: List<Token>; I: I64; Depth: I64; Loose: Bool; Bad: List<Diag>; }
+
+pub struct Parsed { pub Decls: List<Decl>; pub Bad: List<Diag>; }
+
+// Lo que se entiende y todos los errores, en orden.
+pub fn ParseAll(file: view U32, toks: move List<Token>) -> Parsed with no_io {
+    var p = Parser(file, move toks, 0, 0, false, []);
+    var out: List<Decl> = [];
+    while not p.AtEof() {
+        let from = p.I;
+        match edit p.Decl() {
+            Ok(move d) => { edit out.Push(move d); },
+            Err(move e) => {
+                edit p.Bad.Push(move e);
+                p.Depth = 0;
+                if edit p.NextDecl(from) { continue; }
+                break;
+            }
+        }
+    }
+    edit p.Bad.SortBy(fn(e: view) { return e.Start; });
+    return Parsed(move out, p.Bad);
+}
+
+fn Show(t: view Tok) -> String {
+    return match t {
+        Tok.Name(n) => { value: "`{n}`"; },
+        Tok.Kw(k) => { value: "la palabra reservada `{k}`"; },
+        Tok.Int(n) => { value: "`{n}`"; },
+        Tok.Float(n) => { value: "`{n}`"; },
+        Tok.Str(_) => { value: "un texto"; },
+        Tok.Sym(s) => { value: "`{s}`"; },
+        Tok.Eof => { value: "el final"; }
+    };
+}
+fn IsName(t: view Tok) -> Bool { return match t { Tok.Name(_) => { value: true; }, _ => { value: false; } }; }
+fn IsMode(n: view String) -> Bool { return n == "view" or n == "edit" or n == "move"; }
+fn Simple(p: view List<Part>) -> Option<String> {
+    if p.Len() != 1 { return None; }
+    match p[0] { Part.Text(s) => { return Some(s); }, _ => { return None; } }
+}
+// El mismo resultado, con esta ayuda si es un error.
+fn Helped<T>(r: move Result<T, Diag>, help: view String) -> Result<T, Diag> from(r) {
+    match move r { Ok(move x) => { return Ok(move x); }, Err(move d) => { return Err((move d).With(help)); } }
+}
+fn Where(file: view U32, s: view Span, code: view String, m: view String) -> Diag { return diag.New(file, I64(s.Start), I64(s.End), code, m); }
+fn Single(e: move Expr) -> List<Expr> { var out: List<Expr> = []; edit out.Reserve(1); edit out.Push(move e); return move out; }
+fn Two(a: move Expr, b: move Expr) -> List<Expr> { var out: List<Expr> = []; edit out.Reserve(2); edit out.Push(move a); edit out.Push(move b); return move out; }
+fn ValueOf(e: move Expr) -> Block { let span = e.Span; return Block([Stmt(StmtKind.Value(move e), span)], span); }
+
+// Los elementos de una lista, uno a uno y sin copiarlos: `for` solo los presta.
+gen fn Each<T>(xs: move List<T>) -> T {
+    var rest = move xs;
+    edit rest.Reverse();
+    while true {
+        match edit rest.Pop() { Some(move x) => { yield move x; }, None => { return; } }
+    }
+}
+
+extend Parser {
+    // ¿Empieza aquí una declaración de módulo? Solo si abre línea.
+    fn DeclAt(self: view, i: view I64) -> Bool {
+        if not self.Toks[i].Nl { return false; }
+        let next = if i + 1 < self.Toks.Len() then i + 1 else self.Toks.Len() - 1;
+        return match self.Toks[i].Tok {
+            Tok.Kw(k) => { value: match k {
+                "fn" => { value: IsName(self.Toks[next].Tok); },
+                "gen" => { value: self.Toks[next].Tok == Tok.Kw("fn"); },
+                "async" => { value: self.Toks[next].Tok == Tok.Kw("fn") or self.Toks[next].Tok == Tok.Kw("gen"); },
+                _ => { value: ["struct", "enum", "trait", "impl", "extend", "use", "const", "pub", "mod", "type", "unsafe"].Contains(k); }
+            }; },
+            Tok.Sym(s) => { value: s == "@"; },
+            _ => { value: false; }
+        };
+    }
+    fn NextDecl(self: edit, from: view I64) -> Bool {
+        var open = 0;
+        let failed = self.I;
+        for i in from..<self.Toks.Len() {
+            if i > from and open == 0 and self.DeclAt(i) and (i > failed or (i == failed and failed > from)) { self.I = i; return true; }
+            match self.Toks[i].Tok {
+                Tok.Sym(s) => {
+                    if s == "{{" { open += 1; }
+                    if s == "}}" and open > 0 { open -= 1; }
+                },
+                _ => {}
+            }
+        }
+        return false;
+    }
+    fn NextStmt(self: edit, from: view I64) -> Bool {
+        var open = 0;
+        let failed = self.I;
+        for i in from..<self.Toks.Len() {
+            let at = self.Toks[i].Tok == Tok.Sym("@");
+            if open > 0 and self.DeclAt(i) and not at { return false; }
+            var sym = "";
+            var word = "";
+            match self.Toks[i].Tok { Tok.Sym(s) => { sym = s; }, Tok.Kw(k) => { word = k; }, _ => {} }
+            if i > from and i >= failed and open == 0 {
+                let goesOn = [".", "+", "-", "*", "/", "%", "=", "==", "!=", "<", ">", "<=", ">=", "=>", "->", ",", ")", "]", "{{", "?"].Contains(sym) or word == "and" or word == "or" or word == "then" or word == "else";
+                if sym == "}}" or (self.Toks[i].Nl and not goesOn) { self.I = i; return true; }
+            }
+            if sym == "{{" or sym == "(" or sym == "[" { open += 1; }
+            if (sym == "}}" or sym == ")" or sym == "]") and open > 0 { open -= 1; }
+            if sym == ";" and open == 0 and i >= failed { self.I = i + 1; return true; }
+        }
+        return false;
+    }
+
+    fn Ahead(self: view, n: view I64) -> I64 { return if self.I + n < self.Toks.Len() then self.I + n else self.Toks.Len() - 1; }
+    fn AtEof(self: view) -> Bool { return match self.Toks[self.I].Tok { Tok.Eof => { value: true; }, _ => { value: false; } }; }
+    fn Start(self: view) -> U32 { return self.Toks[self.I].Start; }
+    fn PrevEnd(self: view) -> U32 { return if self.I == 0 then 0 else self.Toks[self.I - 1].End; }
+    fn Span(self: view, start: view U32) -> Span { let e = self.PrevEnd(); return Span(start, if e > start then e else start); }
+    fn Here(self: view) -> Span { return Span(self.Toks[self.I].Start, self.Toks[self.I].End); }
+    fn Bump(self: edit) { if self.I + 1 < self.Toks.Len() { self.I += 1; } }
+    fn SymAt(self: view, i: view I64, s: view String) -> Bool { return match self.Toks[i].Tok { Tok.Sym(x) => { value: x == s; }, _ => { value: false; } }; }
+    fn Is(self: view, s: view String) -> Bool { return self.SymAt(self.I, s); }
+    fn IsAhead(self: view, n: view I64, s: view String) -> Bool { return self.SymAt(self.Ahead(n), s); }
+    fn NameAhead(self: view, n: view I64) -> Bool { return IsName(self.Toks[self.Ahead(n)].Tok); }
+    fn Kw(self: view, s: view String) -> Bool { return self.KwAhead(0, s); }
+    fn KwAhead(self: view, n: view I64, s: view String) -> Bool { return match self.Toks[self.Ahead(n)].Tok { Tok.Kw(x) => { value: x == s; }, _ => { value: false; } }; }
+    fn Word(self: view, s: view String) -> Bool { return self.WordAhead(0, s); }
+    fn WordAhead(self: view, n: view I64, s: view String) -> Bool { return match self.Toks[self.Ahead(n)].Tok { Tok.Name(x) => { value: x == s; }, _ => { value: false; } }; }
+    fn Eat(self: edit, s: view String) -> Bool { let y = self.Is(s); if y { edit self.Bump(); } return y; }
+    fn EatKw(self: edit, s: view String) -> Bool { let y = self.Kw(s); if y { edit self.Bump(); } return y; }
+    fn EatWord(self: edit, s: view String) -> Bool { let y = self.Word(s); if y { edit self.Bump(); } return y; }
+    fn Number(self: view) -> Option<U64> { return match self.Toks[self.I].Tok { Tok.Int(n) => { value: Some(n); }, _ => { value: None; } }; }
+    fn Keyword(self: view) -> String { return match self.Toks[self.I].Tok { Tok.Kw(k) => { value: k; }, _ => { value: ""; } }; }
+    // `view T`, donde no va un modo.
+    fn ModeHere(self: view) -> Bool { return match self.Toks[self.I].Tok { Tok.Name(n) => { value: IsMode(n) and self.NameAhead(1); }, _ => { value: false; } }; }
+
+    fn At(self: view, s: view Span, code: view String, m: view String) -> Diag { return Where(self.File, s, code, m); }
+    fn ErrHere(self: view, m: view String) -> Diag { return self.At(self.Here(), "NX-E0002", m); }
+    fn Expected(self: view, what: view String) -> Diag { return self.ErrHere("se esperaba {what} y hay {Show(self.Toks[self.I].Tok)}"); }
+    fn Unsupported(self: view, what: view String) -> Diag { return self.At(self.Here(), "NX-E0006", "{what} todavía no está disponible en esta versión de Nexo"); }
+    fn Dup(self: view, n: view Ident, what: view String) -> Diag {
+        return self.At(n.Span, if what == "método" then "NX-E1322" else if what == "captura" then "NX-E1102" else "NX-E0104", "{what} `{n.Name}` repetido");
+    }
+    fn NeedOpen(self: edit) -> Result<(), Diag> {
+        let r = edit self.Need("{{");
+        if r.IsErr() and self.Is("=>") { return Helped(move r, noArrow); }
+        return move r;
+    }
+    fn Need(self: edit, s: view String) -> Result<(), Diag> { if edit self.Eat(s) { return Ok(()); } return Err(self.Expected("`{s}`")); }
+    fn NeedKw(self: edit, s: view String) -> Result<(), Diag> { if edit self.EatKw(s) { return Ok(()); } return Err(self.Expected("`{s}`")); }
+    fn Ident(self: edit, what: view String) -> Result<Ident, Diag> {
+        let span = self.Here();
+        var name = "";
+        match self.Toks[self.I].Tok { Tok.Name(n) => { name = n; }, _ => { return Err(self.Expected(what)); } }
+        edit self.Bump();
+        return Ok(Ident(name, span));
+    }
+    // Cierra argumentos de tipo; parte `>=` si hace falta.
+    fn CloseAngle(self: edit) -> Result<(), Diag> {
+        if self.Is(">=") {
+            let i = self.I;
+            self.Toks[i].Tok = Tok.Sym("=");
+            self.Toks[i].Start += 1;
+            return Ok(());
+        }
+        return edit self.Need(">");
+    }
+    fn Terminator(self: edit) -> Result<(), Diag> {
+        if edit self.Eat(";") { return Ok(()); }
+        if self.Loose and self.AtEof() { return Ok(()); }
+        if self.Toks[self.I].Nl and not self.AtEof() { return Ok(()); }
+        let d = self.At(self.Here(), "NX-E0005", "falta `;` o un salto de línea antes de {Show(self.Toks[self.I].Tok)}");
+        if self.Is("=>") { return Err((move d).With(noArrow)); }
+        if self.Is("{{") and self.I > 0 {
+            let before = self.Toks[self.I - 1].Tok;
+            if before == Tok.Name("loop") { return Err((move d).With("se repite con `while true {{ … }}` y se sale con `break;`")); }
+            if before == Tok.Name("do") { return Err((move d).With("no hay `do … while`: `while true {{ …; if not (condición) {{ break; }} }}`")); }
+        }
+        return Err(move d);
+    }
+    // En una declaración de módulo, el final del archivo también termina.
+    fn TerminatorEof(self: edit) -> Result<(), Diag> { if self.AtEof() { return Ok(()); } return edit self.Terminator(); }
+    fn Enter(self: edit) -> Result<(), Diag> {
+        self.Depth += 1;
+        if self.Depth > maxDepth { return Err(self.At(self.Here(), "NX-E0003", "el código está anidado demasiado profundo")); }
+        return Ok(());
+    }
+
+    // ---- Declaraciones ----
+
+    fn Decl(self: edit) -> Result<Decl, Diag> {
+        let start = self.Start();
+        var derives: List<Ident> = [];
+        var links: List<String> = [];
+        var external: Option<String> = None;
+        var free: Option<String> = None;
+        var close: Option<String> = None;
+        var test: Option<TestSpec> = None;
+        var storage: Option<StorageAttr> = None;
+        while edit self.Eat("@") {
+            let a = edit self.Ident("un atributo: `derive`, `extern`, `link`, `close`, `free`, `storage` o `test`")?;
+            if a.Name == "test" {
+                if test.IsSome() { return Err(self.Dup(a, "atributo")); }
+                test = Some(edit self.TestSpec(a)?);
+                continue;
+            }
+            if a.Name == "json" { return Err(self.At(a.Span, "NX-E1404", "`@json` va encima de un campo").With("delante del `struct` va `@derive(JsonEncode, JsonDecode)`, y dentro, encima del campo, `@json(name: \"…\")` o `@json(skip)`")); }
+            edit self.Need("(")?;
+            match a.Name {
+                "derive" => {
+                    while true {
+                        let p = edit self.Path()?;
+                        edit derives.Push(p[p.Len() - 1]);
+                        if not edit self.Eat(",") { break; }
+                    }
+                },
+                "extern" => { external = Some(edit self.PlainString()?); },
+                "free" => { free = Some(edit self.PlainString()?); },
+                "close" => { close = Some(edit self.PlainString()?); },
+                "storage" => {
+                    if storage.IsSome() { return Err(self.Dup(a, "atributo")); }
+                    edit self.StorageWord("element")?;
+                    let element = edit self.Type()?;
+                    edit self.Need(",")?;
+                    edit self.StorageWord("copy")?;
+                    let copy = edit self.Path()?;
+                    edit self.Need(",")?;
+                    edit self.StorageWord("drop")?;
+                    storage = Some(StorageAttr(element, copy, edit self.Path()?, a.Span));
+                },
+                "link" => {
+                    while true {
+                        edit links.Push(edit self.PlainString()?);
+                        if not edit self.Eat(",") { break; }
+                    }
+                },
+                _ => { return Err(self.At(a.Span, "NX-E0002", "no existe el atributo `@{a.Name}`")); }
+            }
+            edit self.Need(")")?;
+        }
+        let public = edit self.EatKw("pub");
+        let foreign = edit self.EatKw("unsafe");
+        let k = self.Keyword();
+        if foreign and k != "mod" { return Err(self.Expected("`mod` después de `unsafe`")); }
+        if not links.IsEmpty() and not foreign { return Err(self.Expected("`unsafe mod` después de `@link`")); }
+        match storage {
+            Some(x) => { if k != "struct" or close.IsSome() { return Err(self.At(x.At, "NX-E1404", "`@storage` va delante de un `struct` con campos").With("dice cómo se copia y se suelta un struct que guarda sus valores en memoria pedida a mano")); } },
+            None => {}
+        }
+        if close.IsSome() and k != "struct" { return Err(self.Expected("`struct` después de `@close`")); }
+        if (external.IsSome() or free.IsSome()) and k != "fn" { return Err(self.Expected("`fn` después de `@extern`")); }
+        if not derives.IsEmpty() and k != "struct" and k != "enum" { return Err(self.At(self.Here(), "NX-E1404", "`@derive` va delante de un `struct` o un `enum`")); }
+        if test.IsSome() and k != "fn" and k != "gen" and k != "async" { return Err(self.Expected("`fn` después de `@test`")); }
+        match k {
+            "fn" => { return edit self.FnAt(public, external, free, test, start); },
+            "gen" => { return edit self.FnAt(public, external, free, test, start); },
+            "async" => { return edit self.FnAt(public, external, free, test, start); },
+            "struct" => { return edit self.StructDecl(public, derives, close, storage); },
+            "enum" => { return edit self.EnumDecl(public, derives); },
+            "const" => {
+                edit self.Bump();
+                let name = edit self.Ident("el nombre de la constante")?;
+                edit self.Need(":")?;
+                let ty = edit self.Type()?;
+                edit self.Need("=")?;
+                if not edit self.EatKw("comptime") {
+                    let d = self.At(self.Here(), "NX-E0002", "se esperaba `comptime` y hay {Show(self.Toks[self.I].Tok)}").With("una constante se calcula al compilar y se dice: `const nombre: Tipo = comptime valor;`");
+                    edit self.Bad.Push(move d);
+                }
+                let value = edit self.Expr()?;
+                edit self.TerminatorEof()?;
+                return Ok(Decl.Const(name, public, move ty, move value));
+            },
+            "type" => {
+                edit self.Bump();
+                let name = edit self.Ident("el nombre del tipo")?;
+                edit self.Need("=")?;
+                let ty = edit self.Type()?;
+                edit self.TerminatorEof()?;
+                return Ok(Decl.Alias(name, public, move ty));
+            },
+            "trait" => {
+                edit self.Bump();
+                let name = edit self.Ident("el nombre del trait")?;
+                let generics = edit self.Generics()?;
+                return Ok(Decl.Trait(name, public, move generics, edit self.Members(true, false)?));
+            },
+            "impl" => {
+                edit self.Bump();
+                let generics = edit self.Generics()?;
+                let tr = edit self.Type()?;
+                edit self.NeedKw("for")?;
+                let ty = edit self.Type()?;
+                return Ok(Decl.Impl(move generics, move tr, move ty, edit self.Members(true, true)?));
+            },
+            "extend" => {
+                edit self.Bump();
+                if self.Is("<") {
+                    let from = self.Start();
+                    let _ignored = edit self.Generics()?;
+                    let d = self.At(Span(from, self.PrevEnd()), "NX-E0002", "`extend` no declara parámetros de tipo").With("se nombran en el tipo: `extend Pila<T> {{ … }}`");
+                    edit self.Bad.Push(move d);
+                }
+                let ty = edit self.Type()?;
+                let m = edit self.Members(false, false)?;
+                return Ok(Decl.Extend(move ty, m.Methods));
+            },
+            "mod" => {
+                edit self.Bump();
+                let name = edit self.Ident("el nombre del módulo")?;
+                edit self.TerminatorEof()?;
+                return Ok(Decl.Mod(name, public, foreign, links));
+            },
+            "use" => { return edit self.UseDecl(public); },
+            "let" => { return Err(self.ErrHere("fuera de una función no hay variables; usa `const nombre: Tipo = comptime valor;`")); },
+            "var" => { return Err(self.ErrHere("fuera de una función no hay variables; usa `const nombre: Tipo = comptime valor;`")); },
+            _ => {}
+        }
+        let d = self.Expected("una declaración (fn, struct, enum, const, use…)");
+        match self.Toks[self.I].Tok {
+            Tok.Name(n) => {
+                if n == "def" or n == "func" or n == "function" { return Err((move d).With("una función empieza por `fn`")); }
+                if n == "class" or n == "record" { return Err((move d).With("un tipo con campos es un `struct`; sus métodos van en `extend Tipo {{ … }}`")); }
+                if n == "interface" or n == "protocol" { return Err((move d).With("es un `trait`")); }
+                if n == "import" or n == "using" or n == "include" { return Err((move d).With("es `use`, como en `use std.fs;`")); }
+            },
+            _ => {}
+        }
+        return Err(move d);
+    }
+    fn FnAt(self: edit, public: view Bool, external: view Option<String>, free: view Option<String>, test: view Option<TestSpec>, start: view U32) -> Result<Decl, Diag> {
+        var f = edit self.FnDecl(public, external, free, start)?;
+        f.Test = test;
+        return Ok(Decl.Fn(move f));
+    }
+    fn UseDecl(self: edit, public: view Bool) -> Result<Decl, Diag> {
+        edit self.Bump();
+        if edit self.EatKw("extension") {
+            let p = edit self.Path()?;
+            edit self.TerminatorEof()?;
+            return Ok(Decl.UseExtension(move p));
+        }
+        var path = [edit self.PathHead()?];
+        var items: List<UseItem> = [];
+        while edit self.Eat(".") {
+            if edit self.Eat("{{") {
+                while true {
+                    let n = edit self.Ident("un nombre")?;
+                    var p = path;
+                    edit p.Push(n);
+                    let alias = if edit self.EatWord("as") then edit self.Ident("un nombre")? else n;
+                    edit items.Push(UseItem(move p, alias));
+                    if not edit self.Eat(",") { break; }
+                }
+                edit self.Need("}}")?;
+                break;
+            }
+            edit path.Push(edit self.Ident("un nombre")?);
+        }
+        if items.IsEmpty() {
+            let alias = if edit self.EatWord("as") then edit self.Ident("un nombre")? else path[path.Len() - 1];
+            edit items.Push(UseItem(move path, alias));
+        }
+        edit self.TerminatorEof()?;
+        return Ok(Decl.Use(public, move items));
+    }
+    fn StructDecl(self: edit, public: view Bool, derives: view List<Ident>, close: view Option<String>, storage: view Option<StorageAttr>) -> Result<Decl, Diag> {
+        edit self.Bump();
+        let name = edit self.Ident("el nombre del struct")?;
+        let generics = edit self.Generics()?;
+        if close.IsSome() or (generics.IsEmpty() and not self.Is("{{")) {
+            match storage { Some(x) => { return Err(self.At(x.At, "NX-E1404", "`@storage` va delante de un `struct` con campos")); }, None => {} }
+            if self.Is("{{") { return Err(self.ErrHere("un `struct` con `@close` es un puntero de C: no lleva campos")); }
+            edit self.TerminatorEof()?;
+            return Ok(Decl.Adt(AdtDecl(name, public, move generics, derives, None, AdtBody.Handle(close))));
+        }
+        edit self.NeedOpen()?;
+        var fields: List<Field> = [];
+        while not edit self.Eat("}}") {
+            let json = edit self.JsonField()?;
+            let shown = edit self.EatKw("pub");
+            let field = edit self.Ident(if json.IsSome() then "un campo" else "un campo o `}}`")?;
+            for f in fields { if f.Name.Name == field.Name { return Err(self.Dup(field, "campo")); } }
+            edit self.Need(":")?;
+            if self.ModeHere() { return Err(self.ErrHere("un campo guarda su propio valor: no lleva `view`, `edit` ni `move`")); }
+            let ty = edit self.Type()?;
+            if self.Is("=") {
+                let d = self.At(self.Here(), "NX-E0002", "el campo `{field.Name}` no puede llevar un valor por defecto").With("dáselo al crearlo, o escribe una función que devuelva el struct ya relleno: sus parámetros sí pueden llevarlo");
+                edit self.Bump();
+                let _value = edit self.Expr()?;
+                edit self.Bad.Push(move d);
+            }
+            edit fields.Push(Field(field, shown, move ty, json));
+            if not (edit self.Eat(",") or edit self.Eat(";") or self.Is("}}") or self.Toks[self.I].Nl) { return Err(self.Expected("`;`, `,` o un salto de línea")); }
+        }
+        return Ok(Decl.Adt(AdtDecl(name, public, move generics, derives, storage, AdtBody.Struct(move fields))));
+    }
+    fn EnumDecl(self: edit, public: view Bool, derives: view List<Ident>) -> Result<Decl, Diag> {
+        edit self.Bump();
+        let name = edit self.Ident("el nombre del enum")?;
+        let generics = edit self.Generics()?;
+        edit self.NeedOpen()?;
+        var vs: List<Variant> = [];
+        while not self.Is("}}") {
+            if self.Is("@") {
+                let t = self.Ahead(1);
+                return Err(self.At(Span(self.Toks[t].Start, self.Toks[t].End), "NX-E1404", "una variante no lleva atributos").With("`@json` va encima de un campo de un `struct`; en JSON, una variante se llama como en el programa"));
+            }
+            let v = edit self.Ident("una variante o `}}`")?;
+            for x in vs { if x.Name.Name == v.Name { return Err(self.Dup(v, "variante")); } }
+            var payload: List<Type> = [];
+            var labels: List<Ident> = [];
+            if edit self.Eat("(") {
+                var told = false;
+                while true {
+                    var label: Option<Ident> = None;
+                    if self.NameAhead(0) and self.IsAhead(1, ":") {
+                        let n = edit self.Ident("")?;
+                        edit self.Bump();
+                        for x in labels { if x.Name == n.Name { return Err(self.Dup(n, "dato")); } }
+                        label = Some(n);
+                    }
+                    if self.ModeHere() { return Err(self.ErrHere("una variante guarda sus propios datos: no llevan `view`, `edit` ni `move`")); }
+                    let ty = edit self.Type()?;
+                    // Todos o ninguno: se señala el que no lleva, o el primero que lleva si antes había uno sin nombre.
+                    var at: Option<Span> = None;
+                    match label {
+                        Some(n) => { if labels.Len() < payload.Len() { at = Some(n.Span); } },
+                        None => { if not labels.IsEmpty() { at = Some(ty.Span); } }
+                    }
+                    match at {
+                        Some(s) => { if not told { edit self.Bad.Push(self.At(s, "NX-E1603", "los datos de `{v.Name}` llevan nombre todos o ninguno").With("por ejemplo `{v.Name}(ancho: I64, alto: I64)`, o `{v.Name}(I64, I64)`")); told = true; } },
+                        None => {}
+                    }
+                    match label { Some(n) => { edit labels.Push(n); }, None => {} }
+                    edit payload.Push(move ty);
+                    if not edit self.Eat(",") { break; }
+                }
+                edit self.Need(")")?;
+            }
+            edit vs.Push(Variant(v, move payload, move labels));
+            if not edit self.Eat(",") { break; }
+        }
+        edit self.Need("}}")?;
+        if vs.IsEmpty() { return Err(self.At(name.Span, "NX-E0006", "un enum necesita al menos una variante")); }
+        return Ok(Decl.Adt(AdtDecl(name, public, move generics, derives, None, AdtBody.Enum(move vs))));
+    }
+    fn StorageWord(self: edit, w: view String) -> Result<(), Diag> {
+        if not self.Word(w) or not self.IsAhead(1, ":") {
+            return Err(self.At(self.Here(), "NX-E1404", "aquí va `{w}: …`").With("se escribe `@storage(element: T, copy: Copiar, drop: Soltar)`: qué guarda, y las funciones que lo copian y lo sueltan"));
+        }
+        edit self.Bump();
+        return edit self.Need(":");
+    }
+    fn PlainString(self: edit) -> Result<String, Diag> {
+        var out: Option<String> = None;
+        match self.Toks[self.I].Tok { Tok.Str(p) => { out = Simple(p); }, _ => {} }
+        match out { Some(s) => { edit self.Bump(); return Ok(s); }, None => { return Err(self.Expected("un texto")); } }
+    }
+
+    // Lo que hay entre las llaves de un trait, un `impl` (`given`) o un `extend` (sin `assoc`).
+    fn Members(self: edit, assoc: view Bool, given: view Bool) -> Result<Members, Diag> {
+        edit self.NeedOpen()?;
+        var out: List<FnDecl> = [];
+        var types: List<Assoc> = [];
+        while not edit self.Eat("}}") {
+            let start = self.Start();
+            if assoc and self.Kw("type") {
+                edit self.Bump();
+                let name = edit self.Ident("el nombre del tipo asociado")?;
+                for t in types { if t.Name.Name == name.Name { return Err(self.Dup(name, "tipo asociado")); } }
+                var bounds: List<Bound> = [];
+                var ty: Option<Type> = None;
+                if given { edit self.Need("=")?; ty = Some(edit self.Type()?); } else if edit self.Eat(":") { bounds = edit self.Bounds()?; }
+                edit self.Terminator()?;
+                edit types.Push(Assoc(name, move bounds, move ty));
+                continue;
+            }
+            var external: Option<String> = None;
+            var free: Option<String> = None;
+            while edit self.Eat("@") {
+                let a = edit self.Ident("`extern` o `free`")?;
+                if a.Name == "test" { return Err(self.At(a.Span, "NX-E0002", "`@test` va delante de una función del módulo, no de un método")); }
+                edit self.Need("(")?;
+                if a.Name == "extern" { external = Some(edit self.PlainString()?); }
+                else if a.Name == "free" { free = Some(edit self.PlainString()?); }
+                else { return Err(self.Dup(a, "atributo no admitido aquí:")); }
+                edit self.Need(")")?;
+            }
+            let public = edit self.EatKw("pub");
+            if not self.Kw("fn") and not self.Kw("gen") and not self.Kw("async") { return Err(self.Expected("un método `fn` o `}}`")); }
+            let f = edit self.FnDecl(public, external, free, start)?;
+            for g in out { if g.Name.Name == f.Name.Name { return Err(self.Dup(f.Name, "método")); } }
+            edit out.Push(move f);
+        }
+        return Ok(Members(move types, move out));
+    }
+
+    fn FnDecl(self: edit, public: view Bool, external: view Option<String>, free: view Option<String>, start: view U32) -> Result<FnDecl, Diag> {
+        let isAsync = edit self.EatKw("async");
+        if isAsync and self.Kw("gen") { return Err(self.At(self.Here(), "NX-E1206", "una función es `async` o es un generador, no las dos cosas").With("quita una: `gen fn` produce valores con `yield`, y `async fn` espera con `await`")); }
+        let isGen = edit self.EatKw("gen");
+        edit self.NeedKw("fn")?;
+        let name = edit self.Ident("el nombre de la función")?;
+        var generics = edit self.Generics()?;
+        let params = edit self.Params(false)?;
+        var ret: Option<Type> = None;
+        if edit self.Eat("->") { ret = Some(edit self.Type()?); }
+        let origins = edit self.Provenance()?;
+        let with_ = edit self.WithClause(if isAsync then Contract.Async else Contract.Fn, public and isAsync)?;
+        var wheres: List<Generic> = [];
+        edit self.WhereClause(edit generics, edit wheres)?;
+        let span = self.Span(start);
+        var body: Option<Block> = None;
+        if self.Is("{{") { body = Some(edit self.Block()?); } else { edit self.TerminatorEof()?; }
+        return Ok(FnDecl(name, public, isGen, isAsync, move generics, move params, move ret, move origins, move with_, move body, move wheres, external, free, None, span));
+    }
+
+    // Lo que va encima de un campo.
+    fn JsonField(self: edit) -> Result<Option<JsonField>, Diag> {
+        let show = "`@json(name: \"otro_nombre\")` cambia su nombre en JSON y `@json(skip)` lo deja fuera";
+        var out: Option<JsonField> = None;
+        while edit self.Eat("@") {
+            let a = edit self.Ident("`json`")?;
+            if a.Name != "json" {
+                if a.Name == "derive" { return Err(self.At(a.Span, "NX-E1404", "`@derive` va delante de un `struct` o un `enum`").With("ponlo encima del `struct`, no de un campo")); }
+                return Err(self.At(a.Span, "NX-E1404", "un campo no lleva `@{a.Name}`").With(show));
+            }
+            if out.IsSome() { return Err(self.Dup(a, "atributo")); }
+            if not self.Is("(") or self.IsAhead(1, ")") { return Err(self.At(a.Span, "NX-E1404", "`@json` no dice qué hacer con el campo").With(show)); }
+            edit self.Need("(")?;
+            var name: Option<Ident> = None;
+            var skip: Option<Span> = None;
+            while true {
+                let n = edit self.Ident("`name` o `skip`")?;
+                if n.Name != "name" and n.Name != "skip" { return Err(self.At(n.Span, "NX-E1404", "`@json` no tiene la opción `{n.Name}`").With(show)); }
+                if (n.Name == "name" and name.IsSome()) or (n.Name == "skip" and skip.IsSome()) { return Err(self.Dup(n, "atributo")); }
+                if n.Name == "skip" {
+                    if self.Is(":") { return Err(self.At(n.Span, "NX-E1404", "`skip` va solo, sin valor").With(show)); }
+                    skip = Some(n.Span);
+                } else {
+                    edit self.Need(":")?;
+                    let span = self.Here();
+                    var text = "";
+                    match self.Toks[self.I].Tok {
+                        Tok.Str(p) => {
+                            match Simple(p) { Some(s) => { text = s; }, None => { return Err(self.At(span, "NX-E1404", "el nombre de un campo es un texto fijo, sin `{{…}}`").With("una llave se escribe doble: `{{{{` y `}}}}`")); } }
+                        },
+                        _ => { return Err(self.Expected("el nombre, entre comillas,")); }
+                    }
+                    if text.IsEmpty() { return Err(self.At(span, "NX-E1404", "el nombre en JSON no puede estar vacío").With(show)); }
+                    edit self.Bump();
+                    name = Some(Ident(text, span));
+                }
+                if not edit self.Eat(",") or self.Is(")") { break; }
+            }
+            edit self.Need(")")?;
+            match skip { Some(s) => { if name.IsSome() { return Err(self.At(s, "NX-E1404", "un campo que se deja fuera no tiene nombre en JSON").With("quita `name` o `skip`")); } }, None => {} }
+            out = Some(JsonField(name, a.Span));
+        }
+        return Ok(out);
+    }
+    // Lo que sigue a `@test`: opciones con nombre, una vez cada una.
+    fn TestSpec(self: edit, a: view Ident) -> Result<TestSpec, Diag> {
+        let show = "`@test(fails: \"motivo\")`, `@test(timeout: 5)` o `@test(memory: 200)`";
+        var t = TestSpec(None, None, None, a.Span);
+        if not self.Is("(") or self.IsAhead(1, ")") { return Err(self.At(a.Span, "NX-E0002", "`@test` solo hace falta para pedir algo más: una función `Test…` ya es una prueba").With("escribe {show}, o quítalo")); }
+        edit self.Need("(")?;
+        while true {
+            let n = edit self.Ident("una opción: `fails`, `timeout` o `memory`")?;
+            if n.Name != "fails" and n.Name != "timeout" and n.Name != "memory" { return Err(self.At(n.Span, "NX-E0002", "`@test` no tiene la opción `{n.Name}`").With("valen {show}")); }
+            if (n.Name == "fails" and t.Fails.IsSome()) or (n.Name == "timeout" and t.Timeout.IsSome()) or (n.Name == "memory" and t.Memory.IsSome()) { return Err(self.Dup(n, "atributo")); }
+            edit self.Need(":")?;
+            if n.Name == "fails" {
+                var blank = false;
+                match self.Toks[self.I].Tok {
+                    Tok.Str(p) => {
+                        blank = true;
+                        for x in p { match x { Part.Text(s) => { if not s.Trim().IsEmpty() { blank = false; } }, _ => { blank = false; } } }
+                    },
+                    _ => { return Err(self.Expected("el motivo del fallo, entre comillas,")); }
+                }
+                if blank { return Err(self.ErrHere("escribe una parte del motivo con el que tiene que fallar")); }
+                t.Fails = Some(edit self.PlainString()?);
+            } else if n.Name == "timeout" {
+                var v = 0.0;
+                match self.Toks[self.I].Tok { Tok.Int(x) => { if x <= 1000000 { v = F64(x); } }, Tok.Float(x) => { if x <= 1000000.0 { v = x; } }, _ => {} }
+                if v <= 0.0 { return Err(self.Expected("un número de segundos mayor que cero")); }
+                t.Timeout = Some(v);
+                edit self.Bump();
+            } else {
+                var v: U64 = 0;
+                match self.Toks[self.I].Tok { Tok.Int(x) => { if x <= 1099511627776 { v = x; } }, _ => {} }
+                if v == 0 { return Err(self.Expected("un número entero de megabytes mayor que cero")); }
+                t.Memory = Some(v);
+                edit self.Bump();
+            }
+            if not edit self.Eat(",") or self.Is(")") { break; }
+        }
+        edit self.Need(")")?;
+        return Ok(move t);
+    }
+
+    fn Params(self: edit, closure: view Bool) -> Result<List<Param>, Diag> {
+        edit self.Need("(")?;
+        var out: List<Param> = [];
+        if edit self.Eat(")") { return Ok(out); }
+        while true {
+            var name = Ident("self", self.Here());
+            if self.Kw("self") and not closure { edit self.Bump(); } else { name = edit self.Ident("un parámetro")?; }
+            for p in out { if p.Name.Name == name.Name { return Err(self.Dup(name, "parámetro")); } }
+            if closure and not self.Is(":") { return Err(self.Expected("`:`").With("un parámetro dice cómo se recibe: `fn({name.Name}: view I64) -> I64 {{ return …; }}`")); }
+            edit self.Need(":")?;
+            var mode = Mode.View;
+            if edit self.EatWord("view") {} else if edit self.EatWord("edit") { mode = Mode.Edit; } else if edit self.EatWord("move") { mode = Mode.Move; } else {
+                let d = self.At(self.Here(), "NX-E0002", "falta el modo del parámetro").With("escribe `{name.Name}: view Tipo` para leer, `edit` para modificar o `move` para quedárselo");
+                // `x: I64` se entiende: se avisa y se sigue.
+                if not self.NameAhead(0) or name.Name == "self" { return Err(move d); }
+                edit self.Bad.Push(move d);
+            }
+            var ty: Option<Type> = None;
+            if not (name.Name == "self" or (closure and (self.Is(",") or self.Is(")")))) { ty = Some(edit self.Type()?); }
+            var default: Option<Expr> = None;
+            if not closure and edit self.Eat("=") { default = Some(edit self.Expr()?); }
+            edit out.Push(Param(name, mode, move ty, move default));
+            if not edit self.Eat(",") { break; }
+        }
+        edit self.Need(")")?;
+        return Ok(move out);
+    }
+
+    // `from(x)`, `result_from(x)` y `retains(x, in: y)`, en ese orden.
+    fn Provenance(self: edit) -> Result<Provenance, Diag> {
+        var out = Provenance(None, None, []);
+        var last = 0;
+        while true {
+            let k = if self.Word("from") then 0 else if self.Word("result_from") then 1 else if self.Word("retains") then 2 else -1;
+            if k < 0 { return Ok(move out); }
+            let word = edit self.Ident("")?;
+            if k < last or (k == last and ((k == 0 and out.From.IsSome()) or (k == 1 and out.Later.IsSome()))) {
+                let d = self.At(word.Span, "NX-E0002", if k == last then "`{word.Name}` está dos veces" else "`{word.Name}` va antes");
+                return Err((move d).With(if k == last then "júntalos: `{word.Name}(a, b)`" else "el orden es `from`, `result_from`, `retains` y después `with`"));
+            }
+            last = k;
+            edit self.Need("(")?;
+            if k == 2 {
+                let what = edit self.Origin()?;
+                Helped(edit self.Need(","), "dice qué se guarda y dónde: `retains(valor, in: lista)`")?;
+                if not self.Word("in") or not self.IsAhead(1, ":") { return Err(self.Expected("`in:`").With("dice qué se guarda y dónde: `retains(valor, in: lista)`")); }
+                edit self.Bump();
+                edit self.Bump();
+                edit out.Retains.Push(Retain(what, edit self.Origin()?));
+            } else {
+                var list = [edit self.Origin()?];
+                while edit self.Eat(",") { edit list.Push(edit self.Origin()?); }
+                if k == 0 { out.From = Some(move list); } else { out.Later = Some(move list); }
+            }
+            edit self.Need(")")?;
+        }
+    }
+    fn Origin(self: edit) -> Result<Ident, Diag> {
+        if self.Kw("self") { let s = self.Here(); edit self.Bump(); return Ok(Ident("self", s)); }
+        return edit self.Ident("un parámetro o `self`");
+    }
+
+    // `all`: se piden todas las operaciones, así que las que falten se dicen juntas después.
+    fn WithClause(self: edit, place: view Contract, all: view Bool) -> Result<Option<With>, Diag> {
+        let start = self.Start();
+        if not edit self.EatKw("with") { return Ok(None); }
+        var items: List<Ident> = [];
+        var ops: List<Op> = [];
+        let work = place == Contract.Async or place == Contract.Work;
+        if self.Is("{{") {
+            let open = self.Start();
+            edit self.Bump();
+            while not self.Is("}}") {
+                let op = edit self.Ident("una operación: `call`")?;
+                if not ["create", "copy", "call", "resume", "cancel", "drop"].Contains(op.Name) { return Err(self.At(op.Span, "NX-E0002", "no existe la operación `{op.Name}`").With("se escribe `with {{ call(no_io) }}`")); }
+                edit self.Need("(")?;
+                let list = edit self.Restrictions()?;
+                edit self.Need(")")?;
+                for x in ops { if x.Name.Name == op.Name { return Err(self.At(op.Span, "NX-E0417", "`{op.Name}` está dos veces")); } }
+                if op.Name == (if work then "resume" else "call") { items = list; }
+                edit ops.Push(Op(op, move list));
+                if not edit self.Eat(",") { break; }
+            }
+            edit self.Need("}}")?;
+            let whole = self.Span(open);
+            if ops.IsEmpty() { return Err(self.At(whole, "NX-E0417", "este contrato está vacío").With("di qué promete: `with {{ call(no_io) }}`")); }
+            for x in ops {
+                let n = x.Name.Name;
+                if work {
+                    if n == "call" or n == "copy" { return Err(self.At(x.Name.Span, "NX-E0417", "`{n}` no es una operación de {if place == Contract.Work then "un trabajo `async`" else "una función `async`"}").With("sus operaciones son `create`, `resume`, `cancel` y `drop`")); }
+                } else if n != "call" and not ((n == "create" or n == "copy" or n == "drop") and place != Contract.Fn) {
+                    return Err(self.At(x.Name.Span, "NX-E0417", "`{n}` no es una operación de {if place == Contract.Fn then "una función" else "una closure"}").With(if place == Contract.Fn then "aquí solo cabe `call`" else "sus operaciones son `create`, `copy`, `call` y `drop`"));
+                }
+            }
+            let main = if place == Contract.Async then "resume" else "call";
+            var said = all;
+            for x in ops { if x.Name.Name == main { said = true; } }
+            if not said { return Err(self.At(whole, if place == Contract.Bound then "NX-E1114" else "NX-E0417", "falta decir qué promete `{main}`").With("añade `{main}(…)`; con `{main}(unrestricted)` no promete nada")); }
+        } else {
+            items = edit self.Restrictions()?;
+            if place == Contract.Work { return Err(self.At(self.Span(start), "NX-E0417", "el contrato de un trabajo recibido dice a qué operación se refiere").With("escribe `with {{create(…), resume(…), cancel(…), drop(…)}}`")); }
+            if place == Contract.Bound { return Err(self.At(self.Span(start), "NX-E0417", "el contrato de una función recibida dice a qué operación se refiere").With("escribe `with {{ call(…) }}`")); }
+        }
+        for i in 0..<items.Len() {
+            for j in 0..<i { if items[i].Name == items[j].Name { return Err(self.At(items[i].Span, "NX-E0417", "`{items[i].Name}` está dos veces")); } }
+        }
+        if items.Len() > 1 { for x in items { if x.Name == "unrestricted" { return Err(self.At(x.Span, "NX-E0417", "`unrestricted` no promete nada: va solo").With("quítalo, o quita las demás")); } } }
+        return Ok(Some(With(move items, move ops, self.Span(start))));
+    }
+    fn Restrictions(self: edit) -> Result<List<Ident>, Diag> {
+        var out: List<Ident> = [];
+        while true {
+            let n = edit self.Ident("una restricción")?;
+            if not ["unrestricted", "no_alloc", "no_heap_alloc", "no_block", "no_suspend", "no_io"].Contains(n.Name) { return Err(self.At(n.Span, "NX-E0002", "no existe la restricción `{n.Name}`").With("existen no_alloc, no_heap_alloc, no_io, no_block, no_suspend y unrestricted")); }
+            edit out.Push(n);
+            if not edit self.Eat(",") { return Ok(move out); }
+        }
+    }
+
+    fn Generics(self: edit) -> Result<List<Generic>, Diag> {
+        var out: List<Generic> = [];
+        if not edit self.Eat("<") { return Ok(out); }
+        while true {
+            let name = edit self.Ident("un parámetro de tipo")?;
+            for g in out { if g.Name.Name == name.Name { return Err(self.Dup(name, "parámetro de tipo")); } }
+            var bounds: List<Bound> = [];
+            if edit self.Eat(":") { bounds = edit self.Bounds()?; }
+            edit out.Push(Generic(name, move bounds));
+            if not edit self.Eat(",") { break; }
+        }
+        edit self.CloseAngle()?;
+        return Ok(move out);
+    }
+    fn Bounds(self: edit) -> Result<List<Bound>, Diag> {
+        var out: List<Bound> = [];
+        while true {
+            let start = self.Start();
+            if (self.Word("Call") or self.Word("CallMut") or self.Word("CallOnce")) and self.IsAhead(1, "(") {
+                let calls = if self.Word("CallMut") then Calls.Edit else if self.Word("CallOnce") then Calls.Once else Calls.Many;
+                edit self.Bump();
+                edit self.Need("(")?;
+                var params: List<ModeType> = [];
+                var names: List<Option<Ident>> = [];
+                if not self.Is(")") {
+                    while true {
+                        var name: Option<Ident> = None;
+                        if self.NameAhead(0) and self.IsAhead(1, ":") {
+                            let n = edit self.Ident("")?;
+                            edit self.Bump();
+                            for x in names { match x { Some(y) => { if y.Name == n.Name { return Err(self.Dup(n, "parámetro")); } }, None => {} } }
+                            name = Some(n);
+                        }
+                        edit names.Push(name);
+                        let mode = if edit self.EatWord("view") then Mode.View else if edit self.EatWord("edit") then Mode.Edit else Mode.Move;
+                        if mode == Mode.Move and not edit self.EatWord("move") { return Err(self.Expected("`view`, `edit` o `move`")); }
+                        edit params.Push(ModeType(mode, edit self.Type()?));
+                        if not edit self.Eat(",") { break; }
+                    }
+                }
+                edit self.Need(")")?;
+                var ret = Type(TypeKind.Unit, self.Span(start));
+                if edit self.Eat("->") { ret = edit self.Type()?; }
+                let origins = edit self.Provenance()?;
+                let with_ = edit self.WithClause(Contract.Bound, false)?;
+                edit out.Push(Bound.Call(CallBound(calls, move params, move names, move ret, move origins, move with_, self.Span(start))));
+            } else { edit out.Push(Bound.Trait(edit self.Type()?)); }
+            if not edit self.EatKw("and") { return Ok(move out); }
+        }
+    }
+    fn WhereClause(self: edit, generics: edit List<Generic>, outer: edit List<Generic>) -> Result<(), Diag> {
+        if not edit self.EatKw("where") { return Ok(()); }
+        while true {
+            let n = edit self.Ident("un parámetro de tipo")?;
+            if self.Is(".") { return Err(self.ErrHere("`where` pone condiciones a un parámetro de tipo, no a algo de `{n.Name}`").With("las de un tipo asociado van en el trait: `type Item: Order and Copy;`")); }
+            edit self.Need(":")?;
+            var b = edit self.Bounds()?;
+            var at = -1;
+            for i in 0..<generics.Len() { if at < 0 and generics[i].Name.Name == n.Name { at = i; } }
+            if at < 0 { edit outer.Push(Generic(n, move b)); } else { for x in Each(move b) { edit generics[at].Bounds.Push(move x); } }
+            if not edit self.Eat(",") { return Ok(()); }
+        }
+    }
+
+    fn PathHead(self: edit) -> Result<Ident, Diag> {
+        let k = self.Keyword();
+        if k == "self" or k == "super" or k == "package" { let s = self.Here(); edit self.Bump(); return Ok(Ident(k, s)); }
+        return edit self.Ident("un nombre");
+    }
+    fn Path(self: edit) -> Result<List<Ident>, Diag> {
+        var p = [edit self.PathHead()?];
+        while edit self.Eat(".") { edit p.Push(edit self.Ident("un nombre")?); }
+        return Ok(move p);
+    }
+
+    fn Type(self: edit) -> Result<Type, Diag> {
+        edit self.Enter()?;
+        let start = self.Start();
+        var kind = TypeKind.Unit;
+        if edit self.Eat("(") {
+            if not edit self.Eat(")") {
+                if not self.Word("Future") { return Err(self.Unsupported("un tipo entre paréntesis, que no sea `(Future<T> with {{ … }})`")); }
+                kind = edit self.Work()?;
+            }
+        } else if self.Kw("fn") {
+            return Err(self.ErrHere("una función no es un tipo que se pueda escribir").With("recíbela con un parámetro de tipo: `fn Usar<F: Call(view I64) -> I64>(f: view F)`, y dentro `f(3)`. Con `CallMut` puede cambiar lo que captura. Para guardar varias distintas juntas, `dyn (Call(view I64) -> I64)`"));
+        } else if edit self.EatKw("dyn") {
+            if edit self.Eat("(") {
+                kind = TypeKind.Dyn(edit self.Bounds()?);
+                edit self.Need(")")?;
+            } else {
+                if (self.Word("Call") or self.Word("CallMut")) and self.IsAhead(1, "(") { return Err(self.ErrHere("una función en `dyn` lleva paréntesis alrededor").With("por ejemplo `dyn (Call(view I64) -> I64)`")); }
+                kind = TypeKind.Dyn([Bound.Trait(edit self.Type()?)]);
+            }
+        } else {
+            let p = edit self.Path()?;
+            var args: List<Type> = [];
+            if edit self.Eat("<") {
+                while true { edit args.Push(edit self.TypeArg()?); if not edit self.Eat(",") { break; } }
+                edit self.CloseAngle()?;
+            }
+            kind = TypeKind.Path(move p, move args);
+        }
+        self.Depth -= 1;
+        return Ok(Type(move kind, self.Span(start)));
+    }
+    // Lo que sigue a `(` en `(Future<T> with { … })`.
+    fn Work(self: edit) -> Result<TypeKind, Diag> {
+        let from = self.Start();
+        edit self.Bump();
+        if not edit self.Eat("<") { return Err(self.Expected("`<`, y detrás lo que dará el trabajo: `(Future<I64> with {{ … }})`")); }
+        let arg = edit self.TypeArg()?;
+        edit self.CloseAngle()?;
+        let of = Type(TypeKind.Path([Ident("Future", Span(from, from + 6))], [move arg]), self.Span(from));
+        match edit self.WithClause(Contract.Work, true)? {
+            None => { return Err(self.ErrHere("los paréntesis de un `Future` son para su contrato").With("escribe `(Future<…> with {{create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}})`, o quita los paréntesis")); },
+            Some(move w) => {
+                if not edit self.Eat(")") { return Err(self.Expected("`)`")); }
+                return Ok(TypeKind.Work([move of], move w));
+            }
+        }
+    }
+    // Un tipo, `Item: I64` o `tamano: 4`.
+    fn TypeArg(self: edit) -> Result<Type, Diag> {
+        let start = self.Start();
+        var number: Option<U64> = None;
+        if not (self.NameAhead(0) and self.IsAhead(1, ":")) {
+            match self.Toks[self.I].Tok { Tok.Int(n) => { number = Some(n); }, _ => {} }
+            if number.IsSome() or self.Kw("true") or self.Kw("false") or self.Is("-") { return Err(self.ErrHere("el valor de un parámetro constante lleva su nombre").With("por ejemplo `Array<I64, length: 4>`")); }
+            return edit self.Type();
+        }
+        let name = edit self.Ident("")?;
+        edit self.Bump();
+        let at = self.Start();
+        let minus = self.Is("-");
+        match self.Toks[self.Ahead(if minus then 1 else 0)].Tok { Tok.Int(n) => { number = Some(n); }, _ => {} }
+        var kind = TypeKind.Unit;
+        match number {
+            Some(n) => {
+                if minus { edit self.Bump(); }
+                edit self.Bump();
+                kind = TypeKind.Int(minus, n);
+            },
+            None => {
+                if edit self.EatKw("true") { kind = TypeKind.Bool(true); }
+                else if edit self.EatKw("false") { kind = TypeKind.Bool(false); }
+                else { let t = edit self.Type()?; kind = move t.Kind; }
+            }
+        }
+        return Ok(Type(TypeKind.Named(name, [Type(move kind, self.Span(at))]), self.Span(start)));
+    }
+
+    // ---- Sentencias ----
+
+    fn Block(self: edit) -> Result<Block, Diag> {
+        edit self.Enter()?;
+        let start = self.Start();
+        edit self.NeedOpen()?;
+        var stmts: List<Stmt> = [];
+        while true {
+            while edit self.Eat(";") {}
+            if edit self.Eat("}}") { break; }
+            if self.AtEof() { return Err(self.Expected("`}}`")); }
+            if not self.Loose and self.DeclAt(self.I) {
+                return Err(self.At(self.Here(), "NX-E0002", "aquí empieza otra declaración y sigue abierto el bloque de antes").With("falta una `}}` antes, o sobra una `{{`. Dentro de una función no se declaran otras: sácala fuera, o guarda una closure con `let`"));
+            }
+            let from = self.I;
+            let depth = self.Depth;
+            match edit self.Stmt() {
+                Ok(move s) => { edit stmts.Push(move s); },
+                Err(move e) => {
+                    if self.Loose or self.DeclAt(self.I) or not edit self.NextStmt(from) { return Err(move e); }
+                    edit self.Bad.Push(move e);
+                    self.Depth = depth;
+                }
+            }
+        }
+        self.Depth -= 1;
+        return Ok(Block(move stmts, self.Span(start)));
+    }
+    fn Stmt(self: edit) -> Result<Stmt, Diag> {
+        let start = self.Start();
+        let kind = edit self.StmtKind(start)?;
+        return Ok(Stmt(move kind, self.Span(start)));
+    }
+    fn StmtKind(self: edit, start: view U32) -> Result<StmtKind, Diag> {
+        let k = if self.Is("{{") then "{{" else self.Keyword();
+        if (k == "if" or k == "while") and self.KwAhead(1, "let") {
+            edit self.Bump();
+            return Err(self.ErrHere("`{k} let` no existe").With(if k == "if" then "usa `match valor {{ Some(x) => {{ … }}, None => {{}} }}`" else "usa `while true {{ match valor {{ Some(x) => {{ … }}, None => {{ break; }} }} }}`"));
+        }
+        match k {
+            "return" => {
+                edit self.Bump();
+                var v: Option<Expr> = None;
+                if not (self.Toks[self.I].Nl or self.Is(";") or self.Is("}}")) { v = Some(edit self.Expr()?); }
+                edit self.Terminator()?;
+                return Ok(StmtKind.Return(move v));
+            },
+            "yield" => {
+                edit self.Bump();
+                let v = edit self.Expr()?;
+                edit self.Terminator()?;
+                return Ok(StmtKind.Yield(move v));
+            },
+            "break" => { edit self.Bump(); edit self.Terminator()?; return Ok(StmtKind.Break); },
+            "continue" => { edit self.Bump(); edit self.Terminator()?; return Ok(StmtKind.Continue); },
+            "if" => {
+                edit self.Bump();
+                let c = edit self.Expr()?;
+                if self.Kw("then") { return Err(self.At(self.Here(), "NX-E0002", "`if … then …` es una expresión, no una sentencia").With("usa `if condición {{ … }}`, o encierra la expresión entre paréntesis")); }
+                let yes = edit self.Block()?;
+                var no: Option<Block> = None;
+                if edit self.EatKw("else") {
+                    if self.Kw("if") {
+                        let s = edit self.Stmt()?;
+                        let span = s.Span;
+                        no = Some(Block([move s], span));
+                    } else { no = Some(edit self.Block()?); }
+                }
+                return Ok(StmtKind.If(move c, move yes, move no));
+            },
+            "while" => {
+                edit self.Bump();
+                let c = edit self.Expr()?;
+                return Ok(StmtKind.While(move c, edit self.Block()?));
+            },
+            "for" => { return edit self.ForStmt(); },
+            "match" => {
+                edit self.Bump();
+                let e = edit self.Expr()?;
+                return Ok(StmtKind.Match(move e, edit self.Arms()?));
+            },
+            "{{" => { return Ok(StmtKind.Block(edit self.Block()?)); },
+            "region" => { return edit self.RegionStmt(); },
+            "with" => {
+                edit self.Bump();
+                let v = edit self.Expr()?;
+                if not edit self.EatWord("as") { return Err(self.Expected("`as` y un nombre")); }
+                let name = edit self.Ident("un nombre")?;
+                return Ok(StmtKind.Guard(move v, name, edit self.Block()?));
+            },
+            _ => {}
+        }
+        if k == "let" or k == "var" {
+            edit self.Bump();
+            let name = edit self.Ident("el nombre de la variable")?;
+            var ty: Option<Type> = None;
+            if edit self.Eat(":") { ty = Some(edit self.Type()?); }
+            edit self.Need("=")?;
+            let v = edit self.Expr()?;
+            edit self.Terminator()?;
+            return Ok(StmtKind.Let(k == "var", name, move ty, move v));
+        }
+        if self.Word("value") and self.IsAhead(1, ":") and not self.Toks[self.Ahead(1)].Nl {
+            edit self.Bump();
+            edit self.Bump();
+            if self.Toks[self.I].Nl or self.Is(";") { return Err(self.Expected("el valor de la rama")); }
+            let v = edit self.Expr()?;
+            edit self.Terminator()?;
+            return Ok(StmtKind.Value(move v));
+        }
+        let e = edit self.OrExpr()?;
+        if self.Is("=") {
+            edit self.Bump();
+            let v = edit self.Expr()?;
+            edit self.Terminator()?;
+            return Ok(StmtKind.Assign(move e, move v));
+        }
+        var op: Option<BinOp> = None;
+        if self.Is("+=") { op = Some(BinOp.Add); } else if self.Is("-=") { op = Some(BinOp.Sub); } else if self.Is("*=") { op = Some(BinOp.Mul); } else if self.Is("/=") { op = Some(BinOp.Div); } else if self.Is("%=") { op = Some(BinOp.Rem); }
+        match op {
+            Some(o) => {
+                let sign = self.Here();
+                edit self.Bump();
+                let v = edit self.Expr()?;
+                edit self.Terminator()?;
+                return Ok(StmtKind.Compound(o, move e, move v, sign));
+            },
+            None => {
+                edit self.Terminator()?;
+                return Ok(StmtKind.Expr(move e));
+            }
+        }
+    }
+    fn ForStmt(self: edit) -> Result<StmtKind, Diag> {
+        edit self.Bump();
+        let changes = self.Word("edit") and self.NameAhead(1) and self.WordAhead(2, "in");
+        if changes { edit self.Bump(); }
+        let one = "un `for` da un valor cada vez; con la posición: `for i in 0..<xs.Len() {{ let x = xs[i]; … }}`; de un mapa: `for e in m.Entries()`, con `e.Key` y `e.Value`";
+        let paren = self.Is("(");
+        let r = edit self.Ident("el nombre de la variable");
+        if paren { return Err(self.Expected("el nombre de la variable").With(one)); }
+        let name = (move r)?;
+        if not edit self.EatWord("in") {
+            let d = self.Expected("`in`");
+            return Err(if self.Is(",") then d.With(one) else d);
+        }
+        let iter = edit self.Expr()?;
+        return Ok(StmtKind.For(changes, name, move iter, edit self.Block()?));
+    }
+    fn RegionStmt(self: edit) -> Result<StmtKind, Diag> {
+        edit self.Bump();
+        let name = edit self.Ident("el nombre de la región")?;
+        edit self.Need("(")?;
+        if not edit self.EatWord("capacity") { return Err(self.Expected("`capacity: bytes`")); }
+        edit self.Need(":")?;
+        let capacity = edit self.Expr()?;
+        var executor: Option<Ident> = None;
+        if self.Is(",") and self.WordAhead(1, "executor") {
+            edit self.Bump();
+            edit self.Bump();
+            edit self.Need(":")?;
+            let n = edit self.Ident("`local` o `migrable`")?;
+            if n.Name != "local" and n.Name != "migrable" { return Err(self.At(n.Span, "NX-E0002", "no existe el ejecutor `{n.Name}`").With("`local` reparte el tiempo de este hilo; `migrable` puede usar otros")); }
+            executor = Some(n);
+        }
+        let _comma = edit self.Eat(",");
+        edit self.Need(")")?;
+        return Ok(StmtKind.Region(name, move capacity, executor, edit self.Block()?));
+    }
+
+    fn Arms(self: edit) -> Result<List<Arm>, Diag> {
+        edit self.NeedOpen()?;
+        var out: List<Arm> = [];
+        while not edit self.Eat("}}") {
+            let start = self.Start();
+            let pat = edit self.Pattern()?;
+            var guard: Option<Expr> = None;
+            if edit self.EatKw("if") { guard = Some(edit self.Expr()?); }
+            edit self.Need("=>")?;
+            var body = Block([], Span(0, 0));
+            if self.Is("{{") { body = edit self.Block()?; } else {
+                let d = self.At(self.Here(), "NX-E0002", "el cuerpo de un brazo de `match` va entre llaves").With("escribe `=> {{ … }}`; para entregar un valor, `=> {{ value: x; }}`");
+                // Se entiende igual, así que se sigue y salen los demás.
+                let at = self.Start();
+                let jump = edit self.EatKw("return") or edit self.EatKw("break") or edit self.EatKw("continue");
+                if not (jump and (self.Is(",") or self.Is("}}"))) {
+                    let r = edit self.Expr();
+                    if r.IsErr() { return Err(move d); }
+                }
+                edit self.Bad.Push(move d);
+                body = Block([], self.Span(at));
+            }
+            edit out.Push(Arm(move pat, move guard, move body, self.Span(start)));
+            if not edit self.Eat(",") and not self.Is("}}") and not self.Toks[self.I].Nl { return Err(self.Expected("`,` o `}}`")); }
+        }
+        return Ok(move out);
+    }
+
+    fn Pattern(self: edit) -> Result<Pattern, Diag> {
+        edit self.Enter()?;
+        let start = self.Start();
+        let kind = edit self.PatKind()?;
+        self.Depth -= 1;
+        return Ok(Pattern(move kind, self.Span(start)));
+    }
+    fn PatKind(self: edit) -> Result<PatKind, Diag> {
+        match self.Number() { Some(n) => { edit self.Bump(); return Ok(PatKind.Int(false, n)); }, None => {} }
+        var text: Option<String> = None;
+        match self.Toks[self.I].Tok {
+            Tok.Str(p) => {
+                text = if p.IsEmpty() then Some("") else Simple(p);
+                if text.IsNone() { return Err(self.Unsupported("un patrón de texto con `{{…}}`")); }
+            },
+            _ => {}
+        }
+        match text { Some(s) => { edit self.Bump(); return Ok(PatKind.Str(s)); }, None => {} }
+        if edit self.EatWord("_") { return Ok(PatKind.Any); }
+        if edit self.EatKw("true") { return Ok(PatKind.Bool(true)); }
+        if edit self.EatKw("false") { return Ok(PatKind.Bool(false)); }
+        if edit self.Eat("-") {
+            match self.Number() { Some(n) => { edit self.Bump(); return Ok(PatKind.Int(true, n)); }, None => { return Err(self.Expected("un número")); } }
+        }
+        if edit self.Eat("(") {
+            if edit self.Eat(")") { return Ok(PatKind.Unit); }
+            let p = edit self.Pattern()?;
+            if self.Is(",") { return Err(self.Unsupported("un patrón de tupla")); }
+            edit self.Need(")")?;
+            return Ok(move p.Kind);
+        }
+        if (self.Word("move") or self.Word("edit")) and self.NameAhead(1) {
+            let m = if self.Word("move") then Mode.Move else Mode.Edit;
+            edit self.Bump();
+            return Ok(PatKind.Bind(m, edit self.Ident("un nombre")?));
+        }
+        if not self.NameAhead(0) and not self.Kw("self") and not self.Kw("super") and not self.Kw("package") { return Err(self.Expected("un patrón")); }
+        let p = edit self.Path()?;
+        if edit self.Eat("(") {
+            var args: List<Pattern> = [];
+            while true {
+                if self.IsAhead(1, ":") {
+                    match self.Toks[self.I].Tok { Tok.Name(n) => { return Err(self.ErrHere("en un patrón los datos van por su sitio: sobra `{n}:`").With("ponlos en el orden en que los declara la variante; `_` para el que no haga falta")); }, _ => {} }
+                }
+                edit args.Push(edit self.Pattern()?);
+                if not edit self.Eat(",") { break; }
+            }
+            edit self.Need(")")?;
+            return Ok(PatKind.Ctor(move p, move args));
+        }
+        if p.Len() == 1 { return Ok(PatKind.Bind(Mode.View, p[0])); }
+        return Ok(PatKind.Ctor(move p, []));
+    }
+
+    // ---- Expresiones ----
+
+    fn Mk(self: view, start: view U32, kind: move ExprKind) -> Expr { return Expr(move kind, self.Span(start)); }
+    fn Expr(self: edit) -> Result<Expr, Diag> {
+        edit self.Enter()?;
+        let start = self.Start();
+        var kind = ExprKind.Unit;
+        if edit self.EatKw("if") {
+            let c = edit self.Expr()?;
+            if not edit self.EatKw("then") {
+                let d = self.Expected("`then`");
+                return Err(if self.Is("{{") then d.With("un `if` que da un valor no lleva llaves: `if a > b then a else b`") else d);
+            }
+            let yes = edit self.Branch()?;
+            edit self.NeedKw("else")?;
+            // `… else if …`: otra elección, sin paréntesis.
+            let no = if self.Kw("if") then ValueOf(edit self.Expr()?) else edit self.Branch()?;
+            kind = ExprKind.If(Single(move c), move yes, move no);
+        } else if edit self.EatKw("match") {
+            let c = edit self.Expr()?;
+            kind = ExprKind.Match(Single(move c), edit self.Arms()?);
+        } else {
+            let e = edit self.OrExpr()?;
+            self.Depth -= 1;
+            return Ok(move e);
+        }
+        self.Depth -= 1;
+        return Ok(self.Mk(start, move kind));
+    }
+    fn Branch(self: edit) -> Result<Block, Diag> {
+        if self.Is("{{") { return edit self.Block(); }
+        return Ok(ValueOf(edit self.OrExpr()?));
+    }
+    // Pasa el signo de una operación y dice dónde está.
+    fn Sign(self: edit) -> Span { let s = self.Here(); edit self.Bump(); return s; }
+    fn OrExpr(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        var a = edit self.AndExpr()?;
+        while self.Kw("or") {
+            let s = edit self.Sign();
+            let b = edit self.AndExpr()?;
+            a = self.Mk(start, ExprKind.Bin(BinOp.Or, Two(move a, move b), s));
+        }
+        return Ok(move a);
+    }
+    fn AndExpr(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        var a = edit self.CmpExpr()?;
+        while self.Kw("and") {
+            let s = edit self.Sign();
+            let b = edit self.CmpExpr()?;
+            a = self.Mk(start, ExprKind.Bin(BinOp.And, Two(move a, move b), s));
+        }
+        return Ok(move a);
+    }
+    fn CmpOp(self: view) -> Option<BinOp> {
+        match self.Toks[self.I].Tok {
+            Tok.Sym(s) => {
+                return match s {
+                    "<" => { value: Some(BinOp.Lt); },
+                    "<=" => { value: Some(BinOp.Le); },
+                    ">" => { value: Some(BinOp.Gt); },
+                    ">=" => { value: Some(BinOp.Ge); },
+                    "==" => { value: Some(BinOp.Eq); },
+                    "!=" => { value: Some(BinOp.Ne); },
+                    _ => { value: None; }
+                };
+            },
+            _ => { return None; }
+        }
+    }
+    fn CmpExpr(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        let a = edit self.RangeExpr()?;
+        match self.CmpOp() {
+            None => { return Ok(move a); },
+            Some(op) => {
+                let s = edit self.Sign();
+                let b = edit self.RangeExpr()?;
+                if self.CmpOp().IsSome() { return Err(self.ErrHere("las comparaciones no se encadenan; une dos con `and`")); }
+                return Ok(self.Mk(start, ExprKind.Bin(op, Two(move a, move b), s)));
+            }
+        }
+    }
+    fn RangeExpr(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        let a = edit self.AddExpr()?;
+        if self.Is("..") { return Err(self.ErrHere("un rango se escribe `a..<b` (sin incluir b) o `a..=b` (incluyéndolo)")); }
+        let inclusive = self.Is("..=");
+        if not inclusive and not self.Is("..<") { return Ok(move a); }
+        edit self.Bump();
+        let b = edit self.AddExpr()?;
+        return Ok(self.Mk(start, ExprKind.Range(Two(move a, move b), inclusive)));
+    }
+    fn AddExpr(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        var a = edit self.MulExpr()?;
+        while self.Is("+") or self.Is("-") {
+            let op = if self.Is("+") then BinOp.Add else BinOp.Sub;
+            let s = edit self.Sign();
+            let b = edit self.MulExpr()?;
+            a = self.Mk(start, ExprKind.Bin(op, Two(move a, move b), s));
+        }
+        return Ok(move a);
+    }
+    fn MulExpr(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        var a = edit self.NegExpr()?;
+        while self.Is("*") or self.Is("/") or self.Is("%") {
+            let op = if self.Is("*") then BinOp.Mul else if self.Is("/") then BinOp.Div else BinOp.Rem;
+            let s = edit self.Sign();
+            let b = edit self.NegExpr()?;
+            a = self.Mk(start, ExprKind.Bin(op, Two(move a, move b), s));
+        }
+        return Ok(move a);
+    }
+    fn NegExpr(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        if self.Is("-") or self.Kw("not") {
+            edit self.Enter()?;
+            let neg = self.Is("-");
+            edit self.Bump();
+            let e = Single(edit self.NegExpr()?);
+            self.Depth -= 1;
+            return Ok(self.Mk(start, if neg then ExprKind.Neg(move e) else ExprKind.Not(move e)));
+        }
+        if edit self.EatKw("await") {
+            edit self.Enter()?;
+            let e = edit self.NegExpr()?;
+            self.Depth -= 1;
+            let span = e.Span;
+            let tail = self.Toks[self.I - 1].Tok == Tok.Sym("?");
+            // `await F()?` espera primero y propaga después: es `(await F())?`.
+            match move e.Kind {
+                ExprKind.Try(move x) => {
+                    if tail { return Ok(self.Mk(start, ExprKind.Try(Single(self.Mk(start, ExprKind.Await(move x)))))); }
+                    return Ok(self.Mk(start, ExprKind.Await(Single(Expr(ExprKind.Try(move x), span)))));
+                },
+                move kind => { return Ok(self.Mk(start, ExprKind.Await(Single(Expr(move kind, span))))); }
+            }
+        }
+        let edits = self.Word("edit");
+        let moves = self.Word("move");
+        if not edits and not moves { return edit self.Postfix(); }
+        let a = self.Ahead(1);
+        // `edit fn(…) {…}` y `move edit x.F()`: escritos de más.
+        if (self.KwAhead(1, "fn") or self.KwAhead(1, "async")) and not self.Toks[a].Nl {
+            return Err(self.ErrHere("{Show(self.Toks[self.I].Tok)} no va delante de una función recién escrita").With("si quien la recibe pide `edit`, guárdala antes: `var f = fn …;` y pasa `edit f`; si no, escribe solo la función"));
+        }
+        if (self.WordAhead(1, "edit") or self.WordAhead(1, "move")) and (self.NameAhead(2) or self.KwAhead(2, "self")) and not self.Toks[a].Nl and not self.Toks[self.Ahead(2)].Nl {
+            return Err(self.ErrHere("aquí sobra {Show(self.Toks[self.I].Tok)}: lo que devuelve una llamada ya se entrega solo"));
+        }
+        if not (self.NameAhead(1) or self.KwAhead(1, "self") or self.KwAhead(1, "package") or self.KwAhead(1, "super") or self.IsAhead(1, "(")) { return edit self.Postfix(); }
+        let m = if edits then Mode.Edit else Mode.Move;
+        edit self.Bump();
+        let e = edit self.Postfix()?;
+        let span = e.Span;
+        // `move F()?` es `(move F())?`.
+        match move e.Kind {
+            ExprKind.Try(move x) => { return Ok(self.Mk(start, ExprKind.Try(Single(self.Mk(start, ExprKind.Access(m, move x)))))); },
+            move kind => { return Ok(self.Mk(start, ExprKind.Access(m, Single(Expr(move kind, span))))); }
+        }
+    }
+    fn Postfix(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        var e = edit self.Primary()?;
+        while true {
+            if edit self.Eat(".") {
+                let n = edit self.Ident("un campo o un método")?;
+                e = self.Mk(start, ExprKind.Field(Single(move e), n));
+            } else if edit self.Eat("[") {
+                let i = edit self.Expr()?;
+                edit self.Need("]")?;
+                e = self.Mk(start, ExprKind.Index(Single(move e), Single(move i)));
+            } else if self.Is("(") {
+                let args = edit self.Args()?;
+                e = self.Mk(start, ExprKind.Call(Single(move e), move args));
+            } else if self.Is("<") and self.Start() == self.PrevEnd() and Named(e) {
+                match edit self.TryTypeArgs() {
+                    Some(move targs) => { e = self.Mk(start, ExprKind.Generic(Single(move e), move targs)); },
+                    None => { return Ok(move e); }
+                }
+            } else if edit self.Eat("?") {
+                e = self.Mk(start, ExprKind.Try(Single(move e)));
+            } else { return Ok(move e); }
+        }
+    }
+    fn TryTypeArgs(self: edit) -> Option<List<Type>> {
+        let i = self.I;
+        let depth = self.Depth;
+        let saved = self.Toks[i..<(if i + 64 < self.Toks.Len() then i + 64 else self.Toks.Len())];
+        edit self.Bump();
+        var out: List<Type> = [];
+        while true {
+            match edit self.TypeArg() { Ok(move t) => { edit out.Push(move t); }, Err(_) => { break; } }
+            if edit self.Eat(",") { continue; }
+            if not edit self.Eat(">") { break; }
+            for s in ["(", ".", ";", ",", ")", "]", "}}"] { if self.Is(s) { return Some(move out); } }
+            break;
+        }
+        for k in 0..<saved.Len() { self.Toks[i + k] = saved[k]; }
+        self.I = i;
+        self.Depth = depth;
+        return None;
+    }
+    fn Args(self: edit) -> Result<List<Arg>, Diag> {
+        edit self.Need("(")?;
+        var out: List<Arg> = [];
+        if edit self.Eat(")") { return Ok(move out); }
+        var named = false;
+        while true {
+            var label: Option<Ident> = None;
+            if self.NameAhead(0) and self.IsAhead(1, ":") {
+                label = Some(edit self.Ident("")?);
+                edit self.Bump();
+            }
+            let e = edit self.Expr()?;
+            if named and label.IsNone() { return Err(self.At(e.Span, "NX-E0111", "después de un argumento con nombre, los demás también lo llevan")); }
+            if label.IsSome() { named = true; }
+            edit out.Push(Arg(label, move e));
+            if not edit self.Eat(",") { break; }
+        }
+        edit self.Need(")")?;
+        return Ok(move out);
+    }
+
+    fn Primary(self: edit) -> Result<Expr, Diag> {
+        let start = self.Start();
+        var kind: Option<ExprKind> = None;
+        var parts: List<Part> = [];
+        var text = false;
+        match self.Toks[self.I].Tok {
+            Tok.Int(n) => { kind = Some(ExprKind.Int(n)); },
+            Tok.Float(n) => { kind = Some(ExprKind.Float(n)); },
+            Tok.Name(n) => { kind = Some(ExprKind.Name(n)); },
+            Tok.Kw(k) => {
+                if k == "true" or k == "false" { kind = Some(ExprKind.Bool(k == "true")); }
+                if k == "self" or k == "super" or k == "package" { kind = Some(ExprKind.Name(k)); }
+            },
+            Tok.Str(p) => { text = true; parts = p; },
+            _ => {}
+        }
+        match move kind {
+            Some(move x) => { edit self.Bump(); return Ok(self.Mk(start, move x)); },
+            None => {}
+        }
+        if text {
+            edit self.Bump();
+            var out: List<StrPart> = [];
+            for p in Each(move parts) {
+                match move p {
+                    Part.Text(move s) => { edit out.Push(StrPart.Text(move s)); },
+                    Part.Hole(move toks) => {
+                        var sub = Parser(self.File, move toks, 0, self.Depth, false, []);
+                        let e = edit sub.Expr()?;
+                        for d in sub.Bad { edit self.Bad.Push(d); }
+                        if not sub.AtEof() { return Err(sub.Expected("`}}`").With("si la `{{` era una llave normal del texto, se escribe `{{{{`, y la de cierre, `}}}}`")); }
+                        edit out.Push(StrPart.Hole(move e));
+                    }
+                }
+            }
+            return Ok(self.Mk(start, ExprKind.Str(move out)));
+        }
+        if edit self.Eat("(") {
+            if edit self.Eat(")") { return Ok(self.Mk(start, ExprKind.Unit)); }
+            let e = edit self.Expr()?;
+            if self.Is(",") { return Err(self.Unsupported("una tupla")); }
+            edit self.Need(")")?;
+            // Conserva el agrupado: `(x.campo)()` llama al campo.
+            if IsField(e) { return Ok(self.Mk(start, ExprKind.Access(Mode.View, Single(move e)))); }
+            return Ok(self.Mk(start, move e.Kind));
+        }
+        if edit self.Eat("[") {
+            var v: List<Expr> = [];
+            if not edit self.Eat("]") {
+                while true { edit v.Push(edit self.Expr()?); if not edit self.Eat(",") { break; } }
+                edit self.Need("]")?;
+            }
+            return Ok(self.Mk(start, ExprKind.List(move v)));
+        }
+        if self.Kw("fn") or self.Kw("async") {
+            let c = edit self.Closure()?;
+            return Ok(self.Mk(start, ExprKind.Closure([move c])));
+        }
+        if self.Kw("if") or self.Kw("match") { return Err(self.ErrHere("encierra esta expresión entre paréntesis")); }
+        if self.Kw("extension") { return Err(self.Unsupported("la llamada cualificada a una extensión")); }
+        let d = self.Expected("una expresión");
+        // `a << 2`: el analizador ve dos veces el mismo signo.
+        if (self.Is("<") or self.Is(">")) and self.I > 0 and self.Toks[self.I - 1].Tok == self.Toks[self.I].Tok { return Err((move d).With(lex.bitsHelp)); }
+        return Err(move d);
+    }
+    fn Closure(self: edit) -> Result<Closure, Diag> {
+        let isAsync = edit self.EatKw("async");
+        edit self.NeedKw("fn")?;
+        var captures: Option<List<Capture>> = None;
+        if edit self.Eat("[") {
+            var v: List<Capture> = [];
+            while not self.Is("]") {
+                let k = if self.Word("view") then CapKind.View else if self.Word("copy") then CapKind.Copy else if self.Word("edit") then CapKind.Edit else CapKind.Move;
+                if k == CapKind.Move and not self.Word("move") { return Err(self.Expected("`view`, `copy`, `edit` o `move`")); }
+                edit self.Bump();
+                let n = edit self.PathHead()?;
+                for c in v { if c.Name.Name == n.Name { return Err(self.Dup(n, "captura")); } }
+                edit v.Push(Capture(k, n));
+                if not edit self.Eat(",") { break; }
+            }
+            edit self.Need("]")?;
+            captures = Some(move v);
+        }
+        let params = edit self.Params(true)?;
+        var ret: Option<Type> = None;
+        if edit self.Eat("->") { ret = Some(edit self.Type()?); }
+        let origins = edit self.Provenance()?;
+        let with_ = edit self.WithClause(if isAsync then Contract.Async else Contract.Closure, false)?;
+        return Ok(Closure(move captures, move params, move ret, move origins, move with_, isAsync, edit self.Block()?));
+    }
+}
+fn Named(e: view Expr) -> Bool { return match e.Kind { ExprKind.Name(_) => { value: true; }, ExprKind.Field(_, _) => { value: true; }, _ => { value: false; } }; }
+fn IsField(e: view Expr) -> Bool { return match e.Kind { ExprKind.Field(_, _) => { value: true; }, _ => { value: false; } }; }

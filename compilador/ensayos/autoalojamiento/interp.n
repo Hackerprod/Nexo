@@ -1,0 +1,516 @@
+// Corazón de un intérprete de la IR, para medir: memoria seguida de palabras de 64 bits, como la de WebAssembly. Un valor ocupa
+// siempre las mismas palabras, una referencia es la posición de otra, y cada función se traduce a instrucciones propias la primera
+// vez que se la llama. Solo números, structs, enums, listas, vistas y referencias; lo demás da un fallo al llegar a ello.
+use super.ir.{Arg, Bin, Func, Opnd, Place, Program, Proj, Value};
+use super.ir_inst.Inst;
+use std.core;
+use std.math;
+
+enum Code {
+    Imm, Mov, MovN, Load, LoadN, Save, SaveN, Lea, LeaP, Zero, Idx, IdxP, LoadIdx, LoadIdxP,
+    Add, Sub, Mul, Div, Rem, Lt, Le, Eq, Ne, AddK, SubK, MulK, RemK, LtK, LeK, GtK, GeK, EqK, NeK,
+    AddF, SubF, MulF, DivF, LtF, LeF, ToF, ToI, Not, Neg,
+    Jump, Br, LtBr, LeBr, LtKBr, Call, Ret, PushS, PushP, Pop, Room, NewList, DropAt, CloneAt, Cut, Print, Shr, Shl, And, Or, AddW, SubW, MulW, Fail
+}
+struct Op { Code: Code; A: I64; B: I64; C: I64; D: I64; E: I64; }
+
+// Un lugar ya resuelto: en el marco, o por la dirección que hay en un hueco.
+struct Spot { ByPointer: Bool; Slot: I64; Off: I64; Type: I64; }
+
+pub struct Machine {
+    P: Program;
+    Sizes: List<I64>;
+    Drops: List<Bool>;
+    Ops: List<Op>;
+    // Dónde empieza cada función en `Ops`, o -1; lo que mide su marco.
+    Entry: List<I64>;
+    Slots: List<List<I64>>;
+    Frame: List<I64>;
+    Temp: I64;
+    Free: List<I64>;
+    Top: I64;
+}
+
+fn Words(p: view Program, sizes: edit List<I64>, t: view I64) -> I64 {
+    if sizes[t] > 0 { return sizes[t]; }
+    let k = p.Types[t].Kind;
+    var n = 1;
+    if k == "List" { n = 3; }
+    if k == "Slice" { n = 2; }
+    if k == "Struct" { n = 0; for x in p.Types[t].Parts[0] { n += Words(p, edit sizes, x); } if n == 0 { n = 1; } }
+    if k == "Array" { n = Words(p, edit sizes, p.Types[t].Parts[0][0]) * p.Types[t].Parts[0][1]; }
+    if k == "Enum" {
+        for v in p.Types[t].Parts { var one = 1; for x in v { one += Words(p, edit sizes, x); } if one > n { n = one; } }
+    }
+    sizes[t] = n;
+    return n;
+}
+fn Needs(p: view Program, t: view I64) -> Bool {
+    let k = p.Types[t].Kind;
+    if k == "List" { return true; }
+    if k == "Struct" or k == "Enum" { for v in p.Types[t].Parts { for x in v { if Needs(p, x) { return true; } } } return false; }
+    if k == "Array" { return Needs(p, p.Types[t].Parts[0][0]); }
+    return k == "String" or k == "Other";
+}
+
+pub fn Start(p: move Program) -> Machine with no_io {
+    let types = p.Types.Len();
+    let funcs = p.Funcs.Len();
+    var sizes = core.FillList(0, types);
+    var drops: List<Bool> = [];
+    for t in 0..<types { let _w = Words(p, edit sizes, t); edit drops.Push(Needs(p, t)); }
+    return Machine(move p, move sizes, move drops, [], core.FillList(-1, funcs), core.MakeList(funcs, fn(i: view) -> List<I64> { return []; }), core.FillList(0, funcs), 0, core.FillList(0, 40), 0);
+}
+
+extend Machine {
+    fn Emit(self: edit, c: view Code, a: view I64, b: view I64 = 0, d: view I64 = 0, e: view I64 = 0, f: view I64 = 0) { edit self.Ops.Push(Op(c, a, b, d, e, f)); }
+    fn Layout(self: edit, f: view I64) {
+        if self.Frame[f] > 0 { return; }
+        // Tres palabras de cada llamada: a dónde volver, el marco de quien llama y dónde dejar el resultado.
+        var at = 3;
+        var slots: List<I64> = [];
+        for l in self.P.Funcs[f].Locals { edit slots.Push(at); at += if l.IsRef then 1 else self.Sizes[l.Type]; }
+        self.Slots[f] = move slots;
+        self.Frame[f] = at;
+    }
+    fn NewTemp(self: edit, n: view I64 = 1) -> I64 { let t = self.Temp; self.Temp += n; return t; }
+    fn ConstOf(self: view, v: view Value) -> Option<I64> {
+        return match v {
+            Value.Unit => { value: Some(0); },
+            Value.Bool(b) => { value: Some(if b then 1 else 0); },
+            Value.Int(neg, n) => { value: Some(if neg then -n.WrappingI64() else n.WrappingI64()); },
+            Value.Float(x) => { value: Some(math.Bits(x).WrappingI64()); },
+            Value.Str(_) => { value: None; }
+        };
+    }
+    fn IntConst(self: view, o: view Opnd) -> Option<I64> { return match o { Opnd.Const(v) => { value: self.ConstOf(v); }, _ => { value: None; } }; }
+    // El hueco donde está el valor.
+    fn Opnd(self: edit, f: view I64, o: view Opnd) -> I64 {
+        match o {
+            Opnd.Local(l) => {
+                if self.P.Funcs[f].Locals[l].IsRef { let t = edit self.NewTemp(); edit self.Emit(Code.Load, t, self.Slots[f][l], 0); return t; }
+                return self.Slots[f][l];
+            },
+            Opnd.Const(v) => {
+                let t = edit self.NewTemp();
+                match self.ConstOf(v) { Some(k) => { edit self.Emit(Code.Imm, t, k); }, None => { edit self.Emit(Code.Fail, 1); } }
+                return t;
+            }
+        }
+    }
+    fn OpndType(self: view, f: view I64, o: view Opnd, or_: view I64) -> I64 { return match o { Opnd.Local(l) => { value: self.P.Funcs[f].Locals[l].Type; }, _ => { value: or_; } }; }
+    fn PartAt(self: view, t: view I64, v: view I64, i: view I64) -> I64 { var at = 0; for k in 0..<i { at += self.Sizes[self.P.Types[t].Parts[v][k]]; } return at; }
+    fn Place(self: edit, f: view I64, p: view Place) -> Spot {
+        let l = self.P.Funcs[f].Locals[p.Base];
+        var s = Spot(l.IsRef, self.Slots[f][p.Base], 0, l.Type);
+        for x in p.Proj {
+            match x {
+                Proj.Field(i) => { s.Off += self.PartAt(s.Type, 0, i); s.Type = self.P.Types[s.Type].Parts[0][i]; },
+                Proj.Payload(v, i) => { s.Off += 1 + self.PartAt(s.Type, v, i); s.Type = self.P.Types[s.Type].Parts[v][i]; },
+                Proj.Index(o) => { s = edit self.Element(f, s, o); },
+                Proj.At(o) => { s = edit self.Element(f, s, o); }
+            }
+        }
+        return s;
+    }
+    fn Element(self: edit, f: view I64, s: view Spot, o: view Opnd) -> Spot {
+        let i = edit self.Opnd(f, o);
+        let t = edit self.NewTemp();
+        let e = self.P.Types[s.Type].Parts[0][0];
+        edit self.Emit(if s.ByPointer then Code.IdxP else Code.Idx, t, s.Slot, s.Off, i, self.Sizes[e]);
+        return Spot(true, t, 0, e);
+    }
+    // Copia palabras de un lugar a un hueco, y al revés.
+    fn Get(self: edit, to: view I64, s: view Spot) {
+        let n = self.Sizes[s.Type];
+        if s.ByPointer {
+            // `xs[i]` de una palabra: dos instrucciones en una.
+            let last = self.Ops.Len() - 1;
+            if n == 1 and s.Off == 0 and last >= 0 and self.Ops[last].A == s.Slot {
+                match self.Ops[last].Code {
+                    Code.Idx => { self.Ops[last].Code = Code.LoadIdx; self.Ops[last].A = to; return; },
+                    Code.IdxP => { self.Ops[last].Code = Code.LoadIdxP; self.Ops[last].A = to; return; },
+                    _ => {}
+                }
+            }
+            edit self.Emit(if n == 1 then Code.Load else Code.LoadN, to, s.Slot, s.Off, n);
+        } else { edit self.Emit(if n == 1 then Code.Mov else Code.MovN, to, s.Slot + s.Off, n); }
+    }
+    fn Put(self: edit, s: view Spot, from: view I64) {
+        let n = self.Sizes[s.Type];
+        if s.ByPointer { edit self.Emit(if n == 1 then Code.Save else Code.SaveN, s.Slot, s.Off, from, n); } else { edit self.Emit(if n == 1 then Code.Mov else Code.MovN, s.Slot + s.Off, from, n); }
+    }
+    // Un hueco con la dirección del lugar.
+    fn Address(self: edit, s: view Spot) -> I64 {
+        if s.ByPointer and s.Off == 0 { return s.Slot; }
+        let t = edit self.NewTemp();
+        edit self.Emit(if s.ByPointer then Code.LeaP else Code.Lea, t, s.Slot, s.Off);
+        return t;
+    }
+
+    fn Compile(self: edit, f: view I64) {
+        edit self.Layout(f);
+        self.Temp = self.Frame[f];
+        self.Entry[f] = self.Ops.Len();
+        let fun = self.P.Funcs[f];
+        // Dónde empieza cada instrucción de la IR, para los saltos.
+        var starts: List<I64> = [];
+        let first = self.Ops.Len();
+        var pc = 0;
+        while pc < fun.Code.Len() {
+            edit starts.Push(self.Ops.Len());
+            edit self.Inst(f, fun.Code[pc]);
+            pc += 1;
+        }
+        for k in first..<self.Ops.Len() {
+            match self.Ops[k].Code {
+                Code.Jump => { self.Ops[k].A = starts[self.Ops[k].A]; },
+                Code.Br => { self.Ops[k].B = starts[self.Ops[k].B]; self.Ops[k].C = starts[self.Ops[k].C]; },
+                Code.LtBr => { self.Ops[k].C = starts[self.Ops[k].C]; self.Ops[k].D = starts[self.Ops[k].D]; },
+                Code.LeBr => { self.Ops[k].C = starts[self.Ops[k].C]; self.Ops[k].D = starts[self.Ops[k].D]; },
+                Code.LtKBr => { self.Ops[k].C = starts[self.Ops[k].C]; self.Ops[k].D = starts[self.Ops[k].D]; },
+                // El marco de quien se llama empieza detrás de este, con sus huecos de paso.
+                Code.Call => { self.Ops[k].C = self.Temp; },
+                Code.Lea => {},
+                _ => {}
+            }
+            // Los argumentos se escriben en el marco nuevo, que no se sabía dónde iba.
+            if self.Ops[k].A >= 1000000 { self.Ops[k].A = self.Ops[k].A - 1000000 + self.Temp; }
+        }
+        self.Frame[f] = self.Temp;
+    }
+    fn IsFloat(self: view, t: view I64) -> Bool { return self.P.Types[t].Kind == "F64"; }
+
+    fn Binary(self: edit, f: view I64, d: view I64, op: view Bin, x: view Opnd, y: view Opnd, t: view I64) {
+        let a = edit self.Opnd(f, x);
+        if self.IsFloat(t) {
+            let b = edit self.Opnd(f, y);
+            match op {
+                Bin.Add => { edit self.Emit(Code.AddF, d, a, b); }, Bin.Sub => { edit self.Emit(Code.SubF, d, a, b); }, Bin.Mul => { edit self.Emit(Code.MulF, d, a, b); }, Bin.Div => { edit self.Emit(Code.DivF, d, a, b); },
+                Bin.Lt => { edit self.Emit(Code.LtF, d, a, b); }, Bin.Le => { edit self.Emit(Code.LeF, d, a, b); }, Bin.Gt => { edit self.Emit(Code.LtF, d, b, a); }, Bin.Ge => { edit self.Emit(Code.LeF, d, b, a); },
+                _ => { edit self.Emit(Code.Fail, 2); }
+            }
+            return;
+        }
+        match self.IntConst(y) {
+            Some(k) => {
+                match op {
+                    Bin.Add => { edit self.Emit(Code.AddK, d, a, k); return; }, Bin.Sub => { edit self.Emit(Code.SubK, d, a, k); return; }, Bin.Mul => { edit self.Emit(Code.MulK, d, a, k); return; },
+                    Bin.Lt => { edit self.Emit(Code.LtK, d, a, k); return; }, Bin.Le => { edit self.Emit(Code.LeK, d, a, k); return; }, Bin.Gt => { edit self.Emit(Code.GtK, d, a, k); return; }, Bin.Ge => { edit self.Emit(Code.GeK, d, a, k); return; },
+                    Bin.Eq => { edit self.Emit(Code.EqK, d, a, k); return; }, Bin.Ne => { edit self.Emit(Code.NeK, d, a, k); return; }, Bin.Rem => { if k > 0 { edit self.Emit(Code.RemK, d, a, k); return; } },
+                    _ => {}
+                }
+            },
+            None => {}
+        }
+        let b = edit self.Opnd(f, y);
+        match op {
+            Bin.Add => { edit self.Emit(Code.Add, d, a, b); }, Bin.Sub => { edit self.Emit(Code.Sub, d, a, b); }, Bin.Mul => { edit self.Emit(Code.Mul, d, a, b); }, Bin.Div => { edit self.Emit(Code.Div, d, a, b); }, Bin.Rem => { edit self.Emit(Code.Rem, d, a, b); },
+            Bin.Lt => { edit self.Emit(Code.Lt, d, a, b); }, Bin.Le => { edit self.Emit(Code.Le, d, a, b); }, Bin.Gt => { edit self.Emit(Code.Lt, d, b, a); }, Bin.Ge => { edit self.Emit(Code.Le, d, b, a); },
+            Bin.Eq => { edit self.Emit(Code.Eq, d, a, b); }, Bin.Ne => { edit self.Emit(Code.Ne, d, a, b); },
+            Bin.Shr => { edit self.Emit(Code.Shr, d, a, b); }, Bin.Shl => { edit self.Emit(Code.Shl, d, a, b); }, Bin.And => { edit self.Emit(Code.And, d, a, b); }, Bin.Or => { edit self.Emit(Code.Or, d, a, b); },
+            Bin.WrapAdd => { edit self.Emit(Code.AddW, d, a, b); }, Bin.WrapSub => { edit self.Emit(Code.SubW, d, a, b); }, Bin.WrapMul => { edit self.Emit(Code.MulW, d, a, b); },
+            _ => { edit self.Emit(Code.Fail, 3); Print("falta {op}"); }
+        }
+    }
+    fn Inst(self: edit, f: view I64, i: view Inst) {
+        match i {
+            Inst.Const(d, v) => { match self.ConstOf(v) { Some(k) => { edit self.Emit(Code.Imm, self.Slots[f][d], k); }, None => { edit self.Emit(Code.Fail, 4); } } },
+            Inst.Copy(d, p) => {
+                let s = edit self.Place(f, p);
+                if self.Drops[s.Type] { let a = edit self.Address(s); edit self.Emit(Code.CloneAt, self.Slots[f][d], a, s.Type); } else { edit self.Get(self.Slots[f][d], s); }
+            },
+            Inst.Take(d, p) => {
+                let s = edit self.Place(f, p);
+                edit self.Get(self.Slots[f][d], s);
+                if self.Drops[s.Type] { let a = edit self.Address(s); edit self.Emit(Code.Zero, a, self.Sizes[s.Type]); }
+            },
+            Inst.Store(p, o) => {
+                let s = edit self.Place(f, p);
+                let from = edit self.Opnd(f, o);
+                edit self.Put(s, from);
+                edit self.Moved(f, o);
+            },
+            Inst.Ref(d, p) => { let s = edit self.Place(f, p); let a = edit self.Address(s); edit self.Emit(Code.Mov, self.Slots[f][d], a, 1); },
+            // Como una referencia: la lista de otro.
+            Inst.Peek(d, p) => { let s = edit self.Place(f, p); edit self.Get(self.Slots[f][d], s); },
+            Inst.Slice(d, p, from, n) => {
+                let s = edit self.Place(f, p);
+                let a = edit self.Address(s);
+                let x = edit self.Opnd(f, from);
+                let y = edit self.Opnd(f, n);
+                edit self.Emit(Code.Cut, self.Slots[f][d], a, x, y, self.Sizes[self.P.Types[s.Type].Parts[0][0]]);
+            },
+            Inst.Drop(p) => { let s = edit self.Place(f, p); if self.Drops[s.Type] { let a = edit self.Address(s); edit self.Emit(Code.DropAt, a, s.Type); } },
+            Inst.Bin(d, op, x, y, t) => { edit self.Binary(f, self.Slots[f][d], op, x, y, t); },
+            Inst.Un(d, no, x, t) => { let a = edit self.Opnd(f, x); edit self.Emit(if no then Code.Not else if self.IsFloat(t) then Code.Fail else Code.Neg, self.Slots[f][d], a); },
+            Inst.Cast(d, x, t) => {
+                let a = edit self.Opnd(f, x);
+                let to = self.IsFloat(self.P.Funcs[f].Locals[d].Type);
+                edit self.Emit(if self.IsFloat(t) and not to then Code.ToI else if to and not self.IsFloat(t) then Code.ToF else Code.Mov, self.Slots[f][d], a, 1);
+            },
+            Inst.Eq(d, x, y) => { edit self.Compare(f, d, x, y, false); },
+            Inst.Cmp(d, x, y) => { edit self.Compare(f, d, x, y, true); },
+            Inst.MakeStruct(d, v) => {
+                let t = self.P.Funcs[f].Locals[d].Type;
+                for k in 0..<v.Len() { edit self.Part(f, self.Slots[f][d] + self.PartAt(t, 0, k), v[k], self.P.Types[t].Parts[0][k]); }
+            },
+            Inst.MakeEnum(d, tag, v) => {
+                let t = self.P.Funcs[f].Locals[d].Type;
+                edit self.Emit(Code.Imm, self.Slots[f][d], tag);
+                for k in 0..<v.Len() { edit self.Part(f, self.Slots[f][d] + 1 + self.PartAt(t, tag, k), v[k], self.P.Types[t].Parts[tag][k]); }
+            },
+            Inst.MakeList(d, v) => { if v.IsEmpty() { let a = edit self.NewTemp(); edit self.Emit(Code.Lea, a, self.Slots[f][d], 0); edit self.Emit(Code.Zero, a, 3); } else { edit self.Emit(Code.Fail, 5); } },
+            Inst.Tag(d, p) => { let s = edit self.Place(f, p); edit self.Word(self.Slots[f][d], s, 0); },
+            Inst.Len(d, p) => { let s = edit self.Place(f, p); edit self.Word(self.Slots[f][d], s, 1); },
+            Inst.Push(p, o) => {
+                let s = edit self.Place(f, p);
+                let e = self.P.Types[s.Type].Parts[0][0];
+                let from = edit self.Opnd(f, o);
+                let a = edit self.Address(s);
+                edit self.Emit(Code.PushP, a, from, self.Sizes[e]);
+                edit self.Moved(f, o);
+            },
+            Inst.Call(d, g, args) => {
+                edit self.Layout(g);
+                for k in 0..<args.Len() {
+                    let to = 1000000 + self.Slots[g][k];
+                    match args[k] {
+                        Arg.Val(o) => { let n = self.Sizes[self.P.Funcs[g].Locals[k].Type]; let from = edit self.Opnd(f, o); edit self.Emit(if n == 1 then Code.Mov else Code.MovN, to, from, n); edit self.Moved(f, o); },
+                        Arg.Ref(p) => { let s = edit self.Place(f, p); if s.ByPointer { edit self.Emit(Code.LeaP, to, s.Slot, s.Off); } else { edit self.Emit(Code.Lea, to, s.Slot, s.Off); } }
+                    }
+                }
+                edit self.Emit(Code.Call, g, self.Slots[f][d], 0);
+            },
+            Inst.CallExt(d, name, args) => {
+                if name == "list_room" {
+                    match args[0] { Arg.Ref(p) => { let s = edit self.Place(f, p); let a = edit self.Address(s); var n = 0; match args[1] { Arg.Val(o) => { n = edit self.Opnd(f, o); }, _ => {} } edit self.Emit(Code.Room, self.Slots[f][d], a, n, self.Sizes[self.P.Types[s.Type].Parts[0][0]]); }, _ => {} }
+                } else { edit self.Emit(Code.Fail, 6); Print("falta {name}"); }
+            },
+            Inst.Print(p) => { let s = edit self.Place(f, p); let t = edit self.NewTemp(); edit self.Get(t, s); edit self.Emit(if self.P.Types[s.Type].Kind == "I64" then Code.Print else Code.Fail, t); },
+            Inst.Jump(t) => { edit self.Emit(Code.Jump, t); },
+            Inst.Br(o, a, b) => {
+                let c = edit self.Opnd(f, o);
+                let last = self.Ops.Len() - 1;
+                // Comparar y saltar, juntos.
+                if last >= 0 and self.Ops[last].A == c {
+                    let was = self.Ops[last];
+                    match was.Code {
+                        Code.Lt => { self.Ops[last] = Op(Code.LtBr, was.B, was.C, a, b, c); return; },
+                        Code.Le => { self.Ops[last] = Op(Code.LeBr, was.B, was.C, a, b, c); return; },
+                        Code.LtK => { self.Ops[last] = Op(Code.LtKBr, was.B, was.C, a, b, c); return; },
+                        _ => {}
+                    }
+                }
+                edit self.Emit(Code.Br, c, a, b);
+            },
+            Inst.Ret(o) => { let from = edit self.Opnd(f, o); edit self.Emit(Code.Ret, from, self.Sizes[self.P.Funcs[f].Ret]); },
+            _ => { edit self.Emit(Code.Fail, 1000 + self.Ops.Len()); Print("falta una instrucción en {self.P.Funcs[f].Name}"); }
+        }
+    }
+    fn Word(self: edit, to: view I64, s: view Spot, off: view I64) { if s.ByPointer { edit self.Emit(Code.Load, to, s.Slot, s.Off + off); } else { edit self.Emit(Code.Mov, to, s.Slot + s.Off + off, 1); } }
+    fn Part(self: edit, f: view I64, to: view I64, o: view Opnd, t: view I64) {
+        let from = edit self.Opnd(f, o);
+        let n = self.Sizes[t];
+        edit self.Emit(if n == 1 then Code.Mov else Code.MovN, to, from, n);
+        edit self.Moved(f, o);
+    }
+    fn Moved(self: edit, f: view I64, o: view Opnd) {
+        match o { Opnd.Local(l) => { let t = self.P.Funcs[f].Locals[l].Type; if self.Drops[t] and not self.P.Funcs[f].Locals[l].IsRef { let a = edit self.NewTemp(); edit self.Emit(Code.Lea, a, self.Slots[f][l], 0); edit self.Emit(Code.Zero, a, self.Sizes[t]); } }, _ => {} }
+    }
+    fn Compare(self: edit, f: view I64, d: view I64, x: view Place, y: view Place, order: view Bool) {
+        let s = edit self.Place(f, x);
+        let a = edit self.NewTemp();
+        edit self.Get(a, s);
+        let r = edit self.Place(f, y);
+        let b = edit self.NewTemp();
+        edit self.Get(b, r);
+        if self.Sizes[s.Type] != 1 or self.Drops[s.Type] { edit self.Emit(Code.Fail, 8); return; }
+        let to = self.Slots[f][d];
+        if not order { edit self.Emit(Code.Eq, to, a, b); return; }
+        // -1, 0 o 1: (b < a) - (a < b).
+        let less = edit self.NewTemp();
+        let more = edit self.NewTemp();
+        let c = if self.IsFloat(s.Type) then Code.LtF else Code.Lt;
+        edit self.Emit(c, less, a, b);
+        edit self.Emit(c, more, b, a);
+        edit self.Emit(Code.Sub, to, more, less);
+    }
+
+    fn Alloc(self: edit, mem: edit List<I64>, words: view I64) -> I64 {
+        var k = 2;
+        while U64(1).ShiftLeft(k).WrappingI64() < words { k += 1; }
+        let at = self.Free[k];
+        if at != 0 { self.Free[k] = mem[at]; return at; }
+        let fresh = self.Top;
+        self.Top += U64(1).ShiftLeft(k).WrappingI64();
+        if self.Top > mem.Len() { Fail("no queda memoria"); }
+        return fresh;
+    }
+    fn Release(self: edit, mem: edit List<I64>, at: view I64, words: view I64) {
+        var k = 2;
+        while U64(1).ShiftLeft(k).WrappingI64() < words { k += 1; }
+        mem[at] = self.Free[k];
+        self.Free[k] = at;
+    }
+    // La lista de `h` pasa a tener sitio para `want`.
+    fn Grow(self: edit, mem: edit List<I64>, h: view I64, want: view I64, each: view I64) {
+        if mem[h + 2] >= want { return; }
+        var cap = if mem[h + 2] * 2 > want then mem[h + 2] * 2 else want;
+        if cap < 4 { cap = 4; }
+        let to = edit self.Alloc(edit mem, cap * each);
+        let from = mem[h];
+        for k in 0..<mem[h + 1] * each { mem[to + k] = mem[from + k]; }
+        let room = mem[h + 2];
+        if room > 0 { edit self.Release(edit mem, from, room * each); }
+        mem[h] = to;
+        mem[h + 2] = cap;
+    }
+    fn DropValue(self: edit, mem: edit List<I64>, at: view I64, t: view I64) {
+        if not self.Drops[t] { return; }
+        let kind = self.P.Types[t].Kind;
+        if kind == "List" {
+            let e = self.P.Types[t].Parts[0][0];
+            let each = self.Sizes[e];
+            if self.Drops[e] { for k in 0..<mem[at + 1] { let one = mem[at] + k * each; edit self.DropValue(edit mem, one, e); } }
+            let block = mem[at];
+            let room = mem[at + 2];
+            if room > 0 { edit self.Release(edit mem, block, room * each); }
+            for k in 0..<3 { mem[at + k] = 0; }
+            return;
+        }
+        let v = if kind == "Enum" then mem[at] else 0;
+        var off = if kind == "Enum" then 1 else 0;
+        for k in 0..<self.P.Types[t].Parts[v].Len() { let x = self.P.Types[t].Parts[v][k]; edit self.DropValue(edit mem, at + off, x); off += self.Sizes[x]; }
+    }
+    fn CloneValue(self: edit, mem: edit List<I64>, to: view I64, from: view I64, t: view I64) {
+        for k in 0..<self.Sizes[t] { mem[to + k] = mem[from + k]; }
+        if not self.Drops[t] { return; }
+        let kind = self.P.Types[t].Kind;
+        if kind == "List" {
+            let e = self.P.Types[t].Parts[0][0];
+            let each = self.Sizes[e];
+            let n = mem[from + 1];
+            for k in 0..<3 { mem[to + k] = 0; }
+            if n == 0 { return; }
+            edit self.Grow(edit mem, to, n, each);
+            for k in 0..<n { let x = mem[to] + k * each; let y = mem[from] + k * each; edit self.CloneValue(edit mem, x, y, e); }
+            mem[to + 1] = n;
+            return;
+        }
+        let v = if kind == "Enum" then mem[from] else 0;
+        var off = if kind == "Enum" then 1 else 0;
+        for k in 0..<self.P.Types[t].Parts[v].Len() { let x = self.P.Types[t].Parts[v][k]; edit self.CloneValue(edit mem, to + off, from + off, x); off += self.Sizes[x]; }
+    }
+
+    pub fn Run(self: edit) with unrestricted {
+        // Un millón de palabras de pila y el resto para lo demás. El sistema da los ceros sin tocarlos.
+        var m = core.FillList(0, 33554432);
+        self.Top = 1048576;
+        edit self.Compile(self.P.Main);
+        var fp = 0;
+        var pc = self.Entry[self.P.Main];
+        m[0] = -1;
+        m[2] = self.Frame[self.P.Main];
+        while true {
+            let o = self.Ops[pc];
+            pc += 1;
+            match o.Code {
+                Code.Imm => { m[fp + o.A] = o.B; },
+                Code.Mov => { m[fp + o.A] = m[fp + o.B]; },
+                Code.MovN => { for k in 0..<o.C { m[fp + o.A + k] = m[fp + o.B + k]; } },
+                Code.Load => { m[fp + o.A] = m[m[fp + o.B] + o.C]; },
+                Code.LoadN => { let at = m[fp + o.B] + o.C; for k in 0..<o.D { m[fp + o.A + k] = m[at + k]; } },
+                Code.Save => { m[m[fp + o.A] + o.B] = m[fp + o.C]; },
+                Code.SaveN => { let at = m[fp + o.A] + o.B; for k in 0..<o.D { m[at + k] = m[fp + o.C + k]; } },
+                Code.Lea => { m[fp + o.A] = fp + o.B + o.C; },
+                Code.LeaP => { m[fp + o.A] = m[fp + o.B] + o.C; },
+                Code.Zero => { let at = m[fp + o.A]; for k in 0..<o.B { m[at + k] = 0; } },
+                Code.Idx => { let i = m[fp + o.D]; if i < 0 or i >= m[fp + o.B + o.C + 1] { Fail("índice {i} fuera de rango"); } m[fp + o.A] = m[fp + o.B + o.C] + i * o.E; },
+                Code.IdxP => { let i = m[fp + o.D]; let h = m[fp + o.B] + o.C; if i < 0 or i >= m[h + 1] { Fail("índice {i} fuera de rango"); } m[fp + o.A] = m[h] + i * o.E; },
+                Code.LoadIdx => { let i = m[fp + o.D]; if i < 0 or i >= m[fp + o.B + o.C + 1] { Fail("índice {i} fuera de rango"); } m[fp + o.A] = m[m[fp + o.B + o.C] + i * o.E]; },
+                Code.LoadIdxP => { let i = m[fp + o.D]; let h = m[fp + o.B] + o.C; if i < 0 or i >= m[h + 1] { Fail("índice {i} fuera de rango"); } m[fp + o.A] = m[m[h] + i * o.E]; },
+                Code.Add => { m[fp + o.A] = m[fp + o.B] + m[fp + o.C]; },
+                Code.Sub => { m[fp + o.A] = m[fp + o.B] - m[fp + o.C]; },
+                Code.Mul => { m[fp + o.A] = m[fp + o.B] * m[fp + o.C]; },
+                Code.Div => { m[fp + o.A] = m[fp + o.B] / m[fp + o.C]; },
+                Code.Rem => { m[fp + o.A] = m[fp + o.B] % m[fp + o.C]; },
+                Code.AddK => { m[fp + o.A] = m[fp + o.B] + o.C; },
+                Code.SubK => { m[fp + o.A] = m[fp + o.B] - o.C; },
+                Code.MulK => { m[fp + o.A] = m[fp + o.B] * o.C; },
+                Code.RemK => { m[fp + o.A] = m[fp + o.B] % o.C; },
+                Code.Lt => { m[fp + o.A] = if m[fp + o.B] < m[fp + o.C] then 1 else 0; },
+                Code.Le => { m[fp + o.A] = if m[fp + o.B] <= m[fp + o.C] then 1 else 0; },
+                Code.Eq => { m[fp + o.A] = if m[fp + o.B] == m[fp + o.C] then 1 else 0; },
+                Code.Ne => { m[fp + o.A] = if m[fp + o.B] != m[fp + o.C] then 1 else 0; },
+                Code.LtK => { m[fp + o.A] = if m[fp + o.B] < o.C then 1 else 0; },
+                Code.LeK => { m[fp + o.A] = if m[fp + o.B] <= o.C then 1 else 0; },
+                Code.GtK => { m[fp + o.A] = if m[fp + o.B] > o.C then 1 else 0; },
+                Code.GeK => { m[fp + o.A] = if m[fp + o.B] >= o.C then 1 else 0; },
+                Code.EqK => { m[fp + o.A] = if m[fp + o.B] == o.C then 1 else 0; },
+                Code.NeK => { m[fp + o.A] = if m[fp + o.B] != o.C then 1 else 0; },
+                Code.AddF => { m[fp + o.A] = OfF(ToF(m[fp + o.B]) + ToF(m[fp + o.C])); },
+                Code.SubF => { m[fp + o.A] = OfF(ToF(m[fp + o.B]) - ToF(m[fp + o.C])); },
+                Code.MulF => { m[fp + o.A] = OfF(ToF(m[fp + o.B]) * ToF(m[fp + o.C])); },
+                Code.DivF => { m[fp + o.A] = OfF(ToF(m[fp + o.B]) / ToF(m[fp + o.C])); },
+                Code.LtF => { m[fp + o.A] = if ToF(m[fp + o.B]) < ToF(m[fp + o.C]) then 1 else 0; },
+                Code.LeF => { m[fp + o.A] = if ToF(m[fp + o.B]) <= ToF(m[fp + o.C]) then 1 else 0; },
+                Code.ToF => { m[fp + o.A] = OfF(F64(m[fp + o.B])); },
+                Code.ToI => { m[fp + o.A] = I64(ToF(m[fp + o.B])); },
+                Code.Not => { m[fp + o.A] = 1 - m[fp + o.B]; },
+                Code.Neg => { m[fp + o.A] = -m[fp + o.B]; },
+                Code.Jump => { pc = o.A; },
+                Code.Br => { pc = if m[fp + o.A] != 0 then o.B else o.C; },
+                Code.LtBr => { let y = m[fp + o.A] < m[fp + o.B]; m[fp + o.E] = if y then 1 else 0; pc = if y then o.C else o.D; },
+                Code.LeBr => { let y = m[fp + o.A] <= m[fp + o.B]; m[fp + o.E] = if y then 1 else 0; pc = if y then o.C else o.D; },
+                Code.LtKBr => { let y = m[fp + o.A] < o.B; m[fp + o.E] = if y then 1 else 0; pc = if y then o.C else o.D; },
+                Code.Call => {
+                    if self.Entry[o.A] < 0 { edit self.Compile(o.A); }
+                    let next = fp + o.C;
+                    m[next] = pc;
+                    m[next + 1] = fp;
+                    m[next + 2] = fp + o.B;
+                    let frame = self.Frame[o.A];
+                    if next + frame + 1000 > 1048576 { Fail("se agotó la pila de llamadas"); }
+                    // Los locales nacen vacíos; los parámetros ya están.
+                    let params = self.P.Funcs[o.A].Params;
+                    let from = if params < self.Slots[o.A].Len() then self.Slots[o.A][params] else frame;
+                    for k in from..<frame { m[next + k] = 0; }
+                    fp = next;
+                    pc = self.Entry[o.A];
+                },
+                Code.Ret => {
+                    let to = m[fp + 2];
+                    for k in 0..<o.B { m[to + k] = m[fp + o.A + k]; }
+                    pc = m[fp];
+                    if pc < 0 { return; }
+                    fp = m[fp + 1];
+                },
+                Code.PushP => {
+                    let h = m[fp + o.A];
+                    let n = m[h + 1];
+                    if n == m[h + 2] { edit self.Grow(edit m, h, n + 1, o.C); }
+                    let to = m[h] + n * o.C;
+                    for k in 0..<o.C { m[to + k] = m[fp + o.B + k]; }
+                    m[h + 1] = n + 1;
+                },
+                Code.Room => { let h = m[fp + o.B]; edit self.Grow(edit m, h, m[h + 1] + m[fp + o.C], o.D); m[fp + o.A] = 1; },
+                Code.DropAt => { let at = m[fp + o.A]; edit self.DropValue(edit m, at, o.B); },
+                Code.CloneAt => { let at = m[fp + o.B]; edit self.CloneValue(edit m, fp + o.A, at, o.C); },
+                Code.Cut => { let h = m[fp + o.B]; let from = m[fp + o.C]; let n = m[fp + o.D]; m[fp + o.A] = m[h] + from * o.E; m[fp + o.A + 1] = n; },
+                Code.Shr => { m[fp + o.A] = m[fp + o.B].WrappingU64().ShiftRight(m[fp + o.C]).WrappingI64(); },
+                Code.Shl => { m[fp + o.A] = m[fp + o.B].WrappingU64().ShiftLeft(m[fp + o.C]).WrappingI64(); },
+                Code.And => { m[fp + o.A] = m[fp + o.B].WrappingU64().BitAnd(m[fp + o.C].WrappingU64()).WrappingI64(); },
+                Code.Or => { m[fp + o.A] = m[fp + o.B].WrappingU64().BitOr(m[fp + o.C].WrappingU64()).WrappingI64(); },
+                Code.AddW => { m[fp + o.A] = m[fp + o.B].WrappingAdd(m[fp + o.C]); },
+                Code.SubW => { m[fp + o.A] = m[fp + o.B].WrappingSub(m[fp + o.C]); },
+                Code.MulW => { m[fp + o.A] = m[fp + o.B].WrappingMul(m[fp + o.C]); },
+                Code.Print => { Print(m[fp + o.A]); },
+                Code.Fail => { Fail("esto no lo hace el ensayo ({o.A})"); },
+                _ => { Fail("instrucción sin hacer"); }
+            }
+        }
+    }
+}
+fn ToF(x: view I64) -> F64 { return math.FromBits(x.WrappingU64()); }
+fn OfF(x: view F64) -> I64 { return math.Bits(x).WrappingI64(); }

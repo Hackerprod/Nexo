@@ -1,0 +1,13 @@
+mod interp;
+mod ir;
+mod ir_inst;
+use std.cli;
+use std.fs;
+use std.time;
+fn Main() -> Result<(), I64> {
+    var m = interp.Start(ir.Load(fs.ReadText(cli.Require(0)?)?)?);
+    let a = time.Ticks();
+    edit m.Run();
+    Print("{(time.Ticks() - a) / 1000000} ms");
+    return Ok(());
+}

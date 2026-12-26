@@ -1,0 +1,187 @@
+// Uso después de mover: `own::check` de `own.rs`, escrito en Nexo sobre la misma IR.
+use super.ir.{Arg, Func, Opnd, Place, Proj};
+use super.ir_inst.Inst;
+
+// Un sitio que se puede entregar: una variable o un campo suyo.
+@derive(PartialEq)
+struct Spot { Base: I64; Path: List<I64>; }
+struct Bad { At: I64; Which: I64; }
+
+fn SpotOf(p: view Place) -> Spot {
+    var path: List<I64> = [];
+    for x in p.Proj { match x { Proj.Field(i) => { edit path.Push(i); }, _ => { break; } } }
+    return Spot(p.Base, move path);
+}
+fn Touches(a: view Spot, b: view Spot) -> Bool {
+    if a.Base != b.Base { return false; }
+    let n = if a.Path.Len() < b.Path.Len() then a.Path.Len() else b.Path.Len();
+    for i in 0..<n { if a.Path[i] != b.Path[i] { return false; } }
+    return true;
+}
+
+// Los lugares que usa una instrucción; `true`: solo escribe en él.
+struct Use { At: Place; Write: Bool; }
+extend Opnd {
+    fn Uses(self: view, out: edit List<Use>) { match self { Opnd.Local(l) => { edit out.Push(Use(Place(l, []), false)); }, _ => {} } }
+}
+extend Place {
+    fn Indexes(self: view, out: edit List<Use>) { for x in self.Proj { match x { Proj.Index(o) => { o.Uses(edit out); }, Proj.At(o) => { o.Uses(edit out); }, _ => {} } } }
+    fn Uses(self: view, out: edit List<Use>) { edit out.Push(Use(self, false)); self.Indexes(edit out); }
+    fn Writes(self: view, out: edit List<Use>) { edit out.Push(Use(self, true)); self.Indexes(edit out); }
+}
+fn All(v: view List<Place>, out: edit List<Use>) { for p in v { p.Uses(edit out); } }
+fn AllOf(v: view List<Opnd>, out: edit List<Use>) { for p in v { p.Uses(edit out); } }
+fn Args(v: view List<Arg>, out: edit List<Use>) { for a in v { match a { Arg.Val(o) => { o.Uses(edit out); }, Arg.Ref(p) => { p.Uses(edit out); } } } }
+
+fn Places(i: view Inst, out: edit List<Use>) {
+    edit out.Clear();
+    match i {
+        Inst.Copy(_, p) => { p.Uses(edit out); }, Inst.Take(_, p) => { p.Uses(edit out); }, Inst.Ref(_, p) => { p.Uses(edit out); }, Inst.Peek(_, p) => { p.Uses(edit out); },
+        Inst.Wrap(_, _, p) => { p.Uses(edit out); }, Inst.MakeRegional(_, p) => { p.Uses(edit out); }, Inst.Left(_, p) => { p.Uses(edit out); }, Inst.Hash(_, p) => { p.Uses(edit out); },
+        Inst.Format(_, p) => { p.Uses(edit out); }, Inst.Live(_, p) => { p.Uses(edit out); }, Inst.Tag(_, p) => { p.Uses(edit out); }, Inst.Next(_, p) => { p.Uses(edit out); },
+        Inst.Len(_, p) => { p.Uses(edit out); }, Inst.Pop(_, p) => { p.Uses(edit out); }, Inst.Print(p) => { p.Uses(edit out); }, Inst.Unique(p) => { p.Uses(edit out); },
+        Inst.Alone(_, p) => { p.Uses(edit out); }, Inst.Poll(_, p) => { p.Uses(edit out); }, Inst.Finish(_, p) => { p.Uses(edit out); }, Inst.Lock(_, p) => { p.Uses(edit out); }, Inst.Last(_, p) => { p.Uses(edit out); },
+        Inst.Keep(a, b) => { a.Uses(edit out); b.Uses(edit out); },
+        Inst.Store(p, o) => { p.Writes(edit out); o.Uses(edit out); },
+        Inst.Bin(_, _, a, b, _) => { a.Uses(edit out); b.Uses(edit out); },
+        Inst.Un(_, _, o, _) => { o.Uses(edit out); }, Inst.Cast(_, o, _) => { o.Uses(edit out); }, Inst.Trunc(_, o, _) => { o.Uses(edit out); }, Inst.Br(o, _, _) => { o.Uses(edit out); },
+        Inst.Ret(o) => { o.Uses(edit out); }, Inst.Yield(o) => { o.Uses(edit out); }, Inst.Fault(o) => { o.Uses(edit out); }, Inst.OpenRegion(_, o) => { o.Uses(edit out); }, Inst.Fetch(_, o) => { o.Uses(edit out); },
+        Inst.Eq(_, a, b) => { a.Uses(edit out); b.Uses(edit out); }, Inst.Cmp(_, a, b) => { a.Uses(edit out); b.Uses(edit out); }, Inst.Extend(a, b) => { a.Uses(edit out); b.Uses(edit out); },
+        Inst.Gather(_, v) => { All(v, edit out); }, Inst.Concat(_, v) => { All(v, edit out); },
+        Inst.MakeStruct(_, v) => { AllOf(v, edit out); }, Inst.MakeEnum(_, _, v) => { AllOf(v, edit out); }, Inst.MakeList(_, v) => { AllOf(v, edit out); },
+        Inst.MakeClosure(_, a) => { Args(a, edit out); }, Inst.MakeGen(_, a) => { Args(a, edit out); }, Inst.MakeFuture(_, _, a, _) => { Args(a, edit out); }, Inst.Call(_, _, a) => { Args(a, edit out); }, Inst.CallExt(_, _, a) => { Args(a, edit out); }, Inst.CallC(_, _, a) => { Args(a, edit out); },
+        Inst.Slice(_, p, a, b) => { p.Uses(edit out); a.Uses(edit out); b.Uses(edit out); },
+        Inst.Push(p, o) => { p.Uses(edit out); o.Uses(edit out); }, Inst.Room(_, p, o) => { p.Uses(edit out); o.Uses(edit out); },
+        Inst.Scatter(v, l) => { for p in v { p.Writes(edit out); } edit out.Push(Use(Place(l, []), false)); },
+        Inst.Raw(_, op, p, v) => {
+            if op != "Size" and op != "Align" and not op.StartsWith("Offset") { match p { Some(x) => { x.Uses(edit out); }, None => {} } }
+            AllOf(v, edit out);
+        },
+        _ => {}
+    }
+}
+// El local que la instrucción escribe entero, o -1.
+fn Dst(i: view Inst) -> I64 {
+    return match i {
+        Inst.Const(l, _) => { value: l; }, Inst.Copy(l, _) => { value: l; }, Inst.Take(l, _) => { value: l; }, Inst.Ref(l, _) => { value: l; }, Inst.Bin(l, _, _, _, _) => { value: l; }, Inst.Un(l, _, _, _) => { value: l; },
+        Inst.Cast(l, _, _) => { value: l; }, Inst.Trunc(l, _, _) => { value: l; }, Inst.Eq(l, _, _) => { value: l; }, Inst.Cmp(l, _, _) => { value: l; }, Inst.Hash(l, _) => { value: l; }, Inst.Format(l, _) => { value: l; },
+        Inst.Concat(l, _) => { value: l; }, Inst.MakeStruct(l, _) => { value: l; }, Inst.MakeEnum(l, _, _) => { value: l; }, Inst.MakeList(l, _) => { value: l; }, Inst.MakeClosure(l, _) => { value: l; }, Inst.Static(l, _) => { value: l; },
+        Inst.Peek(l, _) => { value: l; }, Inst.Raw(l, _, _, _) => { value: l; }, Inst.Slice(l, _, _, _) => { value: l; }, Inst.Gather(l, _) => { value: l; }, Inst.Wrap(l, _, _) => { value: l; }, Inst.OpenRegion(l, _) => { value: l; },
+        Inst.MakeRegional(l, _) => { value: l; }, Inst.Room(l, _, _) => { value: l; }, Inst.Left(l, _) => { value: l; }, Inst.MakeFuture(l, _, _, _) => { value: l; }, Inst.Poll(l, _) => { value: l; }, Inst.Finish(l, _) => { value: l; },
+        Inst.Fetch(l, _) => { value: l; }, Inst.Lock(l, _) => { value: l; }, Inst.Last(l, _) => { value: l; }, Inst.MakeGen(l, _) => { value: l; }, Inst.Live(l, _) => { value: l; }, Inst.Tag(l, _) => { value: l; },
+        Inst.Call(l, _, _) => { value: l; }, Inst.CallExt(l, _, _) => { value: l; }, Inst.CallC(l, _, _) => { value: l; }, Inst.Next(l, _) => { value: l; }, Inst.Len(l, _) => { value: l; }, Inst.Alone(l, _) => { value: l; }, Inst.Pop(l, _) => { value: l; },
+        Inst.Store(p, _) => { value: if p.Proj.IsEmpty() then p.Base else -1; },
+        _ => { value: -1; }
+    };
+}
+
+struct Flow { Ids: List<Spot>; ByLocal: Map<I64, List<I64>>; At: Map<I64, List<U64>>; Work: List<I64>; Taken: Map<I64, I64>; Bad: Option<Bad>; }
+fn IsSet(s: view List<U64>, k: view I64) -> Bool { return s[k / 64].ShiftRight(k % 64).BitAnd(1) == 1; }
+extend Flow {
+    fn Of(self: view, s: view Spot) -> List<I64> {
+        var out: List<I64> = [];
+        for k in self.ByLocal.GetOr(s.Base, []) { if Touches(self.Ids[k], s) { edit out.Push(k); } }
+        return out;
+    }
+    // Lo que se sabe al llegar a `to`: la unión de todos los caminos.
+    fn Join(self: edit, to: view I64, s: view List<U64>) {
+        var fresh = false;
+        var changed = false;
+        edit self.At.EditOr(to, [], fn [edit fresh, edit changed, view s](e: edit List<U64>) {
+            if e.IsEmpty() { e = s; fresh = true; }
+            for i in 0..<s.Len() {
+                if s[i].BitAnd(e[i].BitNot()) != 0 { changed = true; }
+                e[i] = e[i].BitOr(s[i]);
+            }
+        });
+        if fresh or (changed and not self.Work.Contains(to)) { edit self.Work.Push(to); }
+    }
+}
+
+// El error de `f`, o un texto vacío: dónde y qué dice.
+pub fn Check(f: view Func) -> String with no_io {
+    var ids: List<Spot> = [];
+    for i in f.Code {
+        match i {
+            Inst.Take(_, p) => {
+                let s = SpotOf(p);
+                if s.Path.Len() == p.Proj.Len() and f.Locals[p.Base].Name.IsSome() and not f.Locals[p.Base].IsRef and not ids.Contains(s) { edit ids.Push(s); }
+            },
+            _ => {}
+        }
+    }
+    if ids.IsEmpty() { return ""; }
+    var byLocal = NewMap<I64, List<I64>>();
+    for k in 0..<ids.Len() { edit byLocal.EditOr(ids[k].Base, [], fn(v: edit) { edit v.Push(k); }); }
+    var start: List<U64> = [];
+    for _ in 0..<(ids.Len() + 63) / 64 { edit start.Push(0); }
+    var targets: List<Bool> = [];
+    for _ in 0..=f.Code.Len() { edit targets.Push(false); }
+    targets[0] = true;
+    for i in f.Code { match i { Inst.Jump(t) => { targets[t] = true; }, Inst.Br(_, a, b) => { targets[a] = true; targets[b] = true; }, _ => {} } }
+    var w = Flow(ids, move byLocal, NewMap<I64, List<U64>>(), [0], NewMap<I64, I64>(), None);
+    edit w.At.Set(0, start);
+    var uses: List<Use> = [];
+    while true {
+        var pc = 0;
+        match edit w.Work.Pop() { Some(x) => { pc = x; }, None => { break; } }
+        var s = w.At.GetOr(pc, []);
+        while pc < f.Code.Len() {
+            Places(f.Code[pc], edit uses);
+            for u in uses {
+                let to = SpotOf(u.At);
+                for k in w.Of(to) {
+                    // Escribir en un campo solo pide que siga estando lo que lo contiene.
+                    if IsSet(s, k) and (not u.Write or w.Ids[k].Path.Len() < to.Path.Len() or u.At.Proj.Len() > to.Path.Len()) {
+                        let sooner = match w.Bad { Some(b) => { value: pc < b.At; }, None => { value: true; } };
+                        if sooner { w.Bad = Some(Bad(pc, k)); }
+                    }
+                }
+            }
+            var whole: Option<Spot> = None;
+            match f.Code[pc] {
+                Inst.Take(_, p) => {
+                    let to = SpotOf(p);
+                    if to.Path.Len() == p.Proj.Len() {
+                        match w.Ids.IndexOf(to) {
+                            Some(k) => {
+                                s[k / 64] = s[k / 64].BitOr(U64(1).ShiftLeft(k % 64));
+                                if not w.Taken.Has(k) { edit w.Taken.Set(k, pc); }
+                            },
+                            None => {}
+                        }
+                    }
+                },
+                Inst.Store(p, _) => { let to = SpotOf(p); if to.Path.Len() == p.Proj.Len() { whole = Some(to); } },
+                _ => {}
+            }
+            let l = Dst(f.Code[pc]);
+            if whole.IsNone() and l >= 0 { whole = Some(Spot(l, [])); }
+            match whole {
+                Some(to) => { for k in w.Of(to) { if w.Ids[k].Path.Len() >= to.Path.Len() { s[k / 64] = s[k / 64].BitAnd(U64(1).ShiftLeft(k % 64).BitNot()); } } },
+                None => {}
+            }
+            var stop = false;
+            match f.Code[pc] {
+                Inst.Jump(t) => { edit w.Join(t, s); stop = true; },
+                Inst.Br(_, a, b) => { edit w.Join(a, s); edit w.Join(b, s); stop = true; },
+                Inst.Ret(_) => { stop = true; },
+                Inst.Fault(_) => { stop = true; },
+                _ => {}
+            }
+            if stop { break; }
+            pc += 1;
+            if targets[pc] { edit w.Join(pc, s); break; }
+        }
+    }
+    match w.Bad {
+        None => { return ""; },
+        Some(b) => {
+            let at = f.Locs[b.At];
+            let from = f.Locs[w.Taken.GetOr(b.Which, 0)];
+            let whole = "`{f.Locals[w.Ids[b.Which].Base].Name.Or("")}`";
+            let name = if w.Ids[b.Which].Path.IsEmpty() then whole else "una parte de {whole}";
+            return "{at} {name}{if at == from then " se entrega con `move` dentro de un bucle: en la segunda vuelta ya no está" else " ya se entregó con `move`"}";
+        }
+    }
+}

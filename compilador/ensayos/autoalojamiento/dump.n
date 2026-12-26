@@ -1,0 +1,243 @@
+// Vuelca tokens y árbol en el mismo texto que `referencia/src/main.rs`.
+use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, Block, Bound, CallBound, Closure, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Members, Param, PatKind, Pattern, Provenance, Span, Stmt, StmtKind, StrPart, TestSpec, Type, TypeKind, With};
+use super.diag.Diag;
+use super.lex.{Part, Tok, Token};
+
+pub struct Out { pub Text: String; }
+
+extend Out {
+    fn Put(self: edit, s: view String) { edit self.Text.Append(s); }
+    fn Quote(self: edit, s: view String) { edit self.Put("\"{s.Replace("\\", "\\\\").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\"", "\\\"")}\""); }
+    fn Sp(self: edit, s: view Span) { edit self.Put("@{s.Start}-{s.End}"); }
+    fn Id(self: edit, i: view Ident) { edit self.Put(" "); edit self.Quote(i.Name); edit self.Sp(i.Span); }
+    fn Ids(self: edit, v: view List<Ident>) { edit self.Put(" ["); for i in v { edit self.Id(i); } edit self.Put("]"); }
+    fn OptId(self: edit, v: view Option<Ident>) { match v { Some(i) => { edit self.Id(i); }, None => { edit self.Put(" -"); } } }
+    fn OptIds(self: edit, v: view Option<List<Ident>>) { match v { Some(i) => { edit self.Ids(i); }, None => { edit self.Put(" -"); } } }
+    fn OptText(self: edit, v: view Option<String>) { edit self.Put(" "); match v { Some(s) => { edit self.Quote(s); }, None => { edit self.Put("-"); } } }
+
+    pub fn Tokens(self: edit, v: view List<Token>) with no_io { for t in v { edit self.Token(t); edit self.Put("\n"); } }
+    fn Token(self: edit, t: view Token) {
+        match t.Tok {
+            Tok.Name(n) => { edit self.Put("n "); edit self.Quote(n); },
+            Tok.Kw(n) => { edit self.Put("k {n}"); },
+            Tok.Int(n) => { edit self.Put("i {n}"); },
+            Tok.Float(n) => { edit self.Put("f {n}"); },
+            Tok.Sym(n) => { edit self.Put("s {n}"); },
+            Tok.Eof => { edit self.Put("eof"); },
+            Tok.Str(p) => {
+                edit self.Put("t(");
+                for x in p {
+                    match x {
+                        Part.Text(s) => { edit self.Quote(s); },
+                        Part.Hole(h) => { edit self.Put("("); for y in h { edit self.Token(y); edit self.Put(","); } edit self.Put(")"); }
+                    }
+                }
+                edit self.Put(")");
+            }
+        }
+        edit self.Put(" {t.Start} {t.End} {t.Nl}");
+    }
+    pub fn Diag(self: edit, d: view Diag) with no_io {
+        edit self.Put("! {d.Code} {d.Start} {d.End} {d.Msg}");
+        match d.Help { Some(h) => { edit self.Put(" = {h}"); }, None => {} }
+        edit self.Put("\n");
+    }
+
+    fn Ty(self: edit, t: view Type) {
+        edit self.Put(" (");
+        match t.Kind {
+            TypeKind.Unit => { edit self.Put("Unit"); },
+            TypeKind.Path(p, a) => { edit self.Put("Path"); edit self.Ids(p); edit self.Tys(a); },
+            TypeKind.Named(n, x) => { edit self.Put("Named"); edit self.Id(n); edit self.Tys(x); },
+            TypeKind.Int(neg, n) => { edit self.Put(if neg and n > 0 then "Int -{n}" else "Int {n}"); },
+            TypeKind.Bool(b) => { edit self.Put("Bool {b}"); },
+            TypeKind.Dyn(b) => { edit self.Put("Dyn"); for x in b { edit self.Bound(x); } },
+            TypeKind.Work(x, w) => { edit self.Put("Work"); edit self.Tys(x); edit self.With(w); }
+        }
+        edit self.Put(")");
+        edit self.Sp(t.Span);
+    }
+    fn Tys(self: edit, v: view List<Type>) { edit self.Put(" ["); for t in v { edit self.Ty(t); } edit self.Put("]"); }
+    fn OptTy(self: edit, v: view Option<Type>) { match v { Some(t) => { edit self.Ty(t); }, None => { edit self.Put(" -"); } } }
+    fn Bound(self: edit, b: view Bound) {
+        match b {
+            Bound.Trait(t) => { edit self.Ty(t); },
+            Bound.Call(c) => {
+                edit self.Put(" (Call {c.Calls}");
+                for i in 0..<c.Params.Len() { edit self.OptId(c.Names[i]); edit self.Put(" {c.Params[i].Mode}"); edit self.Ty(c.Params[i].Type); }
+                edit self.Ty(c.Ret);
+                edit self.Prov(c.Origins);
+                edit self.OptWith(c.With);
+                edit self.Put(")");
+                edit self.Sp(c.Span);
+            }
+        }
+    }
+    fn With(self: edit, w: view With) {
+        edit self.Put(" (With");
+        edit self.Ids(w.Items);
+        for o in w.Ops { edit self.Id(o.Name); edit self.Ids(o.Items); }
+        edit self.Put(")");
+        edit self.Sp(w.Span);
+    }
+    fn OptWith(self: edit, w: view Option<With>) { match w { Some(x) => { edit self.With(x); }, None => { edit self.Put(" -"); } } }
+    fn Prov(self: edit, p: view Provenance) {
+        edit self.OptIds(p.From);
+        edit self.OptIds(p.Later);
+        edit self.Put(" [");
+        for r in p.Retains { edit self.Id(r.What); edit self.Id(r.In); }
+        edit self.Put("]");
+    }
+    fn Generics(self: edit, v: view List<Generic>) { edit self.Put(" <"); for g in v { edit self.Id(g.Name); for b in g.Bounds { edit self.Bound(b); } } edit self.Put(">"); }
+    fn Params(self: edit, v: view List<Param>) {
+        edit self.Put(" [");
+        for p in v { edit self.Id(p.Name); edit self.Put(" {p.Mode}"); edit self.OptTy(p.Type); edit self.OptEx(p.Default); }
+        edit self.Put("]");
+    }
+    fn Fn(self: edit, f: view FnDecl) {
+        edit self.Put(" (Fn");
+        edit self.Id(f.Name);
+        edit self.Put(" {f.Public} {f.IsGen} {f.IsAsync}");
+        edit self.Generics(f.Generics);
+        edit self.Params(f.Params);
+        edit self.OptTy(f.Ret);
+        edit self.Prov(f.Origins);
+        edit self.OptWith(f.With);
+        edit self.OptBlock(f.Body);
+        edit self.Generics(f.Wheres);
+        edit self.OptText(f.External);
+        edit self.OptText(f.Free);
+        match f.Test {
+            Some(t) => {
+                edit self.OptText(t.Fails);
+                match t.Timeout { Some(x) => { edit self.Put(" {x}"); }, None => { edit self.Put(" -"); } }
+                match t.Memory { Some(x) => { edit self.Put(" {x}"); }, None => { edit self.Put(" -"); } }
+                edit self.Sp(t.Span);
+            },
+            None => { edit self.Put(" -"); }
+        }
+        edit self.Put(")");
+        edit self.Sp(f.Span);
+    }
+    fn Members(self: edit, m: view Members) {
+        for a in m.Types { edit self.Id(a.Name); for b in a.Bounds { edit self.Bound(b); } edit self.OptTy(a.Type); }
+        for f in m.Methods { edit self.Fn(f); }
+    }
+    fn Adt(self: edit, a: view AdtDecl) {
+        edit self.Put("(Adt");
+        edit self.Id(a.Name);
+        edit self.Put(" {a.Public}");
+        edit self.Generics(a.Generics);
+        edit self.Ids(a.Derives);
+        match a.Storage { Some(s) => { edit self.Ty(s.Element); edit self.Ids(s.Copy); edit self.Ids(s.Drop); edit self.Sp(s.At); }, None => { edit self.Put(" -"); } }
+        match a.Body {
+            AdtBody.Struct(fs) => {
+                edit self.Put(" Struct");
+                for f in fs {
+                    edit self.Id(f.Name);
+                    edit self.Put(" {f.Public}");
+                    edit self.Ty(f.Type);
+                    match f.Json { Some(j) => { edit self.OptId(j.Name); edit self.Sp(j.Span); }, None => { edit self.Put(" -"); } }
+                }
+            },
+            AdtBody.Enum(vs) => { edit self.Put(" Enum"); for v in vs { edit self.Id(v.Name); edit self.Tys(v.Payload); edit self.Ids(v.Labels); } },
+            AdtBody.Handle(c) => { edit self.Put(" Handle"); edit self.OptText(c); }
+        }
+        edit self.Put(")");
+    }
+    pub fn Decls(self: edit, v: view List<Decl>) with no_io { for d in v { edit self.Decl(d); edit self.Put("\n"); } }
+    fn Decl(self: edit, d: view Decl) {
+        match d {
+            Decl.Fn(f) => { edit self.Fn(f); },
+            Decl.Adt(a) => { edit self.Adt(a); },
+            Decl.Const(n, p, t, e) => { edit self.Put("(Const"); edit self.Id(n); edit self.Put(" {p}"); edit self.Ty(t); edit self.Ex(e); edit self.Put(")"); },
+            Decl.Alias(n, p, t) => { edit self.Put("(Alias"); edit self.Id(n); edit self.Put(" {p}"); edit self.Ty(t); edit self.Put(")"); },
+            Decl.Trait(n, p, g, m) => { edit self.Put("(Trait"); edit self.Id(n); edit self.Put(" {p}"); edit self.Generics(g); edit self.Members(m); edit self.Put(")"); },
+            Decl.Impl(g, tr, t, m) => { edit self.Put("(Impl"); edit self.Generics(g); edit self.Ty(tr); edit self.Ty(t); edit self.Members(m); edit self.Put(")"); },
+            Decl.Extend(t, m) => { edit self.Put("(Extend"); edit self.Ty(t); for f in m { edit self.Fn(f); } edit self.Put(")"); },
+            Decl.Mod(n, p, f, l) => { edit self.Put("(Mod"); edit self.Id(n); edit self.Put(" {p} {f}"); for x in l { edit self.Quote(x); } edit self.Put(")"); },
+            Decl.Use(p, items) => { edit self.Put("(Use {p}"); for i in items { edit self.Ids(i.Path); edit self.Id(i.Alias); } edit self.Put(")"); },
+            Decl.UseExtension(p) => { edit self.Put("(UseExt"); edit self.Ids(p); edit self.Put(")"); }
+        }
+    }
+    fn Block(self: edit, b: view Block) { edit self.Put(" {{"); for s in b.Stmts { edit self.St(s); } edit self.Put("}}"); edit self.Sp(b.Span); }
+    fn OptBlock(self: edit, b: view Option<Block>) { match b { Some(x) => { edit self.Block(x); }, None => { edit self.Put(" -"); } } }
+    fn OptEx(self: edit, e: view Option<Expr>) { match e { Some(x) => { edit self.Ex(x); }, None => { edit self.Put(" -"); } } }
+    fn Exs(self: edit, v: view List<Expr>) { for e in v { edit self.Ex(e); } }
+    fn Ex(self: edit, e: view Expr) {
+        edit self.Put(" (");
+        match e.Kind {
+            ExprKind.Int(n) => { edit self.Put("Int {n}"); },
+            ExprKind.Float(n) => { edit self.Put("Float {n}"); },
+            ExprKind.Bool(b) => { edit self.Put("Bool {b}"); },
+            ExprKind.Unit => { edit self.Put("Unit"); },
+            ExprKind.Str(p) => { edit self.Put("Str"); for x in p { match x { StrPart.Text(s) => { edit self.Quote(s); }, StrPart.Hole(h) => { edit self.Ex(h); } } } },
+            ExprKind.Name(n) => { edit self.Put("Name {n}"); },
+            ExprKind.Generic(x, t) => { edit self.Put("Generic"); edit self.Exs(x); edit self.Tys(t); },
+            ExprKind.List(v) => { edit self.Put("List"); edit self.Exs(v); },
+            ExprKind.Field(x, n) => { edit self.Put("Field"); edit self.Exs(x); edit self.Id(n); },
+            ExprKind.Index(x, i) => { edit self.Put("Index"); edit self.Exs(x); edit self.Exs(i); },
+            ExprKind.Call(x, a) => { edit self.Put("Call"); edit self.Exs(x); for y in a { edit self.OptId(y.Label); edit self.Ex(y.Value); } },
+            ExprKind.Access(m, x) => { edit self.Put("Access {m}"); edit self.Exs(x); },
+            ExprKind.Try(x) => { edit self.Put("Try"); edit self.Exs(x); },
+            ExprKind.Await(x) => { edit self.Put("Await"); edit self.Exs(x); },
+            ExprKind.Neg(x) => { edit self.Put("Neg"); edit self.Exs(x); },
+            ExprKind.Not(x) => { edit self.Put("Not"); edit self.Exs(x); },
+            ExprKind.Bin(o, x, s) => { edit self.Put("Bin {o}"); edit self.Exs(x); edit self.Sp(s); },
+            ExprKind.Range(x, i) => { edit self.Put("Range {i}"); edit self.Exs(x); },
+            ExprKind.If(c, a, b) => { edit self.Put("If"); edit self.Exs(c); edit self.Block(a); edit self.Block(b); },
+            ExprKind.Match(x, a) => { edit self.Put("Match"); edit self.Exs(x); edit self.Arms(a); },
+            ExprKind.Closure(v) => {
+                for c in v {
+                    edit self.Put("Closure {c.IsAsync}");
+                    match c.Captures { Some(k) => { edit self.Put(" ["); for x in k { edit self.Put(" {x.Kind}"); edit self.Id(x.Name); } edit self.Put("]"); }, None => { edit self.Put(" -"); } }
+                    edit self.Params(c.Params);
+                    edit self.OptTy(c.Ret);
+                    edit self.Prov(c.Origins);
+                    edit self.OptWith(c.With);
+                    edit self.Block(c.Body);
+                }
+            }
+        }
+        edit self.Put(")");
+        edit self.Sp(e.Span);
+    }
+    fn Arms(self: edit, v: view List<Arm>) { for a in v { edit self.Pat(a.Pat); edit self.OptEx(a.Guard); edit self.Block(a.Body); edit self.Sp(a.Span); } }
+    fn Pat(self: edit, p: view Pattern) {
+        edit self.Put(" (");
+        match p.Kind {
+            PatKind.Str(s) => { edit self.Put("Str"); edit self.Quote(s); },
+            PatKind.Any => { edit self.Put("Any"); },
+            PatKind.Int(neg, n) => { edit self.Put(if neg and n > 0 then "Int -{n}" else "Int {n}"); },
+            PatKind.Bool(b) => { edit self.Put("Bool {b}"); },
+            PatKind.Bind(m, i) => { edit self.Put("Bind {m}"); edit self.Id(i); },
+            PatKind.Ctor(c, a) => { edit self.Put("Ctor"); edit self.Ids(c); for x in a { edit self.Pat(x); } },
+            PatKind.Unit => { edit self.Put("Unit"); }
+        }
+        edit self.Put(")");
+        edit self.Sp(p.Span);
+    }
+    fn St(self: edit, s: view Stmt) {
+        edit self.Put(" (");
+        match s.Kind {
+            StmtKind.Let(m, n, t, v) => { edit self.Put("Let {m}"); edit self.Id(n); edit self.OptTy(t); edit self.Ex(v); },
+            StmtKind.Assign(a, b) => { edit self.Put("Assign"); edit self.Ex(a); edit self.Ex(b); },
+            StmtKind.Compound(o, a, b, at) => { edit self.Put("Compound {o}"); edit self.Ex(a); edit self.Ex(b); edit self.Sp(at); },
+            StmtKind.Return(v) => { edit self.Put("Return"); edit self.OptEx(v); },
+            StmtKind.Value(v) => { edit self.Put("Value"); edit self.Ex(v); },
+            StmtKind.Yield(v) => { edit self.Put("Yield"); edit self.Ex(v); },
+            StmtKind.If(c, a, b) => { edit self.Put("If"); edit self.Ex(c); edit self.Block(a); edit self.OptBlock(b); },
+            StmtKind.While(c, b) => { edit self.Put("While"); edit self.Ex(c); edit self.Block(b); },
+            StmtKind.For(e, n, i, b) => { edit self.Put("For {e}"); edit self.Id(n); edit self.Ex(i); edit self.Block(b); },
+            StmtKind.Break => { edit self.Put("Break"); },
+            StmtKind.Continue => { edit self.Put("Continue"); },
+            StmtKind.Match(e, a) => { edit self.Put("Match"); edit self.Ex(e); edit self.Arms(a); },
+            StmtKind.Region(n, c, x, b) => { edit self.Put("Region"); edit self.Id(n); edit self.Ex(c); edit self.OptId(x); edit self.Block(b); },
+            StmtKind.Guard(v, n, b) => { edit self.Put("Guard"); edit self.Ex(v); edit self.Id(n); edit self.Block(b); },
+            StmtKind.Block(b) => { edit self.Put("Block"); edit self.Block(b); },
+            StmtKind.Expr(e) => { edit self.Put("Expr"); edit self.Ex(e); }
+        }
+        edit self.Put(")");
+        edit self.Sp(s.Span);
+    }
+}

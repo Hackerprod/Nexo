@@ -1,0 +1,14 @@
+mod diag;
+mod lex;
+use lex.{Tok, Part, Token};
+use std.fs;
+use std.cli;
+
+fn Main() -> Result<(), I64> {
+    let src = fs.ReadText(cli.Require(0)?)?;
+    match lex.LexAll(0, src) {
+        Ok(t) => { Print(t.Len()); },
+        Err(e) => { for d in e { Print("{d.Code} {d.Start} {d.End} {d.Msg}"); } }
+    }
+    return Ok(());
+}

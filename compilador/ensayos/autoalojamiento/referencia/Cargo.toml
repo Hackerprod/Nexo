@@ -1,0 +1,13 @@
+[package]
+name = "referencia"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nexo = { path = "../../.." }
+
+[profile.release]
+debug = false
+
+[workspace]

@@ -1,0 +1,117 @@
+// Árbol sintáctico: el de `ast.rs`. Lo que allí es `Box<T>` es aquí una lista de uno.
+pub struct Span { pub Start: U32; pub End: U32; }
+pub struct Ident { pub Name: String; pub Span: Span; }
+@derive(PartialEq, Format)
+pub enum Mode { View, Edit, Move }
+@derive(PartialEq, Format)
+pub enum CapKind { View, Copy, Edit, Move }
+
+pub enum TypeKind {
+    Unit,
+    Path(List<Ident>, List<Type>),
+    Named(Ident, List<Type>),
+    // Con signo aparte: no hay enteros de 128 bits.
+    Int(Bool, U64),
+    Bool(Bool),
+    Dyn(List<Bound>),
+    Work(List<Type>, With)
+}
+pub struct Type { pub Kind: TypeKind; pub Span: Span; }
+
+@derive(PartialEq, Format)
+pub enum Calls { Many, Edit, Once }
+pub struct CallBound { pub Calls: Calls; pub Params: List<ModeType>; pub Names: List<Option<Ident>>; pub Ret: Type; pub Origins: Provenance; pub With: Option<With>; pub Span: Span; }
+pub struct ModeType { pub Mode: Mode; pub Type: Type; }
+pub enum Bound { Trait(Type), Call(CallBound) }
+pub struct Generic { pub Name: Ident; pub Bounds: List<Bound>; }
+pub struct Assoc { pub Name: Ident; pub Bounds: List<Bound>; pub Type: Option<Type>; }
+pub struct Param { pub Name: Ident; pub Mode: Mode; pub Type: Option<Type>; pub Default: Option<Expr>; }
+
+pub struct FnDecl {
+    pub Name: Ident; pub Public: Bool; pub IsGen: Bool; pub IsAsync: Bool;
+    pub Generics: List<Generic>; pub Params: List<Param>; pub Ret: Option<Type>; pub Origins: Provenance; pub With: Option<With>;
+    pub Body: Option<Block>; pub Wheres: List<Generic>; pub External: Option<String>; pub Free: Option<String>; pub Test: Option<TestSpec>; pub Span: Span;
+}
+pub struct Retain { pub What: Ident; pub In: Ident; }
+pub struct Provenance { pub From: Option<List<Ident>>; pub Later: Option<List<Ident>>; pub Retains: List<Retain>; }
+pub struct TestSpec { pub Fails: Option<String>; pub Timeout: Option<F64>; pub Memory: Option<U64>; pub Span: Span; }
+pub struct Op { pub Name: Ident; pub Items: List<Ident>; }
+pub struct With { pub Items: List<Ident>; pub Ops: List<Op>; pub Span: Span; }
+pub struct Field { pub Name: Ident; pub Public: Bool; pub Type: Type; pub Json: Option<JsonField>; }
+pub struct JsonField { pub Name: Option<Ident>; pub Span: Span; }
+pub struct Variant { pub Name: Ident; pub Payload: List<Type>; pub Labels: List<Ident>; }
+pub enum AdtBody { Struct(List<Field>), Enum(List<Variant>), Handle(Option<String>) }
+pub struct StorageAttr { pub Element: Type; pub Copy: List<Ident>; pub Drop: List<Ident>; pub At: Span; }
+pub struct AdtDecl { pub Name: Ident; pub Public: Bool; pub Generics: List<Generic>; pub Derives: List<Ident>; pub Storage: Option<StorageAttr>; pub Body: AdtBody; }
+pub struct UseItem { pub Path: List<Ident>; pub Alias: Ident; }
+pub struct Members { pub Types: List<Assoc>; pub Methods: List<FnDecl>; }
+
+pub enum Decl {
+    Fn(FnDecl),
+    Adt(AdtDecl),
+    Const(name: Ident, public: Bool, type_: Type, value: Expr),
+    Alias(name: Ident, public: Bool, type_: Type),
+    Trait(name: Ident, public: Bool, generics: List<Generic>, members: Members),
+    Impl(generics: List<Generic>, tr: Type, type_: Type, members: Members),
+    Extend(Type, List<FnDecl>),
+    Mod(name: Ident, public: Bool, foreign: Bool, links: List<String>),
+    Use(public: Bool, items: List<UseItem>),
+    UseExtension(List<Ident>)
+}
+
+pub struct Block { pub Stmts: List<Stmt>; pub Span: Span; }
+@derive(PartialEq, Format)
+pub enum BinOp { Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Eq, Ne, And, Or }
+pub struct Arg { pub Label: Option<Ident>; pub Value: Expr; }
+pub enum StrPart { Text(String), Hole(Expr) }
+pub struct Capture { pub Kind: CapKind; pub Name: Ident; }
+pub struct Closure { pub Captures: Option<List<Capture>>; pub Params: List<Param>; pub Ret: Option<Type>; pub Origins: Provenance; pub With: Option<With>; pub IsAsync: Bool; pub Body: Block; }
+
+pub enum ExprKind {
+    Int(U64),
+    Float(F64),
+    Bool(Bool),
+    Unit,
+    Str(List<StrPart>),
+    Name(String),
+    Generic(List<Expr>, List<Type>),
+    List(List<Expr>),
+    Field(List<Expr>, Ident),
+    Index(List<Expr>, List<Expr>),
+    Call(List<Expr>, List<Arg>),
+    Access(Mode, List<Expr>),
+    Try(List<Expr>),
+    Await(List<Expr>),
+    Neg(List<Expr>),
+    Not(List<Expr>),
+    // Los dos lados en una sola lista.
+    Bin(BinOp, List<Expr>, Span),
+    Range(List<Expr>, Bool),
+    If(List<Expr>, Block, Block),
+    Match(List<Expr>, List<Arm>),
+    Closure(List<Closure>)
+}
+pub struct Expr { pub Kind: ExprKind; pub Span: Span; }
+pub struct Arm { pub Pat: Pattern; pub Guard: Option<Expr>; pub Body: Block; pub Span: Span; }
+pub enum PatKind { Str(String), Any, Int(Bool, U64), Bool(Bool), Bind(Mode, Ident), Ctor(List<Ident>, List<Pattern>), Unit }
+pub struct Pattern { pub Kind: PatKind; pub Span: Span; }
+
+pub enum StmtKind {
+    Let(mutable: Bool, name: Ident, type_: Option<Type>, value: Expr),
+    Assign(Expr, Expr),
+    Compound(BinOp, Expr, Expr, Span),
+    Return(Option<Expr>),
+    Value(Expr),
+    Yield(Expr),
+    If(Expr, Block, Option<Block>),
+    While(Expr, Block),
+    For(edit_: Bool, name: Ident, iter: Expr, body: Block),
+    Break,
+    Continue,
+    Match(Expr, List<Arm>),
+    Region(name: Ident, capacity: Expr, executor: Option<Ident>, body: Block),
+    Guard(value: Expr, name: Ident, body: Block),
+    Block(Block),
+    Expr(Expr)
+}
+pub struct Stmt { pub Kind: StmtKind; pub Span: Span; }

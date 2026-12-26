@@ -1,0 +1,142 @@
+// La IR (`ir.rs`), leída del texto que escribe `referencia ir`.
+use super.ir_inst;
+use super.ir_inst.Inst;
+use std.parse;
+
+pub enum Value { Unit, Bool(Bool), Int(Bool, U64), Float(F64), Str(String) }
+pub enum Opnd { Local(I64), Const(Value) }
+pub enum Proj { Field(I64), Index(Opnd), At(Opnd), Payload(I64, I64) }
+pub struct Place { pub Base: I64; pub Proj: List<Proj>; }
+pub enum Arg { Val(Opnd), Ref(Place) }
+@derive(PartialEq, Format)
+pub enum Bin { Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Eq, Ne, WrapAdd, WrapSub, WrapMul, OverAdd, OverSub, OverMul, And, Or, Xor, Shl, Shr }
+const bins: List<Bin> = comptime [Bin.Add, Bin.Sub, Bin.Mul, Bin.Div, Bin.Rem, Bin.Lt, Bin.Le, Bin.Gt, Bin.Ge, Bin.Eq, Bin.Ne, Bin.WrapAdd, Bin.WrapSub, Bin.WrapMul, Bin.OverAdd, Bin.OverSub, Bin.OverMul, Bin.And, Bin.Or, Bin.Xor, Bin.Shl, Bin.Shr];
+
+pub struct Local { pub Type: I64; pub IsRef: Bool; pub Name: Option<String>; }
+pub struct Func { pub Name: String; pub Params: I64; pub Ret: I64; pub Locals: List<Local>; pub Code: List<Inst>; pub Locs: List<I64>; pub Special: Bool; }
+// Los tipos: su clase, y sus números o partes.
+pub struct TyDef { pub Kind: String; pub Parts: List<List<I64>>; pub Close: Bool; }
+pub struct Program { pub Types: List<TyDef>; pub Funcs: List<Func>; pub Main: I64; }
+
+// Palabras separadas por un espacio, sin copiarlas a una lista.
+pub struct Reader { Src: String; At: I64; }
+extend Reader {
+    fn Word(self: edit) -> String {
+        let from = self.At;
+        while self.At < self.Src.ByteLen() and self.Src.ByteAt(self.At) > 32 { self.At += 1; }
+        let w = self.Src.SliceBytes(from, self.At).Or("");
+        self.At += 1;
+        return w;
+    }
+    pub fn Num(self: edit) -> Result<I64, I64> with no_io {
+        var n = 0;
+        let neg = self.Src.ByteAt(self.At) == 45;
+        if neg { self.At += 1; }
+        while self.At < self.Src.ByteLen() {
+            let b = I64(self.Src.ByteAt(self.At));
+            if b < 48 or b > 57 { break; }
+            n = n * 10 + b - 48;
+            self.At += 1;
+        }
+        self.At += 1;
+        return Ok(if neg then -n else n);
+    }
+    // Con `%20`, `%25` y `%0a` donde había un espacio, un `%` o un salto. `%` a secas es el texto vacío.
+    pub fn Text(self: edit) -> Result<String, I64> with no_io {
+        let w = edit self.Word();
+        if not w.Contains("%") { return Ok(w); }
+        if w == "%" { return Ok(""); }
+        return Ok(w.Replace("%20", " ").Replace("%0a", "\n").Replace("%0d", "\r").Replace("%09", "\t").Replace("%25", "%"));
+    }
+    pub fn Maybe(self: edit) -> Result<Option<I64>, I64> with no_io { let n = edit self.Num()?; return Ok(if n < 0 then None else Some(n)); }
+    pub fn MaybePlace(self: edit) -> Result<Option<Place>, I64> with no_io { if edit self.Num()? == 0 { return Ok(None); } return Ok(Some(edit self.Place()?)); }
+    pub fn Bin(self: edit) -> Result<Bin, I64> with no_io { return Ok(bins[edit self.Num()?]); }
+    pub fn Value(self: edit) -> Result<Value, I64> with no_io {
+        let k = edit self.Word();
+        return Ok(match k {
+            "u" => { value: Value.Unit; },
+            "b" => { value: Value.Bool(edit self.Num()? == 1); },
+            "i" => {
+                let w = edit self.Word();
+                let neg = w.StartsWith("-");
+                var n: U64 = 0;
+                for i in (if neg then 1 else 0)..<w.ByteLen() { n = n * 10 + U64(I64(w.ByteAt(i)) - 48); }
+                value: Value.Int(neg, n);
+            },
+            "f" => { let w = edit self.Word(); value: Value.Float(if w == "inf" then 1.0 / 0.0 else if w == "-inf" then -1.0 / 0.0 else if w == "NaN" then 0.0 / 0.0 else parse.F64(w)?); },
+            _ => { value: Value.Str(edit self.Text()?); }
+        });
+    }
+    pub fn Opnd(self: edit) -> Result<Opnd, I64> with no_io {
+        if self.Src.ByteAt(self.At) == 76 { self.At += 2; return Ok(Opnd.Local(edit self.Num()?)); }
+        self.At += 2;
+        return Ok(Opnd.Const(edit self.Value()?));
+    }
+    pub fn Place(self: edit) -> Result<Place, I64> with no_io {
+        let base = edit self.Num()?;
+        let n = edit self.Num()?;
+        var proj: List<Proj> = [];
+        for i in 0..<n {
+            let k = edit self.Word();
+            edit proj.Push(match k {
+                "F" => { value: Proj.Field(edit self.Num()?); },
+                "I" => { value: Proj.Index(edit self.Opnd()?); },
+                "A" => { value: Proj.At(edit self.Opnd()?); },
+                _ => { value: Proj.Payload(edit self.Num()?, edit self.Num()?); }
+            });
+        }
+        return Ok(Place(base, move proj));
+    }
+    pub fn Places(self: edit) -> Result<List<Place>, I64> with no_io { var out: List<Place> = []; for i in 0..<(edit self.Num()?) { edit out.Push(edit self.Place()?); } return Ok(move out); }
+    pub fn Opnds(self: edit) -> Result<List<Opnd>, I64> with no_io { var out: List<Opnd> = []; for i in 0..<(edit self.Num()?) { edit out.Push(edit self.Opnd()?); } return Ok(move out); }
+    pub fn Args(self: edit) -> Result<List<Arg>, I64> with no_io {
+        var out: List<Arg> = [];
+        for i in 0..<(edit self.Num()?) {
+            if edit self.Word() == "v" { edit out.Push(Arg.Val(edit self.Opnd()?)); } else { edit out.Push(Arg.Ref(edit self.Place()?)); }
+        }
+        return Ok(move out);
+    }
+}
+
+pub fn Load(src: view String) -> Result<Program, I64> with no_io {
+    var r = Reader(src, 0);
+    var p = Program([], [], 0);
+    let types = edit r.Num()?;
+    let funcs = edit r.Num()?;
+    p.Main = edit r.Num()?;
+    for i in 0..<types {
+        let kind = edit r.Word();
+        let close = edit r.Num()? == 1;
+        var parts: List<List<I64>> = [];
+        for k in 0..<(edit r.Num()?) {
+            var one: List<I64> = [];
+            for j in 0..<(edit r.Num()?) { edit one.Push(edit r.Num()?); }
+            edit parts.Push(move one);
+        }
+        edit p.Types.Push(TyDef(kind, move parts, close));
+    }
+    for i in 0..<funcs {
+        let name = edit r.Text()?;
+        let params = edit r.Num()?;
+        let ret = edit r.Num()?;
+        let special = edit r.Num()? == 1;
+        let locals = edit r.Num()?;
+        let size = edit r.Num()?;
+        var f = Func(name, params, ret, [], [], [], special);
+        edit f.Locals.Reserve(locals);
+        edit f.Code.Reserve(size);
+        edit f.Locs.Reserve(size);
+        for k in 0..<locals {
+            let ty = edit r.Num()?;
+            let ref_ = edit r.Num()? == 1;
+            let n = edit r.Text()?;
+            edit f.Locals.Push(Local(ty, ref_, if n == "" then None else Some(n)));
+        }
+        for k in 0..<size {
+            edit f.Locs.Push(edit r.Num()?);
+            edit f.Code.Push(ir_inst.Read(edit r)?);
+        }
+        edit p.Funcs.Push(move f);
+    }
+    return Ok(move p);
+}

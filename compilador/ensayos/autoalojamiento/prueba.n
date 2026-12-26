@@ -1,0 +1,60 @@
+// Lee los archivos de una lista (uno por línea) y vuelca sus tokens o su árbol, o mide.
+//   prueba tokens|arbol lista.txt salida.txt
+//   prueba medir lista.txt vueltas
+mod ast;
+mod diag;
+mod dump;
+mod lex;
+mod parse;
+use std.cli;
+use std.fs;
+use std.parse as numbers;
+use std.time;
+use dump.Out;
+
+fn Main() -> Result<(), I64> {
+    let what = cli.Require(0)?;
+    var sources: List<String> = [];
+    let names = fs.ReadLines(cli.Require(1)?)?;
+    for n in names { edit sources.Push(fs.ReadText(n)?); }
+    if what == "medir" { return Measure(sources, numbers.I64(cli.Require(2)?)?); }
+    var out = Out("");
+    for i in 0..<names.Len() {
+        edit out.Text.Append("== {names[i]}\n");
+        match lex.LexAll(0, sources[i]) {
+            Err(e) => { for d in e { edit out.Diag(d); } },
+            Ok(move t) => {
+                if what == "tokens" { edit out.Tokens(t); } else {
+                    let p = parse.ParseAll(0, move t);
+                    edit out.Decls(p.Decls);
+                    for d in p.Bad { edit out.Diag(d); }
+                }
+            }
+        }
+    }
+    return fs.WriteText(cli.Require(2)?, out.Text);
+}
+
+fn Measure(sources: view List<String>, times: view I64) -> Result<(), I64> {
+    var bytes = 0;
+    for s in sources { bytes += s.ByteLen(); }
+    var bestLex = 0;
+    var bestParse = 0;
+    var tokens = 0;
+    var decls = 0;
+    for round in 0..<times {
+        tokens = 0;
+        decls = 0;
+        let start = time.Ticks();
+        var all: List<List<lex.Token>> = [];
+        for s in sources { match lex.LexAll(0, s) { Ok(move t) => { tokens += t.Len(); edit all.Push(move t); }, Err(_) => {} } }
+        let middle = time.Ticks();
+        var trees: List<parse.Parsed> = [];
+        while true { match edit all.Pop() { Some(move t) => { let p = parse.ParseAll(0, move t); decls += p.Decls.Len(); edit trees.Push(move p); }, None => { break; } } }
+        let end = time.Ticks();
+        if round == 0 or middle - start < bestLex { bestLex = middle - start; }
+        if round == 0 or end - middle < bestParse { bestParse = end - middle; }
+    }
+    Print("{bytes} {tokens} {decls} {bestLex} {bestParse}");
+    return Ok(());
+}

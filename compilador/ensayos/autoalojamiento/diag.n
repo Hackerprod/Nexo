@@ -1,0 +1,7 @@
+// Un error de compilación, como `diag.rs`.
+pub struct Diag { pub File: U32; pub Start: U32; pub End: U32; pub Code: String; pub Msg: String; pub Help: Option<String>; }
+
+pub fn New(file: view U32, start: view I64, end: view I64, code: view String, msg: view String) -> Diag with no_io { return Diag(file, U32(start), U32(end), code, msg, None); }
+extend Diag {
+    pub fn With(self: move, help: view String) -> Diag with no_io { var d = move self; d.Help = Some(help); return move d; }
+}

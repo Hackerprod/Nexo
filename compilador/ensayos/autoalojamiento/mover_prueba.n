@@ -1,0 +1,26 @@
+// mover_prueba lista.txt salida.txt vueltas: un `.ir` por línea.
+mod ir;
+mod ir_inst;
+mod mover;
+use std.cli;
+use std.fs;
+use std.parse;
+use std.time;
+fn Main() -> Result<(), I64> {
+    var all: List<ir.Program> = [];
+    let a = time.Ticks();
+    for n in fs.ReadLines(cli.Require(0)?)? { edit all.Push(ir.Load(fs.ReadText(n)?)?); }
+    let load = time.Ticks() - a;
+    var best = 0;
+    var out = "";
+    let times = parse.I64(cli.Require(2)?)?;
+    for round in 0..<times {
+        out = "";
+        let start = time.Ticks();
+        for p in all { for f in p.Funcs { edit out.Append("{f.Name}: {mover.Check(f)}\n"); } }
+        let spent = time.Ticks() - start;
+        if round == 0 or spent < best { best = spent; }
+    }
+    Print("leer {load / 1000} us, mirar {best / 1000} us");
+    return fs.WriteText(cli.Require(1)?, out);
+}
