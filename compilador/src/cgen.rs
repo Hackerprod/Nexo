@@ -107,7 +107,7 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>], hot
     out.push_str(CORE);
     if python.is_some() { out.push_str(python::RUNTIME); }
     out.push_str("static NX_LOCAL nx_u64 nx_caller;\n");
-    if let Some(plan) = &plan { for f in &plan.slots { out += &hot::slot(program, *f, "static "); } }
+    if let Some(plan) = &plan { out += &hot::slots(program, plan, "static "); }
     for name in &p.externs { let _ = writeln!(out, "#define NX_USE_{}", name.trim_start_matches("nx_")); }
     if !online { out.push_str("#define NX_OFFLINE\n"); }
     for (_, f) in &p.forwards { out.push_str(f); }

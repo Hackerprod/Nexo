@@ -345,8 +345,8 @@ fn runs(p: &Program, plan: &Plan, has: &dyn Fn(F) -> bool) -> String {
     let g = Gen::new(p);
     plan.slots.iter().enumerate().filter(|(_, f)| p.funcs[**f as usize].task.is_some() && has(**f)).map(|(i, f)| format!("{{{i},(void*){},(void*)e{f}}},", g.fname(*f))).collect()
 }
-/// Lo que declara el sitio de `f`.
-pub(super) fn slot(p: &Program, f: F, how: &str) -> String { format!("{how}nx_hot_slot NX_SLOT({});\n", Gen::new(p).fname(f)) }
+/// Lo que declara cada sitio.
+pub(super) fn slots(p: &Program, plan: &Plan, how: &str) -> String { let g = Gen::new(p); plan.slots.iter().map(|f| format!("{how}nx_hot_slot NX_SLOT({});\n", g.fname(*f))).collect() }
 
 /// Una parte del programa en marcha: el ejecutable o lo que trajo un cambio. De cada una se guarda solo lo que lleva, porque un programa que se está
 /// escribiendo cambia cientos de veces. Sus funciones y sus tipos tienen el número del programa que había entonces, y detrás van las funciones que se

@@ -217,6 +217,23 @@ fn other_options_make_other_objects() {
     assert_eq!(build(&[]), one * 2);
 }
 
+/// Escribir el C de un programa grande cuesta menos que comprobarlo. De la 0.8 a la 0.9 creció con el cuadrado de lo que hay, y con 100.000
+/// líneas pasó de medio segundo a siete sin que nada fallara.
+#[test]
+fn writing_a_large_program_costs_less_than_checking_it() {
+    let p = Project::new("escribir");
+    Corpus::new(100_000).write(&p.dir);
+    let main = p.dir.join("main.n");
+    let start = Instant::now();
+    let program = nexo::check::compile(main.to_str().unwrap(), &std::fs::read_to_string(&main).unwrap(), true).unwrap_or_else(|_| panic!("no compila"));
+    let checked = start.elapsed();
+    let start = Instant::now();
+    assert!(nexo::cgen::units::units(&program, 1 << 20, Some("x")).unwrap().len() > 2);
+    let written = start.elapsed();
+    let _ = std::fs::remove_dir_all(&p.dir);
+    assert!(written < checked * 3 / 2, "comprobarlo tarda {checked:?} y escribirlo {written:?}");
+}
+
 /// Lo desmesurado: cuánto puede tardar como mucho en comprobarse, y lo que dice si se rechaza. Los límites son muy
 /// holgados: están para lo que crece sin medida, que antes de tenerlos no acababa.
 #[test]

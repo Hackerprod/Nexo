@@ -73,7 +73,7 @@ pub fn units(p: &Program, limit: usize, hot: Option<&str>) -> Option<Vec<String>
     let mut out = out.into_inner().unwrap();
     // Aparte, porque el nombre cambia con cada letra del programa.
     if let (Some(plan), Some(id)) = (&plan, hot) {
-        let list: String = plan.slots.iter().map(|f| hot::slot(p, *f, "extern ")).collect();
+        let list = hot::slots(p, plan, "extern ");
         let mut w = Writer { split: &split, out: format!("#define NX_UNIT\n{}{}{}\n{}", hot::BEFORE, pieces.threads(), split.files(true), CORE), names: HashMap::new(), lent: HashSet::new() };
         w.line(&(list + &hot::table(p, plan, id, "")), "");
         out.push(w.out);
