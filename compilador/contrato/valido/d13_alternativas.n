@@ -1,0 +1,52 @@
+// D13 §4. `A(x) or B(x)`: varios casos con el mismo cuerpo. Todos dan los mismos nombres.
+//> 11 2 4 5 0
+//> 3 14
+//> uno
+//> dos
+//> nada
+//> largo largo
+//> poco
+//> raro
+//> otro
+//> raro
+//> true false
+//> si 7
+enum Forma { Circulo(I64), Cuadro(I64), Caja(I64, I64), Nombre(String, I64), Vacia }
+enum Arbol { Hoja(I64), Nodo(Option<String>, Option<String>) }
+fn Lado(s: view Forma) -> I64 {
+    match s {
+        Forma.Circulo(r) or Forma.Cuadro(r) or Forma.Caja(_, r) or Forma.Nombre(_, r) => { return r; },
+        Forma.Vacia => { return 0; },
+    }
+}
+fn Crece(s: edit Forma) { match edit s { Forma.Circulo(edit r) or Forma.Caja(_, edit r) => { r += 10; }, Forma.Cuadro(_) or Forma.Nombre(_, _) or Forma.Vacia => { } } }
+fn Elige(t: move Arbol) -> String {
+    return match move t {
+        Arbol.Nodo(Some(move s), _) or Arbol.Nodo(None, Some(move s)) => { value: s; },
+        Arbol.Nodo(None, None) or Arbol.Hoja(_) => { value: "nada"; },
+    };
+}
+fn Mira(t: view Arbol) -> String {
+    match t {
+        // Si la primera entra y la condición dice que no, se prueba la segunda.
+        Arbol.Nodo(Some(s), _) or Arbol.Nodo(_, Some(s)) if s.ByteLen() > 3 => { return "largo {s}"; },
+        Arbol.Hoja(1 or 2 or 3) => { return "poco"; },
+        Arbol.Hoja(-1 or 100) or Arbol.Nodo(None or Some("a" or "b"), None) => { return "raro"; },
+        _ => { return "otro"; },
+    }
+}
+fn Vocal(s: view String) -> Bool { return match s { "a" or "e" or "i" or "o" or "u" => { value: true; }, _ => { value: false; } }; }
+fn Dentro<T: Copy>(a: view Result<T, T>) -> T { match a { Ok(x) or Err(x) => { return x; } } }
+fn Main() {
+    var todas = [Forma.Circulo(1), Forma.Cuadro(2), Forma.Caja(3, 4), Forma.Nombre("n", 5), Forma.Vacia];
+    Crece(edit todas[0]);
+    Print("{Lado(todas[0])} {Lado(todas[1])} {Lado(todas[2])} {Lado(todas[3])} {Lado(todas[4])}");
+    Crece(edit todas[2]);
+    match todas[2] { Forma.Caja(a, b) => { Print("{a} {b}"); }, _ => { } }
+    Print(Elige(Arbol.Nodo(Some("uno"), Some("dos"))));
+    Print(Elige(Arbol.Nodo(None, Some("dos"))));
+    Print(Elige(Arbol.Nodo(None, None)));
+    for t in [Arbol.Nodo(Some("ab"), Some("largo")), Arbol.Hoja(2), Arbol.Hoja(-1), Arbol.Hoja(9), Arbol.Nodo(Some("a"), None)] { Print(Mira(t)); }
+    Print("{Vocal("e")} {Vocal("z")}");
+    Print("{Dentro<String>(Ok("si"))} {Dentro<I64>(Err(7))}");
+}

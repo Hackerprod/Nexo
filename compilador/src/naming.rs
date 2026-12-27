@@ -123,7 +123,7 @@ impl Check {
         match &p.kind {
             // Con mayúscula puede ser una variante sin datos: aquí no se sabe.
             PatKind::Bind(m, n) => if *m != Mode::View || !n.name.starts_with(|c: char| c.is_ascii_uppercase()) { self.name(n, Camel); },
-            PatKind::Ctor(_, ps) => for p in ps { self.pattern(p); },
+            PatKind::Ctor(_, ps) | PatKind::Or(ps) => for p in ps { self.pattern(p); },
             _ => {}
         }
     }

@@ -411,16 +411,22 @@ impl Walk<'_> {
         self.expr(e);
         for a in arms {
             let n = self.vars.len();
-            self.pattern(&a.pat);
+            self.pattern(&a.pat, n);
             if let Some(g) = &a.guard { self.expr(g); }
             self.block(&a.body);
             self.vars.truncate(n);
         }
     }
-    fn pattern(&mut self, p: &Pattern) {
+    /// `from`: desde dónde están en `vars` los nombres de este brazo.
+    fn pattern(&mut self, p: &Pattern, from: usize) {
         match &p.kind {
-            PatKind::Bind(m, n) => if *m == Mode::View && self.noted(n.span).is_some() { self.variants.insert((self.file, n.span.start)); self.use_(n); } else { self.var(n); self.bound.extend(naming::bound(n)); },
-            PatKind::Ctor(path, ps) => { for n in path { self.use_(n); } for p in ps { self.pattern(p); } }
+            PatKind::Bind(m, n) => if *m == Mode::View && self.noted(n.span).is_some() { self.variants.insert((self.file, n.span.start)); self.use_(n); } else {
+                // En `A(x) or B(x)`, `x` es una sola variable.
+                match self.vars[from..].iter().find(|v| v.0 == n.name).map(|v| v.1.clone()) { Some(t) => self.put(&n.name, n.span, t), None => self.var(n) }
+                self.bound.extend(naming::bound(n));
+            },
+            PatKind::Ctor(path, ps) => { for n in path { self.use_(n); } for p in ps { self.pattern(p, from); } }
+            PatKind::Or(ps) => for p in ps { self.pattern(p, from); },
             PatKind::Str(_) | PatKind::Any | PatKind::Int(_) | PatKind::Bool(_) | PatKind::Unit => {}
         }
     }

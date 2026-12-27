@@ -231,6 +231,8 @@ pub enum PatKind {
     Bind(Mode, Ident),
     Ctor(Vec<Ident>, Vec<Pattern>),
     Unit,
+    /// `A(x) or B(x)`: cualquiera de estos, dos o más.
+    Or(Vec<Pattern>),
 }
 #[derive(Clone, Debug)]
 pub struct Pattern { pub kind: PatKind, pub span: Span }

@@ -6,7 +6,10 @@ enum Own { View, Edit, Owned }
 
 /// Patrón normalizado para la exhaustividad.
 #[derive(Clone, Debug)]
-enum Pt { Any, Ctor(usize, Vec<Pt>), /** Número o texto, tal como se escribe. */ Lit(String) }
+enum Pt { Any, Ctor(usize, Vec<Pt>), /** Número o texto, tal como se escribe. */ Lit(String), /** Cualquiera de ellos, y dónde está cada uno. */ Or(Vec<(Pt, Span)>) }
+
+/// Cuántas combinaciones de alternativas con nombres puede tener un caso.
+const WAYS: usize = 256;
 
 struct Bind { name: Ident, mode: Mode, place: Place, ty: T }
 
@@ -43,28 +46,51 @@ impl Lower<'_> {
         let mut rows: Vec<Vec<Pt>> = vec![];
         let mut open = true;
         for arm in arms {
-            self.dead = entry;
-            self.at = arm.pat.span;
-            let (mut fails, mut binds) = (vec![], vec![]);
-            let pt = self.test(&arm.pat, &p, ty, &mut fails, &mut binds)?;
-            for (i, b) in binds.iter().enumerate() {
-                if binds[..i].iter().any(|c| c.name.name == b.name.name) { return self.err(b.name.span, "NX-E0104", format!("`{}` aparece dos veces en el patrón", b.name.name)); }
-            }
+            self.same_names(&arm.pat)?;
+            let ways = self.ways(&arm.pat)?;
             let sc = self.push_scope();
-            if let Some(g) = &arm.guard {
-                let inner = self.push_scope();
-                for b in &binds { self.bind_ref(b, VarKind::View); }
-                self.guard_shape(g)?;
-                let (from, drafted) = (self.code.len(), self.draft.calls.len());
-                if let Some(f) = self.cond(g)? { fails.push(f); }
-                self.guard_effects(from, drafted)?;
-                self.pop_scope(inner);
+            // Por cada manera de entrar en el caso: se prueba, se pregunta la condición y se ponen los mismos nombres.
+            let (mut fails, mut enters, mut quiet) = (vec![], vec![], true);
+            let mut slots: Vec<(Bind, L, VarKind)> = vec![];
+            for (k, pat) in ways.iter().enumerate() {
+                for f in std::mem::take(&mut fails) { self.patch(f); }
+                self.dead = entry;
+                self.at = pat.span;
+                let mut binds = vec![];
+                self.test(pat, &p, ty, &mut fails, &mut binds)?;
+                for (i, b) in binds.iter().enumerate() {
+                    if binds[..i].iter().any(|c| c.name.name == b.name.name) { return self.err(b.name.span, "NX-E0104", format!("`{}` aparece dos veces en el patrón", b.name.name)); }
+                }
+                if let Some(g) = &arm.guard {
+                    let inner = self.push_scope();
+                    for b in &binds { let (l, kind) = self.slot(b, Own::View); self.load(b, l, kind); self.name(b, l, kind); }
+                    self.guard_shape(g)?;
+                    let (from, drafted) = (self.code.len(), self.draft.calls.len());
+                    if let Some(f) = self.cond(g)? { fails.push(f); }
+                    self.guard_effects(from, drafted)?;
+                    self.pop_scope(inner);
+                }
+                if k == 0 && ty != NEVER { self.reached(&rows, arm, ty)?; }
+                for b in binds {
+                    self.at = b.name.span;
+                    self.may_bind(&b, own)?;
+                    let same = slots.iter().find(|s| s.0.name.name == b.name.name).map(|s| (s.0.ty, s.1, s.2));
+                    if let Some((t, ..)) = same && t != b.ty { return self.err(b.name.span, "NX-E1328", format!("`{}` es `{}` aquí y `{}` en otra alternativa del mismo caso", b.name.name, self.n(b.ty), self.n(t))).help2("todas dan los mismos nombres con el mismo tipo; si no, escribe un caso para cada una"); }
+                    let (l, kind) = match same { Some((_, l, kind)) => (l, kind), None => self.slot(&b, own) };
+                    self.load(&b, l, kind);
+                    if same.is_none() { slots.push((b, l, kind)); }
+                }
+                quiet &= self.dead;
+                if k + 1 < ways.len() { enters.push(self.jump()); }
             }
-            if ty != NEVER && !self.useful(&rows, std::slice::from_ref(&pt), &[ty]) {
-                return self.err(arm.pat.span, "NX-E1304", "este caso no se alcanza nunca: los anteriores ya cubren todos sus valores").help2("quítalo, o ponlo antes");
-            }
-            if arm.guard.is_none() { rows.push(vec![pt]); }
-            for b in &binds { self.bind(b, own)?; }
+            for x in enters { self.patch(x); }
+            self.dead = quiet;
+            if arm.guard.is_none() { rows.push(vec![self.covers(&arm.pat)]); }
+            let binds: Vec<Bind> = slots.into_iter().map(|(b, l, kind)| {
+                if b.mode == Mode::Move && !self.c.types.scalar(b.ty) && self.needs_drop(b.ty) { self.cleanup.push(l); }
+                self.name(&b, l, kind);
+                b
+            }).collect();
             // Un brazo que no guarda referencias a lo examinado puede cambiarlo.
             let free = binds.iter().all(|b| b.mode != Mode::Edit && self.c.types.scalar(b.ty));
             if let Some(i) = lent && free { self.borrows[i].place.base = L::MAX; }
@@ -88,7 +114,7 @@ impl Lower<'_> {
         Ok(None)
     }
 
-    fn test(&mut self, pat: &Pattern, p: &Place, ty: T, fails: &mut Vec<usize>, binds: &mut Vec<Bind>) -> Out<Pt> {
+    fn test(&mut self, pat: &Pattern, p: &Place, ty: T, fails: &mut Vec<usize>, binds: &mut Vec<Bind>) -> Out<()> {
         let s = pat.span;
         let wrong = |l: &Self, what: &str| {
             let d = l.diag(s, "NX-E0102", format!("este patrón es de {what} y el valor es `{}`", l.n(ty)));
@@ -98,9 +124,9 @@ impl Lower<'_> {
                 d.help(format!("sus casos son {}", vs.iter().map(name).collect::<Vec<_>>().join(", ")))
             } else { d })
         };
-        Ok(match &pat.kind {
-            PatKind::Any => Pt::Any,
-            PatKind::Unit => { if ty != UNIT && ty != NEVER { return wrong(self, "`()`"); } Pt::Any }
+        match &pat.kind {
+            PatKind::Any => {}
+            PatKind::Unit => { if ty != UNIT && ty != NEVER { return wrong(self, "`()`"); } }
             PatKind::Int(n) => {
                 let Ty::Int(k) = *self.c.types.get(ty) else { return wrong(self, "un entero"); };
                 if *n < k.range().0 || *n > k.range().1 { return self.err(s, "NX-E0107", format!("{n} no cabe en `{}`", k.name())); }
@@ -108,7 +134,6 @@ impl Lower<'_> {
                 self.emit(Inst::Copy(x, p.clone()));
                 self.emit(Inst::Bin(c, Bin::Eq, Opnd::Local(x), Opnd::Const(Const::Int(*n)), ty));
                 fails.push(self.br_false(Opnd::Local(c)));
-                Pt::Lit(n.to_string())
             }
             PatKind::Str(x) => {
                 if ty != STRING { return wrong(self, "texto"); }
@@ -117,7 +142,6 @@ impl Lower<'_> {
                 self.emit(Inst::Eq(c, p.clone(), Place::local(k)));
                 self.emit(Inst::Drop(Place::local(k)));
                 fails.push(self.br_false(Opnd::Local(c)));
-                Pt::Lit(format!("{x:?}"))
             }
             PatKind::Bool(b) => {
                 if ty != BOOL { return wrong(self, "Bool"); }
@@ -125,7 +149,6 @@ impl Lower<'_> {
                 self.emit(Inst::Copy(x, p.clone()));
                 if !b { self.emit(Inst::Un(x, Un::Not, Opnd::Local(x), BOOL)); }
                 fails.push(self.br_false(Opnd::Local(x)));
-                Pt::Ctor(usize::from(*b), vec![])
             }
             PatKind::Bind(m, n) => {
                 if *m == Mode::View && let Some(it @ Item::Variant(a, v)) = self.c.head(self.module, &n.name) { self.c.note(self.file, n.span, crate::notes::Named::Item(it)); return self.ctor(a, v, &[], s, p, ty, fails, binds); }
@@ -133,17 +156,29 @@ impl Lower<'_> {
                     return self.err(s, "NX-E0101", format!("`{}` aquí sería una variable nueva", n.name)).help2(&format!("para la variante escribe `{}.{}`", self.c.adts[*a].decl.name.name, n.name));
                 }
                 binds.push(Bind { name: n.clone(), mode: *m, place: p.clone(), ty });
-                Pt::Any
             }
             PatKind::Ctor(path, ps) => match self.c.resolve_path(self.module, path)? {
                 Item::Variant(a, v) => return self.ctor(a, v, ps, s, p, ty, fails, binds),
                 Item::Adt(_) => return self.err(s, "NX-E0006", "un struct no se descompone en un patrón; ponle un nombre y usa sus campos"),
                 _ => return self.err(s, "NX-E0101", "esto no es una variante"),
             },
-        })
+            // Sin nombres dentro da igual por cuál se entre: se prueban en fila.
+            PatKind::Or(ps) => {
+                let mut ends = vec![];
+                for (i, q) in ps.iter().enumerate() {
+                    if i + 1 == ps.len() { self.test(q, p, ty, fails, binds)?; break; }
+                    let mut miss = vec![];
+                    self.test(q, p, ty, &mut miss, binds)?;
+                    ends.push(self.jump());
+                    for f in miss { self.patch(f); }
+                }
+                for x in ends { self.patch(x); }
+            }
+        }
+        Ok(())
     }
     #[allow(clippy::too_many_arguments)]
-    fn ctor(&mut self, a: usize, v: usize, ps: &[Pattern], s: Span, p: &Place, ty: T, fails: &mut Vec<usize>, binds: &mut Vec<Bind>) -> Out<Pt> {
+    fn ctor(&mut self, a: usize, v: usize, ps: &[Pattern], s: Span, p: &Place, ty: T, fails: &mut Vec<usize>, binds: &mut Vec<Bind>) -> Out<()> {
         let args = match self.c.types.get(ty).clone() {
             Ty::Adt(b, args) if a == b => args,
             _ => return self.err(s, "NX-E0102", format!("este patrón es de `{}` y el valor es `{}`", self.c.adts[a].decl.name.name, self.n(ty))),
@@ -157,17 +192,102 @@ impl Lower<'_> {
             self.emit(Inst::Bin(c, Bin::Eq, Opnd::Local(t), Opnd::Const(Const::Int(v as i128)), I64));
             fails.push(self.br_false(Opnd::Local(c)));
         }
-        let mut sub = vec![];
         let first = binds.len();
         for (i, (x, t)) in ps.iter().zip(parts).enumerate() {
             let mut q = p.clone();
             q.proj.push(Proj::Payload(v as u32, i as u32));
-            sub.push(self.test(x, &q, t, fails, binds)?);
+            self.test(x, &q, t, fails, binds)?;
         }
         if self.c.closes(ty) && let Some(b) = binds[first..].iter().find(|b| b.mode == Mode::Move && !self.c.types.scalar(b.ty)) {
             return self.err(b.name.span, "NX-E0202", format!("`{}` tiene limpieza propia: no se le puede quitar una parte", self.n(ty))).help2("cópiala, o cámbiala por otra con `Replace(edit x, nuevo)`");
         }
-        Ok(Pt::Ctor(v, sub))
+        Ok(())
+    }
+
+    /// La variante a la que se refiere un nombre suelto de un patrón, si es una.
+    fn bare(&self, m: Mode, n: &Ident) -> Option<usize> { if m == Mode::View && let Some(Item::Variant(_, v)) = self.c.head(self.module, &n.name) { Some(v) } else { None } }
+    /// Las variables que pone un patrón ya mirado por `same_names`.
+    fn bound<'p>(&self, p: &'p Pattern, out: &mut Vec<(&'p Ident, Mode)>) {
+        match &p.kind {
+            PatKind::Bind(m, n) => if self.bare(*m, n).is_none() { out.push((n, *m)); },
+            PatKind::Ctor(_, ps) => for q in ps { self.bound(q, out); },
+            PatKind::Or(ps) => self.bound(&ps[0], out),
+            _ => {}
+        }
+    }
+    /// Todas las alternativas ponen los mismos nombres, recibidos igual.
+    fn same_names(&self, p: &Pattern) -> Out<()> {
+        let (PatKind::Ctor(_, ps) | PatKind::Or(ps)) = &p.kind else { return Ok(()) };
+        for q in ps { self.same_names(q)?; }
+        if !matches!(p.kind, PatKind::Or(_)) { return Ok(()); }
+        let all: Vec<Vec<_>> = ps.iter().map(|q| { let mut v = vec![]; self.bound(q, &mut v); v }).collect();
+        for (n, m) in all.iter().flatten() {
+            for (q, own) in ps.iter().zip(&all) {
+                let word = |m: Mode| match m { Mode::View => "sin nada delante", Mode::Edit => "con `edit`", Mode::Move => "con `move`" };
+                match own.iter().find(|x| x.0.name == n.name) {
+                    None => return self.err(q.span, "NX-E1328", format!("esta alternativa no da `{}`, y otra del mismo caso sí", n.name)).help2("todas dan los mismos nombres; donde no haga falta el dato, escribe `_`"),
+                    Some((o, k)) if k != m => return self.err(o.span, "NX-E1328", format!("`{}` se recibe aquí {} y en otra alternativa {}", n.name, word(*k), word(*m))).help2("recíbelo igual en todas"),
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Un caso con alternativas que ponen nombres, separado en patrones que no las tienen.
+    fn ways(&self, p: &Pattern) -> Out<Vec<Pattern>> {
+        let mut names = vec![];
+        self.bound(p, &mut names);
+        if names.is_empty() { return Ok(vec![p.clone()]); }
+        let out = match &p.kind {
+            PatKind::Or(ps) => { let mut out = vec![]; for q in ps { out.extend(self.ways(q)?); } out }
+            PatKind::Ctor(path, ps) => {
+                let mut rows: Vec<Vec<Pattern>> = vec![vec![]];
+                for q in ps {
+                    let each = self.ways(q)?;
+                    if rows.len() * each.len() > WAYS { return self.too_many(p.span); }
+                    rows = rows.iter().flat_map(|r| each.iter().map(|q| { let mut r = r.clone(); r.push(q.clone()); r })).collect();
+                }
+                rows.into_iter().map(|ps| Pattern { kind: PatKind::Ctor(path.clone(), ps), span: p.span }).collect()
+            }
+            _ => vec![p.clone()],
+        };
+        if out.len() > WAYS { return self.too_many(p.span); }
+        Ok(out)
+    }
+    fn too_many<X>(&self, s: Span) -> Out<X> { self.err(s, "NX-E1329", format!("este caso tiene más de {WAYS} combinaciones de alternativas con nombres")).help2("sepáralo en varios casos") }
+    /// Lo que cubre un patrón que ya pasó `test`.
+    fn covers(&self, p: &Pattern) -> Pt {
+        match &p.kind {
+            PatKind::Any | PatKind::Unit => Pt::Any,
+            PatKind::Int(n) => Pt::Lit(n.to_string()),
+            PatKind::Str(x) => Pt::Lit(format!("{x:?}")),
+            PatKind::Bool(b) => Pt::Ctor(usize::from(*b), vec![]),
+            PatKind::Bind(m, n) => self.bare(*m, n).map_or(Pt::Any, |v| Pt::Ctor(v, vec![])),
+            PatKind::Ctor(path, ps) => match self.c.resolve_path(self.module, path) {
+                Ok(Item::Variant(_, v)) => Pt::Ctor(v, ps.iter().map(|q| self.covers(q)).collect()),
+                _ => Pt::Any,
+            },
+            PatKind::Or(ps) => Pt::Or(ps.iter().map(|q| (self.covers(q), q.span)).collect()),
+        }
+    }
+    /// Ni el caso ni ninguna de sus alternativas pueden estar de más.
+    fn reached(&mut self, rows: &[Vec<Pt>], arm: &Arm, ty: T) -> Out<()> {
+        let pt = self.covers(&arm.pat);
+        if !self.useful(rows, std::slice::from_ref(&pt), &[ty]) {
+            return self.err(arm.pat.span, "NX-E1304", "este caso no se alcanza nunca: los anteriores ya cubren todos sus valores").help2("quítalo, o ponlo antes");
+        }
+        // Con condición, la segunda puede servir donde la primera entra y dice que no, si lo que nombran es distinto.
+        let mut names = vec![];
+        self.bound(&arm.pat, &mut names);
+        let again = arm.guard.is_some() && !names.is_empty();
+        for (before, this, at) in splits(&pt) {
+            let mut all = rows.to_vec();
+            if !again { all.extend(before.into_iter().map(|p| vec![p])); }
+            if !self.useful(&all, &[this], &[ty]) {
+                return self.err(at, "NX-E1304", "esta alternativa no se alcanza nunca: lo de antes ya cubre todos sus valores").help2("quítala");
+            }
+        }
+        Ok(())
     }
 
     /// Una guarda no modifica, no se queda con nada y no sale de la función.
@@ -224,36 +344,37 @@ impl Lower<'_> {
         Ok(())
     }
 
-    fn bind_ref(&mut self, b: &Bind, kind: VarKind) {
-        let by_value = kind == VarKind::View && self.c.types.scalar(b.ty);
-        let l = self.local(b.ty, !by_value, Some(b.name.name.clone()));
-        self.emit(if by_value { Inst::Copy(l, b.place.clone()) } else { Inst::Ref(l, b.place.clone()) });
-        self.vars.push(Var { name: b.name.name.clone(), local: l, ty: b.ty, kind: if by_value { VarKind::Let } else { kind } });
-    }
-    fn bind(&mut self, b: &Bind, own: Own) -> Out<()> {
-        self.at = b.name.span;
+    /// ¿Se puede recibir así lo que nombra?
+    fn may_bind(&self, b: &Bind, own: Own) -> Out<()> {
         match b.mode {
-            Mode::View => self.bind_ref(b, VarKind::View),
-            Mode::Edit => {
-                if own == Own::View { return self.err(b.name.span, "NX-E0105", "para modificar lo que hay dentro: `match edit x { … }`"); }
-                self.bind_ref(b, VarKind::Edit);
-            }
-            Mode::Move => {
-                if self.c.types.scalar(b.ty) { self.bind_ref(b, VarKind::View); return Ok(()); }
-                if own != Own::Owned { return self.err(b.name.span, "NX-E1105", "este `match` solo mira el valor, no puede sacarle partes").help2("consúmelo: `match move x { … }`"); }
-                let l = self.local(b.ty, false, Some(b.name.name.clone()));
-                self.emit(Inst::Take(l, b.place.clone()));
-                if self.needs_drop(b.ty) { self.cleanup.push(l); }
-                self.vars.push(Var { name: b.name.name.clone(), local: l, ty: b.ty, kind: VarKind::Let });
-            }
+            Mode::Edit if own == Own::View => self.err(b.name.span, "NX-E0105", "para modificar lo que hay dentro: `match edit x { … }`"),
+            Mode::Move if own != Own::Owned && !self.c.types.scalar(b.ty) => self.err(b.name.span, "NX-E1105", "este `match` solo mira el valor, no puede sacarle partes").help2("consúmelo: `match move x { … }`"),
+            _ => Ok(()),
         }
-        Ok(())
     }
+    /// El local de un nombre, y qué clase de variable es. `own`: `View` en una condición, que solo mira.
+    fn slot(&mut self, b: &Bind, own: Own) -> (L, VarKind) {
+        let scalar = self.c.types.scalar(b.ty);
+        let (by_ref, kind) = match b.mode {
+            Mode::Edit if own != Own::View => (true, VarKind::Edit),
+            _ if scalar => (false, VarKind::Let),
+            Mode::Move if own != Own::View => (false, VarKind::Let),
+            _ => (true, VarKind::View),
+        };
+        (self.local(b.ty, by_ref, Some(b.name.name.clone())), kind)
+    }
+    fn load(&mut self, b: &Bind, l: L, kind: VarKind) {
+        let p = b.place.clone();
+        self.emit(if kind != VarKind::Let { Inst::Ref(l, p) } else if self.c.types.scalar(b.ty) { Inst::Copy(l, p) } else { Inst::Take(l, p) });
+    }
+    fn name(&mut self, b: &Bind, l: L, kind: VarKind) { self.vars.push(Var { name: b.name.name.clone(), local: l, ty: b.ty, kind }); }
 
     /// ¿Acepta `row` algún valor que ninguna fila de `rows` cubre?
     fn useful(&mut self, rows: &[Vec<Pt>], row: &[Pt], tys: &[T]) -> bool {
+        if let Some(rows) = open_rows(rows) { return self.useful(&rows, row, tys); }
         let (Some((head, tail)), Some((&t, rest))) = (row.split_first(), tys.split_first()) else { return rows.is_empty() };
         match head {
+            Pt::Or(ps) => ps.iter().any(|(p, _)| { let row: Vec<Pt> = [p].into_iter().chain(tail).cloned().collect(); self.useful(rows, &row, tys) }),
             Pt::Any => {
                 // Basta con que falte un valor de los que quedan: se prueba cada constructor.
                 let all: Option<Vec<Vec<T>>> = match self.c.types.get(t).clone() {
@@ -289,6 +410,7 @@ impl Lower<'_> {
 
     /// Un valor que ninguna fila cubre, si lo hay.
     fn missing(&mut self, rows: &[Vec<Pt>], tys: &[T]) -> Option<Vec<String>> {
+        if let Some(rows) = open_rows(rows) { return self.missing(&rows, tys); }
         let Some((&t, rest)) = tys.split_first() else { return if rows.is_empty() { Some(vec![]) } else { None } };
         let ctors: Option<Vec<(String, Vec<T>)>> = match self.c.types.get(t).clone() {
             Ty::Bool => Some(vec![("false".into(), vec![]), ("true".into(), vec![])]),
@@ -327,5 +449,39 @@ impl Lower<'_> {
         }
         let sub: Vec<Vec<Pt>> = rows.iter().filter(|r| matches!(r[0], Pt::Any)).map(|r| r[1..].to_vec()).collect();
         self.missing(&sub, rest).map(|w| [vec!["_".to_owned()], w].concat())
+    }
+}
+
+/// Las mismas filas con las alternativas de la primera columna en filas aparte, si las hay.
+fn open_rows(rows: &[Vec<Pt>]) -> Option<Vec<Vec<Pt>>> {
+    fn put(p: &Pt, rest: &[Pt], out: &mut Vec<Vec<Pt>>) {
+        if let Pt::Or(ps) = p { for (p, _) in ps { put(p, rest, out); } } else { out.push([p].into_iter().chain(rest).cloned().collect()); }
+    }
+    if !rows.iter().any(|r| matches!(r.first(), Some(Pt::Or(_)))) { return None; }
+    let mut out = vec![];
+    for r in rows { put(&r[0], &r[1..], &mut out); }
+    Some(out)
+}
+/// Cada alternativa de un patrón: el patrón entero con las que tiene delante, con ella sola, y dónde está.
+fn splits(p: &Pt) -> Vec<(Vec<Pt>, Pt, Span)> {
+    match p {
+        Pt::Or(ps) => {
+            let mut out = vec![];
+            for (i, (q, at)) in ps.iter().enumerate() {
+                let before: Vec<Pt> = ps[..i].iter().map(|x| x.0.clone()).collect();
+                out.push((before.clone(), q.clone(), *at));
+                out.extend(splits(q).into_iter().map(|(b, p, at)| ([before.clone(), b].concat(), p, at)));
+            }
+            out
+        }
+        Pt::Ctor(v, ps) => {
+            let mut out = vec![];
+            for (i, q) in ps.iter().enumerate() {
+                let whole = |x: Pt| { let mut ps = ps.clone(); ps[i] = x; Pt::Ctor(*v, ps) };
+                out.extend(splits(q).into_iter().map(|(b, p, at)| (b.into_iter().map(whole).collect(), whole(p), at)));
+            }
+            out
+        }
+        _ => vec![],
     }
 }

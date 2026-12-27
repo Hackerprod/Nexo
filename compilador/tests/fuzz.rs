@@ -303,9 +303,18 @@ impl Gen {
         let arms: Vec<(String, Vec<T>)> = match &v.ty { T::Opt(t) => vec![("Some".into(), vec![(**t).clone()]), ("None".into(), vec![])], T::Enum(e) => self.enums[*e].iter().enumerate().map(|(k, f)| (format!("E{e}.V{k}"), f.clone())).collect(), _ => unreachable!() };
         self.line(format!("match {word}{} {{", v.name)); self.tab += 1;
         let before: Vec<_> = self.vars.iter().map(|v| v.alive).collect(); let mut dead = vec![false; before.len()];
-        for (head, fields) in arms {
-            let names: Vec<_> = fields.iter().map(|_| self.fresh("b")).collect();
-            let pattern = if names.is_empty() { head } else { format!("{head}({})", names.iter().map(|n| format!("{word}{n}")).collect::<Vec<_>>().join(", ")) };
+        // A veces varios casos comparten el mismo: con un dato del mismo tipo de cada uno, si lo tienen, o sin ninguno.
+        let mut groups: Vec<Vec<(String, Vec<T>)>> = vec![];
+        for a in arms { if !groups.is_empty() && self.r.chance(35) { groups.last_mut().unwrap().push(a); } else { groups.push(vec![a]); } }
+        for group in groups {
+            let shared: Vec<T> = if group.len() > 1 { group[0].1.iter().find(|t| group.iter().all(|g| g.1.contains(t)) && self.r.chance(80)).cloned().into_iter().collect() } else { group[0].1.clone() };
+            let names: Vec<_> = shared.iter().map(|_| self.fresh("b")).collect();
+            let pattern = group.iter().map(|(head, fields)| {
+                let mut parts: Vec<String> = if group.len() > 1 { vec!["_".into(); fields.len()] } else { names.iter().map(|n| format!("{word}{n}")).collect() };
+                if group.len() > 1 && let Some(t) = shared.first() { let all: Vec<_> = (0..fields.len()).filter(|k| fields[*k] == *t).collect(); let k = *self.r.pick(&all); parts[k] = format!("{word}{}", names[0]); }
+                if parts.is_empty() { head.clone() } else { format!("{head}({})", parts.join(", ")) }
+            }).collect::<Vec<_>>().join(" or ");
+            let fields = shared;
             self.open(format!("{pattern} =>"), |g| { for (n, t) in names.iter().zip(&fields) { g.add(n.clone(), t.clone(), mode == Mode::Edit, mode == Mode::Move); g.show(n, t); } g.stmts(2); });
             self.out.pop(); self.out.push_str(",\n");
             for (k, a) in before.iter().enumerate() { dead[k] |= *a && !self.vars[k].alive; self.vars[k].alive = *a; }

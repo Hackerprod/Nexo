@@ -1,0 +1,5 @@
+// D13 §4. Lo que se examina sigue prestado, se entre por donde se entre.
+//! NX-E1105 `v`
+enum V { A(String), B(I64, String), N }
+fn F() { var v = V.B(1, "a"); match v { V.A(s) or V.B(_, s) => { v = V.N; Print(s); }, _ => { } } }
+fn Main() { }

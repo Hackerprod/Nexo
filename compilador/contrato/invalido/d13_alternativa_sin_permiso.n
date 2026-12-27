@@ -1,0 +1,6 @@
+// D13 §4. No se saca nada de lo que solo se mira.
+//! NX-E1105 `x`
+enum V { A(I64), B(String), C(I64, I64), N }
+enum W { A(String), B(I64, String) }
+fn F(w: view W) -> String { match w { W.A(move x) or W.B(_, move x) => { return x; } } }
+fn Main() { }

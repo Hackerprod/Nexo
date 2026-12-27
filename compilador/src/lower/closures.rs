@@ -285,7 +285,7 @@ fn names_arms(e: &Expr, arms: &[Arm], bound: &mut Vec<String>, out: &mut Seen) {
     }
 }
 fn pat_names(p: &Pattern, bound: &mut Vec<String>) {
-    match &p.kind { PatKind::Bind(_, n) => bound.push(n.name.clone()), PatKind::Ctor(_, ps) => for p in ps { pat_names(p, bound) }, _ => {} }
+    match &p.kind { PatKind::Bind(_, n) => bound.push(n.name.clone()), PatKind::Ctor(_, ps) | PatKind::Or(ps) => for p in ps { pat_names(p, bound) }, _ => {} }
 }
 fn names(e: &Expr, bound: &mut Vec<String>, out: &mut Seen) {
     match &e.kind {

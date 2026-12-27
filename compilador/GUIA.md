@@ -432,6 +432,9 @@ fn Main() {
 
 - `match` obliga a tratar todos los casos. También mira números y textos: `"salir" => { … }`, y `_` para el resto. Un
   nombre suelto recoge el valor: `otro => { … }`.
+- Varios casos pueden compartir cuerpo con `or`: `Forma.Circulo(_, r) or Forma.Caja(r, _) => { … }`, `"a" or "e" => { … }`, y también
+  dentro, `Some(1 or 2)`. Todos dan los mismos nombres, con el mismo tipo y recibidos igual. Con una condición detrás, si un caso entra y la
+  condición dice que no, se prueba el siguiente.
 - Cada caso va entre llaves y, si el `match` da un valor, lo entrega con `value:`. Un `if` con valor se escribe
   `if a then 1 else 2`.
 - Los datos de una variante pueden llevar nombre, todos o ninguno. Con él se dan en orden o con etiquetas, como los argumentos de una

@@ -4,6 +4,8 @@
 
 **Nuevo**
 
+- **Varios casos de un `match` pueden compartir cuerpo**: `Op.Suma(x) or Op.Resta(x) => { … }`, también con números y textos y dentro de otros datos. Todos dan
+  los mismos nombres, y uno que no se alcanza nunca se rechaza, como un caso de sobra. Está en la guía, en «Tipos propios».
 - **`nexo check --trust` dice en qué se confía sin comprobarlo**: las librerías de C, los módulos `unsafe mod` del programa y de sus paquetes, y lo que usa
   de la biblioteca que no es Nexo. De cada función, qué hay detrás, qué contrato se le cree, a cuáles llega y quién la llama. Con `--json`, para otro
   programa. Está en la guía, en «En qué se confía sin comprobarlo».

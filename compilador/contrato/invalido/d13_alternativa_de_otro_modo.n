@@ -1,0 +1,5 @@
+// D13 §4. El mismo nombre recibido de dos maneras.
+//! NX-E1328 `x`
+enum V { A(I64), B(String), C(I64, I64), N }
+fn F(v: move V) { match move v { V.A(move x) or V.C(x, _) => { Print(x); }, _ => { } } }
+fn Main() { }

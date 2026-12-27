@@ -1,0 +1,46 @@
+// D13 §4. Un recurso sacado por cualquiera de las alternativas se cierra una vez, también tras un `await`.
+//> tengo 1
+//> cierra 1
+//> tengo 2
+//> cierra 2
+//> tengo 3
+//> cierra 3
+//> tengo 4
+//> cierra 4
+//> cierra 5
+//> suelto
+//> cierra 6
+//> cierra 7
+//> tras esperar 7
+//> 10
+//> cierra 10
+//> no
+//> cierra 11
+use std.task;
+struct Llave { Id: I64; }
+impl Resource for Llave { fn Close(self: edit) { Print("cierra {self.Id}"); } }
+enum Aviso { Una(Llave), Con(I64, Llave), Dos(Option<Llave>, Option<Llave>), Nada }
+fn Toma(m: move Aviso) {
+    match move m {
+        Aviso.Una(move h) or Aviso.Con(_, move h) or Aviso.Dos(Some(move h), _) or Aviso.Dos(None, Some(move h)) => { Print("tengo {h.Id}"); },
+        Aviso.Nada or Aviso.Dos(None, None) => { Print("nada"); },
+    }
+}
+async fn Tarde(m: move Aviso) -> String {
+    return match move m {
+        Aviso.Una(move h) or Aviso.Con(_, move h) => { await task.Yield(); value: "tras esperar {h.Id}"; },
+        _ => { value: "nada"; },
+    };
+}
+fn Main() {
+    Toma(Aviso.Una(Llave(1)));
+    Toma(Aviso.Con(9, Llave(2)));
+    Toma(Aviso.Dos(None, Some(Llave(3))));
+    Toma(Aviso.Dos(Some(Llave(4)), Some(Llave(5))));
+    match Aviso.Con(1, Llave(6)) { Aviso.Una(_) or Aviso.Con(_, _) => { Print("suelto"); }, _ => { } }
+    Print(task.Run(Tarde(Aviso.Con(1, Llave(7)))));
+    for k in 0..<2 {
+        let r = if k == 0 then Aviso.Una(Llave(10)) else Aviso.Con(0, Llave(11));
+        match r { Aviso.Una(h) or Aviso.Con(_, h) if h.Id != 11 => { let f = fn() -> I64 { return h.Id; }; Print(f()); }, _ => { Print("no"); } }
+    }
+}

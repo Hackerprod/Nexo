@@ -1266,6 +1266,14 @@ impl P {
     }
 
     fn pattern(&mut self) -> R<Pattern> {
+        let start = self.start();
+        let first = self.one_pattern()?;
+        if !self.kw("or") { return Ok(first); }
+        let mut all = vec![first];
+        while self.eat_kw("or") { all.push(self.one_pattern()?); }
+        Ok(Pattern { kind: PatKind::Or(all), span: self.span(start) })
+    }
+    fn one_pattern(&mut self) -> R<Pattern> {
         self.enter()?;
         let start = self.start();
         let kind = match self.t().clone() {
