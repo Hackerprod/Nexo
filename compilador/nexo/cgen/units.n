@@ -1,0 +1,498 @@
+// Un programa grande en varios `.c`, para compilarlos a la vez y volver a compilar solo los que cambian. Es `src/cgen/units.rs`, que explica
+// el porqué de cada nombre: el texto de cada uno es la clave de lo ya compilado, así que no puede cambiar porque cambie otra cosa.
+use package.cgen;
+use package.cgen.{Mangle, Pieces};
+use package.ir.{Func, Inst, Program, TyDef};
+
+// Qué es cada nombre: la clase y su número en `Pieces`, todo en uno para que ordenarlos sea ordenar por clase.
+const span: I64 = comptime 1000000000;
+const forward: I64 = comptime 0;
+const type_: I64 = comptime 1;
+const text: I64 = comptime 2;
+const foreign: I64 = comptime 3;
+const helper: I64 = comptime 4;
+const func: I64 = comptime 5;
+const extern: I64 = comptime 6;
+
+struct Split {
+    // Nombre escrito por `cgen.n` -> qué es.
+    names: Map<String, I64>;
+    // De cada `typedef`, su definición, o -1.
+    defined: List<I64>;
+    // Cómo se llama aquí cada función, y cómo se declara cada una de la biblioteca de C.
+    stable: List<String>;
+    externs: List<String>;
+}
+
+@derive(PartialEq, Order)
+struct Part {
+    group: U64;
+    number: U64;
+    func: I64;
+}
+
+// Todos los `.c`, el principal delante. `None`: es pequeño y va mejor en uno.
+pub fn Units(p: view Program, limit: view I64, core: view String, rest: view String) -> Option<List<String>> with no_io {
+    let q = cgen.PiecesOf(p, quick: false);
+    var total = 0;
+    for f in q.Funcs {
+        total += f.Body.ByteLen();
+    }
+    if total < 2 * limit {
+        return None;
+    }
+    var homes = Homes(p);
+    var s = Split(NewMap(), [], StableNames(p, homes), []);
+    let lines = rest.Lines();
+    for x in q.Externs {
+        let said = Declaration(lines, x);
+        if said.IsEmpty() {
+            return None;
+        }
+        edit s.externs.Push(said);
+    }
+    edit s.Know(q);
+    // Lo que C llama para llegar a una closure, y lo que suelta un marco, van con su función.
+    var used = NewMap<String, Bool>();
+    for k in p.Funcs.Len()..<q.Funcs.Len() {
+        var of = -1;
+        var w = Words(0, 0);
+        while of < 0 and edit w.Next(q.Funcs[k].Body) {
+            let id = s.names.GetOr(w.Text(q.Funcs[k].Body), -1);
+            if id >= func * span and id < extern * span {
+                of = id - func * span;
+            }
+        }
+        edit homes.Push(if of < 0 then 0 else homes[of]);
+        var name = "nt_{if of < 0 then q.Funcs[k].Name else s.stable[of]}";
+        while used.Has(name) {
+            edit name.Append("_");
+        }
+        edit used.Set(name, true);
+        edit s.stable.Push(name);
+    }
+
+    // A qué unidad va cada función. No depende del tamaño de los demás archivos mientras el programa no llegue al doble: si dependiera, un
+    // cambio en uno los movería a todos.
+    var sizes: List<I64> = [];
+    for _ in p.Files {
+        edit sizes.Push(0);
+    }
+    for k in 0..<q.Funcs.Len() {
+        sizes[homes[k]] += q.Funcs[k].Body.ByteLen();
+    }
+    let groups = PowerOver(total / limit);
+    var parts: List<Part> = [];
+    for k in 0..<q.Funcs.Len() {
+        let key = Fnv(Relative(p, homes[k]));
+        let own = sizes[homes[k]] / limit;
+        edit parts.Push(if own < 2 then Part(0, key % groups, k) else Part(key, Fnv(s.stable[k]) % PowerOver(own), k));
+    }
+    edit parts.Sort();
+    let threads = if q.Externs.Contains("nx_task_send") then "#define NX_THREADS\n" else "";
+    var out = [s.Main(q, threads, core, lines)];
+    var from = 0;
+    while from < parts.Len() {
+        var funcs: List<I64> = [];
+        var k = from;
+        while k < parts.Len() and parts[k].group == parts[from].group and parts[k].number == parts[from].number {
+            edit funcs.Push(parts[k].func);
+            k += 1;
+        }
+        from = k;
+        edit out.Push("#define NX_UNIT\n{threads}extern const char* const nx_files[];\n#include <stdbool.h>\n{core}extern NX_LOCAL nx_u64 nx_caller;\n{s.Emit(q, funcs, "")}");
+    }
+    return Some(out);
+}
+
+fn PowerOver(n: view I64) -> U64 {
+    var x: U64 = 1;
+    while x < U64(n) {
+        x *= 2;
+    }
+    return x;
+}
+
+fn Fnv(s: view String) -> U64 {
+    var h: U64 = 14695981039346656037;
+    for i in 0..<s.ByteLen() {
+        h = h.BitXor(U64(s.ByteAt(i))).WrappingMul(1099511628211);
+    }
+    return h;
+}
+
+// Con dieciséis cifras.
+fn Hex(n: view U64) -> String {
+    let digits = "0123456789abcdef";
+    var out = "";
+    var i = 60;
+    while i >= 0 {
+        let d = I64(n.ShiftRight(i).BitAnd(15));
+        edit out.Append((digits.SliceBytes(d, d + 1)).Or(""));
+        i -= 4;
+    }
+    return out;
+}
+
+// Un archivo, visto desde la carpeta del principal: así da igual desde dónde se compile.
+fn Relative(p: view Program, file: view I64) -> String {
+    let main = if p.Funcs[p.Main].Locs.IsEmpty() then "" else p.Files[I64(p.Funcs[p.Main].Locs[0].File)].Name;
+    var at = main.ByteLen();
+    while at > 0 and main.ByteAt(at - 1) != 47 and main.ByteAt(at - 1) != 92 {
+        at -= 1;
+    }
+    return p.Files[file].Name.RemovePrefix((main.SliceBytes(0, at)).Or(""));
+}
+
+// El archivo de cada función; el de una de la biblioteca es el de quien la llama primero.
+fn Homes(p: view Program) -> List<I64> {
+    var homes: List<I64> = [];
+    var todo: List<I64> = [];
+    for f in p.Funcs {
+        let file = if f.Locs.IsEmpty() then -1 else I64(f.Locs[0].File);
+        edit homes.Push(if file >= 0 and not p.Files[file].Name.StartsWith("std/") then file else -1);
+        if homes[homes.Len() - 1] >= 0 {
+            edit todo.Push(homes.Len() - 1);
+        }
+    }
+    var next = 0;
+    while next < todo.Len() {
+        let f = todo[next];
+        next += 1;
+        for i in p.Funcs[f].Code {
+            let to = match i {
+                Inst.Call(_, g, _) or Inst.MakeFuture(_, g, _, _) => {
+                    value: g;
+                },
+                Inst.MakeGen(l, _) or Inst.MakeClosure(l, _) => {
+                    value: Made(p, p.Funcs[f], l);
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if to >= 0 and homes[to] < 0 {
+                homes[to] = homes[f];
+                edit todo.Push(to);
+            }
+        }
+    }
+    for edit h in homes {
+        if h < 0 {
+            h = 0;
+        }
+    }
+    return homes;
+}
+
+fn Made(p: view Program, f: view Func, l: view I64) -> I64 {
+    return match p.Types[f.Locals[l].Type] {
+        TyDef.Gen(g, _) or TyDef.Closure(g, _) => {
+            value: g;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// Un nombre para cada función que no depende de las de otros archivos.
+fn StableNames(p: view Program, homes: view List<I64>) -> List<String> {
+    var times = NewMap<String, I64>();
+    var used = NewMap<String, Bool>();
+    var out: List<String> = [];
+    for i in 0..<p.Funcs.Len() {
+        let name = Unnumbered(p.Funcs[i].Name);
+        let key = "{Relative(p, homes[i])}\n{name}";
+        let n = times.GetOr(key, 0) + 1;
+        edit times.Set(key, n);
+        let short = Mangle(name);
+        var said = "nf_{if short.ByteLen() > 48 then (short.SliceBytes(0, 48)).Or("") else short}_{Hex(Fnv("{key}\n{n}"))}";
+        while used.Has(said) {
+            edit said.Append("_");
+        }
+        edit used.Set(said, true);
+        edit out.Push(said);
+    }
+    return out;
+}
+
+// `closure#12`: el número es el orden en todo el programa.
+fn Unnumbered(name: view String) -> String {
+    if not name.Contains("#") {
+        return name;
+    }
+    var out = "";
+    var i = 0;
+    while i < name.ByteLen() {
+        let from = i;
+        while i < name.ByteLen() and name.ByteAt(i) != 35 {
+            i += 1;
+        }
+        edit out.Append((name.SliceBytes(from, i)).Or(""));
+        i += 1;
+        while i < name.ByteLen() and name.ByteAt(i) >= 48 and name.ByteAt(i) <= 57 {
+            i += 1;
+        }
+    }
+    return out;
+}
+
+// Cómo declara la biblioteca de C una de sus funciones, sin `static`; vacío si no la encuentra.
+fn Declaration(lines: view List<String>, name: view String) -> String {
+    let call = "{name}(";
+    for l in lines {
+        if not l.StartsWith("static ") {
+            continue;
+        }
+        let at = (l.IndexOf(call)).Or(-1);
+        if at < 1 or (l.ByteAt(at - 1) != 32 and l.ByteAt(at - 1) != 42) {
+            continue;
+        }
+        let from = if l.StartsWith("static inline ") then 14 else 7;
+        let before = (l.SliceBytes(from, at)).Or("(");
+        if before.Contains("(") or before.Contains("=") {
+            continue;
+        }
+        let rest = (l.SliceBytes(at, l.ByteLen())).Or("");
+        return "{before}{(rest.SliceBytes(0, (rest.IndexOf(")")).Or(0) + 1)).Or("")}";
+    }
+    return "";
+}
+
+// Recorre las palabras de un texto en C que puedan ser un nombre nuestro. Lo que va entre comillas no cuenta.
+struct Words {
+    from: I64;
+    to: I64;
+}
+
+fn IsWord(c: view U8) -> Bool {
+    return (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95 or (c >= 65 and c <= 90);
+}
+
+// n e f s d G K P Q S
+fn Starts(c: view U8) -> Bool {
+    return c == 110 or c == 101 or c == 102 or c == 115 or c == 100 or c == 71 or c == 75 or c == 80 or c == 81 or c == 83;
+}
+
+extend Words {
+    fn Next(self: edit, s: view String) -> Bool {
+        let n = s.ByteLen();
+        var i = self.to;
+        while i < n {
+            let c = s.ByteAt(i);
+            if IsWord(c) {
+                let from = i;
+                while i < n and IsWord(s.ByteAt(i)) {
+                    i += 1;
+                }
+                if i - from > 1 and Starts(c) {
+                    self.from = from;
+                    self.to = i;
+                    return true;
+                }
+            } else if c == 34 or c == 39 {
+                i += 1;
+                while i < n and s.ByteAt(i) != c {
+                    i += if s.ByteAt(i) == 92 then 2 else 1;
+                }
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+        self.to = n;
+        return false;
+    }
+    fn Text(self: view, s: view String) -> String {
+        return (s.SliceBytes(self.from, self.to)).Or("");
+    }
+}
+
+struct Wanted {
+    seen: Map<I64, Bool>;
+    todo: List<I64>;
+}
+
+// Escribe trozos de C cambiando los nombres del programa por los de esta unidad.
+struct Writer {
+    out: String;
+    names: Map<String, I64>;
+}
+
+extend Split {
+    fn Know(self: edit, q: view Pieces) {
+        var types = NewMap<String, I64>();
+        for i in 0..<q.Types.Len() {
+            edit types.Set(q.Types[i].Name, i);
+        }
+        for i in 0..<q.Forwards.Len() {
+            edit self.names.Set(q.Forwards[i].Name, i);
+            if not q.Forwards[i].Also.IsEmpty() {
+                edit self.names.Set(q.Forwards[i].Also, i);
+            }
+            edit self.defined.Push(types.GetOr(q.Forwards[i].Name, -1));
+        }
+        for i in 0..<q.Strings.Len() {
+            edit self.names.Set(q.Strings[i].Name, text * span + i);
+        }
+        for i in 0..<q.Helpers.Len() {
+            edit self.names.Set(q.Helpers[i].Name, helper * span + i);
+        }
+        for i in 0..<q.Foreign.Len() {
+            edit self.names.Set(q.Foreign[i].Name, foreign * span + i);
+        }
+        for i in 0..<q.Funcs.Len() {
+            edit self.names.Set(q.Funcs[i].Name, func * span + i);
+        }
+        for i in 0..<q.Externs.Len() {
+            edit self.names.Set(q.Externs[i], extern * span + i);
+        }
+    }
+    fn Ask(self: view, s: view String, to: edit Wanted) {
+        var w = Words(0, 0);
+        while edit w.Next(s) {
+            let id = self.names.GetOr(w.Text(s), -1);
+            if id >= 0 and not to.seen.Has(id) {
+                edit to.seen.Set(id, true);
+                edit to.todo.Push(id);
+            }
+        }
+    }
+    fn Line(self: view, w: edit Writer, s: view String, end: view String) {
+        var from = 0;
+        var x = Words(0, 0);
+        while edit x.Next(s) {
+            let name = x.Text(s);
+            let id = self.names.GetOr(name, -1);
+            if id < 0 {
+                continue;
+            }
+            edit w.out.Append((s.SliceBytes(from, x.from)).Or(""));
+            from = x.to;
+            let kind = id / span;
+            if kind == func {
+                edit w.out.Append(self.stable[id % span]);
+            } else if kind == extern or kind == foreign {
+                edit w.out.Append(name);
+            } else {
+                var n = w.names.GetOr(name, -1);
+                if n < 0 {
+                    n = w.names.Len();
+                    edit w.names.Set(name, n);
+                }
+                edit w.out.Append("nu_{n}");
+            }
+        }
+        edit w.out.Append((s.SliceBytes(from, s.ByteLen())).Or(""));
+        edit w.out.Append(end);
+        if not w.out.EndsWith("\n") {
+            edit w.out.Append("\n");
+        }
+    }
+    // Lo que se copia en la unidad que lleva esas funciones y, si es la principal, ese texto.
+    fn Emit(self: view, q: view Pieces, funcs: view List<I64>, extra: view String) -> String {
+        var need = Wanted(NewMap(), []);
+        for f in funcs {
+            self.Ask(q.Funcs[f].Signature, edit need);
+            self.Ask(q.Funcs[f].Body, edit need);
+        }
+        self.Ask(extra, edit need);
+        while not need.todo.IsEmpty() {
+            let id = (edit need.todo.Pop()).Or(0);
+            let i = id % span;
+            match id / span {
+                0 => {
+                    let t = self.defined[i];
+                    if t >= 0 {
+                        edit need.seen.Set(type_ * span + t, true);
+                        self.Ask(q.Types[t].Text, edit need);
+                    }
+                },
+                2 => {
+                    self.Ask(q.Strings[i].Text, edit need);
+                },
+                3 => {
+                    self.Ask(q.Foreign[i].Text, edit need);
+                },
+                4 => {
+                    self.Ask(q.Helpers[i].Signature, edit need);
+                    self.Ask(q.Helpers[i].Body, edit need);
+                },
+                5 => {
+                    self.Ask(q.Funcs[i].Signature, edit need);
+                },
+                _ => {}
+            }
+        }
+        var ids = need.seen.Keys();
+        edit ids.Sort();
+        var w = Writer("", NewMap());
+        for id in ids {
+            let i = id % span;
+            match id / span {
+                0 => {
+                    self.Line(edit w, q.Forwards[i].Text, "");
+                },
+                1 => {
+                    self.Line(edit w, q.Types[i].Text, "");
+                },
+                2 => {
+                    self.Line(edit w, q.Strings[i].Text, "");
+                },
+                3 => {
+                    self.Line(edit w, q.Foreign[i].Text, "");
+                },
+                4 => {
+                    self.Line(edit w, "static {q.Helpers[i].Signature}", ";");
+                },
+                5 => {
+                    self.Line(edit w, q.Funcs[i].Signature, ";");
+                },
+                _ => {
+                    self.Line(edit w, self.externs[i], ";");
+                }
+            }
+        }
+        for id in ids {
+            if id / span == helper {
+                self.Line(edit w, "static {q.Helpers[id % span].Signature}", "");
+                self.Line(edit w, q.Helpers[id % span].Body, "");
+            }
+        }
+        for f in funcs {
+            self.Line(edit w, q.Funcs[f].Signature, "");
+            self.Line(edit w, q.Funcs[f].Body, "");
+        }
+        self.Line(edit w, extra, "");
+        return w.out;
+    }
+    fn Main(self: view, q: view Pieces, threads: view String, core: view String, lines: view List<String>) -> String {
+        var out = "#define NX_UNITS\n{threads}{q.Files.RemovePrefix("static ")}{core}NX_LOCAL nx_u64 nx_caller;\n";
+        for x in q.Externs {
+            edit out.Append("#define NX_USE_{x.RemovePrefix("nx_")}\n");
+        }
+        var shared = NewMap<String, Bool>();
+        for x in q.Externs {
+            edit shared.Set(x, true);
+        }
+        // Lo que llaman las demás deja de ser solo de esta.
+        for l in lines {
+            var from = 0;
+            if l.StartsWith("static ") {
+                let at = (l.IndexOf("(")).Or(0);
+                var name = at;
+                while name > 0 and IsWord(l.ByteAt(name - 1)) {
+                    name -= 1;
+                }
+                if shared.Has((l.SliceBytes(name, at)).Or("")) {
+                    from = if l.StartsWith("static inline ") then 14 else 7;
+                }
+            }
+            edit out.Append(if from == 0 then l else (l.SliceBytes(from, l.ByteLen())).Or(""));
+            edit out.Append("\n");
+        }
+        edit out.Append(self.Emit(q, [], "{q.Checks}static int nx_program(void){{{q.Entry}}}"));
+        return out;
+    }
+}

@@ -5,8 +5,8 @@ use super.ir.{Arg, Asked, Bin, Cap, Case, Foreign, Func, Inst, IntKind, Loc, Loc
 use std.math;
 
 struct Reader {
-    Src: String;
-    I: I64;
+    src: String;
+    i: I64;
 }
 
 const bins: List<Bin> = comptime [Bin.Add, Bin.Sub, Bin.Mul, Bin.Div, Bin.Rem, Bin.Lt, Bin.Le, Bin.Gt, Bin.Ge, Bin.Eq, Bin.Ne, Bin.WrapAdd, Bin.WrapSub, Bin.WrapMul, Bin.OverAdd, Bin.OverSub, Bin.OverMul, Bin.And, Bin.Or, Bin.Xor, Bin.Shl, Bin.Shr];
@@ -47,8 +47,8 @@ extend Reader {
     fn Abs(self: edit) -> U64 {
         var n: U64 = 0;
         while true {
-            let b = self.Src.ByteAt(self.I);
-            self.I += 1;
+            let b = self.src.ByteAt(self.i);
+            self.i += 1;
             if b < 48 or b > 57 {
                 return n;
             }
@@ -56,8 +56,8 @@ extend Reader {
         }
     }
     fn Int(self: edit) -> I64 {
-        if self.Src.ByteAt(self.I) == 45 {
-            self.I += 1;
+        if self.src.ByteAt(self.i) == 45 {
+            self.i += 1;
             return -I64(edit self.Abs());
         }
         return I64(edit self.Abs());
@@ -67,9 +67,9 @@ extend Reader {
     }
     fn Text(self: edit) -> String {
         let n = edit self.Int();
-        let from = self.I;
-        self.I = from + n + 1;
-        return (self.Src.SliceBytes(from, from + n)).Or("");
+        let from = self.i;
+        self.i = from + n + 1;
+        return (self.src.SliceBytes(from, from + n)).Or("");
     }
     fn Maybe(self: edit) -> Option<String> {
         if edit self.Bool() {

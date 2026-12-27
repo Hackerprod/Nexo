@@ -1,5 +1,5 @@
 //! El compilador escrito en Nexo, `nexo/`, da lo mismo que el de Rust: tokens, árbol con sus posiciones, errores con su texto y su ayuda,
-//! formato, contratos que faltan y nombres. Se compara con todos los `.n` del repositorio, buenos y malos, y con esos mismos
+//! formato, contratos que faltan y nombres; y, del programa ya comprobado, el mismo C. Se compara con todos los `.n` del repositorio, buenos y malos, y con esos mismos
 //! estropeados al azar.
 //!
 //! `NEXO_FUZZ=N` cambia cuántos se estropean y `NEXO_SEMILLA=N` por dónde empieza.
@@ -13,6 +13,12 @@ use std::process::Command;
 mod volcado;
 #[path = "autoalojamiento/ir.rs"]
 mod ir;
+#[path = "generadores/bucles.rs"]
+mod bucles;
+#[path = "generadores/tipos.rs"]
+mod tipos;
+#[path = "generadores/prestamos.rs"]
+mod prestamos;
 use volcado::Out;
 
 fn here() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
@@ -107,11 +113,8 @@ fn same(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
 #[test]
 fn every_program_in_the_repository() { same("todos", compiled, &corpus()); }
 
-/// Lo que escribe el emisor de Rust sin las copias rápidas de los bucles, que en Nexo faltan, y sin el runtime, que es el mismo.
+/// Lo que escribe el emisor de Rust, sin el runtime, que es el mismo.
 fn c_of(p: &nexo::ir::Program) -> String {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    // SAFETY: solo se llama desde pruebas que no miran el entorno mientras tanto.
-    ONCE.call_once(|| unsafe { std::env::set_var("NEXO_BUCLES", "0") });
     let mut out = nexo::cgen::generate(p);
     for parts in [&["core", "raw"][..], &["std", "task", "tls", "net", "process"]] {
         let text: String = parts.iter().map(|n| std::fs::read_to_string(here().join(format!("rt/nx_{n}.h"))).unwrap()).collect();
@@ -120,7 +123,7 @@ fn c_of(p: &nexo::ir::Program) -> String {
     out
 }
 /// Compara el C que escriben los dos de cada programa bueno, que se da ya comprobado.
-fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
+fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf], parts: bool) {
     let dir = folder(name);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let (order, dir, next) = (&order, &dir, &next);
@@ -134,11 +137,11 @@ fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
                 let to = dir.join(format!("{i}.ir"));
                 std::fs::write(&to, ir::program(&p)).unwrap();
                 list += &format!("{}\n", to.display());
-                want.push((path, to, c_of(&p)));
+                want.push((path, to, if parts { nexo::cgen::units::units(&p, 4000, None).unwrap_or_default().join("//-----\n") } else { c_of(&p) }));
             }
             let at = dir.join(format!("{k}.txt"));
             std::fs::write(&at, list).unwrap();
-            let o = order().env("NEXO_RT", dir).arg("c").arg(&at).output().unwrap();
+            let o = order().env("NEXO_RT", if parts { here().join("rt") } else { dir.clone() }).arg(if parts { "c-partes" } else { "c" }).arg(&at).output().unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             let n = want.len();
             (n, want.into_iter().filter_map(|(path, to, want)| {
@@ -159,11 +162,35 @@ fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
 }
 
 #[test]
-fn the_same_c() { same_c("c", compiled, &corpus()); }
+fn the_same_c() { same_c("c", compiled, &corpus(), false); }
 
-/// Los dos motores dan lo mismo: con `nexo run`, uno de cada ocho.
+/// Lo mismo repartido en varios `.c`, que es como se construye con `--debug` un programa grande: uno de cada seis, con el runtime de verdad.
 #[test]
-fn the_interpreter_agrees() { same("interpretado", interpreted, &corpus().into_iter().step_by(8).collect::<Vec<_>>()); }
+fn the_same_c_in_parts() { same_c("c-partes", compiled, &corpus().into_iter().step_by(6).collect::<Vec<_>>(), true); }
+
+/// Lo mismo con programas al azar: de tipos de toda clase, de bucles que cuentan y de préstamos.
+#[test]
+fn the_same_c_of_random_programs() {
+    let (dir, first, count) = (folder("azar"), number("NEXO_SEMILLA", 1), number("NEXO_FUZZ", 300));
+    let files: Vec<_> = (first..first + count).map(|seed| {
+        let text = match seed % 3 {
+            0 => tipos::Gen::program(seed),
+            1 => bucles::Gen::program(seed, 24),
+            _ => { let case = prestamos::Lend::case(seed); let call = prestamos::Lend::call(seed, case.starts_with("async")); format!("{}{case}fn Main() {{\n{call}}}\n", prestamos::LENT) }
+        };
+        let p = dir.join(format!("{seed}.n"));
+        std::fs::write(&p, text).unwrap();
+        p
+    }).collect();
+    same_c("c-azar", compiled, &files, false);
+}
+
+/// Los dos motores dan lo mismo: con `nexo run`, uno de cada ocho, y el C, uno de cada cuarenta.
+#[test]
+fn the_interpreter_agrees() {
+    same("interpretado", interpreted, &corpus().into_iter().step_by(8).collect::<Vec<_>>());
+    same_c("c-interpretado", interpreted, &corpus().into_iter().step_by(40).collect::<Vec<_>>(), false);
+}
 
 /// Programas estropeados: un token quitado, repetido o cambiado por otro, comentarios y saltos en medio, y contratos quitados.
 #[test]
@@ -247,13 +274,15 @@ fn measure_c() {
     std::fs::write(&at, ir::program(&p)).unwrap();
     std::fs::write(&list, at.display().to_string() + "\n").unwrap();
     let size = c_of(&p).len();
-    let mut rust: Vec<u128> = (0..15).map(|_| { let start = std::time::Instant::now(); std::hint::black_box(nexo::cgen::generate(&p)); start.elapsed().as_micros() }).collect();
+    let time = |f: &dyn Fn()| -> Vec<u128> { (0..15).map(|_| { let start = std::time::Instant::now(); f(); start.elapsed().as_micros() }).collect() };
+    let rust = [time(&|| { std::hint::black_box(nexo::cgen::generate(&p)); }), time(&|| { std::hint::black_box(nexo::cgen::units::units(&p, 200_000, None)); })];
     let o = compiled().env("NEXO_RT", here().join("rt")).arg("c-tiempos").arg(&list).output().unwrap();
     assert!(o.status.success());
-    let given: Vec<(u128, usize)> = String::from_utf8(o.stdout).unwrap().lines().map(|l| { let (a, b) = l.split_once(' ').unwrap(); (a.parse::<u128>().unwrap() / 1000, b.parse().unwrap()) }).collect();
-    let mut nexo: Vec<u128> = given.iter().map(|x| x.0).collect();
+    let given: Vec<Vec<u128>> = String::from_utf8(o.stdout).unwrap().lines().map(|l| l.split(' ').take(2).map(|x| x.parse::<u128>().unwrap() / 1000).collect()).collect();
     println!("{size} bytes de C, sin contar el runtime");
-    for (who, t) in [("Rust", &mut rust), ("Nexo", &mut nexo)] { t.sort(); println!("{who}: mediana {:.1} ms, p95 {:.1} ms", t[t.len() / 2] as f64 / 1e3, t[(t.len() * 95).div_ceil(100) - 1] as f64 / 1e3); }
+    for (k, what) in ["en uno", "en varios"].iter().enumerate() {
+        for (who, mut t) in [("Rust", rust[k].clone()), ("Nexo", given.iter().map(|x| x[k]).collect())] { t.sort(); println!("{what}, {who}: mediana {:.1} ms, p95 {:.1} ms", t[t.len() / 2] as f64 / 1e3, t[(t.len() * 95).div_ceil(100) - 1] as f64 / 1e3); }
+    }
 }
 
 #[test]

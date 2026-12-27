@@ -1,6 +1,8 @@
 // El C de cada instrucción.
 use package.ast.Mode;
 use package.cgen;
+use package.cgen.flow;
+use extension package.cgen.fast.Gen;
 use package.cgen.{CString, FloatLiteral, Function, Gen, IntC, IntLiteral, Named, Wait};
 use package.ir.{Arg, Bin, Func, Inst, IntKind, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
 use package.cgen.types.ShortName;
@@ -14,20 +16,20 @@ pub struct Val {
 
 // Un lugar ya escrito y su tipo.
 struct Spot {
-    Text: String;
+    text: String;
     Type: I64;
 }
 
 // Los argumentos de una llamada y lo que hay que vaciar después de hacerla.
 struct Given {
-    List: List<String>;
-    After: String;
+    list: List<String>;
+    after: String;
 }
 
 extend Given {
     fn Joined(self: view) -> String {
         var out = "";
-        for x in self.List {
+        for x in self.list {
             if not out.IsEmpty() {
                 edit out.Append(",");
             }
@@ -234,8 +236,10 @@ extend Gen {
     fn Place(self: edit, p: view Program, x: view Place, at: view String) -> Spot {
         var s = self.Base(p, x.Base);
         var t = self.TypeOf(p, x.Base);
-        for step in x.Proj {
-            match step {
+        for k in 0..<x.Proj.Len() {
+            // Si los elementos ya están a mano, dónde.
+            let near = if self.Near.IsEmpty() then "" else self.AtHand(x, k);
+            match x.Proj[k] {
                 Proj.Field(i) => {
                     match p.Types[t] {
                         TyDef.Struct(_, fields, _) => {
@@ -275,20 +279,30 @@ extend Gen {
                     }
                 },
                 Proj.Index(o) => {
-                    let z = edit self.Element(p, o, true, s, t, at);
-                    s = z.Text;
+                    let z = edit self.Element(p, o, true, s, near, t, at);
+                    s = z.text;
                     t = z.Type;
                 },
                 Proj.At(o) => {
-                    let z = edit self.Element(p, o, false, s, t, at);
-                    s = z.Text;
+                    let z = edit self.Element(p, o, false, s, near, t, at);
+                    s = z.text;
                     t = z.Type;
                 }
             }
         }
         return Spot(s, t);
     }
-    fn Element(self: edit, p: view Program, o: view Opnd, checked: view Bool, s: view String, t: view I64, at: view String) -> Spot {
+    pub fn PlaceText(self: edit, p: view Program, x: view Place, at: view String) -> String with no_io {
+        return (edit self.Place(p, x, at)).text;
+    }
+    pub fn Either(self: edit, p: view Program, c: view flow.Choice) with no_io {
+        let t = self.TypeOf(p, c.Dst);
+        let when = edit self.Val(p, c.If, t);
+        let yes = edit self.Val(p, c.Yes, t);
+        let no = edit self.Val(p, c.No, t);
+        edit self.O.Append("{self.Base(p, c.Dst)}=NX_EITHER({when.Text})?{yes.Text}:{no.Text};\n");
+    }
+    fn Element(self: edit, p: view Program, o: view Opnd, checked: view Bool, s: view String, near: view String, t: view I64, at: view String) -> Spot {
         let index = match o {
             Opnd.Const(Value.Int(n)) => {
                 value: IntLiteral(IntKind.I64, n);
@@ -339,7 +353,7 @@ extend Gen {
                     edit self.O.Append("if(NX_UNLIKELY({self.Sum(o)}(nx_u64)({index})>=(nx_u64){len})){fail}");
                     edit self.Settle(o);
                 }
-                return Spot("{s}.{if size.IsEmpty() then "p" else "a"}[{index}]", e);
+                return Spot(if near.IsEmpty() then "{s}.{if size.IsEmpty() then "p" else "a"}[{index}]" else "{near}[{index}]", e);
             },
             _ => {
                 Fail("elemento de {self.Names[t]}");
@@ -352,11 +366,11 @@ extend Gen {
             match args[i] {
                 Arg.Val(o) => {
                     let v = edit self.Val(p, o, if i < types.Len() then types[i] else self.OpndType(p, o));
-                    edit out.After.Append(self.Emptied(p, v));
-                    edit out.List.Push(v.Text);
+                    edit out.after.Append(self.Emptied(p, v));
+                    edit out.list.Push(v.Text);
                 },
                 Arg.Ref(q) => {
-                    edit out.List.Push("&{(edit self.Place(p, q, at)).Text}");
+                    edit out.list.Push("&{(edit self.Place(p, q, at)).text}");
                 }
             }
         }
@@ -394,21 +408,21 @@ extend Gen {
             },
             Inst.Copy(_, q) => {
                 let s = edit self.Place(p, q, at);
-                return "{d}={edit self.Copied(p, s.Type, s.Text)};";
+                return "{d}={edit self.Copied(p, s.Type, s.text)};";
             },
             Inst.Take(_, q) => {
                 let s = edit self.Place(p, q, at);
-                return "{d}={s.Text};{self.Cleared(p, s.Type, s.Text)}";
+                return "{d}={s.text};{self.Cleared(p, s.Type, s.text)}";
             },
             Inst.Store(q, o) => {
                 let s = edit self.Place(p, q, at);
                 let v = edit self.Val(p, o, s.Type);
-                return "{s.Text}={v.Text};{self.Emptied(p, v)}";
+                return "{s.text}={v.Text};{self.Emptied(p, v)}";
             },
             Inst.Ref(_, q) => {
                 let s = edit self.Place(p, q, at);
                 // La vista exclusiva de una tabla es la tabla, con otro nombre de tipo.
-                return "{self.Variable(l)}={if t == s.Type then "" else "({self.Names[t]}*)"}&{s.Text};";
+                return "{self.Variable(l)}={if t == s.Type then "" else "({self.Names[t]}*)"}&{s.text};";
             },
             Inst.Slice(_, q, a, n) => {
                 let s = edit self.Place(p, q, at);
@@ -421,31 +435,31 @@ extend Gen {
                     }
                 };
                 let first = if Zero(a) then "" else "+{(edit self.Val(p, a, self.Firsts[2])).Text}";
-                return "{d}.p={s.Text}.{from}{first};{d}.n={(edit self.Val(p, n, self.Firsts[2])).Text};";
+                return "{d}.p={s.text}.{from}{first};{d}.n={(edit self.Val(p, n, self.Firsts[2])).Text};";
             },
             Inst.Static(_, g) => {
                 let list = edit self.Table(p, g);
                 return "{self.Variable(l)}=({self.Names[p.Funcs[g].Ret]}*)&{list};";
             },
             Inst.Peek(_, q) => {
-                return "{self.Variable(l)}={(edit self.Place(p, q, at)).Text};";
+                return "{self.Variable(l)}={(edit self.Place(p, q, at)).text};";
             },
             Inst.Gather(_, parts) => {
                 let b = if self.Framed then "s->b{l}" else "b{l}";
                 var set = "";
                 for i in 0..<parts.Len() {
-                    edit set.Append("{b}.f{i}={(edit self.Place(p, parts[i], at)).Text};");
+                    edit set.Append("{b}.f{i}={(edit self.Place(p, parts[i], at)).text};");
                 }
                 return "{set}{self.Variable(l)}=&{b};";
             },
             Inst.Wrap(_, k, q) => {
                 let b = if self.Framed then "s->b{l}" else "b{l}";
-                return "{b}.tag={k};{b}.u.v{k}.f0={(edit self.Place(p, q, at)).Text};{self.Variable(l)}=&{b};";
+                return "{b}.tag={k};{b}.u.v{k}.f0={(edit self.Place(p, q, at)).text};{self.Variable(l)}=&{b};";
             },
             Inst.Scatter(parts, from) => {
                 var out = "";
                 for i in 0..<parts.Len() {
-                    edit out.Append("{(edit self.Place(p, parts[i], at)).Text}={self.Base(p, from)}.f{i};");
+                    edit out.Append("{(edit self.Place(p, parts[i], at)).text}={self.Base(p, from)}.f{i};");
                 }
                 return out;
             },
@@ -453,15 +467,15 @@ extend Gen {
                 return "{d}=nx_region_open({at},{edit self.Loose(p, o)});";
             },
             Inst.MakeRegional(_, q) => {
-                return "{d}.f0.p=0;{d}.f0.n={d}.f0.c=0;{d}.r={(edit self.Place(p, q, at)).Text};";
+                return "{d}.f0.p=0;{d}.f0.n={d}.f0.c=0;{d}.r={(edit self.Place(p, q, at)).text};";
             },
             Inst.Room(_, q, n) => {
                 let s = edit self.Place(p, q, at);
                 let more = edit self.Loose(p, n);
-                return "{d}={self.Room(p, s.Type, s.Text, more)};";
+                return "{d}={self.Room(p, s.Type, s.text, more)};";
             },
             Inst.Left(_, q) => {
-                return "{d}=(nx_i64)nx_region_left({(edit self.Place(p, q, at)).Text});";
+                return "{d}=(nx_i64)nx_region_left({(edit self.Place(p, q, at)).text});";
             },
             Inst.Raw(_, op, q, v) => {
                 return edit self.Raw(p, d, t, op, q, v, at);
@@ -471,7 +485,7 @@ extend Gen {
                     return "";
                 }
                 let s = edit self.Place(p, q, at);
-                return "{edit self.Dropped(p, s.Type, s.Text)}{self.Cleared(p, s.Type, s.Text)}";
+                return "{edit self.Dropped(p, s.Type, s.text)}{self.Cleared(p, s.Type, s.text)}";
             },
             Inst.Bin(_, op, a, b, k) => {
                 let v = (edit self.Val(p, a, k)).Text;
@@ -510,34 +524,34 @@ extend Gen {
             Inst.Eq(_, a, b) => {
                 let v = edit self.Place(p, a, at);
                 let w = edit self.Place(p, b, at);
-                return "{d}={edit self.Equal(p, v.Type, v.Text, w.Text)};";
+                return "{d}={edit self.Equal(p, v.Type, v.text, w.text)};";
             },
             Inst.Cmp(_, a, b) => {
                 let v = edit self.Place(p, a, at);
                 let w = edit self.Place(p, b, at);
-                return "{d}={edit self.Compared(p, v.Type, v.Text, w.Text)};";
+                return "{d}={edit self.Compared(p, v.Type, v.text, w.text)};";
             },
             Inst.Hash(_, q) => {
                 let s = edit self.Place(p, q, at);
-                return "{{nx_u64 h=NX_HASH_SEED;{edit self.Hashed(p, s.Type, s.Text)}{d}=nx_hash_end(h);}}";
+                return "{{nx_u64 h=NX_HASH_SEED;{edit self.Hashed(p, s.Type, s.text)}{d}=nx_hash_end(h);}}";
             },
             Inst.Format(_, q) => {
                 let s = edit self.Place(p, q, at);
                 match p.Types[s.Type] {
                     TyDef.String => {
-                        return "{d}=nx_str_copy(&{s.Text});";
+                        return "{d}=nx_str_copy(&{s.text});";
                     },
                     TyDef.Bool => {
-                        return "{d}={s.Text}?(nx_str)NX_STR(\"true\"):(nx_str)NX_STR(\"false\");";
+                        return "{d}={s.text}?(nx_str)NX_STR(\"true\"):(nx_str)NX_STR(\"false\");";
                     },
                     TyDef.Int(IntKind.U64) => {
-                        return "{d}=nx_str_u64({s.Text});";
+                        return "{d}=nx_str_u64({s.text});";
                     },
                     TyDef.Int(_) => {
-                        return "{d}=nx_str_i64({s.Text});";
+                        return "{d}=nx_str_i64({s.text});";
                     },
                     _ => {
-                        return "{{nx_sb b={{0}};{edit self.Format(p, s.Type, s.Text, "&b")}{d}=nx_sb_done(&b);}}";
+                        return "{{nx_sb b={{0}};{edit self.Format(p, s.Type, s.text, "&b")}{d}=nx_sb_done(&b);}}";
                     }
                 }
             },
@@ -547,7 +561,7 @@ extend Gen {
                 }
                 var slots = "";
                 for i in 0..<parts.Len() {
-                    edit slots.Append("a[{i}]=&{(edit self.Place(p, parts[i], at)).Text};");
+                    edit slots.Append("a[{i}]=&{(edit self.Place(p, parts[i], at)).text};");
                 }
                 return "{{const nx_str* a[{parts.Len()}];{slots}{d}=nx_str_concat({parts.Len()},a);}}";
             },
@@ -614,21 +628,21 @@ extend Gen {
                     }
                 }
                 let g = edit self.Args(p, args, types, at);
-                return "{Each(g, "{d}.c")}{g.After}";
+                return "{Each(g, "{d}.c")}{g.after}";
             },
             Inst.MakeGen(_, args) => {
                 let f = GenOf(p, t);
                 let g = edit self.Args(p, args, LocalTypes(p, f), at);
-                return "{d}=(G{f}*)nx_zalloc(sizeof(G{f}));{Each(g, "{d}->l")}{g.After}";
+                return "{d}=(G{f}*)nx_zalloc(sizeof(G{f}));{Each(g, "{d}->l")}{g.after}";
             },
             Inst.Live(_, q) => {
                 let s = edit self.Place(p, q, at);
                 match p.Types[s.Type] {
                     TyDef.Struct(_, _, true) or TyDef.Enum(_, _, true) => {
-                        return "{d}={s.Text}.vivo;";
+                        return "{d}={s.text}.vivo;";
                     },
                     TyDef.Gen(_, _) or TyDef.Future(_) => {
-                        return "{d}={s.Text}!=0;";
+                        return "{d}={s.text}!=0;";
                     },
                     _ => {
                         return "{d}=1;";
@@ -636,14 +650,29 @@ extend Gen {
                 }
             },
             Inst.Tag(_, q) => {
-                return "{d}={(edit self.Place(p, q, at)).Text}.tag;";
+                return "{d}={(edit self.Place(p, q, at)).text}.tag;";
             },
             Inst.Call(_, f, args) => {
                 let g = edit self.Args(p, args, LocalTypes(p, f), at);
-                return "{if self.Inner[f] then "nx_caller={at};" else ""}{d}={self.Funcs[f]}({g.Joined()});{g.After}";
+                return "{if self.Inner[f] then "nx_caller={at};" else ""}{d}={self.Funcs[f]}({g.Joined()});{g.after}";
             },
             Inst.CallExt(_, name, args) => {
                 edit self.Externs.Set("nx_{name}", true);
+                let letters = flow.LettersOnly(name);
+                if not letters.IsEmpty() and not self.Texts.IsEmpty() {
+                    match args[0] {
+                        Arg.Ref(q) => {
+                            if q.Proj.IsEmpty() and self.Texts.Contains(q.Base) {
+                                if args.Len() == 1 {
+                                    return "{d}=m{q.Base};";
+                                }
+                                let g = edit self.Args(p, args, [], at);
+                                return "{d}={letters}(t{q.Base},m{q.Base}{Rest(g)});";
+                            }
+                        },
+                        _ => {}
+                    }
+                }
                 let tasks = name.StartsWith("task_");
                 if tasks {
                     edit self.Externs.Set("nx_task_new", true);
@@ -651,7 +680,7 @@ extend Gen {
                 let g = edit self.Args(p, args, [], at);
                 let call = "nx_{name}({g.Joined()});";
                 // Las demás no fallan: devuelven un código.
-                return "{if tasks or name.StartsWith("net_") then "nx_here={at};" else ""}{if IsUnit(p, t) then "{call}{d}=0;" else "{d}={call}"}{g.After}";
+                return "{if tasks or name.StartsWith("net_") then "nx_here={at};" else ""}{if IsUnit(p, t) then "{call}{d}=0;" else "{d}={call}"}{g.after}";
             },
             Inst.MakeFuture(_, f, args, cell) => {
                 let g = edit self.Args(p, args, LocalTypes(p, f), at);
@@ -669,14 +698,14 @@ extend Gen {
                 }
                 let size = if first < 0 then "sizeof(G{f})" else "offsetof(G{f},u{first})";
                 let made = if cell >= 0 then "&{if self.Framed then "s->" else ""}u{cell}.g{f};memset(g,0,{size});g->head.kept=1" else if first >= 0 then "(G{f}*)nx_alloc(sizeof(G{f}));memset(g,0,{size})" else "(G{f}*)nx_zalloc(sizeof(G{f}))";
-                return "{{G{f}* g={made};g->head.run={self.Funcs[f]};g->head.drop=e{f};g->head.out=&g->l{p.Funcs[f].Result};{Each(g, "g->l")}{g.After}{d}=&g->head;}}";
+                return "{{G{f}* g={made};g->head.run={self.Funcs[f]};g->head.drop=e{f};g->head.out=&g->l{p.Funcs[f].Result};{Each(g, "g->l")}{g.after}{d}=&g->head;}}";
             },
             Inst.Poll(_, q) => {
-                let s = (edit self.Place(p, q, at)).Text;
+                let s = (edit self.Place(p, q, at)).text;
                 return "{d}={s}->run({s});";
             },
             Inst.Finish(_, q) => {
-                let s = (edit self.Place(p, q, at)).Text;
+                let s = (edit self.Place(p, q, at)).text;
                 return "{if IsUnit(p, t) then "{d}=0;" else "{d}=*({self.Names[t]}*){s}->out;"}if(!{s}->kept)nx_free({s});{s}=0;";
             },
             Inst.Keep(id, o) => {
@@ -695,11 +724,11 @@ extend Gen {
                 return "";
             },
             Inst.Lock(_, q) => {
-                let s = (edit self.Place(p, q, at)).Text;
+                let s = (edit self.Place(p, q, at)).text;
                 return "nx_lock(&{s}->busy,{at});{d}={s};";
             },
             Inst.Last(_, q) => {
-                let s = (edit self.Place(p, q, at)).Text;
+                let s = (edit self.Place(p, q, at)).text;
                 return "{d}=NX_LEAVE({s}->rc);if({d}){s}->rc=1;else {s}=0;";
             },
             Inst.CallC(_, i, args) => {
@@ -707,16 +736,16 @@ extend Gen {
             },
             Inst.Next(_, q) => {
                 let s = edit self.Place(p, q, at);
-                return "{d}.tag={self.Funcs[GenOf(p, s.Type)]}({s.Text},&{d}.u.v1.f0);";
+                return "{d}.tag={self.Funcs[GenOf(p, s.Type)]}({s.text},&{d}.u.v1.f0);";
             },
             Inst.Unique(q) => {
                 let s = edit self.Place(p, q, at);
-                let own = edit self.Copied(p, Inner(p, s.Type), "{s.Text}->v");
-                let drop = edit self.Dropped(p, s.Type, s.Text);
-                return "if(!NX_ALONE({s.Text}->rc)){{S{s.Type}* u=(S{s.Type}*)nx_alloc(sizeof(S{s.Type}));u->rc=1;u->v={own};{drop}{s.Text}=u;}}";
+                let own = edit self.Copied(p, Inner(p, s.Type), "{s.text}->v");
+                let drop = edit self.Dropped(p, s.Type, s.text);
+                return "if(!NX_ALONE({s.text}->rc)){{S{s.Type}* u=(S{s.Type}*)nx_alloc(sizeof(S{s.Type}));u->rc=1;u->v={own};{drop}{s.text}=u;}}";
             },
             Inst.Alone(_, q) => {
-                return "{d}=NX_ALONE({(edit self.Place(p, q, at)).Text}->rc);";
+                return "{d}=NX_ALONE({(edit self.Place(p, q, at)).text}->rc);";
             },
             Inst.Len(_, q) => {
                 let s = edit self.Place(p, q, at);
@@ -725,7 +754,7 @@ extend Gen {
                         value: "{d}={n};";
                     },
                     _ => {
-                        value: "{d}={s.Text}.n;";
+                        value: "{d}={s.text}.n;";
                     }
                 };
             },
@@ -736,10 +765,10 @@ extend Gen {
                 let v = edit self.Val(p, o, e);
                 let after = self.Emptied(p, v);
                 if regional {
-                    return "if(NX_UNLIKELY({s.Text}.f0.n=={s.Text}.f0.c)&&!{self.Room(p, s.Type, s.Text, "1")})nx_fail_region({at},{s.Text}.r);{s.Text}.f0.p[{s.Text}.f0.n++]={v.Text};{after}";
+                    return "if(NX_UNLIKELY({s.text}.f0.n=={s.text}.f0.c)&&!{self.Room(p, s.Type, s.text, "1")})nx_fail_region({at},{s.text}.r);{s.text}.f0.p[{s.text}.f0.n++]={v.Text};{after}";
                 }
                 let c = self.Names[e];
-                return "if(NX_UNLIKELY({s.Text}.n=={s.Text}.c)){s.Text}.p=({c}*)nx_array_grow({s.Text}.p,&{s.Text}.c,sizeof({c}));{s.Text}.p[{s.Text}.n++]={v.Text};{after}";
+                return "if(NX_UNLIKELY({s.text}.n=={s.text}.c)){s.text}.p=({c}*)nx_array_grow({s.text}.p,&{s.text}.c,sizeof({c}));{s.text}.p[{s.text}.n++]={v.Text};{after}";
             },
             Inst.Extend(q, r) => {
                 if self.Lent.Contains(q.Base) {
@@ -748,48 +777,48 @@ extend Gen {
                     return "{a}.p={b}.p;{a}.n={b}.n;{a}.c=0;";
                 }
                 let s = edit self.Place(p, q, at);
-                let b = (edit self.Place(p, r, at)).Text;
+                let b = (edit self.Place(p, r, at)).text;
                 let regional = IsRegional(p, s.Type);
-                let a = if regional then "{s.Text}.f0" else s.Text;
+                let a = if regional then "{s.text}.f0" else s.text;
                 let e = Inner(p, if regional then Inner(p, s.Type) else s.Type);
                 let c = self.Names[e];
-                let room = if regional then "if(!{self.Room(p, s.Type, s.Text, "{b}.n")})nx_fail_region({at},{s.Text}.r);" else "if({b}.n>{a}.c-{a}.n){a}.p=({c}*)nx_array_room({a}.p,&{a}.c,{a}.n,{b}.n,sizeof({c}));";
+                let room = if regional then "if(!{self.Room(p, s.Type, s.text, "{b}.n")})nx_fail_region({at},{s.text}.r);" else "if({b}.n>{a}.c-{a}.n){a}.p=({c}*)nx_array_room({a}.p,&{a}.c,{a}.n,{b}.n,sizeof({c}));";
                 if self.Drops[e] {
                     return "{{nx_i64 i;{room}for(i=0;i<{b}.n;i++)({a}.p+{a}.n)[i]={edit self.Copied(p, e, "{b}.p[i]")};{a}.n+={b}.n;}}";
                 }
                 return "if({b}.n){{{room}memcpy({a}.p+{a}.n,{b}.p,(size_t){b}.n*sizeof({c}));{a}.n+={b}.n;}}";
             },
             Inst.Pop(_, q) => {
-                let s = (edit self.Place(p, q, at)).Text;
+                let s = (edit self.Place(p, q, at)).text;
                 return "if({s}.n){{{d}.tag=1;{d}.u.v1.f0={s}.p[--{s}.n];}}else {d}.tag=0;";
             },
             Inst.Print(q) => {
                 let s = edit self.Place(p, q, at);
                 match p.Types[s.Type] {
                     TyDef.String => {
-                        return "nx_out_bytes(nx_str_p(&{s.Text}),nx_str_n(&{s.Text}));nx_out_end();";
+                        return "nx_out_bytes(nx_str_p(&{s.text}),nx_str_n(&{s.text}));nx_out_end();";
                     },
                     TyDef.Int(k) => {
                         if k != IntKind.U64 {
-                            return "nx_out_i64({s.Text});nx_out_end();";
+                            return "nx_out_i64({s.text});nx_out_end();";
                         }
                     },
                     _ => {}
                 }
-                return "{edit self.Format(p, s.Type, s.Text, "NX_LINE")}nx_out_end();";
+                return "{edit self.Format(p, s.Type, s.text, "NX_LINE")}nx_out_end();";
             },
             Inst.Jump(to) => {
-                return if to == index + 1 then "" else "goto B{to};";
+                return if self.Follows(index, to) then "" else "goto {self.Label(to)};";
             },
             Inst.Br(o, yes, no) => {
                 let c = (edit self.Val(p, o, self.Firsts[1])).Text;
-                if no == index + 1 {
-                    return "if({c})goto B{yes};";
+                if self.Follows(index, no) {
+                    return "if({c})goto {self.Label(yes)};";
                 }
-                if yes == index + 1 {
-                    return "if(!{c})goto B{no};";
+                if self.Follows(index, yes) {
+                    return "if(!{c})goto {self.Label(no)};";
                 }
-                return "if({c})goto B{yes};goto B{no};";
+                return "if({c})goto {self.Label(yes)};goto {self.Label(no)};";
             },
             Inst.Ret(o) => {
                 if self.Framed {
@@ -999,7 +1028,7 @@ extend Gen {
                 value: Spot("", dt);
             }
         };
-        let b = s.Text;
+        let b = s.text;
         let t = s.Type;
         let e = match p.Types[t] {
             TyDef.Raw(x) => {
@@ -1257,7 +1286,7 @@ extend Gen {
                     x = v.Text;
                 },
                 Arg.Ref(q) => {
-                    x = (edit self.Place(p, q, at)).Text;
+                    x = (edit self.Place(p, q, at)).text;
                     byRef = true;
                 }
             }
@@ -1336,10 +1365,18 @@ extend Gen {
     }
 }
 
+fn Rest(g: view Given) -> String {
+    var out = "";
+    for i in 1..<g.list.Len() {
+        edit out.Append(",{g.list[i]}");
+    }
+    return out;
+}
+
 fn Each(g: view Given, to: view String) -> String {
     var out = "";
-    for i in 0..<g.List.Len() {
-        edit out.Append("{to}{i}={g.List[i]};");
+    for i in 0..<g.list.Len() {
+        edit out.Append("{to}{i}={g.list[i]};");
     }
     return out;
 }

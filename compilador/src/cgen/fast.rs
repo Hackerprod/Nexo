@@ -199,7 +199,8 @@ struct Look<'p> {
     useful: bool,
     entry: HashSet<L>,
 }
-type State = HashMap<L, Known>;
+/// Por orden: al juntar dos caminos se apuntan hojas, y el C tiene que salir igual cada vez.
+type State = BTreeMap<L, Known>;
 
 /// Vueltas de cada tanda, como mucho: `NX_TURNS`.
 const CHUNK: i128 = 256;

@@ -1,0 +1,660 @@
+// Escribe la copia rápida de un bucle, la que `loops.n` ha decidido: la segunda mitad de `src/cgen/fast.rs`. Aquí no falla nada: ante
+// cualquier duda se pasa a la otra copia, así que un programa hace lo mismo con esto que sin esto.
+use package.cgen.{Gen, IntC, IntLiteral};
+use package.cgen.flow;
+use package.cgen.loops;
+use package.cgen.loops.{Counted, Key, Late, Line, Lines, Need, Plan, Seen, Step, Watch};
+use package.ir.{Bin, Func, Inst, IntKind, Opnd, Place, Program, Proj, TyDef, Value};
+use package.wide.Wide;
+use std.core;
+use std.math;
+use extension package.cgen.inst.Gen;
+
+// Un sitio cuyos elementos ya están a mano, y con qué nombre. En `Steps`, un índice es el local o el número que lo da.
+@derive(PartialEq)
+pub enum Reached {
+    Field(I64),
+    Payload(I64, I64),
+    Local(I64),
+    Number(I64),
+    Other
+}
+
+pub struct Hand {
+    pub Base: I64;
+    pub Steps: List<Reached>;
+    pub Name: String;
+}
+
+// Dónde está la copia que se escribe, si se escribe una: sus saltos van a sus propias etiquetas.
+pub struct Copied {
+    pub On: Bool;
+    pub From: I64;
+    pub To: I64;
+    pub Id: I64;
+    pub Bail: Bool;
+    pub Kept: List<Bool>;
+}
+
+pub fn NoCopy() -> Copied with no_io {
+    return Copied(false, 0, 0, 0, false, []);
+}
+
+struct End {
+    line: I64;
+    last: Bool;
+    name: String;
+}
+
+struct Ends {
+    o: String;
+    seen: List<End>;
+    id: I64;
+    n: I64;
+}
+
+// Una lista a mano: su nombre, el tipo en C de sus elementos, cuántos tiene y si nadie más la toca.
+struct Kept {
+    list: Key;
+    name: String;
+    c: String;
+    size: String;
+    alone: Bool;
+}
+
+struct Slot {
+    at: Place;
+    text: String;
+    item: I64;
+    n: I64;
+}
+
+struct Spot {
+    text: String;
+    Type: I64;
+}
+
+extend Watch {
+    fn Name(self: view) -> String {
+        return "zw{if self.Signed then "i" else "u"}{self.Kind}_{self.Bits}";
+    }
+    fn C(self: view) -> String {
+        return if self.Kind == 64 then "nx_u64" else "uint32_t";
+    }
+    fn Shift(self: view) -> I64 {
+        return if self.Signed then self.Bits + 1 else self.Bits;
+    }
+    fn Join(self: view, to: view String, by: view String, x: view String) -> String {
+        return if self.Signed then "{to}{by}({self.C()})({x})+(({self.C()})1<<{self.Bits});" else "{to}{by}({self.C()})({x});";
+    }
+}
+
+// Se guarda con todos los bits a cero.
+fn IsZero(o: view Opnd) -> Bool {
+    return match o {
+        Opnd.Const(Value.Int(n)) => {
+            value: n.Abs == 0;
+        },
+        Opnd.Const(Value.Float(x)) => {
+            value: math.Bits(x) == 0;
+        },
+        Opnd.Const(Value.Bool(b)) => {
+            value: not b;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn OnlyZeros(plan: view Plan) -> Bool {
+    if plan.Grown.Len() != 1 or plan.Late.IsSome() {
+        return false;
+    }
+    for x in plan.Code {
+        match x.Inst {
+            Inst.Push(q, v) => {
+                if q != plan.Grown[0].At or not IsZero(v) {
+                    return false;
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+fn After(late: view Late, k: view I64) -> Bool {
+    for x in late.After {
+        if x.At == k {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn Changes(a: view Inst, b: view Inst) -> Bool {
+    return match a {
+        Inst.Bin(_, x, _, _, _) => {
+            value: match b {
+                Inst.Bin(_, y, _, _, _) => {
+                    value: x != y;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn KindOf(p: view Program, t: view I64) -> IntKind {
+    match p.Types[t] {
+        TyDef.Int(k) => {
+            return k;
+        },
+        _ => {
+            Fail("no es un entero");
+        }
+    }
+}
+
+fn SortedWatches(late: view Late) -> List<Watch> {
+    var out: List<Watch> = [];
+    for x in late.After {
+        if not out.Contains(x.What) {
+            edit out.Push(x.What);
+        }
+    }
+    for x in late.Top {
+        if not out.Contains(x.What) {
+            edit out.Push(x.What);
+        }
+    }
+    edit out.SortBy(fn(w: view Watch) -> I64 {
+        return w.Kind * 1024 + (if w.Signed then 512 else 0) + w.Bits;
+    });
+    return out;
+}
+
+extend Gen {
+    // Si los elementos de este sitio ya están a mano, el nombre que tienen.
+    pub fn AtHand(self: view, q: view Place, n: view I64) -> String with no_io {
+        for h in self.Near {
+            if h.Base != q.Base or h.Steps.Len() != n {
+                continue;
+            }
+            var same = true;
+            for i in 0..<n {
+                let s = match q.Proj[i] {
+                    Proj.Field(j) => {
+                        value: Reached.Field(j);
+                    },
+                    Proj.Payload(v, j) => {
+                        value: Reached.Payload(v, j);
+                    },
+                    Proj.At(Opnd.Local(l)) => {
+                        value: Reached.Local(l);
+                    },
+                    Proj.At(Opnd.Const(Value.Int(x))) => {
+                        value: Reached.Number(if x.Neg then -I64(x.Abs) else I64(x.Abs));
+                    },
+                    _ => {
+                        value: Reached.Other;
+                    }
+                };
+                if s == Reached.Other or s != h.Steps[i] {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return h.Name;
+            }
+        }
+        return "";
+    }
+    pub fn Label(self: view, to: view I64) -> String with no_io {
+        if not self.Copied.On {
+            return "B{to}";
+        }
+        if to == self.Copied.To or (to >= self.Copied.From and to < self.Copied.To and self.Copied.Kept[to]) {
+            return "B{to}_{self.Copied.Id}";
+        }
+        return if self.Copied.Bail then "zU{self.Copied.Id}" else "B{to}";
+    }
+    // ¿La instrucción siguiente de verdad es esa?
+    pub fn Follows(self: view, index: view I64, to: view I64) -> Bool with no_io {
+        return to == index + 1 and (not self.Copied.On or to == self.Copied.To or self.Copied.Kept[to]);
+    }
+
+    // Escribe la copia rápida del bucle que empieza en `head`, si merece la pena. Quien llama escribe después la de siempre.
+    pub fn QuickLoop(self: edit, p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, head: view I64) with no_io {
+        match loops.CountedAt(p, f, live, head) {
+            Some(w) => {
+                match loops.PlanOf(p, f, w) {
+                    Some(plan) => {
+                        edit self.WriteLoop(p, f, live, targets, w, plan);
+                    },
+                    None => {}
+                }
+            },
+            None => {}
+        }
+    }
+    fn WriteLoop(self: edit, p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, w: view Counted, plan: view Plan) {
+        let id = w.Head;
+        let i = self.Base(p, w.I);
+        let end = (edit self.Val(p, w.End, self.Firsts[2])).Text;
+        let slow = plan.Late.IsSome();
+        let late = match plan.Late {
+            Some(l) => {
+                value: l;
+            },
+            None => {
+                value: Late([], [], [], [], [], [], [], []);
+            }
+        };
+        var e = Ends(" if({i}<{end}&&(nx_u64){end}-(nx_u64){i}>=NX_FEW({if slow then 16 else 4})){{\n const nx_i64 za={i},ze={end}-1;", [], id, 0);
+        for n in plan.Needs {
+            self.Demand(p, plan.Lines, edit e, n);
+        }
+        // Dónde empieza cada lista.
+        var names: List<Kept> = [];
+        var near: List<Hand> = [];
+        for list in plan.Lists {
+            let n = names.Len();
+            let at = self.SteadyPlace(p, plan.Lines, edit e, list);
+            let item = Inner(p, at.Type);
+            let c = self.Names[item];
+            // Lo que se escribe y no se lee está en otra parte: es de quien lo cambia. Se comprueba, porque de eso depende no guardarlo.
+            var alone = false;
+            for x in late.Stores {
+                if x.List == list {
+                    alone = true;
+                }
+            }
+            alone = alone and not late.Loads.Contains(list);
+            let size = match p.Types[at.Type] {
+                TyDef.Array(_, k) => {
+                    value: "{k}";
+                },
+                _ => {
+                    value: "";
+                }
+            };
+            edit e.o.Append("{c}*{if alone then " NX_APART" else ""} const zp{n}={at.text}.{if size.IsEmpty() then "p" else "a"};");
+            edit names.Push(Kept(list, "zp{n}", c, if size.IsEmpty() then "{at.text}.n" else size, alone));
+            edit near.Push(HandOf(plan.Lines, list, "zp{n}"));
+        }
+        for a in names {
+            if not a.alone {
+                continue;
+            }
+            for b in names {
+                if a.name != b.name {
+                    edit e.o.Append("if((char*){a.name}<(char*)({b.name}+{b.size})&&(char*){b.name}<(char*)({a.name}+{a.size}))goto zS{id};");
+                }
+            }
+        }
+        // Añadir ceros y nada más: se piden ya a cero, que de mucha memoria es no tocarla.
+        if OnlyZeros(plan) {
+            let g = plan.Grown[0];
+            let s = (self.SteadyPlace(p, plan.Lines, edit e, g.List)).text;
+            let c = self.Names[g.Item];
+            edit self.O.Append("{e.o}const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({g.Each}*sizeof({c}))||!nx_array_zeros((void**)&{s}.p,&{s}.c,&{s}.n,(nx_i64)zr*{g.Each},sizeof({c})))goto zS{id};{i}={end};}}\nzS{id}:;\n");
+            return;
+        }
+        // El sitio para añadir. Cuántos hay se apunta al empezar cada tanda y al terminar.
+        var count = "";
+        var grown: List<Slot> = [];
+        for g in plan.Grown {
+            let n = grown.Len();
+            let s = (self.SteadyPlace(p, plan.Lines, edit e, g.List)).text;
+            let c = self.Names[g.Item];
+            let k = g.Each;
+            edit e.o.Append("{{const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({k}*sizeof({c})))goto zS{id};if((nx_i64)zr*{k}>{s}.c-{s}.n&&!nx_array_ahead((void**)&{s}.p,&{s}.c,{s}.n,(nx_i64)zr*{k},sizeof({c})))goto zS{id};}}");
+            edit grown.Push(Slot(g.At, "zg{n}[({i}-za)*{k}+", g.Item, 0));
+            edit count.Append("{s}.n=zn{n}+({i}-za)*{k};");
+        }
+        for n in 0..<plan.Grown.Len() {
+            let s = (self.SteadyPlace(p, plan.Lines, edit e, plan.Grown[n].List)).text;
+            edit e.o.Append("const nx_i64 zn{n}={s}.n;{self.Names[plan.Grown[n].Item]}* NX_APART const zg{n}={s}.p+zn{n};");
+        }
+        var copy = f;
+        var kept = core.FillList(false, f.Code.Len());
+        let waits = self.Postponed;
+        for x in plan.Code {
+            if Changes(copy.Code[x.At], x.Inst) {
+                self.Postponed[x.At] = -1;
+            }
+            copy.Code[x.At] = x.Inst;
+            kept[x.At] = true;
+        }
+        let before = self.O;
+        self.O = "";
+        self.Near = near;
+        self.Copied = Copied(true, w.Head + 2, w.Latch - 1, id, slow, kept);
+        var stop = end;
+        var close = "";
+        var turned = "";
+        var out = e.o;
+        if slow {
+            stop = "zu";
+            let watches = SortedWatches(late);
+            for x in late.Start {
+                edit out.Append("nx_u64 zs{x.At}=0;");
+            }
+            edit out.Append("\n while({i}<{end}){{{count}const nx_i64 zb={i},zu={end}-{i}>NX_TURNS?{i}+NX_TURNS:{end};nx_bool zx=0;");
+            for x in late.Start {
+                edit out.Append("{x.What.Join("zs{x.At}", "=", self.Base(p, x.At))}if(zs{x.At}>>{x.What.Shift()})goto zS{id};");
+            }
+            for x in watches {
+                edit out.Append("{x.C()} {x.Name()}=0;");
+            }
+            // Lo que vale al empezar cada vuelta es lo que valía al empezar la tanda y lo que deja cada una: mirarlo ahí, y no arriba, deja que el
+            // compilador de C cambie de orden las cuentas que lo usan.
+            for x in late.Top {
+                let said = x.What.Join(x.What.Name(), "|=", self.Base(p, x.At));
+                edit out.Append(said);
+                edit turned.Append(said);
+            }
+            for l in late.Locals {
+                edit out.Append("const {self.Names[f.Locals[l].Type]} zl{l}={self.Base(p, l)};");
+            }
+            var undo = "";
+            for n in 0..<late.Spots.Len() {
+                let s = edit self.PlaceText(p, late.Spots[n], "0");
+                edit out.Append("const {self.Names[loops.PlaceType(p, f, late.Spots[n])]} zq{n}={s};");
+                edit undo.Append("{s}=zq{n};");
+            }
+            for n in 0..<late.Stores.Len() {
+                for x in names {
+                    if x.list != late.Stores[n].List {
+                        continue;
+                    }
+                    if not x.alone {
+                        let at = self.LineAt(p, plan.Lines, late.Stores[n].Line, "zb");
+                        edit out.Append("{x.c} zk{n}[NX_TURNS];memcpy(zk{n},{x.name}+({at}),(size_t)(zu-zb)*sizeof({x.c}));");
+                        edit undo.Append("memcpy({x.name}+({at}),zk{n},(size_t)(zu-zb)*sizeof({x.c}));");
+                    }
+                    break;
+                }
+            }
+            var bad = "";
+            for x in watches {
+                edit bad.Append("({x.Name()}>>{x.Shift()})!=0||");
+            }
+            edit undo.Append("{i}=zb;");
+            for l in late.Locals {
+                edit undo.Append("{self.Base(p, l)}=zl{l};");
+            }
+            close = " if(NX_UNLIKELY({bad}zx)){{\nzU{id}:;{undo}goto zS{id};}}}}\n";
+        }
+        let whole = not slow and self.Few[id] >= 0;
+        edit out.Append("\n{if whole then " NX_WHOLE for(;;){{" else ""}zF{id}:;\n if(!({i}<{stop}))goto zG{id};\n");
+        var skip = 0;
+        for k in w.Head + 2..<w.Latch - 1 {
+            if not kept[k] or k < skip {
+                continue;
+            }
+            if targets[k] > 0 {
+                edit self.O.Append("B{k}_{id}:;\n");
+            }
+            edit self.O.Append(" ");
+            match flow.ChoiceAt(p, copy, live, targets, k) {
+                Some(c) => {
+                    if kept[k + 1] and kept[k + 3] and c.End <= w.Latch - 1 and not After(late, k + 1) and not After(late, k + 3) {
+                        edit self.Either(p, c);
+                        skip = c.End;
+                        continue;
+                    }
+                },
+                None => {}
+            }
+            var written = false;
+            match copy.Code[k] {
+                Inst.Push(q, v) => {
+                    for n in 0..<grown.Len() {
+                        if grown[n].at == q {
+                            let said = (edit self.Val(p, v, grown[n].item)).Text;
+                            edit self.O.Append("{grown[n].text}{grown[n].n}]={said};");
+                            grown[n].n += 1;
+                            written = true;
+                            break;
+                        }
+                    }
+                },
+                _ => {}
+            }
+            if not written {
+                let said = if late.Sure.Contains(k) then edit self.OneByOne(p, copy.Code[k]) else edit self.Inst(p, k, copy.Code[k], self.At(p, f.Locs[k]));
+                edit self.O.Append(said);
+            }
+            let d = f.Code[k].Dst();
+            if d >= 0 {
+                for x in late.After {
+                    if x.At == k {
+                        edit self.O.Append(x.What.Join(x.What.Name(), "|=", self.Base(p, d)));
+                    }
+                }
+            }
+            edit self.O.Append("\n");
+        }
+        // La última instrucción, sumar uno a `i`, es a donde salta un `continue`.
+        self.O = "{before}{out}{self.O}B{w.Latch - 1}_{id}:;\n {turned}{i}={i}+1;\n {if whole then "}}" else "goto zF{id};"}\nzG{id}:;\n{close}{count} }}\nzS{id}:;\n";
+        self.Copied = NoCopy();
+        self.Near = [];
+        self.Postponed = waits;
+    }
+
+    // Una cuenta que no se puede dar por buena de antemano: si se sale, se apunta.
+    fn OneByOne(self: edit, p: view Program, x: view Inst) -> String {
+        match x {
+            Inst.Bin(d, op, a, b, t) => {
+                let v = (edit self.Val(p, a, t)).Text;
+                let u = (edit self.Val(p, b, t)).Text;
+                return "zx|=nx_{if op == Bin.Add then "add" else if op == Bin.Sub then "sub" else "mul"}_{(KindOf(p, t)).Name()}({v},{u},&{self.Base(p, d)});";
+            },
+            Inst.Cast(d, a, from) => {
+                let v = (edit self.Val(p, a, from)).Text;
+                let to = p.Funcs[self.Func].Locals[d].Type;
+                let kf = KindOf(p, from);
+                let kd = KindOf(p, to);
+                let low = kf.Min().Less(kd.Min());
+                let high = kd.Max().Less(kf.Max());
+                return "zx|={if low then "{v}<{IntLiteral(kf, kd.Min())}" else ""}{if low and high then "|" else ""}{if high then "{v}>{IntLiteral(kf, kd.Max())}" else ""};{self.Base(p, d)}=({self.Names[to]}){v};";
+            },
+            _ => {
+                Fail("solo sumas, restas, productos y conversiones");
+            }
+        }
+    }
+    // Lo que vale una línea con `i` en `at`, ya sabiendo que no se desborda.
+    fn LineAt(self: view, p: view Program, lines: view Lines, line: view I64, at: view String) -> String {
+        match lines.All[line] {
+            Line.I => {
+                return at;
+            },
+            Line.Fixed(l) => {
+                return self.Base(p, l);
+            },
+            Line.Number(n) => {
+                return IntLiteral(IntKind.I64, n.Num());
+            },
+            Line.Len(q) => {
+                var e = Ends("", [], 0, 0);
+                return "{(self.SteadyPlace(p, lines, edit e, q)).text}.n";
+            },
+            Line.Add(a, b) => {
+                return "({self.LineAt(p, lines, a, at)}+{self.LineAt(p, lines, b, at)})";
+            },
+            Line.Sub(a, b) => {
+                return "({self.LineAt(p, lines, a, at)}-{self.LineAt(p, lines, b, at)})";
+            },
+            Line.Mul(a, b) => {
+                return "({self.LineAt(p, lines, a, at)}*{self.LineAt(p, lines, b, at)})";
+            }
+        }
+    }
+    // Lo mismo en uno de los dos extremos, comprobando cada cuenta.
+    fn EndOf(self: view, p: view Program, lines: view Lines, e: edit Ends, line: view I64, last: view Bool) -> String {
+        match lines.All[line] {
+            Line.I => {
+                return if last then "ze" else "za";
+            },
+            Line.Fixed(l) => {
+                return self.Base(p, l);
+            },
+            Line.Number(n) => {
+                return IntLiteral(IntKind.I64, n.Num());
+            },
+            Line.Len(q) => {
+                return "{(self.SteadyPlace(p, lines, edit e, q)).text}.n";
+            },
+            Line.Add(a, b) or Line.Sub(a, b) or Line.Mul(a, b) => {
+                let far = last and lines.Moves(line);
+                for x in e.seen {
+                    if x.line == line and x.last == far {
+                        return x.name;
+                    }
+                }
+                let v = self.EndOf(p, lines, edit e, a, last);
+                let u = self.EndOf(p, lines, edit e, b, last);
+                let name = "zt{e.n}";
+                e.n += 1;
+                let op = match lines.All[line] {
+                    Line.Add(_, _) => {
+                        value: "add";
+                    },
+                    Line.Sub(_, _) => {
+                        value: "sub";
+                    },
+                    _ => {
+                        value: "mul";
+                    }
+                };
+                edit e.o.Append("nx_i64 {name};if(nx_{op}_I64({v},{u},&{name}))goto zS{e.id};");
+                edit e.seen.Push(End(line, far, name));
+                return name;
+            }
+        }
+    }
+    fn Demand(self: view, p: view Program, lines: view Lines, e: edit Ends, n: view Need) {
+        let line = match n {
+            Need.Inside(l, _) or Need.Between(l, _, _) or Need.Fits(l) => {
+                value: l;
+            }
+        };
+        for last in [false, true] {
+            if last and not lines.Moves(line) {
+                break;
+            }
+            let x = self.EndOf(p, lines, edit e, line, last);
+            match n {
+                Need.Fits(_) => {},
+                Need.Between(_, low, high) => {
+                    if IntKind.I64.Min().Less(low.Num()) {
+                        edit e.o.Append("if({x}<{IntLiteral(IntKind.I64, low.Num())})goto zS{e.id};");
+                    }
+                    if high.Num().Less(IntKind.I64.Max()) {
+                        edit e.o.Append("if({x}>{IntLiteral(IntKind.I64, high.Num())})goto zS{e.id};");
+                    }
+                },
+                Need.Inside(_, list) => {
+                    let s = (self.SteadyPlace(p, lines, edit e, list)).text;
+                    edit e.o.Append("if((nx_u64){x}>=(nx_u64){s}.n)goto zS{e.id};");
+                }
+            }
+        }
+    }
+    // Un lugar que no cambia. Sus índices ya se han pedido antes: van delante en la lista de lo que hace falta.
+    fn SteadyPlace(self: view, p: view Program, lines: view Lines, e: edit Ends, q: view Key) -> Spot {
+        var s = self.Base(p, q.Base);
+        var t = p.Funcs[self.Func].Locals[q.Base].Type;
+        for step in q.Steps {
+            match step {
+                Step.Field(i) => {
+                    match p.Types[t] {
+                        TyDef.Struct(_, fields, _) => {
+                            edit s.Append(".f{i}");
+                            t = fields[i].Type;
+                        },
+                        _ => {
+                            Fail("campo");
+                        }
+                    }
+                },
+                Step.Payload(v, i) => {
+                    match p.Types[t] {
+                        TyDef.Enum(_, cases, _) => {
+                            edit s.Append(".u.v{v}.f{i}");
+                            t = cases[v].Parts[i];
+                        },
+                        _ => {
+                            Fail("variante");
+                        }
+                    }
+                },
+                Step.At(line) => {
+                    let from = match p.Types[t] {
+                        TyDef.Array(_, _) => {
+                            value: "a";
+                        },
+                        _ => {
+                            value: "p";
+                        }
+                    };
+                    let at = self.EndOf(p, lines, edit e, line, false);
+                    edit s.Append(".{from}[{at}]");
+                    t = Inner(p, t);
+                }
+            }
+        }
+        return Spot(s, t);
+    }
+}
+
+fn Inner(p: view Program, t: view I64) -> I64 {
+    match p.Types[t] {
+        TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) => {
+            return e;
+        },
+        _ => {
+            Fail("no es una lista");
+        }
+    }
+}
+
+fn HandOf(lines: view Lines, q: view Key, name: view String) -> Hand {
+    var steps: List<Reached> = [];
+    for x in q.Steps {
+        edit steps.Push(match x {
+            Step.Field(i) => {
+                value: Reached.Field(i);
+            },
+            Step.Payload(v, i) => {
+                value: Reached.Payload(v, i);
+            },
+            Step.At(l) => {
+                value: match lines.All[l] {
+                    Line.Fixed(y) => {
+                        value: Reached.Local(y);
+                    },
+                    Line.Number(n) => {
+                        value: Reached.Number(if n.Neg then -I64(n.Low) else I64(n.Low));
+                    },
+                    _ => {
+                        value: Reached.Other;
+                    }
+                };
+            }
+        });
+    }
+    return Hand(q.Base, move steps, name);
+}

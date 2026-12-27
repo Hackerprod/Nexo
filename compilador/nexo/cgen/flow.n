@@ -52,28 +52,28 @@ pub fn Targets(code: view List<Inst>, live: view List<Bool>) -> List<I64> with n
 
 // De qué instrucción a cuál se nombra un local, y si lo primero es darle un valor.
 struct Life {
-    First: I64;
-    Last: I64;
-    Set: Bool;
+    first: I64;
+    last: I64;
+    set: Bool;
 }
 
 extend Life {
     fn Seen(self: edit, i: view I64, set: view Bool) {
-        if self.First < 0 {
-            self.First = i;
-            self.Set = set;
+        if self.first < 0 {
+            self.first = i;
+            self.set = set;
         }
-        self.Last = i;
+        self.last = i;
     }
 }
 
 struct Ends {
-    Low: I64;
-    High: I64;
+    low: I64;
+    high: I64;
 }
 
 fn Wider(a: view Ends, b: view Ends) -> Ends {
-    return Ends(if a.Low < b.Low then a.Low else b.Low, if a.High > b.High then a.High else b.High);
+    return Ends(if a.low < b.low then a.low else b.low, if a.high > b.high then a.high else b.high);
 }
 
 // Los locales que hay que dejar vacíos al entrar en la función. A los demás se les da un valor antes de mirarlos, se llegue por donde se
@@ -140,28 +140,28 @@ pub fn Unset(f: view Func, live: view List<Bool>) -> List<Bool> with no_io {
     }
     var out: List<Bool> = [];
     for s in lives {
-        if s.First < 0 {
+        if s.first < 0 {
             edit out.Push(false);
             continue;
         }
-        var last = s.Last;
-        var unset = not s.Set;
-        while s.Set and last > s.First {
+        var last = s.last;
+        var unset = not s.set;
+        while s.set and last > s.first {
             var k = 0;
             var size = 1;
-            while size * 2 <= last - s.First {
+            while size * 2 <= last - s.first {
                 size *= 2;
                 k += 1;
             }
-            let e = Wider(table[k][s.First + 1], table[k][last + 1 - size]);
-            if e.Low < s.First {
+            let e = Wider(table[k][s.first + 1], table[k][last + 1 - size]);
+            if e.low < s.first {
                 unset = true;
                 break;
             }
-            if e.High <= last {
+            if e.high <= last {
                 break;
             }
-            last = e.High;
+            last = e.high;
         }
         edit out.Push(unset);
     }
@@ -278,8 +278,8 @@ pub struct Choice {
 }
 
 struct Set {
-    Dst: I64;
-    From: Opnd;
+    dst: I64;
+    from: Opnd;
 }
 
 fn Ready(p: view Program, f: view Func, l: view I64) -> Bool {
@@ -347,7 +347,7 @@ pub fn ChoiceAt(p: view Program, f: view Func, live: view List<Bool>, targets: v
                 Some(a) => {
                     match SetAt(p, f, no) {
                         Some(b) => {
-                            if a.Dst != b.Dst {
+                            if a.dst != b.dst {
                                 return None;
                             }
                             // Entre el segundo y el final solo puede quedar código al que no se llega; y nadie más entra en medio.
@@ -368,7 +368,7 @@ pub fn ChoiceAt(p: view Program, f: view Func, live: view List<Bool>, targets: v
                                 enter += targets[k];
                             }
                             if enter == 2 {
-                                return Some(Choice(a.Dst, c, a.From, b.From, end));
+                                return Some(Choice(a.dst, c, a.from, b.from, end));
                             }
                         },
                         None => {}
@@ -595,4 +595,108 @@ fn Holds(p: view Program, t: view I64, seen: edit List<I64>) -> Bool {
             return true;
         }
     }
+}
+
+// Las externas que solo quieren las letras de un texto, y cómo se llaman cuando ya se sabe dónde están; vacío si no es de ellas.
+pub fn LettersOnly(name: view String) -> String with no_io {
+    return if name == "text_byte_at" then "nx_byte_at" else if name == "text_word_at" then "nx_word_at" else if name == "text_find_byte" then "nx_find_byte" else if name == "text_byte_len" then "nx_str_n" else "";
+}
+
+fn Lose(row: edit List<Bool>, l: view I64) -> Bool {
+    if l >= 0 and l < row.Len() and row[l] {
+        row[l] = false;
+        return true;
+    }
+    return false;
+}
+
+// De cada función, qué parámetros de texto no cambia ni ella ni nadie a quien se los pase: así se mira una sola vez dónde están sus letras.
+// Es `src/cgen/texts.rs`.
+pub fn SteadyTexts(p: view Program) -> List<List<Bool>> with no_io {
+    var out: List<List<Bool>> = [];
+    for f in p.Funcs {
+        var row: List<Bool> = [];
+        for i in 0..<f.Params {
+            edit row.Push(f.Item < 0 and f.Locals[i].IsRef and (match p.Types[f.Locals[i].Type] {
+                TyDef.String => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            }));
+        }
+        edit out.Push(move row);
+    }
+    var uses: List<Use> = [];
+    var again = true;
+    while again {
+        again = false;
+        for k in 0..<p.Funcs.Len() {
+            if not out[k].Contains(true) {
+                continue;
+            }
+            for x in p.Funcs[k].Code {
+                if Lose(edit out[k], x.Dst()) {
+                    again = true;
+                }
+                match x {
+                    // Solo leen.
+                    Inst.Copy(_, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) => {},
+                    Inst.Call(_, g, args) => {
+                        for i in 0..<args.Len() {
+                            match args[i] {
+                                Arg.Ref(q) => {
+                                    if not q.Proj.IsEmpty() or i >= out[g].Len() or not out[g][i] {
+                                        if Lose(edit out[k], q.Base) {
+                                            again = true;
+                                        }
+                                    }
+                                },
+                                _ => {}
+                            }
+                        }
+                    },
+                    Inst.Drop(q) => {
+                        if Lose(edit out[k], q.Base) {
+                            again = true;
+                        }
+                    },
+                    Inst.CallExt(_, name, args) => {
+                        if not LettersOnly(name).IsEmpty() or name == "text_slice" or name == "text_to_bytes" {
+                            continue;
+                        }
+                        if name == "text_append" {
+                            if not args.IsEmpty() {
+                                match args[0] {
+                                    Arg.Ref(q) => {
+                                        if Lose(edit out[k], q.Base) {
+                                            again = true;
+                                        }
+                                    },
+                                    _ => {}
+                                }
+                            }
+                            continue;
+                        }
+                        x.Places(edit uses);
+                        for u in uses {
+                            if Lose(edit out[k], u.At.Base) {
+                                again = true;
+                            }
+                        }
+                    },
+                    _ => {
+                        x.Places(edit uses);
+                        for u in uses {
+                            if Lose(edit out[k], u.At.Base) {
+                                again = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return out;
 }

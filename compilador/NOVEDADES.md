@@ -22,6 +22,7 @@
 
 **Arreglado**
 
+- El C de una función con un bucle que se desborda podía salir distinto de una vez a otra, y entonces se recompilaba sin haber cambiado.
 - En un ejecutable, si varios hilos llamaban a la vez a `console.ReadLine`, se perdían y se mezclaban líneas.
 - `nexo fmt` ya no pide quitar el `_` de un nombre como `type_`, que sin él sería una palabra reservada.
 - Un número con decimales sale en los errores como se escribe: `3.0`, y no `3`.

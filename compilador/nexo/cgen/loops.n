@@ -1,0 +1,2273 @@
+// Un bucle que cuenta, `for i in a..<b`, se escribe dos veces: aquí se decide qué se puede quitar en la primera, y `fast.n` la escribe.
+// Es la primera mitad de `src/cgen/fast.rs`, que explica por qué se puede.
+use package.ir.{Arg, Bin, Func, Inst, IntKind, Num, Opnd, Place, Program, Proj, TyDef, Use, Value};
+use package.wide;
+use package.wide.Wide;
+use std.core;
+
+// Una cuenta con enteros de 64 bits donde `i` no se multiplica por sí misma: entre dos vueltas va siempre hacia el mismo lado. Las líneas y
+// los lugares se nombran por su sitio en `Lines`: dos iguales son la misma.
+@derive(PartialEq)
+pub enum Line {
+    I,
+    Fixed(I64),
+    Number(Wide),
+    Len(Key),
+    Add(I64, I64),
+    Sub(I64, I64),
+    Mul(I64, I64)
+}
+
+// Un lugar que no cambia durante el bucle, como clave.
+@derive(PartialEq)
+pub struct Key {
+    pub Base: I64;
+    pub Steps: List<Step>;
+}
+
+@derive(PartialEq)
+pub enum Step {
+    Field(I64),
+    Payload(I64, I64),
+    At(I64)
+}
+
+pub struct Lines {
+    pub All: List<Line>;
+}
+
+extend Lines {
+    fn Id(self: edit, x: view Line) -> I64 {
+        for i in 0..<self.All.Len() {
+            if self.All[i] == x {
+                return i;
+            }
+        }
+        edit self.All.Push(x);
+        return self.All.Len() - 1;
+    }
+    pub fn Moves(self: view, l: view I64) -> Bool with no_io {
+        return match self.All[l] {
+            Line.I => {
+                value: true;
+            },
+            Line.Add(a, b) or Line.Sub(a, b) or Line.Mul(a, b) => {
+                value: self.Moves(a) or self.Moves(b);
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    // Cuánto avanza con cada vuelta, si es siempre lo mismo.
+    fn Slope(self: view, l: view I64) -> Option<Wide> {
+        match self.All[l] {
+            Line.I => {
+                return Some(wide.FromInt(1));
+            },
+            Line.Fixed(_) or Line.Number(_) or Line.Len(_) => {
+                return Some(wide.FromInt(0));
+            },
+            Line.Add(a, b) => {
+                match self.Slope(a) {
+                    Some(x) => {
+                        match self.Slope(b) {
+                            Some(y) => {
+                                return Some(x.Plus(y));
+                            },
+                            None => {}
+                        }
+                    },
+                    None => {}
+                }
+                return None;
+            },
+            Line.Sub(a, b) => {
+                match self.Slope(a) {
+                    Some(x) => {
+                        match self.Slope(b) {
+                            Some(y) => {
+                                return Some(x.Plus(y.Minus()));
+                            },
+                            None => {}
+                        }
+                    },
+                    None => {}
+                }
+                return None;
+            },
+            Line.Mul(a, b) => {
+                match self.Slope(a) {
+                    Some(x) => {
+                        match self.Slope(b) {
+                            Some(y) => {
+                                let none = wide.FromInt(0);
+                                if x == none and y == none {
+                                    return Some(none);
+                                }
+                                if y == none {
+                                    match self.All[b] {
+                                        Line.Number(n) => {
+                                            return x.Times(n);
+                                        },
+                                        _ => {}
+                                    }
+                                } else if x == none {
+                                    match self.All[a] {
+                                        Line.Number(n) => {
+                                            return y.Times(n);
+                                        },
+                                        _ => {}
+                                    }
+                                }
+                            },
+                            None => {}
+                        }
+                    },
+                    None => {}
+                }
+                return None;
+            }
+        }
+    }
+}
+
+// De dónde sale un número del que no se sabe nada más que lo que se compruebe: lo que deja una instrucción; lo que vale un local al empezar
+// cada vuelta, o cada tanda; o una línea, que se mira en los extremos.
+enum Leaf {
+    Made(I64),
+    Top(I64),
+    Start(I64),
+    Line(I64)
+}
+
+struct Source {
+    leaf: Leaf;
+    kind: IntKind;
+    bits: I64;
+}
+
+// Lo que se sabe de un entero: entre qué valores está, de qué hojas depende eso, y si es una línea (o -1). Con `From`, `Low` y `High` son lo
+// que se le ha sumado a ese local desde que empezó la vuelta.
+struct Known {
+    line: I64;
+    low: Wide;
+    high: Wide;
+    leaves: List<I64>;
+    from: I64;
+}
+
+fn Between(line: view I64, low: view Wide, high: view Wide, leaves: view List<I64>) -> Known {
+    return Known(line, low, high, leaves, -1);
+}
+
+fn Exact(line: view I64, n: view Wide) -> Known {
+    return Known(line, n, n, [], -1);
+}
+
+fn Joined(a: view List<I64>, b: view List<I64>) -> List<I64> {
+    var out: List<I64> = [];
+    var i = 0;
+    var j = 0;
+    while i < a.Len() or j < b.Len() {
+        if j == b.Len() or (i < a.Len() and a[i] <= b[j]) {
+            if j < b.Len() and a[i] == b[j] {
+                j += 1;
+            }
+            edit out.Push(a[i]);
+            i += 1;
+        } else {
+            edit out.Push(b[j]);
+            j += 1;
+        }
+    }
+    return out;
+}
+
+fn Both(a: view List<I64>, b: view List<I64>) -> List<I64> {
+    var out: List<I64> = [];
+    for x in a {
+        if b.Contains(x) {
+            edit out.Push(x);
+        }
+    }
+    return out;
+}
+
+fn Add(to: edit List<I64>, x: view I64) {
+    if not to.Contains(x) {
+        edit to.Push(x);
+    }
+}
+
+// Lo que se sabe de cada local, por orden.
+struct State {
+    locals: List<I64>;
+    values: List<Known>;
+}
+
+extend State {
+    fn Find(self: view, l: view I64) -> I64 {
+        for i in 0..<self.locals.Len() {
+            if self.locals[i] >= l {
+                return i;
+            }
+        }
+        return self.locals.Len();
+    }
+    fn Has(self: view, i: view I64, l: view I64) -> Bool {
+        return i < self.locals.Len() and self.locals[i] == l;
+    }
+    fn Get(self: view, l: view I64) -> Option<Known> {
+        let i = self.Find(l);
+        if self.Has(i, l) {
+            return Some(self.values[i]);
+        }
+        return None;
+    }
+    fn Set(self: edit, l: view I64, x: view Known) {
+        let i = self.Find(l);
+        if self.Has(i, l) {
+            self.values[i] = x;
+        } else {
+            edit self.locals.Insert(i, l);
+            edit self.values.Insert(i, x);
+        }
+    }
+    fn Remove(self: edit, l: view I64) {
+        let i = self.Find(l);
+        if self.Has(i, l) {
+            edit self.locals.RemoveAt(i);
+            edit self.values.RemoveAt(i);
+        }
+    }
+}
+
+// Lo que hay que comprobar antes de entrar: que caiga dentro de esa lista, que esté entre esos dos, o que sus cuentas no se desborden.
+@derive(PartialEq)
+pub enum Need {
+    Inside(I64, Key),
+    Between(I64, Wide, Wide),
+    Fits(I64)
+}
+
+pub struct Grown {
+    pub List: Key;
+    pub At: Place;
+    pub Item: I64;
+    pub Each: I64;
+}
+
+// Lo leído cabe en `Bits`.
+@derive(PartialEq)
+pub struct Watch {
+    pub Kind: I64;
+    pub Signed: Bool;
+    pub Bits: I64;
+}
+
+pub struct Seen {
+    pub At: I64;
+    pub What: Watch;
+}
+
+pub struct Store {
+    pub List: Key;
+    pub Line: I64;
+}
+
+// Con desbordes: qué juntar después de cada instrucción y al empezar cada vuelta, qué mirar al empezar cada tanda, y qué guardar.
+pub struct Late {
+    pub After: List<Seen>;
+    pub Top: List<Seen>;
+    pub Start: List<Seen>;
+    pub Sure: List<I64>;
+    pub Locals: List<I64>;
+    pub Spots: List<Place>;
+    pub Stores: List<Store>;
+    pub Loads: List<Key>;
+}
+
+pub struct Placed {
+    pub At: I64;
+    pub Inst: Inst;
+}
+
+// Una copia ya decidida.
+pub struct Plan {
+    pub Lines: Lines;
+    pub Needs: List<Need>;
+    // Las instrucciones de la copia, en su sitio. Lo que no está aquí no se copia.
+    pub Code: List<Placed>;
+    // Las listas cuyos elementos se nombran, para dejar a mano dónde empiezan.
+    pub Lists: List<Key>;
+    // Las listas a las que se añade: cuáles, el tipo de sus elementos y cuántos por vuelta.
+    pub Grown: List<Grown>;
+    pub Late: Option<Late>;
+}
+
+fn Dst(f: view Func, k: view I64) -> I64 {
+    return f.Code[k].Dst();
+}
+
+fn IsLocal(o: view Opnd, l: view I64) -> Bool {
+    return match o {
+        Opnd.Local(x) => {
+            value: x == l;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsOne(o: view Opnd) -> Bool {
+    return match o {
+        Opnd.Const(Value.Int(n)) => {
+            value: n.Abs == 1 and not n.Neg;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Whole(q: view Place, l: view I64) -> Bool {
+    return q.Base == l and q.Proj.IsEmpty();
+}
+
+// La misma función, con `edit xs.Push(v)` escrito como lo que hace: el método de la biblioteca solo reenvía, y visto como una llamada no se
+// sabría que añade a una lista. Da las instrucciones que cambian.
+pub fn Direct(p: view Program, f: view Func) -> List<Placed> with no_io {
+    var out: List<Placed> = [];
+    for k in 0..<f.Code.Len() {
+        match f.Code[k] {
+            Inst.Call(_, g, a) => {
+                if a.Len() == 2 and Pushes(p, p.Funcs[g]) {
+                    match a[0] {
+                        Arg.Ref(q) => {
+                            match a[1] {
+                                Arg.Val(v) => {
+                                    edit out.Push(Placed(k, Inst.Push(q, v)));
+                                },
+                                _ => {}
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    return out;
+}
+
+fn Pushes(p: view Program, g: view Func) -> Bool {
+    if g.Params != 2 or g.Item >= 0 or not g.Locals[0].IsRef {
+        return false;
+    }
+    var given = 1;
+    // 0: aún puede pasar el valor a otro local; 1: tiene que añadir; 2: solo queda salir.
+    var state = 0;
+    for x in g.Code {
+        match x {
+            Inst.Const(_, _) => {
+                continue;
+            },
+            Inst.Copy(l, q) or Inst.Take(l, q) => {
+                if state == 0 and Whole(q, 1) {
+                    given = l;
+                    state = 1;
+                    continue;
+                }
+                return false;
+            },
+            Inst.Push(q, Opnd.Local(v)) => {
+                if state < 2 and Whole(q, 0) and v == given {
+                    state = 2;
+                    continue;
+                }
+                return false;
+            },
+            Inst.Ret(_) => {
+                if state != 2 {
+                    return false;
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return state == 2;
+}
+
+// Más grande, la copia no compensa lo que se tarda en compilarla.
+const biggest: I64 = comptime 160;
+
+pub struct Counted {
+    pub Head: I64;
+    pub Latch: I64;
+    pub I: I64;
+    pub End: Opnd;
+}
+
+fn Counts(f: view Func, k: view I64, i: view I64) -> Bool {
+    return match f.Code[k] {
+        Inst.Bin(d, op, a, b, _) => {
+            value: (op == Bin.Add or op == Bin.WrapAdd) and d == i and IsLocal(a, i) and IsOne(b);
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// El bucle que empieza en `head`: `c = i < end; Br c …`, y al final `i += 1; Jump head`, sin otro bucle dentro.
+pub fn CountedAt(p: view Program, f: view Func, live: view List<Bool>, head: view I64) -> Option<Counted> with no_io {
+    match f.Code[head] {
+        Inst.Bin(c, Bin.Lt, Opnd.Local(i), end, t) => {
+            if head + 1 >= f.Code.Len() {
+                return None;
+            }
+            var no = 0;
+            match f.Code[head + 1] {
+                Inst.Br(Opnd.Local(b), yes, other) => {
+                    if b != c or yes != head + 2 {
+                        return None;
+                    }
+                    no = other;
+                },
+                _ => {
+                    return None;
+                }
+            }
+            if not IsI64(p, t) or f.Locals[i].IsRef {
+                return None;
+            }
+            var latch = (if no < f.Code.Len() then no else f.Code.Len()) - 1;
+            while latch >= head + 2 and not (live[latch] and JumpsTo(f, latch, head)) {
+                latch -= 1;
+            }
+            if latch < head + 2 or latch - head > biggest or not Counts(f, latch - 1, i) {
+                return None;
+            }
+            for k in 0..<f.Code.Len() {
+                if not live[k] {
+                    continue;
+                }
+                let inside = k >= head + 2 and k < latch;
+                match f.Code[k] {
+                    Inst.Jump(t) => {
+                        if not Stays(k, t, head, latch, inside) {
+                            return None;
+                        }
+                    },
+                    Inst.Br(_, a, b) => {
+                        if not Stays(k, a, head, latch, inside) or not Stays(k, b, head, latch, inside) {
+                            return None;
+                        }
+                    },
+                    Inst.Yield(_) or Inst.Poll(_, _) => {
+                        if inside {
+                            return None;
+                        }
+                    },
+                    _ => {}
+                }
+                // Quien puede cambiar `i` o `end` por su cuenta.
+                if inside and k != latch - 1 {
+                    let d = Dst(f, k);
+                    if d >= 0 and (d == i or IsLocal(end, d)) {
+                        return None;
+                    }
+                }
+            }
+            match end {
+                Opnd.Local(e) => {
+                    if f.Locals[e].IsRef or not Clean(f, e) {
+                        return None;
+                    }
+                },
+                _ => {}
+            }
+            if not Clean(f, i) {
+                return None;
+            }
+            return Some(Counted(head, latch, i, end));
+        },
+        _ => {
+            return None;
+        }
+    }
+}
+
+fn JumpsTo(f: view Func, k: view I64, to: view I64) -> Bool {
+    return match f.Code[k] {
+        Inst.Jump(t) => {
+            value: t == to;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Stays(k: view I64, t: view I64, head: view I64, latch: view I64, inside: view Bool) -> Bool {
+    if inside {
+        return t != head and (t > k or t < head or t > latch);
+    }
+    return t < head + 2 or t > latch or k == head + 1;
+}
+
+struct Turned {
+    head: I64;
+    latch: I64;
+    size: I64;
+}
+
+// Los bucles de pocas vueltas, sabidas, que solo hacen cuentas: de cada uno, dónde vuelve, o -1. Clang los escribe vuelta a vuelta, aunque
+// lleven otros dentro, y entonces sobran las cuentas de los índices y puede hacer varias operaciones a la vez.
+pub fn Few(f: view Func, live: view List<Bool>) -> List<I64> with no_io {
+    var out = core.FillList(-1, f.Code.Len() + 1);
+    var sizes = core.FillList(0, f.Code.Len() + 1);
+    var back: List<Turned> = [];
+    for k in 0..<f.Code.Len() {
+        if live[k] {
+            match f.Code[k] {
+                Inst.Jump(to) => {
+                    if to <= k {
+                        edit back.Push(Turned(to, k, 0));
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    // Los de dentro vuelven antes que los que los llevan.
+    for x in back {
+        var same = 0;
+        for y in back {
+            if y.head == x.head {
+                same += 1;
+            }
+        }
+        if same > 1 {
+            continue;
+        }
+        let i = TurnsOf(f, x.head);
+        if i.local < 0 or not Counts(f, x.latch - 1, i.local) {
+            continue;
+        }
+        // Si empieza donde dice el de fuera, da la mitad de vueltas.
+        var from = x.head - 1;
+        while from >= 0 and Dst(f, from) != i.local {
+            from -= 1;
+        }
+        let fixed = from >= 0 and (match f.Code[from] {
+            Inst.Const(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        });
+        let turns = if fixed then i.end else (i.end + 1) / 2;
+        var size = 0;
+        var k = x.head;
+        while size >= 0 and k < x.latch {
+            if k > x.head and out[k] >= 0 {
+                size += sizes[k];
+                k = out[k] + 1;
+                continue;
+            }
+            if live[k] {
+                match f.Code[k] {
+                    Inst.Const(_, _) or Inst.Copy(_, _) or Inst.Store(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Len(_, _) or Inst.Br(_, _, _) => {
+                        size += 1;
+                    },
+                    Inst.Jump(to) => {
+                        if to <= k {
+                            size = -1;
+                        }
+                    },
+                    Inst.CallExt(_, name, _) => {
+                        size = if name.StartsWith("math_") then size + 4 else -1;
+                    },
+                    _ => {
+                        size = -1;
+                    }
+                }
+            }
+            k += 1;
+        }
+        // Hasta cuántas instrucciones, contando todas las vueltas, tiene un bucle que se escribe vuelta a vuelta.
+        if size >= 0 and size * turns <= 640 {
+            out[x.head] = x.latch;
+            sizes[x.head] = size * turns;
+        }
+    }
+    return out;
+}
+
+struct Turns {
+    local: I64;
+    end: I64;
+}
+
+fn TurnsOf(f: view Func, head: view I64) -> Turns {
+    match f.Code[head] {
+        Inst.Bin(c, Bin.Lt, Opnd.Local(i), Opnd.Const(Value.Int(n)), _) => {
+            if n.Neg or n.Abs < 1 or n.Abs > 8 or head + 1 >= f.Code.Len() {
+                return Turns(-1, 0);
+            }
+            match f.Code[head + 1] {
+                Inst.Br(Opnd.Local(b), yes, _) => {
+                    if b == c and yes == head + 2 {
+                        return Turns(i, I64(n.Abs));
+                    }
+                },
+                _ => {}
+            }
+        },
+        _ => {}
+    }
+    return Turns(-1, 0);
+}
+
+// ¿Nadie tiene su dirección?
+fn Clean(f: view Func, l: view I64) -> Bool {
+    for x in f.Code {
+        match x {
+            Inst.Ref(_, q) or Inst.Peek(_, q) or Inst.Wrap(_, _, q) or Inst.Raw(_, _, Some(q), _) => {
+                if Whole(q, l) {
+                    return false;
+                }
+            },
+            Inst.Gather(_, v) or Inst.Scatter(v, _) => {
+                for q in v {
+                    if Whole(q, l) {
+                        return false;
+                    }
+                }
+            },
+            Inst.Call(_, _, a) or Inst.CallExt(_, _, a) or Inst.CallC(_, _, a) or Inst.MakeClosure(_, a) or Inst.MakeGen(_, a) or Inst.MakeFuture(_, _, a, _) => {
+                for y in a {
+                    match y {
+                        Arg.Ref(q) => {
+                            if Whole(q, l) {
+                                return false;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    return true;
+}
+
+fn KindOf(p: view Program, t: view I64) -> Option<IntKind> {
+    match p.Types[t] {
+        TyDef.Int(k) => {
+            return Some(k);
+        },
+        _ => {
+            return None;
+        }
+    }
+}
+
+fn IsInt(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsI64(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(IntKind.I64) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsList(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.List(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Scalar(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Solo números, y lo que se monta con ellos: cambiarlo no mueve ninguna lista.
+fn Plain(p: view Program, t: view I64, depth: view I64) -> Bool {
+    if depth >= 8 {
+        return false;
+    }
+    match p.Types[t] {
+        TyDef.Struct(_, fields, close) => {
+            if close {
+                return false;
+            }
+            for x in fields {
+                if not Plain(p, x.Type, depth + 1) {
+                    return false;
+                }
+            }
+            return true;
+        },
+        TyDef.Array(e, _) => {
+            return Plain(p, e, depth + 1);
+        },
+        _ => {
+            return Scalar(p, t);
+        }
+    }
+}
+
+// Con cuántos bits ya no hay nada que comprobar.
+fn Free(k: view IntKind) -> I64 {
+    return if k.Signed() then k.Bits() - 1 else k.Bits();
+}
+
+fn Low(k: view IntKind, bits: view I64) -> Wide {
+    return if k.Signed() then wide.Power(bits).Minus() else wide.FromInt(0);
+}
+
+fn High(bits: view I64) -> Wide {
+    return wide.Power(bits).Less1();
+}
+
+struct Alias {
+    local: I64;
+    at: Place;
+}
+
+struct Drift {
+    local: I64;
+    low: Wide;
+    high: Wide;
+}
+
+struct Found {
+    at: Place;
+    moves: Bool;
+    list: Key;
+    line: I64;
+    all: Bool;
+}
+
+struct Look {
+    head: I64;
+    latch: I64;
+    i: I64;
+    late: Bool;
+    // Lo que cambia dentro.
+    set: List<I64>;
+    inside: List<Bool>;
+    lines: Lines;
+    leaves: List<Source>;
+    ids: Map<I64, I64>;
+    // Los locales que solo suman o restan algo acotado en cada vuelta, y cuánto.
+    drift: List<Drift>;
+    each: List<I64>;
+    // Cuentas que se miran una a una.
+    sure: List<I64>;
+    again: Bool;
+    needs: List<Need>;
+    lists: List<Key>;
+    grown: List<Grown>;
+    // A estas también se añade solo a veces: no se sabe cuánto van a crecer.
+    odd: List<Place>;
+    // Lo que se mira ahora pasa en todas las vueltas.
+    always: Bool;
+    code: List<Placed>;
+    alias: List<Alias>;
+    spots: List<Place>;
+    stores: List<Store>;
+    // Las listas que se leen, y las del último lugar que se ha mirado.
+    loads: List<Key>;
+    last: List<Key>;
+    useful: Bool;
+    entry: List<I64>;
+}
+
+pub fn PlanOf(p: view Program, f: view Func, w: view Counted) -> Option<Plan> with no_io {
+    match LookAt(p, f, w, true) {
+        Some(x) => {
+            var out = x;
+            // Sin nada que mirar después no hacen falta tandas.
+            let bare = match x.Late {
+                Some(l) => {
+                    value: l.After.IsEmpty() and l.Top.IsEmpty() and l.Start.IsEmpty() and l.Sure.IsEmpty();
+                },
+                None => {
+                    value: false;
+                }
+            };
+            if bare {
+                out.Late = None;
+            }
+            return Some(out);
+        },
+        None => {
+            return LookAt(p, f, w, false);
+        }
+    }
+}
+
+fn LookAt(p: view Program, f: view Func, w: view Counted, late: view Bool) -> Option<Plan> {
+    let from = w.Head + 2;
+    let end = w.Latch - 1;
+    // Lo que puede llegar al final de la vuelta. Lo demás sale del bucle: se deja en la otra copia.
+    var inside = core.FillList(false, f.Code.Len() + 1);
+    inside[end] = true;
+    var k = end;
+    while k > from {
+        k -= 1;
+        inside[k] = match f.Code[k] {
+            Inst.Jump(t) => {
+                value: inside[t];
+            },
+            Inst.Br(_, a, b) => {
+                value: inside[a] or inside[b];
+            },
+            Inst.Ret(_) or Inst.Fault(_) => {
+                value: false;
+            },
+            _ => {
+                value: inside[k + 1];
+            }
+        };
+    }
+    var set: List<I64> = [];
+    for j in from..<end {
+        if not inside[j] {
+            continue;
+        }
+        // Una llamada pesa más que lo que se ahorraría, y escrita en dos sitios el compilador de C deja de meterla dentro del bucle.
+        match f.Code[j] {
+            Inst.Call(_, _, _) or Inst.CallC(_, _, _) => {
+                return None;
+            },
+            _ => {}
+        }
+        if late and not Simple(p, f, inside, j) {
+            return None;
+        }
+        let d = Dst(f, j);
+        if d >= 0 {
+            Add(edit set, d);
+        }
+    }
+    edit set.Sort();
+    var l = Look(w.Head, w.Latch, w.I, late, move set, move inside, Lines([]), [], NewMap(), [], [], [], true, [], [], [], [], true, [], [], [], [], [], [], false, []);
+    var turns = 0;
+    while l.again {
+        turns += 1;
+        if turns > 400 or not edit l.Pass(p, f) {
+            return None;
+        }
+    }
+    if not l.useful or l.code.IsEmpty() {
+        return None;
+    }
+    if not late {
+        return Some(Plan(l.lines, l.needs, l.code, l.lists, l.grown, None));
+    }
+    var out = Late([], [], [], l.sure, l.entry, l.spots, l.stores, l.loads);
+    edit out.Locals.Sort();
+    for x in l.leaves {
+        if x.bits >= Free(x.kind) {
+            continue;
+        }
+        let watch = Watch(x.kind.Bits(), x.kind.Signed(), x.bits);
+        match x.leaf {
+            Leaf.Made(at) => {
+                edit out.After.Push(Seen(at, watch));
+            },
+            Leaf.Top(y) => {
+                edit out.Top.Push(Seen(y, watch));
+            },
+            Leaf.Start(y) => {
+                edit out.Start.Push(Seen(y, watch));
+            },
+            Leaf.Line(line) => {
+                let n = Need.Between(line, Low(x.kind, x.bits), High(x.bits));
+                if not l.needs.Contains(n) {
+                    edit l.needs.Push(n);
+                }
+            }
+        }
+    }
+    return Some(Plan(l.lines, l.needs, l.code, l.lists, l.grown, Some(out)));
+}
+
+// Lo que se puede deshacer: cuentas, y escribir números.
+fn Simple(p: view Program, f: view Func, inside: view List<Bool>, k: view I64) -> Bool {
+    match f.Code[k] {
+        Inst.Const(d, _) or Inst.Copy(d, _) or Inst.Trunc(d, _, _) or Inst.Len(d, _) => {
+            return Scalar(p, f.Locals[d].Type);
+        },
+        Inst.Un(d, minus, _, from) => {
+            return Scalar(p, f.Locals[d].Type) and (not minus or not IsInt(p, from));
+        },
+        Inst.Cast(d, _, from) => {
+            return Scalar(p, f.Locals[d].Type) and (IsInt(p, from) or not IsInt(p, f.Locals[d].Type));
+        },
+        Inst.Bin(d, op, _, b, from) => {
+            let number = match b {
+                Opnd.Const(Value.Int(n)) => {
+                    value: n.Abs != 0 and not (n.Neg and n.Abs == 1);
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            return Scalar(p, f.Locals[d].Type) and ((op != Bin.Div and op != Bin.Rem) or not IsInt(p, from) or number);
+        },
+        Inst.Ref(_, _) or Inst.Store(_, _) or Inst.Push(_, _) or Inst.Jump(_) => {
+            return true;
+        },
+        // Salir por un fallo se puede: se repite la tanda y falla allí. Por un `break` o un `return`, no.
+        Inst.Br(_, a, b) => {
+            return (inside[a] or Faults(f, a)) and (inside[b] or Faults(f, b));
+        },
+        _ => {
+            return false;
+        }
+    }
+}
+
+// ¿Desde ahí se acaba siempre en un fallo, sin escribir nada fuera antes?
+fn Faults(f: view Func, from: view I64) -> Bool {
+    var k = from;
+    for _ in 0..<64 {
+        if k >= f.Code.Len() {
+            return false;
+        }
+        match f.Code[k] {
+            Inst.Fault(_) => {
+                return true;
+            },
+            Inst.Jump(t) => {
+                if t <= k {
+                    return false;
+                }
+                k = t;
+            },
+            Inst.Const(_, _) or Inst.Copy(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Static(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Len(_, _) or Inst.Cast(_, _, _) or Inst.Ref(_, _) or Inst.Drop(_) => {
+                k += 1;
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+pub fn PlaceType(p: view Program, f: view Func, q: view Place) -> I64 with no_io {
+    var t = f.Locals[q.Base].Type;
+    for step in q.Proj {
+        let next = match step {
+            Proj.Field(i) => {
+                value: match p.Types[t] {
+                    TyDef.Struct(_, fields, _) => {
+                        value: fields[i].Type;
+                    },
+                    TyDef.Closure(_, caps) => {
+                        value: caps[i].Type;
+                    },
+                    TyDef.Gen(g, _) => {
+                        value: p.Funcs[g].Locals[i].Type;
+                    },
+                    TyDef.Regional(e) or TyDef.Shared(e) or TyDef.Held(e) or TyDef.Common(e) => {
+                        value: e;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            },
+            Proj.Payload(v, i) => {
+                value: match p.Types[t] {
+                    TyDef.Enum(_, cases, _) => {
+                        value: cases[v].Parts[i];
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            },
+            Proj.Index(_) or Proj.At(_) => {
+                value: match p.Types[t] {
+                    TyDef.List(e) or TyDef.Raw(e) or TyDef.Slice(e) or TyDef.Array(e, _) => {
+                        value: e;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            }
+        };
+        if next < 0 {
+            return t;
+        }
+        t = next;
+    }
+    return t;
+}
+
+// De qué locales puede ser lo que hay detrás de un puntero.
+fn Roots(f: view Func, l: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    var todo = [l];
+    while not todo.IsEmpty() {
+        let x = (edit todo.Pop()).Or(0);
+        if out.Contains(x) {
+            continue;
+        }
+        edit out.Push(x);
+        if not f.Locals[x].IsRef {
+            continue;
+        }
+        for i in f.Code {
+            match i {
+                Inst.Ref(d, q) or Inst.Peek(d, q) => {
+                    if d == x {
+                        edit todo.Push(q.Base);
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    return out;
+}
+
+extend Look {
+    fn LeafId(self: edit, leaf: view Leaf, k: view IntKind) -> I64 {
+        let kind = k.Bits() * 2 + (if k.Signed() then 1 else 0);
+        let key = match leaf {
+            Leaf.Made(x) => {
+                value: x * 4;
+            },
+            Leaf.Top(x) => {
+                value: x * 4 + 1;
+            },
+            Leaf.Start(x) => {
+                value: x * 4 + 2;
+            },
+            Leaf.Line(x) => {
+                value: (x * 256 + kind) * 4 + 3;
+            }
+        };
+        let old = self.ids.GetOr(key, -1);
+        if old >= 0 {
+            return old;
+        }
+        edit self.leaves.Push(Source(leaf, k, Free(k)));
+        edit self.ids.Set(key, self.leaves.Len() - 1);
+        return self.leaves.Len() - 1;
+    }
+    fn FromLeaf(self: edit, leaf: view Leaf, k: view IntKind, line: view I64) -> Known {
+        let id = edit self.LeafId(leaf, k);
+        let bits = self.leaves[id].bits;
+        return Between(line, Low(k, bits), High(bits), [id]);
+    }
+    fn Made(self: edit, k: view I64, kind: view IntKind) -> Known {
+        return edit self.FromLeaf(Leaf.Made(k), kind, -1);
+    }
+    fn OfLine(self: edit, line: view Line) -> Known {
+        let id = edit self.lines.Id(line);
+        match line {
+            Line.Number(n) => {
+                return Exact(id, n);
+            },
+            _ => {
+                return edit self.FromLeaf(Leaf.Line(id), IntKind.I64, id);
+            }
+        }
+    }
+    fn DriftOf(self: view, l: view I64) -> Drift {
+        for x in self.drift {
+            if x.local == l {
+                return x;
+            }
+        }
+        return Drift(l, wide.FromInt(0), wide.FromInt(0));
+    }
+    // Sus valores de verdad, contando lo que ha podido cambiar en la tanda.
+    fn Real(self: edit, p: view Program, f: view Func, x: view Known) -> Known {
+        if x.from < 0 {
+            return x;
+        }
+        match KindOf(p, f.Locals[x.from].Type) {
+            Some(k) => {
+                let start = edit self.FromLeaf(Leaf.Start(x.from), k, -1);
+                let moved = self.DriftOf(x.from);
+                // Vueltas de cada tanda, como mucho: `NX_TURNS`.
+                let chunk = wide.FromInt(256);
+                let none = wide.FromInt(0);
+                let down = (chunk.Times(wide.Least(moved.low, none))).Or(none);
+                let up = (chunk.Times(wide.Most(moved.high, none))).Or(none);
+                return Between(-1, start.low.Plus(down).Plus(x.low), start.high.Plus(up).Plus(x.high), Joined(x.leaves, start.leaves));
+            },
+            None => {
+                return x;
+            }
+        }
+    }
+    fn Read(self: edit, p: view Program, f: view Func, s: view State, o: view Opnd) -> Option<Known> {
+        match o {
+            Opnd.Const(Value.Int(n)) => {
+                let v = wide.FromNum(n);
+                let fits = IntKind.I64.Fits(n);
+                return Some(Exact(if fits then edit self.lines.Id(Line.Number(v)) else -1, v));
+            },
+            Opnd.Const(_) => {
+                return None;
+            },
+            Opnd.Local(l) => {
+                match KindOf(p, f.Locals[l].Type) {
+                    Some(k) => {
+                        if f.Locals[l].IsRef {
+                            return None;
+                        }
+                        if l == self.i {
+                            return Some(edit self.OfLine(Line.I));
+                        }
+                        let known = s.Get(l);
+                        if known.IsSome() {
+                            return known;
+                        }
+                        if self.set.Contains(l) or not Clean(f, l) {
+                            return None;
+                        }
+                        return Some(if k == IntKind.I64 then edit self.OfLine(Line.Fixed(l)) else edit self.FromLeaf(Leaf.Start(l), k, -1));
+                    },
+                    None => {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    fn Need(self: edit, n: view Need) {
+        if not self.needs.Contains(n) {
+            edit self.needs.Push(n);
+        }
+    }
+
+    // El lugar sin pasar por punteros puestos en esta vuelta.
+    fn DirectAt(self: view, q: view Place) -> Place {
+        for a in self.alias {
+            if a.local == q.Base {
+                var proj = a.at.Proj;
+                for x in q.Proj {
+                    edit proj.Push(x);
+                }
+                return Place(a.at.Base, move proj);
+            }
+        }
+        return q;
+    }
+    // Da el lugar sin las comprobaciones que ya no hacen falta, la lista y la línea de su primer índice que se mueve, y si no queda nada por
+    // comprobar.
+    fn Spot(self: edit, p: view Program, f: view Func, s: view State, given: view Place) -> Found {
+        let q = self.DirectAt(given);
+        var t = f.Locals[q.Base].Type;
+        // `fixed`: por ahora no se mueve.
+        var fixed = not self.set.Contains(q.Base) and self.Steady(p, f, q.Base);
+        var out = Found(Place(q.Base, []), false, Key(q.Base, []), -1, true);
+        var key = Key(q.Base, []);
+        edit self.last.Clear();
+        for step in q.Proj {
+            var next = -1;
+            match step {
+                Proj.Field(i) => {
+                    match p.Types[t] {
+                        TyDef.Struct(_, fields, _) => {
+                            edit key.Steps.Push(Step.Field(i));
+                            edit out.at.Proj.Push(step);
+                            next = fields[i].Type;
+                        },
+                        _ => {}
+                    }
+                },
+                Proj.Payload(v, i) => {
+                    match p.Types[t] {
+                        TyDef.Enum(_, cases, _) => {
+                            edit key.Steps.Push(Step.Payload(v, i));
+                            edit out.at.Proj.Push(step);
+                            next = cases[v].Parts[i];
+                        },
+                        _ => {}
+                    }
+                },
+                Proj.Index(o) or Proj.At(o) => {
+                    match p.Types[t] {
+                        TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) => {
+                            let line = match edit self.Read(p, f, s, o) {
+                                Some(x) => {
+                                    value: x.line;
+                                },
+                                None => {
+                                    value: -1;
+                                }
+                            };
+                            let checked = match step {
+                                Proj.At(_) => {
+                                    value: true;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            };
+                            var good = checked;
+                            // Un `Array` mide siempre lo mismo, esté donde esté.
+                            match p.Types[t] {
+                                TyDef.Array(_, n) => {
+                                    if not checked and line >= 0 {
+                                        edit self.Need(Need.Between(line, wide.FromInt(0), wide.FromNum(Num(false, n)).Less1()));
+                                        good = true;
+                                    }
+                                },
+                                _ => {
+                                    if not checked and line >= 0 and fixed {
+                                        edit self.Need(Need.Inside(line, key));
+                                        good = true;
+                                    }
+                                }
+                            }
+                            out.all = out.all and good;
+                            if line >= 0 and fixed {
+                                if not self.lists.Contains(key) {
+                                    edit self.lists.Push(key);
+                                }
+                                edit self.last.Push(key);
+                                if self.lines.Moves(line) {
+                                    out.moves = true;
+                                    out.list = key;
+                                    out.line = line;
+                                    if good and not checked {
+                                        self.useful = true;
+                                    }
+                                    fixed = false;
+                                } else {
+                                    edit key.Steps.Push(Step.At(line));
+                                }
+                            } else {
+                                fixed = false;
+                            }
+                            edit out.at.Proj.Push(if good then Proj.At(o) else step);
+                            next = e;
+                        },
+                        _ => {}
+                    }
+                }
+            }
+            // Lo demás se queda como está, con sus comprobaciones.
+            if next < 0 {
+                return Found(q, false, key, -1, false);
+            }
+            t = next;
+        }
+        return out;
+    }
+    // ¿Nada del bucle puede cambiar cuántos elementos tiene, ni dónde están?
+    fn Steady(self: view, p: view Program, f: view Func, base: view I64) -> Bool {
+        var uses: List<Use> = [];
+        for k in self.head + 2..<self.latch - 1 {
+            if not self.inside[k] {
+                continue;
+            }
+            if Dst(f, k) == base {
+                return false;
+            }
+            match f.Code[k] {
+                Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Slice(_, _, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Tag(_, _) or Inst.Concat(_, _) or Inst.Print(_) => {},
+                Inst.Store(q, _) or Inst.Ref(_, q) => {
+                    if q.Base == base and not Plain(p, PlaceType(p, f, q), 0) {
+                        return false;
+                    }
+                },
+                Inst.Drop(q) => {
+                    if q.Base == base {
+                        return false;
+                    }
+                },
+                Inst.Call(_, _, a) => {
+                    for x in a {
+                        match x {
+                            Arg.Ref(q) => {
+                                if q.Base == base and not Plain(p, PlaceType(p, f, q), 0) {
+                                    return false;
+                                }
+                            },
+                            Arg.Val(o) => {
+                                if IsLocal(o, base) and p.NeedsDrop(f.Locals[base].Type) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                },
+                _ => {
+                    f.Code[k].Places(edit uses);
+                    for u in uses {
+                        if u.At.Base == base {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+    // ¿Se puede pedir de una vez el sitio de todo lo que se va a añadir ahí? Lo apunta.
+    fn Grows(self: edit, p: view Program, f: view Func, q: view Place) -> Bool {
+        let item = match p.Types[PlaceType(p, f, q)] {
+            TyDef.List(e) => {
+                value: e;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if item < 0 {
+            return false;
+        }
+        if not self.always and not self.odd.Contains(q) {
+            edit self.odd.Push(q);
+            self.again = true;
+        }
+        if self.odd.Contains(q) or p.NeedsDrop(item) or self.set.Contains(q.Base) {
+            return false;
+        }
+        var key = Key(q.Base, []);
+        for x in q.Proj {
+            match x {
+                Proj.Field(i) => {
+                    edit key.Steps.Push(Step.Field(i));
+                },
+                _ => {
+                    return false;
+                }
+            }
+        }
+        match p.Types[f.Locals[q.Base].Type] {
+            TyDef.List(_) or TyDef.Struct(_, _, _) => {},
+            _ => {
+                return false;
+            }
+        }
+        // Se sale solo fallando, y quien falla no la mira. Y nadie más la nombra dentro, tampoco por un puntero.
+        let mine = Roots(f, q.Base);
+        var uses: List<Use> = [];
+        for k in self.head + 2..<self.latch {
+            if self.inside[k] {
+                match f.Code[k] {
+                    Inst.Jump(t) => {
+                        if not self.inside[t] {
+                            return false;
+                        }
+                    },
+                    Inst.Br(_, a, b) => {
+                        if not self.Leaves(f, a) or not self.Leaves(f, b) {
+                            return false;
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            match f.Code[k] {
+                Inst.Push(o, _) => {
+                    if o == q {
+                        continue;
+                    }
+                },
+                _ => {}
+            }
+            f.Code[k].Places(edit uses);
+            for u in uses {
+                if not Apart(f, u.At, q, mine) {
+                    return false;
+                }
+            }
+        }
+        self.useful = true;
+        for i in 0..<self.grown.Len() {
+            if self.grown[i].List == key {
+                self.grown[i].Each += 1;
+                return true;
+            }
+        }
+        edit self.grown.Push(Grown(key, q, item, 1));
+        return true;
+    }
+    // Sigue en la vuelta, o falla.
+    fn Leaves(self: view, f: view Func, to: view I64) -> Bool {
+        return self.inside[to] or (to >= self.head + 2 and to < self.latch and Faults(f, to));
+    }
+
+    fn Pass(self: edit, p: view Program, f: view Func) -> Bool {
+        self.again = false;
+        self.useful = false;
+        edit self.needs.Clear();
+        edit self.lists.Clear();
+        edit self.code.Clear();
+        edit self.alias.Clear();
+        edit self.grown.Clear();
+        edit self.spots.Clear();
+        edit self.stores.Clear();
+        edit self.loads.Clear();
+        edit self.entry.Clear();
+        let from = self.head + 2;
+        let end = self.latch - 1;
+        var waiting = NewMap<I64, State>();
+        // Lo que se ha escrito seguro en esta vuelta, por cada camino.
+        var done = NewMap<I64, List<I64>>();
+        var now = State([], []);
+        var written: List<I64> = [];
+        var here = true;
+        for i in 0..<self.set.Len() {
+            let l = self.set[i];
+            if not self.late or f.Locals[l].IsRef or not Clean(f, l) {
+                continue;
+            }
+            match KindOf(p, f.Locals[l].Type) {
+                Some(k) => {
+                    let x = if self.each.Contains(l) then edit self.FromLeaf(Leaf.Top(l), k, -1) else Known(-1, wide.FromInt(0), wide.FromInt(0), [], l);
+                    edit now.Set(l, x);
+                },
+                None => {}
+            }
+        }
+        var uses: List<Use> = [];
+        for k in from..=end {
+            match edit waiting.Remove(k) {
+                Some(x) => {
+                    let set = (edit done.Remove(k)).Or([]);
+                    if here {
+                        now = edit self.Join(p, f, x, now);
+                        written = Both(set, written);
+                    } else {
+                        now = x;
+                        written = set;
+                        here = true;
+                    }
+                },
+                None => {}
+            }
+            if k == end {
+                break;
+            }
+            if not self.inside[k] {
+                here = false;
+                continue;
+            }
+            if not here {
+                return false;
+            }
+            f.Code[k].Places(edit uses);
+            for u in uses {
+                let l = u.At.Base;
+                if (not u.Write or not u.At.Proj.IsEmpty()) and self.set.Contains(l) and not written.Contains(l) and not f.Locals[l].IsRef {
+                    Add(edit self.entry, l);
+                }
+            }
+            match f.Code[k] {
+                Inst.Jump(t) => {
+                    edit self.Reach(p, f, t, now, written, edit waiting, edit done);
+                    edit self.code.Push(Placed(k, f.Code[k]));
+                    here = false;
+                    continue;
+                },
+                Inst.Br(_, a, b) => {
+                    edit self.Reach(p, f, a, now, written, edit waiting, edit done);
+                    edit self.Reach(p, f, b, now, written, edit waiting, edit done);
+                    edit self.code.Push(Placed(k, f.Code[k]));
+                    here = false;
+                    continue;
+                },
+                _ => {}
+            }
+            self.always = waiting.IsEmpty();
+            match edit self.Step(p, f, k, f.Code[k], edit now) {
+                Some(new) => {
+                    edit self.code.Push(Placed(k, new));
+                },
+                None => {
+                    return false;
+                }
+            }
+            let d = Dst(f, k);
+            if d >= 0 {
+                Add(edit written, d);
+            }
+            if self.again {
+                return true;
+            }
+        }
+        if not here {
+            return false;
+        }
+        for l in self.set {
+            if not written.Contains(l) and not f.Locals[l].IsRef {
+                Add(edit self.entry, l);
+            }
+        }
+        if not self.late {
+            return true;
+        }
+        for l in self.set {
+            if not self.entry.Contains(l) or self.each.Contains(l) or not IsInt(p, f.Locals[l].Type) {
+                continue;
+            }
+            var moved = false;
+            match now.Get(l) {
+                Some(x) => {
+                    if x.from == l {
+                        moved = true;
+                        let old = self.DriftOf(l);
+                        let new = Drift(l, wide.Least(old.low, x.low), wide.Most(old.high, x.high));
+                        if new.low != old.low or new.high != old.high {
+                            var at = -1;
+                            for i in 0..<self.drift.Len() {
+                                if self.drift[i].local == l {
+                                    at = i;
+                                }
+                            }
+                            if at < 0 {
+                                edit self.drift.Push(new);
+                            } else {
+                                self.drift[at] = new;
+                            }
+                            self.again = true;
+                        }
+                    }
+                },
+                None => {}
+            }
+            if not moved {
+                edit self.each.Push(l);
+                self.again = true;
+            }
+        }
+        return true;
+    }
+    fn Reach(self: edit, p: view Program, f: view Func, to: view I64, s: view State, written: view List<I64>, waiting: edit Map<I64, State>, done: edit Map<I64, List<I64>>) {
+        if not self.inside[to] {
+            return;
+        }
+        match edit waiting.Remove(to) {
+            Some(x) => {
+                edit waiting.Set(to, edit self.Join(p, f, x, s));
+            },
+            None => {
+                edit waiting.Set(to, s);
+            }
+        }
+        match edit done.Remove(to) {
+            Some(x) => {
+                edit done.Set(to, Both(x, written));
+            },
+            None => {
+                edit done.Set(to, written);
+            }
+        }
+    }
+    fn Join(self: edit, p: view Program, f: view Func, a: view State, b: view State) -> State {
+        var out = State([], []);
+        for i in 0..<a.locals.Len() {
+            let l = a.locals[i];
+            match b.Get(l) {
+                Some(other) => {
+                    let same = a.values[i].from == other.from;
+                    let x = if same then a.values[i] else edit self.Real(p, f, a.values[i]);
+                    let y = if same then other else edit self.Real(p, f, other);
+                    edit out.locals.Push(l);
+                    edit out.values.Push(Known(if x.line == y.line then x.line else -1, wide.Least(x.low, y.low), wide.Most(x.high, y.high), Joined(x.leaves, y.leaves), x.from));
+                },
+                None => {}
+            }
+        }
+        return out;
+    }
+
+    // Analiza una instrucción y la da como va en la copia.
+    fn Step(self: edit, p: view Program, f: view Func, k: view I64, x: view Inst, s: edit State) -> Option<Inst> {
+        let to = x.Dst();
+        // La clase del destino, si es un entero suyo.
+        let kind = if to >= 0 and not f.Locals[to].IsRef then KindOf(p, f.Locals[to].Type) else None;
+        match x {
+            Inst.Const(d, c) => {
+                match c {
+                    Value.Int(_) => {
+                        if kind.IsSome() {
+                            match edit self.Read(p, f, s, Opnd.Const(c)) {
+                                Some(y) => {
+                                    edit s.Set(d, y);
+                                },
+                                None => {
+                                    return None;
+                                }
+                            }
+                        }
+                        return Some(x);
+                    },
+                    _ => {}
+                }
+                return edit self.Other(p, f, x, edit s);
+            },
+            Inst.Copy(d, q) => {
+                var aliased = false;
+                for a in self.alias {
+                    if a.local == q.Base {
+                        aliased = true;
+                    }
+                }
+                let plain = q.Proj.IsEmpty() and not f.Locals[q.Base].IsRef and not aliased;
+                match kind {
+                    Some(kd) => {
+                        let known = if plain then edit self.Read(p, f, s, Opnd.Local(q.Base)) else None;
+                        let y = match known {
+                            Some(y) => {
+                                value: y;
+                            },
+                            None => {
+                                value: edit self.Made(k, kd);
+                            }
+                        };
+                        edit s.Set(d, y);
+                    },
+                    None => {}
+                }
+                if plain {
+                    return Some(x);
+                }
+                let at = edit self.Spot(p, f, s, q);
+                if self.late and not at.all {
+                    return None;
+                }
+                edit self.Loaded(0);
+                return Some(Inst.Copy(d, at.at));
+            },
+            Inst.Store(q, o) => {
+                if q.Proj.IsEmpty() and not f.Locals[q.Base].IsRef {
+                    let known = edit self.Read(p, f, s, o);
+                    match known {
+                        Some(y) => {
+                            if IsInt(p, f.Locals[q.Base].Type) {
+                                edit s.Set(q.Base, y);
+                            } else {
+                                edit s.Remove(q.Base);
+                            }
+                        },
+                        None => {
+                            edit s.Remove(q.Base);
+                        }
+                    }
+                    return Some(x);
+                }
+                let t = PlaceType(p, f, self.DirectAt(q));
+                let at = edit self.Spot(p, f, s, q);
+                if self.late {
+                    if not at.all or not Scalar(p, t) {
+                        return None;
+                    }
+                    edit self.Loaded(1);
+                    if at.moves {
+                        if (self.lines.Slope(at.line)).Or(wide.FromInt(0)) != wide.FromInt(1) {
+                            return None;
+                        }
+                        var seen = false;
+                        for y in self.stores {
+                            if y.Line == at.line and y.List == at.list {
+                                seen = true;
+                            }
+                        }
+                        if not seen {
+                            edit self.stores.Push(Store(at.list, at.line));
+                        }
+                    } else {
+                        // Un sitio que no se mueve: lo que lo nombra no puede cambiar dentro.
+                        if self.set.Contains(at.at.Base) {
+                            return None;
+                        }
+                        for y in at.at.Proj {
+                            match y {
+                                Proj.Index(Opnd.Local(l)) or Proj.At(Opnd.Local(l)) => {
+                                    if self.set.Contains(l) or l == self.i {
+                                        return None;
+                                    }
+                                },
+                                _ => {}
+                            }
+                        }
+                        if not self.spots.Contains(at.at) {
+                            edit self.spots.Push(at.at);
+                        }
+                    }
+                }
+                return Some(Inst.Store(at.at, o));
+            },
+            Inst.Ref(d, q) => {
+                let whole = self.DirectAt(q);
+                let at = edit self.Spot(p, f, s, q);
+                if self.late and not at.all {
+                    return None;
+                }
+                // Lo que lleva a ese sitio tiene que seguir valiendo lo mismo mientras se use: solo índices que no cambian en la vuelta.
+                var safe = self.Times(f, d) == 1;
+                for y in whole.Proj {
+                    match y {
+                        Proj.Index(Opnd.Local(l)) or Proj.At(Opnd.Local(l)) => {
+                            if l != self.i and self.set.Contains(l) and self.Times(f, l) != 1 {
+                                safe = false;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                if at.all and safe and f.Locals[d].Type == PlaceType(p, f, whole) {
+                    for i in 0..<self.alias.Len() {
+                        if self.alias[i].local == d {
+                            edit self.alias.RemoveAt(i);
+                            break;
+                        }
+                    }
+                    edit self.alias.Push(Alias(d, at.at));
+                } else if self.late {
+                    return None;
+                }
+                return Some(Inst.Ref(d, at.at));
+            },
+            Inst.Push(q, _) => {
+                if not edit self.Grows(p, f, q) and self.late {
+                    return None;
+                }
+                return Some(x);
+            },
+            Inst.Len(d, q) => {
+                let known = match self.Length(p, f, q) {
+                    Some(line) => {
+                        value: edit self.OfLine(line);
+                    },
+                    None => {
+                        value: edit self.Made(k, IntKind.I64);
+                    }
+                };
+                edit s.Set(d, known);
+                return Some(x);
+            },
+            Inst.Trunc(d, a, _) => {
+                match kind {
+                    Some(kd) => {
+                        var known = edit self.Known(p, f, s, a);
+                        let good = match known {
+                            Some(y) => {
+                                value: InRange(y.low, y.high, kd);
+                            },
+                            None => {
+                                value: false;
+                            }
+                        };
+                        if not good {
+                            known = Some(edit self.Made(k, kd));
+                        }
+                        match known {
+                            Some(y) => {
+                                edit s.Set(d, y);
+                            },
+                            None => {}
+                        }
+                    },
+                    None => {}
+                }
+                return Some(x);
+            },
+            Inst.Cast(d, a, from) => {
+                return edit self.StepCast(p, f, k, x, d, a, from, kind, edit s);
+            },
+            Inst.Bin(d, op, a, b, t) => {
+                return edit self.StepBin(p, f, k, x, d, op, a, b, t, kind, edit s);
+            },
+            _ => {
+                return edit self.Other(p, f, x, edit s);
+            }
+        }
+    }
+    fn Other(self: edit, p: view Program, f: view Func, x: view Inst, s: edit State) -> Option<Inst> {
+        let d = x.Dst();
+        if d >= 0 {
+            edit s.Remove(d);
+        }
+        if self.late {
+            match x {
+                Inst.Un(_, _, _, _) or Inst.Const(_, _) => {
+                    return Some(x);
+                },
+                _ => {
+                    return None;
+                }
+            }
+        }
+        return Some(edit self.Relax(p, f, s, x));
+    }
+    // Lo que se sabe de verdad de un operando, sin su línea.
+    fn Known(self: edit, p: view Program, f: view Func, s: view State, a: view Opnd) -> Option<Known> {
+        match edit self.Read(p, f, s, a) {
+            Some(y) => {
+                var z = edit self.Real(p, f, y);
+                z.line = -1;
+                return Some(z);
+            },
+            None => {
+                return None;
+            }
+        }
+    }
+    // Las listas del último lugar, menos las `skip` últimas, se leen.
+    fn Loaded(self: edit, skip: view I64) {
+        for _ in 0..<skip {
+            edit self.last.Pop();
+        }
+        for x in self.last {
+            if not self.loads.Contains(x) {
+                edit self.loads.Push(x);
+            }
+        }
+        edit self.last.Clear();
+    }
+    // Cuántas veces se le da un valor dentro.
+    fn Times(self: view, f: view Func, l: view I64) -> I64 {
+        var n = 0;
+        for k in self.head + 2..<self.latch {
+            if Dst(f, k) == l {
+                n += 1;
+            }
+        }
+        return n;
+    }
+
+    fn StepCast(self: edit, p: view Program, f: view Func, k: view I64, x: view Inst, d: view I64, a: view Opnd, from: view I64, kind: view Option<IntKind>, s: edit State) -> Option<Inst> {
+        match kind {
+            None => {
+                return Some(x);
+            },
+            Some(kd) => {
+                match KindOf(p, from) {
+                    None => {
+                        edit s.Set(d, edit self.Made(k, kd));
+                        return Some(x);
+                    },
+                    Some(kf) => {
+                        let trunc = Inst.Trunc(d, a, from);
+                        let fits = not kf.Min().Less(kd.Min()) and not kd.Max().Less(kf.Max());
+                        let y = edit self.Read(p, f, s, a);
+                        let line = match y {
+                            Some(z) => {
+                                value: z.line;
+                            },
+                            None => {
+                                value: -1;
+                            }
+                        };
+                        if line >= 0 and kf == IntKind.I64 {
+                            if not fits {
+                                edit self.Need(Need.Between(line, wide.FromNum(kd.Min()), wide.FromNum(kd.Max())));
+                            }
+                            let new = match self.lines.All[line] {
+                                Line.Number(n) => {
+                                    value: Exact(-1, n);
+                                },
+                                _ => {
+                                    value: edit self.FromLeaf(Leaf.Line(line), kd, -1);
+                                }
+                            };
+                            edit s.Set(d, new);
+                            return Some(trunc);
+                        }
+                        match y {
+                            Some(z) => {
+                                if not fits and not self.late {
+                                    edit s.Remove(d);
+                                    return Some(x);
+                                }
+                                var real = edit self.Real(p, f, z);
+                                real.line = -1;
+                                if fits {
+                                    edit s.Set(d, real);
+                                    return Some(x);
+                                }
+                                self.useful = true;
+                                edit s.Set(d, edit self.Fit(k, real, real.leaves, kd));
+                            },
+                            None => {
+                                if not fits and not self.late {
+                                    edit s.Remove(d);
+                                    return Some(x);
+                                }
+                                if not fits {
+                                    self.useful = true;
+                                    Add(edit self.sure, k);
+                                }
+                                edit s.Set(d, edit self.Made(k, kd));
+                                if fits {
+                                    return Some(x);
+                                }
+                            }
+                        }
+                        return Some(if self.sure.Contains(k) then x else trunc);
+                    }
+                }
+            }
+        }
+    }
+    fn StepBin(self: edit, p: view Program, f: view Func, k: view I64, i: view Inst, d: view I64, op: view Bin, a: view Opnd, b: view Opnd, t: view I64, kind: view Option<IntKind>, s: edit State) -> Option<Inst> {
+        let kd = match kind {
+            Some(z) => {
+                value: z;
+            },
+            None => {
+                return Some(i);
+            }
+        };
+        if not IsInt(p, t) {
+            edit s.Set(d, edit self.Made(k, kd));
+            return Some(i);
+        }
+        let first = edit self.Read(p, f, s, a);
+        let second = edit self.Read(p, f, s, b);
+        let wrap = match op {
+            Bin.Add => {
+                value: Bin.WrapAdd;
+            },
+            Bin.Sub => {
+                value: Bin.WrapSub;
+            },
+            Bin.Mul => {
+                value: Bin.WrapMul;
+            },
+            _ => {
+                value: op;
+            }
+        };
+        let checked = op == Bin.Add or op == Bin.Sub or op == Bin.Mul;
+        // Una línea más otra es otra línea.
+        let u = match first {
+            Some(z) => {
+                value: z.line;
+            },
+            None => {
+                value: -1;
+            }
+        };
+        let v = match second {
+            Some(z) => {
+                value: z.line;
+            },
+            None => {
+                value: -1;
+            }
+        };
+        if kd == IntKind.I64 and checked and u >= 0 and v >= 0 and not (op == Bin.Mul and self.lines.Moves(u) and self.lines.Moves(v)) {
+            let line = if op == Bin.Add then Line.Add(u, v) else if op == Bin.Sub then Line.Sub(u, v) else Line.Mul(u, v);
+            let id = edit self.lines.Id(line);
+            edit self.Need(Need.Fits(id));
+            edit s.Set(d, edit self.OfLine(line));
+            return Some(Inst.Bin(d, wrap, a, b, t));
+        }
+        if not self.late {
+            edit s.Remove(d);
+            return Some(i);
+        }
+        if first.IsNone() or second.IsNone() {
+            if checked {
+                Add(edit self.sure, k);
+                self.useful = true;
+            }
+            edit s.Set(d, edit self.Made(k, kd));
+            return Some(i);
+        }
+        let none = Exact(-1, wide.FromInt(0));
+        let x = first.Or(none);
+        let y = second.Or(none);
+        // Un total al que se le va sumando.
+        if (op == Bin.Add and (x.from >= 0 or y.from >= 0)) or (op == Bin.Sub and x.from >= 0) {
+            let total = if x.from >= 0 then x else y;
+            let other = edit self.Real(p, f, if x.from >= 0 then y else x);
+            let sum = Known(-1, total.low.Plus(if op == Bin.Add then other.low else other.high.Minus()), total.high.Plus(if op == Bin.Add then other.high else other.low.Minus()), Joined(total.leaves, other.leaves), total.from);
+            let real = edit self.Real(p, f, sum);
+            self.useful = true;
+            let fitted = edit self.Fit(k, real, real.leaves, kd);
+            let sure = self.sure.Contains(k);
+            edit s.Set(d, if sure then fitted else sum);
+            return Some(if sure then i else Inst.Bin(d, wrap, a, b, t));
+        }
+        let m = edit self.Real(p, f, x);
+        let n = edit self.Real(p, f, y);
+        let zero = wide.FromInt(0);
+        let fixed = n.low == n.high and zero.Less(n.low);
+        var low = wide.FromNum(kd.Min());
+        var high = wide.FromNum(kd.Max());
+        match op {
+            Bin.Add or Bin.WrapAdd => {
+                low = m.low.Plus(n.low);
+                high = m.high.Plus(n.high);
+            },
+            Bin.Sub or Bin.WrapSub => {
+                low = m.low.Plus(n.high.Minus());
+                high = m.high.Plus(n.low.Minus());
+            },
+            Bin.Mul or Bin.WrapMul => {
+                low = wide.Power(126).Minus();
+                high = wide.Power(126);
+                match m.low.Times(n.low) {
+                    Some(z1) => {
+                        match m.low.Times(n.high) {
+                            Some(z2) => {
+                                match m.high.Times(n.low) {
+                                    Some(z3) => {
+                                        match m.high.Times(n.high) {
+                                            Some(z4) => {
+                                                low = wide.Least(wide.Least(z1, z2), wide.Least(z3, z4));
+                                                high = wide.Most(wide.Most(z1, z2), wide.Most(z3, z4));
+                                            },
+                                            None => {}
+                                        }
+                                    },
+                                    None => {}
+                                }
+                            },
+                            None => {}
+                        }
+                    },
+                    None => {}
+                }
+            },
+            Bin.Div => {
+                if fixed {
+                    low = m.low.Over(n.low);
+                    high = m.high.Over(n.low);
+                }
+            },
+            Bin.Rem => {
+                if fixed {
+                    low = if m.low.Neg then n.low.Less1().Minus() else zero;
+                    high = n.low.Less1();
+                }
+            },
+            Bin.And => {
+                if not m.low.Neg and not n.low.Neg {
+                    low = zero;
+                    high = wide.Least(m.high, n.high);
+                }
+            },
+            Bin.Or or Bin.Xor => {
+                if not m.low.Neg and not n.low.Neg {
+                    low = zero;
+                    high = wide.Power((wide.Most(m.high, n.high)).Bits()).Less1();
+                }
+            },
+            Bin.Shr => {
+                if n.low == n.high and not m.low.Neg {
+                    let by = wide.Power(I64(n.low.Low));
+                    low = m.low.Over(by);
+                    high = m.high.Over(by);
+                } else if not m.low.Neg {
+                    low = zero;
+                    high = m.high;
+                }
+            },
+            _ => {}
+        }
+        let both = Between(-1, low, high, Joined(m.leaves, n.leaves));
+        if not checked {
+            let good = InRange(low, high, kd) and not (low == wide.FromNum(kd.Min()) and high == wide.FromNum(kd.Max()));
+            edit s.Set(d, if good then both else edit self.Made(k, kd));
+            return Some(i);
+        }
+        self.useful = true;
+        // Entre dos sumandos, se pide al más grande.
+        let left = wide.Most(m.low.Size(), m.high.Size());
+        let right = wide.Most(n.low.Size(), n.high.Size());
+        let among = if op == Bin.Mul or m.leaves.IsEmpty() or n.leaves.IsEmpty() then both.leaves else if left.Less(right) then n.leaves else m.leaves;
+        edit s.Set(d, edit self.Fit(k, both, among, kd));
+        return Some(if self.sure.Contains(k) then i else Inst.Bin(d, wrap, a, b, t));
+    }
+    // La longitud de algo que no cambia durante el bucle.
+    fn Length(self: view, p: view Program, f: view Func, given: view Place) -> Option<Line> {
+        let q = self.DirectAt(given);
+        if self.set.Contains(q.Base) or not self.Steady(p, f, q.Base) {
+            return None;
+        }
+        match p.Types[PlaceType(p, f, q)] {
+            TyDef.List(_) or TyDef.Slice(_) => {},
+            _ => {
+                return None;
+            }
+        }
+        let odd = match p.Types[f.Locals[q.Base].Type] {
+            TyDef.Closure(_, _) or TyDef.Regional(_) or TyDef.Shared(_) or TyDef.Held(_) or TyDef.Common(_) or TyDef.Gen(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        var key = Key(q.Base, []);
+        for x in q.Proj {
+            match x {
+                Proj.Field(i) => {
+                    if odd {
+                        return None;
+                    }
+                    edit key.Steps.Push(Step.Field(i));
+                },
+                _ => {
+                    return None;
+                }
+            }
+        }
+        return Some(Line.Len(key));
+    }
+    // Lo que no se analiza se copia igual, quitándole solo las comprobaciones de los lugares que nombra.
+    fn Relax(self: edit, p: view Program, f: view Func, s: view State, x: view Inst) -> Inst {
+        match x {
+            Inst.Call(d, g, a) => {
+                var out: List<Arg> = [];
+                for y in a {
+                    edit out.Push(match y {
+                        Arg.Ref(q) => {
+                            value: Arg.Ref((edit self.Spot(p, f, s, q)).at);
+                        },
+                        _ => {
+                            value: y;
+                        }
+                    });
+                }
+                return Inst.Call(d, g, move out);
+            },
+            Inst.Eq(d, a, b) => {
+                let y = (edit self.Spot(p, f, s, a)).at;
+                return Inst.Eq(d, y, (edit self.Spot(p, f, s, b)).at);
+            },
+            Inst.Cmp(d, a, b) => {
+                let y = (edit self.Spot(p, f, s, a)).at;
+                return Inst.Cmp(d, y, (edit self.Spot(p, f, s, b)).at);
+            },
+            Inst.Hash(d, q) => {
+                return Inst.Hash(d, (edit self.Spot(p, f, s, q)).at);
+            },
+            Inst.Format(d, q) => {
+                return Inst.Format(d, (edit self.Spot(p, f, s, q)).at);
+            },
+            Inst.Tag(d, q) => {
+                return Inst.Tag(d, (edit self.Spot(p, f, s, q)).at);
+            },
+            Inst.Print(q) => {
+                return Inst.Print((edit self.Spot(p, f, s, q)).at);
+            },
+            Inst.Concat(d, v) => {
+                var out: List<Place> = [];
+                for q in v {
+                    edit out.Push((edit self.Spot(p, f, s, q)).at);
+                }
+                return Inst.Concat(d, move out);
+            },
+            _ => {
+                return x;
+            }
+        }
+    }
+    // Mira si un resultado cabe en su tipo. Si no, pide que alguna de las hojas de las que sale sea más pequeña, y se vuelve a empezar; si ya no
+    // se puede pedir más, esa cuenta se mira una a una.
+    fn Fit(self: edit, k: view I64, x: view Known, among: view List<I64>, kd: view IntKind) -> Known {
+        if self.sure.Contains(k) {
+            return edit self.Made(k, kd);
+        }
+        if InRange(x.low, x.high, kd) {
+            return Between(-1, x.low, x.high, x.leaves);
+        }
+        self.again = true;
+        // Restar sin signo o con números cortos: pedir que sean pequeños no lo arregla, o se quedaría en nada.
+        let least = if kd.Bits() == 32 then 12 else 24;
+        var best = -1;
+        for id in among {
+            if best < 0 or self.leaves[id].bits >= self.leaves[best].bits {
+                best = id;
+            }
+        }
+        if best < 0 or kd.Bits() < 32 or (x.low.Neg and not kd.Signed()) or self.leaves[best].bits <= least {
+            Add(edit self.sure, k);
+        } else {
+            self.leaves[best].bits -= 1;
+        }
+        return edit self.Made(k, kd);
+    }
+}
+
+fn InRange(low: view Wide, high: view Wide, k: view IntKind) -> Bool {
+    return not low.Less(wide.FromNum(k.Min())) and not wide.FromNum(k.Max()).Less(high);
+}
+
+// ¿Son dos sitios que no se tocan?
+fn Apart(f: view Func, o: view Place, q: view Place, mine: view List<I64>) -> Bool {
+    if o.Base == q.Base {
+        for i in 0..<o.Proj.Len() {
+            if i == q.Proj.Len() {
+                break;
+            }
+            match o.Proj[i] {
+                Proj.Field(a) => {
+                    match q.Proj[i] {
+                        Proj.Field(b) => {
+                            if a != b {
+                                return true;
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
+        return false;
+    }
+    for x in Roots(f, o.Base) {
+        if mine.Contains(x) {
+            return false;
+        }
+    }
+    return true;
+}

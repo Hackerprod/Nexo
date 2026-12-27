@@ -1,12 +1,17 @@
-// Generador nativo: de la IR a un único `.c` autocontenido. Es `src/cgen.rs`, sin la recarga en marcha, sin las entradas de Python y de las
-// pruebas, y sin las copias rápidas de los bucles.
+// Generador nativo: de la IR a un único `.c` autocontenido. Es `src/cgen.rs`, sin la recarga en marcha y sin las entradas de Python y de las
+// pruebas.
 //
 // Cada función de Nexo es una función de C, cada local una variable y cada instrucción unas pocas sentencias; optimizar es trabajo del
 // compilador de C. Mover un valor vacía su origen, así que soltarlo después no hace nada y no hacen falta banderas.
+mod fast;
 mod flow;
 mod inst;
+mod loops;
 mod types;
+pub mod units;
 use super.ir.{Func, Inst, IntKind, Loc, Num, Opnd, Program, TyDef, Value};
+use super.ir.Arg;
+use extension package.cgen.fast.Gen;
 use extension package.cgen.inst.Gen;
 use extension package.cgen.types.Gen;
 use std.math;
@@ -41,11 +46,17 @@ pub struct Named {
     pub Text: String;
 }
 
+pub struct Forward {
+    pub Name: String;
+    pub Also: String;
+    pub Text: String;
+}
+
 // Todo lo que sale de un programa, por trozos.
 pub struct Pieces {
     pub Files: String;
-    // `typedef` de cada tipo.
-    pub Forwards: List<Named>;
+    // `typedef` de cada tipo, con los nombres que declara.
+    pub Forwards: List<Forward>;
     pub Types: List<Named>;
     // Lo que se comprueba de los tipos al compilar el C.
     pub Checks: String;
@@ -93,11 +104,20 @@ pub struct Gen {
     pub Waiting: List<Wait>;
     // Listas que solo apuntan a los elementos de otra (`flow.Lent`).
     pub Lent: List<I64>;
+    // Los textos que no cambian (`flow.SteadyTexts`): en cada función, y los de la que se escribe.
+    pub Steady: List<List<Bool>>;
+    pub Quick: Bool;
+    pub Texts: List<I64>;
+    // La copia rápida que se escribe ahora: sus listas a mano y sus etiquetas.
+    pub Near: List<fast.Hand>;
+    pub Copied: fast.Copied;
+    // Los bucles de pocas vueltas de la función: dónde vuelven, o -1.
+    pub Few: List<I64>;
 }
 
 // Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
 pub fn Generate(p: view Program, core: view String, rest: view String) -> String with no_io {
-    let q = PiecesOf(p);
+    let q = PiecesOf(p, quick: true);
     // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
     var out = "#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n";
     edit out.Append(q.Files);
@@ -168,8 +188,9 @@ fn Small(i: view I64, f: view Func) -> Bool {
     return true;
 }
 
-pub fn PiecesOf(p: view Program) -> Pieces with no_io {
-    var g = New(p);
+// `quick`: si los bucles que cuentan llevan delante su copia rápida.
+pub fn PiecesOf(p: view Program, quick: view Bool) -> Pieces with no_io {
+    var g = New(p, quick);
     var funcs: List<Function> = [];
     for f in 0..<p.Funcs.Len() {
         let sign = g.Signature(p, f);
@@ -196,7 +217,7 @@ pub fn PiecesOf(p: view Program) -> Pieces with no_io {
     return move out;
 }
 
-fn New(p: view Program) -> Gen {
+fn New(p: view Program, quick: view Bool) -> Gen {
     var names: List<String> = [];
     var drops: List<Bool> = [];
     var wanted: List<Bool> = [];
@@ -328,7 +349,7 @@ fn New(p: view Program) -> Gen {
         edit funcs.Push("f{i}_{if name.ByteLen() > 48 then (name.SliceBytes(0, 48)).Or("") else name}");
         edit inner.Push(not p.Funcs[i].Locs.IsEmpty() and InLibrary(p, p.Funcs[i].Locs[0]));
     }
-    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], []);
+    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], if quick then flow.SteadyTexts(p) else [], quick, [], [], fast.NoCopy(), []);
 }
 
 fn InLibrary(p: view Program, l: view Loc) -> Bool {
@@ -409,7 +430,7 @@ fn IsPlain(b: view U8) -> Bool {
     return (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122);
 }
 
-fn Mangle(s: view String) -> String {
+pub fn Mangle(s: view String) -> String with no_io {
     var out = "";
     var i = 0;
     var gap = false;
@@ -838,21 +859,74 @@ extend Gen {
             }
             edit self.O.Append("default:return 0;}}\n");
         }
+        self.Texts = [];
+        let quick = self.Quick and not self.Framed;
+        if quick {
+            for l in 0..<p.Funcs[f].Params {
+                if self.Steady[f][l] and ReadsLetters(p.Funcs[f], live, l) {
+                    edit self.Texts.Push(l);
+                }
+            }
+            for l in self.Texts {
+                edit self.O.Append(" const char* const t{l}=nx_str_p(l{l});const nx_i64 m{l}=nx_str_n(l{l});\n");
+            }
+        }
+        // La misma, con lo que añade a una lista dicho como lo que hace.
+        var direct: Option<Func> = None;
+        let pushes = if quick then loops.Direct(p, p.Funcs[f]) else [];
+        if not pushes.IsEmpty() {
+            var copy = p.Funcs[f];
+            for x in pushes {
+                copy.Code[x.At] = x.Inst;
+            }
+            direct = Some(move copy);
+        }
+        var ends: List<Bool> = [];
+        for _ in 0..=n {
+            edit ends.Push(false);
+        }
+        self.Few = if not quick then [] else (match direct {
+            Some(g) => {
+                value: loops.Few(g, live);
+            },
+            None => {
+                value: loops.Few(p.Funcs[f], live);
+            }
+        });
+        for k in self.Few {
+            if k >= 0 {
+                ends[k] = true;
+            }
+        }
         var skip = 0;
         for i in 0..<n {
             if not live[i] or i < skip {
                 continue;
             }
+            if quick {
+                match direct {
+                    Some(g) => {
+                        edit self.QuickLoop(p, g, live, targets, i);
+                    },
+                    None => {
+                        edit self.QuickLoop(p, p.Funcs[f], live, targets, i);
+                    }
+                }
+                if self.Few[i] >= 0 {
+                    edit self.O.Append(" NX_WHOLE for(;;){{");
+                }
+            }
             if targets[i] > 0 {
                 edit self.O.Append("B{i}:;\n");
             }
+            if ends[i] {
+                edit self.O.Append(" }}\n");
+                continue;
+            }
             match flow.ChoiceAt(p, p.Funcs[f], live, targets, i) {
                 Some(c) => {
-                    let t = p.Funcs[f].Locals[c.Dst].Type;
-                    let when = edit self.Val(p, c.If, t);
-                    let yes = edit self.Val(p, c.Yes, t);
-                    let no = edit self.Val(p, c.No, t);
-                    edit self.O.Append(" {self.Base(p, c.Dst)}=NX_EITHER({when.Text})?{yes.Text}:{no.Text};\n");
+                    edit self.O.Append(" ");
+                    edit self.Either(p, c);
                     skip = c.End;
                 },
                 None => {
@@ -883,9 +957,34 @@ fn Count(i: view Inst) -> I64 {
     };
 }
 
+// ¿Se pide aquí alguna letra de ese texto?
+fn ReadsLetters(f: view Func, live: view List<Bool>, l: view I64) -> Bool {
+    for k in 0..<f.Code.Len() {
+        if not live[k] {
+            continue;
+        }
+        match f.Code[k] {
+            Inst.CallExt(_, name, args) => {
+                if not args.IsEmpty() and not flow.LettersOnly(name).IsEmpty() {
+                    match args[0] {
+                        Arg.Ref(q) => {
+                            if q.Base == l and q.Proj.IsEmpty() {
+                                return true;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    return false;
+}
+
 struct Cell {
-    At: I64;
-    Func: I64;
+    at: I64;
+    func: I64;
 }
 
 // Los huecos para los marcos de las funciones `async` que se quedan en quien las llama.
@@ -905,18 +1004,18 @@ pub fn Cells(f: view Func) -> String with no_io {
         return "";
     }
     edit all.SortBy(fn(c: view Cell) -> I64 {
-        return c.At * 4294967296 + c.Func;
+        return c.at * 4294967296 + c.func;
     });
     var out = "";
     for i in 0..<all.Len() {
-        let first = i == 0 or all[i - 1].At != all[i].At;
-        if not first and all[i - 1].Func == all[i].Func {
+        let first = i == 0 or all[i - 1].at != all[i].at;
+        if not first and all[i - 1].func == all[i].func {
             continue;
         }
         if first {
-            edit out.Append(if i == 0 then "union{{" else "}}u{all[i - 1].At};union{{");
+            edit out.Append(if i == 0 then "union{{" else "}}u{all[i - 1].at};union{{");
         }
-        edit out.Append("G{all[i].Func} g{all[i].Func};");
+        edit out.Append("G{all[i].func} g{all[i].func};");
     }
-    return "{out}}}u{all[all.Len() - 1].At};";
+    return "{out}}}u{all[all.Len() - 1].at};";
 }

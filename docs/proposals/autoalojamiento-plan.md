@@ -103,6 +103,25 @@ formato, contratos que faltan y nombres. Coinciden los 1.593 `.n` del repositori
 | 67.428 líneas en varios archivos | 1,1 s (1,3) | 1,7 s (2,1) | 20 y 20 MB |
 | Un archivo de 85.750 líneas | 0,55 veces lo de Rust | | 529 y 705 MB |
 
+### 2.6 Escribir el C (etapa E2, hecha)
+
+El emisor en Nexo recibe el programa ya comprobado por Rust y escribe el mismo C, byte a byte, con las copias rápidas de los bucles:
+
+| Con qué | Iguales |
+|---|---:|
+| Programas con `Main` del repositorio | 561 de 561 |
+| Programas al azar: de tipos, de bucles que se desbordan y de préstamos | 1.372 de 1.372 |
+| Repartido en varios `.c`, uno de cada seis | 87 de 87 |
+
+| Entrada | Nexo, mediana (p95) | Rust, mediana (p95) |
+|---|---:|---:|
+| El propio compilador, 3 MB de C | 44 ms (47) | 94 ms (98) |
+| 100.000 líneas, 16 MB de C | 281 ms (299) | 448 ms (486) |
+| Lo mismo en varios `.c` | 327 ms (358), con un hilo | 364 ms (447), con cuatro |
+
+Al compararlos salió un fallo de Rust: el C de una misma función podía salir distinto de una vez a otra, según el orden de una tabla. Está
+corregido. La caché de lo ya compilado pasa a E7, con quien lanza el compilador de C.
+
 ## 3. Qué le falta a Nexo
 
 Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
@@ -219,7 +238,7 @@ Una pieza es lo que cierra una sesión: código, comparación, medidas y unión 
 | **E0** Preparar | Las faltas de §3.1, varios casos por brazo y las herramientas de comparar y medir | | 3 | pruebas nuevas en `nexo run` y como ejecutable |
 | **P** Prueba del comprobador | Un trozo de verdad de E4, sobre el parser del ensayo: tipos, genéricos con traits, `match` y préstamos | | 2 | misma IR y mismos errores que Rust. Si no sale, se para (§7) |
 | **E1** Leer y dar formato **(hecha)** | Lexer, parser, `nexo fmt`, nombres y contratos escritos | 235 KB | 2 | piezas, árbol, errores y formato iguales |
-| **E2** Escribir C | De la IR al C, y la caché | 236 KB, sin la recarga | 3 | con la IR de Rust, el mismo C |
+| **E2** Escribir C **(hecha)** | De la IR al C, en uno y en varios archivos | 236 KB, sin la recarga | 3 | con la IR de Rust, el mismo C |
 | **E3** Pases de la IR | Propiedad, marcos, cortes, costes, confianza y el evaluador de `comptime` | parte de 550 KB | 2 | misma IR a la salida, mismos errores |
 | **E4** Comprobar y bajar | Tipos, traits, genéricos, préstamos, promesas, y pasar a IR | 282 KB y el resto de 550 | 5 | misma IR función a función, mismos errores con su texto |
 | **Hito** | El compilador se compila a sí mismo | | 1 | tres generaciones (§6) |

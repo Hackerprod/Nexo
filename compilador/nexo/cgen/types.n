@@ -1,6 +1,6 @@
 // Lo que se hace con un valor según su tipo (copiarlo, soltarlo, compararlo, escribirlo) y cómo se declara cada tipo en C.
 use package.cgen;
-use package.cgen.{CString, Function, Gen, Named, Pending, Pieces};
+use package.cgen.{CString, Forward, Function, Gen, Named, Pending, Pieces};
 use package.ir.{Case, Inst, IntKind, Program, TyDef};
 use std.core;
 
@@ -606,16 +606,16 @@ extend Gen {
                 TyDef.List(_) or TyDef.Raw(_) or TyDef.Slice(_) or TyDef.Array(_, _) or TyDef.Regional(_) or TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) or TyDef.Closure(_, _) => {
                     let c = self.Names[t];
                     if not IsKnown(c) {
-                        edit to.Forwards.Push(Named(c, "typedef struct {c} {c};\n"));
+                        edit to.Forwards.Push(Forward(c, "", "typedef struct {c} {c};\n"));
                     }
                 },
                 TyDef.Shared(_) => {
-                    edit to.Forwards.Push(Named("S{t}", "typedef struct S{t} S{t};typedef S{t}* P{t};\n"));
+                    edit to.Forwards.Push(Forward("S{t}", "P{t}", "typedef struct S{t} S{t};typedef S{t}* P{t};\n"));
                 },
                 TyDef.Common(e) or TyDef.Held(e) => {
                     if not locks.Contains(e) {
                         edit locks.Push(e);
-                        edit to.Forwards.Push(Named("K{e}", "typedef struct K{e} K{e};typedef K{e}* Q{e};\n"));
+                        edit to.Forwards.Push(Forward("K{e}", "Q{e}", "typedef struct K{e} K{e};typedef K{e}* Q{e};\n"));
                     }
                 },
                 _ => {}
@@ -623,7 +623,7 @@ extend Gen {
         }
         for i in 0..<p.Funcs.Len() {
             if p.Funcs[i].Item >= 0 {
-                edit to.Forwards.Push(Named("G{i}", "typedef struct G{i} G{i};\n"));
+                edit to.Forwards.Push(Forward("G{i}", "", "typedef struct G{i} G{i};\n"));
             }
         }
         var done = core.FillList(false, p.Types.Len());

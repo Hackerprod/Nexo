@@ -1,0 +1,130 @@
+// Enteros de 128 bits con signo, para las cuentas que tienen que ver si algo se sale de 64: los `i128` que usa `src/cgen/fast.rs`.
+use super.ir.Num;
+
+// El signo aparte; el cero no lleva signo.
+@derive(PartialEq)
+pub struct Wide {
+    pub Neg: Bool;
+    pub High: U64;
+    pub Low: U64;
+}
+
+fn Signed(neg: view Bool, high: view U64, low: view U64) -> Wide {
+    return Wide(neg and (high != 0 or low != 0), high, low);
+}
+
+pub fn FromNum(n: view Num) -> Wide with no_io {
+    return Wide(n.Neg, 0, n.Abs);
+}
+
+pub fn FromInt(n: view I64) -> Wide with no_io {
+    return Wide(n < 0, 0, if n < 0 then n.WrappingU64().BitNot().WrappingAdd(1) else U64(n));
+}
+
+// 2^bits.
+pub fn Power(bits: view I64) -> Wide with no_io {
+    return if bits < 64 then Wide(false, 0, U64(1).ShiftLeft(bits)) else Wide(false, U64(1).ShiftLeft(bits - 64), 0);
+}
+
+fn Bigger(a: view Wide, b: view Wide) -> Bool {
+    return a.High > b.High or (a.High == b.High and a.Low > b.Low);
+}
+
+fn Without(a: view Wide, b: view Wide, neg: view Bool) -> Wide {
+    return Signed(neg, a.High - b.High - (if b.Low > a.Low then U64(1) else 0), a.Low.WrappingSub(b.Low));
+}
+
+fn Product(a: view U64, b: view U64) -> Wide {
+    let half: U64 = 4294967295;
+    let low = a.BitAnd(half) * b.BitAnd(half);
+    let one = a.BitAnd(half) * b.ShiftRight(32);
+    let two = a.ShiftRight(32) * b.BitAnd(half);
+    let middle = low.ShiftRight(32) + one.BitAnd(half) + two.BitAnd(half);
+    return Wide(false, a.ShiftRight(32) * b.ShiftRight(32) + one.ShiftRight(32) + two.ShiftRight(32) + middle.ShiftRight(32), middle.ShiftLeft(32).BitOr(low.BitAnd(half)));
+}
+
+extend Wide {
+    pub fn Less(self: view, o: view Wide) -> Bool with no_io {
+        if self.Neg != o.Neg {
+            return self.Neg;
+        }
+        return if self.Neg then Bigger(self, o) else Bigger(o, self);
+    }
+    pub fn Minus(self: view) -> Wide with no_io {
+        return Signed(not self.Neg, self.High, self.Low);
+    }
+    pub fn Plus(self: view, o: view Wide) -> Wide with no_io {
+        if self.Neg == o.Neg {
+            let low = self.Low.WrappingAdd(o.Low);
+            return Signed(self.Neg, self.High + o.High + (if low < o.Low then U64(1) else 0), low);
+        }
+        return if Bigger(self, o) then Without(self, o, self.Neg) else Without(o, self, o.Neg);
+    }
+    pub fn Less1(self: view) -> Wide with no_io {
+        return self.Plus(FromInt(-1));
+    }
+    // `None` si no cabe en 128 bits con signo.
+    pub fn Times(self: view, o: view Wide) -> Option<Wide> with no_io {
+        if self.High != 0 and o.High != 0 {
+            return None;
+        }
+        let low = Product(self.Low, o.Low);
+        let up = if self.High != 0 then Product(self.High, o.Low) else Product(self.Low, o.High);
+        if up.High != 0 {
+            return None;
+        }
+        let high = up.Low.WrappingAdd(low.High);
+        let top: U64 = 9223372036854775808;
+        let neg = self.Neg != o.Neg;
+        if high < up.Low or high > top or (high == top and (low.Low != 0 or not neg)) {
+            return None;
+        }
+        return Some(Signed(neg, high, low.Low));
+    }
+    // Hacia cero, por uno mayor que cero.
+    pub fn Over(self: view, o: view Wide) -> Wide with no_io {
+        if self.High == 0 and o.High == 0 {
+            return Signed(self.Neg, 0, self.Low / o.Low);
+        }
+        var left = Wide(false, 0, 0);
+        var high: U64 = 0;
+        var low: U64 = 0;
+        for i in 0..<128 {
+            let bit = if i < 64 then self.High.ShiftRight(63 - i).BitAnd(1) else self.Low.ShiftRight(127 - i).BitAnd(1);
+            left = Wide(false, left.High.ShiftLeft(1).BitOr(left.Low.ShiftRight(63)), left.Low.ShiftLeft(1).BitOr(bit));
+            high = high.ShiftLeft(1).BitOr(low.ShiftRight(63));
+            low = low.ShiftLeft(1);
+            if not Bigger(o, left) {
+                left = Without(left, o, false);
+                low = low.BitOr(1);
+            }
+        }
+        return Signed(self.Neg, high, low);
+    }
+    // El tamaño, sin signo.
+    pub fn Size(self: view) -> Wide with no_io {
+        return Wide(false, self.High, self.Low);
+    }
+    // Cuántos bits ocupa, sin contar el signo.
+    pub fn Bits(self: view) -> I64 with no_io {
+        var n = if self.High != 0 then self.High else self.Low;
+        var bits = if self.High != 0 then 64 else 0;
+        while n != 0 {
+            n = n.ShiftRight(1);
+            bits += 1;
+        }
+        return bits;
+    }
+    // Uno que se sabe que cabe en 64.
+    pub fn Num(self: view) -> Num with no_io {
+        return Num(self.Neg, self.Low);
+    }
+}
+
+pub fn Least(a: view Wide, b: view Wide) -> Wide with no_io {
+    return if b.Less(a) then b else a;
+}
+
+pub fn Most(a: view Wide, b: view Wide) -> Wide with no_io {
+    return if a.Less(b) then b else a;
+}
