@@ -2,22 +2,46 @@
 //
 //   volcar LISTA   de cada archivo de la lista, uno por línea: tokens, árbol y errores; formato; contratos que faltan; y nombres
 //   leer LISTA     lo mismo sin escribir nada, para medir
+//   c LISTA        de cada programa ya comprobado (`tests/autoalojamiento/ir.rs`), su C, al lado; `c-tiempos`, cuánto tarda, quince veces
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
+mod cgen;
 mod contracts;
 mod diag;
 mod dump;
 mod fmt;
+mod ir;
+mod ir_read;
 mod lex;
 mod naming;
 mod parse;
 use std.cli;
+use std.env;
 use std.fs;
+use std.time;
 
 fn Main() {
     let args = cli.Args();
     if args.Len() != 2 {
         Print("uso: volcar|leer LISTA, o fmt ARCHIVO");
+        return;
+    }
+    if args[0] == "c" or args[0] == "c-tiempos" {
+        // El runtime va aparte: el ejecutable no lo lleva dentro todavía.
+        let core = "{Runtime("core")}{Runtime("raw")}";
+        let rest = "{Runtime("std")}{Runtime("task")}{Runtime("tls")}{Runtime("net")}{Runtime("process")}";
+        for path in ((fs.ReadText(args[1])).Or("")).Lines() {
+            let program = ir_read.Read((fs.ReadText(path)).Or(""));
+            if args[0] == "c" {
+                fs.WriteText("{path}.c", cgen.Generate(program, core, rest)).Or(());
+            } else {
+                for _ in 0..<15 {
+                    let start = time.Ticks();
+                    let text = cgen.Generate(program, core, rest);
+                    Print("{time.Ticks() - start} {text.ByteLen()}");
+                }
+            }
+        }
         return;
     }
     if args[0] == "fmt" {
@@ -40,6 +64,10 @@ fn Main() {
             Print("=== {path}\n{text}");
         }
     }
+}
+
+fn Runtime(name: view String) -> String {
+    return (fs.ReadText("{(env.Get("NEXO_RT")).Or("rt")}/nx_{name}.h")).Or("");
 }
 
 // La marca que ponen algunos editores de Windows al guardar en UTF-8 no es parte del texto.

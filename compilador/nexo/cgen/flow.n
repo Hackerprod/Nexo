@@ -1,0 +1,598 @@
+// Lo que el emisor quiere saber de una función antes de escribirla: a qué instrucciones se llega, qué locales hay que vaciar y qué copias sobran.
+use package.ir.{Arg, Bin, Func, Inst, IntKind, Opnd, Place, Program, Proj, TyDef, Use, Value};
+use std.core;
+
+// Instrucciones a las que se puede llegar. El resto no se traduce: tras un `return` puede quedar código cuyos tipos ya no significan nada.
+pub fn Live(code: view List<Inst>) -> List<Bool> with no_io {
+    var live = core.FillList(false, code.Len());
+    var todo = [0];
+    while not todo.IsEmpty() {
+        var i = (edit todo.Pop()).Or(0);
+        while i < code.Len() and not live[i] {
+            live[i] = true;
+            match code[i] {
+                Inst.Jump(to) => {
+                    i = to;
+                },
+                Inst.Br(_, yes, no) => {
+                    edit todo.Push(no);
+                    i = yes;
+                },
+                Inst.Ret(_) or Inst.Fault(_) => {
+                    break;
+                },
+                _ => {
+                    i += 1;
+                }
+            }
+        }
+    }
+    return live;
+}
+
+// Desde cuántos sitios se salta a cada instrucción.
+pub fn Targets(code: view List<Inst>, live: view List<Bool>) -> List<I64> with no_io {
+    var out = core.FillList(0, code.Len() + 1);
+    for i in 0..<code.Len() {
+        if live[i] {
+            match code[i] {
+                Inst.Jump(to) => {
+                    out[to] += 1;
+                },
+                Inst.Br(_, yes, no) => {
+                    out[yes] += 1;
+                    out[no] += 1;
+                },
+                _ => {}
+            }
+        }
+    }
+    return out;
+}
+
+// De qué instrucción a cuál se nombra un local, y si lo primero es darle un valor.
+struct Life {
+    First: I64;
+    Last: I64;
+    Set: Bool;
+}
+
+extend Life {
+    fn Seen(self: edit, i: view I64, set: view Bool) {
+        if self.First < 0 {
+            self.First = i;
+            self.Set = set;
+        }
+        self.Last = i;
+    }
+}
+
+struct Ends {
+    Low: I64;
+    High: I64;
+}
+
+fn Wider(a: view Ends, b: view Ends) -> Ends {
+    return Ends(if a.Low < b.Low then a.Low else b.Low, if a.High > b.High then a.High else b.High);
+}
+
+// Los locales que hay que dejar vacíos al entrar en la función. A los demás se les da un valor antes de mirarlos, se llegue por donde se
+// llegue: de su primera a su última mención no entra ningún salto de fuera.
+pub fn Unset(f: view Func, live: view List<Bool>) -> List<Bool> with no_io {
+    let n = f.Code.Len();
+    var lives = core.FillList(Life(-1, -1, false), f.Locals.Len());
+    // Desde dónde se salta a cada instrucción: lo más atrás y lo más adelante.
+    var from = core.FillList(Ends(4294967295, 0), n + 1);
+    var uses: List<Use> = [];
+    for i in 0..<n {
+        if not live[i] {
+            continue;
+        }
+        f.Code[i].Places(edit uses);
+        let stores = match f.Code[i] {
+            Inst.Store(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        for u in uses {
+            edit lives[u.At.Base].Seen(i, stores and u.Write and u.At.Proj.IsEmpty());
+        }
+        match f.Code[i] {
+            Inst.Drop(p) => {
+                edit lives[p.Base].Seen(i, false);
+                for s in p.Proj {
+                    match s {
+                        Proj.Index(Opnd.Local(l)) or Proj.At(Opnd.Local(l)) => {
+                            edit lives[l].Seen(i, false);
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            Inst.Jump(to) => {
+                from[to] = Wider(from[to], Ends(i, i));
+            },
+            Inst.Br(_, yes, no) => {
+                from[yes] = Wider(from[yes], Ends(i, i));
+                from[no] = Wider(from[no], Ends(i, i));
+            },
+            _ => {}
+        }
+        let d = f.Code[i].Dst();
+        if d >= 0 {
+            edit lives[d].Seen(i, true);
+        }
+    }
+    // `table[k][i]`: lo mismo para las 2^k instrucciones que empiezan en `i`.
+    var table = [from];
+    var half = 1;
+    while 2 * half <= n + 1 {
+        var next: List<Ends> = [];
+        let last = table.Len() - 1;
+        for i in 0..<table[last].Len() - half {
+            edit next.Push(Wider(table[last][i], table[last][i + half]));
+        }
+        edit table.Push(move next);
+        half *= 2;
+    }
+    var out: List<Bool> = [];
+    for s in lives {
+        if s.First < 0 {
+            edit out.Push(false);
+            continue;
+        }
+        var last = s.Last;
+        var unset = not s.Set;
+        while s.Set and last > s.First {
+            var k = 0;
+            var size = 1;
+            while size * 2 <= last - s.First {
+                size *= 2;
+                k += 1;
+            }
+            let e = Wider(table[k][s.First + 1], table[k][last + 1 - size]);
+            if e.Low < s.First {
+                unset = true;
+                break;
+            }
+            if e.High <= last {
+                break;
+            }
+            last = e.High;
+        }
+        edit out.Push(unset);
+    }
+    return out;
+}
+
+fn IsI64(p: view Program, f: view Func, l: view I64) -> Bool {
+    return not f.Locals[l].IsRef and (match p.Types[f.Locals[l].Type] {
+        TyDef.Int(IntKind.I64) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    });
+}
+
+fn Fixed(p: view Program, f: view Func, o: view Opnd, d: view I64) -> Bool {
+    return match o {
+        Opnd.Local(l) => {
+            value: l != d and IsI64(p, f, l);
+        },
+        Opnd.Const(_) => {
+            value: true;
+        }
+    };
+}
+
+fn IsLocal(o: view Opnd, l: view I64) -> Bool {
+    return match o {
+        Opnd.Local(x) => {
+            value: x == l;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Las sumas y restas que solo buscan un índice, con la instrucción que lo usa, o -1. Se comprueba una vez, junto con el límite de la lista:
+// comprobar además la suma a cada vuelta impide al compilador de C recorrer la lista deprisa. Entre las dos no hay más que cuentas y
+// lecturas: si alguna falla, antes se mira si ya había fallado la suma.
+pub fn Postponed(p: view Program, f: view Func, targets: view List<I64>, drops: view List<Bool>) -> List<I64> with no_io {
+    var out = core.FillList(-1, f.Code.Len());
+    for i in 0..<f.Code.Len() {
+        match f.Code[i] {
+            Inst.Bin(d, Bin.Add, a, b, _) or Inst.Bin(d, Bin.Sub, a, b, _) => {
+                if IsI64(p, f, d) and Fixed(p, f, a, d) and Fixed(p, f, b, d) {
+                    out[i] = UsedAt(f, targets, drops, i, d, a, b);
+                }
+            },
+            _ => {}
+        }
+    }
+    return out;
+}
+
+fn UsedAt(f: view Func, targets: view List<I64>, drops: view List<Bool>, i: view I64, d: view I64, a: view Opnd, b: view Opnd) -> I64 {
+    var j = i + 1;
+    while j < f.Code.Len() and j < i + 25 {
+        if targets[j] > 0 {
+            return -1;
+        }
+        match f.Code[j] {
+            Inst.Copy(_, p) or Inst.Take(_, p) or Inst.Store(p, _) or Inst.Ref(_, p) or Inst.Peek(_, p) => {
+                for s in p.Proj {
+                    match s {
+                        Proj.At(_) => {
+                            return -1;
+                        },
+                        _ => {}
+                    }
+                }
+                for s in p.Proj {
+                    match s {
+                        Proj.Index(o) => {
+                            if IsLocal(o, d) {
+                                return j;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+        let to = match f.Code[j] {
+            Inst.Const(l, _) or Inst.Copy(l, _) => {
+                value: l;
+            },
+            Inst.Bin(l, op, _, _, _) => {
+                value: if op == Bin.Div or op == Bin.Rem then -1 else l;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if to < 0 or f.Locals[to].IsRef or drops[f.Locals[to].Type] or to == d or IsLocal(a, to) or IsLocal(b, to) {
+            return -1;
+        }
+        j += 1;
+    }
+    return -1;
+}
+
+// `if c then a else b` con dos valores que ya están: se escribe `c ? a : b`, y así el compilador de C no hace dos caminos donde no hay
+// forma de acertar cuál.
+pub struct Choice {
+    pub Dst: I64;
+    pub If: Opnd;
+    pub Yes: Opnd;
+    pub No: Opnd;
+    pub End: I64;
+}
+
+struct Set {
+    Dst: I64;
+    From: Opnd;
+}
+
+fn Ready(p: view Program, f: view Func, l: view I64) -> Bool {
+    return not f.Locals[l].IsRef and (match p.Types[f.Locals[l].Type] {
+        TyDef.Int(_) or TyDef.Bool or TyDef.F32 or TyDef.F64 => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    });
+}
+
+fn SetAt(p: view Program, f: view Func, k: view I64) -> Option<Set> {
+    if k >= f.Code.Len() {
+        return None;
+    }
+    match f.Code[k] {
+        Inst.Const(d, v) => {
+            if Ready(p, f, d) {
+                return Some(Set(d, Opnd.Const(v)));
+            }
+        },
+        Inst.Copy(d, x) => {
+            if x.Proj.IsEmpty() and Ready(p, f, d) and Ready(p, f, x.Base) {
+                return Some(Set(d, Opnd.Local(x.Base)));
+            }
+        },
+        Inst.Store(d, x) => {
+            let fits = match x {
+                Opnd.Const(_) => {
+                    value: d.Proj.IsEmpty() and Ready(p, f, d.Base);
+                },
+                Opnd.Local(l) => {
+                    value: d.Proj.IsEmpty() and Ready(p, f, d.Base) and Ready(p, f, l);
+                }
+            };
+            if fits {
+                return Some(Set(d.Base, x));
+            }
+        },
+        _ => {}
+    }
+    return None;
+}
+
+pub fn ChoiceAt(p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, i: view I64) -> Option<Choice> with no_io {
+    match f.Code[i] {
+        Inst.Br(c, yes, no) => {
+            if yes != i + 1 or no != yes + 2 {
+                return None;
+            }
+            let end = match f.Code[yes + 1] {
+                Inst.Jump(e) => {
+                    value: e;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if end <= no {
+                return None;
+            }
+            match SetAt(p, f, yes) {
+                Some(a) => {
+                    match SetAt(p, f, no) {
+                        Some(b) => {
+                            if a.Dst != b.Dst {
+                                return None;
+                            }
+                            // Entre el segundo y el final solo puede quedar código al que no se llega; y nadie más entra en medio.
+                            for k in no + 1..<end {
+                                if live[k] and not (match f.Code[k] {
+                                    Inst.Jump(t) => {
+                                        value: t == end;
+                                    },
+                                    _ => {
+                                        value: false;
+                                    }
+                                }) {
+                                    return None;
+                                }
+                            }
+                            var enter = 0;
+                            for k in yes..<end {
+                                enter += targets[k];
+                            }
+                            if enter == 2 {
+                                return Some(Choice(a.Dst, c, a.From, b.From, end));
+                            }
+                        },
+                        None => {}
+                    }
+                },
+                None => {}
+            }
+        },
+        _ => {}
+    }
+    return None;
+}
+
+// Los locales donde `Gather` monta un struct, y `Wrap` un enum: cada uno necesita su sitio.
+pub fn Gathered(f: view Func) -> List<I64> with no_io {
+    var out: List<I64> = [];
+    for i in f.Code {
+        match i {
+            Inst.Gather(l, _) or Inst.Wrap(l, _, _) => {
+                if not out.Contains(l) {
+                    edit out.Push(l);
+                }
+            },
+            _ => {}
+        }
+    }
+    edit out.Sort();
+    return out;
+}
+
+// `F(xs[a..<b])` donde se espera una lista: `F` solo la mira, así que no hace falta copiar el trozo. Se le da una cabecera de lista que
+// apunta a los elementos de `xs` y que nadie suelta. Se hace solo si nada puede notarlo: `src/cgen/lent.rs` dice por qué.
+pub fn Lent(p: view Program, f: view Func, targets: view List<I64>) -> List<I64> with no_io {
+    var found: List<I64> = [];
+    if f.Item >= 0 {
+        return found;
+    }
+    for i in 0..<f.Code.Len() {
+        match f.Code[i] {
+            Inst.Extend(to, part) => {
+                if to.Proj.IsEmpty() and part.Proj.IsEmpty() and to.Base >= f.Params and IsList(p, f.Locals[to.Base].Type) and ReachesCall(p, f, targets, i, to.Base, part.Base) and OnlyThere(f, to.Base) {
+                    edit found.Push(to.Base);
+                }
+            },
+            _ => {}
+        }
+    }
+    return found;
+}
+
+fn IsList(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.List(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// La hace un `MakeList` vacío, la llena un `Extend`, la mira una llamada y luego se suelta. Nada más.
+fn OnlyThere(f: view Func, l: view I64) -> Bool {
+    var made = 0;
+    var filled = 0;
+    var seen = 0;
+    var uses: List<Use> = [];
+    for x in f.Code {
+        var calls = false;
+        match x {
+            Inst.MakeList(d, items) => {
+                if d == l {
+                    if not items.IsEmpty() {
+                        return false;
+                    }
+                    made += 1;
+                    continue;
+                }
+            },
+            Inst.Drop(q) => {
+                if q.Base == l {
+                    if not q.Proj.IsEmpty() {
+                        return false;
+                    }
+                    continue;
+                }
+            },
+            Inst.Extend(q, _) => {
+                if q.Base == l {
+                    filled += 1;
+                    continue;
+                }
+            },
+            Inst.Call(_, _, _) => {
+                calls = true;
+            },
+            _ => {}
+        }
+        if x.Dst() == l {
+            return false;
+        }
+        x.Places(edit uses);
+        for u in uses {
+            if u.At.Base == l {
+                seen += 1;
+                if not calls or not u.At.Proj.IsEmpty() {
+                    return false;
+                }
+            }
+        }
+    }
+    return made == 1 and filled == 1 and seen == 1;
+}
+
+fn Plain(p: view Program, f: view Func, l: view I64) -> Bool {
+    return not f.Locals[l].IsRef and (match p.Types[f.Locals[l].Type] {
+        TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    });
+}
+
+fn ReachesCall(p: view Program, f: view Func, targets: view List<I64>, from: view I64, l: view I64, part: view I64) -> Bool {
+    // De dónde es el trozo: lo último que se hizo antes con `part`.
+    var source = -1;
+    for k in 0..<from {
+        if f.Code[k].Dst() == part {
+            source = match f.Code[k] {
+                Inst.Slice(_, s, _, _) => {
+                    value: s.Base;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+        }
+    }
+    if source < 0 {
+        return false;
+    }
+    for i in from + 1..<f.Code.Len() {
+        if targets[i] > 0 {
+            return false;
+        }
+        match f.Code[i] {
+            Inst.Const(d, _) or Inst.Copy(d, _) or Inst.Bin(d, _, _, _, _) or Inst.Un(d, _, _, _) or Inst.Cast(d, _, _) or Inst.Trunc(d, _, _) or Inst.Len(d, _) => {
+                if not Plain(p, f, d) {
+                    return false;
+                }
+            },
+            Inst.Ref(_, _) => {},
+            Inst.Call(d, _, args) => {
+                // Un local propio que no es el del trozo está en otra memoria, si el del trozo no es a su vez una vista. Lo que llega por un
+                // parámetro no mira locales de aquí.
+                let known = source < f.Params or (not f.Locals[source].IsRef and not Borrows(p, f.Locals[source].Type));
+                var given = false;
+                for a in args {
+                    match a {
+                        Arg.Val(Opnd.Const(_)) => {},
+                        Arg.Val(Opnd.Local(x)) => {
+                            if not Plain(p, f, x) {
+                                return false;
+                            }
+                        },
+                        Arg.Ref(q) => {
+                            if q.Base == l and q.Proj.IsEmpty() {
+                                given = true;
+                            } else if f.Locals[q.Base].IsRef or q.Base == source or not known or Borrows(p, f.Locals[q.Base].Type) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                return given and not Borrows(p, f.Locals[d].Type);
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+// ¿Un valor de este tipo puede llevar dentro algo de otro?
+fn Borrows(p: view Program, t: view I64) -> Bool {
+    var seen: List<I64> = [];
+    return Holds(p, t, edit seen);
+}
+
+fn Holds(p: view Program, t: view I64, seen: edit List<I64>) -> Bool {
+    if seen.Contains(t) {
+        return false;
+    }
+    edit seen.Push(t);
+    match p.Types[t] {
+        TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.String => {
+            return false;
+        },
+        TyDef.List(e) or TyDef.Array(e, _) => {
+            return Holds(p, e, edit seen);
+        },
+        TyDef.Struct(_, fields, _) => {
+            for x in fields {
+                if Holds(p, x.Type, edit seen) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        TyDef.Enum(_, cases, _) => {
+            for c in cases {
+                for x in c.Parts {
+                    if Holds(p, x, edit seen) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        },
+        _ => {
+            return true;
+        }
+    }
+}

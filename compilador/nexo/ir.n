@@ -1,0 +1,679 @@
+// Representación interna: la de `src/ir.rs`, que explica cada cosa.
+use super.ast.Mode;
+
+@derive(PartialEq, Hash, Format)
+pub enum IntKind {
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64
+}
+
+pub const Kinds: List<IntKind> = comptime [IntKind.I8, IntKind.I16, IntKind.I32, IntKind.I64, IntKind.U8, IntKind.U16, IntKind.U32, IntKind.U64];
+
+extend IntKind {
+    pub fn Signed(self: view) -> Bool with no_io {
+        return self == IntKind.I8 or self == IntKind.I16 or self == IntKind.I32 or self == IntKind.I64;
+    }
+    pub fn Bits(self: view) -> I64 with no_io {
+        return match self {
+            IntKind.I8 or IntKind.U8 => {
+                value: 8;
+            },
+            IntKind.I16 or IntKind.U16 => {
+                value: 16;
+            },
+            IntKind.I32 or IntKind.U32 => {
+                value: 32;
+            },
+            _ => {
+                value: 64;
+            }
+        };
+    }
+    pub fn Name(self: view) -> String with no_io {
+        return "{if self.Signed() then "I" else "U"}{self.Bits()}";
+    }
+    pub fn Min(self: view) -> Num with no_io {
+        return if self.Signed() then Num(true, U64(1).ShiftLeft(self.Bits() - 1)) else Num(false, 0);
+    }
+    pub fn Max(self: view) -> Num with no_io {
+        let all: U64 = 18446744073709551615;
+        return Num(false, all.ShiftRight(64 - self.Bits() + (if self.Signed() then 1 else 0)));
+    }
+    pub fn Fits(self: view, n: view Num) -> Bool with no_io {
+        return not n.Less(self.Min()) and not self.Max().Less(n);
+    }
+}
+
+// Un entero de más de 64 bits: el signo aparte. El cero no lleva signo.
+@derive(PartialEq, Hash)
+pub struct Num {
+    pub Neg: Bool;
+    pub Abs: U64;
+}
+
+pub fn Whole(n: view I64) -> Num with no_io {
+    return Num(n < 0, if n < 0 then n.WrappingU64().BitNot().WrappingAdd(1) else U64(n));
+}
+
+fn Signed(neg: view Bool, abs: view U64) -> Num {
+    return Num(neg and abs != 0, abs);
+}
+
+extend Num {
+    pub fn Less(self: view, other: view Num) -> Bool with no_io {
+        if self.Neg != other.Neg {
+            return self.Neg;
+        }
+        return if self.Neg then self.Abs > other.Abs else self.Abs < other.Abs;
+    }
+    pub fn Minus(self: view) -> Num with no_io {
+        return Signed(not self.Neg, self.Abs);
+    }
+    pub fn Text(self: view) -> String with no_io {
+        return "{if self.Neg then "-" else ""}{self.Abs}";
+    }
+    // Lo que da, si cabe en 64 bits con su signo: lo que no cabe ahí tampoco cabe en ningún tipo.
+    pub fn Add(self: view, o: view Num) -> Option<Num> with no_io {
+        if self.Neg == o.Neg {
+            match self.Abs.TryAdd(o.Abs) {
+                Ok(n) => {
+                    return Some(Signed(self.Neg, n));
+                },
+                Err(_) => {
+                    return None;
+                }
+            }
+        }
+        return Some(if self.Abs >= o.Abs then Signed(self.Neg, self.Abs - o.Abs) else Signed(o.Neg, o.Abs - self.Abs));
+    }
+    pub fn Mul(self: view, o: view Num) -> Option<Num> with no_io {
+        match self.Abs.TryMul(o.Abs) {
+            Ok(n) => {
+                return Some(Signed(self.Neg != o.Neg, n));
+            },
+            Err(_) => {
+                return None;
+            }
+        }
+    }
+    pub fn Div(self: view, o: view Num) -> Option<Num> with no_io {
+        if o.Abs == 0 {
+            return None;
+        }
+        return Some(Signed(self.Neg != o.Neg, self.Abs / o.Abs));
+    }
+    pub fn Rem(self: view, o: view Num) -> Option<Num> with no_io {
+        if o.Abs == 0 {
+            return None;
+        }
+        return Some(Signed(self.Neg, self.Abs % o.Abs));
+    }
+}
+
+// Lo que sabe un tipo ya concreto. Un número nombra otro tipo de `Program.Types`.
+pub struct Member {
+    pub Name: String;
+    pub Type: I64;
+}
+
+pub struct Case {
+    pub Name: String;
+    pub Parts: List<I64>;
+}
+
+pub struct Cap {
+    pub Ref: Bool;
+    pub Type: I64;
+}
+
+pub enum TyDef {
+    Unit,
+    Bool,
+    Int(IntKind),
+    F32,
+    F64,
+    String,
+    List(I64),
+    Array(I64, U64),
+    Slice(I64),
+    Struct(name: String, fields: List<Member>, close: Bool),
+    Enum(name: String, cases: List<Case>, close: Bool),
+    Closure(I64, List<Cap>),
+    Gen(func: I64, item: I64),
+    Future(I64),
+    Common(I64),
+    Held(I64),
+    Resource(String),
+    Region,
+    Regional(I64),
+    Raw(I64),
+    Shared(I64),
+    Handle(name: String, close: Option<String>)
+}
+
+@derive(PartialEq)
+pub enum Value {
+    Unit,
+    Bool(Bool),
+    Int(Num),
+    Float(F64),
+    Str(String)
+}
+
+@derive(PartialEq)
+pub enum Opnd {
+    Local(I64),
+    Const(Value)
+}
+
+@derive(PartialEq)
+pub enum Proj {
+    Field(I64),
+    Index(Opnd),
+    At(Opnd),
+    Payload(I64, I64)
+}
+
+@derive(PartialEq)
+pub struct Place {
+    pub Base: I64;
+    pub Proj: List<Proj>;
+}
+
+pub fn At(l: view I64) -> Place with no_io {
+    return Place(l, []);
+}
+
+@derive(PartialEq)
+pub enum Arg {
+    Val(Opnd),
+    Ref(Place)
+}
+
+@derive(PartialEq, Format)
+pub enum Bin {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+    WrapAdd,
+    WrapSub,
+    WrapMul,
+    OverAdd,
+    OverSub,
+    OverMul,
+    And,
+    Or,
+    Xor,
+    Shl,
+    Shr
+}
+
+// Lo que se hace con un bloque de memoria. El dato de `Offset` es el campo; el de `Lend` y `Return`, si es para cambiarlo.
+@derive(PartialEq, Format)
+pub enum RawOp {
+    Empty,
+    Reserve,
+    Resize,
+    Release,
+    Capacity,
+    IsLive,
+    Filled,
+    Init,
+    Take,
+    Span,
+    Source,
+    Mark,
+    Size,
+    Align,
+    Offset(I64),
+    Disown,
+    Age,
+    Adopt,
+    Lend(Bool),
+    Return(Bool),
+    AtomLoad,
+    AtomStore,
+    AtomCas,
+    AtomAdd,
+    AtomSub,
+    Fence
+}
+
+extend RawOp {
+    // Del lugar solo interesa el tipo.
+    pub fn OfType(self: view) -> Bool with no_io {
+        return match self {
+            RawOp.Size or RawOp.Align or RawOp.Offset(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+}
+
+pub enum Inst {
+    Const(I64, Value),
+    Copy(I64, Place),
+    Take(I64, Place),
+    Store(Place, Opnd),
+    Ref(I64, Place),
+    Peek(I64, Place),
+    Slice(I64, Place, Opnd, Opnd),
+    Drop(Place),
+    Bin(I64, Bin, Opnd, Opnd, I64),
+    // `true`: cambia el signo; `false`: niega.
+    Un(I64, Bool, Opnd, I64),
+    Cast(I64, Opnd, I64),
+    Trunc(I64, Opnd, I64),
+    Eq(I64, Place, Place),
+    Cmp(I64, Place, Place),
+    Hash(I64, Place),
+    Format(I64, Place),
+    Concat(I64, List<Place>),
+    MakeStruct(I64, List<Opnd>),
+    MakeEnum(I64, I64, List<Opnd>),
+    MakeList(I64, List<Opnd>),
+    MakeClosure(I64, List<Arg>),
+    MakeGen(I64, List<Arg>),
+    Gather(I64, List<Place>),
+    Wrap(I64, I64, Place),
+    Scatter(List<Place>, I64),
+    // El último: en qué hueco de quien la llama va, o -1.
+    MakeFuture(I64, I64, List<Arg>, I64),
+    Poll(I64, Place),
+    Finish(I64, Place),
+    Keep(Opnd, Opnd),
+    Fetch(I64, Opnd),
+    Runs,
+    Lock(I64, Place),
+    Last(I64, Place),
+    Live(I64, Place),
+    CallC(I64, I64, List<Arg>),
+    OpenRegion(I64, Opnd),
+    MakeRegional(I64, Place),
+    Left(I64, Place),
+    Raw(I64, RawOp, Option<Place>, List<Opnd>),
+    Tag(I64, Place),
+    Call(I64, I64, List<Arg>),
+    Static(I64, I64),
+    CallExt(I64, String, List<Arg>),
+    Next(I64, Place),
+    Len(I64, Place),
+    Push(Place, Opnd),
+    Extend(Place, Place),
+    Room(I64, Place, Opnd),
+    Alone(I64, Place),
+    Unique(Place),
+    Pop(I64, Place),
+    Print(Place),
+    Jump(I64),
+    Br(Opnd, I64, I64),
+    Ret(Opnd),
+    Yield(Opnd),
+    Fault(Opnd)
+}
+
+pub struct Loc {
+    pub File: U32;
+    pub Start: U32;
+    pub End: U32;
+}
+
+pub struct Local {
+    pub Type: I64;
+    pub IsRef: Bool;
+    pub Name: Option<String>;
+}
+
+// `Item`: lo que da un generador, o -1. `Result`: el local donde una `async` deja su resultado, o -1, y `Closer`, quien suelta su marco.
+pub struct Func {
+    pub Name: String;
+    pub Params: I64;
+    pub Ret: I64;
+    pub Locals: List<Local>;
+    pub Code: List<Inst>;
+    pub Locs: List<Loc>;
+    pub Item: I64;
+    pub Result: I64;
+    pub Closer: I64;
+}
+
+pub struct Text {
+    pub Name: String;
+    pub Text: String;
+    pub Library: Bool;
+}
+
+pub struct Asked {
+    pub Mode: Mode;
+    pub Type: I64;
+}
+
+// Función de una librería de C.
+pub struct Foreign {
+    pub Symbol: String;
+    pub Params: List<Asked>;
+    pub Ret: I64;
+    pub Free: Option<String>;
+}
+
+pub struct Program {
+    pub Files: List<Text>;
+    pub Types: List<TyDef>;
+    pub Funcs: List<Func>;
+    pub Main: I64;
+    pub Report: I64;
+    pub Foreign: List<Foreign>;
+}
+
+extend Program {
+    // ¿Hay que soltar los valores de este tipo?
+    pub fn NeedsDrop(self: view, t: view I64) -> Bool with no_io {
+        match self.Types[t] {
+            TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Slice(_) => {
+                return false;
+            },
+            TyDef.Handle(_, close) => {
+                return close.IsSome();
+            },
+            // Una lista rompe los ciclos de tipos recursivos, así que esto siempre termina.
+            TyDef.Array(e, _) => {
+                return self.NeedsDrop(e);
+            },
+            TyDef.Struct(_, fields, close) => {
+                if close {
+                    return true;
+                }
+                for f in fields {
+                    if self.NeedsDrop(f.Type) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            TyDef.Enum(_, cases, close) => {
+                if close {
+                    return true;
+                }
+                for c in cases {
+                    for x in c.Parts {
+                        if self.NeedsDrop(x) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            },
+            TyDef.Closure(_, caps) => {
+                for c in caps {
+                    if not c.Ref and self.NeedsDrop(c.Type) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            _ => {
+                return true;
+            }
+        }
+    }
+    // Tamaño y alineación en memoria, iguales en todos los destinos de 64 bits. El C generado comprueba al compilar que son los suyos.
+    pub fn Layout(self: view, t: view I64) -> Shape with no_io {
+        match self.Types[t] {
+            TyDef.Unit or TyDef.Bool => {
+                return Shape(1, 1);
+            },
+            TyDef.Int(k) => {
+                return Shape(k.Bits() / 8, k.Bits() / 8);
+            },
+            TyDef.F32 => {
+                return Shape(4, 4);
+            },
+            TyDef.String or TyDef.List(_) or TyDef.Raw(_) => {
+                return Shape(24, 8);
+            },
+            TyDef.Array(e, n) => {
+                let s = self.Layout(e);
+                return Shape(s.Size * (if n == 0 then 1 else I64(n)), s.Align);
+            },
+            TyDef.Regional(_) => {
+                return Shape(32, 8);
+            },
+            TyDef.Resource(_) or TyDef.Slice(_) => {
+                return Shape(16, 8);
+            },
+            TyDef.Struct(_, fields, close) => {
+                if fields.IsEmpty() and not close {
+                    return Shape(1, 1);
+                }
+                var s = Shape(if close then 1 else 0, 1);
+                for f in fields {
+                    s = s.And(self.Layout(f.Type));
+                }
+                return s.Whole();
+            },
+            TyDef.Enum(_, cases, close) => {
+                var most = Shape(0, 1);
+                for c in cases {
+                    var s = Shape(0, 1);
+                    for x in c.Parts {
+                        s = s.And(self.Layout(x));
+                    }
+                    s = s.Whole();
+                    most = Shape(if s.Size > most.Size then s.Size else most.Size, if s.Align > most.Align then s.Align else most.Align);
+                }
+                var s = Shape(if close then 1 else 0, 1);
+                s = s.And(if cases.Len() < 255 then Shape(1, 1) else Shape(4, 4));
+                if most.Size > 0 {
+                    s = s.And(most.Whole());
+                }
+                return s.Whole();
+            },
+            TyDef.Closure(_, caps) => {
+                if caps.IsEmpty() {
+                    return Shape(1, 1);
+                }
+                var s = Shape(0, 1);
+                for c in caps {
+                    s = s.And(if c.Ref then Shape(8, 8) else self.Layout(c.Type));
+                }
+                return s.Whole();
+            },
+            _ => {
+                return Shape(8, 8);
+            }
+        }
+    }
+    // Dónde empieza el campo `i` de un struct.
+    pub fn Offset(self: view, t: view I64, i: view I64) -> I64 with no_io {
+        match self.Types[t] {
+            TyDef.Struct(_, fields, close) => {
+                var at = if close then 1 else 0;
+                for k in 0..<fields.Len() {
+                    let s = self.Layout(fields[k].Type);
+                    at = Rounded(at, s.Align);
+                    if k == i {
+                        break;
+                    }
+                    at += s.Size;
+                }
+                return at;
+            },
+            _ => {
+                Fail("campo de lo que no es un struct");
+            }
+        }
+    }
+}
+
+pub struct Shape {
+    pub Size: I64;
+    pub Align: I64;
+}
+
+fn Rounded(n: view I64, to: view I64) -> I64 {
+    return (n + to - 1) / to * to;
+}
+
+extend Shape {
+    // Lo mismo con otro detrás.
+    fn And(self: view, s: view Shape) -> Shape {
+        return Shape(Rounded(self.Size, s.Align) + s.Size, if s.Align > self.Align then s.Align else self.Align);
+    }
+    fn Whole(self: view) -> Shape {
+        return Shape(Rounded(self.Size, self.Align), self.Align);
+    }
+}
+
+// Los lugares que usa una instrucción; `true`: solo escribe en él.
+pub struct Use {
+    pub At: Place;
+    pub Write: Bool;
+}
+
+extend Opnd {
+    fn Uses(self: view, out: edit List<Use>) {
+        match self {
+            Opnd.Local(l) => {
+                edit out.Push(Use(At(l), false));
+            },
+            _ => {}
+        }
+    }
+}
+
+extend Place {
+    fn Indexes(self: view, out: edit List<Use>) {
+        for x in self.Proj {
+            match x {
+                Proj.Index(o) or Proj.At(o) => {
+                    o.Uses(edit out);
+                },
+                _ => {}
+            }
+        }
+    }
+    fn Uses(self: view, out: edit List<Use>) {
+        edit out.Push(Use(self, false));
+        self.Indexes(edit out);
+    }
+    fn Writes(self: view, out: edit List<Use>) {
+        edit out.Push(Use(self, true));
+        self.Indexes(edit out);
+    }
+}
+
+fn UseArgs(v: view List<Arg>, out: edit List<Use>) {
+    for a in v {
+        match a {
+            Arg.Val(o) => {
+                o.Uses(edit out);
+            },
+            Arg.Ref(p) => {
+                p.Uses(edit out);
+            }
+        }
+    }
+}
+
+extend Inst {
+    pub fn Places(self: view, out: edit List<Use>) with no_io {
+        edit out.Clear();
+        match self {
+            Inst.Const(_, _) or Inst.Static(_, _) or Inst.Drop(_) or Inst.Jump(_) or Inst.Runs => {},
+            Inst.Keep(a, b) => {
+                a.Uses(edit out);
+                b.Uses(edit out);
+            },
+            Inst.Copy(_, p) or Inst.Take(_, p) or Inst.Ref(_, p) or Inst.Peek(_, p) or Inst.Hash(_, p) or Inst.Format(_, p) or Inst.Tag(_, p) or Inst.Next(_, p) or Inst.Len(_, p) or Inst.Pop(_, p) or Inst.Print(p) or Inst.Unique(p) or Inst.Alone(_, p) or Inst.Wrap(_, _, p) or Inst.MakeRegional(_, p) or Inst.Left(_, p) or Inst.Live(_, p) or Inst.Poll(_, p) or Inst.Finish(_, p) or Inst.Lock(_, p) or Inst.Last(_, p) => {
+                p.Uses(edit out);
+            },
+            Inst.Store(p, o) => {
+                p.Writes(edit out);
+                o.Uses(edit out);
+            },
+            Inst.Bin(_, _, a, b, _) => {
+                a.Uses(edit out);
+                b.Uses(edit out);
+            },
+            Inst.Un(_, _, o, _) or Inst.Cast(_, o, _) or Inst.Trunc(_, o, _) or Inst.Br(o, _, _) or Inst.Ret(o) or Inst.Yield(o) or Inst.Fault(o) or Inst.OpenRegion(_, o) or Inst.Fetch(_, o) => {
+                o.Uses(edit out);
+            },
+            Inst.Eq(_, a, b) or Inst.Cmp(_, a, b) or Inst.Extend(a, b) => {
+                a.Uses(edit out);
+                b.Uses(edit out);
+            },
+            Inst.Concat(_, v) or Inst.Gather(_, v) => {
+                for p in v {
+                    p.Uses(edit out);
+                }
+            },
+            Inst.Scatter(v, l) => {
+                for p in v {
+                    p.Writes(edit out);
+                }
+                edit out.Push(Use(At(l), false));
+            },
+            Inst.Raw(_, op, p, v) => {
+                match p {
+                    Some(q) => {
+                        if not op.OfType() {
+                            q.Uses(edit out);
+                        }
+                    },
+                    None => {}
+                }
+                for o in v {
+                    o.Uses(edit out);
+                }
+            },
+            Inst.MakeStruct(_, v) or Inst.MakeEnum(_, _, v) or Inst.MakeList(_, v) => {
+                for o in v {
+                    o.Uses(edit out);
+                }
+            },
+            Inst.MakeClosure(_, a) or Inst.MakeGen(_, a) or Inst.Call(_, _, a) or Inst.CallExt(_, _, a) or Inst.CallC(_, _, a) or Inst.MakeFuture(_, _, a, _) => {
+                UseArgs(a, edit out);
+            },
+            Inst.Slice(_, p, a, b) => {
+                p.Uses(edit out);
+                a.Uses(edit out);
+                b.Uses(edit out);
+            },
+            Inst.Push(p, o) or Inst.Room(_, p, o) => {
+                p.Uses(edit out);
+                o.Uses(edit out);
+            }
+        }
+    }
+    // El local que la instrucción escribe entero, o -1.
+    pub fn Dst(self: view) -> I64 with no_io {
+        return match self {
+            Inst.Const(l, _) or Inst.Copy(l, _) or Inst.Take(l, _) or Inst.Ref(l, _) or Inst.Peek(l, _) or Inst.Slice(l, _, _, _) or Inst.Bin(l, _, _, _, _) or Inst.Un(l, _, _, _) or Inst.Cast(l, _, _) or Inst.Trunc(l, _, _) or Inst.Eq(l, _, _) or Inst.Cmp(l, _, _) or Inst.Hash(l, _) or Inst.Format(l, _) or Inst.Concat(l, _) or Inst.MakeStruct(l, _) or Inst.MakeEnum(l, _, _) or Inst.MakeList(l, _) or Inst.MakeClosure(l, _) or Inst.MakeGen(l, _) or Inst.Tag(l, _) or Inst.Call(l, _, _) or Inst.Static(l, _) or Inst.CallExt(l, _, _) or Inst.Next(l, _) or Inst.Len(l, _) or Inst.Room(l, _, _) or Inst.Alone(l, _) or Inst.Pop(l, _) or Inst.Gather(l, _) or Inst.Wrap(l, _, _) or Inst.MakeFuture(l, _, _, _) or Inst.Poll(l, _) or Inst.Finish(l, _) or Inst.Fetch(l, _) or Inst.Lock(l, _) or Inst.Last(l, _) or Inst.Live(l, _) or Inst.CallC(l, _, _) or Inst.OpenRegion(l, _) or Inst.MakeRegional(l, _) or Inst.Left(l, _) or Inst.Raw(l, _, _, _) => {
+                value: l;
+            },
+            Inst.Store(p, _) => {
+                value: if p.Proj.IsEmpty() then p.Base else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+}

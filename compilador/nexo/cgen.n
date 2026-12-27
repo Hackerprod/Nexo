@@ -1,0 +1,922 @@
+// Generador nativo: de la IR a un único `.c` autocontenido. Es `src/cgen.rs`, sin la recarga en marcha, sin las entradas de Python y de las
+// pruebas, y sin las copias rápidas de los bucles.
+//
+// Cada función de Nexo es una función de C, cada local una variable y cada instrucción unas pocas sentencias; optimizar es trabajo del
+// compilador de C. Mover un valor vacía su origen, así que soltarlo después no hace nada y no hacen falta banderas.
+mod flow;
+mod inst;
+mod types;
+use super.ir.{Func, Inst, IntKind, Loc, Num, Opnd, Program, TyDef, Value};
+use extension package.cgen.inst.Gen;
+use extension package.cgen.types.Gen;
+use std.math;
+use std.text;
+
+pub enum Helper {
+    Copy,
+    Drop,
+    Eq,
+    Cmp,
+    Hash,
+    Format
+}
+
+pub const Helpers: List<String> = comptime ["copy", "drop", "eq", "cmp", "hash", "fmt"];
+
+pub struct Pending {
+    pub Kind: I64;
+    pub Type: I64;
+}
+
+// Una función de C: su nombre, cómo se declara y lo que va detrás de la declaración.
+pub struct Function {
+    pub Name: String;
+    pub Signature: String;
+    pub Body: String;
+}
+
+// Un nombre y el texto que lo declara.
+pub struct Named {
+    pub Name: String;
+    pub Text: String;
+}
+
+// Todo lo que sale de un programa, por trozos.
+pub struct Pieces {
+    pub Files: String;
+    // `typedef` de cada tipo.
+    pub Forwards: List<Named>;
+    pub Types: List<Named>;
+    // Lo que se comprueba de los tipos al compilar el C.
+    pub Checks: String;
+    pub Strings: List<Named>;
+    // Lo de las librerías de C.
+    pub Foreign: List<Named>;
+    pub Helpers: List<Function>;
+    pub Funcs: List<Function>;
+    // Funciones de `nx_std.h` que se usan, en orden.
+    pub Externs: List<String>;
+    pub Entry: String;
+}
+
+// Una suma que espera al límite de su lista (`flow.Postponed`): el local, cuándo ha podido salirse sin que lo note ese límite, y la comprobación.
+pub struct Wait {
+    pub Local: I64;
+    pub When: String;
+    pub Check: String;
+}
+
+pub struct Gen {
+    // Nombre en C de cada tipo, si hay que soltarlo, y nombre en C de cada función.
+    pub Names: List<String>;
+    pub Drops: List<Bool>;
+    pub Funcs: List<String>;
+    // Si es de la biblioteca: lo que falla ahí se señala en quien la llama.
+    pub Inner: List<Bool>;
+    // El primer tipo de cada clase que puede tener una constante suelta.
+    pub Firsts: List<I64>;
+    pub Wanted: List<Bool>;
+    pub Pending: List<Pending>;
+    pub Externs: Map<String, Bool>;
+    pub Strings: List<Named>;
+    pub Ids: Map<String, I64>;
+    // Las listas constantes ya escritas.
+    pub Tables: Map<I64, Bool>;
+    pub Lines: List<List<I64>>;
+    // Dónde está quien llamó a la función que se escribe, si es de la biblioteca.
+    pub From: String;
+    // Sentencias de la función en curso, y si sus locales viven en un marco.
+    pub O: String;
+    pub Func: I64;
+    pub Framed: Bool;
+    pub Postponed: List<I64>;
+    pub Waiting: List<Wait>;
+    // Listas que solo apuntan a los elementos de otra (`flow.Lent`).
+    pub Lent: List<I64>;
+}
+
+// Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
+pub fn Generate(p: view Program, core: view String, rest: view String) -> String with no_io {
+    let q = PiecesOf(p);
+    // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
+    var out = "#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n";
+    edit out.Append(q.Files);
+    // Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos.
+    if q.Externs.Contains("nx_task_send") {
+        edit out.Append("#define NX_THREADS\n");
+    }
+    edit out.Append(core);
+    edit out.Append("static NX_LOCAL nx_u64 nx_caller;\n");
+    for x in q.Externs {
+        edit out.Append("#define NX_USE_{x.RemovePrefix("nx_")}\n");
+    }
+    for x in q.Forwards {
+        edit out.Append(x.Text);
+    }
+    for x in q.Types {
+        edit out.Append(x.Text);
+    }
+    edit out.Append(q.Checks);
+    edit out.Append(rest);
+    var words: List<String> = [];
+    // Las funciones del programa van primero, en su orden.
+    for i in 0..<q.Funcs.Len() {
+        edit words.Push(if i < p.Funcs.Len() and Small(i, p.Funcs[i]) then "static inline " else "static ");
+    }
+    for f in q.Helpers {
+        edit out.Append("static {f.Signature};\n");
+    }
+    for i in 0..<q.Funcs.Len() {
+        edit out.Append(words[i]);
+        edit out.Append(q.Funcs[i].Signature);
+        edit out.Append(";\n");
+    }
+    for x in q.Foreign {
+        edit out.Append(x.Text);
+    }
+    for x in q.Strings {
+        edit out.Append(x.Text);
+    }
+    for f in q.Helpers {
+        edit out.Append("static {f.Signature}");
+        edit out.Append(f.Body);
+    }
+    for i in 0..<q.Funcs.Len() {
+        edit out.Append(words[i]);
+        edit out.Append(q.Funcs[i].Signature);
+        edit out.Append(q.Funcs[i].Body);
+    }
+    edit out.Append("static int nx_program(void){{{q.Entry}}}\n");
+    return out;
+}
+
+// Una función corta, que conviene meter en quien la llama: con las comprobaciones de cada suma, el compilador de C la ve más grande de lo que es.
+fn Small(i: view I64, f: view Func) -> Bool {
+    if f.Code.Len() > 40 or f.Item >= 0 {
+        return false;
+    }
+    for x in f.Code {
+        match x {
+            Inst.Call(_, g, _) => {
+                if g == i {
+                    return false;
+                }
+            },
+            _ => {}
+        }
+    }
+    return true;
+}
+
+pub fn PiecesOf(p: view Program) -> Pieces with no_io {
+    var g = New(p);
+    var funcs: List<Function> = [];
+    for f in 0..<p.Funcs.Len() {
+        let sign = g.Signature(p, f);
+        edit funcs.Push(Function(g.Funcs[f], sign, edit g.Function(p, f)));
+    }
+    // Quien suelta el marco de cada función `async`.
+    for f in 0..<p.Funcs.Len() {
+        if p.Funcs[f].Result >= 0 {
+            edit funcs.Push(Function("e{f}", "void e{f}(void* z)", "{{G{f}* s=(G{f}*)z;{g.Funcs[p.Funcs[f].Closer]}(&s);}}\n"));
+        }
+    }
+    let entry = edit g.Entry(p, p.Main);
+    let foreign = g.ForeignCode(p, edit funcs);
+    let helpers = edit g.HelperCode(p);
+    var files = "static const char* const nx_files[]={{";
+    for x in p.Files {
+        edit files.Append("{CString(x.Name)},");
+    }
+    edit files.Append("0}};\n");
+    var externs = g.Externs.Keys();
+    edit externs.Sort();
+    var out = Pieces(files, [], [], "", g.Strings, foreign, helpers, move funcs, externs, entry);
+    g.TypeCode(p, edit out);
+    return move out;
+}
+
+fn New(p: view Program) -> Gen {
+    var names: List<String> = [];
+    var drops: List<Bool> = [];
+    var wanted: List<Bool> = [];
+    var used = NewMap<String, Bool>();
+    var firsts = [0, 0, 0, 0, 0];
+    for t in 0..<p.Types.Len() {
+        edit drops.Push(p.NeedsDrop(t));
+        for _ in Helpers {
+            edit wanted.Push(false);
+        }
+        let kind = match p.Types[t] {
+            TyDef.Unit => {
+                value: 0;
+            },
+            TyDef.Bool => {
+                value: 1;
+            },
+            TyDef.Int(IntKind.I64) => {
+                value: 2;
+            },
+            TyDef.F64 => {
+                value: 3;
+            },
+            TyDef.String => {
+                value: 4;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if kind >= 0 and firsts[kind] == 0 {
+            firsts[kind] = t;
+        }
+        var name = match p.Types[t] {
+            TyDef.Unit => {
+                value: "nx_unit";
+            },
+            TyDef.Bool => {
+                value: "nx_bool";
+            },
+            TyDef.Int(k) => {
+                value: IntC(k);
+            },
+            TyDef.F32 => {
+                value: "float";
+            },
+            TyDef.F64 => {
+                value: "double";
+            },
+            TyDef.String => {
+                value: "nx_str";
+            },
+            TyDef.Resource(_) => {
+                value: "nx_res";
+            },
+            TyDef.Handle(_, _) => {
+                value: "nx_ptr";
+            },
+            TyDef.Region => {
+                value: "nx_region";
+            },
+            // Con nombre fijo en nx_core.h porque los usa la biblioteca.
+            TyDef.List(e) => {
+                value: match p.Types[e] {
+                    TyDef.String => {
+                        value: "nx_strs";
+                    },
+                    TyDef.Int(IntKind.I64) => {
+                        value: "nx_i64s";
+                    },
+                    TyDef.Int(IntKind.U8) => {
+                        value: "nx_u8s";
+                    },
+                    _ => {
+                        value: "";
+                    }
+                };
+            },
+            TyDef.Slice(e) => {
+                value: match p.Types[e] {
+                    TyDef.Int(IntKind.U8) => {
+                        value: "nx_part";
+                    },
+                    _ => {
+                        value: "";
+                    }
+                };
+            },
+            TyDef.Gen(f, _) => {
+                value: "G{f}*";
+            },
+            TyDef.Shared(_) => {
+                value: "P{t}";
+            },
+            TyDef.Future(_) => {
+                value: "nx_future*";
+            },
+            TyDef.Common(e) or TyDef.Held(e) => {
+                value: "Q{e}";
+            },
+            _ => {
+                value: "";
+            }
+        };
+        if name.IsEmpty() {
+            name = "nx_t_{Mangle(TypeText(p, t))}";
+            if used.Has(name) {
+                edit name.Append("_{t}");
+            } else {
+                edit used.Set(name, true);
+            }
+        }
+        edit names.Push(name);
+    }
+    var lines: List<List<I64>> = [];
+    for x in p.Files {
+        var at = [0];
+        for i in 0..<x.Text.ByteLen() {
+            if x.Text.ByteAt(i) == 10 {
+                edit at.Push(i + 1);
+            }
+        }
+        edit lines.Push(move at);
+    }
+    var funcs: List<String> = [];
+    var inner: List<Bool> = [];
+    for i in 0..<p.Funcs.Len() {
+        let name = Mangle(p.Funcs[i].Name);
+        edit funcs.Push("f{i}_{if name.ByteLen() > 48 then (name.SliceBytes(0, 48)).Or("") else name}");
+        edit inner.Push(not p.Funcs[i].Locs.IsEmpty() and InLibrary(p, p.Funcs[i].Locs[0]));
+    }
+    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], []);
+}
+
+fn InLibrary(p: view Program, l: view Loc) -> Bool {
+    let f = I64(l.File);
+    return f < p.Files.Len() and p.Files[f].Library;
+}
+
+fn TypeText(p: view Program, t: view I64) -> String {
+    return match p.Types[t] {
+        TyDef.Unit => {
+            value: "Unit";
+        },
+        TyDef.Bool => {
+            value: "Bool";
+        },
+        TyDef.Int(k) => {
+            value: k.Name();
+        },
+        TyDef.F32 => {
+            value: "F32";
+        },
+        TyDef.F64 => {
+            value: "F64";
+        },
+        TyDef.String => {
+            value: "String";
+        },
+        TyDef.List(e) => {
+            value: "List<{TypeText(p, e)}>";
+        },
+        TyDef.Slice(e) => {
+            value: "Slice<{TypeText(p, e)}>";
+        },
+        TyDef.Array(e, n) => {
+            value: "Array<{TypeText(p, e)}, length: {n}>";
+        },
+        TyDef.Struct(name, _, _) or TyDef.Enum(name, _, _) or TyDef.Resource(name) or TyDef.Handle(name, _) => {
+            value: name;
+        },
+        TyDef.Closure(f, _) => {
+            value: "Closure{f}";
+        },
+        TyDef.Gen(f, _) => {
+            value: "Gen{f}";
+        },
+        TyDef.Region => {
+            value: "Region";
+        },
+        TyDef.Regional(e) => {
+            value: "Region{TypeText(p, e)}";
+        },
+        TyDef.Raw(e) => {
+            value: "RawAllocation<{TypeText(p, e)}>";
+        },
+        TyDef.Shared(e) => {
+            value: "Shared<{TypeText(p, e)}>";
+        },
+        TyDef.Future(e) => {
+            value: "Future<{TypeText(p, e)}>";
+        },
+        TyDef.Common(e) => {
+            value: "Mutex<{TypeText(p, e)}>";
+        },
+        TyDef.Held(e) => {
+            value: "Held<{TypeText(p, e)}>";
+        }
+    };
+}
+
+const digits: String = comptime "0123456789abcdef";
+
+fn Hex(n: view I64) -> String {
+    let last = (digits.SliceBytes(n % 16, n % 16 + 1)).Or("");
+    return if n < 16 then last else "{Hex(n / 16)}{last}";
+}
+
+fn IsPlain(b: view U8) -> Bool {
+    return (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122);
+}
+
+fn Mangle(s: view String) -> String {
+    var out = "";
+    var i = 0;
+    var gap = false;
+    while i < s.ByteLen() {
+        let from = i;
+        if IsPlain(s.ByteAt(i)) {
+            while i < s.ByteLen() and IsPlain(s.ByteAt(i)) {
+                i += 1;
+            }
+        } else if s.ByteAt(i) < 128 {
+            gap = true;
+            i += 1;
+            continue;
+        } else {
+            i += 1;
+            while i < s.ByteLen() and s.ByteAt(i) >= 128 and s.ByteAt(i) < 192 {
+                i += 1;
+            }
+        }
+        var part = (s.SliceBytes(from, i)).Or("");
+        if s.ByteAt(from) >= 128 {
+            let c = part.Scalars()[0];
+            if not text.IsLetter(c) {
+                gap = true;
+                continue;
+            }
+            part = "u{Hex(c)}";
+        }
+        // Ni delante ni detrás: solo entre dos trozos.
+        if gap and not out.IsEmpty() {
+            edit out.Append("_");
+        }
+        gap = false;
+        edit out.Append(part);
+    }
+    return out;
+}
+
+fn Quoted(b: view U8) -> Bool {
+    return b < 32 or b >= 127 or b == 34 or b == 92 or b == 63;
+}
+
+// Literal de C con cualquier contenido, solo en ASCII.
+pub fn CString(s: view String) -> String with no_io {
+    var out = "\"";
+    var from = 0;
+    for i in 0..<s.ByteLen() {
+        let b = s.ByteAt(i);
+        if not Quoted(b) {
+            continue;
+        }
+        edit out.Append((s.SliceBytes(from, i)).Or(""));
+        edit out.Append(if b == 34 then "\\\"" else if b == 92 then "\\\\" else if b == 63 then "\\?" else "\\{b / 64}{b / 8 % 8}{b % 8}");
+        from = i + 1;
+    }
+    edit out.Append((s.SliceBytes(from, s.ByteLen())).Or(""));
+    edit out.Append("\"");
+    return out;
+}
+
+// Un `nx_str` constante. Si es corto, ya dentro del propio valor: así compararlo con otro corto son tres números.
+pub fn Literal(s: view String) -> String with no_io {
+    let n = s.ByteLen();
+    if n > 23 {
+        return "{{{CString(s)},{n},0}}";
+    }
+    var words = [U64(0), U64(0), U64(0)];
+    var i = 23;
+    while i >= 0 {
+        let b = if i < n then U64(s.ByteAt(i)) else if i == 23 then U64(128 + n) else 0;
+        words[i / 8] = words[i / 8].ShiftLeft(8).BitOr(b);
+        i -= 1;
+    }
+    return "{{(const char*)UINT64_C({words[0]}),(nx_i64)UINT64_C({words[1]}),(nx_strbuf*)UINT64_C({words[2]})}}";
+}
+
+pub fn IntC(k: view IntKind) -> String with no_io {
+    return match k {
+        IntKind.I8 => {
+            value: "int8_t";
+        },
+        IntKind.I16 => {
+            value: "int16_t";
+        },
+        IntKind.I32 => {
+            value: "int32_t";
+        },
+        IntKind.I64 => {
+            value: "nx_i64";
+        },
+        IntKind.U8 => {
+            value: "uint8_t";
+        },
+        IntKind.U16 => {
+            value: "uint16_t";
+        },
+        IntKind.U32 => {
+            value: "uint32_t";
+        },
+        IntKind.U64 => {
+            value: "nx_u64";
+        }
+    };
+}
+
+pub fn IntLiteral(k: view IntKind, v: view Num) -> String with no_io {
+    return match k {
+        IntKind.I64 => {
+            value: if v.Neg and v.Abs == 9223372036854775808 then "INT64_MIN" else "INT64_C({v.Text()})";
+        },
+        IntKind.U64 => {
+            value: "UINT64_C({v.Text()})";
+        },
+        IntKind.U32 => {
+            value: "{v.Text()}u";
+        },
+        IntKind.I32 => {
+            value: if v.Neg and v.Abs == 2147483648 then "INT32_MIN" else "(int32_t){v.Text()}";
+        },
+        _ => {
+            value: "({IntC(k)}){v.Text()}";
+        }
+    };
+}
+
+pub fn FloatLiteral(v: view F64, single: view Bool) -> String with no_io {
+    let c = if single then "float" else "double";
+    if v != v {
+        return "(({c})NAN)";
+    }
+    // `-0.0` también lleva signo.
+    let minus = math.Bits(v) >= 9223372036854775808;
+    let sign = if minus then "-" else "";
+    let size = if minus then -v else v;
+    let written = if single then "{F32(size)}" else "{size}";
+    if written == "inf" {
+        return "(({c}){sign}INFINITY)";
+    }
+    return if single then "({sign}{Scientific(written)}f)" else "({sign}{Scientific(written)})";
+}
+
+// `123.45` como `1.2345e2`: las cifras justas y el exponente.
+fn Scientific(s: view String) -> String {
+    let e = (s.IndexOf("e")).Or(-1);
+    let end = if e < 0 then s.ByteLen() else e;
+    let dot = (s.IndexOf(".")).Or(end);
+    var all = "{(s.SliceBytes(0, dot)).Or("")}{if dot < end then (s.SliceBytes(dot + 1, end)).Or("") else ""}";
+    var power = dot - 1;
+    if e >= 0 {
+        let down = s.ByteAt(e + 1) == 45;
+        var n = 0;
+        for i in e + (if down then 2 else 1)..<s.ByteLen() {
+            n = n * 10 + I64(s.ByteAt(i)) - 48;
+        }
+        power += if down then -n else n;
+    }
+    while all.ByteLen() > 1 and all.StartsWith("0") {
+        all = all.RemovePrefix("0");
+        power -= 1;
+    }
+    while all.ByteLen() > 1 and all.EndsWith("0") {
+        all = all.RemoveSuffix("0");
+    }
+    if all == "0" {
+        return "0e0";
+    }
+    let rest = (all.SliceBytes(1, all.ByteLen())).Or("");
+    return "{(all.SliceBytes(0, 1)).Or("")}{if rest.IsEmpty() then "" else "."}{rest}e{power}";
+}
+
+extend Gen {
+    // Posición empaquetada: archivo, línea y columna.
+    pub fn At(self: view, p: view Program, l: view Loc) -> String with no_io {
+        if InLibrary(p, l) {
+            return self.From;
+        }
+        let file = I64(l.File);
+        if file >= p.Files.Len() {
+            return "0";
+        }
+        let n = p.Files[file].Text.ByteLen();
+        let start = if I64(l.Start) < n then I64(l.Start) else n;
+        var low = 0;
+        var high = self.Lines[file].Len();
+        while high - low > 1 {
+            let half = (low + high) / 2;
+            if self.Lines[file][half] <= start {
+                low = half;
+            } else {
+                high = half;
+            }
+        }
+        var column = 1;
+        for i in self.Lines[file][low]..<start {
+            let b = p.Files[file].Text.ByteAt(i);
+            if b < 128 or b >= 192 {
+                column += 1;
+            }
+        }
+        return "UINT64_C({U64(file) * 281474976710656 + U64((low + 1) % 268435456) * 1048576 + U64(if column < 1048575 then column else 1048575)})";
+    }
+    pub fn Text(self: edit, s: view String) -> String with no_io {
+        if s.IsEmpty() {
+            return "nx_str_lit(\"\")";
+        }
+        let old = self.Ids.GetOr(s, -1);
+        if old >= 0 {
+            return "s{old}";
+        }
+        let id = self.Ids.Len();
+        edit self.Ids.Set(s, id);
+        // MSVC limita la longitud de los literales; los largos van byte a byte.
+        if s.ByteLen() > 8000 {
+            var bytes = "";
+            for i in 0..<s.ByteLen() {
+                let b = I64(s.ByteAt(i));
+                edit bytes.Append("{if i > 0 then "," else ""}{if b > 127 then b - 256 else b}");
+            }
+            edit self.Strings.Push(Named("s{id}", "static const char d{id}[]={{{bytes}}};\nstatic const nx_str s{id}={{d{id},{s.ByteLen()},0}};\n"));
+        } else {
+            edit self.Strings.Push(Named("s{id}", "static const nx_str s{id}={Literal(s)};\n"));
+        }
+        return "s{id}";
+    }
+    pub fn Constant(self: edit, p: view Program, c: view Value, t: view I64) -> String with no_io {
+        match c {
+            Value.Unit => {
+                return "0";
+            },
+            Value.Bool(b) => {
+                return if b then "1" else "0";
+            },
+            Value.Str(s) => {
+                return edit self.Text(s);
+            },
+            Value.Int(n) => {
+                match p.Types[t] {
+                    TyDef.Int(k) => {
+                        return IntLiteral(k, n);
+                    },
+                    TyDef.F32 => {
+                        let x = F64(F32(n.Abs));
+                        return FloatLiteral(if n.Neg then -x else x, true);
+                    },
+                    _ => {
+                        let x = F64(n.Abs);
+                        return FloatLiteral(if n.Neg then -x else x, false);
+                    }
+                }
+            },
+            Value.Float(x) => {
+                return FloatLiteral(x, match p.Types[t] {
+                    TyDef.F32 => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                });
+            }
+        }
+    }
+    // La lista de una constante, en los datos del ejecutable.
+    pub fn Table(self: edit, p: view Program, f: view I64) -> String with no_io {
+        let name = "sk{f}";
+        if self.Tables.Has(f) {
+            return name;
+        }
+        edit self.Tables.Set(f, true);
+        let list = self.Names[p.Funcs[f].Ret];
+        match p.Types[p.Funcs[f].Ret] {
+            TyDef.List(e) => {
+                let data = edit self.Items(p, f, e);
+                let n = Count(p.Funcs[f].Code[0]);
+                edit self.Strings.Push(Named(name, "static const {list} {name}={{{if n == 0 then "0" else "({self.Names[e]}*)(const {self.Names[e]}[]){{{data}}}"},{n},{n}}};\n"));
+            },
+            TyDef.Array(e, _) => {
+                let data = edit self.Items(p, f, e);
+                edit self.Strings.Push(Named(name, "static const {list} {name}={{{if data.IsEmpty() then "0" else "{{{data}}}"}}};\n"));
+            },
+            _ => {
+                Fail("constante sin calcular");
+            }
+        }
+        return name;
+    }
+    fn Items(self: edit, p: view Program, f: view I64, e: view I64) -> String {
+        var out = "";
+        match p.Funcs[f].Code[0] {
+            Inst.MakeList(_, items) or Inst.MakeStruct(_, items) => {
+                for o in items {
+                    if not out.IsEmpty() {
+                        edit out.Append(",");
+                    }
+                    match o {
+                        Opnd.Const(Value.Str(s)) => {
+                            edit out.Append(Literal(s));
+                        },
+                        Opnd.Const(c) => {
+                            edit out.Append(edit self.Constant(p, c, e));
+                        },
+                        Opnd.Local(_) => {
+                            Fail("constante sin calcular");
+                        }
+                    }
+                }
+            },
+            _ => {
+                Fail("constante sin calcular");
+            }
+        }
+        return out;
+    }
+
+    // Llama a `f` y da el código de salida del programa.
+    fn Entry(self: edit, p: view Program, f: view I64) -> String {
+        let name = self.Funcs[f];
+        let ret = p.Funcs[f].Ret;
+        match p.Types[ret] {
+            TyDef.Enum(_, cases, _) => {
+                var finish = "";
+                var said = "";
+                if cases.Len() > 1 and not cases[1].Parts.IsEmpty() {
+                    let t = cases[1].Parts[0];
+                    said = match p.Types[t] {
+                        // Un código de la biblioteca se escribe con su explicación.
+                        TyDef.Int(IntKind.I64) => {
+                            value: "{{nx_str t={self.Funcs[p.Report]}(r.u.v1.f0);nx_sb_put(&b,nx_str_p(&t),nx_str_n(&t));nx_str_drop(&t);}}";
+                        },
+                        TyDef.String => {
+                            value: "{edit self.Format(p, t, "r.u.v1.f0", "&b")}nx_str_drop(&r.u.v1.f0);";
+                        },
+                        _ => {
+                            value: edit self.Format(p, t, "r.u.v1.f0", "&b");
+                        }
+                    };
+                    finish = match p.Types[t] {
+                        TyDef.Int(IntKind.I64) => {
+                            value: "{{int s=r.tag?nx_app_finish(r.u.v1.f0):-1;if(s>=0)return s;}}";
+                        },
+                        _ => {
+                            value: "";
+                        }
+                    };
+                }
+                return "{self.Names[ret]} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;{finish}nx_sb_cstr(&b,\"error: \");{said}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);nx_free(b.b);return 1;";
+            },
+            _ => {
+                return "{name}();return 0;";
+            }
+        }
+    }
+
+    // ---- Funciones ----
+    fn Signature(self: view, p: view Program, f: view I64) -> String {
+        if p.Funcs[f].Result >= 0 {
+            return "nx_bool {self.Funcs[f]}(void* z)";
+        }
+        if p.Funcs[f].Item >= 0 {
+            return "nx_bool {self.Funcs[f]}(G{f}* s,{self.Names[p.Funcs[f].Item]}* out)";
+        }
+        var params = "";
+        for i in 0..<p.Funcs[f].Params {
+            edit params.Append("{if i > 0 then "," else ""}{self.Declared(p, f, i)} l{i}");
+        }
+        return "{self.Names[p.Funcs[f].Ret]} {self.Funcs[f]}({if params.IsEmpty() then "void" else params})";
+    }
+    pub fn Declared(self: view, p: view Program, f: view I64, l: view I64) -> String with no_io {
+        return "{self.Names[p.Funcs[f].Locals[l].Type]}{if p.Funcs[f].Locals[l].IsRef then "*" else ""}";
+    }
+
+    fn Function(self: edit, p: view Program, f: view I64) -> String {
+        let live = flow.Live(p.Funcs[f].Code);
+        let n = p.Funcs[f].Code.Len();
+        let targets = flow.Targets(p.Funcs[f].Code, live);
+        self.Func = f;
+        self.Framed = p.Funcs[f].Item >= 0;
+        self.O = "{{\n";
+        self.Postponed = if self.Framed then [] else flow.Postponed(p, p.Funcs[f], targets, self.Drops);
+        self.Lent = flow.Lent(p, p.Funcs[f], targets);
+        if p.Funcs[f].Result >= 0 {
+            edit self.O.Append(" G{f}* s=(G{f}*)z;\n");
+        }
+        self.From = if self.Inner[f] then "nx_from" else "nx_caller";
+        if self.Inner[f] {
+            edit self.O.Append(" const nx_u64 nx_from=nx_caller;\n");
+        }
+        if not self.Framed {
+            let unset = flow.Unset(p.Funcs[f], live);
+            for i in p.Funcs[f].Params..<p.Funcs[f].Locals.Len() {
+                let zero = if unset[i] and not p.Funcs[f].Locals[i].IsRef and self.Drops[p.Funcs[f].Locals[i].Type] then "={{0}}" else "";
+                edit self.O.Append(" {self.Declared(p, f, i)} l{i}{zero};");
+            }
+            for l in flow.Gathered(p.Funcs[f]) {
+                edit self.O.Append(" {self.Names[p.Funcs[f].Locals[l].Type]} b{l};");
+            }
+            edit self.O.Append(Cells(p.Funcs[f]));
+            edit self.O.Append("\n");
+        }
+        var calls = false;
+        for i in 0..<n {
+            if live[i] {
+                match p.Funcs[f].Code[i] {
+                    Inst.Call(_, _, _) or Inst.Next(_, _) or Inst.Poll(_, _) => {
+                        calls = true;
+                        break;
+                    },
+                    _ => {}
+                }
+            }
+        }
+        if calls {
+            edit self.O.Append(" if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail({self.At(p, p.Funcs[f].Locs[0])},\"se agotó la pila de llamadas\");\n");
+        }
+        if self.Framed {
+            edit self.O.Append(" switch(s->at){{case 0:break;");
+            for i in 0..<n {
+                if live[i] {
+                    match p.Funcs[f].Code[i] {
+                        Inst.Yield(_) => {
+                            edit self.O.Append("case {i + 1}:goto Y{i};");
+                        },
+                        _ => {}
+                    }
+                }
+            }
+            edit self.O.Append("default:return 0;}}\n");
+        }
+        var skip = 0;
+        for i in 0..<n {
+            if not live[i] or i < skip {
+                continue;
+            }
+            if targets[i] > 0 {
+                edit self.O.Append("B{i}:;\n");
+            }
+            match flow.ChoiceAt(p, p.Funcs[f], live, targets, i) {
+                Some(c) => {
+                    let t = p.Funcs[f].Locals[c.Dst].Type;
+                    let when = edit self.Val(p, c.If, t);
+                    let yes = edit self.Val(p, c.Yes, t);
+                    let no = edit self.Val(p, c.No, t);
+                    edit self.O.Append(" {self.Base(p, c.Dst)}=NX_EITHER({when.Text})?{yes.Text}:{no.Text};\n");
+                    skip = c.End;
+                },
+                None => {
+                    // Lo que devuelve `Inst` va detrás de las comprobaciones que haya escrito.
+                    edit self.O.Append(" ");
+                    let said = edit self.Inst(p, i, p.Funcs[f].Code[i], self.At(p, p.Funcs[f].Locs[i]));
+                    edit self.O.Append(said);
+                    edit self.O.Append("\n");
+                }
+            }
+        }
+        if targets[n] > 0 {
+            edit self.O.Append("B{n}:;\n");
+        }
+        edit self.O.Append(" NX_UNREACHABLE();\n}}\n");
+        return self.O;
+    }
+}
+
+fn Count(i: view Inst) -> I64 {
+    return match i {
+        Inst.MakeList(_, v) or Inst.MakeStruct(_, v) => {
+            value: v.Len();
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
+
+struct Cell {
+    At: I64;
+    Func: I64;
+}
+
+// Los huecos para los marcos de las funciones `async` que se quedan en quien las llama.
+pub fn Cells(f: view Func) -> String with no_io {
+    var all: List<Cell> = [];
+    for x in f.Code {
+        match x {
+            Inst.MakeFuture(_, g, _, k) => {
+                if k >= 0 {
+                    edit all.Push(Cell(k, g));
+                }
+            },
+            _ => {}
+        }
+    }
+    if all.IsEmpty() {
+        return "";
+    }
+    edit all.SortBy(fn(c: view Cell) -> I64 {
+        return c.At * 4294967296 + c.Func;
+    });
+    var out = "";
+    for i in 0..<all.Len() {
+        let first = i == 0 or all[i - 1].At != all[i].At;
+        if not first and all[i - 1].Func == all[i].Func {
+            continue;
+        }
+        if first {
+            edit out.Append(if i == 0 then "union{{" else "}}u{all[i - 1].At};union{{");
+        }
+        edit out.Append("G{all[i].Func} g{all[i].Func};");
+    }
+    return "{out}}}u{all[all.Len() - 1].At};";
+}

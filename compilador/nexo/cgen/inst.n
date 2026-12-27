@@ -1,0 +1,1362 @@
+// El C de cada instrucción.
+use package.ast.Mode;
+use package.cgen;
+use package.cgen.{CString, FloatLiteral, Function, Gen, IntC, IntLiteral, Named, Wait};
+use package.ir.{Arg, Bin, Func, Inst, IntKind, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.cgen.types.ShortName;
+use extension package.cgen.types.Gen;
+
+// Un operando ya escrito y, si se movió, el local que hay que vaciar después, o -1.
+pub struct Val {
+    pub Text: String;
+    pub Moved: I64;
+}
+
+// Un lugar ya escrito y su tipo.
+struct Spot {
+    Text: String;
+    Type: I64;
+}
+
+// Los argumentos de una llamada y lo que hay que vaciar después de hacerla.
+struct Given {
+    List: List<String>;
+    After: String;
+}
+
+extend Given {
+    fn Joined(self: view) -> String {
+        var out = "";
+        for x in self.List {
+            if not out.IsEmpty() {
+                edit out.Append(",");
+            }
+            edit out.Append(x);
+        }
+        return out;
+    }
+}
+
+fn Same(a: view Opnd, l: view I64) -> Bool {
+    return match a {
+        Opnd.Local(x) => {
+            value: x == l;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsUnit(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Unit => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsText(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.String => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Dentro de una lista, una región o un bloque.
+fn Inner(p: view Program, t: view I64) -> I64 {
+    match p.Types[t] {
+        TyDef.List(e) or TyDef.Regional(e) or TyDef.Shared(e) => {
+            return e;
+        },
+        _ => {
+            Fail("no lleva nada dentro");
+        }
+    }
+}
+
+fn GenOf(p: view Program, t: view I64) -> I64 {
+    match p.Types[t] {
+        TyDef.Gen(f, _) => {
+            return f;
+        },
+        _ => {
+            Fail("no es un generador");
+        }
+    }
+}
+
+fn IsRegional(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Regional(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn LocalTypes(p: view Program, f: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    for l in p.Funcs[f].Locals {
+        edit out.Push(l.Type);
+    }
+    return out;
+}
+
+fn AllNumbers(v: view List<Opnd>) -> Bool {
+    for o in v {
+        match o {
+            Opnd.Const(Value.Str(_)) or Opnd.Local(_) => {
+                return false;
+            },
+            _ => {}
+        }
+    }
+    return true;
+}
+
+fn Zero(o: view Opnd) -> Bool {
+    return match o {
+        Opnd.Const(Value.Int(n)) => {
+            value: n.Abs == 0;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Half(k: view IntKind) -> F64 {
+    var x = 1.0;
+    for _ in 1..<k.Bits() {
+        x *= 2.0;
+    }
+    return x;
+}
+
+extend Gen {
+    fn TypeOf(self: view, p: view Program, l: view I64) -> I64 {
+        return p.Funcs[self.Func].Locals[l].Type;
+    }
+    fn IsRef(self: view, p: view Program, l: view I64) -> Bool {
+        return p.Funcs[self.Func].Locals[l].IsRef;
+    }
+    fn Variable(self: view, l: view I64) -> String {
+        return if self.Framed then "s->l{l}" else "l{l}";
+    }
+    // Lugar que nombra un local, siguiendo su puntero si es una referencia.
+    pub fn Base(self: view, p: view Program, l: view I64) -> String with no_io {
+        return if self.IsRef(p, l) then "(*{self.Variable(l)})" else self.Variable(l);
+    }
+    pub fn Val(self: edit, p: view Program, o: view Opnd, t: view I64) -> Val with no_io {
+        match o {
+            Opnd.Const(c) => {
+                return Val(edit self.Constant(p, c, t), -1);
+            },
+            Opnd.Local(l) => {
+                return Val(self.Base(p, l), if not self.IsRef(p, l) and self.Drops[self.TypeOf(p, l)] then l else -1);
+            }
+        }
+    }
+    fn Emptied(self: view, p: view Program, v: view Val) -> String {
+        return if v.Moved < 0 then "" else self.Cleared(p, self.TypeOf(p, v.Moved), self.Variable(v.Moved));
+    }
+    // Tipo de un operando sin destino que lo diga: solo las llamadas externas.
+    fn OpndType(self: view, p: view Program, o: view Opnd) -> I64 {
+        return match o {
+            Opnd.Local(l) => {
+                value: self.TypeOf(p, l);
+            },
+            Opnd.Const(Value.Unit) => {
+                value: self.Firsts[0];
+            },
+            Opnd.Const(Value.Bool(_)) => {
+                value: self.Firsts[1];
+            },
+            Opnd.Const(Value.Int(_)) => {
+                value: self.Firsts[2];
+            },
+            Opnd.Const(Value.Float(_)) => {
+                value: self.Firsts[3];
+            },
+            Opnd.Const(Value.Str(_)) => {
+                value: self.Firsts[4];
+            }
+        };
+    }
+    fn Loose(self: edit, p: view Program, o: view Opnd) -> String {
+        let t = self.OpndType(p, o);
+        return (edit self.Val(p, o, t)).Text;
+    }
+
+    // Cuándo ha podido salirse la suma que da el índice `o`, si espera a que se compruebe.
+    fn Sum(self: view, o: view Opnd) -> String {
+        for w in self.Waiting {
+            if Same(o, w.Local) {
+                return w.When;
+            }
+        }
+        return "";
+    }
+    fn Settle(self: edit, o: view Opnd) {
+        if self.Waiting.IsEmpty() {
+            return;
+        }
+        var left: List<Wait> = [];
+        for w in self.Waiting {
+            if not Same(o, w.Local) {
+                edit left.Push(w);
+            }
+        }
+        self.Waiting = left;
+    }
+    // Un fallo, después de los que tenían que haberse visto antes.
+    fn Failing(self: view, last: view String) -> String {
+        if self.Waiting.IsEmpty() {
+            return last;
+        }
+        var out = "";
+        for w in self.Waiting {
+            edit out.Append(w.Check);
+        }
+        return "{{{out}{last}}}";
+    }
+    // Escribe las comprobaciones de límites y da el lugar y su tipo.
+    fn Place(self: edit, p: view Program, x: view Place, at: view String) -> Spot {
+        var s = self.Base(p, x.Base);
+        var t = self.TypeOf(p, x.Base);
+        for step in x.Proj {
+            match step {
+                Proj.Field(i) => {
+                    match p.Types[t] {
+                        TyDef.Struct(_, fields, _) => {
+                            edit s.Append(".f{i}");
+                            t = fields[i].Type;
+                        },
+                        TyDef.Closure(_, caps) => {
+                            s = if caps[i].Ref then "(*{s}.c{i})" else "{s}.c{i}";
+                            t = caps[i].Type;
+                        },
+                        TyDef.Gen(f, _) => {
+                            edit s.Append("->l{i}");
+                            t = p.Funcs[f].Locals[i].Type;
+                        },
+                        TyDef.Regional(a) => {
+                            edit s.Append(".f0");
+                            t = a;
+                        },
+                        TyDef.Shared(e) or TyDef.Held(e) or TyDef.Common(e) => {
+                            edit s.Append("->v");
+                            t = e;
+                        },
+                        _ => {
+                            Fail("campo de {self.Names[t]}");
+                        }
+                    }
+                },
+                Proj.Payload(v, i) => {
+                    match p.Types[t] {
+                        TyDef.Enum(_, cases, _) => {
+                            edit s.Append(".u.v{v}.f{i}");
+                            t = cases[v].Parts[i];
+                        },
+                        _ => {
+                            Fail("variante de {self.Names[t]}");
+                        }
+                    }
+                },
+                Proj.Index(o) => {
+                    let z = edit self.Element(p, o, true, s, t, at);
+                    s = z.Text;
+                    t = z.Type;
+                },
+                Proj.At(o) => {
+                    let z = edit self.Element(p, o, false, s, t, at);
+                    s = z.Text;
+                    t = z.Type;
+                }
+            }
+        }
+        return Spot(s, t);
+    }
+    fn Element(self: edit, p: view Program, o: view Opnd, checked: view Bool, s: view String, t: view I64, at: view String) -> Spot {
+        let index = match o {
+            Opnd.Const(Value.Int(n)) => {
+                value: IntLiteral(IntKind.I64, n);
+            },
+            Opnd.Const(_) => {
+                value: "";
+            },
+            Opnd.Local(l) => {
+                value: self.Base(p, l);
+            }
+        };
+        let big = match o {
+            Opnd.Local(l) => {
+                value: match p.Types[self.TypeOf(p, l)] {
+                    TyDef.Int(IntKind.U64) => {
+                        value: 1;
+                    },
+                    _ => {
+                        value: 0;
+                    }
+                };
+            },
+            _ => {
+                value: 0;
+            }
+        };
+        match p.Types[t] {
+            TyDef.Raw(e) => {
+                if checked {
+                    let fail = self.Failing("nx_fail_raw({at},{index},{s}.c);");
+                    edit self.O.Append("if(NX_UNLIKELY({self.Sum(o)}((nx_u64)({index})>=(nx_u64){s}.n&&!nx_raw_has({s}.p,{s}.c,{index})))){fail}");
+                    edit self.Settle(o);
+                }
+                return Spot("{s}.p[{index}]", e);
+            },
+            TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) => {
+                let size = match p.Types[t] {
+                    TyDef.Array(_, n) => {
+                        value: "{n}";
+                    },
+                    _ => {
+                        value: "";
+                    }
+                };
+                if checked {
+                    let len = if size.IsEmpty() then "{s}.n" else size;
+                    let fail = self.Failing("nx_fail_index({at},(nx_i64)({index}),{big},{len});");
+                    edit self.O.Append("if(NX_UNLIKELY({self.Sum(o)}(nx_u64)({index})>=(nx_u64){len})){fail}");
+                    edit self.Settle(o);
+                }
+                return Spot("{s}.{if size.IsEmpty() then "p" else "a"}[{index}]", e);
+            },
+            _ => {
+                Fail("elemento de {self.Names[t]}");
+            }
+        }
+    }
+    fn Args(self: edit, p: view Program, args: view List<Arg>, types: view List<I64>, at: view String) -> Given {
+        var out = Given([], "");
+        for i in 0..<args.Len() {
+            match args[i] {
+                Arg.Val(o) => {
+                    let v = edit self.Val(p, o, if i < types.Len() then types[i] else self.OpndType(p, o));
+                    edit out.After.Append(self.Emptied(p, v));
+                    edit out.List.Push(v.Text);
+                },
+                Arg.Ref(q) => {
+                    edit out.List.Push("&{(edit self.Place(p, q, at)).Text}");
+                }
+            }
+        }
+        return out;
+    }
+    // Pone cada operando en su sitio: `{to}{i}{end}`.
+    fn Fill(self: edit, p: view Program, ops: view List<Opnd>, types: view List<I64>, to: view String, end: view String) -> String {
+        var set = "";
+        var after = "";
+        for i in 0..<ops.Len() {
+            let v = edit self.Val(p, ops[i], if i < types.Len() then types[i] else types[0]);
+            edit set.Append("{to}{i}{end}={v.Text};");
+            edit after.Append(self.Emptied(p, v));
+        }
+        return "{set}{after}";
+    }
+    // Expresión: ¿caben `n` elementos más en la lista `s`?
+    fn Room(self: view, p: view Program, t: view I64, s: view String, n: view String) -> String {
+        // Una lista normal siempre encuentra sitio, o se acaba la memoria.
+        if not IsRegional(p, t) {
+            let c = self.Names[Inner(p, t)];
+            return "({n}>{s}.c-{s}.n?({s}.p=({c}*)nx_array_room({s}.p,&{s}.c,{s}.n,{n},sizeof({c})),1):1)";
+        }
+        return "nx_region_room({s}.r,(void**)&{s}.f0.p,&{s}.f0.c,{s}.f0.n,{n},sizeof({self.Names[Inner(p, Inner(p, t))]}))";
+    }
+
+    pub fn Inst(self: edit, p: view Program, index: view I64, x: view Inst, at: view String) -> String with no_io {
+        // `d` es el destino, ya vacío.
+        let l = x.Dst();
+        let d = if l >= 0 then self.Base(p, l) else "";
+        let t = if l >= 0 then self.TypeOf(p, l) else 0;
+        match x {
+            Inst.Const(_, c) => {
+                return "{d}={edit self.Constant(p, c, t)};";
+            },
+            Inst.Copy(_, q) => {
+                let s = edit self.Place(p, q, at);
+                return "{d}={edit self.Copied(p, s.Type, s.Text)};";
+            },
+            Inst.Take(_, q) => {
+                let s = edit self.Place(p, q, at);
+                return "{d}={s.Text};{self.Cleared(p, s.Type, s.Text)}";
+            },
+            Inst.Store(q, o) => {
+                let s = edit self.Place(p, q, at);
+                let v = edit self.Val(p, o, s.Type);
+                return "{s.Text}={v.Text};{self.Emptied(p, v)}";
+            },
+            Inst.Ref(_, q) => {
+                let s = edit self.Place(p, q, at);
+                // La vista exclusiva de una tabla es la tabla, con otro nombre de tipo.
+                return "{self.Variable(l)}={if t == s.Type then "" else "({self.Names[t]}*)"}&{s.Text};";
+            },
+            Inst.Slice(_, q, a, n) => {
+                let s = edit self.Place(p, q, at);
+                let from = match p.Types[s.Type] {
+                    TyDef.Array(_, _) => {
+                        value: "a";
+                    },
+                    _ => {
+                        value: "p";
+                    }
+                };
+                let first = if Zero(a) then "" else "+{(edit self.Val(p, a, self.Firsts[2])).Text}";
+                return "{d}.p={s.Text}.{from}{first};{d}.n={(edit self.Val(p, n, self.Firsts[2])).Text};";
+            },
+            Inst.Static(_, g) => {
+                let list = edit self.Table(p, g);
+                return "{self.Variable(l)}=({self.Names[p.Funcs[g].Ret]}*)&{list};";
+            },
+            Inst.Peek(_, q) => {
+                return "{self.Variable(l)}={(edit self.Place(p, q, at)).Text};";
+            },
+            Inst.Gather(_, parts) => {
+                let b = if self.Framed then "s->b{l}" else "b{l}";
+                var set = "";
+                for i in 0..<parts.Len() {
+                    edit set.Append("{b}.f{i}={(edit self.Place(p, parts[i], at)).Text};");
+                }
+                return "{set}{self.Variable(l)}=&{b};";
+            },
+            Inst.Wrap(_, k, q) => {
+                let b = if self.Framed then "s->b{l}" else "b{l}";
+                return "{b}.tag={k};{b}.u.v{k}.f0={(edit self.Place(p, q, at)).Text};{self.Variable(l)}=&{b};";
+            },
+            Inst.Scatter(parts, from) => {
+                var out = "";
+                for i in 0..<parts.Len() {
+                    edit out.Append("{(edit self.Place(p, parts[i], at)).Text}={self.Base(p, from)}.f{i};");
+                }
+                return out;
+            },
+            Inst.OpenRegion(_, o) => {
+                return "{d}=nx_region_open({at},{edit self.Loose(p, o)});";
+            },
+            Inst.MakeRegional(_, q) => {
+                return "{d}.f0.p=0;{d}.f0.n={d}.f0.c=0;{d}.r={(edit self.Place(p, q, at)).Text};";
+            },
+            Inst.Room(_, q, n) => {
+                let s = edit self.Place(p, q, at);
+                let more = edit self.Loose(p, n);
+                return "{d}={self.Room(p, s.Type, s.Text, more)};";
+            },
+            Inst.Left(_, q) => {
+                return "{d}=(nx_i64)nx_region_left({(edit self.Place(p, q, at)).Text});";
+            },
+            Inst.Raw(_, op, q, v) => {
+                return edit self.Raw(p, d, t, op, q, v, at);
+            },
+            Inst.Drop(q) => {
+                if self.Lent.Contains(q.Base) {
+                    return "";
+                }
+                let s = edit self.Place(p, q, at);
+                return "{edit self.Dropped(p, s.Type, s.Text)}{self.Cleared(p, s.Type, s.Text)}";
+            },
+            Inst.Bin(_, op, a, b, k) => {
+                let v = (edit self.Val(p, a, k)).Text;
+                let w = (edit self.Val(p, b, k)).Text;
+                let said = self.Binary(p, d, op, v, w, b, k, at);
+                if self.Postponed.IsEmpty() or self.Postponed[index] < 0 {
+                    return said;
+                }
+                // Si se sale, casi siempre da un índice negativo. Solo dos negativos pueden dar uno que parezca bueno, y dos negativos sin
+                // salirse tampoco dan un índice.
+                let adds = op == Bin.Add;
+                edit self.Waiting.Push(Wait(l, "(({v})&{if adds then "" else "~"}({w}))<0||", said));
+                return "{d}=(nx_i64)((nx_u64)({v}){if adds then "+" else "-"}(nx_u64)({w}));";
+            },
+            Inst.Un(_, minus, a, k) => {
+                let v = (edit self.Val(p, a, k)).Text;
+                if not minus {
+                    return "{d}=!{v};";
+                }
+                match p.Types[k] {
+                    TyDef.Int(kind) => {
+                        return "if(NX_UNLIKELY(nx_sub_{kind.Name()}(0,{v},&{d})))nx_fail({at},\"desbordamiento al negar\");";
+                    },
+                    _ => {
+                        return "{d}=-{v};";
+                    }
+                }
+            },
+            Inst.Cast(_, a, k) => {
+                let v = (edit self.Val(p, a, k)).Text;
+                return self.Cast(p, d, t, v, k, at);
+            },
+            Inst.Trunc(_, a, k) => {
+                return "{d}=({self.Names[t]}){(edit self.Val(p, a, k)).Text};";
+            },
+            Inst.Eq(_, a, b) => {
+                let v = edit self.Place(p, a, at);
+                let w = edit self.Place(p, b, at);
+                return "{d}={edit self.Equal(p, v.Type, v.Text, w.Text)};";
+            },
+            Inst.Cmp(_, a, b) => {
+                let v = edit self.Place(p, a, at);
+                let w = edit self.Place(p, b, at);
+                return "{d}={edit self.Compared(p, v.Type, v.Text, w.Text)};";
+            },
+            Inst.Hash(_, q) => {
+                let s = edit self.Place(p, q, at);
+                return "{{nx_u64 h=NX_HASH_SEED;{edit self.Hashed(p, s.Type, s.Text)}{d}=nx_hash_end(h);}}";
+            },
+            Inst.Format(_, q) => {
+                let s = edit self.Place(p, q, at);
+                match p.Types[s.Type] {
+                    TyDef.String => {
+                        return "{d}=nx_str_copy(&{s.Text});";
+                    },
+                    TyDef.Bool => {
+                        return "{d}={s.Text}?(nx_str)NX_STR(\"true\"):(nx_str)NX_STR(\"false\");";
+                    },
+                    TyDef.Int(IntKind.U64) => {
+                        return "{d}=nx_str_u64({s.Text});";
+                    },
+                    TyDef.Int(_) => {
+                        return "{d}=nx_str_i64({s.Text});";
+                    },
+                    _ => {
+                        return "{{nx_sb b={{0}};{edit self.Format(p, s.Type, s.Text, "&b")}{d}=nx_sb_done(&b);}}";
+                    }
+                }
+            },
+            Inst.Concat(_, parts) => {
+                if parts.IsEmpty() {
+                    return "{d}=nx_str_lit(\"\");";
+                }
+                var slots = "";
+                for i in 0..<parts.Len() {
+                    edit slots.Append("a[{i}]=&{(edit self.Place(p, parts[i], at)).Text};");
+                }
+                return "{{const nx_str* a[{parts.Len()}];{slots}{d}=nx_str_concat({parts.Len()},a);}}";
+            },
+            Inst.MakeStruct(_, ops) => {
+                match p.Types[t] {
+                    TyDef.Shared(e) => {
+                        return "{d}=(S{t}*)nx_alloc(sizeof(S{t}));{d}->rc=1;{edit self.Put(p, ops[0], e, "{d}->v")}";
+                    },
+                    TyDef.Common(e) => {
+                        return "{d}=(K{e}*)nx_zalloc(sizeof(K{e}));{d}->rc=1;{edit self.Put(p, ops[0], e, "{d}->v")}";
+                    },
+                    TyDef.Array(e, _) => {
+                        return if ops.IsEmpty() then "memset(&{d},0,sizeof({d}));" else edit self.Fill(p, ops, [e], "{d}.a[", "]");
+                    },
+                    TyDef.Struct(_, fields, close) => {
+                        var types: List<I64> = [];
+                        for f in fields {
+                            edit types.Push(f.Type);
+                        }
+                        return "{if close then "{d}.vivo=1;" else ""}{edit self.Fill(p, ops, types, "{d}.f", "")}";
+                    },
+                    _ => {
+                        Fail("MakeStruct");
+                    }
+                }
+            },
+            Inst.MakeEnum(_, v, ops) => {
+                match p.Types[t] {
+                    TyDef.Enum(_, cases, close) => {
+                        return "{d}.tag={v};{if close then "{d}.vivo=1;" else ""}{edit self.Fill(p, ops, cases[v].Parts, "{d}.u.v{v}.f", "")}";
+                    },
+                    _ => {
+                        Fail("MakeEnum");
+                    }
+                }
+            },
+            Inst.MakeList(_, ops) => {
+                let e = Inner(p, t);
+                let c = self.Names[e];
+                let n = ops.Len();
+                if n > 8 and AllNumbers(ops) {
+                    // Muchos números: se copian de una vez.
+                    var list = "";
+                    for o in ops {
+                        if not list.IsEmpty() {
+                            edit list.Append(",");
+                        }
+                        edit list.Append((edit self.Val(p, o, e)).Text);
+                    }
+                    return "{{static const {c} from[]={{{list}}};{d}.p=({c}*)nx_alloc(sizeof from);memcpy({d}.p,from,sizeof from);{d}.n={d}.c={n};}}";
+                }
+                return "{d}.p={if n == 0 then "0" else "({c}*)nx_alloc({n}*sizeof({c}))"};{d}.n={d}.c={n};{edit self.Fill(p, ops, [e], "{d}.p[", "]")}";
+            },
+            Inst.MakeClosure(_, args) => {
+                var types: List<I64> = [];
+                match p.Types[t] {
+                    TyDef.Closure(_, caps) => {
+                        for c in caps {
+                            edit types.Push(c.Type);
+                        }
+                    },
+                    _ => {
+                        Fail("MakeClosure");
+                    }
+                }
+                let g = edit self.Args(p, args, types, at);
+                return "{Each(g, "{d}.c")}{g.After}";
+            },
+            Inst.MakeGen(_, args) => {
+                let f = GenOf(p, t);
+                let g = edit self.Args(p, args, LocalTypes(p, f), at);
+                return "{d}=(G{f}*)nx_zalloc(sizeof(G{f}));{Each(g, "{d}->l")}{g.After}";
+            },
+            Inst.Live(_, q) => {
+                let s = edit self.Place(p, q, at);
+                match p.Types[s.Type] {
+                    TyDef.Struct(_, _, true) or TyDef.Enum(_, _, true) => {
+                        return "{d}={s.Text}.vivo;";
+                    },
+                    TyDef.Gen(_, _) or TyDef.Future(_) => {
+                        return "{d}={s.Text}!=0;";
+                    },
+                    _ => {
+                        return "{d}=1;";
+                    }
+                }
+            },
+            Inst.Tag(_, q) => {
+                return "{d}={(edit self.Place(p, q, at)).Text}.tag;";
+            },
+            Inst.Call(_, f, args) => {
+                let g = edit self.Args(p, args, LocalTypes(p, f), at);
+                return "{if self.Inner[f] then "nx_caller={at};" else ""}{d}={self.Funcs[f]}({g.Joined()});{g.After}";
+            },
+            Inst.CallExt(_, name, args) => {
+                edit self.Externs.Set("nx_{name}", true);
+                let tasks = name.StartsWith("task_");
+                if tasks {
+                    edit self.Externs.Set("nx_task_new", true);
+                }
+                let g = edit self.Args(p, args, [], at);
+                let call = "nx_{name}({g.Joined()});";
+                // Las demás no fallan: devuelven un código.
+                return "{if tasks or name.StartsWith("net_") then "nx_here={at};" else ""}{if IsUnit(p, t) then "{call}{d}=0;" else "{d}={call}"}{g.After}";
+            },
+            Inst.MakeFuture(_, f, args, cell) => {
+                let g = edit self.Args(p, args, LocalTypes(p, f), at);
+                // Los huecos los prepara quien los usa.
+                var first = -1;
+                for y in p.Funcs[f].Code {
+                    match y {
+                        Inst.MakeFuture(_, _, _, k) => {
+                            if k >= 0 and (first < 0 or k < first) {
+                                first = k;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                let size = if first < 0 then "sizeof(G{f})" else "offsetof(G{f},u{first})";
+                let made = if cell >= 0 then "&{if self.Framed then "s->" else ""}u{cell}.g{f};memset(g,0,{size});g->head.kept=1" else if first >= 0 then "(G{f}*)nx_alloc(sizeof(G{f}));memset(g,0,{size})" else "(G{f}*)nx_zalloc(sizeof(G{f}))";
+                return "{{G{f}* g={made};g->head.run={self.Funcs[f]};g->head.drop=e{f};g->head.out=&g->l{p.Funcs[f].Result};{Each(g, "g->l")}{g.After}{d}=&g->head;}}";
+            },
+            Inst.Poll(_, q) => {
+                let s = (edit self.Place(p, q, at)).Text;
+                return "{d}={s}->run({s});";
+            },
+            Inst.Finish(_, q) => {
+                let s = (edit self.Place(p, q, at)).Text;
+                return "{if IsUnit(p, t) then "{d}=0;" else "{d}=*({self.Names[t]}*){s}->out;"}if(!{s}->kept)nx_free({s});{s}=0;";
+            },
+            Inst.Keep(id, o) => {
+                edit self.Externs.Set("nx_task_new", true);
+                edit self.Externs.Set("nx_task_keep", true);
+                let to = (edit self.Val(p, id, 0)).Text;
+                let v = edit self.Val(p, o, self.OpndType(p, o));
+                return "nx_task_keep({to},{v.Text});{self.Emptied(p, v)}";
+            },
+            Inst.Fetch(_, id) => {
+                edit self.Externs.Set("nx_task_new", true);
+                edit self.Externs.Set("nx_task_fetch", true);
+                return "{d}=nx_task_fetch({(edit self.Val(p, id, 0)).Text});";
+            },
+            Inst.Runs => {
+                return "";
+            },
+            Inst.Lock(_, q) => {
+                let s = (edit self.Place(p, q, at)).Text;
+                return "nx_lock(&{s}->busy,{at});{d}={s};";
+            },
+            Inst.Last(_, q) => {
+                let s = (edit self.Place(p, q, at)).Text;
+                return "{d}=NX_LEAVE({s}->rc);if({d}){s}->rc=1;else {s}=0;";
+            },
+            Inst.CallC(_, i, args) => {
+                return edit self.CallC(p, d, i, args, at);
+            },
+            Inst.Next(_, q) => {
+                let s = edit self.Place(p, q, at);
+                return "{d}.tag={self.Funcs[GenOf(p, s.Type)]}({s.Text},&{d}.u.v1.f0);";
+            },
+            Inst.Unique(q) => {
+                let s = edit self.Place(p, q, at);
+                let own = edit self.Copied(p, Inner(p, s.Type), "{s.Text}->v");
+                let drop = edit self.Dropped(p, s.Type, s.Text);
+                return "if(!NX_ALONE({s.Text}->rc)){{S{s.Type}* u=(S{s.Type}*)nx_alloc(sizeof(S{s.Type}));u->rc=1;u->v={own};{drop}{s.Text}=u;}}";
+            },
+            Inst.Alone(_, q) => {
+                return "{d}=NX_ALONE({(edit self.Place(p, q, at)).Text}->rc);";
+            },
+            Inst.Len(_, q) => {
+                let s = edit self.Place(p, q, at);
+                return match p.Types[s.Type] {
+                    TyDef.Array(_, n) => {
+                        value: "{d}={n};";
+                    },
+                    _ => {
+                        value: "{d}={s.Text}.n;";
+                    }
+                };
+            },
+            Inst.Push(q, o) => {
+                let s = edit self.Place(p, q, at);
+                let regional = IsRegional(p, s.Type);
+                let e = Inner(p, if regional then Inner(p, s.Type) else s.Type);
+                let v = edit self.Val(p, o, e);
+                let after = self.Emptied(p, v);
+                if regional {
+                    return "if(NX_UNLIKELY({s.Text}.f0.n=={s.Text}.f0.c)&&!{self.Room(p, s.Type, s.Text, "1")})nx_fail_region({at},{s.Text}.r);{s.Text}.f0.p[{s.Text}.f0.n++]={v.Text};{after}";
+                }
+                let c = self.Names[e];
+                return "if(NX_UNLIKELY({s.Text}.n=={s.Text}.c)){s.Text}.p=({c}*)nx_array_grow({s.Text}.p,&{s.Text}.c,sizeof({c}));{s.Text}.p[{s.Text}.n++]={v.Text};{after}";
+            },
+            Inst.Extend(q, r) => {
+                if self.Lent.Contains(q.Base) {
+                    let a = self.Base(p, q.Base);
+                    let b = self.Base(p, r.Base);
+                    return "{a}.p={b}.p;{a}.n={b}.n;{a}.c=0;";
+                }
+                let s = edit self.Place(p, q, at);
+                let b = (edit self.Place(p, r, at)).Text;
+                let regional = IsRegional(p, s.Type);
+                let a = if regional then "{s.Text}.f0" else s.Text;
+                let e = Inner(p, if regional then Inner(p, s.Type) else s.Type);
+                let c = self.Names[e];
+                let room = if regional then "if(!{self.Room(p, s.Type, s.Text, "{b}.n")})nx_fail_region({at},{s.Text}.r);" else "if({b}.n>{a}.c-{a}.n){a}.p=({c}*)nx_array_room({a}.p,&{a}.c,{a}.n,{b}.n,sizeof({c}));";
+                if self.Drops[e] {
+                    return "{{nx_i64 i;{room}for(i=0;i<{b}.n;i++)({a}.p+{a}.n)[i]={edit self.Copied(p, e, "{b}.p[i]")};{a}.n+={b}.n;}}";
+                }
+                return "if({b}.n){{{room}memcpy({a}.p+{a}.n,{b}.p,(size_t){b}.n*sizeof({c}));{a}.n+={b}.n;}}";
+            },
+            Inst.Pop(_, q) => {
+                let s = (edit self.Place(p, q, at)).Text;
+                return "if({s}.n){{{d}.tag=1;{d}.u.v1.f0={s}.p[--{s}.n];}}else {d}.tag=0;";
+            },
+            Inst.Print(q) => {
+                let s = edit self.Place(p, q, at);
+                match p.Types[s.Type] {
+                    TyDef.String => {
+                        return "nx_out_bytes(nx_str_p(&{s.Text}),nx_str_n(&{s.Text}));nx_out_end();";
+                    },
+                    TyDef.Int(k) => {
+                        if k != IntKind.U64 {
+                            return "nx_out_i64({s.Text});nx_out_end();";
+                        }
+                    },
+                    _ => {}
+                }
+                return "{edit self.Format(p, s.Type, s.Text, "NX_LINE")}nx_out_end();";
+            },
+            Inst.Jump(to) => {
+                return if to == index + 1 then "" else "goto B{to};";
+            },
+            Inst.Br(o, yes, no) => {
+                let c = (edit self.Val(p, o, self.Firsts[1])).Text;
+                if no == index + 1 {
+                    return "if({c})goto B{yes};";
+                }
+                if yes == index + 1 {
+                    return "if(!{c})goto B{no};";
+                }
+                return "if({c})goto B{yes};goto B{no};";
+            },
+            Inst.Ret(o) => {
+                if self.Framed {
+                    return "s->at=-1;return 0;";
+                }
+                return "return {(edit self.Val(p, o, p.Funcs[self.Func].Ret)).Text};";
+            },
+            Inst.Yield(o) => {
+                if p.Funcs[self.Func].Result >= 0 {
+                    return "s->at={index + 1};return 1;Y{index}:;";
+                }
+                let v = edit self.Val(p, o, p.Funcs[self.Func].Item);
+                return "*out={v.Text};{self.Emptied(p, v)}s->at={index + 1};return 1;Y{index}:;";
+            },
+            Inst.Fault(o) => {
+                return "{{nx_str m={edit self.Loose(p, o)};nx_fail_str({at},&m);}}";
+            }
+        }
+    }
+    fn Put(self: edit, p: view Program, o: view Opnd, t: view I64, to: view String) -> String {
+        let v = edit self.Val(p, o, t);
+        return "{to}={v.Text};{self.Emptied(p, v)}";
+    }
+
+    fn Binary(self: view, p: view Program, d: view String, op: view Bin, x: view String, y: view String, right: view Opnd, t: view I64, at: view String) -> String {
+        let sign = match op {
+            Bin.Lt => {
+                value: "<";
+            },
+            Bin.Le => {
+                value: "<=";
+            },
+            Bin.Gt => {
+                value: ">";
+            },
+            Bin.Ge => {
+                value: ">=";
+            },
+            Bin.Eq => {
+                value: "==";
+            },
+            Bin.Ne => {
+                value: "!=";
+            },
+            Bin.And => {
+                value: "&";
+            },
+            Bin.Or => {
+                value: "|";
+            },
+            Bin.Xor => {
+                value: "^";
+            },
+            Bin.Shl => {
+                value: "<<";
+            },
+            Bin.Shr => {
+                value: ">>";
+            },
+            Bin.Add or Bin.WrapAdd or Bin.OverAdd => {
+                value: "+";
+            },
+            Bin.Sub or Bin.WrapSub or Bin.OverSub => {
+                value: "-";
+            },
+            Bin.Mul or Bin.WrapMul or Bin.OverMul => {
+                value: "*";
+            },
+            Bin.Div => {
+                value: "/";
+            },
+            Bin.Rem => {
+                value: "%";
+            }
+        };
+        match op {
+            Bin.Lt or Bin.Le or Bin.Gt or Bin.Ge or Bin.Eq or Bin.Ne => {
+                return "{d}={x}{sign}{y};";
+            },
+            _ => {}
+        }
+        let single = match p.Types[t] {
+            TyDef.F32 => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        let constant = match right {
+            Opnd.Const(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        let k = match p.Types[t] {
+            TyDef.Int(k) => {
+                value: k;
+            },
+            _ => {
+                if op == Bin.Rem {
+                    return "{d}=fmod{if single then "f" else ""}({x},{y});";
+                }
+                // MSVC rechaza dividir por un cero literal aunque sea decimal.
+                if op == Bin.Div and constant {
+                    return "{{{self.Names[t]} by={y};{d}={x}/by;}}";
+                }
+                return "{d}={x}{sign}{y};";
+            }
+        };
+        let c = IntC(k);
+        let n = k.Name();
+        // `Num(false, 0)` también cuando no se sabe.
+        let known = match right {
+            Opnd.Const(Value.Int(v)) => {
+                value: v;
+            },
+            _ => {
+                value: Num(false, 0);
+            }
+        };
+        if constant and known.Abs == 0 and (op == Bin.Div or op == Bin.Rem) {
+            return "nx_fail({at},\"división por cero\");";
+        }
+        let zero = if constant then "" else "if(NX_UNLIKELY({y}==0))nx_fail({at},\"división por cero\");";
+        let minus = k.Signed() and (not constant or (known.Neg and known.Abs == 1));
+        match op {
+            // C calcula en `int` lo que es más corto que él: el tipo recorta lo que sobra.
+            Bin.And or Bin.Or or Bin.Xor or Bin.Shl or Bin.Shr => {
+                return "{d}=({c})({x}{sign}{y});";
+            },
+            // Sin signo la vuelta es la que se quiere; con signo, C no la promete. Escrito así, y no con la función que mira si se sale, el
+            // compilador de C reconoce antes de qué cuenta se trata.
+            Bin.WrapAdd or Bin.WrapSub or Bin.WrapMul => {
+                let wide = if k.Bits() == 64 then "nx_u64" else "uint32_t";
+                return "{d}=({c})(({wide})({x}){sign}({wide})({y}));";
+            },
+            Bin.OverAdd => {
+                return "{{{c} r;{d}=nx_add_{n}({x},{y},&r);}}";
+            },
+            Bin.OverSub => {
+                return "{{{c} r;{d}=nx_sub_{n}({x},{y},&r);}}";
+            },
+            Bin.OverMul => {
+                return "{{{c} r;{d}=nx_mul_{n}({x},{y},&r);}}";
+            },
+            Bin.Add => {
+                return self.Checked("add", "sumar", n, d, x, y, at);
+            },
+            Bin.Sub => {
+                return self.Checked("sub", "restar", n, d, x, y, at);
+            },
+            Bin.Mul => {
+                return self.Checked("mul", "multiplicar", n, d, x, y, at);
+            },
+            Bin.Div => {
+                return "{zero}{if minus then "if(NX_UNLIKELY({y}==-1&&{x}=={IntLiteral(k, k.Min())}))nx_fail({at},\"desbordamiento al dividir\");" else ""}{d}={x}/{y};";
+            },
+            _ => {
+                return if minus then "{zero}{d}={y}==-1?0:{x}%{y};" else "{zero}{d}={x}%{y};";
+            }
+        }
+    }
+    fn Checked(self: view, name: view String, verb: view String, n: view String, d: view String, x: view String, y: view String, at: view String) -> String {
+        return "if(NX_UNLIKELY(nx_{name}_{n}({x},{y},&{d}))){self.Failing("nx_fail({at},\"desbordamiento al {verb}\");")}";
+    }
+    fn Cast(self: view, p: view Program, d: view String, to: view I64, x: view String, from: view I64, at: view String) -> String {
+        match p.Types[to] {
+            TyDef.Int(b) => {
+                match p.Types[from] {
+                    TyDef.Int(a) => {
+                        let low = a.Min().Less(b.Min());
+                        let high = b.Max().Less(a.Max());
+                        let bad = "{if low then "{x}<{IntLiteral(a, b.Min())}" else ""}{if low and high then "||" else ""}{if high then "{x}>{IntLiteral(a, b.Max())}" else ""}";
+                        return "{if low or high then "if(NX_UNLIKELY({bad}))nx_fail_cast_i({at},(nx_i64){x},{if a == IntKind.U64 then 1 else 0},\"{b.Name()}\");" else ""}{d}=({IntC(b)}){x};";
+                    },
+                    TyDef.F32 or TyDef.F64 => {
+                        let single = match p.Types[from] {
+                            TyDef.F32 => {
+                                value: 1;
+                            },
+                            _ => {
+                                value: 0;
+                            }
+                        };
+                        let low = if b.Signed() then -Half(b) else 0.0;
+                        let high = if b.Signed() then Half(b) else 2.0 * Half(b);
+                        return "{{double v=trunc((double){x});if(NX_UNLIKELY(!(v>={FloatLiteral(low, false)}&&v<{FloatLiteral(high, false)})))nx_fail_cast_f({at},{x},{single},\"{b.Name()}\");{d}=({IntC(b)})v;}}";
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+        return "{d}=({self.Names[to]}){x};";
+    }
+
+    // Los bloques de `std.mem`. Lo común está en `rt/nx_raw.h`.
+    fn Raw(self: edit, p: view Program, d: view String, dt: view I64, op: view RawOp, q: view Option<Place>, v: view List<Opnd>, at: view String) -> String {
+        let s = match q {
+            Some(x) => {
+                value: if op.OfType() then Spot("", self.TypeOf(p, x.Base)) else edit self.Place(p, x, at);
+            },
+            None => {
+                value: Spot("", dt);
+            }
+        };
+        let b = s.Text;
+        let t = s.Type;
+        let e = match p.Types[t] {
+            TyDef.Raw(x) => {
+                value: x;
+            },
+            _ => {
+                value: t;
+            }
+        };
+        let c = self.Names[e];
+        match op {
+            RawOp.AtomLoad or RawOp.AtomStore or RawOp.AtomCas or RawOp.AtomAdd or RawOp.AtomSub => {
+                let k = match p.Types[t] {
+                    TyDef.Int(x) => {
+                        value: x.Name();
+                    },
+                    _ => {
+                        value: "";
+                    }
+                };
+                var args = "";
+                for o in v {
+                    edit args.Append(",{(edit self.Val(p, o, t)).Text}");
+                }
+                match op {
+                    RawOp.AtomLoad => {
+                        return "{d}=nx_atom_load_{k}(&{b});";
+                    },
+                    RawOp.AtomStore => {
+                        return "nx_atom_store_{k}(&{b}{args});{d}=0;";
+                    },
+                    RawOp.AtomCas => {
+                        return "{d}=nx_atom_cas_{k}(&{b}{args});";
+                    },
+                    _ => {
+                        let adds = op == RawOp.AtomAdd;
+                        return "{{{c} was;if(NX_UNLIKELY(nx_atom_{if adds then "add" else "sub"}_{k}(&{b}{args},&was)))nx_fail({at},\"desbordamiento al {if adds then "sumar" else "restar"}\");{d}=was;}}";
+                    }
+                }
+            },
+            RawOp.Size or RawOp.Align => {
+                let z = p.Layout(t);
+                return "NX_SAME_SIZE(sizeof({c}),{z.Size});NX_SAME_SIZE(_Alignof({c}),{z.Align});{d}={if op == RawOp.Size then z.Size else z.Align};";
+            },
+            RawOp.Offset(i) => {
+                let n = p.Offset(t, i);
+                return "NX_SAME_SIZE(offsetof({c},f{i}),{n});{d}={n};";
+            },
+            RawOp.Empty => {
+                return "{d}.p=0;{d}.n={d}.c=0;";
+            },
+            RawOp.Release => {
+                return "nx_raw_free({at},{b}.p,{b}.n);{self.Cleared(p, t, b)}{d}=0;";
+            },
+            RawOp.Capacity => {
+                return "{d}={b}.c;";
+            },
+            RawOp.Filled => {
+                return "{d}={b}.n;";
+            },
+            RawOp.Source => {
+                return "{d}={b}.p?NX_RAW({b}.p)->source:0;";
+            },
+            RawOp.Disown => {
+                return "{d}=nx_raw_disown({b}.p,{b}.n,{b}.c);{self.Cleared(p, t, b)}";
+            },
+            RawOp.Fence => {
+                return "NX_FENCE();{d}=0;";
+            },
+            _ => {}
+        }
+        let i = edit self.Loose(p, v[0]);
+        match op {
+            RawOp.Resize => {
+                return "{{void* q={b}.p;{d}=nx_raw_resize({at},&q,&{b}.n,&{b}.c,sizeof({c}),{i});{b}.p=({c}*)q;}}";
+            },
+            RawOp.IsLive => {
+                return "{d}=(nx_u64)({i})<(nx_u64){b}.n||nx_raw_has({b}.p,{b}.c,{i});";
+            },
+            RawOp.Init => {
+                let w = edit self.Val(p, v[1], e);
+                return "if(NX_UNLIKELY(({i})!={b}.n||({i})>={b}.c||NX_RAW({b}.p)->loose))nx_raw_put({at},{b}.p,&{b}.n,{b}.c,sizeof({c}),{i});else {b}.n++;{b}.p[{i}]={w.Text};{self.Emptied(p, w)}{d}=0;";
+            },
+            RawOp.Take => {
+                return "if(NX_UNLIKELY(({i})!={b}.n-1||({i})<0||NX_RAW({b}.p)->loose))nx_raw_out({at},{b}.p,&{b}.n,{b}.c,sizeof({c}),{i});else {b}.n--;{d}={b}.p[{i}];";
+            },
+            RawOp.Mark => {
+                return "if({b}.p)NX_RAW({b}.p)->source={i};{d}=0;";
+            },
+            RawOp.Age => {
+                return "{d}=nx_raw_age({i});";
+            },
+            RawOp.Return(edits) => {
+                return "nx_raw_return({i},{if edits then 1 else 0},{b}.p,{b}.n,{b}.c);{self.Cleared(p, t, b)}{d}=0;";
+            },
+            _ => {}
+        }
+        let j = edit self.Loose(p, v[1]);
+        return match op {
+            RawOp.Reserve => {
+                value: "{{void* q;{d}=nx_raw_open(&q,&{b}.n,&{b}.c,sizeof({c}),{i},{j});{b}.p=({c}*)q;}}";
+            },
+            RawOp.Span => {
+                value: "if(NX_UNLIKELY(({i})<0||({j})<({i})||({j})>{b}.n))nx_raw_span({at},{b}.p,{b}.n,{b}.c,{i},{j});{d}=0;";
+            },
+            RawOp.Adopt => {
+                value: "{{void* q=nx_raw_adopt({at},{i},{j},&{b}.n,&{b}.c);{b}.p=({c}*)q;}}{d}=0;";
+            },
+            RawOp.Lend(edits) => {
+                value: "{{void* q=nx_raw_lend({at},{i},{j},{if edits then 1 else 0},&{b}.n,&{b}.c);{b}.p=({c}*)q;}}{d}=0;";
+            },
+            _ => {
+                Fail("operación de memoria");
+            }
+        };
+    }
+
+    // ---- Librerías de C ----
+    fn Closes(self: view, p: view Program, t: view I64) -> Bool {
+        return self.Drops[t] and (match p.Types[t] {
+            TyDef.Handle(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        });
+    }
+    fn CType(self: view, p: view Program, m: view Mode, t: view I64) -> String {
+        return match p.Types[t] {
+            TyDef.Unit => {
+                value: "void";
+            },
+            TyDef.String => {
+                value: "const char*";
+            },
+            TyDef.Handle(_, _) => {
+                value: "void*";
+            },
+            TyDef.List(e) => {
+                value: "{self.Names[e]}*";
+            },
+            TyDef.Closure(_, _) => {
+                value: "void*,void*";
+            },
+            TyDef.Enum(_, _, _) => {
+                value: if m == Mode.Edit then "void**" else self.CType(p, Mode.View, Content(p, t));
+            },
+            TyDef.Struct(_, _, _) => {
+                value: if m == Mode.Move then self.Names[t] else "{self.Names[t]}*";
+            },
+            _ => {
+                value: if m == Mode.Edit then "{self.Names[t]}*" else self.Names[t];
+            }
+        };
+    }
+    // Declaraciones de C que usa el programa. Las funciones que llaman a sus closures van con las suyas.
+    pub fn ForeignCode(self: view, p: view Program, funcs: edit List<Function>) -> List<Named> with no_io {
+        var out: List<Named> = [];
+        for i in 0..<p.Foreign.Len() {
+            var params = "";
+            for x in p.Foreign[i].Params {
+                if not params.IsEmpty() {
+                    edit params.Append(",");
+                }
+                edit params.Append(self.CType(p, x.Mode, x.Type));
+            }
+            edit out.Push(Declared("nxc_{i}", p.Foreign[i].Symbol, self.CType(p, Mode.Move, p.Foreign[i].Ret), if params.IsEmpty() then "void" else params));
+            match p.Foreign[i].Free {
+                Some(free) => {
+                    edit out.Push(Declared("nxf_{i}", free, "void", "void*"));
+                },
+                None => {}
+            }
+        }
+        for t in 0..<p.Types.Len() {
+            match p.Types[t] {
+                TyDef.Handle(_, Some(close)) => {
+                    edit out.Push(Declared("nxd_{t}", close, "void", "void*"));
+                },
+                _ => {}
+            }
+        }
+        var seen: List<I64> = [];
+        for f in p.Foreign {
+            for x in f.Params {
+                if not seen.Contains(x.Type) {
+                    edit seen.Push(x.Type);
+                    match p.Types[x.Type] {
+                        TyDef.Closure(g, _) => {
+                            edit funcs.Push(self.Callback(p, x.Type, g));
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        }
+        return out;
+    }
+    // `R nxt_T(argumentos…, void* closure)`.
+    fn Callback(self: view, p: view Program, t: view I64, f: view I64) -> Function {
+        var params = "";
+        var before = "";
+        var list = "({self.Names[t]}*)u";
+        var after = "";
+        for i in 1..<p.Funcs[f].Params {
+            let ref = p.Funcs[f].Locals[i].IsRef;
+            let u = p.Funcs[f].Locals[i].Type;
+            match p.Types[u] {
+                TyDef.String => {
+                    edit before.Append("nx_str z{i}=nx_c_string(a{i});");
+                    edit after.Append("nx_str_drop(&z{i});");
+                    edit params.Append("const char* a{i},");
+                    edit list.Append(",&z{i}");
+                },
+                TyDef.Enum(_, _, _) => {
+                    edit before.Append("{self.Names[u]} z{i};z{i}.tag=a{i}!=0;z{i}.u.v1.f0=a{i};");
+                    edit params.Append("void* a{i},");
+                    edit list.Append(",&z{i}");
+                },
+                TyDef.Handle(_, _) => {
+                    edit params.Append("void* a{i},");
+                    edit list.Append(",{if ref then "&" else ""}a{i}");
+                },
+                _ => {
+                    edit params.Append("{self.CType(p, if ref then Mode.Edit else Mode.Move, u)} a{i},");
+                    edit list.Append(",a{i}");
+                }
+            }
+        }
+        let ret = self.CType(p, Mode.Move, p.Funcs[f].Ret);
+        let gives = ret != "void";
+        return Function("nxt_{t}", "{ret} nxt_{t}({params}void* u)", "{{nx_c_back();{before}{if gives then "{ret} r=" else ""}{self.Funcs[f]}({list});{after}{if gives then "return r;" else ""}}}\n");
+    }
+    fn CallC(self: edit, p: view Program, d: view String, i: view I64, args: view List<Arg>, at: view String) -> String {
+        let ret = p.Foreign[i].Ret;
+        let gives = Content(p, ret);
+        // Dueño de lo que C se guarde: el recurso que crea la función o, si no crea, el que recibe.
+        var made = if self.Closes(p, if gives >= 0 then gives else ret) then "r" else "";
+        var owner = "";
+        var before = "";
+        var after = "";
+        var list: List<String> = [];
+        var kept: List<String> = [];
+        for k in 0..<args.Len() {
+            let mode = p.Foreign[i].Params[k].Mode;
+            let t = p.Foreign[i].Params[k].Type;
+            // `x`: el lugar, o el valor si se entrega.
+            var x = "";
+            var byRef = false;
+            match args[k] {
+                Arg.Val(o) => {
+                    let v = edit self.Val(p, o, t);
+                    edit after.Append(self.Emptied(p, v));
+                    x = v.Text;
+                },
+                Arg.Ref(q) => {
+                    x = (edit self.Place(p, q, at)).Text;
+                    byRef = true;
+                }
+            }
+            if self.Closes(p, t) and owner.IsEmpty() and mode != Mode.Move {
+                owner = x;
+            }
+            match p.Types[t] {
+                TyDef.Closure(_, _) => {
+                    var u = "(void*)&{x}";
+                    if not byRef {
+                        let c = self.Names[t];
+                        edit before.Append("{c}* k{k}=({c}*)nx_alloc(sizeof({c}));*k{k}={x};");
+                        edit kept.Push("k{k},{if self.Drops[t] then "(void(*)(void*)){edit self.Helper(cgen.Helper.Drop, t)}" else "0"}");
+                        u = "k{k}";
+                    }
+                    edit list.Push("(void*)nxt_{t},{u}");
+                },
+                TyDef.String => {
+                    edit before.Append("char* k{k}=nx_c_text({at},&{x});");
+                    edit after.Append("nx_free(k{k});");
+                    edit list.Push("k{k}");
+                },
+                TyDef.Enum(_, _, _) => {
+                    let some = "{x}.u.v1.f0";
+                    if IsText(p, Content(p, t)) {
+                        edit before.Append("char* k{k}={x}.tag==1?nx_c_text({at},&{some}):0;");
+                        edit after.Append("nx_free(k{k});");
+                        edit list.Push("k{k}");
+                    } else if mode == Mode.Edit {
+                        if self.Closes(p, Content(p, t)) and made.IsEmpty() {
+                            made = "k{k}";
+                        }
+                        edit before.Append("void* k{k}={x}.tag==1?{some}:0;");
+                        edit after.Append("{x}.tag=k{k}!=0;{some}=k{k};");
+                        edit list.Push("&k{k}");
+                    } else {
+                        edit list.Push("({x}.tag==1?{some}:0)");
+                    }
+                },
+                TyDef.List(_) => {
+                    edit list.Push("{x}.p");
+                },
+                TyDef.Handle(_, _) => {
+                    edit list.Push(x);
+                },
+                _ => {
+                    edit list.Push(if byRef then "&{x}" else x);
+                }
+            }
+        }
+        let call = "nxc_{i}({Given(list, "").Joined()})";
+        let free = if p.Foreign[i].Free.IsSome() then "nxf_{i}((void*)r);" else "";
+        let nothing = "nx_fail({at},{CString("`{p.Foreign[i].Symbol}` devolvió un puntero nulo; si puede hacerlo, declara el resultado como `Option<…>`")})";
+        let result = match p.Types[ret] {
+            TyDef.Unit => {
+                value: "{call};{d}=0;";
+            },
+            TyDef.String => {
+                value: "const char* r={call};if(!r){nothing};{d}=nx_c_string(r);{free}";
+            },
+            TyDef.Handle(_, _) => {
+                value: "void* r={call};if(!r){nothing};{d}=r;";
+            },
+            TyDef.Enum(_, _, _) => {
+                value: if IsText(p, gives) then "const char* r={call};{d}.tag=r!=0;if(r){{{d}.u.v1.f0=nx_c_string(r);{free}}}" else "void* r={call};{d}.tag=r!=0;{d}.u.v1.f0=r;";
+            },
+            _ => {
+                value: "{d}={call};";
+            }
+        };
+        var keeps = "";
+        for k in kept {
+            edit keeps.Append("nx_c_keep({if not made.IsEmpty() then made else if not owner.IsEmpty() then owner else "0"},{k});");
+        }
+        return "nx_here={at};nx_c_go();{{{before}{result}{keeps}{after}}}";
+    }
+}
+
+fn Each(g: view Given, to: view String) -> String {
+    var out = "";
+    for i in 0..<g.List.Len() {
+        edit out.Append("{to}{i}={g.List[i]};");
+    }
+    return out;
+}
+
+// Contenido de un `Option`, o -1.
+fn Content(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.Enum(name, cases, _) => {
+            value: if ShortName(name) == "Option" and cases.Len() == 2 and not cases[1].Parts.IsEmpty() then cases[1].Parts[0] else -1;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// Con otro nombre no choca con lo que ya declaran las cabeceras del sistema.
+fn Declared(name: view String, symbol: view String, ret: view String, params: view String) -> Named {
+    return Named(name, "extern {ret} {name}({params}) NX_SYMBOL({CString(symbol)});\n#ifdef NX_CL\n#pragma comment(linker,\"/alternatename:{name}={symbol}\")\n#endif\n");
+}

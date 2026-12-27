@@ -11,6 +11,8 @@ use std::process::Command;
 
 #[path = "autoalojamiento/volcado.rs"]
 mod volcado;
+#[path = "autoalojamiento/ir.rs"]
+mod ir;
 use volcado::Out;
 
 fn here() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
@@ -105,6 +107,60 @@ fn same(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
 #[test]
 fn every_program_in_the_repository() { same("todos", compiled, &corpus()); }
 
+/// Lo que escribe el emisor de Rust sin las copias rápidas de los bucles, que en Nexo faltan, y sin el runtime, que es el mismo.
+fn c_of(p: &nexo::ir::Program) -> String {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: solo se llama desde pruebas que no miran el entorno mientras tanto.
+    ONCE.call_once(|| unsafe { std::env::set_var("NEXO_BUCLES", "0") });
+    let mut out = nexo::cgen::generate(p);
+    for parts in [&["core", "raw"][..], &["std", "task", "tls", "net", "process"]] {
+        let text: String = parts.iter().map(|n| std::fs::read_to_string(here().join(format!("rt/nx_{n}.h"))).unwrap()).collect();
+        out = out.replacen(&text, "", 1);
+    }
+    out
+}
+/// Compara el C que escriben los dos de cada programa bueno, que se da ya comprobado.
+fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
+    let dir = folder(name);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let (order, dir, next) = (&order, &dir, &next);
+    let found: Vec<(usize, Vec<String>)> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|k| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, move || {
+            let (mut list, mut want) = (String::new(), vec![]);
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(path) = files.get(i) else { break };
+                let Ok(p) = nexo::check::compile(&path.display().to_string(), &std::fs::read_to_string(path).unwrap(), true) else { continue };
+                let to = dir.join(format!("{i}.ir"));
+                std::fs::write(&to, ir::program(&p)).unwrap();
+                list += &format!("{}\n", to.display());
+                want.push((path, to, c_of(&p)));
+            }
+            let at = dir.join(format!("{k}.txt"));
+            std::fs::write(&at, list).unwrap();
+            let o = order().env("NEXO_RT", dir).arg("c").arg(&at).output().unwrap();
+            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+            let n = want.len();
+            (n, want.into_iter().filter_map(|(path, to, want)| {
+                let given = std::fs::read_to_string(to.with_extension("ir.c")).unwrap_or_default();
+                if given == want { return None; }
+                let at = given.bytes().zip(want.bytes()).take_while(|(a, b)| a == b).count();
+                let near = |s: &str| String::from_utf8_lossy(&s.as_bytes()[at.saturating_sub(60)..(at + 60).min(s.len())]).into_owned();
+                Some(format!("{}:\n  Rust: {}\n  Nexo: {}", path.display(), near(&want), near(&given)))
+            }).collect())
+        }).unwrap()).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let (n, bad) = (found.iter().map(|f| f.0).sum::<usize>(), found.into_iter().flat_map(|f| f.1).collect::<Vec<_>>());
+    assert!(bad.is_empty(), "{} de {n} distintos\n{}", bad.len(), bad.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(n > files.len() / 8, "solo {n} programas");
+    println!("{n} programas");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_same_c() { same_c("c", compiled, &corpus()); }
+
 /// Los dos motores dan lo mismo: con `nexo run`, uno de cada ocho.
 #[test]
 fn the_interpreter_agrees() { same("interpretado", interpreted, &corpus().into_iter().step_by(8).collect::<Vec<_>>()); }
@@ -179,6 +235,27 @@ fn measure() {
         }
     }
 }
+/// Lo que tardan los dos en escribir el C de un programa ya comprobado: `NEXO_PROGRAMA=ruta`, o el propio compilador.
+#[test]
+#[ignore = "es una medida: pide la máquina libre"]
+fn measure_c() {
+    let path = std::env::var("NEXO_PROGRAMA").map_or_else(|_| here().join("nexo/main.n"), PathBuf::from);
+    let dir = folder("medida-c");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let p = std::thread::Builder::new().stack_size(256 << 20).spawn(move || nexo::check::compile(&path.display().to_string(), &text, true).ok().expect("compila")).unwrap().join().unwrap();
+    let (at, list) = (dir.join("programa.ir"), dir.join("lista.txt"));
+    std::fs::write(&at, ir::program(&p)).unwrap();
+    std::fs::write(&list, at.display().to_string() + "\n").unwrap();
+    let size = c_of(&p).len();
+    let mut rust: Vec<u128> = (0..15).map(|_| { let start = std::time::Instant::now(); std::hint::black_box(nexo::cgen::generate(&p)); start.elapsed().as_micros() }).collect();
+    let o = compiled().env("NEXO_RT", here().join("rt")).arg("c-tiempos").arg(&list).output().unwrap();
+    assert!(o.status.success());
+    let given: Vec<(u128, usize)> = String::from_utf8(o.stdout).unwrap().lines().map(|l| { let (a, b) = l.split_once(' ').unwrap(); (a.parse::<u128>().unwrap() / 1000, b.parse().unwrap()) }).collect();
+    let mut nexo: Vec<u128> = given.iter().map(|x| x.0).collect();
+    println!("{size} bytes de C, sin contar el runtime");
+    for (who, t) in [("Rust", &mut rust), ("Nexo", &mut nexo)] { t.sort(); println!("{who}: mediana {:.1} ms, p95 {:.1} ms", t[t.len() / 2] as f64 / 1e3, t[(t.len() * 95).div_ceil(100) - 1] as f64 / 1e3); }
+}
+
 #[test]
 #[ignore = "la usa `measure`"]
 fn reference() {
