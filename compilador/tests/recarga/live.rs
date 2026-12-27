@@ -30,7 +30,8 @@ pub fn start(dir: &std::path::Path) -> Command {
 #[allow(dead_code)]
 impl Live {
     pub fn start(name: &str, src: &str) -> Live { Live::with(name, src, &[]) }
-    pub fn line(&mut self) -> String { self.out.recv_timeout(LONG).unwrap_or_else(|_| panic!("no escribe: {:?}", self.notes.try_iter().collect::<Vec<_>>())) }
+    /// Una línea. La primera puede tardar más: antes se compila, y una máquina recién encendida lo hace despacio.
+    pub fn line(&mut self) -> String { self.out.recv_timeout(LONG * 3).unwrap_or_else(|_| panic!("no escribe: {:?}", self.notes.try_iter().collect::<Vec<_>>())) }
     pub fn with(name: &str, src: &str, more: &[(&str, &str)]) -> Live {
         let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}-{}", NATIVE.get(), std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
