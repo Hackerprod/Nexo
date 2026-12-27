@@ -736,6 +736,8 @@ fn failure(error: &io::Error) -> i64 {
         Some(123 | 161 | 206) => code::BAD_PATH,
         Some(145) => code::NOT_EMPTY,
         Some(267) => code::NOT_DIR,
+        // La biblioteca de Rust busca ella el programa que se lanza, y si no está no hay número del sistema.
+        None if error.kind() == io::ErrorKind::NotFound => code::NOT_FOUND,
         _ => code::OTHER_FILE,
     }
 }
