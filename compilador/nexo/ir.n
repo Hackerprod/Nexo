@@ -363,12 +363,14 @@ pub struct Text {
     pub Library: Bool;
 }
 
+@derive(PartialEq)
 pub struct Asked {
     pub Mode: Mode;
     pub Type: I64;
 }
 
 // Función de una librería de C.
+@derive(PartialEq)
 pub struct Foreign {
     pub Symbol: String;
     pub Params: List<Asked>;

@@ -1,6 +1,7 @@
 // Lo que queda cuando todos los cuerpos están bajados: las funciones que faltan, los tipos como se guardan y las promesas. La segunda mitad de
 // `src/check.rs`.
 use package.ast.{AdtBody, Span};
+use std.core.FillList;
 use package.diag;
 use package.diag.Diag;
 use package.ir;
@@ -84,7 +85,7 @@ fn Gaps(c: edit Checker) -> List<Diag> {
     if gaps.IsEmpty() { return []; }
     let kept: Map<effects.Kept, String> = if c.Errors.IsEmpty() then effects.KeptBy(edit c) else NewMap();
     var out: List<Diag> = [];
-    for g in gaps { edit out.Push(g.Gap.Diag(c.Modules[g.In].File, kept.Get(effects.Kept(g.In, g.Gap.Span.Start)))); }
+    for g in gaps { edit out.Push(g.Gap.Diag(c.Modules[g.In].File, kept.GetOr(effects.Kept(g.In, g.Gap.Span.Start), ""))); }
     return out;
 }
 
@@ -119,7 +120,7 @@ pub fn NamesTest(name: view String) -> Bool with no_io {
     let b = name.ByteAt(4);
     if b < 128 { return b >= 65 and b <= 90 or b >= 48 and b <= 57; }
     let s = name.Scalars();
-    return not lex.IsLower(s[4]);
+    return name.ToLower().Scalars()[4] != s[4];
 }
 // Por qué una función no se puede ejecutar como prueba, o nada si se puede.
 fn Unfit(c: edit Checker, f: view I64) -> String {
@@ -173,8 +174,6 @@ fn Erase(c: edit Checker) {
         c.Funcs[k][0].Ret = edit c.Erased(ret);
         let item = c.Funcs[k][0].Item;
         if item >= 0 { c.Funcs[k][0].Item = edit c.Erased(item); }
-        let result = c.Funcs[k][0].Result;
-        if result >= 0 { c.Funcs[k][0].Result = edit c.Erased(result); }
     }
     for k in 0..<c.Closures.Len() {
         for i in 0..<c.Closures[k].Caps.Len() { let t = c.Closures[k].Caps[i].Type; c.Closures[k].Caps[i].Type = edit c.Erased(t); }

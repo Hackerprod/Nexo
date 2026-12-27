@@ -13,11 +13,23 @@ use super.types;
 use super.types.{CallRule, Cap, Excess, Fixed, Flow, Moded, NoFlow, Origin, RBound, Retained, Ty, Types};
 use std.fs;
 use std.shared.{Shared};
+use self.dynamic.{Dyns, NewDyns};
+use self.effects.{Node, Promise};
+use self.hooks.{Hook, Hooks, NewHooks};
 
 pub mod collect;
 pub mod lower;
 pub mod own;
 pub mod loans;
+pub mod derive;
+pub mod dynamic;
+pub mod effects;
+pub mod finish;
+pub mod foreign;
+pub mod frames;
+pub mod hooks;
+pub mod split;
+pub mod storage;
 
 // `Nothing`: no hay nada con ese nombre.
 @derive(PartialEq, Format)
@@ -97,6 +109,14 @@ pub struct AdtInfo {
     pub Owner: I64;
     pub Parts: List<List<I64>>;
     pub Derives: List<Cap>;
+    pub Storage: Option<Storage>;
+}
+
+// Lo que dijo `@storage`, ya resuelto, con los parámetros del struct: las funciones que lo copian y lo sueltan.
+pub struct Storage {
+    pub Element: I64;
+    pub Copy: I64;
+    pub Drop: I64;
 }
 
 pub struct AssocInfo {
@@ -277,6 +297,38 @@ pub struct Lang {
     pub Caps: List<I64>;
 }
 
+// Lo que el lenguaje conoce de `std.table`, `std.memory`, `std.mem` y `std.task`, si el programa los usa. O -1.
+pub struct Special {
+    pub Table: I64;
+    // `UniqueTableView`: la tabla, mientras una guarda la tiene entera.
+    pub View: I64;
+    pub Soa: I64;
+    pub Layout: I64;
+    // `RegionList`.
+    pub Regional: I64;
+    // `RawHandle`.
+    pub Loose: I64;
+    pub Region: I64;
+    // `RawAllocation`.
+    pub Raw: I64;
+    // `Mutex`, el grupo de tareas de una región, `TaskHandle` y `TaskOutcome`.
+    pub Common: I64;
+    pub Group: I64;
+    pub Handle: I64;
+    pub Outcome: I64;
+}
+
+extend Special {
+    pub fn Has(self: view, a: view I64) -> Bool with no_io { return a >= 0 and (a == self.Table or a == self.View or a == self.Regional); }
+}
+
+pub struct Look { pub Hook: Hook; pub Type: I64; pub At: ir.Loc; }
+
+// Un `reload.Upgrade` del programa: de qué tipo, a cuál y su función.
+pub struct Upgrade { pub From: I64; pub To: I64; pub Fn: I64; }
+
+pub struct MissingContract { pub In: I64; pub Gap: parse.Gap; }
+
 // Lo que la bajada recuerda entre una función genérica y sus instancias.
 pub struct Checker {
     pub Files: List<Source>;
@@ -321,6 +373,34 @@ pub struct Checker {
     lendsOf: Map<Lends, Bool>;
     fresh: List<Instance>;
     fresher: Bool;
+    pub Special: Special;
+    pub Hooks: Hooks;
+    pub Dyns: Dyns;
+    // Lo que una guarda hace con valores cuyo tipo puede decidir cómo.
+    pub Looks: List<Look>;
+    // Por dónde empieza el programa, si no es `Main`. O -1.
+    pub Entry: I64;
+    // Promesas por comprobar cuando se conozcan todas las funciones.
+    pub Promises: List<Promise>;
+    // Lo que hace cada función genérica según su definición, y cada closure escrita en una.
+    pub Drafts: Map<Node, effects.Draft>;
+    // Lo que `cancel` y `drop` prometen de una función `async`, hasta saber quién suelta su marco.
+    pub Late: Map<I64, List<effects.Lent>>;
+    pub Foreign: List<ir.Foreign>;
+    // Lo que promete cada función de C, por su número.
+    pub Kept: List<U64>;
+    // Alguna región reparte sus tareas entre hilos: avisar a una puede ser mandarle un recado.
+    pub Threads: Bool;
+    // Ya se repartieron las tablas en columnas: los campos de una son esos.
+    pub Physical: Bool;
+    // El nombre de cada región abierta en el programa, por su número.
+    pub Regions: List<String>;
+    // La región más interior del cuerpo que se está bajando: es la de un tipo que no dice la suya. O -1.
+    pub RegionHere: I64;
+    pub Upgrades: List<Upgrade>;
+    pub Gaps: List<MissingContract>;
+    // Algún módulo usa funciones `async`: hace falta `std.task`.
+    tasks: Bool;
 }
 
 struct Activated {
@@ -339,8 +419,16 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false);
+    return Checker([], move library, [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
 }
+// El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
+pub fn Pledged(p: view List<U64>) -> String with no_io {
+    var out: List<String> = [];
+    for i in 0..<p.Len() { edit out.Push("{pledges[i]}({effects.Words(effects.Less(effects.All, p[i]))})"); }
+    return "with {{{Joined(out, ", ")}}}";
+}
+const pledges: List<String> = comptime ["create", "resume", "cancel", "drop"];
+fn NoSpecial() -> Special { return Special(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1); }
 
 pub fn ModeName(m: view Mode) -> String with no_io {
     return match m {
@@ -474,8 +562,10 @@ extend Checker {
         edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false));
         match lex.LexAll(file, src) {
             Ok(move toks) => {
+                for t in toks { if t.Tok == lex.Tok.Kw("async") or t.Tok == lex.Tok.Name("TaskHandle") or t.Tok == lex.Tok.Name("TaskOutcome") { self.tasks = true; } }
                 let p = parse.ParseAll(file, move toks);
                 edit self.Errors.Append(p.Bad);
+                for g in p.Gaps { edit self.Gaps.Push(MissingContract(id, g)); }
                 for d in p.Decls {
                     edit decls.Push(ModDecl(id, d));
                 }
@@ -509,6 +599,7 @@ extend Checker {
         return -1;
     }
     fn LoadUsedStd(self: edit, decls: edit List<ModDecl>) -> Result<(), Diag> {
+        if self.tasks { Drop(edit self.LoadStd("task", edit decls)); }
         var i = 0;
         while i < decls.Len() {
             let d = decls[i];
@@ -532,14 +623,6 @@ extend Checker {
                             }
                             return Err(self.Diag(d.In, n.Span, "NX-E0101", "no existe el módulo `std.{n.Name}`").With("existen: {Joined(names, ", ")}"));
                         }
-                        if beyond.Contains(n.Name) {
-                            return Err(self.Outside(d.In, n.Span, "std.{n.Name}"));
-                        }
-                    }
-                },
-                Decl.Fn(f) => {
-                    if f.IsAsync {
-                        return Err(self.Outside(d.In, f.Name.Span, "async"));
                     }
                 },
                 _ => {}
@@ -561,7 +644,7 @@ extend Checker {
         }
         edit self.Define(move decls)?;
         edit self.CheckMain()?;
-        return edit self.Drain();
+        return finish.Finish(edit self, true);
     }
     // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
     fn LoadChildren(self: edit, m: view I64, path: view String, decls: edit List<ModDecl>) -> Result<(), Diag> {
@@ -598,9 +681,6 @@ extend Checker {
         for d in mods {
             match d {
                 Decl.Mod(n, public, foreign, _) => {
-                    if foreign {
-                        return Err(edit self.Outside(m, n.Span, "biblioteca de C"));
-                    }
                     let file = "{dir}{n.Name}.n";
                     let text = match fs.ReadText(file) {
                         Ok(t) => {
@@ -612,6 +692,7 @@ extend Checker {
                     };
                     let full = "{self.Modules[m].Name}.{n.Name}";
                     let child = edit self.NewModule(full, m, file, text, edit decls);
+                    self.Modules[child].Foreign = foreign;
                     collect.AddItem(edit self, m, n, Item.Module(child), public)?;
                     edit self.LoadChildren(child, file, edit decls)?;
                 },
@@ -665,6 +746,9 @@ extend Checker {
     }
     fn Define(self: edit, given: move List<ModDecl>) -> Result<(), Diag> {
         var decls = move given;
+        self.Physical = false;
+        self.Dyns.Ready = false;
+        derive.Expand(self, edit decls)?;
         edit self.LoadUsedStd(edit decls)?;
         collect.Collect(edit self, move decls)?;
         edit self.DefaultValues()?;
@@ -698,7 +782,13 @@ extend Checker {
         edit self.SettleNeeds();
         return Ok(());
     }
-    fn Drain(self: edit) -> Result<(), Diag> {
+    pub fn Drain(self: edit) -> Result<(), Diag> with no_io {
+        let physical = Replace(edit self.Physical, false);
+        let r = edit self.DrainQueue();
+        self.Physical = physical;
+        return r;
+    }
+    fn DrainQueue(self: edit) -> Result<(), Diag> {
         while self.next < self.queue.Len() {
             let w = self.queue[self.next];
             self.next += 1;
@@ -782,33 +872,22 @@ extend Checker {
     }
     // Las llamadas de un cuerpo genérico con tipos ya sabidos se miran por la función concreta, que es la que será.
     fn SettleNeeds(self: edit) {
-        let needs = self.Needs;
-        self.Needs = [];
-        for n in needs {
-            if not self.Broken.Has(n.Fn) {
-                Drop(edit self.Instance(n.Fn, n.Args));
-            }
+        if self.Needs.IsEmpty() { return; }
+        let needs = Replace(edit self.Needs, []);
+        var made: List<Node> = [];
+        for n in needs { edit made.Push(if self.Broken.Has(n.Fn) then Node.Fn(n.Fn) else Node.Made(edit self.Instance(n.Fn, n.Args))); }
+        for k in self.Drafts.Keys() {
+            edit self.Drafts.EditOr(k, effects.NewDraft(), fn(d: edit effects.Draft) { for i in 0..<d.Calls.Len() { match d.Calls[i].Who { Node.Needs(n) => { d.Calls[i].Who = made[n]; }, _ => {} } } });
         }
     }
+    // ¿Es un tipo sin closures ni regiones? Esas nacen en un cuerpo concreto y no se pueden pedir de antemano.
     pub fn Portable(self: view, t: view I64) -> Bool with no_io {
         match self.Types.All[t] {
-            Ty.Closure(_) or Ty.Gen(_, _) => {
-                return false;
-            },
-            Ty.List(x) => {
-                return self.Portable(x);
-            },
-            Ty.Adt(_, a) => {
-                for x in a {
-                    if not self.Portable(x) {
-                        return false;
-                    }
-                }
-                return true;
-            },
-            _ => {
-                return true;
-            }
+            Ty.Closure(_) or Ty.Region(_) or Ty.Gen(_, _) => { return false; },
+            Ty.Future(x, held, _) => { return not held and self.Portable(x); },
+            Ty.List(x) => { return self.Portable(x); },
+            Ty.Adt(_, a) => { for x in a { if not self.Portable(x) { return false; } } return true; },
+            _ => { return true; }
         }
     }
     pub fn OwnParams(self: edit, f: view I64) -> List<I64> with no_io {
@@ -822,22 +901,74 @@ extend Checker {
         }
         return out;
     }
-    pub fn Instance(self: edit, f: view I64, args: view List<I64>) -> I64 with no_io {
-        let key = Instance(f, args);
-        match self.Instances.Get(key) {
-            Some(i) => {
-                return i;
-            },
-            None => {}
+    pub fn Instance(self: edit, f: view I64, given: view List<I64>) -> I64 with no_io {
+        var args = given;
+        // Una función vale para todas las regiones. Una closure, en cambio, dice de cuál es.
+        if not self.Regions.IsEmpty() {
+            var all = true;
+            for t in args { if self.Types.Closure(t) >= 0 and self.RegionIn(t, 0) > 0 { all = false; } }
+            if all { for i in 0..<args.Len() { args[i] = edit self.Erased(args[i]); } }
         }
+        let key = Instance(f, args);
+        match self.Instances.Get(key) { Some(i) => { return i; }, None => {} }
         let id = self.Funcs.Len();
         edit self.Funcs.Push([]);
         edit self.Instances.Set(key, id);
-        if self.fresher {
-            edit self.fresh.Push(key);
-        }
+        if self.fresher { edit self.fresh.Push(key); }
         edit self.queue.Push(Work(key, id));
         return id;
+    }
+    // El número de una región, mayor que `from`, de la que cuelga un valor de tipo `t`. O 0.
+    pub fn RegionIn(self: view, t: view I64, from: view I64) -> I64 with no_io {
+        if self.Regions.IsEmpty() { return 0; }
+        var inner: List<I64> = [];
+        match self.Types.All[t] {
+            Ty.Region(k) => { return if k > from then k else 0; },
+            Ty.List(e) or Ty.Gen(_, e) or Ty.Future(e, _, _) or Ty.Held(e) => { return self.RegionIn(e, from); },
+            Ty.Adt(_, a) => { inner = a; },
+            Ty.Dyn(bs) => { for b in bs { edit inner.Append(b.Types()); } },
+            Ty.Closure(i) => { for x in self.Closures[i].Caps { edit inner.Push(x.Type); } for p in self.Closures[i].Params { edit inner.Push(p.Type); } edit inner.Push(self.Closures[i].Ret); },
+            _ => {}
+        }
+        for x in inner { let k = self.RegionIn(x, from); if k > 0 { return k; } }
+        return 0;
+    }
+    // ¿Lleva dentro la closure `k`, o la tiene prestada?
+    pub fn Carries(self: view, t: view I64, k: view I64) -> Bool with no_io {
+        match self.Types.All[t] {
+            Ty.Closure(i) => { if i == k { return true; } for x in self.Closures[i].Caps { if self.Carries(x.Type, k) { return true; } } return false; },
+            Ty.List(e) or Ty.Future(e, _, _) => { return self.Carries(e, k); },
+            Ty.Adt(_, a) => { for x in a { if self.Carries(x, k) { return true; } } return false; },
+            _ => { return false; }
+        }
+    }
+    // El mismo tipo, sin decir de qué región.
+    pub fn Erased(self: edit, t: view I64) -> I64 with no_io {
+        let ty = self.Types.All[t];
+        match ty {
+            Ty.Region(_) => { return edit self.Types.Add(Ty.Region(0)); },
+            Ty.List(e) => { let x = edit self.Erased(e); return edit self.Types.Add(Ty.List(x)); },
+            Ty.Gen(f, e) => { let x = edit self.Erased(e); return edit self.Types.Add(Ty.Gen(f, x)); },
+            Ty.Future(e, _, p) => { let x = edit self.Erased(e); return edit self.Types.Add(Ty.Future(x, false, p)); },
+            Ty.Held(e) => { let x = edit self.Erased(e); return edit self.Types.Add(Ty.Held(x)); },
+            Ty.Adt(a, args) => { var out: List<I64> = []; for x in args { edit out.Push(edit self.Erased(x)); } return edit self.Types.Add(Ty.Adt(a, out)); },
+            Ty.Dyn(bs) => {
+                var out: List<RBound> = [];
+                for b in bs { var ts = b.Types(); for i in 0..<ts.Len() { ts[i] = edit self.Erased(ts[i]); } edit out.Push(b.Put(ts)); }
+                return dynamic.Make(edit self, out);
+            },
+            _ => { return t; }
+        }
+    }
+    pub fn IsDyn(self: view, t: view I64) -> Bool with no_io { return match self.Types.All[t] { Ty.Dyn(_) => { value: true; }, _ => { value: false; } }; }
+    // ¿Hay un `dyn` en algún sitio de este tipo, sin mirar en los campos?
+    pub fn HasDyn(self: view, t: view I64) -> Bool with no_io {
+        match self.Types.All[t] {
+            Ty.Dyn(_) => { return true; },
+            Ty.List(e) or Ty.Gen(_, e) or Ty.Future(e, _, _) => { return self.HasDyn(e); },
+            Ty.Adt(_, a) => { for x in a { if self.HasDyn(x) { return true; } } return false; },
+            _ => { return false; }
+        }
     }
 
     // ---- Parámetros de tipo ----
@@ -886,6 +1017,10 @@ extend Checker {
                 let x = edit self.Subst(e, owner, args);
                 return if x < 0 then -1 else edit self.Types.Add(Ty.List(x));
             },
+            Ty.Future(e, held, p) => {
+                let x = edit self.Subst(e, owner, args);
+                return if x < 0 then -1 else edit self.Types.Add(Ty.Future(x, held, p));
+            },
             Ty.Adt(d, a) => {
                 match edit self.SubstAll(a, owner, args) {
                     Some(v) => {
@@ -895,6 +1030,13 @@ extend Checker {
                         return -1;
                     }
                 }
+            },
+            Ty.Dyn(bs) => {
+                var out: List<RBound> = [];
+                for b in bs {
+                    match edit self.SubstAll(b.Types(), owner, args) { Some(v) => { edit out.Push(b.Put(v)); }, None => { return -1; } }
+                }
+                return dynamic.Make(edit self, out);
             },
             Ty.Assoc(b, tr, a, i) => {
                 let base = edit self.Subst(b, owner, args);
@@ -947,10 +1089,13 @@ extend Checker {
         }
         return edit self.Types.Add(Ty.Assoc(base, tr, args, i));
     }
-    // Lo que se sabe de un tipo sin resolver: sus cotas.
+    // Lo que se sabe de un tipo sin resolver, o de un `dyn`: sus cotas.
     pub fn BoundsOf(self: edit, t: view I64) -> List<RBound> with no_io {
         let ty = self.Types.All[t];
         match ty {
+            Ty.Dyn(bs) => {
+                return bs;
+            },
             Ty.Param(o, i) => {
                 return self.Owners[o].Bounds[i];
             },
@@ -1434,6 +1579,11 @@ extend Checker {
 
     // Tipos de los campos (struct) o de los datos de la variante `v`, ya sustituidos.
     pub fn Parts(self: edit, a: view I64, args: view List<I64>, v: view I64) -> List<I64> with no_io {
+        if self.Physical and self.Special.Table >= 0 {
+            let t = edit self.Types.Add(Ty.Adt(a, args));
+            var cols = split.Columns(edit self, t);
+            if not cols.IsEmpty() { for i in 0..<cols.Len() { cols[i] = edit self.MkList(cols[i]); } return cols; }
+        }
         let o = self.Adts[a].Owner;
         var out = self.Adts[a].Parts[v];
         for i in 0..<out.Len() {
@@ -1444,7 +1594,7 @@ extend Checker {
     // Cuántas partes sueltas tiene un valor, contando las de sus campos. Lo que va aparte en memoria es una.
     fn Weight(self: edit, t: view I64) -> I64 {
         let a = self.Types.Adt(t);
-        if a < 0 or a == self.Shared or self.Types.TooDeep(t) {
+        if a < 0 or a == self.Shared or a == self.Special.Common or a == self.Special.Regional or a == self.Special.Raw or self.Types.TooDeep(t) {
             return 1;
         }
         match self.weights.Get(t) {
@@ -1512,11 +1662,15 @@ extend Checker {
                     return true;
                 }
                 edit seen.Push(t);
+                match self.Adts[a].Decl.Value.Body { AdtBody.Handle(close) => { return close.IsNone() and (c == Cap.Copy or c == Cap.PartialEq); }, _ => {} }
                 if c == Cap.Copy {
-                    if self.IsSlice(t) {
+                    let stored = self.Adts[a].Storage;
+                    match stored { Some(x) => { for p in storage.Copied(edit self, a, x, args) { if not edit self.CapIn(p, c, edit seen) { return false; } } return true; }, None => {} }
+                    // Copiar un `Mutex` da otra puerta al mismo valor, y dos vistas pueden mirar lo mismo.
+                    if a == self.Special.Common or self.IsSlice(t) {
                         return true;
                     }
-                    if edit self.Closes(t) {
+                    if edit self.Closes(t) or a == self.Special.View or a == self.Special.Regional or a == self.Special.Raw {
                         return false;
                     }
                 } else if not self.Adts[a].Derives.Contains(c) {
@@ -1556,7 +1710,7 @@ extend Checker {
                 }
                 return true;
             },
-            Ty.Param(_, _) or Ty.Assoc(_, _, _, _) => {
+            Ty.Param(_, _) or Ty.Assoc(_, _, _, _) or Ty.Dyn(_) => {
                 for b in edit self.BoundsOf(t) {
                     match b {
                         RBound.Cap(x) => {
@@ -1583,7 +1737,10 @@ extend Checker {
                 inner = [e];
             },
             Ty.Adt(a, args) => {
-                if self.Adts[a].Derives.Contains(c) {
+                if c == Cap.Copy and self.Adts[a].Storage.IsSome() {
+                    let stored = self.Adts[a].Storage;
+                    match stored { Some(x) => { inner = [storage.Of(edit self, a, x.Element, args)]; }, None => {} }
+                } else if self.Adts[a].Derives.Contains(c) {
                     for v in 0..<self.Adts[a].Parts.Len() {
                         edit inner.Append(edit self.Parts(a, args, v));
                     }
@@ -1656,14 +1813,17 @@ extend Checker {
                 }
                 return false;
             },
-            Ty.List(e) => {
+            Ty.Future(_, true, _) => {
+                return true;
+            },
+            Ty.List(e) or Ty.Future(e, _, _) or Ty.Held(e) => {
                 return edit self.LendsIn(e, open, edit seen, edit cut);
             },
             Ty.Adt(a, args) => {
                 if self.IsSlice(t) {
                     return true;
                 }
-                if self.Types.TooDeep(t) or a == self.Shared {
+                if self.Types.TooDeep(t) or a == self.Shared or self.Special.Has(a) or a == self.Special.Common or a == self.Special.Loose {
                     for x in args {
                         if edit self.LendsIn(x, open, edit seen, edit cut) {
                             return true;
@@ -1688,7 +1848,7 @@ extend Checker {
                 for b in self.Owners[o].Bounds[i] {
                     match b {
                         RBound.Trait(x, _, _) => {
-                            if x == self.Lang.Suspend {
+                            if x == self.Lang.Suspend or x == self.Special.Region or x == self.Special.Layout {
                                 return false;
                             }
                         },
@@ -1738,7 +1898,7 @@ extend Checker {
             RBound.Call(r) => {
                 match edit self.CallableAs(t) {
                     Some(x) => {
-                        return x.Params == r.Params and x.Ret == r.Ret and x.Calls <= r.Calls and (edit self.CallFlow(t)).Excess(r.Flow).IsNone();
+                        return x.Params == r.Params and self.Gives(x.Ret, r.Ret) and x.Calls <= r.Calls and (edit self.CallFlow(t)).Excess(r.Flow).IsNone();
                     },
                     None => {
                         return false;
@@ -1758,6 +1918,9 @@ extend Checker {
                 },
                 _ => {}
             }
+        }
+        if tr == self.Special.Region {
+            match self.Types.All[t] { Ty.Region(_) => { return Conf.Builtin([]); }, _ => {} }
         }
         if tr == self.Lang.Iterator {
             match self.Types.All[t] {
@@ -1853,7 +2016,7 @@ extend Checker {
         }
         return out;
     }
-    fn BoundsOk(self: edit, o: view I64, sol: edit List<I64>) -> Bool {
+    pub fn BoundsOk(self: edit, o: view I64, sol: edit List<I64>) -> Bool with no_io {
         edit self.SolveFromBounds(o, edit sol);
         for i in 0..<sol.Len() {
             if sol[i] < 0 {
@@ -1942,6 +2105,21 @@ extend Checker {
             }
         }
         return NoFlow();
+    }
+    // ¿Vale `r` donde se espera `want`? Un trabajo que no depende de nadie vale por uno que podría. Lo que prometa se mira al final.
+    pub fn Gives(self: view, r: view I64, want: view I64) -> Bool with no_io {
+        if r == want { return true; }
+        return match self.Types.All[r] { Ty.Future(a, x, _) => { value: match self.Types.All[want] { Ty.Future(b, y, _) => { value: a == b and (y or not x); }, _ => { value: false; } }; }, _ => { value: false; } };
+    }
+    // Lo que promete la cota de una función recibida de crearla, copiarla y soltarla.
+    pub fn CallRest(self: edit, t: view I64) -> List<U64> with no_io {
+        for b in edit self.BoundsOf(t) { match b { RBound.Call(r) => { return r.Rest; }, _ => {} } }
+        return [0, 0, 0];
+    }
+    // Lo que promete llamar a `t`, si es una función recibida.
+    pub fn CallMask(self: edit, t: view I64) -> Option<U64> with no_io {
+        for b in edit self.BoundsOf(t) { match b { RBound.Call(r) => { return Some(r.Mask); }, _ => {} } }
+        return None;
     }
 
     fn ShapeOf(self: view, t: view I64) -> Shape {
@@ -2167,7 +2345,8 @@ extend Checker {
                 let o = self.Adts[a].Owner;
                 var out: List<String> = [];
                 for i in 0..<args.Len() {
-                    edit out.Push(if self.Owners[o].Kinds[i] >= 0 then "{self.Owners[o].Names[i]}: {self.Name(args[i])}" else self.Name(args[i]));
+                    let named = a == self.Special.Table and i == 1 and not self.Types.HasParam(args[i]);
+                    edit out.Push(if named or self.Owners[o].Kinds[i] >= 0 then "{self.Owners[o].Names[i]}: {self.Name(args[i])}" else self.Name(args[i]));
                 }
                 return "{n}<{Joined(out, ", ")}>";
             },
@@ -2181,6 +2360,18 @@ extend Checker {
             Ty.Gen(_, i) => {
                 return "generador de {self.Name(i)}";
             },
+            Ty.Future(e, _, p) => {
+                return if p.IsEmpty() then "Future<{self.Name(e)}>" else "(Future<{self.Name(e)}> {Pledged(p)})";
+            },
+            Ty.Held(e) => {
+                return self.Name(e);
+            },
+            Ty.Region(k) => {
+                return if k == 0 then "una región" else self.Regions[k - 1];
+            },
+            Ty.Dyn(bs) => {
+                return dynamic.Name(self, bs);
+            },
             Ty.Resource(n) => {
                 return n;
             },
@@ -2192,16 +2383,10 @@ extend Checker {
             },
             Ty.Val(k, v) => {
                 return if k == types.Boolean then (if v.Abs != 0 then "true" else "false") else v.Text();
-            },
-            _ => {
-                return "?";
             }
         }
     }
 }
-
-// Los módulos que usan regiones, tareas, tablas o memoria sin comprobar: quedan fuera de este trozo.
-const beyond: List<String> = comptime ["alloc", "app", "arena", "atomic", "http", "json", "log", "mem", "memory", "net", "reload", "table", "task", "tls"];
 
 fn Renamed(n: view String) -> Option<String> {
     let new = match n {

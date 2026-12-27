@@ -1,5 +1,6 @@
 // Efectos prometidos con `with`: qué hace cada función, también por medio de las que llama. Es la otra mitad de `src/own.rs`.
 use package.ast.{AdtBody, Calls, Ident, Mode, Span, With};
+use std.core.FillList;
 use package.diag;
 use package.diag.Diag;
 use package.ir;
@@ -99,7 +100,7 @@ pub fn Of(c: edit Checker, locals: view List<Local>, i: view Inst, to: edit List
         Inst.Next(_, p) => { let t = hooks.PlaceType(edit c, locals, p); match c.Types.All[t] { Ty.Gen(g, _) => { edit to.Push(Node.Made(g)); }, _ => {} } return Suspend; },
         Inst.Yield(_) => { return Suspend; },
         Inst.MakeFuture(_, _, _, cell) => { return if cell >= 0 then 0 else Alloc; },
-        Inst.Runs(f, waits, may) => { if f >= 0 { edit to.Push(Node.Made(f)); } return (if f >= 0 then 0 else may).BitOr(if waits then Suspend else 0); },
+        Inst.Runs(f, waits, may) => { if f >= 0 { edit to.Push(Node.Made(f)); } let none: U64 = 0; return (if f >= 0 then none else may).BitOr(if waits then Suspend else none); },
         Inst.Lock(_, _) => { return Block; },
         Inst.Drop(p) => { return Dropped(edit c, locals, p, edit to); },
         Inst.Call(_, g, _) => { edit to.Push(Node.Made(g)); return 0; },
@@ -123,7 +124,7 @@ fn Dropped(c: edit Checker, locals: view List<Local>, p: view Place, to: edit Li
     var seen: Map<I64, Bool> = NewMap();
     return Closing(edit c, t, edit seen, edit to);
 }
-fn Begins(n: view String, with: view List<String>) -> Bool { for p in with { if n.StartsWith(p) { return true; } } return false; }
+fn Begins(n: view String, starts: view List<String>) -> Bool { for p in starts { if n.StartsWith(p) { return true; } } return false; }
 // Lo que hace una función de la biblioteca escrita fuera de Nexo, que devuelve un `ret`.
 pub fn Outside(c: view Checker, n: view String, ret: view I64) -> U64 with no_io {
     match RawOf(n) { Some(op) => { return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.Disown then Alloc else 0; }, None => {} }
@@ -175,7 +176,7 @@ pub fn Closing(c: edit Checker, t: view I64, seen: edit Map<I64, Bool>, to: edit
         Ty.Resource(n) => { return if n == "MockBlockingResource" then Io.BitOr(Block) else Io; },
         Ty.Dyn(_) or Ty.Param(_, _) or Ty.Assoc(_, _, _, _) => {
             // Cuando el programa ya está entero, cerrarlo es una llamada, y se cuenta allí.
-            if c.Physical and c.IsDyn(t) or c.Copyable(t) { return 0; }
+            if c.Physical and c.IsDyn(t) or edit c.Copyable(t) { return 0; }
             return Less(Any, (edit c.CallRest(t))[2]);
         },
         // Sin contrato no se sabe hasta dónde llegó ni qué tiene abierto.
@@ -499,26 +500,26 @@ pub fn Check(c: edit Checker) -> List<Diag> with no_io {
                     edit out.Push((c.Diag(m, n.Span, if n.Name == "no_heap_alloc" then "NX-E0416" else CodeOf(b), "se promete `{n.Name}` y {why}")).With(help));
                 }
             },
-            Where.Span(file, s) => { edit out.Push((diag.New(file, s.Start, s.End, CodeOf(first), "aquí se exige `{WordOf(first)}` y {fx.Why(c, p.Who, first)}")).With("evita esa parte, o quita `{WordOf(first)}` de donde se exige")); },
+            Where.Span(file, s) => { edit out.Push((diag.At(file, s.Start, s.End, CodeOf(first), "aquí se exige `{WordOf(first)}` y {fx.Why(c, p.Who, first)}")).With("evita esa parte, o quita `{WordOf(first)}` de donde se exige")); },
             Where.Op(file, s, op) => {
                 let what = match op { "create" => { value: "crear"; }, "copy" => { value: "copiar"; }, _ => { value: "soltar"; } };
                 let help = match op { "create" => { value: "captura con `move` o `view` en vez de `copy`, o quita lo que exige la cota"; }, "copy" => { value: "no captures listas, o quita lo que exige la cota"; }, _ => { value: "no captures lo que hace algo al cerrarse, o quita lo que exige la cota"; } };
-                edit out.Push((diag.New(file, s.Start, s.End, CodeOf(first), "aquí se exige `{op}({WordOf(first)})`, y {what} esta función {fx.Why(c, p.Who, first)}")).With(help));
+                edit out.Push((diag.At(file, s.Start, s.End, CodeOf(first), "aquí se exige `{op}({WordOf(first)})`, y {what} esta función {fx.Why(c, p.Who, first)}")).With(help));
             },
             Where.Work(file, s, op, known, _) => {
                 let does = match op { "create" => { value: "prepararlo"; }, "resume" => { value: "hacerlo"; }, "cancel" => { value: "cancelarlo"; }, _ => { value: "soltarlo"; } };
                 let why = match known { Some(w) => { value: w; }, None => { value: if op == "create" then "su marco se reserva aquí" else fx.Why(c, p.Who, first); } };
                 let help = if op == "create" then "prepararlo no reserva si se espera o se suelta en la misma función, o en otra que no se lo lleve; si se devuelve o se guarda, quita `no_alloc` de `create`" else "evita esa parte, o quita `{WordOf(first)}` de `{op}` en el tipo que se espera";
-                edit out.Push((diag.New(file, s.Start, s.End, CodeOf(first), "aquí se espera un trabajo con `{op}({WordOf(first)})`, y {does} no lo cumple: {why}")).With(help));
+                edit out.Push((diag.At(file, s.Start, s.End, CodeOf(first), "aquí se espera un trabajo con `{op}({WordOf(first)})`, y {does} no lo cumple: {why}")).With(help));
             },
-            Where.Const(file, s) => { edit out.Push((diag.New(file, s.Start, s.End, "NX-E1316", "esto se calcula al compilar y {fx.Why(c, p.Who, first)}")).With("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")); },
+            Where.Const(file, s) => { edit out.Push((diag.At(file, s.Start, s.End, "NX-E1316", "esto se calcula al compilar y {fx.Why(c, p.Who, first)}")).With("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")); },
             Where.Storage(file, s, says) => {
                 // Con otro tipo dentro ya se dijo.
                 var told = false;
                 for d in out { if d.File == file and d.Start == s.Start and d.Code == "NX-E1603" { told = true; } }
-                if not told { edit out.Push(diag.New(file, s.Start, s.End, "NX-E1603", "{says}, y {fx.Why(c, p.Who, first)}")); }
+                if not told { edit out.Push(diag.At(file, s.Start, s.End, "NX-E1603", "{says}, y {fx.Why(c, p.Who, first)}")); }
             },
-            Where.Guard(at) => { edit out.Push((diag.New(at.File, at.Start, at.End, "NX-E1305", "la condición de un caso solo mira, y {fx.Why(c, p.Who, first)}")).With("calcula el valor antes del `match`, o hazlo dentro del caso")); }
+            Where.Guard(at) => { edit out.Push((diag.At(at.File, at.Start, at.End, "NX-E1305", "la condición de un caso solo mira, y {fx.Why(c, p.Who, first)}")).With("calcula el valor antes del `match`, o hazlo dentro del caso")); }
         }
     }
     return diag.Sorted(out, true);

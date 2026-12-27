@@ -8,7 +8,7 @@ use package.diag.Diag;
 use package.ir;
 use package.ir.{Arg, At, Bin, Inst, Loc, Opnd, Place, Proj, Value};
 use package.types;
-use package.types.{Cap, Moded, RBound, Ty};
+use package.types.{Cap, Fixed, Moded, RBound, Ty};
 use package.check.{CapMode, Checker, Joined, ModeName};
 use package.check.effects;
 use package.check.hooks;
@@ -40,8 +40,8 @@ fn Rank(b: view RBound) -> I64 {
 // `dyn` con estas cotas. El orden en que se escriben no importa.
 pub fn Make(c: edit Checker, given: view List<RBound>) -> I64 with no_io {
     var bs = given;
-    for i in 0..<bs.Len() { match bs[i] { RBound.Trait(t, a, eqs) => { var all = eqs; edit all.SortBy(fn(e) => e.Index); bs[i] = RBound.Trait(t, a, all); }, _ => {} } }
-    edit bs.SortBy(fn(b) => Rank(b));
+    for i in 0..<bs.Len() { let one = bs[i]; match one { RBound.Trait(t, a, eqs) => { var all = eqs; edit all.SortBy(fn(e: view Fixed) -> I64 { return e.Index; }); bs[i] = RBound.Trait(t, a, all); }, _ => {} } }
+    edit bs.SortBy(fn(b: view RBound) -> I64 { return Rank(b); });
     var one: List<RBound> = [];
     for b in bs { if not one.Contains(b) { edit one.Push(b); } }
     return edit c.Types.Add(Ty.Dyn(one));
@@ -187,7 +187,7 @@ struct Into { Dyn: I64; Type: I64; At: Loc; }
 pub fn CheckSize(c: edit Checker) with no_io {
     var all: List<Into> = [];
     for e in c.Dyns.Variants.Entries() { for v in e.Value { edit all.Push(Into(e.Key, v.Type, v.At)); } }
-    edit all.SortBy(fn(x) => [I64(x.At.File), I64(x.At.Start), x.Dyn, x.Type]);
+    edit all.SortBy(fn(x: view Into) -> List<I64> { return [I64(x.At.File), I64(x.At.Start), x.Dyn, x.Type]; });
     for x in all {
         var seen: Map<I64, Bool> = NewMap();
         edit seen.Set(x.Type, true);
@@ -196,7 +196,7 @@ pub fn CheckSize(c: edit Checker) with no_io {
             let t = (edit work.Pop()).Or(0);
             if t == x.Dyn {
                 let d = c.Name(x.Dyn);
-                edit c.Errors.Push((diag.New(x.At.File, x.At.Start, x.At.End, "NX-E1323", "`{c.Name(x.Type)}` lleva dentro un `{d}`, y aquí pasa a ser uno: tendría tamaño infinito")).With("guarda esa parte en una lista: `List<{d}>`"));
+                edit c.Errors.Push((diag.At(x.At.File, x.At.Start, x.At.End, "NX-E1323", "`{c.Name(x.Type)}` lleva dentro un `{d}`, y aquí pasa a ser uno: tendría tamaño infinito")).With("guarda esa parte en una lista: `List<{d}>`"));
                 return;
             }
             for y in Within(edit c, t) { if not seen.Has(y) { edit seen.Set(y, true); edit work.Push(y); } }
@@ -223,7 +223,7 @@ pub fn Dispatch(c: edit Checker, t: view I64, what: view What) -> I64 with no_io
             else { bits = effects.Less(effects.All, types.MaskOf(c.Fns[f].Decl.Value.With)); why = "llama a `{c.Traits[tr].Name}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`"; }
         },
         What.Work(tr, m) => { let f = c.Traits[tr].Methods.GetOr(m, 0); bits = effects.Less(effects.All, types.MaskOf(c.Fns[f].Decl.Value.With)); why = "espera a `{c.Traits[tr].Name}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`"; },
-        What.Call => { bits = effects.Less(effects.All, edit c.CallMask(t)); why = "llama a la función de un `{n}`, que no lo promete: pídelo en su cota con `with {{ call(…) }}`"; },
+        What.Call => { bits = effects.Less(effects.All, (edit c.CallMask(t)).Or(0)); why = "llama a la función de un `{n}`, que no lo promete: pídelo en su cota con `with {{ call(…) }}`"; },
         What.Hook(h) => {
             if h == Hook.Close { bits = if edit c.Copyable(t) then 0 else effects.Less(effects.Any, (edit c.CallRest(t))[2]); why = "cierra un `{n}`, y no se sabe qué hace al cerrarse: añade `Copy` a sus cotas, o recíbelo con `view`"; }
             else if h == Hook.Copy { bits = effects.Less(effects.Alloc, (edit c.CallRest(t))[1]); why = "copia un `{n}`, que puede reservar memoria"; }
@@ -305,8 +305,8 @@ fn MakeMethod(c: edit Checker, t: view I64, vs: view List<I64>, tr: view I64, ta
         let v = vs[k];
         let p = Part(At(0), Proj.Payload(k, 0));
         let l = edit b.Local(ret);
-        let gen = match c.Types.All[v] { Ty.Gen(_, _) => { value: true; }, _ => { value: false; } };
-        if gen { edit b.Do(Inst.Next(l, p)); edit b.Do(Inst.Ret(Num(l))); if next >= 0 { edit b.Land(next); } continue; }
+        let makes = match c.Types.All[v] { Ty.Gen(_, _) => { value: true; }, _ => { value: false; } };
+        if makes { edit b.Do(Inst.Next(l, p)); edit b.Do(Inst.Ret(Num(l))); if next >= 0 { edit b.Land(next); } continue; }
         let nested = Gives(c, v, tr, targs);
         var g = -1;
         if nested { g = Dispatch(edit c, v, What.Method(tr, targs, n)); } else { let x = edit c.TraitFn(v, tr, targs, n); g = edit c.Instance(x.Fn, x.Sol); }

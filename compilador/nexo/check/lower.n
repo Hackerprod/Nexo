@@ -5725,7 +5725,7 @@ extend Lower {
             for p in params {
                 edit who.Push(collect.Who(Some(p.name), p.mode));
             }
-            var f = collect.FlowFrom(c, x.Origins, who, self.module)?;
+            var f = collect.FlowFrom(c, x.Origins, who, x.IsAsync, self.module)?;
             let nobody: List<Origin> = [];
             if f.From.IsNone() {
                 f.From = Some(nobody);

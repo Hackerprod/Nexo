@@ -1,6 +1,7 @@
 // Lo que un tipo decide por sí mismo: cómo se cierra, se compara, se ordena, se resume y se muestra. Donde un valor lleva dentro un tipo así,
 // la operación del lenguaje se cambia por una llamada a una función hecha aquí, en IR: `src/hooks.rs`.
 use package.ast.{AdtBody, Mode};
+use std.core.FillList;
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Opnd, Place, Proj, RawOp, Value};
 use package.types;
@@ -48,7 +49,8 @@ extend Build {
     pub fn Unless(self: edit, o: view I64) -> I64 with no_io { let h = self.Code.Len() + 1; return edit self.Emit(Inst.Br(Num(o), h, -1)); }
     pub fn Land(self: edit, at: view I64) with no_io {
         let h = self.Code.Len();
-        match self.Code[at] {
+        let i = self.Code[at];
+        match i {
             Inst.Br(o, a, _) => { self.Code[at] = Inst.Br(o, a, h); },
             _ => { self.Code[at] = Inst.Jump(h); }
         }
@@ -692,12 +694,12 @@ fn MakeFormat(c: edit Checker, t: view I64) -> Build {
         var all: List<Place> = [edit b.Text(head)];
         for i in 0..<ps[v].Len() {
             let label = "{if i > 0 then ", " else ""}{if names.IsEmpty() then "" else names[i]}";
-            if not label.IsEmpty() { all.Push(edit b.Text(label)); }
+            if not label.IsEmpty() { edit all.Push(edit b.Text(label)); }
             let l = edit b.Local(types.Text);
             FormatPiece(edit c, edit b, l, Part(At(0), ps[v][i].At), ps[v][i].Type);
             edit all.Push(At(l));
         }
-        if shut { all.Push(edit b.Text(")")); }
+        if shut { edit all.Push(edit b.Text(")")); }
         edit b.Do(Inst.Concat(out, all));
         for p in all { edit b.Do(Inst.Drop(p)); }
         edit b.EndCase(edit w);

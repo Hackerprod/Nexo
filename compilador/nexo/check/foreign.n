@@ -1,0 +1,114 @@
+// Funciones de librerías de C: qué puede cruzar la frontera y con qué forma. La tabla está en `src/foreign.rs`.
+use package.ast.{AdtBody, Calls, FnDecl, Mode};
+use package.diag.Diag;
+use package.ir;
+use package.ir.{Arg, Inst};
+use package.types;
+use package.types.{RBound, Ty};
+use package.check.{Checker, ModeName, PSig};
+
+// Va tal cual al código generado.
+pub fn IsName(n: view String) -> Bool with no_io {
+    if n.IsEmpty() { return false; }
+    for i in 0..<n.ByteLen() {
+        let b = n.ByteAt(i);
+        let digit = b >= 48 and b <= 57;
+        if digit and i == 0 or not (digit or b >= 65 and b <= 90 or b >= 97 and b <= 122 or b == 95) { return false; }
+    }
+    return true;
+}
+// La llamada a una función sin cuerpo: a la biblioteca o a una librería de C.
+pub fn CallOf(c: edit Checker, f: view I64, args: view List<I64>, to: view I64, given: move List<Arg>) -> Inst with no_io {
+    let d = c.Fns[f].Decl;
+    let symbol = d.Value.External.Or("");
+    if not c.Modules[c.Fns[f].Module].Foreign { return Inst.CallExt(to, symbol, move given); }
+    let sig = c.Fns[f].Sig;
+    let o = c.Fns[f].Owner;
+    var params: List<ir.Asked> = [];
+    for p in sig.Value.Params {
+        let t = edit c.Subst(p.Type, o, args);
+        // Dentro de una función genérica aún no hay tipos: esa versión no se genera.
+        if c.Types.HasParam(t) { return Inst.CallC(to, -1, move given); }
+        edit params.Push(ir.Asked(p.Mode, t));
+    }
+    let new = ir.Foreign(symbol, params, sig.Value.Ret, d.Value.Free);
+    let mask = types.MaskOf(d.Value.With);
+    for i in 0..<c.Foreign.Len() { if c.Foreign[i] == new and c.Kept[i] == mask { return Inst.CallC(to, i, move given); } }
+    edit c.Foreign.Push(new);
+    edit c.Kept.Push(mask);
+    return Inst.CallC(to, c.Foreign.Len() - 1, move given);
+}
+
+// Puntero de C: ¿se cierra solo?
+pub fn IsHandle(c: view Checker, t: view I64) -> Option<Bool> with no_io {
+    let a = c.Types.Adt(t);
+    if a < 0 { return None; }
+    return match c.Adts[a].Decl.Value.Body { AdtBody.Handle(close) => { value: Some(close.IsSome()); }, _ => { value: None; } };
+}
+fn OptionOf(c: view Checker, t: view I64) -> I64 { return if c.Types.Adt(t) == c.Option then (c.Types.Args(t))[0] else -1; }
+// Tiene en C exactamente la misma forma que en Nexo.
+fn Plain(c: edit Checker, t: view I64) -> Bool {
+    if t == types.Never or t == types.Unit { return false; }
+    if c.Types.Scalar(t) or IsHandle(c, t) == Some(false) { return true; }
+    let a = c.Types.Adt(t);
+    if a < 0 or c.Items(t) >= 0 or edit c.Closes(t) { return false; }
+    match c.Adts[a].Decl.Value.Body { AdtBody.Struct(_) => {}, _ => { return false; } }
+    let args = c.Types.Args(t);
+    let fields = edit c.Parts(a, args, 0);
+    for x in fields { if not Plain(edit c, x) { return false; } }
+    return not fields.IsEmpty();
+}
+fn Crosses(c: edit Checker, mode: view Mode, t: view I64) -> Bool {
+    if Plain(edit c, t) or IsHandle(c, t).IsSome() { return true; }
+    if t == types.Text { return mode == Mode.View; }
+    let e = c.Types.Element(t);
+    if e >= 0 { return mode != Mode.Move and Plain(edit c, e); }
+    let o = OptionOf(c, t);
+    return if o == types.Text then mode == Mode.View else o >= 0 and IsHandle(c, o).IsSome();
+}
+fn Returns(c: edit Checker, t: view I64) -> Bool {
+    let o = OptionOf(c, t);
+    let inner = if o >= 0 then o else t;
+    return t == types.Unit or Plain(edit c, t) or inner == types.Text or IsHandle(c, inner).IsSome();
+}
+
+pub fn Check(c: edit Checker, m: view I64, d: view FnDecl, params: view List<PSig>, ret: view I64) -> Result<(), Diag> with no_io {
+    if c.FromLibrary(m) { return Ok(()); }
+    if not c.Modules[m].Foreign {
+        return Err(c.Diag(m, d.Name.Span, "NX-E1601", "las funciones de C se declaran en un módulo aparte, marcado como no comprobado").With("pon la función en otro archivo, `nombre.n`, y aquí `@link(\"librería\") unsafe mod nombre;`"));
+    }
+    for n in [d.External, d.Free] {
+        match n { Some(x) => { if not IsName(x) { return Err(c.Diag(m, d.Name.Span, "NX-E1602", "`{x}` no es el nombre de una función de C")); } }, None => {} }
+    }
+    for i in 0..<params.Len() {
+        let p = params[i];
+        let s = match d.Params[i].Type { Some(t) => { value: t.Span; }, None => { value: d.Params[i].Name.Span; } };
+        let ty = c.Types.All[p.Type];
+        match ty {
+            Ty.Param(o, k) => {
+                let r = match c.CallBound(o, k) { Some(x) => { value: x; }, None => { return Err(c.Diag(m, s, "NX-E1602", "una función de C solo es genérica para recibir closures").With("`fn F<A: Call(view I32) -> ()>(accion: move A);`")); } };
+                if r.Calls == Calls.Once { return Err(c.Diag(m, s, "NX-E1602", "una librería de C puede llamar a esta función más de una vez, y una `CallOnce` solo vale para una").With("pídela con `Call`, o con `CallMut` si va a cambiar lo que captura")); }
+                for x in r.Params {
+                    let o = OptionOf(c, x.Type);
+                    let seen = x.Mode == Mode.View and (x.Type == types.Text or IsHandle(c, x.Type).IsSome() or o >= 0 and IsHandle(c, o).IsSome());
+                    if not seen and not Plain(edit c, x.Type) { return Err(c.Diag(m, s, "NX-E1602", "C no puede pasarle `{ModeName(x.Mode)} {c.Name(x.Type)}` a una closure")); }
+                }
+                if r.Ret != types.Unit and not Plain(edit c, r.Ret) { return Err(c.Diag(m, s, "NX-E1602", "una closure no puede devolver `{c.Name(r.Ret)}` a C")); }
+            },
+            _ => {
+                if not Crosses(edit c, p.Mode, p.Type) {
+                    return Err(c.Diag(m, s, "NX-E1602", "`{ModeName(p.Mode)} {c.Name(p.Type)}` no puede pasar a una función de C").With("pasan números, `Bool`, `view String`, listas de números, structs de números, punteros de C, `Option` de puntero y closures"));
+                }
+            }
+        }
+    }
+    if not Returns(edit c, ret) {
+        let s = match d.Ret { Some(t) => { value: t.Span; }, None => { value: d.Name.Span; } };
+        return Err(c.Diag(m, s, "NX-E1602", "una función de C no puede devolver `{c.Name(ret)}`"));
+    }
+    let o = OptionOf(c, ret);
+    if d.Free.IsSome() and (if o >= 0 then o else ret) != types.Text { return Err(c.Diag(m, d.Name.Span, "NX-E1602", "`@free` libera el texto que devuelve la función: solo va con `String`")); }
+    if d.IsAsync { return Err(c.Diag(m, d.Name.Span, "NX-E1602", "una función de C no es `async`")); }
+    if d.IsGen { return Err(c.Diag(m, d.Name.Span, "NX-E1602", "una función de C no es un generador")); }
+    return Ok(());
+}

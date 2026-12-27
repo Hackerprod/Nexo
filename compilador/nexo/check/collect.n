@@ -7,6 +7,10 @@ use package.types;
 use package.types.{CallRule, Cap, Excess, Fixed, Flow, Moded, NoFlow, Origin, RBound, Retained, Ty};
 use super.{AdtInfo, AliasInfo, AssocInfo, Builtin, Checker, Conf, ConstInfo, Env, FnInfo, IsPath, Item, Joined, Lang, ModDecl, ModeName, NameType, Named, Nones, Owner, PSig, Sig, TraitInfo, Used};
 use package.check;
+use package.check.derive;
+use package.check.dynamic;
+use package.check.foreign;
+use package.check.storage;
 use std.shared.{Shared};
 
 struct Kinds {
@@ -103,25 +107,25 @@ pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> w
                 edit fns.Push(id);
             },
             Decl.Adt(a) => {
+                var handle = false;
                 match a.Body {
-                    AdtBody.Handle(_) => {
-                        return Err(c.Diag(m, a.Name.Span, "NX-E1601", "`struct {a.Name.Name};` es un puntero de C y solo se declara en un `unsafe mod`").With("un struct normal lleva sus campos entre llaves"));
+                    AdtBody.Handle(close) => {
+                        handle = true;
+                        if not c.Modules[m].Foreign { return Err(c.Diag(m, a.Name.Span, "NX-E1601", "`struct {a.Name.Name};` es un puntero de C y solo se declara en un `unsafe mod`").With("un struct normal lleva sus campos entre llaves")); }
+                        match close { Some(n) => { if not foreign.IsName(n) { return Err(c.Diag(m, a.Name.Span, "NX-E1602", "`{n}` no es el nombre de una función de C")); } }, None => {} }
                     },
                     _ => {}
-                }
-                if a.Storage.IsSome() {
-                    return Err(c.Outside(m, a.Name.Span, "@storage"));
                 }
                 let owner = edit c.NewOwner(NamesOf(a.Generics));
                 edit kinds.Push(Kinds(owner, 0, a.Generics, m));
                 var derives: List<Cap> = [];
+                var here: List<String> = [];
                 for x in a.Derives {
                     if x.Name == "Copy" {
                         return Err(c.Diag(m, x.Span, "NX-E0110", "`Copy` no se deriva: lo tiene todo valor cuyas partes se pueden copiar").With("quítalo de la lista"));
                     }
-                    if x.Name == "JsonEncode" or x.Name == "JsonDecode" {
-                        return Err(c.Outside(m, x.Span, "JSON derivado"));
-                    }
+                    // Los escribe `derive.n`; dos veces el mismo no se puede.
+                    if not handle and derive.IsHere(x.Name) and not here.Contains(x.Name) { edit here.Push(x.Name); continue; }
                     var found = false;
                     for k in types.Caps {
                         if k.Name() != x.Name {
@@ -151,7 +155,7 @@ pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> w
                     }
                 }
                 AddItem(edit c, m, a.Name, Item.Adt(c.Adts.Len()), a.Public)?;
-                edit c.Adts.Push(AdtInfo(Shared(a), m, owner, [], derives));
+                edit c.Adts.Push(AdtInfo(Shared(a), m, owner, [], derives, None));
             },
             Decl.Const(name, public, ty, value) => {
                 AddItem(edit c, m, name, Item.Const(c.Consts.Len()), public)?;
@@ -211,11 +215,18 @@ pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> w
             _ => {}
         }
     }
+    // Los nombres que el lenguaje da a las tareas se ven siempre, como `Option`.
+    let task = c.StdModule("task");
+    if task >= 0 {
+        for n in ["TaskHandle", "TaskOutcome"] { let x = c.ItemOf(task, n); if x.Item != Item.Nothing { edit c.Modules[check.Prelude].Items.Set(n, x); } }
+        match (c.ItemOf(task, "TaskOutcome")).Item { Item.Adt(a) => { edit c.Modules[check.Prelude].Items.Set("Completed", Named(Item.Variant(a, 0), true)); edit c.Modules[check.Prelude].Items.Set("Cancelled", Named(Item.Variant(a, 1), true)); }, _ => {} }
+    }
     ResolveUses(edit c)?;
     for k in kinds {
         SetKinds(edit c, k.owner, k.from, k.generics, k.module);
     }
     FindLang(edit c);
+    FindSpecial(edit c);
     for d in decls {
         CheckPublic(c, d.In, d.Decl)?;
     }
@@ -259,9 +270,10 @@ pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> w
                     edit parts.Push(one);
                 }
             },
-            _ => {}
+            _ => { edit parts.Push([]); }
         }
         c.Adts[a].Parts = move parts;
+        match d.Value.Storage { Some(x) => { c.Adts[a].Storage = Some(storage.Find(edit c, x, e)?); }, None => {} }
     }
     CheckLayouts(edit c)?;
     for a in 0..<c.Adts.Len() {
@@ -327,7 +339,10 @@ pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> w
     }
     // Lo que se preguntó antes de conocer todos los tipos no vale.
     edit c.lendsOf.Clear();
+    dynamic.CheckAll(edit c)?;
     for a in 0..<c.Adts.Len() {
+        storage.Check(edit c, a)?;
+        CheckSkipped(edit c, a)?;
         CheckDerives(edit c, a)?;
     }
     return Ok(());
@@ -363,6 +378,7 @@ fn AddBlockOf(c: edit Checker, b: view NewBlock, late: edit List<Late>) -> Resul
     let e = Env(m, edit c.EnvOf(o));
     SetBounds(edit c, o, 0, b.generics, e)?;
     let t = TypeOf(edit c, b.Type, e)?;
+    if c.IsDyn(t) { return Err(c.Diag(m, b.Type.Span, "NX-E1503", "no se añaden métodos a `{c.Name(t)}`: hace lo que promete su trait").With("pon el método en el trait, con cuerpo si vale para todos, o escribe una función que reciba `view dyn …`")); }
     let a = c.Types.Adt(t);
     if inherent and a >= 0 {
         // Hereda las cotas de la declaración del tipo.
@@ -429,6 +445,7 @@ fn CheckTraitBlock(c: edit Checker, b: view NewBlock, tr: view TraitRef, t: view
     if c.Package(c.Traits[id].Module) != mine and not (a >= 0 and c.Package(c.Adts[a].Module) == mine) {
         return Err(c.Diag(m, ts, "NX-E1312", "ni `{c.Traits[id].Name}` ni `{c.Name(t)}` son de este paquete").With("envuelve el valor en un struct tuyo e implementa el trait para él"));
     }
+    if (id == c.Special.Layout or id == c.Special.Region) and m != c.Traits[id].Module { return Err(c.Diag(m, ts, "NX-E0110", "`{c.Traits[id].Name}` no se implementa: sus tipos los pone el lenguaje")); }
     if id == c.Lang.Suspend {
         return Err(c.Diag(m, ts, "NX-E0110", "`SuspendSafe` no se implementa: lo tiene todo valor que no preste nada para cambiarlo"));
     }
@@ -436,7 +453,7 @@ fn CheckTraitBlock(c: edit Checker, b: view NewBlock, tr: view TraitRef, t: view
         return Err(c.Diag(m, ts, "NX-E0110", "`Copy` no se implementa: lo tiene todo valor cuyas partes se pueden copiar"));
     }
     if id == c.Lang.Resource {
-        if a < 0 {
+        if a < 0 or foreign.IsHandle(c, t).IsSome() {
             return Err(c.Diag(m, b.Type.Span, "NX-E1502", "solo un `struct` o un `enum` tiene limpieza propia").With("guarda el valor dentro de un struct e implementa `Resource` para él"));
         }
         // Vale para todo valor del tipo: si no, unos se cerrarían y otros no.
@@ -582,6 +599,22 @@ fn CheckDerives(c: edit Checker, a: view I64) -> Result<(), Diag> {
                 return Err(c.Diag(m, spans[i], "NX-E1403", "no se puede derivar {k.Name()}: `{c.Name(ts[i])}` no lo tiene"));
             }
         }
+    }
+    return Ok(());
+}
+// Un campo con `@json(skip)` no está en el JSON, y al leer algo tiene que valer.
+fn CheckSkipped(c: edit Checker, a: view I64) -> Result<(), Diag> {
+    let d = c.Adts[a].Decl;
+    if not derive.Decoded(d.Value) { return Ok(()); }
+    match d.Value.Body {
+        AdtBody.Struct(fs) => {
+            for i in 0..<fs.Len() {
+                let t = c.Adts[a].Parts[0][i];
+                if derive.InJson(fs[i]).IsSome() or c.Types.Adt(t) == c.Option { continue; }
+                return Err(c.Diag(c.Adts[a].Module, fs[i].Type.Span, "NX-E1404", "`{fs[i].Name.Name}` se deja fuera del JSON y no se sabe qué vale al leerlo").With("hazlo `Option<{c.Name(t)}>`, que al leer es `None`; o quita `JsonDecode` de `{d.Value.Name.Name}` y escribe su `impl` a mano"));
+            }
+        },
+        _ => {}
     }
     return Ok(());
 }
@@ -839,7 +872,7 @@ fn FinishFn(c: edit Checker, id: view I64, outer: view I64, me: view I64) -> Res
         edit params.Push(PSig(p.Name.Name, p.Mode, ty, p.Default));
         edit who.Push(Who(Some(p.Name.Name), p.Mode));
     }
-    let ret = match d.Value.Ret {
+    var ret = match d.Value.Ret {
         Some(t) => {
             value: TypeOf(edit c, t, e)?;
         },
@@ -847,7 +880,7 @@ fn FinishFn(c: edit Checker, id: view I64, outer: view I64, me: view I64) -> Res
             value: types.Unit;
         }
     };
-    let flow = FlowFrom(c, d.Value.Origins, who, m)?;
+    let flow = FlowFrom(c, d.Value.Origins, who, d.Value.IsAsync or GivesFuture(c, ret), m)?;
     if d.Value.IsGen {
         let o = d.Value.Origins;
         var said: List<Ident> = o.From.Or([]);
@@ -874,6 +907,8 @@ fn FinishFn(c: edit Checker, id: view I64, outer: view I64, me: view I64) -> Res
             return Err(c.Diag(m, d.Value.Name.Span, "NX-E1110", "un generador declara lo que produce: `gen fn F() -> I64`"));
         }
     }
+    // Un `Future` que se queda con algo no es del mismo tipo que uno que no depende de nadie.
+    if flow.From.IsSome() and not d.Value.IsAsync { ret = Holding(edit c, ret); }
     let out = d.Value.External.IsSome();
     var ofTrait = false;
     for t in c.Traits {
@@ -884,19 +919,14 @@ fn FinishFn(c: edit Checker, id: view I64, outer: view I64, me: view I64) -> Res
     if out == d.Value.Body.IsSome() and (out or not ofTrait) {
         return Err(c.Diag(m, d.Value.Name.Span, "NX-E0002", if d.Value.Body.IsSome() then "una función `@extern` no lleva cuerpo" else "falta el cuerpo de la función"));
     }
-    if out and not c.FromLibrary(m) {
-        return Err(c.Diag(m, d.Value.Name.Span, "NX-E1601", "las funciones de C se declaran en un módulo aparte, marcado como no comprobado").With("pon la función en otro archivo, `nombre.n`, y aquí `@link(\"librería\") unsafe mod nombre;`"));
-    }
-    if d.Value.IsAsync {
-        return Err(c.Outside(m, d.Value.Name.Span, "async"));
-    }
+    if out { foreign.Check(edit c, m, d.Value, params, ret)?; }
     c.Fns[id].Owner = owner;
     c.Fns[id].Sig = Shared(Sig(params, ret, flow));
     return Ok(());
 }
 
 // Lo que dicen las cláusulas de una firma. `who`: cómo se llama y se recibe cada parámetro.
-pub fn FlowFrom(c: view Checker, p: view Provenance, who: view List<Who>, m: view I64) -> Result<Flow, Diag> with no_io {
+pub fn FlowFrom(c: view Checker, p: view Provenance, who: view List<Who>, later: view Bool, m: view I64) -> Result<Flow, Diag> with no_io {
     var out = NoFlow();
     match p.From {
         Some(l) => {
@@ -906,8 +936,8 @@ pub fn FlowFrom(c: view Checker, p: view Provenance, who: view List<Who>, m: vie
     }
     match p.Later {
         Some(l) => {
-            Drop(Origins(c, l, who, m)?);
-            return Err(c.Diag(m, l[0].Span, "NX-E0102", "`result_from` habla de lo que da un trabajo `async` al acabar, y aquí no hay ninguno").With("de lo que se devuelve directamente se dice `from({l[0].Name})`"));
+            out.Later = Some(Origins(c, l, who, m)?);
+            if not later and not l.IsEmpty() { return Err(c.Diag(m, l[0].Span, "NX-E0102", "`result_from` habla de lo que da un trabajo `async` al acabar, y aquí no hay ninguno").With("de lo que se devuelve directamente se dice `from({l[0].Name})`")); }
         },
         None => {}
     }
@@ -920,6 +950,25 @@ pub fn FlowFrom(c: view Checker, p: view Provenance, who: view List<Who>, m: vie
         edit out.Retains.Push(Retained(o, d));
     }
     return Ok(out);
+}
+// ¿Hay un trabajo `async` en lo que se devuelve?
+pub fn GivesFuture(c: view Checker, t: view I64) -> Bool with no_io {
+    match c.Types.All[t] {
+        Ty.Future(_, _, _) => { return true; },
+        Ty.List(e) => { return GivesFuture(c, e); },
+        Ty.Adt(_, a) => { for x in a { if GivesFuture(c, x) { return true; } } return false; },
+        _ => { return false; }
+    }
+}
+// El mismo tipo, con sus trabajos `async` pudiendo tener algo prestado.
+pub fn Holding(c: edit Checker, t: view I64) -> I64 with no_io {
+    let ty = c.Types.All[t];
+    match ty {
+        Ty.Future(e, _, p) => { let x = Holding(edit c, e); return edit c.Types.Add(Ty.Future(x, true, p)); },
+        Ty.List(e) => { let x = Holding(edit c, e); return edit c.Types.Add(Ty.List(x)); },
+        Ty.Adt(a, xs) => { var out: List<I64> = []; for x in xs { edit out.Push(Holding(edit c, x)); } return edit c.Types.Add(Ty.Adt(a, out)); },
+        _ => { return t; }
+    }
 }
 
 fn FindWho(c: view Checker, n: view Ident, who: view List<Who>, m: view I64) -> Result<I64, Diag> {
@@ -1066,8 +1115,9 @@ pub fn BoundFrom(c: edit Checker, b: view Bound, e: view Env) -> Result<RBound, 
                     }
                 }, x.Params[i].Mode));
             }
-            let ret = TypeOf(edit c, x.Ret, e)?;
-            let flow = FlowFrom(c, x.Origins, who, e.Module)?;
+            var ret = TypeOf(edit c, x.Ret, e)?;
+            let flow = FlowFrom(c, x.Origins, who, GivesFuture(c, ret), e.Module)?;
+            if flow.From.IsSome() { ret = Holding(edit c, ret); }
             return Ok(RBound.Call(CallRule(x.Calls, ps, ret, types.MaskOf(x.With), types.Ops(x.With, ["create", "copy", "drop"]), flow)));
         },
         Bound.Trait(t) => {
@@ -1132,7 +1182,7 @@ pub fn GenericArgs(c: edit Checker, owner: view I64, skip: view I64, args: view 
             TypeKind.Named(n, x) => {
                 match names.IndexOf(n.Name) {
                     Some(k) => {
-                        if kinds[k] < 0 {
+                        if kinds[k] < 0 and not (c.Special.Table >= 0 and c.Adts[c.Special.Table].Owner == owner and n.Name == "layout") {
                             return Err(c.Diag(e.Module, n.Span, "NX-E0102", "`{n.Name}` es un tipo: se escribe sin su nombre"));
                         }
                         i = k;
@@ -1167,9 +1217,20 @@ pub fn GenericArgs(c: edit Checker, owner: view I64, skip: view I64, args: view 
         }
     }
     if have < names.Len() {
-        return Err(c.Diag(e.Module, span, "NX-E0102", "`{what}` lleva {names.Len()} argumentos de tipo y hay {have}"));
+        // De una función pueden faltar al final las regiones: las dicen los argumentos.
+        var rest = not slot[0..<have].Contains(-1);
+        for i in skip + have..<all {
+            var open = false;
+            for b in c.Owners[owner].Bounds[i] { match b { RBound.Trait(t, _, _) => { if t == c.Special.Region { open = true; } }, _ => {} } }
+            rest = rest and open;
+        }
+        var ofType = false;
+        for a in c.Adts { if a.Owner == owner { ofType = true; } }
+        // Dentro de una región, un tipo que cuelga de una es de esa si no dice otra cosa.
+        if rest and ofType and c.RegionHere >= 0 { for i in have..<names.Len() { slot[i] = c.RegionHere; } have = names.Len(); }
+        if have < names.Len() and not (rest and not ofType) { return Err(c.Diag(e.Module, span, "NX-E0102", "`{what}` lleva {names.Len()} argumentos de tipo y hay {have}")); }
     }
-    return Ok(Generics(slot, left));
+    return Ok(Generics(slot[0..<have], left));
 }
 
 // El valor de un parámetro constante de tipo `kind`.
@@ -1294,6 +1355,14 @@ fn FindLang(c: edit Checker) {
             _ => {}
         }
     }
+}
+fn FindSpecial(c: edit Checker) {
+    var out: List<I64> = [];
+    for x in [["table", "Table"], ["table", "UniqueTableView"], ["table", "Soa"], ["table", "TableLayout"], ["memory", "RegionList"], ["mem", "RawHandle"], ["memory", "Region"], ["mem", "RawAllocation"], ["task", "Mutex"], ["task", "Group"], ["task", "TaskHandle"], ["task", "TaskOutcome"]] {
+        let m = c.StdModule(x[0]);
+        edit out.Push(if m < 0 then -1 else TypeOrTrait(c, m, x[1]));
+    }
+    c.Special = check.Special(out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[7], out[8], out[9], out[10], out[11]);
 }
 
 fn ResolveUses(c: edit Checker) -> Result<(), Diag> {
@@ -1621,11 +1690,19 @@ pub fn TypeOf(c: edit Checker, t: view Type, e: view Env) -> Result<I64, Diag> w
         TypeKind.Int(_, _) or TypeKind.Bool(_) => {
             return Err(c.Diag(m, t.Span, "NX-E0102", "aquí va un tipo, no un valor"));
         },
-        TypeKind.Dyn(_) => {
-            return Err(c.Outside(m, t.Span, "dyn"));
+        TypeKind.Dyn(bs) => {
+            var out: List<RBound> = [];
+            for b in bs { edit out.Push(BoundFrom(edit c, b, e)?); }
+            dynamic.Use(edit c, out, m, t.Span)?;
+            return Ok(dynamic.Make(edit c, out));
         },
-        TypeKind.Work(_, _) => {
-            return Err(c.Outside(m, t.Span, "async"));
+        TypeKind.Work(x, w) => {
+            let of = TypeOf(edit c, x[0], e)?;
+            let ty = c.Types.All[of];
+            match ty {
+                Ty.Future(r, held, _) => { return Ok(edit c.Types.Add(Ty.Future(r, held, types.Ops(Some(w), ["create", "resume", "cancel", "drop"])))); },
+                _ => { return Err(c.Diag(m, w.Span, "NX-E0102", "este contrato es el de un trabajo `async`, y esto es `{c.Name(of)}`")); }
+            }
         },
         TypeKind.Named(n, _) => {
             return Err(c.Diag(m, n.Span, "NX-E0102", "aquí no hay ningún parámetro `{n.Name}`"));
@@ -1702,7 +1779,9 @@ fn PathType(c: edit Checker, t: view Type, p: view List<Ident>, args: view List<
                 return Ok(edit c.MkList(x));
             }
             if n == "Future" {
-                return Err(c.Outside(m, t.Span, "async"));
+                if args.Len() != 1 { return Err(c.Diag(m, t.Span, "NX-E0102", "`Future` lleva 1 argumento de tipo, lo que dará, y hay {args.Len()}")); }
+                let x = TypeOf(edit c, args[0], e)?;
+                return Ok(edit c.Types.Add(Ty.Future(x, false, [])));
             }
         }
     }
@@ -1818,7 +1897,7 @@ fn CheckLayouts(c: edit Checker) -> Result<(), Diag> {
 fn WalkLayout(c: edit Checker, t: view I64, state: edit Map<I64, Bool>) -> Result<(), Diag> {
     let a = c.Types.Adt(t);
     // `Shared` guarda un puntero, como una lista.
-    if a < 0 or a == c.Shared or state.GetOr(t, false) {
+    if a < 0 or a == c.Shared or a == c.Special.Common or state.GetOr(t, false) {
         return Ok(());
     }
     if state.Has(t) or c.Types.TooDeep(t) {
@@ -1870,3 +1949,5 @@ fn CheckGrowth(c: edit Checker, a: view I64) -> Result<(), Diag> {
     }
     return Ok(());
 }
+
+fn TypeOrTrait(c: view Checker, m: view I64, n: view String) -> I64 { return match (c.ItemOf(m, n)).Item { Item.Adt(a) or Item.Trait(a) => { value: a; }, _ => { value: -1; } }; }

@@ -1,6 +1,7 @@
 // Dónde vive el marco de cada función `async` que se llama: prepararla no reserva. Va dentro de quien la llama, en un hueco de su propio marco o de
 // su pila, si el trabajo no sale de ahí. Reserva quien se lo lleva a un sitio que no sabe cuánto mide, y quien se llama a sí mismo. Lo decide la IR,
 // una vez, y es el último dato de `MakeFuture`: `src/frames.rs`.
+use std.core.FillList;
 use package.ir;
 use package.ir.{Arg, Func, Inst, Opnd, Use};
 use package.check.Checker;
@@ -115,7 +116,8 @@ fn Settled(c: view Checker, f: edit Func, stays: edit Stays) {
     let look = edit stays.Walk(c, f, NewMap());
     var cells: List<List<I64>> = [];
     for pc in 0..<f.Code.Len() {
-        match f.Code[pc] {
+        let i = f.Code[pc];
+        match i {
             Inst.MakeFuture(l, g, a, _) => {
                 var cell = -1;
                 if not look.Out.Has(pc) {
@@ -168,12 +170,14 @@ pub fn Settle(c: edit Checker, p: view ir.Program) with no_io {
             for l in c.Funcs[k][0].Locals { own += if l.IsRef then 8 else (p.Layout(l.Type).Size + 7) / 8 * 8; }
             var cells: Map<I64, I64> = NewMap();
             for pc in 0..<c.Funcs[k][0].Code.Len() {
-                match c.Funcs[k][0].Code[pc] {
+                let i = c.Funcs[k][0].Code[pc];
+                match i {
                     Inst.MakeFuture(l, g, a, cell) => {
                         if cell < 0 { continue; }
                         if state[g] != 2 or size[g] > most { c.Funcs[k][0].Code[pc] = Inst.MakeFuture(l, g, a, -1); continue; }
                         let have = cells.GetOr(cell, 0);
-                        edit cells.Set(cell, if have > size[g] then have else size[g]);
+                        let more = size[g];
+                        edit cells.Set(cell, if have > more then have else more);
                     },
                     _ => {}
                 }
