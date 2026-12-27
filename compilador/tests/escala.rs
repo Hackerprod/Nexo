@@ -18,14 +18,14 @@ use std::time::{Duration, Instant};
 const NEXO: &str = env!("CARGO_BIN_EXE_nexo");
 
 /// Un proyecto en su carpeta, con su propia caché.
-struct Project { dir: PathBuf, main: &'static str, unit: Option<usize> }
+struct Project { dir: PathBuf, main: &'static str, unit: Option<usize>, nexo: PathBuf }
 
 impl Project {
     fn new(name: &str) -> Project {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("escala").join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        Project { dir, main: "main.n", unit: None }
+        Project { dir, main: "main.n", unit: None, nexo: NEXO.into() }
     }
     fn write(&self, file: &str, text: &str) {
         let path = self.dir.join(file);
@@ -40,7 +40,7 @@ impl Project {
         before
     }
     fn command(&self, args: &[&str]) -> Command {
-        let mut c = Command::new(NEXO);
+        let mut c = Command::new(&self.nexo);
         c.current_dir(&self.dir).env("NEXO_CACHE", self.dir.join("cache")).args(args);
         if let Some(n) = self.unit { c.env("NEXO_UNIT", n.to_string()); }
         c
@@ -372,4 +372,66 @@ fn measure() {
         println!("- Lo ya compilado: {} partes, {} MB.", objects.len(), size >> 20);
         let _ = std::fs::remove_dir_all(&p.dir);
     }
+}
+
+/// Este compilador contra otro, `NEXO_OTRO=ruta`, con las mismas entradas y por turnos: primero uno y luego el otro, y a la vuelta
+/// siguiente al revés. Con ella se cierra cada pieza del compilador en Nexo (`docs/proposals/autoalojamiento-plan.md`, §4.2): mediana y
+/// p95 hasta 1,2 veces los de la referencia, que es `NEXO_OTRO`, y memoria hasta 1,3.
+///
+///     NEXO_OTRO=/ruta/nexo cargo test --release --test escala against -- --ignored --nocapture
+///
+/// `NEXO_MEDIDA=completa` añade el programa de 100.000 líneas y las construcciones optimizadas.
+#[test]
+#[ignore = "es una medida entre dos compiladores: necesita NEXO_OTRO"]
+fn against_another() {
+    let other = std::fs::canonicalize(std::env::var("NEXO_OTRO").expect("falta NEXO_OTRO")).unwrap();
+    let full = std::env::var("NEXO_MEDIDA").is_ok_and(|v| v == "completa");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let folder = |from: &str| -> Vec<(String, String)> {
+        let mut all: Vec<_> = std::fs::read_dir(root.join(from)).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "n")).collect();
+        all.sort();
+        all.iter().map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read_to_string(p).unwrap())).collect()
+    };
+    // El nombre, sus archivos, el principal y cuántas vueltas.
+    let mut programs = vec![("envíos", folder("ejemplos/validacion/envios"), "main.n", 40), ("transacciones", folder("medidas/velocidad/transacciones"), "otra.n", 40), ("sintético, 10.000 líneas", Corpus::new(10_000).files, "main.n", 40)];
+    if full { programs.push(("sintético, 100.000 líneas", Corpus::new(100_000).files, "main.n", 20)); }
+    println!("\n| Programa | Operación | Veces | Mediana | Otro | × | p95 | Otro | × | MB | Otro | × |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    let mut worst = (0f64, 0f64, 0f64);
+    for (i, (name, files, main, rounds)) in programs.into_iter().enumerate() {
+        let both: Vec<Project> = [PathBuf::from(NEXO), other.clone()].into_iter().enumerate().map(|(k, nexo)| {
+            let mut p = Project::new(&format!("contra-{i}-{k}"));
+            for (f, text) in &files { p.write(f, text); }
+            (p.nexo, p.main) = (nexo, main);
+            p
+        }).collect();
+        // El archivo que se cambia: el más largo que no sea el principal, y por qué línea.
+        let touched = files.iter().filter(|f| files.len() == 1 || f.0 != main).max_by_key(|f| f.1.len()).unwrap();
+        let tries = |n: usize| if full { n } else { n.div_ceil(2) };
+        let mut kinds: Vec<(&str, usize, &[&str], bool, bool)> = vec![
+            ("comprobar tras un cambio", tries(rounds), &["check"], false, true),
+            ("construir desde cero", tries(rounds / 2), &["build", "-o", "programa.exe", "--debug"], true, false),
+            ("construir tras un cambio", tries(rounds), &["build", "-o", "programa.exe", "--debug"], false, true),
+        ];
+        if full { kinds.push(("construir optimizado", if rounds < 40 { 2 } else { 10 }, &["build", "-o", "programa.exe"], true, false)); }
+        for (what, count, args, clean, change) in kinds {
+            let mut t = [Times::default(), Times::default()];
+            for n in 0..count {
+                for k in [n % 2, 1 - n % 2] {
+                    let p = &both[k];
+                    if clean { let _ = std::fs::remove_dir_all(p.dir.join("cache")); }
+                    if change { p.write(&touched.0, &format!("// Vuelta {n}.\n{}", touched.1)); }
+                    let (code, said) = t[k].run(p, &[&args[..1], &[main], &args[1..]].concat());
+                    assert_eq!(code, Some(0), "{name}, {what}: {said}");
+                }
+            }
+            if args[0] == "build" { assert_eq!(both[0].result(), both[1].result(), "{name}, {what}"); }
+            let [a, b] = &t;
+            let times = (a.at(0.5) / b.at(0.5), a.at(0.95) / b.at(0.95), a.memory / b.memory.max(1.0));
+            worst = (worst.0.max(times.0), worst.1.max(times.1), worst.2.max(times.2));
+            println!("{}", format!("| {name} | {what} | {count} | {:.0} ms | {:.0} ms | {:.2} | {:.0} ms | {:.0} ms | {:.2} | {:.0} | {:.0} | {:.2} |", a.at(0.5), b.at(0.5), times.0, a.at(0.95), b.at(0.95), times.1, a.memory, b.memory, times.2).replace('.', ","));
+        }
+        for p in &both { let _ = std::fs::remove_dir_all(&p.dir); }
+    }
+    println!("\nLo peor: {:.2} veces la mediana, {:.2} el p95 y {:.2} la memoria.", worst.0, worst.1, worst.2);
+    if std::env::var_os("NEXO_LIMITE").is_some() { assert!(worst.0 <= 1.2 && worst.1 <= 1.2 && worst.2 <= 1.3, "se pasa del límite"); }
 }
