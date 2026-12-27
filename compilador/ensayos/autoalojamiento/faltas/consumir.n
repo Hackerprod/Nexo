@@ -1,0 +1,10 @@
+// Falta en la biblioteca: gastar una lista elemento a elemento. `move xs` en un `for` presta cada uno.
+struct Item { Name: String; }
+
+fn Main() {
+    var xs: List<Item> = [];
+    edit xs.Push(Item("a"));
+    var ys: List<Item> = [];
+    for x in move xs { edit ys.Push(move x); }
+    Print(ys.Len());
+}

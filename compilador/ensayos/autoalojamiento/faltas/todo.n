@@ -1,0 +1,4 @@
+// Falta: traer todos los nombres de un módulo. No bloquea: se escriben uno a uno.
+use std.json.*;
+
+fn Main() { Print("x"); }

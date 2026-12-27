@@ -1,0 +1,160 @@
+// La forma de `check.rs` y `lower.rs`: un estado grande que cambia (`Checker`), otro por función (`Lower`) que lo usa sin parar, tipos que
+// se guardan una sola vez y declaraciones compartidas que se leen mientras se cambia todo lo demás. Resuelve nombres y tipos por encima.
+use super.ast.{Arm, Block, Bound, Closure, Decl, Expr, ExprKind, FnDecl, PatKind, Pattern, Stmt, StmtKind, StrPart, Type, TypeKind};
+use std.shared.{Shared};
+
+@derive(PartialEq, Hash)
+enum Ty { Unknown, Unit, Path(String, List<I64>), Named(String, I64), Number(Bool, U64), Flag(Bool), Dyn(List<I64>) }
+
+struct FnInfo { Decl: Shared<FnDecl>; Owner: I64; }
+pub struct Checker { Types: List<Ty>; Ids: Map<Ty, I64>; Fns: List<FnInfo>; ByName: Map<String, I64>; Calls: Map<String, I64>; pub Lines: I64; pub Known: I64; pub Free: I64; pub Closures: I64; }
+struct Var { Name: String; Type: I64; Slot: I64; }
+struct Lower { Vars: List<Var>; Code: List<I64>; Next: I64; Depth: I64; }
+
+pub fn New() -> Checker with no_io { return Checker([], NewMap<Ty, I64>(), [], NewMap<String, I64>(), NewMap<String, I64>(), 0, 0, 0, 0); }
+
+extend Checker {
+    fn Add(self: edit, t: move Ty) -> I64 {
+        match self.Ids.Get(t) { Some(i) => { return i; }, None => {} }
+        let i = self.Types.Len();
+        edit self.Types.Push(t);
+        edit self.Ids.Set(move t, i);
+        return i;
+    }
+    fn Type(self: edit, t: view Type) -> I64 {
+        return match t.Kind {
+            TypeKind.Unit => { value: edit self.Add(Ty.Unit); },
+            TypeKind.Path(p, a) => {
+                var name = p[0].Name;
+                for i in 1..<p.Len() { edit name.Append("."); edit name.Append(p[i].Name); }
+                var args: List<I64> = [];
+                for x in a { edit args.Push(edit self.Type(x)); }
+                value: edit self.Add(Ty.Path(move name, move args));
+            },
+            TypeKind.Named(n, x) => { let i = edit self.Type(x[0]); value: edit self.Add(Ty.Named(n.Name, i)); },
+            TypeKind.Int(neg, n) => { value: edit self.Add(Ty.Number(neg, n)); },
+            TypeKind.Bool(b) => { value: edit self.Add(Ty.Flag(b)); },
+            TypeKind.Dyn(bs) => {
+                var ids: List<I64> = [];
+                for b in bs { match b { Bound.Trait(x) => { edit ids.Push(edit self.Type(x)); }, Bound.Call(c) => { edit ids.Push(edit self.Type(c.Ret)); } } }
+                value: edit self.Add(Ty.Dyn(move ids));
+            },
+            TypeKind.Work(x, _) => { value: edit self.Type(x[0]); }
+        };
+    }
+    fn Declare(self: edit, f: move FnDecl, owner: view I64) {
+        edit self.ByName.Set(f.Name.Name, self.Fns.Len());
+        edit self.Fns.Push(FnInfo(Shared(move f), owner));
+    }
+    pub fn Program(self: edit, decls: move List<Decl>) with no_io {
+        var rest = move decls;
+        edit rest.Reverse();
+        while true {
+            match edit rest.Pop() {
+                None => { break; },
+                Some(move d) => {
+                    match move d {
+                        Decl.Fn(move f) => { edit self.Declare(move f, 0); },
+                        Decl.Extend(t, move ms) => { let owner = edit self.Type(t); var all = move ms; edit all.Reverse(); while true { match edit all.Pop() { Some(move m) => { edit self.Declare(move m, owner); }, None => { break; } } } },
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    pub fn Bodies(self: edit) with no_io {
+        for i in 0..<self.Fns.Len() {
+            // Una copia de la cuenta, no de la función: `self` queda libre mientras se lee.
+            let f = self.Fns[i].Decl;
+            var low = Lower([], [], 0, 0);
+            for p in f.Value.Params { let t = match p.Type { Some(x) => { value: edit self.Type(x); }, None => { value: self.Fns[i].Owner; } }; edit low.Bind(p.Name.Name, t); }
+            match f.Value.Body { Some(b) => { edit low.Block(edit self, b); }, None => {} }
+            self.Lines += low.Code.Len();
+        }
+    }
+    pub fn Report(self: view) -> String with no_io { return "{self.Types.Len()} tipos, {self.Fns.Len()} funciones, {self.Lines} instrucciones, {self.Known} conocidos, {self.Free} sueltos, {self.Closures} closures, {self.Calls.Len()} llamadas distintas"; }
+}
+
+extend Lower {
+    fn Bind(self: edit, name: view String, t: view I64) { edit self.Vars.Push(Var(name, t, self.Next)); self.Next += 1; }
+    fn Emit(self: edit, op: view I64) { edit self.Code.Push(op); }
+    fn Find(self: view, name: view String) -> I64 {
+        var i = self.Vars.Len() - 1;
+        while i >= 0 { if self.Vars[i].Name == name { return self.Vars[i].Slot; } i -= 1; }
+        return -1;
+    }
+    fn Block(self: edit, c: edit Checker, b: view Block) {
+        let mark = self.Vars.Len();
+        for s in b.Stmts { edit self.Stmt(edit c, s); }
+        while self.Vars.Len() > mark { let _v = edit self.Vars.Pop(); }
+    }
+    fn Exprs(self: edit, c: edit Checker, v: view List<Expr>) { for e in v { edit self.Expr(edit c, e); } }
+    fn Arms(self: edit, c: edit Checker, arms: view List<Arm>) {
+        for a in arms {
+            let mark = self.Vars.Len();
+            edit self.Pattern(edit c, a.Pat);
+            match a.Guard { Some(g) => { edit self.Expr(edit c, g); }, None => {} }
+            edit self.Block(edit c, a.Body);
+            while self.Vars.Len() > mark { let _v = edit self.Vars.Pop(); }
+        }
+    }
+    fn Pattern(self: edit, c: edit Checker, p: view Pattern) {
+        match p.Kind {
+            PatKind.Bind(_, n) => { edit self.Bind(n.Name, 0); },
+            PatKind.Ctor(_, args) => { for a in args { edit self.Pattern(edit c, a); } },
+            _ => {}
+        }
+        edit self.Emit(1);
+    }
+    fn Stmt(self: edit, c: edit Checker, s: view Stmt) {
+        match s.Kind {
+            StmtKind.Let(_, n, t, v) => { edit self.Expr(edit c, v); let ty = match t { Some(x) => { value: edit c.Type(x); }, None => { value: 0; } }; edit self.Bind(n.Name, ty); },
+            StmtKind.Assign(a, b) => { edit self.Expr(edit c, b); edit self.Expr(edit c, a); },
+            StmtKind.Compound(_, a, b, _) => { edit self.Expr(edit c, a); edit self.Expr(edit c, b); },
+            StmtKind.Return(v) => { match v { Some(e) => { edit self.Expr(edit c, e); }, None => {} } },
+            StmtKind.Value(e) => { edit self.Expr(edit c, e); },
+            StmtKind.Yield(e) => { edit self.Expr(edit c, e); },
+            StmtKind.If(e, a, b) => { edit self.Expr(edit c, e); edit self.Block(edit c, a); match b { Some(x) => { edit self.Block(edit c, x); }, None => {} } },
+            StmtKind.While(e, b) => { edit self.Expr(edit c, e); edit self.Block(edit c, b); },
+            StmtKind.For(_, n, i, b) => { edit self.Expr(edit c, i); edit self.Bind(n.Name, 0); edit self.Block(edit c, b); let _v = edit self.Vars.Pop(); },
+            StmtKind.Match(e, a) => { edit self.Expr(edit c, e); edit self.Arms(edit c, a); },
+            StmtKind.Region(n, e, _, b) => { edit self.Expr(edit c, e); edit self.Bind(n.Name, 0); edit self.Block(edit c, b); let _v = edit self.Vars.Pop(); },
+            StmtKind.Guard(e, n, b) => { edit self.Expr(edit c, e); edit self.Bind(n.Name, 0); edit self.Block(edit c, b); let _v = edit self.Vars.Pop(); },
+            StmtKind.Block(b) => { edit self.Block(edit c, b); },
+            StmtKind.Expr(e) => { edit self.Expr(edit c, e); },
+            _ => {}
+        }
+        edit self.Emit(2);
+    }
+    fn Expr(self: edit, c: edit Checker, e: view Expr) {
+        match e.Kind {
+            ExprKind.Name(n) => { let at = self.Find(n); if at >= 0 { c.Known += 1; edit self.Emit(at); } else if c.ByName.Has(n) { c.Known += 1; } else { c.Free += 1; } },
+            ExprKind.Str(ps) => { for p in ps { match p { StrPart.Hole(x) => { edit self.Expr(edit c, x); }, _ => {} } } },
+            ExprKind.Generic(x, ts) => { edit self.Exprs(edit c, x); for t in ts { let _t = edit c.Type(t); } },
+            ExprKind.List(v) => { edit self.Exprs(edit c, v); },
+            ExprKind.Field(x, n) => { edit self.Exprs(edit c, x); edit c.Calls.EditOr(n.Name, 0, fn(k: edit) { k += 1; }); },
+            ExprKind.Index(x, i) => { edit self.Exprs(edit c, x); edit self.Exprs(edit c, i); },
+            ExprKind.Call(x, a) => { edit self.Exprs(edit c, x); for y in a { edit self.Expr(edit c, y.Value); } },
+            ExprKind.Access(_, x) => { edit self.Exprs(edit c, x); },
+            ExprKind.Try(x) => { edit self.Exprs(edit c, x); },
+            ExprKind.Await(x) => { edit self.Exprs(edit c, x); },
+            ExprKind.Neg(x) => { edit self.Exprs(edit c, x); },
+            ExprKind.Not(x) => { edit self.Exprs(edit c, x); },
+            ExprKind.Bin(_, x, _) => { edit self.Exprs(edit c, x); },
+            ExprKind.Range(x, _) => { edit self.Exprs(edit c, x); },
+            ExprKind.If(x, a, b) => { edit self.Exprs(edit c, x); edit self.Block(edit c, a); edit self.Block(edit c, b); },
+            ExprKind.Match(x, a) => { edit self.Exprs(edit c, x); edit self.Arms(edit c, a); },
+            ExprKind.Closure(v) => { for x in v { edit self.Closure(edit c, x); } },
+            _ => {}
+        }
+        edit self.Emit(3);
+    }
+    // El cuerpo de una closure es otra función, con las variables de fuera a la vista.
+    fn Closure(self: edit, c: edit Checker, x: view Closure) {
+        c.Closures += 1;
+        var inner = Lower(self.Vars, [], self.Next, self.Depth + 1);
+        for p in x.Params { let t = match p.Type { Some(y) => { value: edit c.Type(y); }, None => { value: 0; } }; edit inner.Bind(p.Name.Name, t); }
+        edit inner.Block(edit c, x.Body);
+        c.Lines += inner.Code.Len();
+    }
+}

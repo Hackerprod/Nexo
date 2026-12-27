@@ -1,0 +1,11 @@
+// Falta en el lenguaje: varios casos en un mismo brazo. Es sintaxis nueva, así que se pregunta antes.
+enum Op { Add(I64), Sub(I64), Nop }
+
+fn Value(op: view Op) -> I64 {
+    match op {
+        Op.Add(x) or Op.Sub(x) => { return x; },
+        Op.Nop => { return 0; },
+    }
+}
+
+fn Main() { Print(Value(Op.Add(3))); }

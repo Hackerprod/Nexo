@@ -1,0 +1,13 @@
+// Falta en la biblioteca: cambiar el error de un Result sin escribir el match entero.
+use std.parse;
+
+enum Fail { Bad(I64) }
+
+fn Read(s: view String) -> Result<I64, Fail> {
+    let n = parse.I64(s).MapErr(fn(e: view I64) -> Fail { return Fail.Bad(e); })?;
+    return Ok(n);
+}
+
+fn Main() {
+    match Read("x") { Ok(n) => { Print(n); }, Err(_) => { Print("mal"); } }
+}

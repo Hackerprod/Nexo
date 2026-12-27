@@ -1,0 +1,5 @@
+// Falta: enteros de 128 bits. No bloquea: el lexer de prueba usa signo y U64.
+fn Main() {
+    let x: I128 = 1;
+    Print(x);
+}

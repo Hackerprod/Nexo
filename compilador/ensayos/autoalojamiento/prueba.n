@@ -5,6 +5,7 @@ mod ast;
 mod diag;
 mod dump;
 mod lex;
+mod nombres;
 mod parse;
 use std.cli;
 use std.fs;
@@ -17,6 +18,7 @@ fn Main() -> Result<(), I64> {
     var sources: List<String> = [];
     let names = fs.ReadLines(cli.Require(1)?)?;
     for n in names { edit sources.Push(fs.ReadText(n)?); }
+    if what == "nombres" { return Names(sources, numbers.I64(cli.Require(2)?)?); }
     if what == "medir" { return Measure(sources, numbers.I64(cli.Require(2)?)?); }
     var out = Out("");
     for i in 0..<names.Len() {
@@ -56,5 +58,24 @@ fn Measure(sources: view List<String>, times: view I64) -> Result<(), I64> {
         if round == 0 or end - middle < bestParse { bestParse = end - middle; }
     }
     Print("{bytes} {tokens} {decls} {bestLex} {bestParse}");
+    return Ok(());
+}
+
+fn Names(sources: view List<String>, times: view I64) -> Result<(), I64> {
+    var best = 0;
+    var said = "";
+    for round in 0..<times {
+        var trees: List<parse.Parsed> = [];
+        for s in sources { match lex.LexAll(0, s) { Ok(move t) => { edit trees.Push(parse.ParseAll(0, move t)); }, Err(_) => {} } }
+        edit trees.Reverse();
+        let start = time.Ticks();
+        var c = nombres.New();
+        while true { match edit trees.Pop() { Some(move p) => { edit c.Program(p.Decls); }, None => { break; } } }
+        edit c.Bodies();
+        let spent = time.Ticks() - start;
+        said = c.Report();
+        if round == 0 or spent < best { best = spent; }
+    }
+    Print("{said}: {best / 1000} us");
     return Ok(());
 }

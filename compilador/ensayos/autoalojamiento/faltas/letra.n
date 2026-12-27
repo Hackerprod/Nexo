@@ -1,0 +1,4 @@
+// Falta en la biblioteca: saber si un carácter que no es ASCII es una letra.
+fn Main() {
+    for c in "µa".Scalars() { Print(c.IsLetter()); }
+}

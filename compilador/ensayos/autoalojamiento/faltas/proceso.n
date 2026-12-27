@@ -1,0 +1,4 @@
+// Falta en la biblioteca: lanzar el compilador de C y leer lo que dice.
+use std.process;
+
+fn Main() { Print("x"); }

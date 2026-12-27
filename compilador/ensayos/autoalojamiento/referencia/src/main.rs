@@ -5,6 +5,7 @@ use std::time::Instant;
 
 mod inst;
 mod irtext;
+mod nombres;
 
 struct Out(String);
 fn num(x: f64) -> String { format!("{x:?}") }
@@ -219,6 +220,19 @@ fn run() {
     if a[1] == "mover" { return movers(&a[2], &a[3], &a[4], a[5].parse().unwrap()); }
     let names: Vec<String> = std::fs::read_to_string(&a[2]).unwrap().lines().map(str::to_owned).collect();
     let sources: Vec<String> = names.iter().map(|n| std::fs::read_to_string(n).unwrap()).collect();
+    if a[1] == "nombres" {
+        let (mut best, mut said) = (u128::MAX, String::new());
+        for _ in 0..a[3].parse().unwrap() {
+            let trees: Vec<_> = sources.iter().filter_map(|s| lex::lex_all(0, s).ok()).map(|t| parse::parse_all(0, t).0).collect();
+            let start = Instant::now();
+            let mut c = nombres::Checker::default();
+            for t in trees { c.program(t); }
+            c.bodies();
+            best = best.min(start.elapsed().as_nanos());
+            said = c.report();
+        }
+        return println!("{said}: {} us", best / 1000);
+    }
     if a[1] == "medir" { return measure(&sources, a[3].parse().unwrap()); }
     let mut out = Out(String::new());
     for (n, s) in names.iter().zip(&sources) {

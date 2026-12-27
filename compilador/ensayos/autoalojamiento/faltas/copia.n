@@ -1,0 +1,15 @@
+// Trampa de velocidad, no falta: sacar un campo a una variable copia todo lo que cuelga de él, sin decir nada.
+// `nexo check --costs copia.n` lo enseña.
+struct Func { Name: String; Code: List<I64>; }
+struct Program { Funcs: List<Func>; }
+
+fn First(p: view Program) -> I64 {
+    let f = p.Funcs[0];
+    return f.Code.Len();
+}
+
+fn Main() {
+    var p = Program([]);
+    edit p.Funcs.Push(Func("a", [1, 2, 3]));
+    Print(First(p));
+}
