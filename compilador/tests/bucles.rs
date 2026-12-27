@@ -94,6 +94,16 @@ fn it_fails_in_its_turn() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// El C es la clave de lo ya compilado: el mismo programa da siempre el mismo. Aquí se juntan dos caminos que dejan dos locales a la vez.
+#[test]
+fn the_c_is_always_the_same() {
+    let text = "fn F(a: view List<I64>, b: view List<I64>, n: view I64) -> I64 { var s = 1; var t = 1; var u = 0; for i in 0..<n { if a[i] > 3 { s = a[i]; t = b[i]; } u = s * t; } return u; }
+fn Main() { Print(F([1, 5, 2], [3, 4, 5], 3)); }";
+    let c = || nexo::cgen::generate(&nexo::check::compile("p.n", text, true).ok().unwrap());
+    let first = c();
+    assert!((0..20).all(|_| c() == first));
+}
+
 #[test]
 fn quick_loops_change_nothing() {
     let (first, count, data) = (number("NEXO_SEMILLA", 1), number("NEXO_FUZZ", 8), number("NEXO_DATOS", 40));
