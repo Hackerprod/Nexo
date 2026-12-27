@@ -41,7 +41,7 @@ fn Show(t: view Tok) -> String {
         Tok.Name(n) => { value: "`{n}`"; },
         Tok.Kw(k) => { value: "la palabra reservada `{k}`"; },
         Tok.Int(n) => { value: "`{n}`"; },
-        Tok.Float(n) => { value: "`{n}`"; },
+        Tok.Float(n) => { let t = "{n}"; value: if t.EndsWith(".0") then "`{(t.SliceBytes(0, t.ByteLen() - 2)).Or(t)}`" else "`{t}`"; },
         Tok.Str(_) => { value: "un texto"; },
         Tok.Sym(s) => { value: "`{s}`"; },
         Tok.Eof => { value: "el final"; }

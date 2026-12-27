@@ -451,7 +451,7 @@ fn Carries(c: view Checker, t: view I64, k: view I64) -> Bool {
     }
 }
 // ¿Calcula esta función una lista constante?
-fn IsTable(c: view Checker, f: view I64) -> Bool { for k in c.Consts { if k.Func == f { return c.Types.IsList(k.Type); } } return false; }
+fn IsTable(c: view Checker, f: view I64) -> Bool { for k in c.Consts { if k.Func == f { let e = c.Items(k.Type); return not c.IsSlice(k.Type) and e >= 0 and (c.Types.Scalar(e) or e == types.string); } } return false; }
 fn OnSelf(c: view Checker, f: view I64) -> Bool { let d = c.Fns[f].Decl; return not d.Value.Params.IsEmpty() and d.Value.Params[0].Name.Name == "self"; }
 // Los argumentos de tipo dados a `f`, y los que faltan por saber.
 fn Padded(c: view Checker, f: view I64, given: view List<I64>) -> List<I64> { var out = given; while out.Len() < c.Owners[c.Fns[f].Owner].Names.Len() { edit out.Push(-1); } return out; }
@@ -475,7 +475,14 @@ fn Folded(c: view Checker, op: view BinOp, a: view Val, b: view Val, t: view I64
     return None;
 }
 // El trait que cumplen dos tipos distintos, si es uno que se pueda pedir con `dyn`: fuera de este trozo.
-fn Common(c: edit Checker, a: view I64, b: view I64) -> String { return ""; }
+// Un trait del programa que cumplen los dos: con él podrían ir en la misma lista.
+fn Common(c: edit Checker, a: view I64, b: view I64) -> String {
+    for t in 0..<c.Traits.Len() {
+        if not c.Modules[c.Traits[t].Module].Name.StartsWith("package") or not c.Traits[t].Assoc.IsEmpty() or c.Owners[c.Traits[t].Owner].Names.Len() != 1 { continue; }
+        if not (edit c.Conforms(a, t, [])).IsNo() and not (edit c.Conforms(b, t, [])).IsNo() { return c.Traits[t].Name; }
+    }
+    return "";
+}
 fn MethodHelp(n: view String, text: view Bool, list: view Bool, int: view Bool, all: view List<String>, fixed: view String) -> String {
     if text {
         match n {

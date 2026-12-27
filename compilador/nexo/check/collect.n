@@ -20,7 +20,7 @@ pub struct NamedArg { pub Name: Ident; pub Type: Type; }
 pub struct Generics { pub Args: List<I64>; pub Left: List<NamedArg>; }
 pub struct Who { pub Name: Option<String>; pub Mode: Mode; }
 
-fn AddItem(c: edit Checker, m: view I64, n: view Ident, it: view Item, public: view Bool) -> Result<(), Diag> {
+pub fn AddItem(c: edit Checker, m: view I64, n: view Ident, it: view Item, public: view Bool) -> Result<(), Diag> with no_io {
     let had = c.Modules[m].Items.Has(n.Name);
     edit c.Modules[m].Items.Set(n.Name, Named(it, public));
     if had { return Err(c.Diag(m, n.Span, "NX-E0104", "`{n.Name}` ya está declarado en este módulo")); }

@@ -11,6 +11,7 @@ use super.lex;
 use super.parse;
 use super.types;
 use super.types.{CallRule, Cap, Excess, Fixed, Flow, Moded, NoFlow, Origin, RBound, Retained, Ty, Types};
+use std.fs;
 use std.shared.{Shared};
 
 pub mod collect;
@@ -222,14 +223,55 @@ extend Checker {
         return Ok(());
     }
     // Comprueba un programa de un solo archivo, o con los módulos que ya estén en `decls`.
-    pub fn Run(self: edit, path: view String, text: view String) -> Result<(), Diag> with no_io {
+    pub fn Run(self: edit, path: view String, text: view String) -> Result<(), Diag> with unrestricted {
         var decls: List<ModDecl> = [];
         Drop(edit self.LoadStd("prelude", edit decls));
         Drop(edit self.NewModule("package", -1, path, text, edit decls));
-        for d in decls { match d.Decl { Decl.Mod(n, _, _, _) => { return Err(self.Outside(d.In, n.Span, "otro archivo")); }, _ => {} } }
+        edit self.LoadChildren(self.Modules.Len() - 1, path, edit decls)?;
         match edit self.Errors.Pop() { Some(move e) => { return Err(move e); }, None => {} }
         edit self.Define(move decls)?;
+        edit self.CheckMain()?;
         return edit self.Drain();
+    }
+    // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
+    fn LoadChildren(self: edit, m: view I64, path: view String, decls: edit List<ModDecl>) -> Result<(), Diag> {
+        var cut = 0;
+        for i in 0..<path.ByteLen() { if path.ByteAt(i) == 47 { cut = i + 1; } }
+        let dir = if self.Modules[m].Parent < 0 then (path.SliceBytes(0, cut)).Or("") else "{(path.SliceBytes(0, path.ByteLen() - 2)).Or(path)}/";
+        var mods: List<Decl> = [];
+        for d in decls { if d.In == m { match d.Decl { Decl.Mod(_, _, _, _) => { edit mods.Push(d.Decl); }, _ => {} } } }
+        var seen: List<String> = [];
+        for d in mods { match d { Decl.Mod(n, _, _, _) => {
+            if seen.Contains(n.Name) { return Err(self.Diag(m, n.Span, "NX-E1321", "el módulo `{n.Name}` ya está declarado").With("basta con un `mod`; para usarlo desde otro sitio, impórtalo con `use`")); }
+            edit seen.Push(n.Name);
+        }, _ => {} } }
+        for d in mods { match d { Decl.Mod(n, public, foreign, _) => {
+            if foreign { return Err(edit self.Outside(m, n.Span, "biblioteca de C")); }
+            let file = "{dir}{n.Name}.n";
+            let text = match fs.ReadText(file) { Ok(t) => { value: t; }, Err(_) => { return Err(self.Diag(m, n.Span, "NX-E1321", "no encuentro el archivo del módulo: {file}")); } };
+            let full = "{self.Modules[m].Name}.{n.Name}";
+            let child = edit self.NewModule(full, m, file, text, edit decls);
+            collect.AddItem(edit self, m, n, Item.Module(child), public)?;
+            edit self.LoadChildren(child, file, edit decls)?;
+        }, _ => {} } }
+        return Ok(());
+    }
+    fn CheckMain(self: edit) -> Result<(), Diag> {
+        var r = -1;
+        for i in 0..<self.Modules.Len() { if self.Modules[i].Name == "package" { r = i; } }
+        let m = match self.Modules[r].Items.Get("Main") { Some(x) => { value: match x.Item { Item.Fn(f) => { value: f; }, _ => { value: -1; } }; }, None => { value: -1; } };
+        if m < 0 { return Err(diag.New(self.Modules[r].File, 0, 0, "NX-E0112", "falta la función de entrada `fn Main()`")); }
+        let d = self.Fns[m].Decl;
+        let ret = self.Types.All[self.Fns[m].Sig.Value.Ret];
+        let ok = match ret {
+            Ty.Unit => { value: true; },
+            Ty.Adt(a, x) => { value: a == self.Result and x[0] == types.unit and edit self.HasCap(x[1], Cap.Format); },
+            _ => { value: false; }
+        };
+        if not self.Fns[m].Sig.Value.Params.IsEmpty() or not ok or d.Value.IsGen or not d.Value.Generics.IsEmpty() {
+            return Err(self.Diag(r, d.Value.Name.Span, "NX-E0112", "`Main` no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible"));
+        }
+        return Ok(());
     }
     fn Define(self: edit, given: move List<ModDecl>) -> Result<(), Diag> {
         var decls = move given;
