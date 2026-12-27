@@ -1,10 +1,12 @@
 mod ast;
 mod check;
+mod contracts;
 mod diag;
 mod dump;
 mod fmt;
 mod ir;
 mod lex;
+mod naming;
 mod parse;
 mod types;
 use std.cli;
@@ -14,6 +16,20 @@ const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "ato
 
 fn Main() {
     let args = cli.Args();
+    if args[0] == "nombres" {
+        match lex.Lex(0, (fs.ReadText(args[1])).Or("")) {
+            Ok(move toks) => { for o in naming.Check(parse.ParseAll(0, move toks).Decls) { Print("{o.Span.Start}-{o.Span.End} {o.Name} {o.Want}"); } },
+            Err(_) => { Print("error"); }
+        }
+        return;
+    }
+    if args[0] == "contratos" {
+        match contracts.Add(0, (fs.ReadText(args[1])).Or("")) {
+            Ok(a) => { for g in a.Gaps { Print("{g.Span.Start}-{g.Span.End} {g.Msg}"); } Print(a.Text); },
+            Err(e) => { Print("error {e.Start}-{e.End} {e.Code} {e.Msg} | {e.Help.Or("")}"); }
+        }
+        return;
+    }
     if args[0] == "fmt" {
         match fmt.Format(0, (fs.ReadText(args[1])).Or("")) {
             Ok(t) => { if args.Len() < 3 { Print((t.SliceBytes(0, t.ByteLen() - 1)).Or("")); } },

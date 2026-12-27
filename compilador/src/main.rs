@@ -426,6 +426,8 @@ fn order() -> u8 {
         "test" => testing::main(&args[1..]),
         "test-caso" => testing::case(&args[1..]),
         "formato" => { let src = match read(&args[1]) { Ok(s) => s, Err(c) => return c }; nexo::volcado::format(&src, args.get(2).is_some()); 0 }
+        "contratos" => { let src = match read(&args[1]) { Ok(s) => s, Err(c) => return c }; nexo::volcado::contracts(&src); 0 }
+        "nombres" => { let src = match read(&args[1]) { Ok(s) => s, Err(c) => return c }; nexo::volcado::names(&src); 0 }
         "volcar" => { let src = match read(&args[1]) { Ok(s) => s, Err(c) => return c }; nexo::volcado::main(&args[1], &src, args.get(2).is_some()); 0 }
         "ir" => {
             let p = match load(&args[1], false, true) { Ok(p) => p, Err(c) => return c };

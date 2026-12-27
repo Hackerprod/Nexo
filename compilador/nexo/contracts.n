@@ -1,0 +1,47 @@
+// `nexo fmt --add-contracts`: escribe los contratos que faltan en lo público y en las funciones recibidas. El de `contracts.rs`.
+// Con `unrestricted` no prometen nada, así que el programa hace lo mismo.
+use super.ast.Span;
+use super.diag.Diag;
+use super.lex;
+use super.parse;
+use super.parse.{Edit, Gap, Parsed};
+
+pub struct Told { pub Span: Span; pub Msg: String; }
+// Qué falta y dónde, y el texto que lo tiene.
+pub struct Added { pub Gaps: List<Told>; pub Text: String; }
+
+pub fn Add(file: view U32, src: view String) -> Result<Added, Diag> with no_io {
+    let p = Whole(file, src)?;
+    let text = Applied(src, Fill(p.Gaps));
+    // Lo escrito se entiende y ya no le falta nada.
+    let again = Whole(file, text)?;
+    if not again.Gaps.IsEmpty() { Fail("fallo de Nexo: el contrato no ha quedado en su sitio"); }
+    var told: List<Told> = [];
+    for g in p.Gaps { edit told.Push(Told(g.Span, g.Diag(file, "").Msg)); }
+    return Ok(Added(told, text));
+}
+fn Whole(file: view U32, src: view String) -> Result<Parsed, Diag> {
+    let p = parse.ParseAll(file, lex.Lex(file, src)?);
+    if not p.Bad.IsEmpty() { return Err(p.Bad[0]); }
+    return Ok(p);
+}
+// Lo que escriben estos contratos, por su principio. Donde acaban dos a la vez, lo de dentro se escribe antes.
+fn Fill(gaps: view List<Gap>) -> List<Edit> {
+    var out: List<Edit> = [];
+    for k in 0..<gaps.Len() { for e in gaps[gaps.Len() - 1 - k].Edits { edit out.Push(e); } }
+    edit out.SortBy(fn(e: view) { return e.Start; });
+    return out;
+}
+// `text` con esos cambios.
+fn Applied(text: view String, edits: view List<Edit>) -> String {
+    var out = "";
+    var from = 0;
+    for e in edits {
+        if I64(e.Start) > from { edit out.Append((text.SliceBytes(from, I64(e.Start))).Or("")); }
+        edit out.Append(e.Text);
+        if I64(e.End) > from { from = I64(e.End); }
+        if I64(e.Start) > from { from = I64(e.Start); }
+    }
+    edit out.Append((text.SliceBytes(from, text.ByteLen())).Or(""));
+    return out;
+}

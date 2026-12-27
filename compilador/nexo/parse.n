@@ -1,4 +1,4 @@
-// Analizador sintáctico: el de `parse.rs`, sin los contratos que faltan.
+// Analizador sintáctico: el de `parse.rs`.
 use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, BinOp, Block, Bound, CallBound, Calls, CapKind, Capture, Closure, Decl, Expr, ExprKind, Field, FnDecl, Generic, Ident, JsonField, Members, Mode, ModeType, Op, Param, PatKind, Pattern, Provenance, Retain, Span, Stmt, StmtKind, StorageAttr, StrPart, TestSpec, Type, TypeKind, UseItem, Variant, With};
 use super.diag;
 use super.diag.Diag;
@@ -41,13 +41,79 @@ pub enum Role {
 // `Close` y `End` son de `Simple` y `Grouped`: dónde está su `}` y dónde acaba el valor.
 pub struct Mark { pub At: U32; pub Role: Role; pub Close: U32; pub End: U32; }
 
-struct Parser { File: U32; Toks: List<Token>; I: I64; Depth: I64; Loose: Bool; Bad: List<Diag>; Marks: List<Mark>; }
+// Un contrato que falta, o que no dice todo lo que debe. `Edits` es lo que se escribe para tenerlo sin prometer nada nuevo, y `Whole`, el contrato entero, como queda.
+pub struct Gap { pub Span: Span; pub Edits: List<Edit>; pub Whole: String; pub Kind: Lack; }
+pub struct Edit { pub Start: U32; pub End: U32; pub Text: String; }
+pub enum Lack {
+    // Una función pública, por su nombre, no lleva `with`.
+    Fn(String),
+    // Una `async` pública no dice sus cuatro operaciones.
+    Async(String),
+    // `Call…` sin `with`.
+    Bound,
+    // `Call…` en algo público, con un `with` que no dice estas operaciones.
+    Partial(List<String>),
+    // Un `Future<T>` del que no se puede saber cuál es, sin contrato o sin alguna de sus cuatro operaciones.
+    Work(List<String>)
+}
+const addHelp: String = comptime "`nexo fmt --add-contracts` lo escribe donde falte";
+extend Gap {
+    // `holds`: lo que la función cumple hoy, o vacío si no se sabe.
+    pub fn Diag(self: view, file: view U32, holds: view String) -> Diag with no_io {
+        let known = not holds.IsEmpty() and holds != "unrestricted";
+        let s = self.Span;
+        let w = self.Whole;
+        return match self.Kind {
+            Lack.Fn(n) => { value: Where(file, s, "NX-E1310", "`{n}` es pública y no dice qué promete").With(if known then "detrás del resultado, escribe `with {holds}`, que es lo que hoy cumple, o solo lo que quieras prometer; con `with unrestricted` no promete nada. {addHelp}" else "detrás del resultado, escribe `with unrestricted`: no promete nada. {addHelp}"); },
+            Lack.Async(n) => { value: Where(file, s, "NX-E1202", "`{n}` es `async` y pública: su contrato dice qué promete cada operación, `create`, `resume`, `cancel` y `drop`").With("escribe `{w}`{if known then "; hoy, `resume` cumple `{holds}`" else ""}. Donde prometa algo, ponlo en vez de `unrestricted`. {addHelp}"); },
+            Lack.Bound => { value: Where(file, s, "NX-E0417", "esta función recibida no dice qué promete").With("detrás de su resultado, escribe `{w}`, o lo que exijas en vez de `unrestricted`. {addHelp}"); },
+            Lack.Partial(ops) => { value: Where(file, s, "NX-E1112", "en algo público, el contrato de una función recibida dice las cuatro operaciones, y falta {Quoted(ops)}").With("escribe `{w}`, o lo que exijas en vez de `unrestricted`. {addHelp}"); },
+            Lack.Work(ops) => { value: Where(file, s, "NX-E1202", if ops.IsEmpty() then "aquí no se sabe qué trabajo `async` llegará, así que su tipo dice qué promete" else "el contrato de un trabajo `async` dice las cuatro operaciones, y falta {Quoted(ops)}").With("escribe `{w}`, o lo que exijas en vez de `unrestricted`. {addHelp}"); }
+        };
+    }
+}
+const boundOps: List<String> = comptime ["create", "copy", "call", "drop"];
+fn Quoted(ops: view List<String>) -> String { var out = ""; for i in 0..<ops.Len() { out = if i == 0 then "`{ops[0]}`" else "{out}, `{ops[i]}`"; } return out; }
+fn Listed(v: view List<Ident>) -> String { var out = ""; for i in 0..<v.Len() { out = if i == 0 then v[0].Name else "{out}, {v[i].Name}"; } return out; }
+// Lo que dice `w`, con lo que le falta de `ops`.
+fn AllOf(w: view List<Op>, ops: view List<String>) -> String {
+    var out = "";
+    for i in 0..<ops.Len() {
+        var said = "unrestricted";
+        for x in w { if x.Name.Name == ops[i] { said = Listed(x.Items); break; } }
+        out = if i == 0 then "{ops[0]}({said})" else "{out}, {ops[i]}({said})";
+    }
+    return "with {{{out}}}";
+}
+fn Missing(w: view With, ops: view List<String>) -> List<String> {
+    var lost: List<String> = [];
+    for o in ops { var has = false; for x in w.Ops { if x.Name.Name == o { has = true; } } if not has { edit lost.Push(o); } }
+    return lost;
+}
+// Dónde se escriben las que faltan, en el orden de `ops`.
+fn Filling(w: view With, ops: view List<String>) -> List<Edit> {
+    var out: List<Edit> = [];
+    for o in Missing(w, ops) {
+        let rank = (ops.IndexOf(o)).Or(-1);
+        var at = -1;
+        for i in 0..<w.Ops.Len() { if at < 0 and (ops.IndexOf(w.Ops[i].Name.Name)).Or(-1) > rank { at = i; } }
+        if at >= 0 { let p = w.Ops[at].Name.Span.Start; edit out.Push(Edit(p, p, "{o}(unrestricted), ")); } else {
+            // Detrás de la última restricción: su `)` cierra ahora la operación nueva.
+            let last = w.Ops[w.Ops.Len() - 1].Items;
+            let p = last[last.Len() - 1].Span.End;
+            edit out.Push(Edit(p, p, "), {o}(unrestricted"));
+        }
+    }
+    return out;
+}
 
-pub struct Parsed { pub Decls: List<Decl>; pub Bad: List<Diag>; pub Marks: List<Mark>; }
+struct Parser { File: U32; Toks: List<Token>; I: I64; Depth: I64; Loose: Bool; Bad: List<Diag>; Marks: List<Mark>; Gaps: List<Gap>; Public: Bool; Stored: Bool; }
+
+pub struct Parsed { pub Decls: List<Decl>; pub Bad: List<Diag>; pub Marks: List<Mark>; pub Gaps: List<Gap>; }
 
 // Lo que se entiende y todos los errores, en orden.
 pub fn ParseAll(file: view U32, toks: move List<Token>) -> Parsed with no_io {
-    var p = Parser(file, move toks, 0, 0, false, [], []);
+    var p = Parser(file, move toks, 0, 0, false, [], [], [], false, false);
     var out: List<Decl> = [];
     while not p.AtEof() {
         let from = p.I;
@@ -60,19 +126,23 @@ pub fn ParseAll(file: view U32, toks: move List<Token>) -> Parsed with no_io {
                     Decl.Trait(_, _, _, _) or Decl.Impl(_, _, _, _) or Decl.Extend(_, _) => { value: false; },
                     _ => { value: true; }
                 };
+                p.Public = false;
                 edit p.MarkAt(start, if bare then Role.BareDecl else Role.Decl);
                 edit out.Push(move d);
             },
             Err(move e) => {
                 edit p.Bad.Push(move e);
                 p.Depth = 0;
+                p.Public = false;
+                p.Stored = false;
                 if edit p.NextDecl(from) { continue; }
                 break;
             }
         }
     }
     edit p.Bad.SortBy(fn(e: view) { return e.Start; });
-    return Parsed(move out, p.Bad, p.Marks);
+    edit p.Gaps.SortBy(fn(g: view) { return g.Span.Start; });
+    return Parsed(move out, p.Bad, p.Marks, p.Gaps);
 }
 
 fn Show(t: view Tok) -> String {
@@ -198,6 +268,22 @@ extend Parser {
     fn NeedAttached(self: edit) -> Result<(), Diag> { edit self.Mark(Role.Attach); return edit self.Need("("); }
     // Una coma justo antes del cierre sobra.
     fn Trailing(self: edit, close: view String) { if self.Is(",") and self.IsAhead(1, close) { edit self.Mark(Role.Drop); } }
+    // `T` en algo que se guarda, o que da una función recibida.
+    fn KeptType(self: edit) -> Result<Type, Diag> {
+        let was = self.Stored;
+        self.Stored = true;
+        let t = edit self.Type();
+        self.Stored = was;
+        return move t;
+    }
+    // Un valor de dentro de algo público, que no es parte de lo que publica.
+    fn HiddenExpr(self: edit) -> Result<Expr, Diag> {
+        let was = self.Public;
+        self.Public = false;
+        let e = edit self.Expr();
+        self.Public = was;
+        return move e;
+    }
     fn NeedOpen(self: edit) -> Result<(), Diag> { return edit self.NeedOpenAs(Role.Body); }
     fn NeedOpenAs(self: edit, role: view Role) -> Result<(), Diag> {
         edit self.Mark(role);
@@ -301,6 +387,7 @@ extend Parser {
             edit self.Mark(Role.Start);
         }
         let public = edit self.EatKw("pub");
+        self.Public = public;
         let foreign = edit self.EatKw("unsafe");
         let k = self.Keyword();
         if foreign and k != "mod" { return Err(self.Expected("`mod` después de `unsafe`")); }
@@ -329,7 +416,7 @@ extend Parser {
                     let d = self.At(self.Here(), "NX-E0002", "se esperaba `comptime` y hay {Show(self.Toks[self.I].Tok)}").With("una constante se calcula al compilar y se dice: `const nombre: Tipo = comptime valor;`");
                     edit self.Bad.Push(move d);
                 }
-                let value = edit self.Expr()?;
+                let value = edit self.HiddenExpr()?;
                 edit self.TerminatorEof()?;
                 return Ok(Decl.Const(name, public, move ty, move value));
             },
@@ -446,7 +533,11 @@ extend Parser {
             for f in fields { if f.Name.Name == field.Name { return Err(self.Dup(field, "campo")); } }
             edit self.Need(":")?;
             if self.ModeHere() { return Err(self.ErrHere("un campo guarda su propio valor: no lleva `view`, `edit` ni `move`")); }
-            let ty = edit self.Type()?;
+            let outer = self.Public;
+            self.Public = outer and shown;
+            let given = edit self.KeptType();
+            self.Public = outer;
+            let ty = given?;
             if self.Is("=") {
                 let d = self.At(self.Here(), "NX-E0002", "el campo `{field.Name}` no puede llevar un valor por defecto").With("dáselo al crearlo, o escribe una función que devuelva el struct ya relleno: sus parámetros sí pueden llevarlo");
                 edit self.Bump();
@@ -487,7 +578,7 @@ extend Parser {
                         label = Some(n);
                     }
                     if self.ModeHere() { return Err(self.ErrHere("una variante guarda sus propios datos: no llevan `view`, `edit` ni `move`")); }
-                    let ty = edit self.Type()?;
+                    let ty = edit self.KeptType()?;
                     // Todos o ninguno: se señala el que no lleva, o el primero que lleva si antes había uno sin nombre.
                     var at: Option<Span> = None;
                     match label {
@@ -571,17 +662,23 @@ extend Parser {
         let isGen = edit self.EatKw("gen");
         edit self.NeedKw("fn")?;
         let name = edit self.Ident("el nombre de la función")?;
+        // Los métodos de un trait público también son parte de él.
+        let was = self.Public;
+        self.Public = was or public;
         var generics = edit self.Generics()?;
         let params = edit self.Params(false)?;
         var ret: Option<Type> = None;
         if edit self.Eat("->") { ret = Some(edit self.Type()?); }
         let origins = edit self.Provenance()?;
         let with_ = edit self.WithClause(if isAsync then Contract.Async else Contract.Fn, public and isAsync)?;
+        if public { edit self.Owes(name, isAsync, with_); }
         var wheres: List<Generic> = [];
         edit self.WhereClause(edit generics, edit wheres)?;
         let span = self.Span(start);
+        self.Public = false;
         var body: Option<Block> = None;
         if self.Is("{{") { body = Some(edit self.Block()?); } else { edit self.TerminatorEof()?; }
+        self.Public = was;
         return Ok(FnDecl(name, public, isGen, isAsync, move generics, move params, move ret, move origins, move with_, move body, move wheres, external, free, None, span));
     }
 
@@ -693,7 +790,7 @@ extend Parser {
             var ty: Option<Type> = None;
             if not (name.Name == "self" or (closure and (self.Is(",") or self.Is(")")))) { ty = Some(edit self.Type()?); }
             var default: Option<Expr> = None;
-            if not closure and edit self.Eat("=") { default = Some(edit self.Expr()?); }
+            if not closure and edit self.Eat("=") { default = Some(edit self.HiddenExpr()?); }
             edit out.Push(Param(name, mode, move ty, move default));
             if not edit self.Eat(",") { break; }
         }
@@ -733,6 +830,25 @@ extend Parser {
     fn Origin(self: edit) -> Result<Ident, Diag> {
         if self.Kw("self") { let s = self.Here(); edit self.Bump(); return Ok(Ident("self", s)); }
         return edit self.Ident("un parámetro o `self`");
+    }
+
+    // Una función pública dice su contrato, y si es `async`, el de cada operación.
+    fn Owes(self: edit, name: view Ident, isAsync: view Bool, given: view Option<With>) {
+        let at = self.PrevEnd();
+        match given {
+            None => {
+                let whole = if isAsync then AllOf([], asyncOps) else "with unrestricted";
+                edit self.Gaps.Push(Gap(name.Span, [Edit(at, at, " {whole}")], whole, if isAsync then Lack.Async(name.Name) else Lack.Fn(name.Name)));
+            },
+            Some(w) => {
+                if not isAsync { return; }
+                if w.Ops.IsEmpty() {
+                    // La forma corta de una `async` habla de `resume`.
+                    let whole = "with {{create(unrestricted), resume({Listed(w.Items)}), cancel(unrestricted), drop(unrestricted)}}";
+                    edit self.Gaps.Push(Gap(name.Span, [Edit(w.Span.Start, w.Span.End, whole)], whole, Lack.Async(name.Name)));
+                } else if not Missing(w, asyncOps).IsEmpty() { edit self.Gaps.Push(Gap(name.Span, Filling(w, asyncOps), AllOf(w.Ops, asyncOps), Lack.Async(name.Name))); }
+            }
+        }
     }
 
     // `all`: se piden todas las operaciones, así que las que falten se dicen juntas después.
@@ -837,9 +953,14 @@ extend Parser {
                 }
                 edit self.Need(")")?;
                 var ret = Type(TypeKind.Unit, self.Span(start));
-                if edit self.Eat("->") { ret = edit self.Type()?; }
+                if edit self.Eat("->") { ret = edit self.KeptType()?; }
                 let origins = edit self.Provenance()?;
-                let with_ = edit self.WithClause(Contract.Bound, false)?;
+                let with_ = edit self.WithClause(Contract.Bound, self.Public)?;
+                let ops = if self.Public then boundOps else ["call"];
+                match with_ {
+                    None => { let at = self.PrevEnd(); let span = self.Span(start); let all = AllOf([], ops); edit self.Gaps.Push(Gap(span, [Edit(at, at, " {all}")], all, Lack.Bound)); },
+                    Some(w) => { let lost = Missing(w, ops); if not lost.IsEmpty() { edit self.Gaps.Push(Gap(w.Span, Filling(w, ops), AllOf(w.Ops, ops), Lack.Partial(lost))); } }
+                }
                 edit out.Push(Bound.Call(CallBound(calls, move params, move names, move ret, move origins, move with_, self.Span(start))));
             } else { edit out.Push(Bound.Trait(edit self.Type()?)); }
             if not edit self.EatKw("and") { return Ok(move out); }
@@ -898,6 +1019,12 @@ extend Parser {
                 while true { edit args.Push(edit self.TypeArg()?); if not edit self.Eat(",") { break; } }
                 edit self.CloseAngle()?;
             }
+            if (self.Public or self.Stored) and p.Len() == 1 and p[0].Name == "Future" {
+                let at = self.PrevEnd();
+                let span = self.Span(start);
+                let all = AllOf([], asyncOps);
+                edit self.Gaps.Push(Gap(span, [Edit(start, start, "("), Edit(at, at, " {all})")], "(Future<…> {all})", Lack.Work([])));
+            }
             kind = TypeKind.Path(move p, move args);
         }
         self.Depth -= 1;
@@ -915,6 +1042,8 @@ extend Parser {
         match edit self.WithClause(Contract.Work, true)? {
             None => { return Err(self.ErrHere("los paréntesis de un `Future` son para su contrato").With("escribe `(Future<…> with {{create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}})`, o quita los paréntesis")); },
             Some(move w) => {
+                let lost = Missing(w, asyncOps);
+                if not lost.IsEmpty() { edit self.Gaps.Push(Gap(w.Span, Filling(w, asyncOps), AllOf(w.Ops, asyncOps), Lack.Work(lost))); }
                 if not edit self.Eat(")") { return Err(self.Expected("`)`")); }
                 return Ok(TypeKind.Work([move of], move w));
             }
@@ -1498,9 +1627,10 @@ extend Parser {
                 match move p {
                     Part.Text(move s) => { edit out.Push(StrPart.Text(move s)); },
                     Part.Hole(move toks) => {
-                        var sub = Parser(self.File, move toks, 0, self.Depth, false, [], []);
+                        var sub = Parser(self.File, move toks, 0, self.Depth, false, [], [], [], false, false);
                         let e = edit sub.Expr()?;
                         for d in sub.Bad { edit self.Bad.Push(d); }
+                        for g in sub.Gaps { edit self.Gaps.Push(g); }
                         if not sub.AtEof() { return Err(sub.Expected("`}}`").With("si la `{{` era una llave normal del texto, se escribe `{{{{`, y la de cierre, `}}}}`")); }
                         edit out.Push(StrPart.Hole(move e));
                     }

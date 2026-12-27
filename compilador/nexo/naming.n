@@ -1,0 +1,163 @@
+// La convención de nombres: el de `naming.rs`. `nexo fmt` avisa, `--check` falla y `--fix-names` los cambia.
+// Solo mira declaraciones: quien usa un nombre lo escribe como esté declarado.
+use super.ast.{AdtBody, Arm, Block, Bound, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Param, PatKind, Pattern, Span, Stmt, StmtKind, StrPart, TypeKind};
+
+// El nombre tal como está y el que pide la convención.
+pub struct Odd { pub Span: Span; pub Name: String; pub Want: String; }
+
+pub fn Check(tree: view List<Decl>) -> List<Odd> with no_io {
+    var c = Checked([]);
+    for d in tree { edit c.Decl(d); }
+    edit c.Out.SortBy(fn(o: view) { return o.Span.Start; });
+    return c.Out;
+}
+
+@derive(PartialEq)
+enum Style { Pascal, Camel, Module }
+
+fn Small(b: view I64) -> Bool { return b >= 97 and b <= 122; }
+fn Big(b: view I64) -> Bool { return b >= 65 and b <= 90; }
+// Separa en palabras por `_`, por minúscula→mayúscula y antes de la última mayúscula de una serie. Un nombre solo lleva ASCII.
+fn Convert(name: view String, style: view Style) -> String {
+    let c = name.ToBytes();
+    var words: List<List<U8>> = [[]];
+    for i in 0..<c.Len() {
+        let x = I64(c[i]);
+        let cut = x == 95 or (Big(x) and i > 0 and (Small(I64(c[i - 1])) or (Big(I64(c[i - 1])) and i + 1 < c.Len() and Small(I64(c[i + 1])))));
+        if cut { edit words.Push([]); }
+        if x != 95 { let k = words.Len() - 1; edit words[k].Push(U8(if Big(x) then x + 32 else x)); }
+    }
+    var out: List<U8> = [];
+    var first = true;
+    for w in words {
+        if w.IsEmpty() { continue; }
+        if style == Style.Module {
+            if not first { edit out.Push(95); }
+            edit out.Append(w);
+        } else {
+            let b = I64(w[0]);
+            edit out.Push(if (style == Style.Camel and first) or not Small(b) then w[0] else U8(b - 32));
+            for k in 1..<w.Len() { edit out.Push(w[k]); }
+        }
+        first = false;
+    }
+    return (out.ToText()).Or(name);
+}
+// Cómo se llamaría una función.
+pub fn Function(name: view String) -> String with no_io { return Convert(name, Style.Pascal); }
+// Un nombre suelto de un patrón que se sabe que es una variable.
+pub fn Variable(n: view Ident) -> Option<Odd> with no_io { var c = Checked([]); edit c.Name(n, Style.Camel); return edit c.Out.Pop(); }
+
+fn Upper(n: view String) -> Bool { return not n.IsEmpty() and Big(I64(n.ByteAt(0))); }
+fn Said(g: view Generic) -> List<String> {
+    if g.Bounds.Len() != 1 { return []; }
+    return match g.Bounds[0] {
+        Bound.Trait(t) => { value: match t.Kind { TypeKind.Path(p, a) => { value: [p[p.Len() - 1].Name, if a.IsEmpty() and p.Len() == 1 then "solo" else ""]; }, _ => { value: []; } }; },
+        _ => { value: []; }
+    };
+}
+
+struct Checked { Out: List<Odd>; }
+extend Checked {
+    fn Name(self: edit, n: view Ident, style: view Style) {
+        // Un `_` delante dice «no se usa»; `self` es del lenguaje.
+        var lead = 0;
+        if style == Style.Camel { while lead < n.Name.ByteLen() and n.Name.ByteAt(lead) == 95 { lead += 1; } }
+        let word = (n.Name.SliceBytes(lead, n.Name.ByteLen())).Or("");
+        if word.IsEmpty() or word == "self" { return; }
+        let want = Convert(word, style);
+        // `_1`, o un nombre que empezaría por cifra: no hay a qué cambiarlo.
+        if want == word or want.IsEmpty() or not (Small(I64(want.ByteAt(0))) or Upper(want)) { return; }
+        edit self.Out.Push(Odd(n.Span, n.Name, "{(n.Name.SliceBytes(0, lead)).Or("")}{want}"));
+    }
+    fn Either(self: edit, n: view Ident, public: view Bool) { edit self.Name(n, if public then Style.Pascal else Style.Camel); }
+    fn Decl(self: edit, d: view Decl) {
+        match d {
+            Decl.Fn(f) => { edit self.Func(f); },
+            Decl.Adt(a) => {
+                edit self.Name(a.Name, Style.Pascal);
+                edit self.Generics(a.Generics);
+                match a.Body {
+                    AdtBody.Struct(fs) => { for f in fs { edit self.Either(f.Name, f.Public); } },
+                    AdtBody.Enum(vs) => { for v in vs { edit self.Name(v.Name, Style.Pascal); for n in v.Labels { edit self.Name(n, Style.Camel); } } },
+                    AdtBody.Handle(_) => {}
+                }
+            },
+            Decl.Const(name, public, _, value) => { edit self.Either(name, public); edit self.Expr(value); },
+            Decl.Alias(name, _, _) => { edit self.Name(name, Style.Pascal); },
+            Decl.Trait(name, _, generics, members) => {
+                edit self.Name(name, Style.Pascal);
+                edit self.Generics(generics);
+                for a in members.Types { edit self.Name(a.Name, Style.Pascal); }
+                for m in members.Methods { edit self.Func(m); }
+            },
+            // Los nombres de un `impl` los pone el trait, pero sus parámetros son suyos.
+            Decl.Impl(generics, _, _, members) => { edit self.Generics(generics); for m in members.Methods { edit self.Func(m); } },
+            Decl.Extend(_, methods) => { for m in methods { edit self.Func(m); } },
+            Decl.Mod(name, _, _, _) => { edit self.Name(name, Style.Module); },
+            _ => {}
+        }
+    }
+    fn Generics(self: edit, gs: view List<Generic>) {
+        for g in gs {
+            let said = Said(g);
+            // La disposición de una tabla se escribe de las dos formas: `L` y `layout`.
+            if not said.IsEmpty() and said[0] == "TableLayout" { continue; }
+            // `n: I64` es un valor constante, no un tipo.
+            let constant = not said.IsEmpty() and said[1] == "solo" and ["Bool", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64"].Contains(said[0]);
+            edit self.Name(g.Name, if constant then Style.Camel else Style.Pascal);
+        }
+    }
+    fn Func(self: edit, f: view FnDecl) {
+        // Una función externa privada suele tener al lado la pública, con el nombre bueno.
+        if f.External.IsNone() or f.Public { edit self.Name(f.Name, Style.Pascal); }
+        edit self.Generics(f.Generics);
+        edit self.Params(f.Params);
+        match f.Body { Some(b) => { edit self.Block(b); }, None => {} }
+    }
+    fn Params(self: edit, ps: view List<Param>) {
+        for p in ps { edit self.Name(p.Name, Style.Camel); match p.Default { Some(e) => { edit self.Expr(e); }, None => {} } }
+    }
+    fn Block(self: edit, b: view Block) { for s in b.Stmts { edit self.Stmt(s); } }
+    fn Exprs(self: edit, v: view List<Expr>) { for e in v { edit self.Expr(e); } }
+    fn Arms(self: edit, arms: view List<Arm>) {
+        for a in arms { edit self.Pattern(a.Pat); match a.Guard { Some(g) => { edit self.Expr(g); }, None => {} } edit self.Block(a.Body); }
+    }
+    fn Pattern(self: edit, p: view Pattern) {
+        match p.Kind {
+            // Con mayúscula puede ser una variante sin datos: aquí no se sabe.
+            PatKind.Bind(m, n) => { if m != Mode.View or not Upper(n.Name) { edit self.Name(n, Style.Camel); } },
+            PatKind.Ctor(_, ps) => { for x in ps { edit self.Pattern(x); } },
+            PatKind.Or(ps) => { for x in ps { edit self.Pattern(x); } },
+            _ => {}
+        }
+    }
+    fn Stmt(self: edit, s: view Stmt) {
+        match s.Kind {
+            StmtKind.Let(_, name, _, value) => { edit self.Name(name, Style.Camel); edit self.Expr(value); },
+            StmtKind.Assign(a, b) or StmtKind.Compound(_, a, b, _) => { edit self.Expr(a); edit self.Expr(b); },
+            StmtKind.Return(given) => { match given { Some(e) => { edit self.Expr(e); }, None => {} } },
+            StmtKind.Value(e) or StmtKind.Yield(e) or StmtKind.Expr(e) => { edit self.Expr(e); },
+            StmtKind.If(c, a, other) => { edit self.Expr(c); edit self.Block(a); match other { Some(b) => { edit self.Block(b); }, None => {} } },
+            StmtKind.While(c, b) => { edit self.Expr(c); edit self.Block(b); },
+            StmtKind.For(_, name, iter, body) => { edit self.Name(name, Style.Camel); edit self.Expr(iter); edit self.Block(body); },
+            StmtKind.Region(name, e, _, body) or StmtKind.Guard(e, name, body) => { edit self.Name(name, Style.Camel); edit self.Expr(e); edit self.Block(body); },
+            StmtKind.Break or StmtKind.Continue => {},
+            StmtKind.Match(e, arms) => { edit self.Expr(e); edit self.Arms(arms); },
+            StmtKind.Block(b) => { edit self.Block(b); }
+        }
+    }
+    fn Expr(self: edit, e: view Expr) {
+        match e.Kind {
+            ExprKind.Str(ps) => { for p in ps { match p { StrPart.Hole(x) => { edit self.Expr(x); }, _ => {} } } },
+            ExprKind.Generic(v, _) or ExprKind.Field(v, _) or ExprKind.Access(_, v) or ExprKind.Try(v) or ExprKind.Await(v) or ExprKind.Neg(v) or ExprKind.Not(v) => { edit self.Exprs(v); },
+            ExprKind.List(v) or ExprKind.Bin(_, v, _) or ExprKind.Range(v, _) => { edit self.Exprs(v); },
+            ExprKind.Index(a, b) => { edit self.Exprs(a); edit self.Exprs(b); },
+            ExprKind.Call(f, args) => { edit self.Exprs(f); for a in args { edit self.Expr(a.Value); } },
+            ExprKind.If(c, a, b) => { edit self.Exprs(c); edit self.Block(a); edit self.Block(b); },
+            ExprKind.Match(v, arms) => { edit self.Exprs(v); edit self.Arms(arms); },
+            ExprKind.Closure(v) => { for c in v { edit self.Params(c.Params); edit self.Block(c.Body); } },
+            ExprKind.Int(_) or ExprKind.Float(_) or ExprKind.Bool(_) or ExprKind.Unit or ExprKind.Name(_) => {}
+        }
+    }
+}

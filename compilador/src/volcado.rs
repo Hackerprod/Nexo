@@ -67,3 +67,17 @@ pub fn format(src: &str, quiet: bool) {
         Err(crate::fmt::Fail::Changed) => println!("cambia"),
     }
 }
+/// `nexo contratos archivo.n`: los que faltan, y el texto con ellos.
+pub fn contracts(src: &str) {
+    match crate::contracts::add(0, src.strip_prefix('\u{feff}').unwrap_or(src)) {
+        Ok(a) => { for (s, m) in &a.gaps { println!("{}-{} {m}", s.start, s.end); } println!("{}", a.text); }
+        Err(e) => println!("error {}-{} {} {} | {}", e.start, e.end, e.code, e.msg, e.help.as_deref().unwrap_or("")),
+    }
+}
+/// `nexo nombres archivo.n`: los que no siguen la convención.
+pub fn names(src: &str) {
+    match crate::lex::lex(0, src.strip_prefix('\u{feff}').unwrap_or(src)) {
+        Ok(t) => for o in crate::naming::check(&crate::parse::parse_all(0, t).0) { println!("{}-{} {} {}", o.span.start, o.span.end, o.name, o.want); },
+        Err(_) => println!("error"),
+    }
+}
