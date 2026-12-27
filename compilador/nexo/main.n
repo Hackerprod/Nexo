@@ -3,6 +3,7 @@
 //   volcar LISTA   de cada archivo de la lista, uno por línea: tokens, árbol y errores; formato; contratos que faltan; y nombres
 //   leer LISTA     lo mismo sin escribir nada, para medir
 //   c LISTA        de cada programa ya comprobado (`tests/autoalojamiento/ir.rs`), su C, al lado; `c-partes`, en varios; `c-tiempos`, cuánto tarda de las dos formas, quince veces
+//   comprobar LISTA   de cada línea `programa<tabulador>destino`: el programa ya comprobado, o sus errores
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
 mod cgen;
@@ -13,6 +14,7 @@ mod dump;
 mod fmt;
 mod ir;
 mod ir_read;
+mod ir_write;
 mod lex;
 mod naming;
 mod parse;
@@ -54,6 +56,14 @@ fn Main() {
         }
         return;
     }
+    if args[0] == "comprobar" {
+        for line in ((fs.ReadText(args[1])).Or("")).Lines() {
+            let cut = (line.IndexOf("\t")).Or(0);
+            let path = (line.SliceBytes(0, cut)).Or("");
+            fs.WriteText((line.SliceBytes(cut + 1, line.ByteLen())).Or(""), Checked(path)).Or(());
+        }
+        return;
+    }
     if args[0] == "fmt" {
         match fmt.Format(0, Unmarked((fs.ReadText(args[1])).Or(""))) {
             Ok(t) => {
@@ -74,6 +84,22 @@ fn Main() {
             Print("=== {path}\n{text}");
         }
     }
+}
+
+const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "atomic", "cli", "console", "core", "env", "fs", "http", "json", "log", "map", "math", "mem", "memory", "net", "parse", "persistent", "process", "random", "reload", "shared", "table", "task", "test", "text", "time", "tls"];
+
+fn Checked(path: view String) -> String {
+    var std: List<check.Source> = [];
+    for n in library { edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or(""))); }
+    var c = check.New(move std);
+    match edit c.Run(path, (fs.ReadText(path)).Or("")) { Ok(_) => {}, Err(move e) => { edit c.Fail(move e); } }
+    if c.Errors.IsEmpty() and not c.Beyond.IsEmpty() { let e = c.Beyond[0]; return "fuera {c.Files[I64(e.File)].Name} {e.Start} {e.Msg}\n"; }
+    var out = dump.Out("");
+    match check.finish.Whole(edit c) {
+        Ok(p) => { return ir_write.Write(p); },
+        Err(bad) => { for e in bad { edit out.Text.Append("{c.Files[I64(e.File)].Name} "); edit out.Diag(e); } }
+    }
+    return out.Text;
 }
 
 fn Runtime(name: view String) -> String {

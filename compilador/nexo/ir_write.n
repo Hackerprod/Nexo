@@ -1,0 +1,167 @@
+// Escribe el programa ya comprobado como lo lee `ir_read.n`, igual que `tests/autoalojamiento/ir.rs`: así se comparan los dos comprobadores.
+use super.ast.Mode;
+use super.ir.{Arg, Bin, Func, Inst, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use std.math;
+
+struct Writer { Out: String; }
+
+pub fn Write(p: view Program) -> String with no_io {
+    var w = Writer("");
+    edit w.N(p.Files.Len());
+    for f in p.Files { edit w.Text(f.Name); edit w.Text(f.Text); edit w.Flag(f.Library); }
+    edit w.N(p.Types.Len());
+    for t in p.Types { edit w.Type(t); }
+    edit w.N(p.Funcs.Len());
+    for f in p.Funcs { edit w.Func(f); }
+    edit w.N(p.Main);
+    edit w.N(p.Report);
+    edit w.N(p.Foreign.Len());
+    for f in p.Foreign {
+        edit w.Text(f.Symbol);
+        edit w.N(f.Params.Len());
+        for x in f.Params { edit w.N(match x.Mode { Mode.View => { value: 0; }, Mode.Edit => { value: 1; }, Mode.Move => { value: 2; } }); edit w.N(x.Type); }
+        edit w.N(f.Ret);
+        edit w.Maybe(f.Free);
+    }
+    return w.Out;
+}
+
+fn BinAt(op: view Bin) -> I64 {
+    return match op {
+        Bin.Add => { value: 0; }, Bin.Sub => { value: 1; }, Bin.Mul => { value: 2; }, Bin.Div => { value: 3; }, Bin.Rem => { value: 4; }, Bin.Lt => { value: 5; }, Bin.Le => { value: 6; }, Bin.Gt => { value: 7; },
+        Bin.Ge => { value: 8; }, Bin.Eq => { value: 9; }, Bin.Ne => { value: 10; }, Bin.WrapAdd => { value: 11; }, Bin.WrapSub => { value: 12; }, Bin.WrapMul => { value: 13; }, Bin.OverAdd => { value: 14; },
+        Bin.OverSub => { value: 15; }, Bin.OverMul => { value: 16; }, Bin.And => { value: 17; }, Bin.Or => { value: 18; }, Bin.Xor => { value: 19; }, Bin.Shl => { value: 20; }, Bin.Shr => { value: 21; }
+    };
+}
+fn RawAt(op: view RawOp) -> I64 {
+    return match op {
+        RawOp.Empty => { value: 0; }, RawOp.Reserve => { value: 1; }, RawOp.Resize => { value: 2; }, RawOp.Release => { value: 3; }, RawOp.Capacity => { value: 4; }, RawOp.IsLive => { value: 5; },
+        RawOp.Filled => { value: 6; }, RawOp.Init => { value: 7; }, RawOp.Take => { value: 8; }, RawOp.Span => { value: 9; }, RawOp.Source => { value: 10; }, RawOp.Mark => { value: 11; }, RawOp.Size => { value: 12; },
+        RawOp.Align => { value: 13; }, RawOp.Offset(_) => { value: 14; }, RawOp.Disown => { value: 15; }, RawOp.Age => { value: 16; }, RawOp.Adopt => { value: 17; }, RawOp.Lend(_) => { value: 18; },
+        RawOp.Return(_) => { value: 19; }, RawOp.AtomLoad => { value: 20; }, RawOp.AtomStore => { value: 21; }, RawOp.AtomCas => { value: 22; }, RawOp.AtomAdd => { value: 23; }, RawOp.AtomSub => { value: 24; },
+        RawOp.Fence => { value: 25; }
+    };
+}
+
+extend Writer {
+    fn N(self: edit, n: view I64) { edit self.Out.Append("{n} "); }
+    fn Two(self: edit, a: view I64, b: view I64) { edit self.Out.Append("{a} {b} "); }
+    fn Flag(self: edit, b: view Bool) { edit self.Out.Append(if b then "1 " else "0 "); }
+    fn Text(self: edit, s: view String) { edit self.Out.Append("{s.ByteLen()}:"); edit self.Out.Append(s); edit self.Out.Append(" "); }
+    fn Maybe(self: edit, s: view Option<String>) { match s { Some(x) => { edit self.N(1); edit self.Text(x); }, None => { edit self.N(0); } } }
+    fn Type(self: edit, t: view TyDef) {
+        match t {
+            TyDef.Unit => { edit self.N(0); }, TyDef.Bool => { edit self.N(1); }, TyDef.F32 => { edit self.N(3); }, TyDef.F64 => { edit self.N(4); }, TyDef.String => { edit self.N(5); }, TyDef.Region => { edit self.N(17); },
+            TyDef.Int(k) => { edit self.Two(2, (if k.Signed() then 0 else 4) + (match k.Bits() { 8 => { value: 0; }, 16 => { value: 1; }, 32 => { value: 2; }, _ => { value: 3; } })); },
+            TyDef.List(e) => { edit self.Two(6, e); }, TyDef.Array(e, k) => { edit self.Two(7, e); edit self.Out.Append("{k} "); }, TyDef.Slice(e) => { edit self.Two(8, e); },
+            TyDef.Struct(name, fields, close) => { edit self.N(9); edit self.Text(name); edit self.Flag(close); edit self.N(fields.Len()); for f in fields { edit self.Text(f.Name); edit self.N(f.Type); } },
+            TyDef.Enum(name, cases, close) => { edit self.N(10); edit self.Text(name); edit self.Flag(close); edit self.N(cases.Len()); for c in cases { edit self.Text(c.Name); edit self.N(c.Parts.Len()); for x in c.Parts { edit self.N(x); } } },
+            TyDef.Closure(f, caps) => { edit self.Two(11, f); edit self.N(caps.Len()); for c in caps { edit self.Flag(c.Ref); edit self.N(c.Type); } },
+            TyDef.Gen(f, item) => { edit self.Two(12, f); edit self.N(item); },
+            TyDef.Future(e) => { edit self.Two(13, e); }, TyDef.Common(e) => { edit self.Two(14, e); }, TyDef.Held(e) => { edit self.Two(15, e); },
+            TyDef.Resource(name) => { edit self.N(16); edit self.Text(name); },
+            TyDef.Regional(e) => { edit self.Two(18, e); }, TyDef.Raw(e) => { edit self.Two(19, e); }, TyDef.Shared(e) => { edit self.Two(20, e); },
+            TyDef.Handle(name, close) => { edit self.N(21); edit self.Text(name); edit self.Maybe(close); }
+        }
+    }
+    fn Func(self: edit, f: view Func) {
+        edit self.Text(f.Name);
+        edit self.Two(f.Params, f.Ret);
+        edit self.Two(f.Item, f.Result);
+        edit self.Two(f.Closer, f.Locals.Len());
+        for l in f.Locals { edit self.N(l.Type); edit self.Flag(l.IsRef); }
+        edit self.N(f.Code.Len());
+        for i in 0..<f.Code.Len() { edit self.Out.Append("{f.Locs[i].File} {f.Locs[i].Start} {f.Locs[i].End} "); edit self.Inst(f.Code[i]); }
+    }
+    fn Value(self: edit, v: view Value) {
+        match v {
+            Value.Unit => { edit self.N(0); },
+            Value.Bool(b) => { edit self.N(1); edit self.Flag(b); },
+            Value.Int(n) => { edit self.N(2); edit self.Flag(n.Neg); edit self.Out.Append("{n.Abs} "); },
+            Value.Float(x) => { edit self.Out.Append("3 {math.Bits(x)} "); },
+            Value.Str(s) => { edit self.N(4); edit self.Text(s); }
+        }
+    }
+    fn Opnd(self: edit, o: view Opnd) { match o { Opnd.Local(l) => { edit self.Two(0, l); }, Opnd.Const(v) => { edit self.N(1); edit self.Value(v); } } }
+    fn Place(self: edit, p: view Place) {
+        edit self.Two(p.Base, p.Proj.Len());
+        for x in p.Proj {
+            match x {
+                Proj.Field(i) => { edit self.Two(0, i); },
+                Proj.Index(o) => { edit self.N(1); edit self.Opnd(o); },
+                Proj.At(o) => { edit self.N(2); edit self.Opnd(o); },
+                Proj.Payload(v, i) => { edit self.Two(3, v); edit self.N(i); }
+            }
+        }
+    }
+    fn Opnds(self: edit, v: view List<Opnd>) { edit self.N(v.Len()); for o in v { edit self.Opnd(o); } }
+    fn Places(self: edit, v: view List<Place>) { edit self.N(v.Len()); for p in v { edit self.Place(p); } }
+    fn Args(self: edit, v: view List<Arg>) { edit self.N(v.Len()); for a in v { match a { Arg.Val(o) => { edit self.N(0); edit self.Opnd(o); }, Arg.Ref(p) => { edit self.N(1); edit self.Place(p); } } } }
+    fn On(self: edit, k: view I64, l: view I64, p: view Place) { edit self.Two(k, l); edit self.Place(p); }
+    fn Inst(self: edit, i: view Inst) {
+        match i {
+            Inst.Const(l, v) => { edit self.Two(0, l); edit self.Value(v); },
+            Inst.Copy(l, p) => { edit self.On(1, l, p); },
+            Inst.Take(l, p) => { edit self.On(2, l, p); },
+            Inst.Store(p, o) => { edit self.N(3); edit self.Place(p); edit self.Opnd(o); },
+            Inst.Ref(l, p) => { edit self.On(4, l, p); },
+            Inst.Peek(l, p) => { edit self.On(5, l, p); },
+            Inst.Slice(l, p, a, b) => { edit self.On(6, l, p); edit self.Opnd(a); edit self.Opnd(b); },
+            Inst.Gather(l, v) => { edit self.Two(7, l); edit self.Places(v); },
+            Inst.Wrap(l, k, p) => { edit self.Two(8, l); edit self.N(k); edit self.Place(p); },
+            Inst.Scatter(v, l) => { edit self.Two(9, l); edit self.Places(v); },
+            Inst.Drop(p) => { edit self.N(10); edit self.Place(p); },
+            Inst.Bin(l, op, a, b, t) => { edit self.Two(11, l); edit self.Two(BinAt(op), t); edit self.Opnd(a); edit self.Opnd(b); },
+            Inst.Un(l, neg, o, t) => { edit self.Two(12, l); edit self.Flag(neg); edit self.N(t); edit self.Opnd(o); },
+            Inst.Cast(l, o, t) => { edit self.Two(13, l); edit self.N(t); edit self.Opnd(o); },
+            Inst.Trunc(l, o, t) => { edit self.Two(14, l); edit self.N(t); edit self.Opnd(o); },
+            Inst.Eq(l, p, q) => { edit self.On(15, l, p); edit self.Place(q); },
+            Inst.Cmp(l, p, q) => { edit self.On(16, l, p); edit self.Place(q); },
+            Inst.Hash(l, p) => { edit self.On(17, l, p); },
+            Inst.Format(l, p) => { edit self.On(18, l, p); },
+            Inst.Concat(l, v) => { edit self.Two(19, l); edit self.Places(v); },
+            Inst.MakeStruct(l, v) => { edit self.Two(20, l); edit self.Opnds(v); },
+            Inst.MakeEnum(l, k, v) => { edit self.Two(21, l); edit self.N(k); edit self.Opnds(v); },
+            Inst.MakeList(l, v) => { edit self.Two(22, l); edit self.Opnds(v); },
+            Inst.MakeClosure(l, a) => { edit self.Two(23, l); edit self.Args(a); },
+            Inst.MakeGen(l, a) => { edit self.Two(24, l); edit self.Args(a); },
+            Inst.MakeFuture(l, f, a, k) => { edit self.Two(25, l); edit self.Two(f, k); edit self.Args(a); },
+            Inst.Poll(l, p) => { edit self.On(26, l, p); },
+            Inst.Finish(l, p) => { edit self.On(27, l, p); },
+            Inst.Keep(a, b) => { edit self.N(28); edit self.Opnd(a); edit self.Opnd(b); },
+            Inst.Fetch(l, o) => { edit self.Two(29, l); edit self.Opnd(o); },
+            Inst.Runs(_, _, _) => { edit self.N(30); },
+            Inst.Lock(l, p) => { edit self.On(31, l, p); },
+            Inst.Last(l, p) => { edit self.On(32, l, p); },
+            Inst.Live(l, p) => { edit self.On(33, l, p); },
+            Inst.Tag(l, p) => { edit self.On(34, l, p); },
+            Inst.Call(l, f, a) => { edit self.Two(35, l); edit self.N(f); edit self.Args(a); },
+            Inst.Static(l, f) => { edit self.Two(36, l); edit self.N(f); },
+            Inst.CallExt(l, name, a) => { edit self.Two(37, l); edit self.Text(name); edit self.Args(a); },
+            Inst.CallC(l, k, a) => { edit self.Two(38, l); edit self.N(k); edit self.Args(a); },
+            Inst.Next(l, p) => { edit self.On(39, l, p); },
+            Inst.Len(l, p) => { edit self.On(40, l, p); },
+            Inst.Push(p, o) => { edit self.N(41); edit self.Place(p); edit self.Opnd(o); },
+            Inst.Extend(p, q) => { edit self.N(42); edit self.Place(p); edit self.Place(q); },
+            Inst.OpenRegion(l, o) => { edit self.Two(43, l); edit self.Opnd(o); },
+            Inst.MakeRegional(l, p) => { edit self.On(44, l, p); },
+            Inst.Room(l, p, o) => { edit self.On(45, l, p); edit self.Opnd(o); },
+            Inst.Raw(l, op, p, v) => {
+                edit self.Two(46, l);
+                edit self.Two(RawAt(op), match op { RawOp.Offset(k) => { value: k; }, RawOp.Lend(e) or RawOp.Return(e) => { value: if e then 1 else 0; }, _ => { value: 0; } });
+                match p { Some(q) => { edit self.N(1); edit self.Place(q); }, None => { edit self.N(0); } }
+                edit self.Opnds(v);
+            },
+            Inst.Unique(p) => { edit self.N(47); edit self.Place(p); },
+            Inst.Alone(l, p) => { edit self.On(48, l, p); },
+            Inst.Left(l, p) => { edit self.On(49, l, p); },
+            Inst.Pop(l, p) => { edit self.On(50, l, p); },
+            Inst.Print(p) => { edit self.N(51); edit self.Place(p); },
+            Inst.Jump(t) => { edit self.Two(52, t); },
+            Inst.Br(o, a, b) => { edit self.Two(53, a); edit self.N(b); edit self.Opnd(o); },
+            Inst.Ret(o) => { edit self.N(54); edit self.Opnd(o); },
+            Inst.Yield(o) => { edit self.N(55); edit self.Opnd(o); },
+            Inst.Fault(o) => { edit self.N(56); edit self.Opnd(o); }
+        }
+    }
+}
