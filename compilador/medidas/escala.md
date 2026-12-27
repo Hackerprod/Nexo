@@ -74,6 +74,27 @@ Se pasan todas las puertas y se llega a todas las metas menos una: optimizar las
 que la meta. Va en un solo `.c` a propósito, para que el compilador de C pueda meter unas funciones en otras. Cambiar los campos
 de un tipo que usan todos los módulos cuesta lo mismo que empezar de cero, porque todas las partes dependen de él.
 
+### La 0.9, con la recarga en caliente
+
+Lo de arriba es de la 0.6, sin recarga. Esto es la medida corta de la 0.9, en otra máquina virtual de Linux, así que las dos tablas no
+se comparan segundo a segundo.
+
+| Operación | 10.369 líneas, mediana (p95) | 100.017 líneas, mediana (p95) |
+|---|---:|---:|
+| construir desde cero, sin optimizar | 1,83 s (2,00) | 11,93 s |
+| construir desde cero, optimizado | 19,66 s | 171,7 s, una vez |
+| construir sin haber cambiado nada | 0,38 s | 2,96 s |
+| construir tras cambiar una función | 1,37 s (1,94) | 3,28 s (3,43) |
+| comprobar tras cambiar una función | 0,16 s | 1,79 s (1,95) |
+| comprobar tras equivocarse en una función | | 1,61 s |
+
+- Se pasan todas las puertas. Con 100.000 líneas, comprobar no llega a la meta de 1,5 s en esta máquina.
+- Optimizando, el compilador de C se lleva el 98 % del tiempo en los dos tamaños: 169,0 de 171,7 segundos con 100.000 líneas. Sin optimizar,
+  el 76 % desde cero y el 34 % tras un cambio.
+- Memoria con 100.000 líneas: 191 MB al comprobar, 238 MB al construir y 773 MB el compilador de C al optimizar.
+- Al medir salió un fallo de la 0.9.0, ya corregido: escribir el C con la recarga encendida crecía con el cuadrado del programa. Con 100.000
+  líneas, construir tras cambiar una función tardaba 12,41 s, y desde cero, 20,06. `tests/escala.rs` lo vigila.
+
 ## Windows, en el PC del propietario
 
 Intel Core i7-13700F, Windows, el compilador de C de Visual Studio (`cl`). 24 de diciembre de 2026, la medida corta.

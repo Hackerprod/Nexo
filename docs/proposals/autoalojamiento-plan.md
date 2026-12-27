@@ -67,6 +67,30 @@ Un programa de 79.137 líneas, 18 copias de los módulos de los ensayos. Es más
 
 El C que sale ocupa 13,4 MB, 2,4 comprimido, y es igual en todos los sistemas.
 
+### 2.4 El comprobador sale igual (etapa P, hecha)
+
+Está en la rama `autoalojamiento-prueba`: 9.163 líneas de Nexo que leen, analizan, resuelven nombres y tipos, comprueban
+genéricos, traits, `match`, closures y préstamos, y bajan a la IR. Se compara lo que da con lo que da Rust antes de rematar las funciones:
+la IR instrucción a instrucción, con sus tipos y su sitio en el archivo, y los errores con su código, su texto y su ayuda.
+
+| Con qué | Cuántos | Iguales |
+|---|---:|---:|
+| Programas del repositorio que cubre: 295 buenos y 553 malos | 848 | 848 |
+| El propio comprobador, que se comprueba a sí mismo | 1.426 funciones | todas |
+| Once copias suyas, 100.618 líneas | 11.894 funciones | todas |
+| Programas estropeados al azar en sus tipos, préstamos y sentencias | 6.208 | 6.208 |
+| Programas estropeados al azar en cualquier palabra | 10.190 | 10.188 |
+
+Los dos que no: un mensaje escribía `3.0` donde Rust escribe `3`. Está corregido. Los estropeados dan 59 códigos de error distintos.
+
+| Entrada | Nexo, mediana (p95) | Rust, mediana (p95) | Memoria, Nexo y Rust |
+|---|---:|---:|---:|
+| 9.163 líneas, 20 vueltas | 229 ms (280) | 309 ms (406) | 46 y 49 MB |
+| 100.618 líneas, 6 vueltas | 1,95 s (2,46) | 3,13 s (3,95) | 382 y 382 MB |
+
+**Lo que no cubre:** `async`, `dyn`, regiones, tablas, memoria a mano, bibliotecas de C y paquetes, ni las promesas de los contratos, que van
+después de donde se compara. Por eso quedan fuera 706 de los 1.554 programas. Eso sigue siendo trabajo de E4 y ahí puede haber sorpresas.
+
 ## 3. Qué le falta a Nexo
 
 Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
@@ -89,6 +113,9 @@ Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ningu
   textos se comprueba en 0,02 s y sale igual byte a byte.
 - **Guardar una referencia dentro de un tipo:** el comprobador de Rust lo hace. En Nexo se pasa `c: edit Checker` de función en
   función, y el ensayo no ha perdido velocidad.
+- **Pequeñeces que salieron al escribir el comprobador:** no hay `if let` ni forma de escribir un carácter por su número (`\u{…}`); un
+  módulo nombra a su abuelo con `package.…`, porque `super.super` no se admite; y una llamada no puede recibir `edit c` y a la vez leer
+  algo de `c`, así que ese valor se guarda antes en un `let`.
 
 ### 3.3 Sintaxis: la única que hacía falta pedir
 
@@ -111,7 +138,8 @@ caso cuenta para que no falte ni sobre ninguno.
   así que cada pieza se mira con él antes de cerrarla.
 - **Los mensajes de error** han bastado: 1.900 líneas del lexer y el parser dieron 4 errores al primer intento, y los cuatro
   decían qué hacer.
-- **No ha aparecido ningún fallo** del compilador ni de la biblioteca.
+- **Los fallos que han aparecido** son dos, al medir y al probar la etapa 0, y están corregidos: con la recarga encendida, escribir el
+  C crecía con el cuadrado del programa; y en un ejecutable se mezclaban las líneas de error de varios programas a la vez.
 
 ## 4. Cómo se trabaja
 
@@ -142,8 +170,8 @@ máxima**:
 
 - **Límite de cada pieza:** mediana y p95 hasta 1,2 veces los de Rust, memoria hasta 1,3. D17 deja llegar a 2.
 - **Límite del cambio (E8):** no perder nada frente a lo que haya en `main` ese día.
-- **Dónde se va el tiempo:** en `medidas/escala.md` el compilador de C es el 99 % de una construcción optimizada, y es de la 0.6. Se
-  repite con la 0.9 en la etapa 0. Pasar el compilador a Nexo no baja ese tiempo: lo hará el backend propio (§9).
+- **Dónde se va el tiempo:** el compilador de C es el 98 % de una construcción optimizada, con 10.000 líneas y con 100.000, medido
+  con la 0.9 en la etapa 0 (`medidas/escala.md`; en la 0.6 era el 99 %). Pasar el compilador a Nexo no baja ese tiempo: lo hará el backend propio (§9).
 
 ### 4.3 Garantías que no se pierden
 
@@ -153,7 +181,7 @@ sin preguntar a Rust, y son condición de E8:
 | Garantía | Prueba propia |
 |---|---|
 | Recarga en caliente nativa, encendida de serie, en `nexo run` y en ejecutables | `tests/recarga.rs` |
-| Cambiar tipos con datos vivos: todo o nada (H3) | la parte de H3 de `tests/recarga.rs`, con conversiones que fallan a medias |
+| Cambiar tipos con datos vivos: todo o nada (H3) | `tests/recarga/vueltas.rs`, con conversiones que fallan a medias |
 | Concurrencia y tareas en varios hilos | `tests/carreras.rs` y los programas de tareas, con el detector de carreras |
 | Contratos y promesas | `tests/contrato.rs`: programas que deben pasar y programas que deben rechazarse |
 | Mensajes de error | los del contrato, `tests/errores.rs` y los estropeados al azar |
