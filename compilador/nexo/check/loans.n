@@ -1,0 +1,1670 @@
+// De quién es cada préstamo: qué valores guardan un puntero a algo que no es suyo, dentro de lo que sea, y que ninguno dure más que lo que
+// mira. Es `src/loans.rs`: trabaja sobre la IR ya escrita. Cada local lleva la lista de lo que tiene prestado, y cada instrucción la pasa al
+// valor que hace. Así vale igual un struct, una lista, una rama o un bucle.
+use package.ast.{Mode, Span};
+use package.check;
+use package.check.{CapMode, Checker};
+use package.check.lower.{ByRef, PlaceType};
+use package.check.own.{NameAt};
+use package.diag.Diag;
+use package.ir;
+use package.ir.{Arg, At, Func, Inst, Opnd, Place, Proj, Use, Value};
+use package.types;
+use package.types.{Covered, Flow, NoFlow, Origin, RBound, Retained, Ty};
+
+// Cómo recibe cada argumento quien se llama, y qué hace con lo que tienen prestado.
+pub struct Sent {
+    pub Modes: List<Mode>;
+    pub Flow: Flow;
+}
+
+// Desde dónde y hasta dónde existe un local; `To` es -1 si dura hasta el final.
+pub struct Life {
+    pub From: I64;
+    pub To: I64;
+}
+
+// Lo que dice la firma del cuerpo que se mira. `Flow`: lo que cree quien la llama; `Written`: lo que tiene escrito.
+pub struct Said {
+    pub Flow: Flow;
+    pub Written: Flow;
+    pub Names: List<String>;
+    pub At: Span;
+}
+
+// Lo que sabe quien escribió la IR y ella no dice.
+pub struct Facts {
+    // Por instrucción: a quién llama.
+    pub Sent: Map<I64, Sent>;
+    pub Lives: List<Life>;
+    // Lo que se escribió detrás de cada `return` y de cada valor que se guarda.
+    pub SaidAt: Map<I64, Span>;
+    pub Names: List<NameAt>;
+    // En una closure: qué capturas son solo para mirar lo de fuera, y cuáles para cambiarlo.
+    pub Looks: List<Bool>;
+    pub Edits: List<Bool>;
+    // Los que tienen una constante, que dura siempre.
+    pub Fixed: List<I64>;
+    // Las vistas que son para cambiar lo que miran.
+    pub Cuts: List<I64>;
+    // Las que solo sirven para copiar lo que miran a otra lista en la instrucción siguiente: no prestan nada.
+    pub Passing: List<I64>;
+    // Los parámetros que son una vista para cambiar lo que mira.
+    pub Cutters: List<I64>;
+    pub IsGen: Bool;
+    // Sus tipos no se saben todavía.
+    pub Open: Bool;
+    pub Said: Option<Said>;
+}
+
+pub fn NewFacts() -> Facts with no_io {
+    return Facts(NewMap(), [], NewMap(), [], [], [], [], [], [], [], false, false, None);
+}
+
+// `Place`: un sitio de esta función, o de quien la llama si cuelga de un parámetro; -1 en su camino es cualquiera. `Of`: lo que ya tenía
+// prestado un parámetro al entrar. `Through`: los elementos que se cambian por una vista recibida con `edit`.
+@derive(PartialEq, Hash)
+enum What {
+    Place(I64, List<I64>),
+    Of(I64),
+    Through(I64)
+}
+
+@derive(PartialEq, Hash)
+struct Loan {
+    what: What;
+    excl: Bool;
+}
+
+struct Spot {
+    base: I64;
+    path: List<I64>;
+}
+
+@derive(PartialEq, Hash)
+struct Pair {
+    local: I64;
+    loan: I64;
+}
+
+// Lo que tiene prestado un local, en orden.
+struct Holder {
+    local: I64;
+    has: List<I64>;
+}
+
+struct Reach {
+    to: I64;
+    state: List<Holder>;
+}
+
+struct Told {
+    at: I64;
+    diag: Diag;
+}
+
+struct Touch {
+    place: Place;
+    write: Bool;
+}
+
+fn Touching(a: view List<I64>, b: view List<I64>) -> Bool {
+    for i in 0..<a.Len() {
+        if i < b.Len() and a[i] >= 0 and b[i] >= 0 and a[i] != b[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Insert(set: edit List<I64>, k: view I64) -> Bool {
+    var i = set.Len();
+    while i > 0 and set[i - 1] >= k {
+        if set[i - 1] == k {
+            return false;
+        }
+        i -= 1;
+    }
+    edit set.Insert(i, k);
+    return true;
+}
+
+fn Merge(set: edit List<I64>, more: view List<I64>) -> Bool {
+    var any = false;
+    for k in more {
+        if Insert(edit set, k) {
+            any = true;
+        }
+    }
+    return any;
+}
+
+fn Find(s: view List<Holder>, l: view I64) -> I64 {
+    for i in 0..<s.Len() {
+        if s[i].local == l {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn Remove(s: edit List<Holder>, l: view I64) {
+    let i = Find(s, l);
+    if i >= 0 {
+        edit s.RemoveAt(i);
+    }
+}
+
+fn Holding(s: view List<Holder>, l: view I64) -> List<I64> {
+    let i = Find(s, l);
+    return if i < 0 then [] else s[i].has;
+}
+
+// El sitio de un local entre los que tienen algo, en orden; si no está, se le hace.
+fn SlotOf(s: edit List<Holder>, l: view I64) -> I64 {
+    var i = 0;
+    while i < s.Len() and s[i].local < l {
+        i += 1;
+    }
+    if i == s.Len() or s[i].local != l {
+        edit s.Insert(i, Holder(l, []));
+    }
+    return i;
+}
+
+fn AddOrigin(v: edit Option<List<Origin>>, o: view Origin) {
+    match edit v {
+        Some(edit l) => {
+            for edit x in l {
+                if x.Who == o.Who {
+                    x.Deep = x.Deep or o.Deep;
+                    return;
+                }
+            }
+            edit l.Push(o);
+        },
+        None => {}
+    }
+}
+
+// Dónde empieza cada trozo de código sin saltos.
+fn Leaders(code: view List<Inst>) -> List<Bool> {
+    var out: List<Bool> = [];
+    for _ in 0..=code.Len() {
+        edit out.Push(false);
+    }
+    out[0] = true;
+    for k in 0..<code.Len() {
+        match code[k] {
+            Inst.Jump(t) => {
+                out[t] = true;
+            },
+            Inst.Br(_, a, b) => {
+                out[a] = true;
+                out[b] = true;
+            },
+            Inst.Ret(_) or Inst.Fault(_) => {},
+            _ => {
+                continue;
+            }
+        }
+        out[k + 1] = true;
+    }
+    return out;
+}
+
+fn NextOf(code: view List<Inst>, pc: view I64) -> List<I64> {
+    let all = match code[pc] {
+        Inst.Jump(t) => {
+            value: [t];
+        },
+        Inst.Br(_, a, b) => {
+            value: [a, b];
+        },
+        Inst.Ret(_) or Inst.Fault(_) => {
+            value: [];
+        },
+        _ => {
+            value: [pc + 1];
+        }
+    };
+    var out: List<I64> = [];
+    for x in all {
+        if x < code.Len() {
+            edit out.Push(x);
+        }
+    }
+    return out;
+}
+
+// Lo que hace con los préstamos una función con nombre, para quien la llama.
+pub fn FnFlow(c: edit Checker, f: view I64) -> Flow with no_io {
+    let sig = c.Fns[f].Sig;
+    let o = c.Fns[f].Owner;
+    let ret = sig.Value.Ret;
+    var flow = sig.Value.Flow;
+    var all: List<Origin> = [];
+    var held: List<Origin> = [];
+    for i in 0..<sig.Value.Params.Len() {
+        edit all.Push(Origin(i, true));
+        edit held.Push(Origin(i, false));
+    }
+    let strict = Strict(c, f);
+    // Lo que da un método de un trait puede llevar lo que ya tenían prestado los que recibe, si su tipo no es fijo: lo que produce un iterador,
+    // por ejemplo. Para prestar lo de dentro de uno de ellos hace falta decirlo.
+    if strict {
+        let t = OfTrait(c, f);
+        if t >= 0 {
+            let r = c.Fns[t].Sig.Value.Ret;
+            if edit c.Lends(r, true) and not edit c.Lends(r, false) {
+                if flow.From.IsNone() {
+                    flow.From = Some(held);
+                }
+                if flow.Later.IsNone() {
+                    flow.Later = Some(held);
+                }
+            }
+        }
+    }
+    if flow.From.IsNone() and not strict {
+        flow.From = Some(all);
+        flow.Later = Some(all);
+    }
+    if not edit c.Lends(ret, true) {
+        flow.Later = None;
+        flow.From = None;
+    }
+    // De un `T` sale lo que otro ya tenía prestado: nadie puede hacer uno nuevo con un puntero dentro.
+    for bs in c.Owners[o].Bounds {
+        for b in bs {
+            match b {
+                RBound.Call(r) => {
+                    if r.Flow != NoFlow() {
+                        return flow;
+                    }
+                },
+                RBound.Trait(t, _, _) => {
+                    for m in c.Traits[t].Methods.Values() {
+                        if c.Fns[m].Sig.Value.Flow != NoFlow() {
+                            return flow;
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    if not edit c.Lends(ret, false) {
+        flow.From = AllShallow(flow.From);
+        flow.Later = AllShallow(flow.Later);
+    }
+    for edit r in flow.Retains {
+        if not edit c.Lends(sig.Value.Params[r.In].Type, false) {
+            r.What.Deep = false;
+        }
+    }
+    return flow;
+}
+
+fn AllShallow(l: view Option<List<Origin>>) -> Option<List<Origin>> {
+    match l {
+        Some(v) => {
+            var out: List<Origin> = [];
+            for x in v {
+                edit out.Push(Origin(x.Who, false));
+            }
+            return Some(out);
+        },
+        None => {
+            return None;
+        }
+    }
+}
+
+// El método del trait que es, o al que da cuerpo.
+fn OfTrait(c: view Checker, f: view I64) -> I64 {
+    if c.TraitFor(f) >= 0 {
+        return f;
+    }
+    let b = c.BlockFor(f);
+    if b < 0 or c.Methods[b].Trait < 0 {
+        return -1;
+    }
+    return c.Traits[c.Methods[b].Trait].Methods.GetOr(c.Fns[f].Decl.Value.Name.Name, -1);
+}
+
+// ¿Se fía alguien de su firma sin ver el cuerpo? Es pública, o un trait dice cómo es.
+fn Strict(c: view Checker, f: view I64) -> Bool {
+    let d = c.Fns[f].Decl;
+    let b = c.BlockFor(f);
+    return d.Value.Public or d.Value.External.IsSome() or c.TraitFor(f) >= 0 or b >= 0 and c.Methods[b].Trait >= 0;
+}
+
+// ¿Lleva una closure a la vista?
+fn ClosureIn(c: view Checker, t: view I64) -> Bool {
+    match c.Types.All[t] {
+        Ty.Closure(_) => {
+            return true;
+        },
+        Ty.List(e) => {
+            return ClosureIn(c, e);
+        },
+        Ty.Adt(_, a) => {
+            for x in a {
+                if ClosureIn(c, x) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        _ => {
+            return false;
+        }
+    }
+}
+
+// Soltarlo ejecuta código que puede mirar lo prestado.
+fn RunsAtEnd(c: edit Checker, t: view I64, seen: edit List<I64>) -> Bool {
+    if seen.Contains(t) {
+        return false;
+    }
+    edit seen.Push(t);
+    let ty = c.Types.All[t];
+    match ty {
+        Ty.Gen(_, _) => {
+            return true;
+        },
+        Ty.List(e) => {
+            return RunsAtEnd(edit c, e, edit seen);
+        },
+        Ty.Closure(i) => {
+            let caps = c.Closures[i].Caps;
+            for x in caps {
+                if x.Mode == CapMode.Own and RunsAtEnd(edit c, x.Type, edit seen) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        Ty.Adt(a, args) => {
+            if edit c.Closes(t) {
+                return true;
+            }
+            if c.Types.TooDeep(t) {
+                return false;
+            }
+            for v in 0..<c.Adts[a].Parts.Len() {
+                for p in edit c.Parts(a, args, v) {
+                    if RunsAtEnd(edit c, p, edit seen) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        },
+        _ => {
+            return false;
+        }
+    }
+}
+
+struct Pass {
+    // A dónde apunta cada puntero de dentro de la función: su sitio en `Spots`, o -1.
+    alias: List<I64>;
+    spots: List<Spot>;
+    // Los que miran una lista constante, que no acaba.
+    lasting: List<I64>;
+    loans: List<Loan>;
+    known: Map<Loan, I64>;
+    // ¿Puede tener algo prestado? Los que sí, numerados; los demás, -1.
+    holds: List<I64>;
+    count: I64;
+    lives: List<Life>;
+    // Por instrucción, los locales que aún se usarán al llegar a ella: un bit por cada uno que puede tener algo.
+    live: List<List<U64>>;
+    // Dónde se quedó cada local con algo.
+    gained: Map<Pair, I64>;
+    // Un parámetro que guarda algo suyo en lo que él mismo tiene prestado para cambiarlo.
+    selfish: List<Pair>;
+    bad: Option<Told>;
+    telling: Bool;
+    out: Flow;
+}
+
+// Comprueba el cuerpo y dice qué hace con los préstamos que recibe.
+pub fn Check(c: edit Checker, f: view Func, x: view Facts) -> Result<Flow, Diag> with no_io {
+    var p = Pass([], [], [], [], NewMap(), [], 0, [], [], NewMap(), [], None, false, Flow(Some([]), Some([]), []));
+    for l in f.Locals {
+        let h = edit c.Lends(l.Type, x.Open);
+        edit p.holds.Push(if h then p.count else -1);
+        if h {
+            p.count += 1;
+        }
+        edit p.alias.Push(-1);
+    }
+    if p.count == 0 {
+        return Ok(p.out);
+    }
+    // Un temporal puede seguir en uso después de la sentencia que lo hizo: el que cuenta una vuelta, el valor de una rama.
+    p.lives = x.Lives;
+    var uses: List<Use> = [];
+    for pc in 0..<f.Code.Len() {
+        f.Code[pc].Places(edit uses);
+        for u in uses {
+            edit p.Long(u.At.Base, pc);
+        }
+        let d = f.Code[pc].Dst();
+        if d >= 0 {
+            edit p.Long(d, pc);
+        }
+    }
+    return edit p.Run(edit c, f, x);
+}
+
+extend Pass {
+    fn Long(self: edit, l: view I64, pc: view I64) {
+        let to = self.lives[l].To;
+        if to >= 0 and to < pc + 1 {
+            self.lives[l].To = pc + 1;
+        }
+    }
+    fn Run(self: edit, c: edit Checker, f: view Func, x: view Facts) -> Result<Flow, Diag> {
+        for i in f.Code {
+            match i {
+                Inst.Ref(l, p) or Inst.Peek(l, p) => {
+                    if self.alias[l] < 0 {
+                        let s = self.SpotOf(p);
+                        self.alias[l] = self.spots.Len();
+                        edit self.spots.Push(s);
+                    }
+                },
+                Inst.Static(l, _) => {
+                    edit self.lasting.Push(l);
+                },
+                _ => {}
+            }
+        }
+        // Quien se queda con algo por una llamada también cuenta, sea del tipo que sea.
+        for e in x.Sent.Entries() {
+            if e.Value.Flow.Retains.IsEmpty() {
+                continue;
+            }
+            let a = f.Code[e.Key].Args();
+            for r in e.Value.Flow.Retains {
+                if r.In < a.Len() {
+                    match a[r.In] {
+                        Arg.Ref(p) => {
+                            if self.Keeps(edit c, f, x, p) {
+                                edit self.Hold((self.SpotOf(p)).base);
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let starts = Leaders(f.Code);
+        edit self.Alive(edit c, f, starts);
+        var first: List<Holder> = [];
+        for l in 0..<f.Params {
+            if self.holds[l] >= 0 and self.alias[l] < 0 {
+                edit first.Push(Holder(l, [edit self.LoanOf(What.Of(l), false)]));
+            }
+        }
+        // Con qué se llega a cada trozo.
+        var states: List<List<Holder>> = [];
+        var reached: List<Bool> = [];
+        var todo: List<Bool> = [];
+        for _ in f.Code {
+            edit states.Push([]);
+            edit reached.Push(false);
+            edit todo.Push(false);
+        }
+        states[0] = first;
+        reached[0] = true;
+        todo[0] = true;
+        var b = 0;
+        while b < todo.Len() {
+            if not todo[b] {
+                b += 1;
+                continue;
+            }
+            todo[b] = false;
+            var back = b;
+            for r in edit self.Block(edit c, f, x, b, states[b], starts) {
+                var more = not reached[r.to];
+                reached[r.to] = true;
+                for h in r.state {
+                    let i = SlotOf(edit states[r.to], h.local);
+                    if Merge(edit states[r.to][i].has, h.has) {
+                        more = true;
+                    }
+                }
+                if more {
+                    todo[r.to] = true;
+                    if r.to < back {
+                        back = r.to;
+                    }
+                }
+            }
+            b = back;
+        }
+        self.telling = true;
+        for b in 0..<states.Len() {
+            if reached[b] {
+                Drop(edit self.Block(edit c, f, x, b, states[b], starts));
+            }
+        }
+        match self.bad {
+            Some(t) => {
+                return Err(self.Clause(x, t.diag));
+            },
+            None => {}
+        }
+        return Ok(self.out);
+    }
+    fn Hold(self: edit, l: view I64) {
+        if self.holds[l] < 0 {
+            self.holds[l] = self.count;
+            self.count += 1;
+        }
+    }
+    // La cláusula que falta, entera: de todo lo que sale por cualquier `return`.
+    fn Clause(self: view, x: view Facts, d: view Diag) -> Diag {
+        if d.Help.IsSome() or d.Code != "NX-E1310" and d.Code != "NX-E1320" {
+            return d;
+        }
+        match x.Said {
+            None => {
+                return d;
+            },
+            Some(said) => {
+                var all: List<String> = [];
+                for k in 0..<2 {
+                    let out = (if k == 0 then self.out.From else self.out.Later).Or([]);
+                    let has = if k == 0 then said.Flow.From else said.Flow.Later;
+                    var over = false;
+                    for o in out {
+                        over = over or not Covered(has, o);
+                    }
+                    if not over {
+                        continue;
+                    }
+                    var l: List<I64> = [];
+                    for o in out {
+                        Drop(Insert(edit l, o.Who));
+                    }
+                    for o in has.Or([]) {
+                        Drop(Insert(edit l, o.Who));
+                    }
+                    var names: List<String> = [];
+                    for i in l {
+                        edit names.Push(said.Names[i]);
+                    }
+                    edit all.Push("`{if k == 0 then "from" else "result_from"}({check.Joined(names, ", ")})`");
+                }
+                return d.With("escribe {check.Joined(all, " y ")} detrás de lo que devuelve{if x.Open and d.Code == "NX-E1310" then "; o, si lo que devuelve nunca tiene nada prestado, pídelo en su tipo: `T: SuspendSafe`" else ""}");
+            }
+        }
+    }
+
+    fn LoanOf(self: edit, w: view What, excl: view Bool) -> I64 {
+        let l = Loan(w, excl);
+        let k = self.known.GetOr(l, -1);
+        if k >= 0 {
+            return k;
+        }
+        let i = self.loans.Len();
+        edit self.loans.Push(l);
+        edit self.known.Set(l, i);
+        return i;
+    }
+    // El sitio de verdad, sin punteros por medio.
+    fn SpotOf(self: view, p: view Place) -> Spot {
+        let a = self.alias[p.Base];
+        var s = if a < 0 then Spot(p.Base, []) else self.spots[a];
+        for x in p.Proj {
+            edit s.path.Push(match x {
+                Proj.Field(i) => {
+                    value: i;
+                },
+                _ => {
+                    value: -1;
+                }
+            });
+        }
+        return s;
+    }
+    fn BaseOf(self: view, l: view I64) -> I64 {
+        let a = self.alias[l];
+        return if a < 0 then l else self.spots[a].base;
+    }
+    fn Named(self: view, f: view Func, l: view I64) -> Bool {
+        return l < f.Params or f.Locals[l].Name.IsSome();
+    }
+    // ¿Es de quien llama?
+    fn Outside(self: view, f: view Func, l: view I64) -> Bool {
+        return l < f.Params and f.Locals[l].IsRef;
+    }
+    // ¿Existe el local al llegar a esa instrucción?
+    fn Exists(self: view, f: view Func, l: view I64, at: view I64) -> Bool {
+        return l < f.Params or self.lives[l].From < at and (self.lives[l].To < 0 or at < self.lives[l].To);
+    }
+    fn IsLive(self: view, pc: view I64, l: view I64) -> Bool {
+        let k = self.holds[l];
+        return k >= 0 and self.live[pc][k / 64].ShiftRight(k % 64).BitAnd(1) == 1;
+    }
+
+    // Qué locales se vuelven a usar desde cada instrucción.
+    fn Alive(self: edit, c: edit Checker, f: view Func, starts: view List<Bool>) {
+        let n = f.Code.Len();
+        let words = (self.count + 63) / 64;
+        var none: List<U64> = [];
+        for _ in 0..<words {
+            edit none.Push(0);
+        }
+        for _ in 0..=n {
+            edit self.live.Push(none);
+        }
+        // De cada instrucción, los que usa y el que deja de valer, por su número.
+        var uses: List<List<I64>> = [];
+        var gone: List<I64> = [];
+        var all: List<Use> = [];
+        for i in f.Code {
+            var u: List<I64> = [];
+            i.Places(edit all);
+            for y in all {
+                if y.Write and y.At.Proj.IsEmpty() and self.alias[y.At.Base] < 0 {
+                    continue;
+                }
+                let k = self.holds[self.BaseOf(y.At.Base)];
+                if k >= 0 {
+                    edit u.Push(k);
+                }
+            }
+            var g = i.Dst();
+            if g >= 0 and self.alias[g] >= 0 {
+                g = -1;
+            }
+            match i {
+                Inst.Drop(p) or Inst.Take(_, p) => {
+                    if g < 0 and p.Proj.IsEmpty() and self.alias[p.Base] < 0 {
+                        g = p.Base;
+                    }
+                },
+                _ => {}
+            }
+            match i {
+                Inst.Drop(p) => {
+                    let k = self.holds[self.BaseOf(p.Base)];
+                    if k >= 0 {
+                        let t = PlaceType(edit c, f.Locals, p);
+                        var seen: List<I64> = [];
+                        if RunsAtEnd(edit c, t, edit seen) {
+                            edit u.Push(k);
+                        }
+                    }
+                },
+                _ => {}
+            }
+            edit uses.Push(u);
+            edit gone.Push(if g < 0 then -1 else self.holds[g]);
+        }
+        var changed = true;
+        while changed {
+            changed = false;
+            var pc = n - 1;
+            var s = none;
+            while pc >= 0 {
+                // Detrás del último de un trozo se puede ir a varios sitios.
+                if starts[pc + 1] or pc == n - 1 {
+                    s = none;
+                    for to in NextOf(f.Code, pc) {
+                        for w in 0..<words {
+                            s[w] = s[w].BitOr(self.live[to][w]);
+                        }
+                    }
+                }
+                let g = gone[pc];
+                if g >= 0 {
+                    s[g / 64] = s[g / 64].BitAnd((U64(1).ShiftLeft(g % 64)).BitNot());
+                }
+                for k in uses[pc] {
+                    s[k / 64] = s[k / 64].BitOr(U64(1).ShiftLeft(k % 64));
+                }
+                if self.live[pc] != s {
+                    changed = true;
+                    self.live[pc] = s;
+                }
+                pc -= 1;
+            }
+        }
+    }
+
+    // ---- Recorrido ----
+
+    // Pasa por las instrucciones de un trozo, y da con qué se llega a los siguientes.
+    fn Block(self: edit, c: edit Checker, f: view Func, x: view Facts, start: view I64, given: view List<Holder>, starts: view List<Bool>) -> List<Reach> {
+        var pc = start;
+        var s = given;
+        while true {
+            edit self.Step(edit c, f, x, pc, edit s);
+            let to = NextOf(f.Code, pc);
+            let ends = match f.Code[pc] {
+                Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if ends {
+                var out: List<Reach> = [];
+                for t in to {
+                    var s2 = s;
+                    edit self.Leave(c, f, x, pc, t, edit s2);
+                    edit out.Push(Reach(t, s2));
+                }
+                return out;
+            }
+            if to.IsEmpty() {
+                return [];
+            }
+            edit self.Leave(c, f, x, pc, pc + 1, edit s);
+            pc += 1;
+            if starts[pc] {
+                return [Reach(pc, s)];
+            }
+        }
+        return [];
+    }
+    // El sitio existe para la instrucción de la que se viene, aunque lo estrene ella.
+    fn Ends(self: view, f: view Func, l: view I64, from: view I64, to: view I64) -> Bool {
+        return self.alias[l] < 0 and not self.Exists(f, l, to) and (self.Exists(f, l, from) or self.lives[l].From == from);
+    }
+    // De una instrucción a otra: lo que deja de existir no puede seguir prestado.
+    fn Leave(self: edit, c: view Checker, f: view Func, x: view Facts, from: view I64, to: view I64, s: edit List<Holder>) {
+        // Lo que no tiene nombre puede pasar de una sentencia a otra: es el valor de una rama.
+        var i = 0;
+        while i < s.Len() {
+            if self.Named(f, s[i].local) and self.Ends(f, s[i].local, from, to) {
+                edit s.RemoveAt(i);
+            } else {
+                i += 1;
+            }
+        }
+        for h in 0..<s.Len() {
+            let l = s[h].local;
+            var keep: List<I64> = [];
+            var over = -1;
+            for k in s[h].has {
+                let gone = match self.loans[k].what {
+                    What.Place(b, _) => {
+                        value: self.Ends(f, b, from, to);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                if gone {
+                    if over < 0 {
+                        over = k;
+                    }
+                } else {
+                    edit keep.Push(k);
+                }
+            }
+            if over < 0 {
+                continue;
+            }
+            if self.Named(f, l) or self.IsLive(to, l) {
+                edit self.Escape(c, f, x, from, l, over);
+            }
+            s[h].has = keep;
+        }
+    }
+    // Lo que tiene prestado lo que hay en un sitio.
+    fn Inside(self: view, c: edit Checker, f: view Func, x: view Facts, s: view List<Holder>, p: view Place) -> List<I64> {
+        let i = Find(s, self.BaseOf(p.Base));
+        if i < 0 {
+            return [];
+        }
+        let t = PlaceType(edit c, f.Locals, p);
+        return if edit c.Lends(t, x.Open) then s[i].has else [];
+    }
+    // Lo que tiene prestado `l`, hecho con lo que hay en un sitio. Si es una vista por la que se puede cambiar algo, mientras exista `l` nadie lo
+    // cambia por la otra.
+    fn Seen(self: edit, c: edit Checker, f: view Func, x: view Facts, s: view List<Holder>, l: view I64, p: view Place) -> List<I64> {
+        var v = self.Inside(edit c, f, x, s, p);
+        let t = f.Locals[l].Type;
+        if not c.IsSlice(t) {
+            return v;
+        }
+        let at = self.SpotOf(p);
+        let excl = x.Cuts.Contains(l);
+        // La que solo lee no da para cambiar nada, venga de donde venga: de lo que mira, eso es lo que tiene prestado.
+        if not excl and not edit c.Lends(c.Items(t), x.Open) {
+            var w: List<I64> = [];
+            for k in v {
+                let y = self.loans[k].what;
+                let n = edit self.LoanOf(y, false);
+                Drop(Insert(edit w, n));
+            }
+            v = w;
+        }
+        if at.path.IsEmpty() and x.Cutters.Contains(at.base) {
+            let n = edit self.LoanOf(What.Through(at.base), excl);
+            Drop(Insert(edit v, n));
+        } else if at.base == 0 and at.path.Len() == 1 and at.path[0] >= 0 and at.path[0] < x.Edits.Len() and x.Edits[at.path[0]] {
+            let n = edit self.LoanOf(What.Place(0, [at.path[0], -1]), excl);
+            Drop(Insert(edit v, n));
+        }
+        return v;
+    }
+    // Lo de un operando. Lo que no tiene nombre se entrega.
+    fn Given(self: view, f: view Func, s: edit List<Holder>, o: view Opnd) -> List<I64> {
+        match o {
+            Opnd.Local(l) => {
+                if self.alias[l] >= 0 {
+                    return Holding(s, self.BaseOf(l));
+                }
+                let v = Holding(s, l);
+                if not self.Named(f, l) {
+                    Remove(edit s, l);
+                }
+                return v;
+            },
+            _ => {
+                return [];
+            }
+        }
+    }
+    fn Set(self: view, s: edit List<Holder>, l: view I64, v: view List<I64>) {
+        if v.IsEmpty() or self.holds[l] < 0 {
+            Remove(edit s, l);
+        } else {
+            let i = SlotOf(edit s, l);
+            s[i].has = v;
+        }
+    }
+    // ¿Puede quedarse con algo prestado lo que hay ahí?
+    fn Keeps(self: view, c: edit Checker, f: view Func, x: view Facts, p: view Place) -> Bool {
+        let t = PlaceType(edit c, f.Locals, p);
+        return edit c.Lends(t, x.Open);
+    }
+    // `l` se queda además con esto. `through`: también lo que `l` puede cambiar.
+    fn Gain(self: edit, f: view Func, s: edit List<Holder>, l: view I64, more: view List<I64>, pc: view I64, through: view Bool) {
+        if more.IsEmpty() {
+            return;
+        }
+        var todo = [l];
+        var seen: List<I64> = [];
+        while not todo.IsEmpty() {
+            let m = todo[todo.Len() - 1];
+            edit todo.Pop();
+            // En una lista de números no cabe nada prestado, la cambie quien la cambie.
+            if seen.Contains(m) or m != l and self.holds[m] < 0 {
+                continue;
+            }
+            edit seen.Push(m);
+            if through {
+                for k in Holding(s, m) {
+                    match self.loans[k].what {
+                        What.Place(b, _) => {
+                            if self.loans[k].excl {
+                                edit todo.Push(b);
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            }
+            for k in more {
+                let mine = match self.loans[k].what {
+                    What.Place(b, _) => {
+                        value: b == m;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                // A sí mismo no se tiene prestado.
+                if mine and not self.Outside(f, m) {
+                    continue;
+                }
+                // Lo suyo ya lo tenía; pero lo que presta para cambiarlo no.
+                if through and (mine or self.loans[k].what == What.Of(m)) {
+                    edit self.selfish.Push(Pair(m, k));
+                }
+                if not self.gained.Has(Pair(m, k)) {
+                    edit self.gained.Set(Pair(m, k), pc);
+                }
+                let i = SlotOf(edit s, m);
+                Drop(Insert(edit s[i].has, k));
+            }
+        }
+    }
+    // Lo que se lleva prestado quien recibe el argumento `a`.
+    fn Taken(self: edit, c: edit Checker, f: view Func, x: view Facts, s: view List<Holder>, a: view Arg, mode: view Mode, deep: view Bool) -> List<I64> {
+        match a {
+            Arg.Val(o) => {
+                return match o {
+                    Opnd.Local(l) => {
+                        value: Holding(s, l);
+                    },
+                    _ => {
+                        value: [];
+                    }
+                };
+            },
+            Arg.Ref(p) => {
+                if x.Fixed.Contains(p.Base) {
+                    return [];
+                }
+                let at = self.SpotOf(p);
+                if self.lasting.Contains(at.base) {
+                    return [];
+                }
+                var out = self.Inside(edit c, f, x, s, p);
+                // Lo que una closure captura solo para mirarlo lo puede volver a prestar.
+                if deep {
+                    let looks = at.base == 0 and mode != Mode.Edit and not at.path.IsEmpty() and at.path[0] >= 0 and at.path[0] < x.Looks.Len() and x.Looks[at.path[0]];
+                    let n = edit self.LoanOf(if looks then What.Of(0) else What.Place(at.base, at.path), not looks and mode == Mode.Edit);
+                    Drop(Insert(edit out, n));
+                }
+                return out;
+            }
+        }
+    }
+    // Una closure que guarda algo en una variable de fuera: lo suyo pasa a ser de esa variable.
+    fn LendsOut(self: edit, x: view Facts, at: view Spot, v: view List<I64>) {
+        if at.base != 0 or at.path.IsEmpty() or at.path[0] < 0 or at.path[0] >= x.Edits.Len() or not x.Edits[at.path[0]] {
+            return;
+        }
+        for k in v {
+            if match self.loans[k].what {
+                What.Of(b) or What.Place(b, _) => {
+                    value: b == 0;
+                },
+                _ => {
+                    value: false;
+                }
+            } {
+                edit self.selfish.Push(Pair(0, k));
+            }
+        }
+    }
+
+    fn Step(self: edit, c: edit Checker, f: view Func, x: view Facts, pc: view I64, s: edit List<Holder>) {
+        edit self.Touch(edit c, f, x, pc, s);
+        match f.Code[pc] {
+            Inst.Ref(_, _) or Inst.Peek(_, _) => {},
+            Inst.Copy(l, p) => {
+                let v = if x.Passing.Contains(l) then self.Inside(edit c, f, x, s, p) else if self.holds[l] >= 0 then edit self.Seen(edit c, f, x, s, l, p) else [];
+                self.Set(edit s, l, v);
+            },
+            // Una vista de otra mira lo que miraba esa.
+            Inst.Slice(l, p, _, _) => {
+                if x.Passing.Contains(l) {
+                    let v = self.Inside(edit c, f, x, s, p);
+                    self.Set(edit s, l, v);
+                    return;
+                }
+                var v = edit self.Seen(edit c, f, x, s, l, p);
+                let t = PlaceType(edit c, f.Locals, p);
+                let at = self.SpotOf(p);
+                if not c.IsSlice(t) and not x.Fixed.Contains(p.Base) and not self.lasting.Contains(at.base) {
+                    let n = edit self.LoanOf(What.Place(at.base, at.path), x.Cuts.Contains(l));
+                    Drop(Insert(edit v, n));
+                }
+                self.Set(edit s, l, v);
+            },
+            Inst.Take(l, p) => {
+                let v = self.Inside(edit c, f, x, s, p);
+                let at = self.SpotOf(p);
+                if at.path.IsEmpty() {
+                    Remove(edit s, at.base);
+                }
+                self.Set(edit s, l, v);
+            },
+            Inst.Drop(p) => {
+                let at = self.SpotOf(p);
+                if at.path.IsEmpty() {
+                    Remove(edit s, at.base);
+                }
+            },
+            Inst.Store(p, o) => {
+                let v = self.Given(f, edit s, o);
+                let at = self.SpotOf(p);
+                edit self.LendsOut(x, at, v);
+                if at.path.IsEmpty() {
+                    for k in v {
+                        if not self.gained.Has(Pair(at.base, k)) {
+                            edit self.gained.Set(Pair(at.base, k), pc);
+                        }
+                    }
+                    self.Set(edit s, at.base, v);
+                } else if self.holds[at.base] >= 0 {
+                    edit self.Gain(f, edit s, at.base, v, pc, false);
+                }
+            },
+            Inst.Push(p, o) => {
+                let v = self.Given(f, edit s, o);
+                let at = self.SpotOf(p);
+                edit self.LendsOut(x, at, v);
+                edit self.Gain(f, edit s, at.base, v, pc, false);
+            },
+            Inst.Extend(p, q) => {
+                let at = self.SpotOf(p);
+                let v = self.Inside(edit c, f, x, s, Place(q.Base, JoinLists(q.Proj, [Proj.Index(Opnd.Const(Value.Int(ir.Whole(0))))])));
+                edit self.LendsOut(x, at, v);
+                edit self.Gain(f, edit s, at.base, v, pc, false);
+            },
+            Inst.MakeStruct(l, v) or Inst.MakeEnum(l, _, v) or Inst.MakeList(l, v) => {
+                var all: List<I64> = [];
+                for o in v {
+                    let g = self.Given(f, edit s, o);
+                    Drop(Merge(edit all, g));
+                }
+                self.Set(edit s, l, all);
+            },
+            Inst.MakeClosure(l, a) => {
+                var all: List<I64> = [];
+                for k in 0..<a.Len() {
+                    let t = edit self.Taken(edit c, f, x, s, a[k], ModeOf(x, pc, k), true);
+                    Drop(Merge(edit all, t));
+                }
+                for y in a {
+                    match y {
+                        Arg.Val(o) => {
+                            Drop(self.Given(f, edit s, o));
+                        },
+                        _ => {}
+                    }
+                }
+                self.Set(edit s, l, all);
+            },
+            Inst.Call(l, _, a) or Inst.CallExt(l, _, a) or Inst.MakeGen(l, a) => {
+                var all: List<I64> = [];
+                var keeps: List<Holder> = [];
+                match x.Sent.Get(pc) {
+                    Some(sent) => {
+                        for o in sent.Flow.From.Or([]) {
+                            if o.Who < a.Len() {
+                                let t = edit self.Taken(edit c, f, x, s, a[o.Who], ModeOf(x, pc, o.Who), o.Deep);
+                                Drop(Merge(edit all, t));
+                            }
+                        }
+                        for r in sent.Flow.Retains {
+                            if r.What.Who < a.Len() {
+                                edit keeps.Push(Holder(r.In, edit self.Taken(edit c, f, x, s, a[r.What.Who], ModeOf(x, pc, r.What.Who), r.What.Deep)));
+                            }
+                        }
+                    },
+                    None => {}
+                }
+                for y in a {
+                    match y {
+                        Arg.Val(o) => {
+                            Drop(self.Given(f, edit s, o));
+                        },
+                        _ => {}
+                    }
+                }
+                for k in keeps {
+                    if k.local < a.Len() {
+                        match a[k.local] {
+                            Arg.Ref(p) => {
+                                if self.Keeps(edit c, f, x, p) {
+                                    edit self.Gain(f, edit s, (self.SpotOf(p)).base, k.has, pc, true);
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                }
+                self.Set(edit s, l, all);
+            },
+            Inst.Ret(o) => {
+                edit self.End(edit c, f, x, pc, o, s);
+            },
+            Inst.Yield(_) => {
+                if x.IsGen {
+                    edit self.Pause(c, f, x, pc, s);
+                }
+            },
+            _ => {
+                let l = f.Code[pc].Dst();
+                if l >= 0 {
+                    var all: List<I64> = [];
+                    if self.holds[l] >= 0 {
+                        var ps: List<Use> = [];
+                        f.Code[pc].Places(edit ps);
+                        for u in ps {
+                            Drop(Merge(edit all, self.Inside(edit c, f, x, s, u.At)));
+                        }
+                    }
+                    if self.alias[l] < 0 {
+                        self.Set(edit s, l, all);
+                    }
+                }
+                // Lo que se entrega y no tiene nombre.
+                match f.Code[pc] {
+                    Inst.Cast(_, o, _) or Inst.Trunc(_, o, _) or Inst.Fault(o) or Inst.Room(_, _, o) => {
+                        Drop(self.Given(f, edit s, o));
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // ---- Reglas ----
+
+    // Cada sitio que la instrucción lee o cambia: ¿lo tiene alguien?
+    fn Touch(self: edit, c: edit Checker, f: view Func, x: view Facts, pc: view I64, s: view List<Holder>) {
+        if not self.telling or s.IsEmpty() {
+            return;
+        }
+        var list: List<Touch> = [];
+        match f.Code[pc] {
+            Inst.Ref(_, _) or Inst.Peek(_, _) => {
+                return;
+            },
+            Inst.Slice(l, p, _, _) or Inst.Copy(l, p) => {
+                edit list.Push(Touch(p, x.Cuts.Contains(l)));
+            },
+            Inst.Drop(p) => {
+                // Se suelta para poner otro valor en su sitio.
+                let again = pc + 1 < f.Code.Len() and (match f.Code[pc + 1] {
+                    Inst.Store(q, _) => {
+                        value: SamePlace(p, q);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                });
+                if not again {
+                    // Se suelta al acabar su bloque: importa solo si alguien lo va a mirar después.
+                    let at = self.SpotOf(p);
+                    for h in s {
+                        if h.local == at.base or not self.IsLive(pc + 1, h.local) {
+                            continue;
+                        }
+                        for k in h.has {
+                            if match self.loans[k].what {
+                                What.Place(l, q) => {
+                                    value: l == at.base and Touching(q, at.path);
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            } {
+                                edit self.Escape(c, f, x, pc, h.local, k);
+                                return;
+                            }
+                        }
+                    }
+                    return;
+                }
+                edit list.Push(Touch(p, true));
+            },
+            Inst.Call(_, _, a) or Inst.CallExt(_, _, a) or Inst.MakeClosure(_, a) or Inst.MakeGen(_, a) => {
+                for k in 0..<a.Len() {
+                    match a[k] {
+                        Arg.Ref(p) => {
+                            edit list.Push(Touch(p, x.Sent.Has(pc) and ModeOf(x, pc, k) == Mode.Edit));
+                        },
+                        Arg.Val(o) => {
+                            match o {
+                                Opnd.Local(l) => {
+                                    edit list.Push(Touch(At(l), false));
+                                },
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            },
+            _ => {
+                let first = match f.Code[pc] {
+                    Inst.Take(_, _) or Inst.Push(_, _) or Inst.Extend(_, _) or Inst.Pop(_, _) or Inst.Next(_, _) or Inst.Unique(_) or Inst.Room(_, _, _) => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                var ps: List<Use> = [];
+                f.Code[pc].Places(edit ps);
+                for i in 0..<ps.Len() {
+                    edit list.Push(Touch(ps[i].At, ps[i].Write or first and i == 0));
+                }
+            }
+        }
+        let d = f.Code[pc].Dst();
+        if d >= 0 and self.alias[d] < 0 {
+            edit list.Push(Touch(At(d), true));
+        }
+        for y in list {
+            let at = self.SpotOf(y.place);
+            for h in s {
+                if h.local == at.base or not (self.Named(f, h.local) or self.IsLive(pc, h.local)) {
+                    continue;
+                }
+                var hit = false;
+                for k in h.has {
+                    if (y.write or self.loans[k].excl) and (match self.loans[k].what {
+                        What.Place(l, q) => {
+                            value: l == at.base and Touching(q, at.path);
+                        },
+                        What.Through(l) => {
+                            value: l == at.base;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    }) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if not hit {
+                    continue;
+                }
+                let n = CalledIn(f, at.base);
+                let t = f.Locals[h.local].Type;
+                let d = Tell(f, self.Within(f, x, pc, at.base), "NX-E1105", "`{n}` {if y.write then "no se puede modificar ni mover aquí" else "no se puede usar aquí"}: {if ClosureIn(c, t) then "una closure lo tiene prestado" else "otro valor lo tiene prestado"}");
+                edit self.Blame(f, pc, match f.Locals[h.local].Name {
+                    Some(w) => {
+                        value: if h.local >= f.Params then d.With("lo tiene mientras exista `{w}`: suéltala antes con `Drop({w});`") else d;
+                    },
+                    None => {
+                        value: d.With("hazlo en dos sentencias, o guárdalo antes en una variable");
+                    }
+                });
+                return;
+            }
+        }
+    }
+    // Se para a esperar: lo prestado para cambiarlo no puede quedarse abierto en una closure ni en una vista.
+    fn Pause(self: edit, c: view Checker, f: view Func, x: view Facts, pc: view I64, s: view List<Holder>) {
+        if not self.telling {
+            return;
+        }
+        for h in s {
+            let view = h.local >= f.Params and x.Cutters.Contains(h.local);
+            if not (self.Named(f, h.local) or self.IsLive(pc + 1, h.local)) or not view and not ClosureIn(c, f.Locals[h.local].Type) {
+                continue;
+            }
+            var b = -1;
+            for k in h.has {
+                if b < 0 and self.loans[k].excl {
+                    match self.loans[k].what {
+                        What.Place(l, _) => {
+                            b = l;
+                        },
+                        What.Through(l) => {
+                            if view {
+                                b = l;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            }
+            if b < 0 {
+                continue;
+            }
+            let w = CalledIn(f, h.local);
+            edit self.Blame(f, pc, Tell(f, SpanAt(f, pc), "NX-E1204", "`{CalledIn(f, b)}` está prestado para cambiarlo y aquí se para a entregar un valor: {if view then "lo cambia una vista" else "una closure lo tiene prestado"}").With("lo tiene mientras exista `{w}`: suéltala antes con `Drop({w});`"));
+            return;
+        }
+    }
+    // `return`: lo que sale solo puede tener prestado algo de quien llama, y su firma lo dice.
+    fn End(self: edit, c: edit Checker, f: view Func, x: view Facts, pc: view I64, o: view Opnd, s: view List<Holder>) {
+        if not self.telling {
+            return;
+        }
+        let from = match o {
+            Opnd.Local(l) => {
+                value: l;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        let out: List<I64> = if from < 0 then [] else Holding(s, self.BaseOf(from));
+        let at = x.SaidAt.GetOr(pc, SpanAt(f, pc));
+        let t = if from < 0 then types.Unit else f.Locals[from].Type;
+        for k in out {
+            match self.OriginOf(f, k) {
+                Some(y) => {
+                    AddOrigin(edit self.out.From, y);
+                },
+                None => {}
+            }
+        }
+        for k in out {
+            if match self.loans[k].what {
+                What.Through(_) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            } {
+                continue;
+            }
+            match self.OriginOf(f, k) {
+                None => {
+                    edit self.Blame(f, pc, self.TooShort(c, f, t, at, k, "devolver"));
+                    return;
+                },
+                Some(y) => {
+                    match x.Said {
+                        None => {},
+                        Some(said) => {
+                            if Covered(said.Flow.From, y) {
+                                continue;
+                            }
+                            let n = said.Names[y.Who];
+                            var d = Tell(f, at, "NX-E1310", "esto puede llevar algo prestado de `{n}`, y la firma no lo dice");
+                            match said.Flow.From {
+                                Some(l) => {
+                                    var who = false;
+                                    var names: List<String> = [];
+                                    for z in l {
+                                        who = who or z.Who == y.Who;
+                                        edit names.Push(said.Names[z.Who]);
+                                    }
+                                    d = if who and edit c.Lends(t, false) then Tell(f, at, "NX-E1318", "esto mira algo que es de `{n}`, y quien llame a este método por su trait no lo sabría").With("da una copia, o escribe `from({n})` aquí y en el trait") else if who then Tell(f, at, "NX-E1318", "esto mira dentro de `{n}`, y lo que devuelve esta función no dice en su tipo que tenga nada prestado") else Tell(f, at, "NX-E1320", "esto puede llevar algo prestado de `{n}`, y la firma dice `from({check.Joined(names, ", ")})`");
+                                },
+                                None => {}
+                            }
+                            edit self.Blame(f, pc, d);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        // Con qué se han quedado los que son de quien llama.
+        for j in 0..<f.Params {
+            if not self.Outside(f, j) {
+                continue;
+            }
+            for k in Holding(s, j) {
+                let mine = match self.loans[k].what {
+                    What.Through(_) => {
+                        continue;
+                    },
+                    What.Of(l) or What.Place(l, _) => {
+                        value: l == j;
+                    }
+                };
+                if mine and not self.IsSelfish(j, k) {
+                    continue;
+                }
+                let gain = self.gained.GetOr(Pair(j, k), -1);
+                if gain < 0 {
+                    continue;
+                }
+                let place = x.SaidAt.GetOr(gain, SpanAt(f, gain));
+                match self.OriginOf(f, k) {
+                    None => {
+                        edit self.Blame(f, gain, self.TooShort(c, f, f.Locals[j].Type, place, k, "guardar"));
+                    },
+                    Some(y) => {
+                        var has = false;
+                        for r in self.out.Retains {
+                            has = has or r.What == y and r.In == j;
+                        }
+                        if not has {
+                            edit self.out.Retains.Push(Retained(y, j));
+                        }
+                        match x.Said {
+                            None => {},
+                            Some(said) => {
+                                var covered = false;
+                                // Hay una cláusula, pero de otro sitio: lo que dice no es lo que hace.
+                                var wrong = false;
+                                for r in said.Flow.Retains {
+                                    covered = covered or r.What.Covers(y) and r.In == j;
+                                    wrong = wrong or r.What.Who == y.Who or r.In == j;
+                                }
+                                if covered {
+                                    continue;
+                                }
+                                let n = said.Names[y.Who];
+                                let to = said.Names[j];
+                                edit self.Blame(f, gain, Tell(f, place, if wrong then "NX-E1320" else "NX-E1319", if wrong then "`{to}` se queda aquí con `{n}`, que puede tener algo prestado, y lo que dice la firma es otra cosa" else "`{to}` se queda aquí con `{n}`, que puede tener algo prestado, y la firma no lo dice").With("escribe `retains({n}, in: {to})` antes del cuerpo; o, si `T` siempre es independiente, pídelo: `T: SuspendSafe`"));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn IsSelfish(self: view, l: view I64, k: view I64) -> Bool {
+        for p in self.selfish {
+            if p.local == l and p.loan == k {
+                return true;
+            }
+        }
+        return false;
+    }
+    // De qué parámetro es un préstamo, o ninguno: es de algo que acaba con esta función.
+    fn OriginOf(self: view, f: view Func, k: view I64) -> Option<Origin> {
+        return match self.loans[k].what {
+            What.Of(l) => {
+                value: Some(Origin(l, false));
+            },
+            What.Place(l, _) => {
+                value: if self.Outside(f, l) then Some(Origin(l, true)) else None;
+            },
+            _ => {
+                value: None;
+            }
+        };
+    }
+
+    // ---- Errores ----
+
+    fn Blame(self: edit, f: view Func, pc: view I64, d: view Diag) {
+        if not self.telling {
+            return;
+        }
+        match self.bad {
+            Some(b) => {
+                if pc >= b.at {
+                    return;
+                }
+            },
+            None => {}
+        }
+        self.bad = Some(Told(pc, Diag(f.Locs[pc].File, d.Start, d.End, d.Code, d.Msg, d.Help)));
+    }
+    // La instrucción abarca toda la llamada: dentro de ella, la variable.
+    fn Within(self: view, f: view Func, x: view Facts, pc: view I64, l: view I64) -> Span {
+        let whole = SpanAt(f, pc);
+        for n in x.Names {
+            if n.Local == l and n.At.Start >= whole.Start and n.At.End <= whole.End {
+                return n.At;
+            }
+        }
+        return whole;
+    }
+    // `h` tiene prestado algo que acaba aquí, y `h` sigue.
+    fn Escape(self: edit, c: view Checker, f: view Func, x: view Facts, pc: view I64, h: view I64, k: view I64) {
+        if not self.telling {
+            return;
+        }
+        // Señala dónde se quedó con ello.
+        var from = self.gained.GetOr(Pair(h, k), -1);
+        if from < 0 {
+            from = pc;
+            for i in 0..<f.Code.Len() {
+                if f.Code[i].Dst() == h {
+                    from = i;
+                    break;
+                }
+            }
+        }
+        let at = x.SaidAt.GetOr(from, SpanAt(f, from));
+        var end = pc;
+        var returns = false;
+        while true {
+            match f.Code[end] {
+                Inst.Ret(_) => {
+                    returns = true;
+                    break;
+                },
+                Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Fault(_) => {
+                    break;
+                },
+                _ => {
+                    end += 1;
+                }
+            }
+        }
+        let named = self.Named(f, h);
+        edit self.Blame(f, from, self.TooShort(c, f, f.Locals[h].Type, at, k, if not named and returns then "devolver" else if named then "guardar" else "usar"));
+    }
+    // Lo que mira dura menos que él.
+    fn TooShort(self: view, c: view Checker, f: view Func, t: view I64, at: view Span, k: view I64, verb: view String) -> Diag {
+        let b = match self.loans[k].what {
+            What.Of(l) or What.Place(l, _) or What.Through(l) => {
+                value: l;
+            }
+        };
+        let named = f.Locals[b].Name.IsSome();
+        let n = CalledIn(f, b);
+        let whose = if named then "`{n}`" else "un valor que acaba con esta sentencia";
+        let other = "guarda antes ese valor en una variable: `let x = …`";
+        if ClosureIn(c, t) {
+            return Tell(f, at, "NX-E1104", "no se puede {verb} aquí una closure que tiene prestado {whose}{if named then ": acaba antes que ella" else ""}").With(if named then "captura con `copy` o `move`: `fn [copy {n}]() {{ … }}`; o declara antes `{n}`" else other);
+        }
+        return Tell(f, at, "NX-E1318", "no se puede {verb} aquí algo que tiene prestado {whose}: acaba antes").With(if named then "declara antes `{n}`, para que dure por lo menos lo mismo; o usa una copia" else other);
+    }
+}
+
+fn SpanAt(f: view Func, pc: view I64) -> Span {
+    return Span(f.Locs[pc].Start, f.Locs[pc].End);
+}
+
+fn CalledIn(f: view Func, l: view I64) -> String {
+    return f.Locals[l].Name.Or("este valor");
+}
+
+fn Tell(f: view Func, s: view Span, code: view String, m: view String) -> Diag {
+    return Diag(if f.Locs.IsEmpty() then 0 else f.Locs[0].File, s.Start, s.End, code, m, None);
+}
+
+fn ModeOf(x: view Facts, pc: view I64, k: view I64) -> Mode {
+    match x.Sent.Get(pc) {
+        Some(s) => {
+            if k < s.Modes.Len() {
+                return s.Modes[k];
+            }
+        },
+        None => {}
+    }
+    return Mode.View;
+}
+
+fn SamePlace(p: view Place, q: view Place) -> Bool {
+    if p.Base != q.Base or p.Proj.Len() != q.Proj.Len() {
+        return false;
+    }
+    for i in 0..<p.Proj.Len() {
+        if not SameProj(p.Proj[i], q.Proj[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn SameProj(a: view Proj, b: view Proj) -> Bool {
+    return match a {
+        Proj.Field(i) => {
+            value: match b {
+                Proj.Field(j) => {
+                    value: i == j;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        Proj.Payload(i, k) => {
+            value: match b {
+                Proj.Payload(j, l) => {
+                    value: i == j and k == l;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        Proj.Index(o) => {
+            value: match b {
+                Proj.Index(q) => {
+                    value: SameOpnd(o, q);
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        Proj.At(o) => {
+            value: match b {
+                Proj.At(q) => {
+                    value: SameOpnd(o, q);
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        }
+    };
+}
+
+fn SameOpnd(a: view Opnd, b: view Opnd) -> Bool {
+    return match a {
+        Opnd.Local(l) => {
+            value: match b {
+                Opnd.Local(m) => {
+                    value: l == m;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        Opnd.Const(v) => {
+            value: match b {
+                Opnd.Const(w) => {
+                    value: match v {
+                        Value.Int(m) => {
+                            value: match w {
+                                Value.Int(n) => {
+                                    value: m == n;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            };
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        }
+    };
+}

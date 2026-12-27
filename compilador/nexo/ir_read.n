@@ -375,7 +375,7 @@ extend Reader {
                 return Inst.Keep(move a, edit self.Opnd());
             },
             30 => {
-                return Inst.Runs;
+                return Inst.Runs(-1, false, 0);
             },
             41 => {
                 let p = edit self.Place();

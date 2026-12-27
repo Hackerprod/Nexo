@@ -1,0 +1,272 @@
+// Tablas por columnas. Todo el lenguaje trata una `Table<T, layout: Soa>` como si guardara una lista de filas, igual que `Aos`: los permisos, los
+// contratos y los errores son los mismos en las dos. Este paso, el último antes de ejecutar, cambia cada `filas[i].campo` por `columna[i]`.
+// Donde hace falta un puntero a una fila entera se monta con `Gather`, que no copia ni reserva nada. Es `src/split.rs`.
+use package.ast.AdtBody;
+use package.ir;
+use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Opnd, Place, Proj, Value};
+use package.types;
+use package.types.Ty;
+use package.check.Checker;
+use package.check.hooks;
+use package.check.hooks.{Num, Part, Whole};
+
+// Las columnas de una tabla, sus tipos y el de su fila.
+struct Rows { Cols: List<Place>; Types: List<I64>; Row: I64; Table: I64; }
+enum Spot { Plain(Place), Rows(Rows), Row(Rows, Proj) }
+struct Named { Rows: Rows; At: Proj; }
+
+// Los tipos de las columnas, si esta tabla se guarda por columnas: los campos de `T`. Lo que no es un struct con campos tiene una sola columna y no
+// necesita nada de esto.
+pub fn Columns(c: edit Checker, t: view I64) -> List<I64> with no_io {
+    let a = c.Types.Adt(t);
+    if a < 0 or a != c.Special.Table and a != c.Special.View { return []; }
+    let args = c.Types.Args(t);
+    if c.Special.Soa < 0 or c.Types.Adt(args[1]) != c.Special.Soa { return []; }
+    let r = c.Types.Adt(args[0]);
+    if r < 0 or c.Types.HasParam(args[0]) or c.Special.Has(r) { return []; }
+    match c.Adts[r].Decl.Value.Body { AdtBody.Struct(_) => {}, _ => { return []; } }
+    let ra = c.Types.Args(args[0]);
+    return edit c.Parts(r, ra, 0);
+}
+
+// `Rows` y `Row`: locales que nombran las filas de una tabla (`Peek`) o una de ellas (`Ref`). `Old`: saltos escritos con la numeración de antes.
+struct Split { Locals: List<Local>; Code: List<Inst>; Locs: List<Loc>; At: Loc; Rows: Map<I64, Rows>; Row: Map<I64, Named>; Old: List<I64>; }
+
+// Pasa a columnas la función `f`.
+pub fn Tables(c: edit Checker, f: view I64) with no_io {
+    if c.Special.Table < 0 or c.Funcs[f].IsEmpty() { return; }
+    let code = Replace(edit c.Funcs[f][0].Code, []);
+    let locs = c.Funcs[f][0].Locs;
+    var s = Split(c.Funcs[f][0].Locals, [], [], Loc(0, 0, 0), NewMap(), NewMap(), []);
+    var to: List<I64> = [];
+    for k in 0..<code.Len() { edit to.Push(s.Code.Len()); s.At = locs[k]; edit s.Inst(edit c, code[k]); }
+    edit to.Push(s.Code.Len());
+    for k in s.Old {
+        match s.Code[k] { Inst.Jump(t) => { s.Code[k] = Inst.Jump(to[t]); }, Inst.Br(o, a, b) => { s.Code[k] = Inst.Br(o, to[a], to[b]); }, _ => {} }
+    }
+    c.Funcs[f][0].Locals = s.Locals;
+    c.Funcs[f][0].Code = s.Code;
+    c.Funcs[f][0].Locs = s.Locs;
+}
+
+extend Split {
+    fn Emit(self: edit, i: move Inst) -> I64 { edit self.Code.Push(move i); edit self.Locs.Push(self.At); return self.Code.Len() - 1; }
+    fn Do(self: edit, i: move Inst) { Drop(edit self.Emit(move i)); }
+    fn Local(self: edit, t: view I64, ref: view Bool) -> I64 { edit self.Locals.Push(Local(t, ref, None)); return self.Locals.Len() - 1; }
+
+    fn Spot(self: edit, c: edit Checker, p: view Place) -> Spot {
+        var at = Spot.Plain(At(p.Base));
+        match self.Rows.Get(p.Base) { Some(r) => { at = Spot.Rows(r); }, None => { match self.Row.Get(p.Base) { Some(x) => { at = Spot.Row(x.Rows, x.At); }, None => {} } } }
+        var t = self.Locals[p.Base].Type;
+        for x in p.Proj {
+            let now = at;
+            match now {
+                Spot.Plain(q) => {
+                    let tys = Columns(edit c, t);
+                    if not tys.IsEmpty() {
+                        var cols: List<Place> = [];
+                        for k in 0..<tys.Len() { edit cols.Push(Part(q, Proj.Field(k))); }
+                        at = Spot.Rows(Rows(cols, tys, (c.Types.Args(t))[0], t));
+                    } else { t = hooks.InsideType(edit c, t, x); at = Spot.Plain(Part(q, x)); }
+                },
+                Spot.Rows(r) => { at = Spot.Row(r, x); },
+                Spot.Row(r, i) => { match x { Proj.Field(k) => { t = r.Types[k]; at = Spot.Plain(Part(r.Cols[k], i)); }, _ => { Fail("proyección de una fila"); } } }
+            }
+        }
+        return at;
+    }
+    // El lugar en memoria. Una fila entera se monta aparte, para leerla.
+    fn Place(self: edit, c: edit Checker, p: view Place) -> Place {
+        match edit self.Spot(edit c, p) {
+            Spot.Plain(q) => { return q; },
+            Spot.Row(r, i) => { let l = edit self.Local(r.Row, true); edit self.Do(Inst.Gather(l, Cells(r, i))); return At(l); },
+            Spot.Rows(_) => { Fail("las filas de una tabla por columnas no son una lista"); }
+        }
+    }
+    fn Whole(self: edit, c: edit Checker, v: view List<Place>) -> List<Place> {
+        if v.Len() == 1 {
+            match edit self.Spot(edit c, v[0]) { Spot.Row(r, i) => { return Cells(r, i); }, Spot.Plain(p) => { return [p]; }, Spot.Rows(_) => { Fail("filas"); } }
+        }
+        return edit self.Places(edit c, v);
+    }
+    fn Places(self: edit, c: edit Checker, v: view List<Place>) -> List<Place> { var out: List<Place> = []; for p in v { edit out.Push(edit self.Place(edit c, p)); } return out; }
+    fn Args(self: edit, c: edit Checker, a: view List<Arg>) -> List<Arg> {
+        var out: List<Arg> = [];
+        for x in a { match x { Arg.Ref(p) => { edit out.Push(Arg.Ref(edit self.Place(edit c, p))); }, _ => { edit out.Push(x); } } }
+        return out;
+    }
+    // Los campos de un struct propio, cada uno en su local. El struct queda vacío.
+    fn Apart(self: edit, o: view Opnd, tys: view List<I64>) -> List<I64> {
+        let s = match o { Opnd.Local(l) => { value: l; }, _ => { Fail("fila"); } };
+        var out: List<I64> = [];
+        for k in 0..<tys.Len() { let l = edit self.Local(tys[k], false); edit self.Do(Inst.Take(l, Part(At(s), Proj.Field(k)))); edit out.Push(l); }
+        return out;
+    }
+
+    fn Inst(self: edit, c: edit Checker, i: view Inst) {
+        match i {
+            Inst.Jump(_) or Inst.Br(_, _, _) => { let k = edit self.Emit(i); edit self.Old.Push(k); },
+            Inst.Slice(l, p, a, b) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Slice(l, q, a, b)); },
+            Inst.Peek(l, p) => {
+                match edit self.Spot(edit c, p) {
+                    Spot.Rows(given) => {
+                        var r = given;
+                        for k in 0..<r.Cols.Len() {
+                            let t = edit c.MkList(r.Types[k]);
+                            let h = edit self.Local(t, false);
+                            edit self.Do(Inst.Peek(h, r.Cols[k]));
+                            r.Cols[k] = At(h);
+                        }
+                        edit self.Rows.Set(l, r);
+                    },
+                    Spot.Plain(q) => { edit self.Do(Inst.Peek(l, q)); },
+                    Spot.Row(_, _) => { Fail("fila"); }
+                }
+            },
+            Inst.Ref(l, p) => {
+                match edit self.Spot(edit c, p) {
+                    Spot.Row(r, x) => { edit self.Row.Set(l, edit self.Fixed(r, x)); },
+                    Spot.Plain(q) => { edit self.Do(Inst.Ref(l, q)); },
+                    Spot.Rows(_) => { Fail("filas"); }
+                }
+            },
+            Inst.Take(l, p) => {
+                match edit self.Spot(edit c, p) {
+                    Spot.Row(r, x) => {
+                        var parts: List<Opnd> = [];
+                        for k in 0..<r.Cols.Len() { let to = edit self.Local(r.Types[k], false); edit self.Do(Inst.Take(to, Part(r.Cols[k], x))); edit parts.Push(Num(to)); }
+                        edit self.Do(Inst.MakeStruct(l, parts));
+                    },
+                    Spot.Plain(q) => { edit self.Do(Inst.Take(l, q)); },
+                    Spot.Rows(_) => { Fail("filas"); }
+                }
+            },
+            Inst.Store(p, o) => {
+                match edit self.Spot(edit c, p) {
+                    Spot.Row(r, x) => { let parts = edit self.Apart(o, r.Types); for k in 0..<r.Cols.Len() { edit self.Do(Inst.Store(Part(r.Cols[k], x), Num(parts[k]))); } },
+                    Spot.Plain(q) => { edit self.Do(Inst.Store(q, o)); },
+                    Spot.Rows(_) => { Fail("filas"); }
+                }
+            },
+            Inst.Drop(p) => {
+                match edit self.Spot(edit c, p) {
+                    Spot.Row(r, x) => { var k = r.Cols.Len(); while k > 0 { k -= 1; if not c.Types.Scalar(r.Types[k]) { edit self.Do(Inst.Drop(Part(r.Cols[k], x))); } } },
+                    Spot.Plain(q) => { edit self.Do(Inst.Drop(q)); },
+                    Spot.Rows(_) => { Fail("filas"); }
+                }
+            },
+            Inst.Len(l, p) => {
+                match edit self.Spot(edit c, p) { Spot.Rows(r) => { edit self.Do(Inst.Len(l, r.Cols[0])); }, _ => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Len(l, q)); } }
+            },
+            Inst.Push(p, o) => {
+                match edit self.Spot(edit c, p) {
+                    Spot.Rows(r) => { let parts = edit self.Apart(o, r.Types); for k in 0..<r.Cols.Len() { edit self.Do(Inst.Push(r.Cols[k], Num(parts[k]))); } },
+                    _ => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Push(q, o)); }
+                }
+            },
+            Inst.Extend(p, q) => { let x = edit self.Place(edit c, p); let y = edit self.Place(edit c, q); edit self.Do(Inst.Extend(x, y)); },
+            Inst.Pop(l, p) => { match edit self.Spot(edit c, p) { Spot.Rows(r) => { edit self.PopRow(edit c, l, r); }, _ => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Pop(l, q)); } } },
+            Inst.MakeStruct(l, o) => { let tys = Columns(edit c, self.Locals[l].Type); if tys.IsEmpty() { edit self.Do(i); } else { edit self.Transpose(edit c, l, o[0], tys); } },
+            Inst.Gather(l, v) => { let w = edit self.Whole(edit c, v); edit self.Do(Inst.Gather(l, w)); },
+            Inst.Scatter(v, l) => { let w = edit self.Whole(edit c, v); edit self.Do(Inst.Scatter(w, l)); },
+            Inst.Wrap(l, k, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Wrap(l, k, q)); },
+            Inst.Copy(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Copy(l, q)); },
+            Inst.Eq(l, p, q) => { let x = edit self.Place(edit c, p); let y = edit self.Place(edit c, q); edit self.Do(Inst.Eq(l, x, y)); },
+            Inst.Cmp(l, p, q) => { let x = edit self.Place(edit c, p); let y = edit self.Place(edit c, q); edit self.Do(Inst.Cmp(l, x, y)); },
+            Inst.Hash(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Hash(l, q)); },
+            Inst.Format(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Format(l, q)); },
+            Inst.Print(p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Print(q)); },
+            Inst.Concat(l, v) => { let w = edit self.Places(edit c, v); edit self.Do(Inst.Concat(l, w)); },
+            Inst.Live(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Live(l, q)); },
+            Inst.Unique(p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Unique(q)); },
+            Inst.Alone(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Alone(l, q)); },
+            Inst.Poll(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Poll(l, q)); },
+            Inst.Finish(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Finish(l, q)); },
+            Inst.Lock(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Lock(l, q)); },
+            Inst.Last(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Last(l, q)); },
+            Inst.Tag(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Tag(l, q)); },
+            Inst.Next(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Next(l, q)); },
+            Inst.MakeRegional(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.MakeRegional(l, q)); },
+            Inst.Room(l, p, o) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Room(l, q, o)); },
+            Inst.Raw(l, op, p, v) => { var q: Option<Place> = None; match p { Some(x) => { q = Some(edit self.Place(edit c, x)); }, None => {} } edit self.Do(Inst.Raw(l, op, q, v)); },
+            Inst.Left(l, p) => { let q = edit self.Place(edit c, p); edit self.Do(Inst.Left(l, q)); },
+            Inst.MakeClosure(l, a) => { let b = edit self.Args(edit c, a); edit self.Do(Inst.MakeClosure(l, b)); },
+            Inst.MakeGen(l, a) => { let b = edit self.Args(edit c, a); edit self.Do(Inst.MakeGen(l, b)); },
+            Inst.MakeFuture(l, f, a, k) => { let b = edit self.Args(edit c, a); edit self.Do(Inst.MakeFuture(l, f, b, k)); },
+            Inst.Call(l, f, a) => { let b = edit self.Args(edit c, a); edit self.Do(Inst.Call(l, f, b)); },
+            Inst.CallExt(l, n, a) => { let b = edit self.Args(edit c, a); edit self.Do(Inst.CallExt(l, n, b)); },
+            Inst.CallC(l, n, a) => { let b = edit self.Args(edit c, a); edit self.Do(Inst.CallC(l, n, b)); },
+            _ => { edit self.Do(i); }
+        }
+    }
+    // Los índices pueden cambiar luego: la fila es la de ahora.
+    fn Fixed(self: edit, given: view Rows, i: view Proj) -> Named {
+        var r = given;
+        var moves = false;
+        for x in r.Cols[0].Proj { match x { Proj.Index(_) or Proj.At(_) => { moves = true; }, _ => {} } }
+        if moves {
+            let of = Place(r.Cols[0].Base, r.Cols[0].Proj[0..<r.Cols[0].Proj.Len() - 1]);
+            let k = edit self.Local(r.Table, true);
+            edit self.Do(Inst.Ref(k, of));
+            for x in 0..<r.Types.Len() { r.Cols[x] = Part(At(k), Proj.Field(x)); }
+        }
+        let known = match i { Proj.At(_) => { value: true; }, _ => { value: false; } };
+        let o = match i { Proj.Index(x) or Proj.At(x) => { value: x; }, _ => { Fail("fila"); } };
+        match o {
+            Opnd.Local(x) => {
+                let j = edit self.Local(self.Locals[x].Type, false);
+                if not known { let k = edit self.Local(r.Types[0], true); edit self.Do(Inst.Ref(k, Part(r.Cols[0], i))); }
+                edit self.Do(Inst.Copy(j, At(x)));
+                return Named(r, Proj.At(Num(j)));
+            },
+            Opnd.Const(_) => { let k = edit self.Local(r.Types[0], true); edit self.Do(Inst.Ref(k, Part(r.Cols[0], i))); return Named(r, Proj.At(o)); }
+        }
+    }
+
+    // Todas las columnas miden lo mismo: la primera dice si queda algo.
+    fn PopRow(self: edit, c: edit Checker, l: view I64, r: view Rows) {
+        var got: List<I64> = [];
+        for k in 0..<r.Cols.Len() { let o = edit c.MkOption(r.Types[k]); let x = edit self.Local(o, false); edit self.Do(Inst.Pop(x, r.Cols[k])); edit got.Push(x); }
+        let tag = edit self.Local(types.Signed, false);
+        let yes = edit self.Local(types.Boolean, false);
+        edit self.Do(Inst.Tag(tag, At(got[0])));
+        edit self.Do(Inst.Bin(yes, Bin.Eq, Num(tag), Whole(1), types.Signed));
+        let br = edit self.Emit(Inst.Br(Num(yes), 0, 0));
+        let some = self.Code.Len();
+        var parts: List<Opnd> = [];
+        for k in 0..<got.Len() { let x = edit self.Local(r.Types[k], false); edit self.Do(Inst.Take(x, Part(At(got[k]), Proj.Payload(1, 0)))); edit parts.Push(Num(x)); }
+        let s = edit self.Local(r.Row, false);
+        edit self.Do(Inst.MakeStruct(s, parts));
+        edit self.Do(Inst.MakeEnum(l, 1, [Num(s)]));
+        let end = edit self.Emit(Inst.Jump(0));
+        let none = edit self.Emit(Inst.MakeEnum(l, 0, []));
+        self.Code[br] = Inst.Br(Num(yes), some, none);
+        self.Code[end] = Inst.Jump(none + 1);
+    }
+    // Hace la tabla `l` con las filas de la lista `given`, que se gasta.
+    fn Transpose(self: edit, c: edit Checker, l: view I64, given: view Opnd, tys: view List<I64>) {
+        let from = match given { Opnd.Local(x) => { value: x; }, _ => { Fail("filas"); } };
+        var cols: List<I64> = [];
+        for t in tys { let a = edit c.MkList(t); let x = edit self.Local(a, false); edit self.Do(Inst.MakeList(x, [])); edit cols.Push(x); }
+        let i = edit self.Local(types.Signed, false);
+        let n = edit self.Local(types.Signed, false);
+        let is = edit self.Local(types.Boolean, false);
+        edit self.Do(Inst.Len(n, At(from)));
+        edit self.Do(Inst.Const(i, Value.Int(ir.Whole(0))));
+        let top = edit self.Emit(Inst.Bin(is, Bin.Lt, Num(i), Num(n), types.Signed));
+        let br = edit self.Emit(Inst.Br(Num(is), top + 2, 0));
+        for k in 0..<cols.Len() {
+            let x = edit self.Local(tys[k], false);
+            edit self.Do(Inst.Take(x, Place(from, [Proj.At(Num(i)), Proj.Field(k)])));
+            edit self.Do(Inst.Push(At(cols[k]), Num(x)));
+        }
+        edit self.Do(Inst.Bin(i, Bin.WrapAdd, Num(i), Whole(1), types.Signed));
+        edit self.Do(Inst.Jump(top));
+        let out = edit self.Emit(Inst.Drop(At(from)));
+        self.Code[br] = Inst.Br(Num(is), top + 2, out);
+        var parts: List<Opnd> = [];
+        for x in cols { edit parts.Push(Num(x)); }
+        edit self.Do(Inst.MakeStruct(l, parts));
+    }
+}
+fn Cells(r: view Rows, i: view Proj) -> List<Place> { var out: List<Place> = []; for x in r.Cols { edit out.Push(Part(x, i)); } return out; }

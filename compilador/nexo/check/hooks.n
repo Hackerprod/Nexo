@@ -1,0 +1,825 @@
+// Lo que un tipo decide por sí mismo: cómo se cierra, se compara, se ordena, se resume y se muestra. Donde un valor lleva dentro un tipo así,
+// la operación del lenguaje se cambia por una llamada a una función hecha aquí, en IR: `src/hooks.rs`.
+use package.ast.{AdtBody, Mode};
+use package.ir;
+use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Opnd, Place, Proj, RawOp, Value};
+use package.types;
+use package.types.{Cap, Ty};
+use package.check.{CapMode, Checker, Conf};
+use package.check.dynamic;
+use package.check.dynamic.What;
+use package.check.effects;
+use package.check.effects.{Node, Promise};
+use package.check.storage;
+
+// `Unique`: un `Shared` compartido pasa a ser una copia propia. `Extend`: añadir copias de lo que mira una vista.
+@derive(PartialEq, Hash, Format)
+pub enum Hook { Close, Eq, Cmp, Hash, Format, Print, Copy, Unique, Extend }
+@derive(PartialEq, Hash)
+struct Key { Hook: Hook; Type: I64; }
+// `Made`: la función de cada uno, o -1 si basta con la del lenguaje. `Done`: las hechas aquí, que ya están como deben.
+pub struct Hooks { Made: Map<Key, I64>; Done: Map<I64, Bool>; }
+pub fn NewHooks() -> Hooks with no_io { return Hooks(NewMap(), NewMap()); }
+extend Hooks { pub fn Finished(self: edit, f: view I64) with no_io { edit self.Done.Set(f, true); } }
+
+// Función en construcción.
+pub struct Build { pub Locals: List<Local>; pub Code: List<Inst>; pub Params: I64; pub Ret: I64; }
+pub fn NewBuild(params: view I64, t: view I64, ret: view I64) -> Build with no_io {
+    var b = Build([], [], 0, ret);
+    for _ in 0..<params { edit b.Param(t, true); }
+    return b;
+}
+pub fn Part(p: view Place, x: view Proj) -> Place with no_io { return Place(p.Base, JoinLists(p.Proj, [x])); }
+pub fn Num(l: view I64) -> Opnd with no_io { return Opnd.Local(l); }
+pub fn Whole(n: view I64) -> Opnd with no_io { return Opnd.Const(Value.Int(ir.Whole(n))); }
+pub const Nothing: Opnd = comptime Opnd.Const(Value.Unit);
+
+// Una vuelta por una lista, y los casos de un enum.
+struct Loop { I: I64; Top: I64; Out: I64; }
+struct Cases { Many: Bool; Tag: I64; Is: I64; Next: I64; Ends: List<I64>; }
+
+extend Build {
+    // Otro parámetro, antes que ningún local.
+    pub fn Param(self: edit, t: view I64, ref: view Bool) with no_io { edit self.Locals.Push(Local(t, ref, None)); self.Params += 1; }
+    pub fn Local(self: edit, t: view I64) -> I64 with no_io { edit self.Locals.Push(Local(t, false, None)); return self.Locals.Len() - 1; }
+    pub fn Emit(self: edit, i: move Inst) -> I64 with no_io { edit self.Code.Push(move i); return self.Code.Len() - 1; }
+    pub fn Do(self: edit, i: move Inst) with no_io { edit self.Code.Push(move i); }
+    // Salta si `o` es falso; devuelve dónde ajustar el destino.
+    pub fn Unless(self: edit, o: view I64) -> I64 with no_io { let h = self.Code.Len() + 1; return edit self.Emit(Inst.Br(Num(o), h, -1)); }
+    pub fn Land(self: edit, at: view I64) with no_io {
+        let h = self.Code.Len();
+        match self.Code[at] {
+            Inst.Br(o, a, _) => { self.Code[at] = Inst.Br(o, a, h); },
+            _ => { self.Code[at] = Inst.Jump(h); }
+        }
+    }
+    pub fn Int(self: edit, n: view I64) -> I64 with no_io { let l = edit self.Local(types.Signed); edit self.Do(Inst.Const(l, Value.Int(ir.Whole(n)))); return l; }
+    pub fn Text(self: edit, s: view String) -> Place with no_io { let l = edit self.Local(types.Text); edit self.Do(Inst.Const(l, Value.Str(s))); return At(l); }
+    pub fn Finish(self: move, name: view String) -> Func with no_io {
+        var locs: List<Loc> = [];
+        for _ in self.Code { edit locs.Push(Loc(0, 0, 0)); }
+        return Func(name, self.Params, self.Ret, move self.Locals, move self.Code, move locs, -1, -1, -1);
+    }
+    // Repite lo que va hasta `Again` para cada índice menor que `n`.
+    fn Each(self: edit, n: view I64) -> Loop {
+        let i = edit self.Int(0);
+        let c = edit self.Local(types.Boolean);
+        let top = self.Code.Len();
+        edit self.Do(Inst.Bin(c, Bin.Lt, Num(i), Num(n), types.Signed));
+        return Loop(i, top, edit self.Unless(c));
+    }
+    fn Again(self: edit, l: view Loop) {
+        edit self.Do(Inst.Bin(l.I, Bin.Add, Num(l.I), Whole(1), types.Signed));
+        edit self.Do(Inst.Jump(l.Top));
+        edit self.Land(l.Out);
+    }
+    // Un trozo para cada variante que tenga el primer parámetro. Un struct solo tiene uno, y no mira nada.
+    fn Open(self: edit, many: view Bool) -> Cases {
+        if not many { return Cases(false, -1, -1, -1, []); }
+        let tag = edit self.Local(types.Signed);
+        let is = edit self.Local(types.Boolean);
+        edit self.Do(Inst.Tag(tag, At(0)));
+        return Cases(true, tag, is, -1, []);
+    }
+    fn Case(self: edit, w: edit Cases, v: view I64) {
+        if not w.Many { return; }
+        edit self.Do(Inst.Bin(w.Is, Bin.Eq, Num(w.Tag), Whole(v), types.Signed));
+        w.Next = edit self.Unless(w.Is);
+    }
+    fn EndCase(self: edit, w: edit Cases) {
+        if not w.Many { return; }
+        edit w.Ends.Push(edit self.Emit(Inst.Jump(0)));
+        edit self.Land(w.Next);
+    }
+    fn Shut(self: edit, w: view Cases) { for e in w.Ends { edit self.Land(e); } }
+}
+
+// Cambia en la función `f` las operaciones que un tipo decide por su cuenta.
+pub fn Apply(c: edit Checker, f: view I64) with no_io {
+    if c.Hooks.Done.Has(f) or c.Funcs[f].IsEmpty() { return; }
+    // El resto de la función sigue a la vista: un generador recursivo se contiene a sí mismo.
+    var code = Replace(edit c.Funcs[f][0].Code, []);
+    var locals = c.Funcs[f][0].Locals;
+    for n in 0..<code.Len() {
+        var h = Hook.Close;
+        var l = -1;
+        var args: List<Place> = [];
+        match code[n] {
+            Inst.Drop(p) => { args = [p]; },
+            Inst.Copy(x, p) => { h = Hook.Copy; l = x; args = [p]; },
+            Inst.Unique(p) => { h = Hook.Unique; args = [p]; },
+            Inst.Eq(x, p, q) => { h = Hook.Eq; l = x; args = [p, q]; },
+            Inst.Cmp(x, p, q) => { h = Hook.Cmp; l = x; args = [p, q]; },
+            Inst.Hash(x, p) => { h = Hook.Hash; l = x; args = [p]; },
+            Inst.Format(x, p) => { h = Hook.Format; l = x; args = [p]; },
+            Inst.Print(p) => { h = Hook.Print; args = [p]; },
+            Inst.Extend(p, q) => { h = Hook.Extend; args = [p, q]; },
+            _ => { continue; }
+        }
+        let t = PlaceType(edit c, locals, args[0]);
+        if h == Hook.Extend {
+            let part = PlaceType(edit c, locals, args[1]);
+            let e = c.Items(part);
+            let g = ExtendWith(edit c, t, part, e);
+            if g < 0 { continue; }
+            edit locals.Push(Local(types.Unit, false, None));
+            // La vista está en un local suyo: es un argumento más.
+            code[n] = Inst.Call(locals.Len() - 1, g, [Arg.Ref(args[0]), Arg.Val(Num(args[1].Base))]);
+            continue;
+        }
+        let g = HookOf(edit c, h, t);
+        if g < 0 { continue; }
+        if h == Hook.Copy and g == f and args[0] == At(0) { storage.CopiesItself(edit c, t); }
+        if l < 0 { edit locals.Push(Local(types.Unit, false, None)); l = locals.Len() - 1; }
+        var given: List<Arg> = [];
+        for p in args { edit given.Push(Arg.Ref(p)); }
+        code[n] = Inst.Call(l, g, given);
+    }
+    c.Funcs[f][0].Code = move code;
+    c.Funcs[f][0].Locals = move locals;
+}
+// La función que cierra un `t`, si su tipo la escribió.
+pub fn Closer(c: edit Checker, t: view I64) -> Option<Node> with no_io {
+    let a = c.Types.Adt(t);
+    if a >= 0 { match c.Adts[a].Storage { Some(x) => { return Some(Node.Fn(x.Drop)); }, None => {} } }
+    let r = c.Lang.Resource;
+    match edit c.Conforms(t, r, []) { Conf.Impl(i, _) => { match c.Methods[i].Fns.Get("Close") { Some(f) => { return Some(Node.Fn(f)); }, None => {} } }, _ => {} }
+    return None;
+}
+
+pub fn PlaceType(c: edit Checker, locals: view List<Local>, p: view Place) -> I64 with no_io {
+    var t = locals[p.Base].Type;
+    for x in p.Proj { t = InsideType(edit c, t, x); }
+    return t;
+}
+// El tipo de una parte de un `t`.
+pub fn InsideType(c: edit Checker, t: view I64, x: view Proj) -> I64 with no_io {
+    let ty = c.Types.All[t];
+    match x {
+        Proj.Index(_) or Proj.At(_) => {
+            let e = c.Items(t);
+            if e >= 0 { return e; }
+            match ty { Ty.Adt(a, args) => { if a == c.Special.Raw { return args[0]; } }, _ => {} }
+        },
+        Proj.Payload(v, i) => {
+            match ty {
+                Ty.Dyn(_) => { return (dynamic.Variants(c, t))[v]; },
+                Ty.Adt(a, args) => { return (edit c.Parts(a, args, v))[i]; },
+                _ => {}
+            }
+        },
+        Proj.Field(i) => {
+            match ty {
+                Ty.Adt(a, args) => { return (edit c.Parts(a, args, 0))[i]; },
+                Ty.Closure(k) => { return c.Closures[k].Caps[i].Type; },
+                Ty.Held(e) => { return e; },
+                Ty.Gen(f, _) => { return if c.Funcs[f].IsEmpty() then types.Unit else c.Funcs[f][0].Locals[i].Type; },
+                _ => {}
+            }
+        }
+    }
+    Fail("proyección de `{c.Name(t)}`");
+}
+
+// La función con que `t` hace `h`, si el tipo la escribió a mano. O -1.
+fn Direct(c: edit Checker, h: view Hook, t: view I64) -> I64 {
+    let a = c.Types.Adt(t);
+    if a < 0 { return -1; }
+    var cap = Cap.Copy;
+    match h {
+        Hook.Copy => { return storage.Hook(edit c, t, true); },
+        Hook.Unique or Hook.Extend => { return -1; },
+        Hook.Close => { if c.Adts[a].Storage.IsSome() { return storage.Hook(edit c, t, false); } },
+        Hook.Eq => { cap = Cap.PartialEq; },
+        Hook.Cmp => { cap = Cap.Order; },
+        Hook.Hash => { cap = Cap.Hash; },
+        Hook.Format or Hook.Print => { cap = Cap.Format; }
+    }
+    let tr = if cap == Cap.Copy then c.Lang.Resource else c.CapTrait(cap);
+    if cap != Cap.Copy and c.Adts[a].Derives.Contains(cap) { return -1; }
+    match edit c.Conforms(t, tr, []) { Conf.Impl(_, _) => {}, _ => { return -1; } }
+    let n = (c.Traits[tr].Methods.Keys())[0];
+    let f = edit c.TraitFn(t, tr, [], n);
+    return if f.Fn < 0 then -1 else edit c.Instance(f.Fn, f.Sol);
+}
+
+fn IsGroup(c: view Checker, t: view I64) -> Bool { let a = c.Types.Adt(t); return a >= 0 and a == c.Special.Group; }
+// Hace para cada función `async` lo que suelta su marco si se deja a medias. Dice si faltaba alguna.
+pub fn MakeClosers(c: edit Checker) -> Bool with no_io {
+    var new = false;
+    for f in 0..<c.Funcs.Len() {
+        if c.Funcs[f].IsEmpty() or c.Funcs[f][0].Result < 0 or c.Funcs[f][0].Closer >= 0 { continue; }
+        new = true;
+        let t = edit c.Types.Add(Ty.Gen(f, types.Unit));
+        let name = "{c.Funcs[f][0].Name}.soltar";
+        let b = MakeClose(edit c, t);
+        let id = c.Funcs.Len();
+        edit c.Hooks.Finished(id);
+        edit c.Funcs.Push([(move b).Finish(name)]);
+        for x in (edit c.Late.Remove(f)).Or([]) { edit c.Promises.Push(Promise(Node.Made(id), x.Mask, x.At)); }
+        c.Funcs[f][0].Closer = id;
+    }
+    return new;
+}
+
+// Una entrada que pasa a texto el error de `Main` y lo cierra: así se muestra como su tipo diga. O -1.
+pub fn WrapMain(c: edit Checker, main: view I64) -> I64 with no_io {
+    if c.Funcs[main].IsEmpty() { return -1; }
+    let ret = c.Funcs[main][0].Ret;
+    if c.Types.Adt(ret) < 0 { return -1; }
+    let e = (c.Types.Args(ret))[1];
+    if e == types.Signed or e == types.Text { return -1; }
+    let result = c.Result;
+    let out = edit c.Types.Add(Ty.Adt(result, [types.Unit, types.Text]));
+    var b = NewBuild(0, types.Unit, out);
+    let r = edit b.Local(ret);
+    let tag = edit b.Local(types.Signed);
+    let is = edit b.Local(types.Boolean);
+    let s = edit b.Local(types.Text);
+    let o = edit b.Local(out);
+    edit b.Do(Inst.Call(r, main, []));
+    edit b.Do(Inst.Tag(tag, At(r)));
+    edit b.Do(Inst.Bin(is, Bin.Eq, Num(tag), Whole(1), types.Signed));
+    let fine = edit b.Unless(is);
+    edit b.Do(Inst.Format(s, Part(At(r), Proj.Payload(1, 0))));
+    edit b.Do(Inst.Drop(At(r)));
+    edit b.Do(Inst.MakeEnum(o, 1, [Num(s)]));
+    edit b.Do(Inst.Ret(Num(o)));
+    edit b.Land(fine);
+    edit b.Do(Inst.MakeEnum(o, 0, [Nothing]));
+    edit b.Do(Inst.Ret(Num(o)));
+    edit c.Funcs.Push([(move b).Finish("Main.texto")]);
+    return c.Funcs.Len() - 1;
+}
+
+struct Piece { At: Proj; Type: I64; }
+// Las partes de un valor que `h` recorre: por variante, con su lugar.
+fn Pieces(c: edit Checker, h: view Hook, t: view I64) -> List<List<Piece>> {
+    let ty = c.Types.All[t];
+    var out: List<List<Piece>> = [];
+    match ty {
+        Ty.Adt(a, args) => {
+            let e = c.IsEnum(a);
+            for v in 0..<c.Adts[a].Parts.Len() {
+                var ps: List<Piece> = [];
+                let all = edit c.Parts(a, args, v);
+                for i in 0..<all.Len() { edit ps.Push(Piece(if e then Proj.Payload(v, i) else Proj.Field(i), all[i])); }
+                edit out.Push(move ps);
+            }
+        },
+        // Solo se cierra o se muestra, y eso lo hace `dynamic.n`.
+        Ty.Dyn(_) => { let all = dynamic.Variants(c, t); for v in 0..<all.Len() { edit out.Push([Piece(Proj.Payload(v, 0), all[v])]); } },
+        Ty.Closure(k) => {
+            if h != Hook.Close and h != Hook.Copy { return []; }
+            var ps: List<Piece> = [];
+            for i in 0..<c.Closures[k].Caps.Len() { if c.Closures[k].Caps[i].Mode == CapMode.Own { edit ps.Push(Piece(Proj.Field(i), c.Closures[k].Caps[i].Type)); } }
+            edit out.Push(move ps);
+        },
+        Ty.Gen(f, _) => {
+            if h != Hook.Close { return []; }
+            var ps: List<Piece> = [];
+            if f < c.Funcs.Len() and not c.Funcs[f].IsEmpty() { let ls = c.Funcs[f][0].Locals; for i in 0..<ls.Len() { if not ls[i].IsRef { edit ps.Push(Piece(Proj.Field(i), ls[i].Type)); } } }
+            edit out.Push(move ps);
+        },
+        _ => {}
+    }
+    return out;
+}
+fn AnyStorage(c: view Checker) -> Bool { for a in c.Adts { if a.Storage.IsSome() { return true; } } return false; }
+fn Custom(c: edit Checker, h: view Hook, t: view I64, seen: edit Map<I64, Bool>) -> Bool {
+    // Solo un `@storage` se copia a su manera.
+    if h == Hook.Copy {
+        let a = c.Types.Adt(t);
+        if not AnyStorage(c) or c.Types.Scalar(t) or a >= 0 and (a == c.Shared or a == c.Special.Common) { return false; }
+    }
+    if h == Hook.Unique { let e = InsideType(edit c, t, Proj.Field(0)); return Custom(edit c, Hook.Copy, e, edit seen); }
+    if c.IsDyn(t) { return h == Hook.Close or h == Hook.Format or h == Hook.Print or h == Hook.Copy and edit c.Copyable(t); }
+    // Lo que lleve dentro lo suelta quien lo hizo: `Drop` sabe encontrarlo.
+    match c.Types.All[t] { Ty.Future(_, _, _) => { return h == Hook.Close; }, _ => {} }
+    if seen.Has(t) { return false; }
+    edit seen.Set(t, true);
+    if h == Hook.Close and c.IsSlice(t) { return false; }
+    if Direct(edit c, h, t) >= 0 { return true; }
+    let e = c.Items(t);
+    if e >= 0 { return Custom(edit c, h, e, edit seen); }
+    for v in Pieces(edit c, h, t) { for p in v { if Custom(edit c, h, p.Type, edit seen) { return true; } } }
+    return false;
+}
+fn Ask(c: edit Checker, h: view Hook, t: view I64) -> Bool { var seen: Map<I64, Bool> = NewMap(); return Custom(edit c, h, t, edit seen); }
+
+// La función que hace `h` sobre `t`, o -1 si basta con la del lenguaje.
+pub fn HookOf(c: edit Checker, h: view Hook, t: view I64) -> I64 with no_io {
+    if c.IsDyn(t) and h == Hook.Copy and not Ask(edit c, h, t) { return -1; }
+    if c.IsDyn(t) and h != Hook.Print { return dynamic.Dispatch(edit c, t, What.Hook(h)); }
+    match c.Types.All[t] { Ty.Future(_, _, _) => { return -1; }, _ => {} }
+    let key = Key(h, t);
+    match c.Hooks.Made.Get(key) { Some(f) => { return f; }, None => {} }
+    if not Ask(edit c, h, t) { edit c.Hooks.Made.Set(key, -1); return -1; }
+    if h != Hook.Close and h != Hook.Print { let f = Direct(edit c, h, t); if f >= 0 { edit c.Hooks.Made.Set(key, f); return f; } }
+    let id = c.Funcs.Len();
+    edit c.Funcs.Push([]);
+    edit c.Hooks.Made.Set(key, id);
+    edit c.Hooks.Finished(id);
+    let b = match h {
+        Hook.Close => { value: MakeClose(edit c, t); },
+        Hook.Eq => { value: MakeEq(edit c, t); },
+        Hook.Cmp => { value: MakeCmp(edit c, t); },
+        Hook.Hash => { value: MakeHash(edit c, t); },
+        Hook.Format => { value: MakeFormat(edit c, t); },
+        Hook.Copy => { value: MakeCopy(edit c, t); },
+        Hook.Unique => { value: MakeUnique(edit c, t); },
+        _ => { value: MakePrint(edit c, t); }
+    };
+    let name = "{HookName(h)}<{c.Name(t)}>";
+    c.Funcs[id] = [(move b).Finish(name)];
+    return id;
+}
+fn HookName(h: view Hook) -> String { return "{h}".RemovePrefix("Hook."); }
+
+pub fn ClosePiece(c: edit Checker, b: edit Build, p: view Place, t: view I64) with no_io {
+    let f = HookOf(edit c, Hook.Close, t);
+    if f >= 0 { let u = edit b.Local(types.Unit); edit b.Do(Inst.Call(u, f, [Arg.Ref(p)])); } else if not c.Types.Scalar(t) { edit b.Do(Inst.Drop(p)); }
+}
+// `Extend` cuando copiar un elemento es llamar a una función: uno a uno.
+fn ExtendWith(c: edit Checker, t: view I64, part: view I64, e: view I64) -> I64 {
+    if HookOf(edit c, Hook.Copy, e) < 0 { return -1; }
+    let key = Key(Hook.Extend, t);
+    match c.Hooks.Made.Get(key) { Some(f) => { return f; }, None => {} }
+    let id = c.Funcs.Len();
+    edit c.Funcs.Push([]);
+    edit c.Hooks.Made.Set(key, id);
+    edit c.Hooks.Finished(id);
+    var b = NewBuild(1, t, types.Unit);
+    edit b.Param(part, false);
+    let n = edit b.Local(types.Signed);
+    edit b.Do(Inst.Len(n, At(1)));
+    let l = edit b.Each(n);
+    let x = CopyPiece(edit c, edit b, Part(At(1), Proj.Index(Num(l.I))), e);
+    edit b.Do(Inst.Push(At(0), Num(x)));
+    edit b.Again(l);
+    edit b.Do(Inst.Ret(Nothing));
+    let name = "Extend<{c.Name(t)}>";
+    c.Funcs[id] = [(move b).Finish(name)];
+    return id;
+}
+// Una copia de lo que hay en `p`, en un local.
+fn CopyPiece(c: edit Checker, b: edit Build, p: view Place, t: view I64) -> I64 {
+    let to = edit b.Local(t);
+    let f = HookOf(edit c, Hook.Copy, t);
+    edit b.Do(if f >= 0 then Inst.Call(to, f, [Arg.Ref(p)]) else Inst.Copy(to, p));
+    return to;
+}
+// ¿Hay que mirar qué variante es?
+fn Several(c: view Checker, t: view I64) -> Bool { let a = c.Types.Adt(t); return c.IsDyn(t) or a >= 0 and c.IsEnum(a); }
+// Un valor nuevo con una copia de cada parte.
+pub fn MakeCopy(c: edit Checker, t: view I64) -> Build with no_io {
+    var b = NewBuild(1, t, t);
+    let out = edit b.Local(t);
+    let e = c.Items(t);
+    if e >= 0 {
+        let list = c.Types.IsList(t);
+        edit b.Do(if list then Inst.MakeList(out, []) else Inst.MakeStruct(out, []));
+        let n = edit b.Local(types.Signed);
+        edit b.Do(Inst.Len(n, At(0)));
+        let l = edit b.Each(n);
+        let x = CopyPiece(edit c, edit b, Part(At(0), Proj.Index(Num(l.I))), e);
+        edit b.Do(if list then Inst.Push(At(out), Num(x)) else Inst.Store(Part(At(out), Proj.Index(Num(l.I))), Num(x)));
+        edit b.Again(l);
+    } else {
+        let several = Several(c, t);
+        let ps = Pieces(edit c, Hook.Copy, t);
+        if several and ps.IsEmpty() { edit b.Do(Inst.Fault(Opnd.Const(Value.Str("nadie crea un valor de este `dyn`")))); return b; }
+        let closure = c.Types.Closure(t) >= 0;
+        var w = edit b.Open(several);
+        for v in 0..<ps.Len() {
+            edit b.Case(edit w, v);
+            var xs: List<Opnd> = [];
+            for p in ps[v] { edit xs.Push(Num(CopyPiece(edit c, edit b, Part(At(0), p.At), p.Type))); }
+            if several { edit b.Do(Inst.MakeEnum(out, v, xs)); } else if closure { var all: List<Arg> = []; for x in xs { edit all.Push(Arg.Val(x)); } edit b.Do(Inst.MakeClosure(out, all)); } else { edit b.Do(Inst.MakeStruct(out, xs)); }
+            edit b.EndCase(edit w);
+        }
+        edit b.Shut(w);
+    }
+    edit b.Do(Inst.Ret(Num(out)));
+    return b;
+}
+fn MakeUnique(c: edit Checker, t: view I64) -> Build {
+    var b = NewBuild(1, t, types.Unit);
+    let is = edit b.Local(types.Boolean);
+    edit b.Do(Inst.Alone(is, At(0)));
+    edit b.Do(Inst.Un(is, false, Num(is), types.Boolean));
+    let alone = edit b.Unless(is);
+    let e = InsideType(edit c, t, Proj.Field(0));
+    let x = CopyPiece(edit c, edit b, Part(At(0), Proj.Field(0)), e);
+    let new = edit b.Local(t);
+    edit b.Do(Inst.MakeStruct(new, [Num(x)]));
+    ClosePiece(edit c, edit b, At(0), t);
+    edit b.Do(Inst.Store(At(0), Num(new)));
+    edit b.Land(alone);
+    edit b.Do(Inst.Ret(Nothing));
+    return b;
+}
+
+pub fn MakeClose(c: edit Checker, t: view I64) -> Build with no_io {
+    var b = NewBuild(1, t, types.Unit);
+    let me = At(0);
+    let is = edit b.Local(types.Boolean);
+    edit b.Do(Inst.Live(is, me));
+    let dead = edit b.Unless(is);
+    let a = c.Types.Adt(t);
+    // Lo que tienen varios lo cierra el último.
+    if a >= 0 and (a == c.Special.Common or a == c.Shared) {
+        edit b.Do(Inst.Last(is, me));
+        let more = edit b.Unless(is);
+        let e = InsideType(edit c, t, Proj.Field(0));
+        ClosePiece(edit c, edit b, Part(me, Proj.Field(0)), e);
+        edit b.Do(Inst.Drop(me));
+        edit b.Land(more);
+        edit b.Land(dead);
+        edit b.Do(Inst.Ret(Nothing));
+        return b;
+    }
+    let f = Direct(edit c, Hook.Close, t);
+    if f >= 0 { let u = edit b.Local(types.Unit); edit b.Do(Inst.Call(u, f, [Arg.Ref(me)])); }
+    // Una lista de región cierra sus elementos, y su memoria se queda en la región.
+    var e = c.Items(t);
+    var items = me;
+    if e < 0 and a >= 0 and a == c.Special.Regional { e = (c.Types.Args(t))[0]; items = Part(me, Proj.Field(0)); }
+    if e >= 0 {
+        let n = edit b.Local(types.Signed);
+        edit b.Do(Inst.Len(n, items));
+        let top = b.Code.Len();
+        edit b.Do(Inst.Bin(is, Bin.Gt, Num(n), Whole(0), types.Signed));
+        let out = edit b.Unless(is);
+        edit b.Do(Inst.Bin(n, Bin.Sub, Num(n), Whole(1), types.Signed));
+        ClosePiece(edit c, edit b, Part(items, Proj.Index(Num(n))), e);
+        edit b.Do(Inst.Jump(top));
+        edit b.Land(out);
+    } else if a >= 0 and a == c.Special.Raw {
+        // Un bloque cierra lo que tenga, del último sitio al primero.
+        let n = edit b.Local(types.Signed);
+        edit b.Do(Inst.Raw(n, RawOp.Capacity, Some(me), []));
+        let top = b.Code.Len();
+        edit b.Do(Inst.Bin(is, Bin.Gt, Num(n), Whole(0), types.Signed));
+        let out = edit b.Unless(is);
+        edit b.Do(Inst.Bin(n, Bin.Sub, Num(n), Whole(1), types.Signed));
+        edit b.Do(Inst.Raw(is, RawOp.IsLive, Some(me), [Num(n)]));
+        let none = edit b.Unless(is);
+        let x = (c.Types.Args(t))[0];
+        ClosePiece(edit c, edit b, Part(me, Proj.At(Num(n))), x);
+        edit b.Land(none);
+        edit b.Do(Inst.Jump(top));
+        edit b.Land(out);
+    } else {
+        let ps = Pieces(edit c, Hook.Close, t);
+        var w = edit b.Open(Several(c, t));
+        for v in 0..<ps.Len() {
+            edit b.Case(edit w, v);
+            // En el marco de una función `async`, primero las tareas: usan lo demás.
+            for tasks in [true, false] {
+                var i = ps[v].Len();
+                while i > 0 { i -= 1; let p = ps[v][i]; if IsGroup(c, p.Type) == tasks { ClosePiece(edit c, edit b, Part(me, p.At), p.Type); } }
+            }
+            edit b.EndCase(edit w);
+        }
+        edit b.Shut(w);
+    }
+    edit b.Do(Inst.Drop(me));
+    edit b.Land(dead);
+    edit b.Do(Inst.Ret(Nothing));
+    return b;
+}
+
+fn Compare(c: edit Checker, b: edit Build, h: view Hook, to: view I64, x: view Proj, t: view I64) {
+    let f = HookOf(edit c, h, t);
+    let p = Part(At(0), x);
+    let q = Part(At(1), x);
+    edit b.Do(if f >= 0 then Inst.Call(to, f, [Arg.Ref(p), Arg.Ref(q)]) else if h == Hook.Eq then Inst.Eq(to, p, q) else Inst.Cmp(to, p, q));
+}
+extend Build {
+    // Si `r` es falso, el resultado es falso.
+    fn Same(self: edit, r: view I64) { let go = self.Code.Len() + 2; edit self.Do(Inst.Br(Num(r), go, go - 1)); edit self.Do(Inst.Ret(Opnd.Const(Value.Bool(false)))); }
+    // Si `r` no es 0, es el resultado.
+    fn Tied(self: edit, r: view I64, is: view I64) {
+        edit self.Do(Inst.Bin(is, Bin.Eq, Num(r), Whole(0), types.Signed));
+        let go = self.Code.Len() + 2;
+        edit self.Do(Inst.Br(Num(is), go, go - 1));
+        edit self.Do(Inst.Ret(Num(r)));
+    }
+}
+fn MakeEq(c: edit Checker, t: view I64) -> Build {
+    var b = NewBuild(2, t, types.Boolean);
+    let r = edit b.Local(types.Boolean);
+    let e = c.Items(t);
+    if e >= 0 {
+        let n = edit b.Local(types.Signed);
+        let m = edit b.Local(types.Signed);
+        edit b.Do(Inst.Len(n, At(0)));
+        edit b.Do(Inst.Len(m, At(1)));
+        edit b.Do(Inst.Bin(r, Bin.Eq, Num(n), Num(m), types.Signed));
+        edit b.Same(r);
+        let l = edit b.Each(n);
+        Compare(edit c, edit b, Hook.Eq, r, Proj.Index(Num(l.I)), e);
+        edit b.Same(r);
+        edit b.Again(l);
+    } else {
+        let a = c.Types.Adt(t);
+        if a >= 0 and c.IsEnum(a) {
+            let n = edit b.Local(types.Signed);
+            let m = edit b.Local(types.Signed);
+            edit b.Do(Inst.Tag(n, At(0)));
+            edit b.Do(Inst.Tag(m, At(1)));
+            edit b.Do(Inst.Bin(r, Bin.Eq, Num(n), Num(m), types.Signed));
+            edit b.Same(r);
+        }
+        let ps = Pieces(edit c, Hook.Eq, t);
+        var w = edit b.Open(Several(c, t));
+        for v in 0..<ps.Len() {
+            edit b.Case(edit w, v);
+            for p in ps[v] { Compare(edit c, edit b, Hook.Eq, r, p.At, p.Type); edit b.Same(r); }
+            edit b.EndCase(edit w);
+        }
+        edit b.Shut(w);
+    }
+    edit b.Do(Inst.Ret(Opnd.Const(Value.Bool(true))));
+    return b;
+}
+fn MakeCmp(c: edit Checker, t: view I64) -> Build {
+    var b = NewBuild(2, t, types.Signed);
+    let r = edit b.Local(types.Signed);
+    let is = edit b.Local(types.Boolean);
+    let e = c.Items(t);
+    if e >= 0 {
+        let n = edit b.Local(types.Signed);
+        let m = edit b.Local(types.Signed);
+        let least = edit b.Local(types.Signed);
+        edit b.Do(Inst.Len(n, At(0)));
+        edit b.Do(Inst.Len(m, At(1)));
+        edit b.Do(Inst.Copy(least, At(n)));
+        edit b.Do(Inst.Bin(is, Bin.Lt, Num(m), Num(n), types.Signed));
+        let s = edit b.Unless(is);
+        edit b.Do(Inst.Copy(least, At(m)));
+        edit b.Land(s);
+        let l = edit b.Each(least);
+        Compare(edit c, edit b, Hook.Cmp, r, Proj.Index(Num(l.I)), e);
+        edit b.Tied(r, is);
+        edit b.Again(l);
+        edit b.Do(Inst.Cmp(r, At(n), At(m)));
+        edit b.Do(Inst.Ret(Num(r)));
+        return b;
+    }
+    let a = c.Types.Adt(t);
+    if a >= 0 and c.IsEnum(a) {
+        let n = edit b.Local(types.Signed);
+        let m = edit b.Local(types.Signed);
+        edit b.Do(Inst.Tag(n, At(0)));
+        edit b.Do(Inst.Tag(m, At(1)));
+        edit b.Do(Inst.Cmp(r, At(n), At(m)));
+        edit b.Tied(r, is);
+    }
+    let ps = Pieces(edit c, Hook.Cmp, t);
+    var w = edit b.Open(Several(c, t));
+    for v in 0..<ps.Len() {
+        edit b.Case(edit w, v);
+        for p in ps[v] { Compare(edit c, edit b, Hook.Cmp, r, p.At, p.Type); edit b.Tied(r, is); }
+        edit b.EndCase(edit w);
+    }
+    edit b.Shut(w);
+    edit b.Do(Inst.Ret(Whole(0)));
+    return b;
+}
+fn HashPiece(c: edit Checker, b: edit Build, l: view I64, h: view I64, p: view Place, t: view I64) {
+    let f = HookOf(edit c, Hook.Hash, t);
+    edit b.Do(if f >= 0 then Inst.Call(h, f, [Arg.Ref(p)]) else Inst.Hash(h, p));
+    edit b.Do(Inst.Push(At(l), Num(h)));
+}
+// El hash de las partes, en una lista, y el hash de esa lista.
+fn MakeHash(c: edit Checker, t: view I64) -> Build {
+    var b = NewBuild(1, t, types.Unsigned);
+    let list = edit c.MkList(types.Unsigned);
+    let l = edit b.Local(list);
+    let h = edit b.Local(types.Unsigned);
+    edit b.Do(Inst.MakeList(l, []));
+    let e = c.Items(t);
+    if e >= 0 {
+        let n = edit b.Local(types.Signed);
+        edit b.Do(Inst.Len(n, At(0)));
+        let w = edit b.Each(n);
+        HashPiece(edit c, edit b, l, h, Part(At(0), Proj.Index(Num(w.I))), e);
+        edit b.Again(w);
+    } else {
+        let ps = Pieces(edit c, Hook.Hash, t);
+        var w = edit b.Open(Several(c, t));
+        for v in 0..<ps.Len() {
+            edit b.Case(edit w, v);
+            edit b.Do(Inst.Const(h, Value.Int(ir.Whole(v))));
+            edit b.Do(Inst.Push(At(l), Num(h)));
+            for p in ps[v] { HashPiece(edit c, edit b, l, h, Part(At(0), p.At), p.Type); }
+            edit b.EndCase(edit w);
+        }
+        edit b.Shut(w);
+    }
+    edit b.Do(Inst.Hash(h, At(l)));
+    edit b.Do(Inst.Drop(At(l)));
+    edit b.Do(Inst.Ret(Num(h)));
+    return b;
+}
+
+pub fn FormatPiece(c: edit Checker, b: edit Build, to: view I64, p: view Place, t: view I64) with no_io {
+    let f = HookOf(edit c, Hook.Format, t);
+    edit b.Do(if f >= 0 then Inst.Call(to, f, [Arg.Ref(p)]) else Inst.Format(to, p));
+}
+fn MakePrint(c: edit Checker, t: view I64) -> Build {
+    var b = NewBuild(1, t, types.Unit);
+    let s = edit b.Local(types.Text);
+    FormatPiece(edit c, edit b, s, At(0), t);
+    edit b.Do(Inst.Print(At(s)));
+    edit b.Do(Inst.Drop(At(s)));
+    edit b.Do(Inst.Ret(Nothing));
+    return b;
+}
+extend Build {
+    // `out` con `x` detrás.
+    fn Join(self: edit, out: view I64, joined: view I64, x: view Place) {
+        edit self.Do(Inst.Concat(joined, [At(out), x]));
+        edit self.Do(Inst.Drop(At(out)));
+        edit self.Do(Inst.Store(At(out), Num(joined)));
+    }
+}
+fn MakeFormat(c: edit Checker, t: view I64) -> Build {
+    var b = NewBuild(1, t, types.Text);
+    let out = edit b.Local(types.Text);
+    let e = c.Items(t);
+    if e >= 0 {
+        edit b.Do(Inst.Const(out, Value.Str("[")));
+        let n = edit b.Local(types.Signed);
+        edit b.Do(Inst.Len(n, At(0)));
+        let sep = edit b.Text(", ");
+        let piece = edit b.Local(types.Text);
+        let joined = edit b.Local(types.Text);
+        let is = edit b.Local(types.Boolean);
+        let l = edit b.Each(n);
+        edit b.Do(Inst.Bin(is, Bin.Gt, Num(l.I), Whole(0), types.Signed));
+        let first = edit b.Unless(is);
+        edit b.Join(out, joined, sep);
+        edit b.Land(first);
+        FormatPiece(edit c, edit b, piece, Part(At(0), Proj.Index(Num(l.I))), e);
+        edit b.Join(out, joined, At(piece));
+        edit b.Do(Inst.Drop(At(piece)));
+        edit b.Again(l);
+        let end = edit b.Text("]");
+        edit b.Join(out, joined, end);
+        edit b.Do(Inst.Drop(sep));
+        edit b.Do(Inst.Drop(end));
+        edit b.Do(Inst.Ret(Num(out)));
+        return b;
+    }
+    let a = c.Types.Adt(t);
+    let d = c.Adts[a].Decl;
+    let short = d.Value.Name.Name;
+    let ps = Pieces(edit c, Hook.Format, t);
+    var w = edit b.Open(Several(c, t));
+    for v in 0..<ps.Len() {
+        edit b.Case(edit w, v);
+        var names: List<String> = [];
+        var head = "{short}(";
+        match d.Value.Body {
+            AdtBody.Struct(fs) => { for f in fs { edit names.Push("{f.Name.Name}: "); } },
+            AdtBody.Enum(vs) => { head = "{if a == c.Option or a == c.Result or a == c.Special.Outcome then "" else "{short}."}{vs[v].Name.Name}{if ps[v].IsEmpty() then "" else "("}"; },
+            AdtBody.Handle(_) => { Fail("formato"); }
+        }
+        let shut = not ps[v].IsEmpty() or not c.IsEnum(a);
+        var all: List<Place> = [edit b.Text(head)];
+        for i in 0..<ps[v].Len() {
+            let label = "{if i > 0 then ", " else ""}{if names.IsEmpty() then "" else names[i]}";
+            if not label.IsEmpty() { all.Push(edit b.Text(label)); }
+            let l = edit b.Local(types.Text);
+            FormatPiece(edit c, edit b, l, Part(At(0), ps[v][i].At), ps[v][i].Type);
+            edit all.Push(At(l));
+        }
+        if shut { all.Push(edit b.Text(")")); }
+        edit b.Do(Inst.Concat(out, all));
+        for p in all { edit b.Do(Inst.Drop(p)); }
+        edit b.EndCase(edit w);
+    }
+    edit b.Shut(w);
+    edit b.Do(Inst.Ret(Num(out)));
+    return b;
+}
+
+// Por el camino de una variante que no guarda nada, como `None`, el enum ya no tiene qué soltar: el sí y el no de cada pregunta por la variante.
+struct Plain { Id: I64; Yes: Bool; No: Bool; }
+// Quita los `Drop` de variables que por ningún camino tienen ya un valor. No cambia nada al ejecutar, pero así una función que entrega un
+// recurso no parece cerrarlo.
+pub fn Prune(c: edit Checker, f: edit Func) with no_io {
+    var ids = FillList(-1, f.Locals.Len());
+    var count = 0;
+    for i in f.Code { match i { Inst.Drop(p) => { if p.Proj.IsEmpty() and ids[p.Base] < 0 { ids[p.Base] = count; count += 1; } }, _ => {} } }
+    if count == 0 { return; }
+    var owns: List<Bool> = [];
+    for l in f.Locals { edit owns.Push(not l.IsRef and not c.Types.Scalar(l.Type)); }
+    var plain: Map<I64, Plain> = NewMap();
+    var last: List<Bool> = FillList(false, f.Code.Len());
+    for n in 0..<f.Code.Len() {
+        // Sacar el único dato de una variante deja el enum sin nada: `f()?`, `Some(move x)`.
+        match f.Code[n] {
+            Inst.Take(_, p) => {
+                if p.Proj.Len() == 1 and not f.Locals[p.Base].IsRef {
+                    let t = f.Locals[p.Base].Type;
+                    let a = c.Types.Adt(t);
+                    match p.Proj[0] { Proj.Payload(v, i) => { last[n] = i == 0 and a >= 0 and c.Adts[a].Parts[v].Len() == 1 and not edit c.Closes(t); }, _ => {} }
+                }
+            },
+            _ => {}
+        }
+    }
+    for n in 0..<f.Code.Len() - 2 {
+        match f.Code[n] { Inst.Tag(tag, p) => { if p.Proj.IsEmpty() and ids[p.Base] >= 0 and owns[p.Base] { Asked(edit c, f, n, tag, p.Base, ids[p.Base], edit plain); } }, _ => {} }
+    }
+    let words = (count + 63) / 64;
+    var start: List<U64> = FillList(U64(0), words);
+    for l in 0..<f.Params { if ids[l] >= 0 { Put(edit start, ids[l], true); } }
+    // «Puede tener valor» a la entrada de cada instrucción.
+    var at: List<List<U64>> = [];
+    for _ in f.Code { edit at.Push([]); }
+    at[0] = start;
+    var work = [0];
+    var moved: List<I64> = [];
+    while true {
+        let pc = match edit work.Pop() { Some(x) => { value: x; }, None => { value: -1; } };
+        if pc < 0 { break; }
+        var s = at[pc];
+        f.Code[pc].Moves(edit moved);
+        for l in moved { if owns[l] and ids[l] >= 0 { Put(edit s, ids[l], false); } }
+        match f.Code[pc] {
+            Inst.Drop(p) or Inst.Finish(_, p) => { if p.Proj.IsEmpty() and owns[p.Base] and ids[p.Base] >= 0 { Put(edit s, ids[p.Base], false); } },
+            Inst.Take(_, p) => { if (last[pc] or p.Proj.IsEmpty() and owns[p.Base]) and ids[p.Base] >= 0 { Put(edit s, ids[p.Base], false); } },
+            Inst.Raw(_, op, q, _) => { if op == RawOp.Release { match q { Some(p) => { if p.Proj.IsEmpty() and owns[p.Base] and ids[p.Base] >= 0 { Put(edit s, ids[p.Base], false); } }, None => {} } } },
+            _ => {}
+        }
+        let l = f.Code[pc].Dst();
+        if l >= 0 and ids[l] >= 0 { Put(edit s, ids[l], true); }
+        var next = [pc + 1];
+        match f.Code[pc] { Inst.Jump(t) => { next = [t]; }, Inst.Br(_, a, b) => { next = [a, b]; }, Inst.Ret(_) or Inst.Fault(_) => { next = []; }, _ => {} }
+        for way in 0..<next.Len() {
+            let n = next[way];
+            if n >= at.Len() { continue; }
+            var out = s;
+            match plain.Get(pc) { Some(x) => { if (if way == 0 then x.Yes else x.No) { Put(edit out, x.Id, false); } }, None => {} }
+            if at[n].IsEmpty() { at[n] = out; edit work.Push(n); continue; }
+            var changed = false;
+            for k in 0..<words { let both = at[n][k].BitOr(out[k]); if both != at[n][k] { at[n][k] = both; changed = true; } }
+            if changed { edit work.Push(n); }
+        }
+    }
+    var gone: List<Bool> = [];
+    var any = false;
+    for n in 0..<f.Code.Len() {
+        let g = match f.Code[n] { Inst.Drop(p) => { value: p.Proj.IsEmpty() and not at[n].IsEmpty() and not Set(at[n], ids[p.Base]); }, _ => { value: false; } };
+        any = any or g;
+        edit gone.Push(g);
+    }
+    if not any { return; }
+    var to: List<I64> = [];
+    var n = 0;
+    for g in gone { edit to.Push(n); if not g { n += 1; } }
+    edit to.Push(n);
+    var code: List<Inst> = [];
+    var locs: List<Loc> = [];
+    var old = Replace(edit f.Code, []);
+    edit old.Reverse();
+    for k in 0..<gone.Len() {
+        match edit old.Pop() {
+            Some(move i) => {
+                if gone[k] { continue; }
+                edit locs.Push(f.Locs[k]);
+                match i { Inst.Jump(t) => { edit code.Push(Inst.Jump(to[t])); }, Inst.Br(o, a, b) => { edit code.Push(Inst.Br(o, to[a], to[b])); }, _ => { edit code.Push(move i); } }
+            },
+            None => {}
+        }
+    }
+    f.Code = move code;
+    f.Locs = move locs;
+}
+fn Set(s: view List<U64>, k: view I64) -> Bool { return s[k / 64].BitAnd(U64(1).ShiftLeft(k % 64)) != 0; }
+fn Put(s: edit List<U64>, k: view I64, on: view Bool) { let bit = U64(1).ShiftLeft(k % 64); s[k / 64] = if on then s[k / 64].BitOr(bit) else s[k / 64].BitAnd(bit.BitNot()); }
+// `Tag`, `Bin` con un número y `Br`, seguidos: una pregunta por la variante.
+fn Asked(c: edit Checker, f: view Func, n: view I64, tag: view I64, base: view I64, id: view I64, plain: edit Map<I64, Plain>) {
+    var v = -1;
+    var is = -1;
+    match f.Code[n + 1] { Inst.Bin(b, op, x, y, _) => { if op == Bin.Eq and x == Num(tag) { match y { Opnd.Const(Value.Int(k)) => { v = I64(k.Abs); is = b; }, _ => {} } } }, _ => {} }
+    if v < 0 { return; }
+    match f.Code[n + 2] { Inst.Br(o, _, _) => { if o != Num(is) { return; } }, _ => { return; } }
+    let t = f.Locals[base].Type;
+    let a = c.Types.Adt(t);
+    if a < 0 or edit c.Closes(t) { return; }
+    let args = c.Types.Args(t);
+    var mine = false;
+    var other = false;
+    for k in 0..<c.Adts[a].Parts.Len() {
+        var full = false;
+        for x in edit c.Parts(a, args, k) { if not c.Types.Scalar(x) { full = true; } }
+        if k == v { mine = full; } else { other = other or full; }
+    }
+    edit plain.Set(n + 2, Plain(id, not mine, not other));
+}

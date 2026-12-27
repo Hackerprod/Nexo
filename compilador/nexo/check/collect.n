@@ -1,0 +1,1872 @@
+// Las declaraciones de todos los módulos: sus nombres, sus tipos y sus firmas.
+use package.ast.{AdtBody, Assoc, Bound, Calls, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Members, Mode, Provenance, Retain, Span, Type, TypeKind};
+use package.diag.Diag;
+use package.ir;
+use package.ir.{Num};
+use package.types;
+use package.types.{CallRule, Cap, Excess, Fixed, Flow, Moded, NoFlow, Origin, RBound, Retained, Ty};
+use super.{AdtInfo, AliasInfo, AssocInfo, Builtin, Checker, Conf, ConstInfo, Env, FnInfo, IsPath, Item, Joined, Lang, ModDecl, ModeName, NameType, Named, Nones, Owner, PSig, Sig, TraitInfo, Used};
+use package.check;
+use std.shared.{Shared};
+
+struct Kinds {
+    owner: I64;
+    from: I64;
+    generics: List<Generic>;
+    module: I64;
+}
+
+struct NewTrait {
+    id: I64;
+    generics: List<Generic>;
+    members: Members;
+}
+
+// `Trait`: vacía en un `extend`.
+struct NewBlock {
+    module: I64;
+    generics: List<Generic>;
+    Trait: List<Type>;
+    assoc: List<Assoc>;
+    Type: Type;
+    methods: List<FnDecl>;
+}
+
+struct Extension {
+    module: I64;
+    path: List<Ident>;
+}
+
+struct Late {
+    block: I64;
+    module: I64;
+    at: Span;
+    spans: List<Assoc>;
+}
+
+pub struct TraitRef {
+    pub Trait: I64;
+    pub Args: List<I64>;
+    pub Fixed: List<Fixed>;
+}
+
+pub struct NamedArg {
+    pub Name: Ident;
+    pub Type: Type;
+}
+
+pub struct Generics {
+    pub Args: List<I64>;
+    pub Left: List<NamedArg>;
+}
+
+pub struct Who {
+    pub Name: Option<String>;
+    pub Mode: Mode;
+}
+
+pub fn AddItem(c: edit Checker, m: view I64, n: view Ident, it: view Item, public: view Bool) -> Result<(), Diag> with no_io {
+    let had = c.Modules[m].Items.Has(n.Name);
+    edit c.Modules[m].Items.Set(n.Name, Named(it, public));
+    if had {
+        return Err(c.Diag(m, n.Span, "NX-E0104", "`{n.Name}` ya está declarado en este módulo"));
+    }
+    return Ok(());
+}
+
+fn Placeholder(c: edit Checker, m: view I64, d: view FnDecl, prefix: view String) -> I64 {
+    edit c.Fns.Push(FnInfo(Shared(d), m, 0, Shared(Sig([], types.Unit, NoFlow())), prefix));
+    return c.Fns.Len() - 1;
+}
+
+fn NamesOf(gs: view List<Generic>) -> List<String> {
+    var out: List<String> = [];
+    for g in gs {
+        edit out.Push(g.Name.Name);
+    }
+    return out;
+}
+
+pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> with no_io {
+    var fns: List<I64> = [];
+    var consts: List<Type> = [];
+    var blocks: List<NewBlock> = [];
+    var traits: List<NewTrait> = [];
+    var extensions: List<Extension> = [];
+    var kinds: List<Kinds> = [];
+    for d in decls {
+        let m = d.In;
+        match d.Decl {
+            Decl.Fn(f) => {
+                let id = Placeholder(edit c, m, f, "");
+                AddItem(edit c, m, f.Name, Item.Fn(id), f.Public)?;
+                edit fns.Push(id);
+            },
+            Decl.Adt(a) => {
+                match a.Body {
+                    AdtBody.Handle(_) => {
+                        return Err(c.Diag(m, a.Name.Span, "NX-E1601", "`struct {a.Name.Name};` es un puntero de C y solo se declara en un `unsafe mod`").With("un struct normal lleva sus campos entre llaves"));
+                    },
+                    _ => {}
+                }
+                if a.Storage.IsSome() {
+                    return Err(c.Outside(m, a.Name.Span, "@storage"));
+                }
+                let owner = edit c.NewOwner(NamesOf(a.Generics));
+                edit kinds.Push(Kinds(owner, 0, a.Generics, m));
+                var derives: List<Cap> = [];
+                for x in a.Derives {
+                    if x.Name == "Copy" {
+                        return Err(c.Diag(m, x.Span, "NX-E0110", "`Copy` no se deriva: lo tiene todo valor cuyas partes se pueden copiar").With("quítalo de la lista"));
+                    }
+                    if x.Name == "JsonEncode" or x.Name == "JsonDecode" {
+                        return Err(c.Outside(m, x.Span, "JSON derivado"));
+                    }
+                    var found = false;
+                    for k in types.Caps {
+                        if k.Name() != x.Name {
+                            continue;
+                        }
+                        if derives.Contains(k) {
+                            return Err(c.Diag(m, x.Span, "NX-E1404", "`{x.Name}` está dos veces"));
+                        }
+                        edit derives.Push(k);
+                        found = true;
+                    }
+                    if not found {
+                        return Err(c.Diag(m, x.Span, "NX-E1404", "no se puede derivar `{x.Name}`").With(match x.Name {
+                            "Clone" => {
+                                value: "quítalo: los valores se copian solos al asignarlos, `let b = a;`";
+                            },
+                            "Debug" or "Display" or "Show" => {
+                                value: "para imprimirlo es `Format`";
+                            },
+                            "Ord" or "PartialOrd" => {
+                                value: "para ordenarlo es `Order`";
+                            },
+                            _ => {
+                                value: "se derivan Format, PartialEq, Eq, Order, Hash, JsonEncode y JsonDecode";
+                            }
+                        }));
+                    }
+                }
+                AddItem(edit c, m, a.Name, Item.Adt(c.Adts.Len()), a.Public)?;
+                edit c.Adts.Push(AdtInfo(Shared(a), m, owner, [], derives));
+            },
+            Decl.Const(name, public, ty, value) => {
+                AddItem(edit c, m, name, Item.Const(c.Consts.Len()), public)?;
+                edit c.Consts.Push(ConstInfo(types.Unit, Shared(value), m, name.Name, name.Span, -1));
+                edit consts.Push(ty);
+            },
+            Decl.Alias(name, public, ty) => {
+                AddItem(edit c, m, name, Item.Alias(c.Aliases.Len()), public)?;
+                edit c.Aliases.Push(AliasInfo(Shared(ty), m, -1));
+            },
+            Decl.Trait(name, public, generics, members) => {
+                AddItem(edit c, m, name, Item.Trait(c.Traits.Len()), public)?;
+                let owner = edit c.NewOwner(JoinLists(["Self"], NamesOf(generics)));
+                edit kinds.Push(Kinds(owner, 1, generics, m));
+                var assoc: List<AssocInfo> = [];
+                for a in members.Types {
+                    edit assoc.Push(AssocInfo(a.Name.Name, []));
+                }
+                edit traits.Push(NewTrait(c.Traits.Len(), generics, members));
+                edit c.Traits.Push(TraitInfo(name.Name, m, public, owner, NewMap(), move assoc));
+            },
+            Decl.Impl(generics, tr, ty, members) => {
+                edit blocks.Push(NewBlock(m, generics, [tr], members.Types, ty, members.Methods));
+            },
+            Decl.Extend(ty, methods) => {
+                edit blocks.Push(NewBlock(m, [], [], [], ty, methods));
+            },
+            Decl.Mod(_, _, _, _) => {},
+            Decl.Use(public, items) => {
+                for it in items {
+                    edit c.Modules[m].Uses.Push(Used(m, public, it));
+                }
+            },
+            Decl.UseExtension(p) => {
+                edit extensions.Push(Extension(m, p));
+            }
+        }
+    }
+    for n in ["Option", "Result"] {
+        match (c.ItemOf(check.Prelude, n)).Item {
+            Item.Adt(a) => {
+                if n == "Option" {
+                    c.Option = a;
+                } else {
+                    c.Result = a;
+                }
+                let d = c.Adts[a].Decl;
+                match d.Value.Body {
+                    AdtBody.Enum(vs) => {
+                        for i in 0..<vs.Len() {
+                            edit c.Modules[check.Prelude].Items.Set(vs[i].Name.Name, Named(Item.Variant(a, i), true));
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+    }
+    ResolveUses(edit c)?;
+    for k in kinds {
+        SetKinds(edit c, k.owner, k.from, k.generics, k.module);
+    }
+    FindLang(edit c);
+    for d in decls {
+        CheckPublic(c, d.In, d.Decl)?;
+    }
+    for i in 0..<c.Aliases.Len() {
+        let a = c.Aliases[i];
+        match TypeOf(edit c, a.Type.Value, Env(a.Module, [])) {
+            Ok(_) => {},
+            Err(move bad) => {
+                var e = move bad;
+                if e.Code == "NX-E1323" {
+                    e.File = c.Modules[a.Module].File;
+                    e.Start = a.Type.Value.Span.Start;
+                    e.End = a.Type.Value.Span.End;
+                }
+                return Err(move e);
+            }
+        }
+    }
+    // Cotas y campos de los tipos.
+    for a in 0..<c.Adts.Len() {
+        let d = c.Adts[a].Decl;
+        let m = c.Adts[a].Module;
+        let o = c.Adts[a].Owner;
+        let e = Env(m, edit c.EnvOf(o));
+        SetBounds(edit c, o, 0, d.Value.Generics, e)?;
+        var parts: List<List<I64>> = [];
+        match d.Value.Body {
+            AdtBody.Struct(fs) => {
+                var one: List<I64> = [];
+                for f in fs {
+                    edit one.Push(TypeOf(edit c, f.Type, e)?);
+                }
+                edit parts.Push(one);
+            },
+            AdtBody.Enum(vs) => {
+                for v in vs {
+                    var one: List<I64> = [];
+                    for t in v.Payload {
+                        edit one.Push(TypeOf(edit c, t, e)?);
+                    }
+                    edit parts.Push(one);
+                }
+            },
+            _ => {}
+        }
+        c.Adts[a].Parts = move parts;
+    }
+    CheckLayouts(edit c)?;
+    for a in 0..<c.Adts.Len() {
+        CheckGrowth(edit c, a)?;
+    }
+    for i in 0..<consts.Len() {
+        let m = c.Consts[i].Module;
+        let t = TypeOf(edit c, consts[i], Env(m, []))?;
+        c.Consts[i].Type = t;
+    }
+    // Las firmas pueden fijar tipos asociados: antes hacen falta las cotas de los traits.
+    for t in traits {
+        let m = c.Traits[t.id].Module;
+        let o = c.Traits[t.id].Owner;
+        let all = edit c.ParamsOf(o);
+        let args = all[1..<all.Len()];
+        var extra: List<NameType> = [];
+        for i in 0..<t.members.Types.Len() {
+            edit extra.Push(NameType(t.members.Types[i].Name.Name, edit c.Types.Add(Ty.Assoc(all[0], t.id, args, i))));
+        }
+        c.Owners[o].Extra = extra;
+        let e = Env(m, edit c.EnvOf(o));
+        SetBounds(edit c, o, 1, t.generics, e)?;
+        edit c.Owners[o].Bounds[0].Push(RBound.Trait(t.id, args, []));
+        for i in 0..<t.members.Types.Len() {
+            var bs: List<RBound> = [];
+            for b in t.members.Types[i].Bounds {
+                edit bs.Push(BoundFrom(edit c, b, e)?);
+            }
+            c.Traits[t.id].Assoc[i].Bounds = bs;
+        }
+    }
+    for id in fns {
+        FinishFn(edit c, id, -1, -1)?;
+    }
+    for t in traits {
+        let m = c.Traits[t.id].Module;
+        let o = c.Traits[t.id].Owner;
+        let me = edit c.Types.Add(Ty.Param(o, 0));
+        let prefix = "{c.Traits[t.id].Name}.";
+        for f in t.members.Methods {
+            let id = Placeholder(edit c, m, f, prefix);
+            FinishFn(edit c, id, o, me)?;
+            edit c.traitOf.Set(id, t.id);
+            edit c.namedIn.EditOr(f.Name.Name, [], fn(v: edit) {
+                edit v.Push(t.id);
+            });
+            edit c.Traits[t.id].Methods.Set(f.Name.Name, id);
+        }
+    }
+    var late: List<Late> = [];
+    for b in blocks {
+        AddBlockOf(edit c, b, edit late)?;
+    }
+    for _ in c.Modules {
+        edit c.active.Push([]);
+    }
+    for x in extensions {
+        Activate(edit c, x)?;
+    }
+    for x in late {
+        CheckImpl(edit c, x)?;
+    }
+    // Lo que se preguntó antes de conocer todos los tipos no vale.
+    edit c.lendsOf.Clear();
+    for a in 0..<c.Adts.Len() {
+        CheckDerives(edit c, a)?;
+    }
+    return Ok(());
+}
+
+fn AddBlockOf(c: edit Checker, b: view NewBlock, late: edit List<Late>) -> Result<(), Diag> {
+    let m = b.module;
+    let inherent = b.Trait.IsEmpty();
+    // `extend Caja<A, B>`: los argumentos que no son tipos conocidos son parámetros.
+    var names = NamesOf(b.generics);
+    if inherent {
+        match b.Type.Kind {
+            TypeKind.Path(_, args) => {
+                for a in args {
+                    match a.Kind {
+                        TypeKind.Path(p, sub) => {
+                            if p.Len() == 1 and sub.IsEmpty() and not IsTypeName(c, m, p[0].Name) {
+                                edit names.Push(p[0].Name);
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    let o = edit c.NewOwner(names);
+    SetKinds(edit c, o, 0, b.generics, m);
+    if inherent {
+        HeaderKinds(edit c, o, m, b.Type);
+    }
+    let e = Env(m, edit c.EnvOf(o));
+    SetBounds(edit c, o, 0, b.generics, e)?;
+    let t = TypeOf(edit c, b.Type, e)?;
+    let a = c.Types.Adt(t);
+    if inherent and a >= 0 {
+        // Hereda las cotas de la declaración del tipo.
+        let ao = c.Adts[a].Owner;
+        let args = c.Types.Args(t);
+        for i in 0..<args.Len() {
+            let ty = c.Types.All[args[i]];
+            match ty {
+                Ty.Param(po, k) => {
+                    if po == o {
+                        for x in 0..<c.Owners[ao].Bounds[i].Len() {
+                            let y = c.Owners[ao].Bounds[i][x];
+                            let z = edit c.SubstBound(y, ao, args);
+                            edit c.Owners[o].Bounds[k].Push(z);
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    var tr = TraitRef(-1, [], []);
+    var chosen: List<I64> = [];
+    if not inherent {
+        tr = TraitFrom(edit c, b.Trait[0], e)?;
+        if not tr.Fixed.IsEmpty() {
+            return Err(c.Diag(m, b.Trait[0].Span, "NX-E1502", "el tipo asociado se elige dentro del `impl`").With("escribe `type Nombre = Tipo;` entre las llaves"));
+        }
+        chosen = ImplAssoc(edit c, tr.Trait, b.assoc, e, b.Type.Span)?;
+        for i in 0..<chosen.Len() {
+            edit c.Owners[o].Extra.Push(NameType(c.Traits[tr.Trait].Assoc[i].Name, chosen[i]));
+        }
+    }
+    var fns: Map<String, I64> = NewMap();
+    let prefix = "{c.Name(t)}.";
+    for f in b.methods {
+        let id = Placeholder(edit c, m, f, prefix);
+        FinishFn(edit c, id, o, t)?;
+        if inherent {
+            for i in c.Rivals(-1, t) {
+                if c.Methods[i].Module == m and c.Methods[i].Fns.Has(f.Name.Name) and Overlap(c, c.Methods[i].Type, t) {
+                    return Err(c.Diag(m, f.Name.Span, "NX-E1322", "`{c.Name(t)}` ya tiene un método `{f.Name.Name}`"));
+                }
+            }
+        }
+        edit fns.Set(f.Name.Name, id);
+    }
+    if not inherent {
+        CheckTraitBlock(edit c, b, tr, t, o)?;
+        edit late.Push(Late(c.Methods.Len(), m, b.Type.Span, b.assoc));
+    }
+    edit c.AddBlock(check.Methods(o, t, m, tr.Trait, tr.Args, chosen, fns, b.Type.Span));
+    return Ok(());
+}
+
+// Lo que se mira de un `impl` antes de apuntarlo.
+fn CheckTraitBlock(c: edit Checker, b: view NewBlock, tr: view TraitRef, t: view I64, o: view I64) -> Result<(), Diag> {
+    let m = b.module;
+    let ts = b.Trait[0].Span;
+    let id = tr.Trait;
+    let a = c.Types.Adt(t);
+    // Un paquete implementa sus traits, o cualquiera para un tipo que él declara.
+    let mine = c.Package(m);
+    if c.Package(c.Traits[id].Module) != mine and not (a >= 0 and c.Package(c.Adts[a].Module) == mine) {
+        return Err(c.Diag(m, ts, "NX-E1312", "ni `{c.Traits[id].Name}` ni `{c.Name(t)}` son de este paquete").With("envuelve el valor en un struct tuyo e implementa el trait para él"));
+    }
+    if id == c.Lang.Suspend {
+        return Err(c.Diag(m, ts, "NX-E0110", "`SuspendSafe` no se implementa: lo tiene todo valor que no preste nada para cambiarlo"));
+    }
+    if id == c.CapTrait(Cap.Copy) {
+        return Err(c.Diag(m, ts, "NX-E0110", "`Copy` no se implementa: lo tiene todo valor cuyas partes se pueden copiar"));
+    }
+    if id == c.Lang.Resource {
+        if a < 0 {
+            return Err(c.Diag(m, b.Type.Span, "NX-E1502", "solo un `struct` o un `enum` tiene limpieza propia").With("guarda el valor dentro de un struct e implementa `Resource` para él"));
+        }
+        // Vale para todo valor del tipo: si no, unos se cerrarían y otros no.
+        let ao = c.Adts[a].Owner;
+        let args = c.Types.Args(t);
+        var free = true;
+        for i in 0..<args.Len() {
+            let ty = c.Types.All[args[i]];
+            match ty {
+                Ty.Param(po, k) => {
+                    var given: List<RBound> = [];
+                    for x in 0..<c.Owners[ao].Bounds[i].Len() {
+                        let y = c.Owners[ao].Bounds[i][x];
+                        edit given.Push(edit c.SubstBound(y, ao, args));
+                    }
+                    if po != o or args[0..<i].Contains(args[i]) {
+                        free = false;
+                    }
+                    for x in c.Owners[o].Bounds[k] {
+                        if not given.Contains(x) {
+                            free = false;
+                        }
+                    }
+                },
+                _ => {
+                    free = false;
+                    break;
+                }
+            }
+        }
+        if not free {
+            return Err(c.Diag(m, b.Type.Span, "NX-E1502", "la limpieza vale para todo `{c.Adts[a].Decl.Value.Name.Name}`, sin condiciones").With("pon la condición en la declaración del tipo, como en `struct Caja<T: Format>`"));
+        }
+    }
+    for i in 0..<types.Caps.Len() {
+        if c.Lang.Caps[i] == id and a >= 0 and c.Adts[a].Derives.Contains(types.Caps[i]) {
+            let n = types.Caps[i].Name();
+            return Err(c.Diag(m, b.Type.Span, "NX-E1313", "`{c.Name(t)}` ya deriva `{n}`").With("quita `{n}` de su `@derive`"));
+        }
+    }
+    for i in c.Rivals(id, t) {
+        var same = Overlap(c, c.Methods[i].Type, t);
+        for k in 0..<tr.Args.Len() {
+            same = same and Overlap(c, c.Methods[i].Args[k], tr.Args[k]);
+        }
+        if same {
+            return Err(c.Diag(m, b.Type.Span, "NX-E1313", "`{c.Name(t)}` ya implementa `{c.Traits[id].Name}`").With("el otro `impl` está en {c.PlaceOf(c.Methods[i].Module, c.Methods[i].At)}"));
+        }
+    }
+    return Ok(());
+}
+
+fn Activate(c: edit Checker, x: view Extension) -> Result<(), Diag> {
+    // `modulo.Tipo`: las extensiones que `modulo` declara para `Tipo`.
+    let m = x.module;
+    let n = x.path.Len();
+    let last = x.path[n - 1];
+    var from = m;
+    if n > 1 {
+        match c.ResolvePath(m, x.path[0..<n - 1])? {
+            Item.Module(k) => {
+                from = k;
+            },
+            _ => {
+                return Err(c.Diag(m, x.path[n - 2].Span, "NX-E0101", "aquí va un módulo").With("`use extension modulo.Tipo;`"));
+            }
+        }
+    }
+    var t = -1;
+    if last.Name == "List" {
+        t = edit c.Types.Add(Ty.List(types.Unit));
+    } else {
+        match Builtin(last.Name) {
+            Some(b) => {
+                t = edit c.Types.Add(b);
+            },
+            None => {}
+        }
+    }
+    if t < 0 {
+        match c.ResolvePath(from, [last]) {
+            Ok(it) => {
+                match it {
+                    Item.Adt(a) => {
+                        let ps = edit c.ParamsOf(c.Adts[a].Owner);
+                        t = edit c.Types.Add(Ty.Adt(a, ps));
+                    },
+                    _ => {
+                        return Err(c.Diag(m, last.Span, "NX-E0102", "`{last.Name}` no es un tipo"));
+                    }
+                }
+            },
+            Err(move bad) => {
+                var e = move bad;
+                e.File = c.Modules[m].File;
+                return Err(move e);
+            }
+        }
+    }
+    for b in c.Methods {
+        if b.Trait < 0 and b.Module == from and c.SameHead(b.Type, t) {
+            edit c.active[m].Push(check.Activated(from, t));
+            return Ok(());
+        }
+    }
+    return Err(c.Diag(m, last.Span, "NX-E0101", "`{c.Called(m, from)}` no tiene ningún `extend` para `{last.Name}`"));
+}
+
+fn CheckDerives(c: edit Checker, a: view I64) -> Result<(), Diag> {
+    let d = c.Adts[a].Decl;
+    let m = c.Adts[a].Module;
+    let derives = c.Adts[a].Derives;
+    if derives.Contains(Cap.Eq) and not derives.Contains(Cap.PartialEq) {
+        for x in d.Value.Derives {
+            if x.Name == "Eq" {
+                return Err(c.Diag(m, x.Span, "NX-E1403", "`Eq` pide también `PartialEq`").With("escribe `@derive(PartialEq, Eq)`"));
+            }
+        }
+    }
+    var spans: List<Span> = [];
+    match d.Value.Body {
+        AdtBody.Struct(fs) => {
+            for f in fs {
+                edit spans.Push(f.Type.Span);
+            }
+        },
+        AdtBody.Enum(vs) => {
+            for v in vs {
+                for t in v.Payload {
+                    edit spans.Push(t.Span);
+                }
+            }
+        },
+        _ => {}
+    }
+    var ts: List<I64> = [];
+    for p in c.Adts[a].Parts {
+        edit ts.Append(p);
+    }
+    for i in 0..<ts.Len() {
+        for k in derives {
+            if not c.Types.HasParam(ts[i]) and not edit c.HasCap(ts[i], k) {
+                return Err(c.Diag(m, spans[i], "NX-E1403", "no se puede derivar {k.Name()}: `{c.Name(ts[i])}` no lo tiene"));
+            }
+        }
+    }
+    return Ok(());
+}
+
+// ¿Pueden coincidir dos tipos con parámetros? Aproximación por la cabeza del tipo.
+fn Overlap(c: view Checker, a: view I64, b: view I64) -> Bool {
+    match c.Types.All[a] {
+        Ty.Param(_, _) => {
+            return true;
+        },
+        _ => {}
+    }
+    match c.Types.All[b] {
+        Ty.Param(_, _) => {
+            return true;
+        },
+        _ => {}
+    }
+    if c.Types.IsList(a) and c.Types.IsList(b) {
+        return Overlap(c, c.Types.Element(a), c.Types.Element(b));
+    }
+    if c.Types.Adt(a) >= 0 and c.Types.Adt(b) >= 0 {
+        if c.Types.Adt(a) != c.Types.Adt(b) {
+            return false;
+        }
+        let x = c.Types.Args(a);
+        let y = c.Types.Args(b);
+        for i in 0..<x.Len() {
+            if not Overlap(c, x[i], y[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return a == b;
+}
+
+fn IsTypeName(c: view Checker, m: view I64, n: view String) -> Bool {
+    if (Builtin(n)).IsSome() or ["List", "Array", "Future"].Contains(n) {
+        return true;
+    }
+    return match (c.Lookup(m, n)).Item {
+        Item.Adt(_) or Item.Alias(_) or Item.Module(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn SelfLast(c: view Checker, id: view I64) -> String {
+    return c.Traits[id].Name;
+}
+
+fn CheckImpl(c: edit Checker, late: view Late) -> Result<(), Diag> {
+    let i = late.block;
+    let m = late.module;
+    let id = c.Methods[i].Trait;
+    let targs = c.Methods[i].Args;
+    let me = c.Methods[i].Type;
+    let full = JoinLists([me], targs);
+    let o = c.Traits[id].Owner;
+    for k in 0..<c.Methods[i].Assoc.Len() {
+        let t = c.Methods[i].Assoc[k];
+        let n = c.Traits[id].Assoc[k].Name;
+        for x in 0..<c.Traits[id].Assoc[k].Bounds.Len() {
+            let y = c.Traits[id].Assoc[k].Bounds[x];
+            let b = edit c.SubstBound(y, o, full);
+            if edit c.Satisfies(t, b) {
+                continue;
+            }
+            var s = late.at;
+            for a in late.spans {
+                if a.Name.Name == n {
+                    match a.Type {
+                        Some(ty) => {
+                            s = ty.Span;
+                        },
+                        None => {}
+                    }
+                }
+            }
+            let what = match b {
+                RBound.Cap(k) => {
+                    value: k.Name();
+                },
+                RBound.Trait(tr, _, _) => {
+                    value: c.Traits[tr].Name;
+                },
+                RBound.Call(_) => {
+                    value: "la llamada que pide";
+                }
+            };
+            return Err(c.Diag(m, s, "NX-E1501", "`{c.Name(t)}` no cumple `{what}`, que `{c.Traits[id].Name}` pide para su tipo `{n}`"));
+        }
+    }
+    var want = c.Traits[id].Methods.Keys();
+    edit want.Sort();
+    let io = c.Methods[i].Owner;
+    for n in want {
+        let tf = c.Traits[id].Methods.GetOr(n, -1);
+        let f = c.Methods[i].Fns.GetOr(n, -1);
+        if f < 0 {
+            if c.Fns[tf].Decl.Value.Body.IsSome() {
+                continue;
+            }
+            return Err(c.Diag(m, late.at, "NX-E1502", "falta el método `{n}` que pide `{c.Traits[id].Name}`"));
+        }
+        // El método tiene sus propios parámetros de tipo: primero van los del `impl`.
+        let own = edit c.OwnParams(f);
+        var args: List<I64> = [];
+        for t in full {
+            edit args.Push(edit c.Subst(t, io, own));
+        }
+        edit args.Append(own[c.Owners[io].Names.Len()..<own.Len()]);
+        let a = c.Fns[tf].Sig;
+        let b = c.Fns[f].Sig;
+        let to = c.Fns[tf].Owner;
+        var same = a.Value.Params.Len() == b.Value.Params.Len() and c.Fns[tf].Decl.Value.IsAsync == c.Fns[f].Decl.Value.IsAsync;
+        if same {
+            for k in 0..<a.Value.Params.Len() {
+                same = same and a.Value.Params[k].Mode == b.Value.Params[k].Mode and edit c.Subst(a.Value.Params[k].Type, to, args) == b.Value.Params[k].Type;
+            }
+        }
+        let gives = edit c.Subst(a.Value.Ret, to, args);
+        if not same or gives != b.Value.Ret {
+            var modes: List<String> = [];
+            for p in a.Value.Params {
+                let x = edit c.Subst(p.Type, to, args);
+                edit modes.Push(if p.Name == "self" then "self: {ModeName(p.Mode)}" else "{p.Name}: {ModeName(p.Mode)} {c.Name(if x < 0 then p.Type else x)}");
+            }
+            let ret = if gives < 0 then a.Value.Ret else gives;
+            return Err(c.Diag(c.Fns[f].Module, c.Fns[f].Decl.Value.Name.Span, "NX-E1502", "la firma de `{n}` no coincide con la de `{c.Traits[id].Name}`").With("tiene que ser `fn {n}({Joined(modes, ", ")}){if ret == types.Unit then "" else " -> {c.Name(ret)}"}`; los nombres de los parámetros pueden cambiar"));
+        }
+    }
+    for n in want {
+        let tf = c.Traits[id].Methods.GetOr(n, -1);
+        let f = c.Methods[i].Fns.GetOr(n, -1);
+        if f < 0 {
+            continue;
+        }
+        let mine = check.loans.FnFlow(edit c, f);
+        let theirs = check.loans.FnFlow(edit c, tf);
+        match mine.Excess(theirs) {
+            Some(x) => {
+                let sig = c.Fns[f].Sig;
+                let says = match x {
+                    Excess.From(w) => {
+                        value: "from({sig.Value.Params[w].Name})";
+                    },
+                    Excess.Later(w) => {
+                        value: "result_from({sig.Value.Params[w].Name})";
+                    },
+                    Excess.Retains(w, d) => {
+                        value: "retains({sig.Value.Params[w].Name}, in: {sig.Value.Params[d].Name})";
+                    }
+                };
+                return Err(c.Diag(c.Fns[f].Module, c.Fns[f].Decl.Value.Name.Span, "NX-E1502", "`{n}` dice `{says}`, y el `{n}` de `{c.Traits[id].Name}` no: quien lo llame por el trait no lo sabría").With("escribe `{says}` también en el trait, o quítalo de aquí"));
+            },
+            None => {}
+        }
+    }
+    for e in c.Methods[i].Fns.Entries() {
+        if not want.Contains(e.Key) {
+            return Err(c.Diag(m, c.Fns[e.Value].Decl.Value.Name.Span, "NX-E1502", "`{c.Traits[id].Name}` no tiene un método `{e.Key}`"));
+        }
+    }
+    return Ok(());
+}
+
+// Calcula la firma. `outer`: el dueño de los parámetros del bloque que la contiene, o -1. `me`: el tipo de `self`, o -1.
+fn FinishFn(c: edit Checker, id: view I64, outer: view I64, me: view I64) -> Result<(), Diag> {
+    let d = c.Fns[id].Decl;
+    let m = c.Fns[id].Module;
+    var names: List<String> = if outer >= 0 then c.Owners[outer].Names else [];
+    let k = names.Len();
+    edit names.Append(NamesOf(d.Value.Generics));
+    let owner = edit c.NewOwner(names);
+    for i in 0..<k {
+        c.Owners[owner].Kinds[i] = c.Owners[outer].Kinds[i];
+    }
+    SetKinds(edit c, owner, k, d.Value.Generics, m);
+    let own = edit c.ParamsOf(owner);
+    let first = own[0..<k];
+    if outer >= 0 {
+        for x in 0..<c.Owners[outer].Extra.Len() {
+            let e = c.Owners[outer].Extra[x];
+            let t = edit c.Subst(e.Type, outer, first);
+            edit c.Owners[owner].Extra.Push(NameType(e.Name, t));
+        }
+    }
+    let e = Env(m, edit c.EnvOf(owner));
+    for i in 0..<k {
+        for x in 0..<c.Owners[outer].Bounds[i].Len() {
+            let b = c.Owners[outer].Bounds[i][x];
+            let z = edit c.SubstBound(b, outer, first);
+            edit c.Owners[owner].Bounds[i].Push(z);
+        }
+    }
+    SetBounds(edit c, owner, k, d.Value.Generics, e)?;
+    for g in d.Value.Wheres {
+        let i = names[0..<k].IndexOf(g.Name.Name);
+        match i {
+            Some(at) => {
+                SetBounds(edit c, owner, at, [g], e)?;
+            },
+            None => {
+                return Err(c.Diag(m, g.Name.Span, "NX-E0101", "`{g.Name.Name}` no es un parámetro de tipo"));
+            }
+        }
+    }
+    let mine = if me >= 0 and outer >= 0 then edit c.Subst(me, outer, first) else me;
+    var params: List<PSig> = [];
+    var who: List<Who> = [];
+    for i in 0..<d.Value.Params.Len() {
+        let p = d.Value.Params[i];
+        var ty = mine;
+        var at = p.Name.Span;
+        match p.Type {
+            Some(t) => {
+                ty = TypeOf(edit c, t, e)?;
+                at = t.Span;
+            },
+            None => {
+                if mine < 0 or i > 0 {
+                    return Err(c.Diag(m, p.Name.Span, "NX-E0002", "`self` solo puede ser el primer parámetro de un método"));
+                }
+            }
+        }
+        if d.Value.IsGen and not (p.Mode == Mode.Move or p.Mode == Mode.View and c.Types.Scalar(ty)) {
+            return Err(c.Diag(m, p.Name.Span, "NX-E1110", "un generador guarda sus parámetros: usa `move` para los valores que no son números ni Bool"));
+        }
+        if c.IsSlice(ty) {
+            if p.Mode == Mode.Move {
+                return Err(c.Diag(m, at, "NX-E1104", "una vista no se entrega: mira elementos que son de otro").With("recíbela con `view` para leerlos o con `edit` para cambiarlos: `{p.Name.Name}: view {c.Name(ty)}`"));
+            }
+            match p.Default {
+                Some(x) => {
+                    let empty = match x.Kind {
+                        ExprKind.List(v) => {
+                            value: v.IsEmpty();
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                    if not empty {
+                        return Err(c.Diag(m, x.Span, "NX-E1104", "el valor por defecto de una vista solo puede ser `[]`").With("no hay de quién mirar otros elementos: usa `List<…>`"));
+                    }
+                },
+                None => {}
+            }
+        }
+        edit params.Push(PSig(p.Name.Name, p.Mode, ty, p.Default));
+        edit who.Push(Who(Some(p.Name.Name), p.Mode));
+    }
+    let ret = match d.Value.Ret {
+        Some(t) => {
+            value: TypeOf(edit c, t, e)?;
+        },
+        None => {
+            value: types.Unit;
+        }
+    };
+    let flow = FlowFrom(c, d.Value.Origins, who, m)?;
+    if d.Value.IsGen {
+        let o = d.Value.Origins;
+        var said: List<Ident> = o.From.Or([]);
+        edit said.Append(o.Later.Or([]));
+        for r in o.Retains {
+            edit said.Push(r.What);
+            edit said.Push(r.In);
+        }
+        if not said.IsEmpty() {
+            return Err(c.Diag(m, said[0].Span, "NX-E1110", "un generador no lleva préstamos: guarda sus parámetros").With("quita la cláusula"));
+        }
+        let at = match d.Value.Ret {
+            Some(t) => {
+                value: t.Span;
+            },
+            None => {
+                value: d.Value.Name.Span;
+            }
+        };
+        if edit c.Lends(ret, false) {
+            return Err(c.Diag(m, at, "NX-E1110", "un generador no da `{c.Name(ret)}`: lo que mira podría ser suyo, y él acaba antes").With("da una copia, como con `s.ToList()`"));
+        }
+        if d.Value.Ret.IsNone() {
+            return Err(c.Diag(m, d.Value.Name.Span, "NX-E1110", "un generador declara lo que produce: `gen fn F() -> I64`"));
+        }
+    }
+    let out = d.Value.External.IsSome();
+    var ofTrait = false;
+    for t in c.Traits {
+        if t.Owner == outer {
+            ofTrait = true;
+        }
+    }
+    if out == d.Value.Body.IsSome() and (out or not ofTrait) {
+        return Err(c.Diag(m, d.Value.Name.Span, "NX-E0002", if d.Value.Body.IsSome() then "una función `@extern` no lleva cuerpo" else "falta el cuerpo de la función"));
+    }
+    if out and not c.FromLibrary(m) {
+        return Err(c.Diag(m, d.Value.Name.Span, "NX-E1601", "las funciones de C se declaran en un módulo aparte, marcado como no comprobado").With("pon la función en otro archivo, `nombre.n`, y aquí `@link(\"librería\") unsafe mod nombre;`"));
+    }
+    if d.Value.IsAsync {
+        return Err(c.Outside(m, d.Value.Name.Span, "async"));
+    }
+    c.Fns[id].Owner = owner;
+    c.Fns[id].Sig = Shared(Sig(params, ret, flow));
+    return Ok(());
+}
+
+// Lo que dicen las cláusulas de una firma. `who`: cómo se llama y se recibe cada parámetro.
+pub fn FlowFrom(c: view Checker, p: view Provenance, who: view List<Who>, m: view I64) -> Result<Flow, Diag> with no_io {
+    var out = NoFlow();
+    match p.From {
+        Some(l) => {
+            out.From = Some(Origins(c, l, who, m)?);
+        },
+        None => {}
+    }
+    match p.Later {
+        Some(l) => {
+            Drop(Origins(c, l, who, m)?);
+            return Err(c.Diag(m, l[0].Span, "NX-E0102", "`result_from` habla de lo que da un trabajo `async` al acabar, y aquí no hay ninguno").With("de lo que se devuelve directamente se dice `from({l[0].Name})`"));
+        },
+        None => {}
+    }
+    for r in p.Retains {
+        let o = Origin(FindWho(c, r.What, who, m)?, true);
+        let d = FindWho(c, r.In, who, m)?;
+        if who[d].Mode != Mode.Edit {
+            return Err(c.Diag(m, r.In.Span, "NX-E1320", "`{r.In.Name}` no se recibe con `edit`: no se le puede guardar nada").With("quita `retains`, o recíbelo con `edit`: `{r.In.Name}: edit …`"));
+        }
+        edit out.Retains.Push(Retained(o, d));
+    }
+    return Ok(out);
+}
+
+fn FindWho(c: view Checker, n: view Ident, who: view List<Who>, m: view I64) -> Result<I64, Diag> {
+    var all: List<String> = [];
+    for i in 0..<who.Len() {
+        match who[i].Name {
+            Some(x) => {
+                if x == n.Name {
+                    return Ok(i);
+                }
+                edit all.Push("`{x}`");
+            },
+            None => {}
+        }
+    }
+    let d = c.Diag(m, n.Span, "NX-E0101", "no hay ningún parámetro `{n.Name}`");
+    return Err(if all.IsEmpty() then d.With("ponles nombre a los parámetros para poder decir cuál es: `(v: move T)`") else d.With("aquí se nombra un parámetro: {Joined(all, ", ")}"));
+}
+
+fn Origins(c: view Checker, l: view List<Ident>, who: view List<Who>, m: view I64) -> Result<List<Origin>, Diag> {
+    var found: List<I64> = [];
+    for n in l {
+        let i = FindWho(c, n, who, m)?;
+        if not found.Contains(i) {
+            edit found.Push(i);
+        }
+    }
+    edit found.Sort();
+    var out: List<Origin> = [];
+    for i in found {
+        edit out.Push(Origin(i, true));
+    }
+    return Ok(out);
+}
+
+// `tamano: I64`: una cota que es un número o Bool hace del parámetro un valor constante.
+fn ConstKind(c: edit Checker, m: view I64, g: view Generic) -> I64 {
+    if g.Bounds.Len() != 1 {
+        return -1;
+    }
+    match g.Bounds[0] {
+        Bound.Trait(t) => {
+            match t.Kind {
+                TypeKind.Path(p, a) => {
+                    if p.Len() != 1 or not a.IsEmpty() or (c.ItemOf(m, p[0].Name)).Item != Item.Nothing {
+                        return -1;
+                    }
+                    match Builtin(p[0].Name) {
+                        Some(b) => {
+                            return match b {
+                                Ty.Int(_) or Ty.Bool => {
+                                    value: edit c.Types.Add(b);
+                                },
+                                _ => {
+                                    value: -1;
+                                }
+                            };
+                        },
+                        None => {
+                            return -1;
+                        }
+                    }
+                },
+                _ => {
+                    return -1;
+                }
+            }
+        },
+        _ => {
+            return -1;
+        }
+    }
+}
+
+fn SetKinds(c: edit Checker, owner: view I64, from: view I64, gs: view List<Generic>, m: view I64) {
+    for i in 0..<gs.Len() {
+        let k = ConstKind(edit c, m, gs[i]);
+        c.Owners[owner].Kinds[from + i] = k;
+    }
+}
+
+// En `extend Bloque<T, tamano>`, los nombres toman la clase del parámetro que ocupan.
+fn HeaderKinds(c: edit Checker, o: view I64, m: view I64, ty: view Type) {
+    match ty.Kind {
+        TypeKind.Path(p, args) => {
+            match c.ResolvePath(m, p) {
+                Ok(it) => {
+                    match it {
+                        Item.Adt(a) => {
+                            let kinds = c.Owners[c.Adts[a].Owner].Kinds;
+                            for i in 0..<args.Len() {
+                                if i >= kinds.Len() {
+                                    break;
+                                }
+                                match args[i].Kind {
+                                    TypeKind.Path(n, _) => {
+                                        match c.Owners[o].Names.IndexOf(n[0].Name) {
+                                            Some(k) => {
+                                                c.Owners[o].Kinds[k] = kinds[i];
+                                            },
+                                            None => {}
+                                        }
+                                    },
+                                    _ => {}
+                                }
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                Err(_) => {}
+            }
+        },
+        _ => {}
+    }
+}
+
+fn SetBounds(c: edit Checker, owner: view I64, from: view I64, gs: view List<Generic>, e: view Env) -> Result<(), Diag> {
+    for i in 0..<gs.Len() {
+        if c.Owners[owner].Kinds[from + i] >= 0 {
+            continue;
+        }
+        for b in gs[i].Bounds {
+            let x = BoundFrom(edit c, b, e)?;
+            edit c.Owners[owner].Bounds[from + i].Push(x);
+        }
+    }
+    return Ok(());
+}
+
+pub fn BoundFrom(c: edit Checker, b: view Bound, e: view Env) -> Result<RBound, Diag> with no_io {
+    match b {
+        Bound.Call(x) => {
+            var ps: List<Moded> = [];
+            var who: List<Who> = [Who(Some("self"), if x.Calls == Calls.Edit then Mode.Edit else Mode.View)];
+            for i in 0..<x.Params.Len() {
+                edit ps.Push(Moded(x.Params[i].Mode, TypeOf(edit c, x.Params[i].Type, e)?));
+                edit who.Push(Who(match x.Names[i] {
+                    Some(n) => {
+                        value: Some(n.Name);
+                    },
+                    None => {
+                        value: None;
+                    }
+                }, x.Params[i].Mode));
+            }
+            let ret = TypeOf(edit c, x.Ret, e)?;
+            let flow = FlowFrom(c, x.Origins, who, e.Module)?;
+            return Ok(RBound.Call(CallRule(x.Calls, ps, ret, types.MaskOf(x.With), types.Ops(x.With, ["create", "copy", "drop"]), flow)));
+        },
+        Bound.Trait(t) => {
+            let r = TraitFrom(edit c, t, e)?;
+            for i in 0..<types.Caps.Len() {
+                if c.Lang.Caps[i] == r.Trait {
+                    return Ok(RBound.Cap(types.Caps[i]));
+                }
+            }
+            return Ok(RBound.Trait(r.Trait, r.Args, r.Fixed));
+        }
+    }
+}
+
+pub fn TraitFrom(c: edit Checker, t: view Type, e: view Env) -> Result<TraitRef, Diag> with no_io {
+    match t.Kind {
+        TypeKind.Path(p, args) => {
+            match c.ResolvePath(e.Module, p)? {
+                Item.Trait(id) => {
+                    let name = c.Traits[id].Name;
+                    let o = c.Traits[id].Owner;
+                    let g = GenericArgs(edit c, o, 1, args, e, t.Span, name)?;
+                    var eqs: List<Fixed> = [];
+                    for x in g.Left {
+                        var i = -1;
+                        for k in 0..<c.Traits[id].Assoc.Len() {
+                            if c.Traits[id].Assoc[k].Name == x.Name.Name {
+                                i = k;
+                            }
+                        }
+                        if i < 0 {
+                            return Err(c.Diag(e.Module, x.Name.Span, "NX-E1402", "`{name}` no tiene un tipo asociado `{x.Name.Name}`"));
+                        }
+                        for y in eqs {
+                            if y.Index == i {
+                                return Err(c.Diag(e.Module, x.Name.Span, "NX-E0102", "`{x.Name.Name}` se da dos veces"));
+                            }
+                        }
+                        edit eqs.Push(Fixed(i, TypeOf(edit c, x.Type, e)?));
+                    }
+                    return Ok(TraitRef(id, g.Args, eqs));
+                },
+                _ => {}
+            }
+        },
+        _ => {}
+    }
+    return Err(c.Diag(e.Module, t.Span, "NX-E0101", "se esperaba un trait"));
+}
+
+// Argumentos de una declaración genérica en su orden, y los que llevan un nombre que no es suyo.
+pub fn GenericArgs(c: edit Checker, owner: view I64, skip: view I64, args: view List<Type>, e: view Env, span: view Span, what: view String) -> Result<Generics, Diag> with no_io {
+    let all = c.Owners[owner].Names.Len();
+    let names = c.Owners[owner].Names[skip..<all];
+    let kinds = c.Owners[owner].Kinds[skip..<all];
+    var slot = Nones(names.Len());
+    var left: List<NamedArg> = [];
+    for a in args {
+        var i = -1;
+        var v = a;
+        match a.Kind {
+            TypeKind.Named(n, x) => {
+                match names.IndexOf(n.Name) {
+                    Some(k) => {
+                        if kinds[k] < 0 {
+                            return Err(c.Diag(e.Module, n.Span, "NX-E0102", "`{n.Name}` es un tipo: se escribe sin su nombre"));
+                        }
+                        i = k;
+                        v = x[0];
+                    },
+                    None => {
+                        edit left.Push(NamedArg(n, x[0]));
+                        continue;
+                    }
+                }
+            },
+            _ => {
+                match slot.IndexOf(-1) {
+                    Some(k) => {
+                        i = k;
+                    },
+                    None => {
+                        return Err(c.Diag(e.Module, span, "NX-E0102", "`{what}` lleva {names.Len()} argumentos de tipo y hay más"));
+                    }
+                }
+            }
+        }
+        if slot[i] >= 0 {
+            return Err(c.Diag(e.Module, a.Span, "NX-E0102", "`{names[i]}` se da dos veces"));
+        }
+        slot[i] = if kinds[i] >= 0 then ConstArg(edit c, v, kinds[i], e, names[i])? else TypeOf(edit c, v, e)?;
+    }
+    var have = 0;
+    for s in slot {
+        if s >= 0 {
+            have += 1;
+        }
+    }
+    if have < names.Len() {
+        return Err(c.Diag(e.Module, span, "NX-E0102", "`{what}` lleva {names.Len()} argumentos de tipo y hay {have}"));
+    }
+    return Ok(Generics(slot, left));
+}
+
+// El valor de un parámetro constante de tipo `kind`.
+fn ConstArg(c: edit Checker, t: view Type, kind: view I64, e: view Env, name: view String) -> Result<I64, Diag> {
+    match t.Kind {
+        TypeKind.Int(neg, abs) => {
+            match c.Types.Int(kind) {
+                Some(k) => {
+                    let n = Num(neg and abs != 0, abs);
+                    if not k.Fits(n) {
+                        return Err(c.Diag(e.Module, t.Span, "NX-E0107", "{n.Text()} no cabe en `{k.Name()}`"));
+                    }
+                    return Ok(edit c.Types.Add(Ty.Val(kind, n)));
+                },
+                None => {}
+            }
+        },
+        TypeKind.Bool(b) => {
+            if kind == types.Boolean {
+                return Ok(edit c.Types.Add(Ty.Val(kind, Num(false, if b then 1 else 0))));
+            }
+        },
+        TypeKind.Path(p, a) => {
+            if p.Len() == 1 and a.IsEmpty() {
+                let x = NamedType(e, p[0].Name);
+                if x >= 0 {
+                    match c.Types.All[x] {
+                        Ty.Param(o, i) => {
+                            if c.Owners[o].Kinds[i] == kind {
+                                return Ok(x);
+                            }
+                        },
+                        _ => {}
+                    }
+                } else {
+                    match (c.Lookup(e.Module, p[0].Name)).Item {
+                        Item.Const(_) => {
+                            return Err(c.Diag(e.Module, t.Span, "NX-E0006", "usar una constante con nombre como argumento de tipo todavía no está disponible").With("escribe su valor"));
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        },
+        _ => {}
+    }
+    return Err(c.Diag(e.Module, t.Span, "NX-E0102", "`{name}` es un valor de tipo `{c.Name(kind)}`").With("por ejemplo `{name}: {if kind == types.Boolean then "true" else "4"}`"));
+}
+
+fn NamedType(e: view Env, n: view String) -> I64 {
+    var out = -1;
+    for x in e.Names {
+        if x.Name == n {
+            out = x.Type;
+        }
+    }
+    return out;
+}
+
+fn ImplAssoc(c: edit Checker, id: view I64, given: view List<Assoc>, e: view Env, span: view Span) -> Result<List<I64>, Diag> {
+    var want: List<String> = [];
+    for a in c.Traits[id].Assoc {
+        edit want.Push(a.Name);
+    }
+    for a in given {
+        if not want.Contains(a.Name.Name) {
+            return Err(c.Diag(e.Module, a.Name.Span, "NX-E1502", "`{c.Traits[id].Name}` no tiene un tipo asociado `{a.Name.Name}`"));
+        }
+    }
+    var out: List<I64> = [];
+    for n in want {
+        var found = -1;
+        for a in given {
+            if found < 0 and a.Name.Name == n {
+                match a.Type {
+                    Some(t) => {
+                        found = TypeOf(edit c, t, e)?;
+                    },
+                    None => {}
+                }
+            }
+        }
+        if found < 0 {
+            return Err(c.Diag(e.Module, span, "NX-E1502", "falta elegir el tipo `{n}` que pide `{c.Traits[id].Name}`").With("escribe `type {n} = …;` dentro del `impl`"));
+        }
+        edit out.Push(found);
+    }
+    return Ok(out);
+}
+
+fn FindLang(c: edit Checker) {
+    var ids: List<I64> = [];
+    for n in ["Iterator", "SuspendSafe", "Resource", "Neg", "Index", "Add", "Sub", "Mul", "Div", "Rem", "Format", "PartialEq", "Eq", "Order", "Hash", "Copy"] {
+        edit ids.Push(match (c.ItemOf(check.Prelude, n)).Item {
+            Item.Trait(t) => {
+                value: t;
+            },
+            _ => {
+                value: -1;
+            }
+        });
+    }
+    c.Lang = Lang(ids[0], ids[1], ids[2], ids[3], ids[4], ids[5..<10], ids[10..<16]);
+    match (c.ItemOf(check.Prelude, "Array")).Item {
+        Item.Adt(a) => {
+            c.Array = a;
+        },
+        _ => {}
+    }
+    match (c.ItemOf(check.Prelude, "Slice")).Item {
+        Item.Adt(a) => {
+            c.Types.Slice = a;
+        },
+        _ => {}
+    }
+    let s = c.StdModule("shared");
+    if s >= 0 {
+        match (c.ItemOf(s, "Shared")).Item {
+            Item.Adt(a) => {
+                c.Shared = a;
+            },
+            _ => {}
+        }
+    }
+}
+
+fn ResolveUses(c: edit Checker) -> Result<(), Diag> {
+    var pending: List<Used> = [];
+    for m in 0..<c.Modules.Len() {
+        edit pending.Append(c.Modules[m].Uses);
+        c.Modules[m].Uses = [];
+    }
+    // Varias vueltas: un import puede pasar por otro `pub use`.
+    while true {
+        let n = pending.Len();
+        var left: List<Used> = [];
+        for u in pending {
+            match c.ResolvePath(u.In, u.Item.Path) {
+                Ok(it) => {
+                    let x = c.ItemOf(u.In, u.Item.Alias.Name);
+                    if x.Item != Item.Nothing {
+                        let same = x.Item == it;
+                        return Err(c.Diag(u.In, u.Item.Alias.Span, "NX-E1309", "`{u.Item.Alias.Name}` ya {if same then "está importado" else "nombra otra cosa en este módulo"}").With(if same then "quita la línea repetida" else "dale otro nombre: `use ruta.Nombre as OtroNombre;`"));
+                    }
+                    if u.Public and not Exported(c, u.In, u.Item.Path) {
+                        let l = u.Item.Path[u.Item.Path.Len() - 1];
+                        return Err(c.Diag(u.In, l.Span, "NX-E1308", "`{l.Name}` es privado: `pub use` no puede hacerlo público").With("declara el original con `pub`"));
+                    }
+                    AddItem(edit c, u.In, u.Item.Alias, it, u.Public)?;
+                },
+                Err(_) => {
+                    edit left.Push(u);
+                }
+            }
+        }
+        if left.IsEmpty() {
+            return Ok(());
+        }
+        if left.Len() == n {
+            match c.ResolvePath(left[0].In, left[0].Item.Path) {
+                Ok(_) => {
+                    return Ok(());
+                },
+                Err(move e) => {
+                    return Err(move e);
+                }
+            }
+        }
+        pending = move left;
+    }
+}
+
+// ¿Es público lo que nombra la ruta?
+fn Exported(c: view Checker, m: view I64, path: view List<Ident>) -> Bool {
+    let k = path.Len() - 1;
+    if k == 0 {
+        return (c.Lookup(m, path[0].Name)).Public;
+    }
+    if k == 1 and path[0].Name == "std" {
+        return true;
+    }
+    return match c.ResolvePath(m, path[0..<k]) {
+        Ok(it) => {
+            value: match it {
+                Item.Module(x) => {
+                    value: (c.ItemOf(x, path[k].Name)).Public;
+                },
+                _ => {
+                    value: true;
+                }
+            };
+        },
+        Err(_) => {
+            value: true;
+        }
+    };
+}
+
+fn Hidden(c: view Checker, m: view I64, n: view Ident) -> Diag {
+    return c.Diag(m, n.Span, "NX-E1310", "`{n.Name}` es privado y esta declaración es pública").With("declara `{n.Name}` con `pub`, o quita el `pub` de aquí");
+}
+
+// Un tipo público no puede nombrar otro que fuera no se ve.
+fn CheckExported(c: view Checker, m: view I64, t: view Type) -> Result<(), Diag> {
+    match t.Kind {
+        TypeKind.Named(_, v) or TypeKind.Work(v, _) => {
+            return CheckExported(c, m, v[0]);
+        },
+        TypeKind.Dyn(bs) => {
+            return CheckBounds(c, m, bs);
+        },
+        TypeKind.Path(p, args) => {
+            match c.Known(m, p) {
+                Item.Adt(a) => {
+                    if not c.Adts[a].Decl.Value.Public {
+                        return Err(Hidden(c, m, p[p.Len() - 1]));
+                    }
+                },
+                _ => {}
+            }
+            for a in args {
+                CheckExported(c, m, a)?;
+            }
+        },
+        _ => {}
+    }
+    return Ok(());
+}
+
+// Un trait privado no puede ser requisito de algo público.
+fn CheckBounds(c: view Checker, m: view I64, bs: view List<Bound>) -> Result<(), Diag> {
+    for b in bs {
+        match b {
+            Bound.Trait(t) => {
+                match t.Kind {
+                    TypeKind.Path(p, args) => {
+                        match c.Known(m, p) {
+                            Item.Trait(id) => {
+                                if not c.Traits[id].Public {
+                                    return Err(Hidden(c, m, p[p.Len() - 1]));
+                                }
+                            },
+                            _ => {}
+                        }
+                        for a in args {
+                            CheckExported(c, m, a)?;
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+    }
+    return Ok(());
+}
+
+// ¿Se ve desde fuera el tipo que nombra `t`?
+fn Shown(c: view Checker, m: view I64, t: view Type) -> Bool {
+    match t.Kind {
+        TypeKind.Work(x, _) => {
+            return Shown(c, m, x[0]);
+        },
+        TypeKind.Path(p, args) => {
+            for a in args {
+                if not Shown(c, m, a) {
+                    return false;
+                }
+            }
+            return match c.Known(m, p) {
+                Item.Adt(a) => {
+                    value: c.Adts[a].Decl.Value.Public;
+                },
+                _ => {
+                    value: true;
+                }
+            };
+        },
+        _ => {
+            return true;
+        }
+    }
+}
+
+fn CheckSig(c: view Checker, m: view I64, f: view FnDecl) -> Result<(), Diag> {
+    var all: List<Type> = [];
+    for p in f.Params {
+        match p.Type {
+            Some(t) => {
+                edit all.Push(t);
+            },
+            None => {}
+        }
+    }
+    match f.Ret {
+        Some(t) => {
+            edit all.Push(t);
+        },
+        None => {}
+    }
+    let names = NamesOf(f.Generics);
+    for t in all {
+        // Un parámetro de tipo tapa a un tipo del mismo nombre.
+        let own = match t.Kind {
+            TypeKind.Path(p, _) => {
+                value: p.Len() == 1 and names.Contains(p[0].Name);
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if not own {
+            CheckExported(c, m, t)?;
+        }
+    }
+    return Ok(());
+}
+
+fn CheckPublic(c: view Checker, m: view I64, d: view Decl) -> Result<(), Diag> {
+    match d {
+        Decl.Fn(f) => {
+            if f.Public {
+                CheckSig(c, m, f)?;
+                for g in f.Generics {
+                    CheckBounds(c, m, g.Bounds)?;
+                }
+            }
+        },
+        // Lo que un `impl` elige para un trait público se ve desde fuera.
+        Decl.Impl(_, tr, ty, members) => {
+            if not Shown(c, m, ty) {
+                return Ok(());
+            }
+            match tr.Kind {
+                TypeKind.Path(p, args) => {
+                    let open = match c.ResolvePath(m, p) {
+                        Ok(it) => {
+                            value: match it {
+                                Item.Trait(t) => {
+                                    value: c.Traits[t].Public;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            };
+                        },
+                        Err(_) => {
+                            value: false;
+                        }
+                    };
+                    if not open {
+                        return Ok(());
+                    }
+                    for a in args {
+                        CheckExported(c, m, a)?;
+                    }
+                    for a in members.Types {
+                        match a.Type {
+                            Some(t) => {
+                                CheckExported(c, m, t)?;
+                            },
+                            None => {}
+                        }
+                    }
+                },
+                _ => {}
+            }
+        },
+        Decl.Adt(a) => {
+            if not a.Public {
+                return Ok(());
+            }
+            match a.Body {
+                AdtBody.Struct(fs) => {
+                    for f in fs {
+                        if f.Public {
+                            CheckExported(c, m, f.Type)?;
+                        }
+                    }
+                },
+                AdtBody.Enum(vs) => {
+                    for v in vs {
+                        for t in v.Payload {
+                            CheckExported(c, m, t)?;
+                        }
+                    }
+                },
+                _ => {}
+            }
+        },
+        Decl.Const(_, public, ty, _) => {
+            if public {
+                CheckExported(c, m, ty)?;
+            }
+        },
+        Decl.Alias(_, public, ty) => {
+            if public {
+                CheckExported(c, m, ty)?;
+            }
+        },
+        Decl.Trait(_, public, _, members) => {
+            if public {
+                for a in members.Types {
+                    CheckBounds(c, m, a.Bounds)?;
+                }
+                for f in members.Methods {
+                    CheckSig(c, m, f)?;
+                }
+            }
+        },
+        Decl.Extend(ty, methods) => {
+            match ty.Kind {
+                TypeKind.Path(p, _) => {
+                    match c.ResolvePath(m, p) {
+                        Ok(it) => {
+                            match it {
+                                Item.Adt(a) => {
+                                    if not c.Adts[a].Decl.Value.Public {
+                                        return Ok(());
+                                    }
+                                },
+                                _ => {}
+                            }
+                        },
+                        Err(_) => {}
+                    }
+                },
+                _ => {}
+            }
+            for f in methods {
+                if f.Public {
+                    CheckSig(c, m, f)?;
+                }
+            }
+        },
+        _ => {}
+    }
+    return Ok(());
+}
+
+// ---- Tipos ----
+
+pub fn TypeOf(c: edit Checker, t: view Type, e: view Env) -> Result<I64, Diag> with no_io {
+    let m = e.Module;
+    match t.Kind {
+        TypeKind.Unit => {
+            return Ok(types.Unit);
+        },
+        TypeKind.Int(_, _) or TypeKind.Bool(_) => {
+            return Err(c.Diag(m, t.Span, "NX-E0102", "aquí va un tipo, no un valor"));
+        },
+        TypeKind.Dyn(_) => {
+            return Err(c.Outside(m, t.Span, "dyn"));
+        },
+        TypeKind.Work(_, _) => {
+            return Err(c.Outside(m, t.Span, "async"));
+        },
+        TypeKind.Named(n, _) => {
+            return Err(c.Diag(m, n.Span, "NX-E0102", "aquí no hay ningún parámetro `{n.Name}`"));
+        },
+        TypeKind.Path(p, args) => {
+            return PathType(edit c, t, p, args, e);
+        }
+    }
+}
+
+fn PathType(c: edit Checker, t: view Type, p: view List<Ident>, args: view List<Type>, e: view Env) -> Result<I64, Diag> {
+    let m = e.Module;
+    let n = p[0].Name;
+    let last = p[p.Len() - 1].Name;
+    let extra = c.Diag(m, t.Span, "NX-E0102", "`{last}` lleva 0 argumentos de tipo y hay {args.Len()}");
+    let own = NamedType(e, n);
+    if own >= 0 {
+        if not args.IsEmpty() {
+            return Err(extra);
+        }
+        match c.Types.All[own] {
+            Ty.Param(o, i) => {
+                if c.Owners[o].Kinds[i] >= 0 {
+                    return Err(c.Diag(m, t.Span, "NX-E0102", "`{n}` es un valor constante, no un tipo"));
+                }
+            },
+            _ => {}
+        }
+        var x = own;
+        for i in 1..<p.Len() {
+            x = Project(edit c, x, p[i], m)?;
+        }
+        return Ok(x);
+    }
+    if p.Len() == 1 {
+        if n == "Array" and args.Len() < 2 and (c.Lookup(m, n)).Item == Item.Adt(c.Array) {
+            var named = false;
+            for a in args {
+                match a.Kind {
+                    TypeKind.Named(_, _) => {
+                        named = true;
+                    },
+                    _ => {}
+                }
+            }
+            if not named {
+                let what = if args.IsEmpty() then "T" else (c.Files[I64(c.Modules[m].File)].Text.SliceBytes(I64(args[0].Span.Start), I64(args[0].Span.End))).Or("T");
+                return Err(c.Diag(m, t.Span, "NX-E0111", "a este `Array` le falta `length`: un `Array` tiene un tamaño fijo").With("ponle cuántos elementos lleva: `Array<{what}, length: 4>`. La lista que crece es `List<{what}>`: en un programa de antes de la 0.8 lo son todas, y `nexo fmt --migrate programa.n` lo cambia todo de una vez"));
+            }
+        }
+        let taken = match (c.ItemOf(m, n)).Item {
+            Item.Adt(_) or Item.Alias(_) or Item.Module(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if not taken {
+            match Builtin(n) {
+                Some(b) => {
+                    if not args.IsEmpty() {
+                        return Err(extra);
+                    }
+                    return Ok(edit c.Types.Add(b));
+                },
+                None => {}
+            }
+            if n == "List" {
+                if args.Len() != 1 {
+                    return Err(c.Diag(m, t.Span, "NX-E0102", "`List` lleva 1 argumento de tipo y hay {args.Len()}"));
+                }
+                let x = TypeOf(edit c, args[0], e)?;
+                return Ok(edit c.MkList(x));
+            }
+            if n == "Future" {
+                return Err(c.Outside(m, t.Span, "async"));
+            }
+        }
+    }
+    match c.ResolvePath(m, p)? {
+        Item.Adt(a) => {
+            let o = c.Adts[a].Owner;
+            let g = GenericArgs(edit c, o, 0, args, e, t.Span, last)?;
+            if not g.Left.IsEmpty() {
+                return Err(c.Diag(m, g.Left[0].Name.Span, "NX-E0102", "`{last}` no tiene un parámetro `{g.Left[0].Name.Name}`"));
+            }
+            let made = edit c.Types.Add(Ty.Adt(a, g.Args));
+            match c.LengthOf(made) {
+                Some(k) => {
+                    let at = if args.IsEmpty() then t.Span else args[args.Len() - 1].Span;
+                    if k.Neg {
+                        return Err(c.Diag(m, at, "NX-E0107", "un `Array` no puede llevar {k.Text()} elementos").With("`length` es 0 o más"));
+                    }
+                    if k.Abs > U64(check.maxWeight) {
+                        return Err(c.Diag(m, at, "NX-E0003", "un `Array` de {k.Text()} elementos es demasiado grande: van dentro del propio valor, y caben {check.maxWeight}").With("usa una lista, `List<…>`, que va aparte en memoria"));
+                    }
+                },
+                None => {}
+            }
+            return Ok(made);
+        },
+        Item.Alias(i) => {
+            if not args.IsEmpty() {
+                return Err(extra);
+            }
+            if c.Aliases[i].Found >= 0 {
+                return Ok(c.Aliases[i].Found);
+            }
+            if c.aliasStack.Contains(i) {
+                return Err(c.Diag(m, t.Span, "NX-E1323", "este alias se define con él mismo"));
+            }
+            edit c.aliasStack.Push(i);
+            let a = c.Aliases[i];
+            let r = TypeOf(edit c, a.Type.Value, Env(a.Module, []));
+            Drop(edit c.aliasStack.Pop());
+            match r {
+                Ok(x) => {
+                    c.Aliases[i].Found = x;
+                },
+                Err(_) => {}
+            }
+            return r;
+        },
+        Item.Trait(_) => {
+            return Err(c.Diag(m, t.Span, "NX-E0102", "`{last}` es un trait, no un tipo").With("para recibir cualquier tipo que lo cumpla: `fn F<T: {last}>(x: view T)`; para guardar juntos valores de tipos distintos: `dyn {last}`"));
+        },
+        _ => {
+            return Err(c.Diag(m, t.Span, "NX-E0102", "`{last}` no es un tipo"));
+        }
+    }
+}
+
+struct Projected {
+    Trait: I64;
+    args: List<I64>;
+    index: I64;
+}
+
+// `F.Item`: el tipo asociado de un trait que `F` promete.
+fn Project(c: edit Checker, base: view I64, n: view Ident, m: view I64) -> Result<I64, Diag> {
+    var found: List<Projected> = [];
+    for b in edit c.BoundsOf(base) {
+        match b {
+            RBound.Trait(tr, args, _) => {
+                for i in 0..<c.Traits[tr].Assoc.Len() {
+                    if c.Traits[tr].Assoc[i].Name != n.Name {
+                        continue;
+                    }
+                    var had = false;
+                    for f in found {
+                        if f.Trait == tr and f.args == args and f.index == i {
+                            had = true;
+                        }
+                    }
+                    if not had {
+                        edit found.Push(Projected(tr, args, i));
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    if found.Len() == 1 {
+        return Ok(edit c.AssocOf(base, found[0].Trait, found[0].args, found[0].index));
+    }
+    let me = c.Name(base);
+    if found.IsEmpty() {
+        return Err(c.Diag(m, n.Span, "NX-E1402", "`{me}` no tiene un tipo asociado `{n.Name}`").With("pide en su cota un trait que lo declare: `{me}: Trait`"));
+    }
+    return Err(c.Diag(m, n.Span, "NX-E1314", "dos cotas de `{me}` tienen un tipo asociado `{n.Name}`"));
+}
+
+// Un tipo no puede contenerse a sí mismo sin una lista por medio.
+fn CheckLayouts(c: edit Checker) -> Result<(), Diag> {
+    var state: Map<I64, Bool> = NewMap();
+    for a in 0..<c.Adts.Len() {
+        let own = edit c.ParamsOf(c.Adts[a].Owner);
+        let t = edit c.Types.Add(Ty.Adt(a, own));
+        WalkLayout(edit c, t, edit state)?;
+        if edit c.Weight(t) > check.maxWeight {
+            let n = c.Adts[a].Decl.Value.Name;
+            return Err(c.Diag(c.Adts[a].Module, n.Span, "NX-E0003", "`{n.Name}` es demasiado grande: cada valor llevaría dentro más de {check.maxWeight} campos").With("pon alguna parte dentro de un `List<…>`, que va aparte en memoria"));
+        }
+    }
+    return Ok(());
+}
+
+// `true`: ya mirado; `false`: se está mirando, así que volver a él es contenerse.
+fn WalkLayout(c: edit Checker, t: view I64, state: edit Map<I64, Bool>) -> Result<(), Diag> {
+    let a = c.Types.Adt(t);
+    // `Shared` guarda un puntero, como una lista.
+    if a < 0 or a == c.Shared or state.GetOr(t, false) {
+        return Ok(());
+    }
+    if state.Has(t) or c.Types.TooDeep(t) {
+        let n = c.Adts[a].Decl.Value.Name;
+        return Err(c.Diag(c.Adts[a].Module, n.Span, "NX-E1323", "`{n.Name}` se contiene a sí mismo y tendría tamaño infinito").With("pon la parte recursiva dentro de un `List<…>`, o de un `shared.Shared<…>` si lo van a compartir varias copias"));
+    }
+    edit state.Set(t, false);
+    let args = c.Types.Args(t);
+    for v in 0..<c.Adts[a].Parts.Len() {
+        for p in edit c.Parts(a, args, v) {
+            WalkLayout(edit c, p, edit state)?;
+        }
+    }
+    edit state.Set(t, true);
+    return Ok(());
+}
+
+// `struct L<T> { x: List<L<L<T>>> }` necesitaría infinitos tipos distintos.
+fn CheckGrowth(c: edit Checker, a: view I64) -> Result<(), Diag> {
+    let own = edit c.ParamsOf(c.Adts[a].Owner);
+    let first = edit c.Types.Add(Ty.Adt(a, own));
+    var seen: Map<I64, Bool> = NewMap();
+    edit seen.Set(first, true);
+    var work = [first];
+    while not work.IsEmpty() {
+        let t = (edit work.Pop()).Or(first);
+        if c.Types.TooDeep(t) {
+            let n = c.Adts[a].Decl.Value.Name;
+            return Err(c.Diag(c.Adts[a].Module, n.Span, "NX-E1323", "`{n.Name}` se contiene con argumentos de tipo cada vez más grandes"));
+        }
+        var next: List<I64> = [];
+        let e = c.Types.Element(t);
+        let b = c.Types.Adt(t);
+        if e >= 0 {
+            next = [e];
+        }
+        if b >= 0 {
+            let args = c.Types.Args(t);
+            for v in 0..<c.Adts[b].Parts.Len() {
+                edit next.Append(edit c.Parts(b, args, v));
+            }
+        }
+        for n in next {
+            if not seen.Has(n) {
+                edit seen.Set(n, true);
+                edit work.Push(n);
+            }
+        }
+    }
+    return Ok(());
+}

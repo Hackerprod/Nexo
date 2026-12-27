@@ -720,7 +720,7 @@ extend Gen {
                 edit self.Externs.Set("nx_task_fetch", true);
                 return "{d}=nx_task_fetch({(edit self.Val(p, id, 0)).Text});";
             },
-            Inst.Runs => {
+            Inst.Runs(_, _, _) => {
                 return "";
             },
             Inst.Lock(_, q) => {

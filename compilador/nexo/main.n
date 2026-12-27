@@ -6,6 +6,7 @@
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
 mod cgen;
+mod check;
 mod contracts;
 mod diag;
 mod dump;
@@ -15,6 +16,7 @@ mod ir_read;
 mod lex;
 mod naming;
 mod parse;
+mod types;
 mod wide;
 use std.cli;
 use std.env;

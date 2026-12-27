@@ -1,0 +1,620 @@
+// Tipos del comprobador, cada uno guardado una sola vez: `src/types.rs`. Donde falta un tipo va -1.
+use super.ast.{Calls, Ident, Mode, With};
+use super.ir.{IntKind, Num};
+
+pub const Never: I64 = comptime 0;
+pub const Unit: I64 = comptime 1;
+pub const Boolean: I64 = comptime 2;
+pub const Signed: I64 = comptime 3;
+pub const Unsigned: I64 = comptime 4;
+pub const Double: I64 = comptime 5;
+pub const Text: I64 = comptime 6;
+
+@derive(PartialEq, Hash, Format)
+pub enum Cap {
+    Format,
+    PartialEq,
+    Eq,
+    Order,
+    Hash,
+    Copy
+}
+
+pub const Caps: List<Cap> = comptime [Cap.Format, Cap.PartialEq, Cap.Eq, Cap.Order, Cap.Hash, Cap.Copy];
+
+extend Cap {
+    pub fn Name(self: view) -> String with no_io {
+        return match self {
+            Cap.Format => {
+                value: "Format";
+            },
+            Cap.PartialEq => {
+                value: "PartialEq";
+            },
+            Cap.Eq => {
+                value: "Eq";
+            },
+            Cap.Order => {
+                value: "Order";
+            },
+            Cap.Hash => {
+                value: "Hash";
+            },
+            Cap.Copy => {
+                value: "Copy";
+            }
+        };
+    }
+}
+
+// Uno de los que recibe una función: su número. En una closure, el 0 es ella misma. `Deep`: se presta también el valor, y no solo lo
+// que él tenía prestado.
+@derive(PartialEq, Hash)
+pub struct Origin {
+    pub Who: I64;
+    pub Deep: Bool;
+}
+
+@derive(PartialEq, Hash)
+pub struct Retained {
+    pub What: Origin;
+    pub In: I64;
+}
+
+// De quién son los préstamos que salen de una llamada. `None`: su firma no lo dice.
+@derive(PartialEq, Hash)
+pub struct Flow {
+    pub From: Option<List<Origin>>;
+    pub Later: Option<List<Origin>>;
+    pub Retains: List<Retained>;
+}
+
+// Lo que una función hace y su firma no dice.
+pub enum Excess {
+    From(I64),
+    Later(I64),
+    Retains(I64, I64)
+}
+
+pub fn NoFlow() -> Flow with no_io {
+    return Flow(None, None, []);
+}
+
+extend Origin {
+    pub fn Covers(self: view, o: view Origin) -> Bool with no_io {
+        return self.Who == o.Who and (self.Deep or not o.Deep);
+    }
+}
+
+pub fn Covered(l: view Option<List<Origin>>, o: view Origin) -> Bool with no_io {
+    match l {
+        Some(v) => {
+            for x in v {
+                if x.Covers(o) {
+                    return true;
+                }
+            }
+        },
+        None => {}
+    }
+    return false;
+}
+
+fn Over(a: view Option<List<Origin>>, b: view Option<List<Origin>>) -> I64 {
+    match a {
+        Some(v) => {
+            for o in v {
+                if not Covered(b, o) {
+                    return o.Who;
+                }
+            }
+        },
+        None => {}
+    }
+    return -1;
+}
+
+extend Flow {
+    // Lo primero que esta hace de más para quien solo espera `want`.
+    pub fn Excess(self: view, want: view Flow) -> Option<Excess> with no_io {
+        let from = Over(self.From, want.From);
+        if from >= 0 {
+            return Some(Excess.From(from));
+        }
+        let later = Over(self.Later, want.Later);
+        if later >= 0 {
+            return Some(Excess.Later(later));
+        }
+        for r in self.Retains {
+            var found = false;
+            for w in want.Retains {
+                if w.What.Covers(r.What) and w.In == r.In {
+                    found = true;
+                }
+            }
+            if not found {
+                return Some(Excess.Retains(r.What.Who, r.In));
+            }
+        }
+        return None;
+    }
+    // Los números de los parámetros, corridos.
+    pub fn Moved(self: view, by: view I64) -> Flow with no_io {
+        var retains: List<Retained> = [];
+        for r in self.Retains {
+            edit retains.Push(Retained(Origin(r.What.Who + by, r.What.Deep), r.In + by));
+        }
+        return Flow(Shifted(self.From, by), Shifted(self.Later, by), retains);
+    }
+}
+
+fn Shifted(l: view Option<List<Origin>>, by: view I64) -> Option<List<Origin>> {
+    match l {
+        None => {
+            return None;
+        },
+        Some(v) => {
+            var out: List<Origin> = [];
+            for o in v {
+                edit out.Push(Origin(o.Who + by, o.Deep));
+            }
+            return Some(out);
+        }
+    }
+}
+
+@derive(PartialEq, Hash)
+pub struct Moded {
+    pub Mode: Mode;
+    pub Type: I64;
+}
+
+@derive(PartialEq, Hash)
+pub struct Fixed {
+    pub Index: I64;
+    pub Type: I64;
+}
+
+@derive(PartialEq, Hash)
+pub struct CallRule {
+    pub Calls: Calls;
+    pub Params: List<Moded>;
+    pub Ret: I64;
+    pub Mask: U64;
+    // Lo mismo, de crearla, copiarla y soltarla.
+    pub Rest: List<U64>;
+    pub Flow: Flow;
+}
+
+@derive(PartialEq, Hash)
+pub enum RBound {
+    Cap(Cap),
+    Trait(tr: I64, args: List<I64>, fixed: List<Fixed>),
+    Call(CallRule)
+}
+
+@derive(PartialEq, Hash)
+pub enum Ty {
+    // Expresión que no termina normalmente.
+    Never,
+    Unit,
+    Bool,
+    Int(IntKind),
+    F32,
+    F64,
+    String,
+    List(I64),
+    Adt(I64, List<I64>),
+    Closure(I64),
+    Gen(I64, I64),
+    // Una llamada a una función `async`. `true`: tiene prestado algo de quien la hizo. Con contrato, `(Future<T> with { … })`, lleva los efectos que
+    // promete no tener al prepararla, al avanzar, al cancelarla y al soltarla sin empezar; sin él, nada.
+    Future(I64, Bool, List<U64>),
+    // Un `Mutex` abierto con `with … as`, hasta el final del bloque.
+    Held(I64),
+    Resource(String),
+    // Parámetro de una declaración genérica: de cuál, y su sitio.
+    Param(I64, I64),
+    // Tipo asociado de un trait para algo que todavía es un parámetro.
+    Assoc(base: I64, tr: I64, args: List<I64>, index: I64),
+    // El de una `region` abierta. Cada una tiene el suyo: así nada suyo encaja fuera. 0: una cualquiera, dentro de una función que sirve para todas.
+    Region(I64),
+    // Valor de un parámetro constante, con su tipo.
+    Val(I64, Num),
+    Dyn(List<RBound>)
+}
+
+pub struct Types {
+    pub Slice: I64;
+    pub All: List<Ty>;
+    ids: Map<Ty, I64>;
+    depth: List<I64>;
+    size: List<I64>;
+    params: List<Bool>;
+}
+
+const maxDepth: I64 = comptime 60;
+const maxSize: I64 = comptime 2000;
+
+pub fn New() -> Types with no_io {
+    var s = Types(-1, [], NewMap(), [], [], []);
+    for t in [Ty.Never, Ty.Unit, Ty.Bool, Ty.Int(IntKind.I64), Ty.Int(IntKind.U64), Ty.F64, Ty.String] {
+        Drop(edit s.Add(t));
+    }
+    return s;
+}
+
+pub fn Bit(name: view String) -> U64 with no_io { return match name { "no_alloc" => { value: 17; }, "no_heap_alloc" => { value: 1; }, "no_io" => { value: 2; }, "no_block" => { value: 4; }, "no_suspend" => { value: 8; }, _ => { value: 0; } }; }
+
+// Los efectos que promete no tener: cada uno, un número distinto.
+pub fn Mask(items: view List<Ident>) -> U64 with no_io { var out: U64 = 0; for n in items { out = out.BitOr(Bit(n.Name)); } return out; }
+
+pub fn MaskOf(w: view Option<With>) -> U64 with no_io { return match w { Some(x) => { value: Mask(x.Items); }, None => { value: 0; } }; }
+
+// Lo mismo, de las operaciones con nombre que se pidan.
+pub fn Ops(w: view Option<With>, names: view List<String>) -> List<U64> with no_io {
+    var out: List<U64> = [];
+    for n in names {
+        var m: U64 = 0;
+        match w { Some(x) => { for o in x.Ops { if o.Name.Name == n { m = Mask(o.Items); break; } } }, None => {} }
+        edit out.Push(m);
+    }
+    return out;
+}
+
+extend RBound {
+    // Los tipos que nombra, siempre en el mismo orden.
+    pub fn Types(self: view) -> List<I64> with no_io {
+        var out: List<I64> = [];
+        match self {
+            RBound.Cap(_) => {},
+            RBound.Trait(_, a, eqs) => {
+                edit out.Append(a);
+                for e in eqs {
+                    edit out.Push(e.Type);
+                }
+            },
+            RBound.Call(r) => {
+                for p in r.Params {
+                    edit out.Push(p.Type);
+                }
+                edit out.Push(r.Ret);
+            }
+        }
+        return out;
+    }
+    // La misma cota con estos tipos, que van en el orden de `Types`.
+    pub fn Put(self: view, ts: view List<I64>) -> RBound with no_io {
+        match self {
+            RBound.Cap(c) => {
+                return RBound.Cap(c);
+            },
+            RBound.Trait(t, a, eqs) => {
+                var fixed: List<Fixed> = [];
+                for i in 0..<eqs.Len() {
+                    edit fixed.Push(Fixed(eqs[i].Index, ts[a.Len() + i]));
+                }
+                return RBound.Trait(t, ts[0..<a.Len()], fixed);
+            },
+            RBound.Call(r) => {
+                var out = r;
+                for i in 0..<out.Params.Len() {
+                    out.Params[i].Type = ts[i];
+                }
+                out.Ret = ts[ts.Len() - 1];
+                return RBound.Call(out);
+            }
+        }
+    }
+    fn SameShape(self: view, o: view RBound) -> Bool {
+        let none = self.Types();
+        return none.Len() == o.Types().Len() and self.Put(Zeros(none.Len())) == o.Put(Zeros(none.Len()));
+    }
+}
+
+fn Zeros(n: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    for _ in 0..<n {
+        edit out.Push(0);
+    }
+    return out;
+}
+
+extend Types {
+    pub fn Add(self: edit, t: view Ty) -> I64 with no_io {
+        match self.ids.Get(t) {
+            Some(i) => {
+                return i;
+            },
+            None => {}
+        }
+        let i = self.All.Len();
+        var parts: List<I64> = [];
+        var whole = false;
+        match t {
+            Ty.List(e) or Ty.Gen(_, e) or Ty.Future(e, _, _) or Ty.Held(e) => {
+                edit parts.Push(e);
+            },
+            Ty.Adt(_, a) => {
+                parts = a;
+            },
+            Ty.Assoc(b, _, _, _) => {
+                edit parts.Push(b);
+                whole = true;
+            },
+            Ty.Param(_, _) => {
+                whole = true;
+            },
+            Ty.Dyn(bs) => {
+                for b in bs {
+                    edit parts.Append(b.Types());
+                }
+            },
+            _ => {}
+        }
+        var depth = 0;
+        var size = 1;
+        for p in parts {
+            if self.depth[p] > depth {
+                depth = self.depth[p];
+            }
+            size = size.SaturatingAdd(self.size[p]);
+            whole = whole or self.params[p];
+        }
+        edit self.depth.Push(depth + 1);
+        edit self.size.Push(if size > 4294967295 then 4294967295 else size);
+        edit self.params.Push(whole);
+        edit self.All.Push(t);
+        edit self.ids.Set(t, i);
+        return i;
+    }
+    pub fn IsSlice(self: view, t: view I64) -> Bool with no_io {
+        return match self.All[t] {
+            Ty.Adt(a, _) => {
+                value: a == self.Slice;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    // Tipo que crece sin fin al desplegarse.
+    pub fn TooDeep(self: view, t: view I64) -> Bool with no_io {
+        return self.depth[t] > maxDepth or self.size[t] > maxSize;
+    }
+    // Demasiado largo para enseñarlo en un mensaje.
+    pub fn IsHuge(self: view, t: view I64) -> Bool with no_io {
+        return self.size[t] > 40;
+    }
+    // Se pasa y se lee por valor.
+    pub fn Scalar(self: view, t: view I64) -> Bool with no_io {
+        return match self.All[t] {
+            Ty.Never or Ty.Unit or Ty.Bool or Ty.Int(_) or Ty.F32 or Ty.F64 => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    pub fn IsInt(self: view, t: view I64) -> Bool with no_io {
+        return match self.All[t] {
+            Ty.Int(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    pub fn IsFloat(self: view, t: view I64) -> Bool with no_io {
+        return match self.All[t] {
+            Ty.F32 or Ty.F64 => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    pub fn IsNum(self: view, t: view I64) -> Bool with no_io {
+        return self.IsInt(t) or self.IsFloat(t);
+    }
+    pub fn Int(self: view, t: view I64) -> Option<IntKind> with no_io {
+        return match self.All[t] {
+            Ty.Int(k) => {
+                value: Some(k);
+            },
+            _ => {
+                value: None;
+            }
+        };
+    }
+    // De qué declaración es, o -1.
+    pub fn Adt(self: view, t: view I64) -> I64 with no_io {
+        return match self.All[t] {
+            Ty.Adt(a, _) => {
+                value: a;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+    pub fn Args(self: view, t: view I64) -> List<I64> with no_io {
+        return match self.All[t] {
+            Ty.Adt(_, a) => {
+                value: a;
+            },
+            _ => {
+                value: [];
+            }
+        };
+    }
+    pub fn Element(self: view, t: view I64) -> I64 with no_io {
+        return match self.All[t] {
+            Ty.List(e) => {
+                value: e;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+    pub fn Closure(self: view, t: view I64) -> I64 with no_io {
+        return match self.All[t] {
+            Ty.Closure(i) => {
+                value: i;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+    pub fn IsList(self: view, t: view I64) -> Bool with no_io {
+        return self.Element(t) >= 0;
+    }
+    // Un parámetro, o un tipo asociado que cuelga de uno.
+    pub fn IsOpen(self: view, t: view I64) -> Bool with no_io {
+        return match self.All[t] {
+            Ty.Param(_, _) or Ty.Assoc(_, _, _, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    pub fn HasParam(self: view, t: view I64) -> Bool with no_io {
+        return self.params[t];
+    }
+
+    fn Mentions(self: view, t: view I64, owner: view I64) -> Bool {
+        if not self.params[t] {
+            return false;
+        }
+        match self.All[t] {
+            Ty.Param(o, _) => {
+                return o == owner;
+            },
+            Ty.List(e) or Ty.Future(e, _, _) or Ty.Held(e) => {
+                return self.Mentions(e, owner);
+            },
+            Ty.Adt(_, a) => {
+                for x in a {
+                    if self.Mentions(x, owner) {
+                        return true;
+                    }
+                }
+            },
+            Ty.Assoc(b, _, a, _) => {
+                if self.Mentions(b, owner) {
+                    return true;
+                }
+                for x in a {
+                    if self.Mentions(x, owner) {
+                        return true;
+                    }
+                }
+            },
+            Ty.Dyn(bs) => {
+                for b in bs {
+                    for x in b.Types() {
+                        if self.Mentions(x, owner) {
+                            return true;
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+        return false;
+    }
+    // Resuelve los parámetros de `owner` que aparecen en `pat` comparándolo con `actual`.
+    pub fn Unify(self: view, pat: view I64, actual: view I64, owner: view I64, sol: edit List<I64>) -> Bool with no_io {
+        match self.All[pat] {
+            Ty.Param(o, i) => {
+                if o == owner {
+                    if sol[i] >= 0 {
+                        return sol[i] == actual;
+                    }
+                    sol[i] = actual;
+                    return true;
+                }
+            },
+            _ => {}
+        }
+        // Una función genérica que se llama a sí misma: el parámetro sale igual, y también hay que apuntarlo.
+        if pat == actual and not self.Mentions(pat, owner) {
+            return true;
+        }
+        match self.All[pat] {
+            // No se puede despejar: se comprueba después de sustituir.
+            Ty.Assoc(b, _, _, _) => {
+                return self.Mentions(b, owner);
+            },
+            Ty.List(a) => {
+                let e = self.Element(actual);
+                return e >= 0 and self.Unify(a, e, owner, edit sol);
+            },
+            Ty.Future(a, _, _) => {
+                return match self.All[actual] {
+                    Ty.Future(b, _, _) => {
+                        value: self.Unify(a, b, owner, edit sol);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            Ty.Adt(d, a) => {
+                match self.All[actual] {
+                    Ty.Adt(e, b) => {
+                        if d != e {
+                            return false;
+                        }
+                        for i in 0..<a.Len() {
+                            if not self.Unify(a[i], b[i], owner, edit sol) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    },
+                    _ => {
+                        return false;
+                    }
+                }
+            },
+            Ty.Dyn(a) => {
+                match self.All[actual] {
+                    Ty.Dyn(b) => {
+                        if a.Len() != b.Len() {
+                            return false;
+                        }
+                        for i in 0..<a.Len() {
+                            if not a[i].SameShape(b[i]) {
+                                return false;
+                            }
+                        }
+                        for i in 0..<a.Len() {
+                            let x = a[i].Types();
+                            let y = b[i].Types();
+                            for k in 0..<x.Len() {
+                                if not self.Unify(x[k], y[k], owner, edit sol) {
+                                    return false;
+                                }
+                            }
+                        }
+                        return true;
+                    },
+                    _ => {
+                        return false;
+                    }
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+}

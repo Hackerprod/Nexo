@@ -300,7 +300,9 @@ pub enum Inst {
     Finish(I64, Place),
     Keep(Opnd, Opnd),
     Fetch(I64, Opnd),
-    Runs,
+    // De `Runs`: la función `async` cuyo cuerpo se ejecuta aquí, o -1 si no se sabe; si hay que esperarla; y qué efectos puede tener si no se
+    // sabe. No hace nada: es para los contratos.
+    Runs(I64, Bool, U64),
     Lock(I64, Place),
     Last(I64, Place),
     Live(I64, Place),
@@ -329,6 +331,7 @@ pub enum Inst {
     Fault(Opnd)
 }
 
+@derive(PartialEq)
 pub struct Loc {
     pub File: U32;
     pub Start: U32;
@@ -548,6 +551,7 @@ pub struct Use {
 }
 
 extend Opnd {
+    fn Moved(self: view, out: edit List<I64>) { match self { Opnd.Local(l) => { edit out.Push(l); }, _ => {} } }
     fn Uses(self: view, out: edit List<Use>) {
         match self {
             Opnd.Local(l) => {
@@ -596,7 +600,7 @@ extend Inst {
     pub fn Places(self: view, out: edit List<Use>) with no_io {
         edit out.Clear();
         match self {
-            Inst.Const(_, _) or Inst.Static(_, _) or Inst.Drop(_) or Inst.Jump(_) or Inst.Runs => {},
+            Inst.Const(_, _) or Inst.Static(_, _) or Inst.Drop(_) or Inst.Jump(_) or Inst.Runs(_, _, _) => {},
             Inst.Keep(a, b) => {
                 a.Uses(edit out);
                 b.Uses(edit out);
@@ -662,6 +666,16 @@ extend Inst {
             }
         }
     }
+    // Los locales de los que se lleva el valor.
+    pub fn Moves(self: view, out: edit List<I64>) with no_io {
+        edit out.Clear();
+        match self {
+            Inst.Store(_, o) or Inst.Cast(_, o, _) or Inst.Trunc(_, o, _) or Inst.Ret(o) or Inst.Yield(o) or Inst.Fault(o) or Inst.Push(_, o) or Inst.OpenRegion(_, o) or Inst.Room(_, _, o) or Inst.Fetch(_, o) => { o.Moved(edit out); },
+            Inst.Keep(a, b) or Inst.Slice(_, _, a, b) => { a.Moved(edit out); b.Moved(edit out); },
+            Inst.Raw(_, _, _, v) or Inst.MakeStruct(_, v) or Inst.MakeEnum(_, _, v) or Inst.MakeList(_, v) => { for o in v { o.Moved(edit out); } },
+            _ => { for a in self.Args() { match a { Arg.Val(o) => { o.Moved(edit out); }, _ => {} } } }
+        }
+    }
     // El local que la instrucción escribe entero, o -1.
     pub fn Dst(self: view) -> I64 with no_io {
         return match self {
@@ -673,6 +687,17 @@ extend Inst {
             },
             _ => {
                 value: -1;
+            }
+        };
+    }
+    // Los argumentos de una llamada, si lo es.
+    pub fn Args(self: view) -> List<Arg> with no_io {
+        return match self {
+            Inst.Call(_, _, a) or Inst.CallExt(_, _, a) or Inst.CallC(_, _, a) or Inst.MakeFuture(_, _, a, _) or Inst.MakeGen(_, a) or Inst.MakeClosure(_, a) => {
+                value: a;
+            },
+            _ => {
+                value: [];
             }
         };
     }
