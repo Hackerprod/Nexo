@@ -2596,7 +2596,7 @@ pub fn builtin(n: &str) -> Option<Ty> {
         "F32" => Ty::F32, "F64" => Ty::F64, "String" => Ty::String,
         "MockResource" => Ty::Resource("MockResource"), "MockBlockingResource" => Ty::Resource("MockBlockingResource"),
         // Los envuelve la biblioteca: `net.Connection`, `net.Listener`, y las funciones de `std.fs`.
-        "RawSocket" => Ty::Resource("RawSocket"), "RawFile" => Ty::Resource("RawFile"), "RawDir" => Ty::Resource("RawDir"),
+        "RawSocket" => Ty::Resource("RawSocket"), "RawFile" => Ty::Resource("RawFile"), "RawDir" => Ty::Resource("RawDir"), "RawProcess" => Ty::Resource("RawProcess"),
         _ => return None,
     })
 }

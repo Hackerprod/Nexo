@@ -1,0 +1,23 @@
+// El programa que lanza `padre.n`: hace lo que diga su primer argumento.
+use std.cli;
+use std.console;
+use std.env;
+use std.time;
+
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    match cli.Require(0)? {
+        "dice" => { for a in args { Print("<{a}>"); } },
+        "entorno" => { for a in args { Print("{a}={env.Get(a).Or("(no está)")}"); } },
+        "carpeta" => { Print(env.CurrentDir()?.Name()); },
+        "escribe" => {
+            // Mucho por las dos a la vez: quien lee una sola se queda parado.
+            for i in 0..<20000 { Print("salida {i}"); console.PrintError("error {i}")?; }
+        },
+        "acaba" => { console.PrintError("me voy")?; return Err(cli.Exit(cli.Get(1).Or("0").ByteLen())); },
+        "espera" => { let start = time.Ticks(); while time.Ticks() - start < 20000000000 { } },
+        "lee" => { while true { match console.ReadLine()? { Some(line) => { Print("[{line}]"); }, None => { break; } } } Print("fin"); },
+        _ => { Print("?"); }
+    }
+    return Ok(());
+}

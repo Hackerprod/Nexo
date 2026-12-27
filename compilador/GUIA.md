@@ -486,6 +486,7 @@ nadie
 ```
 
 `OrErr` cambia un error por otro, o un `None` por un error, para seguir con `?`: `parse.I64(texto).OrErr(Fallo.NoEsNumero)?`.
+`MapErr` lo cambia con una función, que recibe el que había.
 
 Si `Main` devuelve un error, el programa lo explica y termina con código 1, por ejemplo
 `error: no existe el archivo o la carpeta: ventas.txt (-9201)`. También termina con 1 si no pudo escribir toda su salida, por
@@ -1448,6 +1449,46 @@ hoy.txt: 4 bytes
 Al imprimirla, lo que no es una letra sale como `\xff`. Ese texto es para leerlo; para guardar la ruta, `ToText()` da
 `Some(texto)` si lo es, y `ToBytes()`, sus bytes, que `fs.Path.FromBytes` convierte otra vez. Si la ruta llega como argumento del
 programa, `args.Path("archivo")` la da así, y `cli.Paths()?` los da todos.
+
+`fs.RealPath(ruta)` da la ruta entera de algo que existe, sin enlaces ni `..`; `fs.Modified(ruta)`, cuándo cambió, en nanosegundos; y
+`fs.CopyRights(de, a)` copia los permisos. `console.OutputIsTerminal()` dice si lo que se escribe lo ve una persona o va a un archivo.
+
+### Otros programas y el entorno
+
+```nexo
+use std.env;
+use std.process;
+
+fn Version(programa: view String) -> Result<String, I64> {
+    var orden = process.New(programa);
+    edit orden.Arg("--version");
+    let r = orden.Output()?;
+    return r.Out.ToText();
+}
+
+fn Main() {
+    match Version("programa-que-no-existe") {
+        Ok(texto) => {
+            Print(texto);
+        },
+        Err(error) => {
+            Print("no se puede lanzar: {error}");
+        }
+    }
+    Print(env.Get("VARIABLE_SIN_PONER").Or("no está"));
+}
+```
+```salida
+no se puede lanzar: -9221
+no está
+```
+
+- `Run()` lo lanza, espera y da su código; lo que escribe sale donde lo de tu programa. `Output()` lo recoge: `Code`, `Out` y `Err`. `Start()`
+  lo deja en marcha y da un `Process`, con `Wait()`, `WaitFor(ms)` y `Stop()`. Soltar un `Process` no lo para.
+- No pasa por ninguna consola: cada argumento llega entero, con sus espacios y comillas, y no hay `*` ni `$HOME` que valgan. Por eso en
+  Windows no lanza un `.bat` ni un `.cmd`.
+- `Env(nombre, valor)` le pone una variable, `In(carpeta)` dice dónde corre y `NoInput()` le cierra la entrada.
+- En `std.env` están `Get`, `Path` y `Paths` para las variables, `CurrentDir()`, `TempDir()` y `Program()`.
 
 ## Argumentos de la línea de órdenes
 
@@ -2810,12 +2851,14 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 
 | Módulo | Para qué |
 |---|---|
-| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
+| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask`, `OutputIsTerminal` |
+| `std.process` | Otros programas: `New`, `Arg`, `Run`, `Output`, `Start` |
+| `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
-| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`; y lo mismo con `Path`, para las rutas que no son texto |
-| `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray`, `CopyArray`, `FillList` y `MakeList` |
+| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
+| `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray`, `CopyArray`, `FillList`, `MakeList` y `Each` |
 | `std.parse` | De texto a número: `I64`, `F64` |
-| `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
+| `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes`, `IsLetter` |
 | `std.map` | `New`, para crear un `Map` |
 | `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
 | `std.memory` | Listas en una región: `NewList`, `CopyList`, `Free` |

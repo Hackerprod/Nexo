@@ -242,6 +242,44 @@ externs! {
             None => Ext::Int(0),
         }
     };
+    "fs_real" => |a, _| { let r = path(a, 0).and_then(|p| fs::canonicalize(p).map_err(|e| failure(&e))); put(a, 1, r.map(|p| bytes_of(p.as_os_str()))) };
+    "fs_time" => |a, _| {
+        let r = path(a, 0).and_then(|p| fs::metadata(p).and_then(|m| m.modified()).map_err(|e| failure(&e)));
+        put(a, 1, r.map(|t| Ext::Int(match t.duration_since(UNIX_EPOCH) { Ok(d) => d.as_nanos() as i64, Err(e) => -(e.duration().as_nanos() as i64) })))
+    };
+    "fs_rights" => |a, _| { let to = path(a, 1); status(to.and_then(|to| { let from = path(a, 0)?; fs::metadata(from).and_then(|m| fs::set_permissions(to, m.permissions())).map_err(|e| failure(&e)) })) };
+    // Entorno.
+    "env_get" => |a, _| {
+        let Some(value) = path(a, 0).ok().and_then(std::env::var_os) else { return Ext::Bool(false) };
+        a[1] = bytes_of(&value);
+        Ext::Bool(true)
+    };
+    "env_folder" => |a, _| { let r = std::env::current_dir().map_err(|e| failure(&e)); put(a, 0, r.map(|p| bytes_of(p.as_os_str()))) };
+    "env_program" => |a, _| { let r = std::env::current_exe().map_err(|e| failure(&e)); put(a, 0, r.map(|p| bytes_of(p.as_os_str()))) };
+    "console_terminal" => |a, _| Ext::Bool(match i(a, 0) { 0 => io::stdin().is_terminal(), 1 => io::stdout().is_terminal(), _ => io::stderr().is_terminal() });
+    // Otros programas.
+    "process_start" => |a, h| {
+        h.flush();
+        let r = launch(a);
+        a[4] = Ext::Int(r.as_ref().err().copied().unwrap_or(0));
+        Ext::Res(r.map_or(0, |p| h.world.open.add(Open::Process(p))), 0)
+    };
+    "process_id" => |a, h| Ext::Int(h.process(a, |p| Ok(p.id())));
+    "process_own" => |_, _| Ext::Int(i64::from(std::process::id()));
+    "process_wait" => |a, h| {
+        h.flush();
+        let mut code = 0;
+        let r = h.process(a, |p| Ok(match p.wait(i(a, 1))? { Some(c) => { code = c; 0 } None => 1 }));
+        if r == 0 { a[2] = Ext::Int(code); }
+        Ext::Int(r)
+    };
+    "process_read" => |a, h| {
+        let mut part = vec![];
+        let r = h.process(a, |p| Ok(match p.read()? { Some((which, got)) => { part = got; which } None => 0 }));
+        if r > 0 { a[1] = Ext::Bytes(part); }
+        Ext::Int(r)
+    };
+    "process_stop" => |a, h| Ext::Int(h.process(a, |p| p.stop().map(|()| 0)));
     // Red. Una conexión que no se pudo abrir es un recurso vacío.
     "net_find" => |a, h| { let r = h.net().and_then(|()| net::find(s(a, 0))).map(|x| string(&(s(a, 1).to_owned() + &x))); put(a, 1, r) };
     "net_listen" => |a, h| { let r = h.net().and_then(|()| net::listen(s(a, 0), i(a, 1))); h.socket(a, 2, r) };
@@ -320,7 +358,7 @@ externs! {
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
 pub fn drop_resource(kind: &str, id: i64, tag: i64, host: &mut Host) {
     match kind {
-        "RawFile" | "RawDir" => host.world.open.close(id),
+        "RawFile" | "RawDir" | "RawProcess" => host.world.open.close(id),
         "RawSocket" => host.world.sockets.close(id),
         _ => {
             hold(&host.world.mocks).open.retain(|m| m.0 != id);
@@ -372,11 +410,32 @@ fn status(result: Result<(), i64>) -> Ext {
 fn path(a: &[Ext], at: usize) -> Result<OsString, i64> {
     let Ext::Bytes(bytes) = &a[at] else { bad("Bytes") };
     if bytes.is_empty() || bytes.contains(&0) { return Err(code::BAD_PATH); }
+    name_of(bytes)
+}
+fn bytes_of(x: &OsStr) -> Ext { Ext::Bytes(x.as_encoded_bytes().to_vec()) }
+/// Lanza lo que dicen los cuatro primeros argumentos: las palabras y las variables, cada una acabada en NUL, la carpeta y las tres vías.
+fn launch(a: &[Ext]) -> Result<crate::process::Process, i64> {
+    let list = |at: usize| -> Result<Vec<OsString>, i64> { let Ext::Bytes(b) = &a[at] else { bad("Bytes") }; b.split_inclusive(|x| *x == 0).map(|w| name_of(w.strip_suffix(&[0]).unwrap_or(w))).collect() };
+    let words = list(0)?;
+    if words.is_empty() { return Err(code::BAD_PATH); }
+    let vars = {
+        let Ext::Bytes(b) = &a[1] else { bad("Bytes") };
+        let mut out = vec![];
+        for w in b.split_inclusive(|x| *x == 0).map(|w| w.strip_suffix(&[0]).unwrap_or(w)) {
+            let Some(at) = w.iter().skip(1).position(|x| *x == b'=') else { continue };
+            out.push((name_of(&w[..=at])?, name_of(&w[at + 2..])?));
+        }
+        out
+    };
+    let dir = if matches!(&a[2], Ext::Bytes(b) if b.is_empty()) { None } else { Some(path(a, 2)?) };
+    crate::process::start(&words, &vars, dir, i(a, 3)).map_err(|e| failure(&e))
+}
+fn name_of(bytes: &[u8]) -> Result<OsString, i64> {
     #[cfg(unix)]
-    { Ok(std::os::unix::ffi::OsStringExt::from_vec(bytes.clone())) }
+    { Ok(std::os::unix::ffi::OsStringExt::from_vec(bytes.to_vec())) }
     #[cfg(windows)]
     {
-        let (mut wide, mut rest) = (vec![], &bytes[..]);
+        let (mut wide, mut rest) = (vec![], bytes);
         while !rest.is_empty() {
             let good = match std::str::from_utf8(rest) { Ok(_) => rest.len(), Err(e) => e.valid_up_to() };
             wide.extend(std::str::from_utf8(&rest[..good]).unwrap_or_default().encode_utf16());
@@ -461,7 +520,7 @@ struct Output { normal: Box<dyn Write + Send>, errors: Box<dyn Write + Send> }
 #[derive(Default)]
 struct Mocks { count: i64, open: Vec<(i64, i64)>, used: [i64; 4] }
 
-enum Open { File(fs::File), Dir(fs::ReadDir) }
+enum Open { File(fs::File), Dir(fs::ReadDir), Process(crate::process::Process) }
 
 /// Cosas abiertas; el número del recurso es su posición más uno. Cada una tiene su cerrojo, así que usar una no para a las demás.
 struct Table<X>(Mutex<Vec<Option<Arc<Mutex<X>>>>>);
@@ -591,7 +650,7 @@ impl Host {
             hold(&self.world.mocks).open.retain(|m| m.0 != id);
             self.mock_event("close", id, tag);
         }
-        for id in (1..=self.world.open.len()).rev() { if !kept("RawFile", id) && !kept("RawDir", id) { self.world.open.close(id); } }
+        for id in (1..=self.world.open.len()).rev() { if !kept("RawFile", id) && !kept("RawDir", id) && !kept("RawProcess", id) { self.world.open.close(id); } }
         for id in (1..=self.world.sockets.len()).rev() { if !kept("RawSocket", id) { self.world.sockets.close(id); } }
     }
 
@@ -649,6 +708,13 @@ impl Host {
     }
     /// Muestra lo pendiente. `false` si no se pudo escribir.
     pub fn flush(&mut self) -> bool { self.world.flush() }
+
+    /// Usa el programa lanzado que va en el primer argumento: lo que dé, o el fallo.
+    fn process(&mut self, a: &[Ext], what: impl FnOnce(&mut crate::process::Process) -> io::Result<i64>) -> i64 {
+        let Some(open) = self.world.open.get(res(a, 0)) else { return code::CLOSED };
+        let Open::Process(p) = &mut *hold(&open) else { return code::CLOSED };
+        what(p).unwrap_or_else(|e| failure(&e))
+    }
 
     /// Escribe desde `from` lo que el sistema admita de una vez: cuántos bytes, o el fallo.
     fn put(&mut self, id: i64, bytes: &[u8], from: i64) -> Ext {

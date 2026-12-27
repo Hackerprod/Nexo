@@ -9,6 +9,10 @@
 @extern("fs_remove") fn RawRemove(path: view Bytes) -> I64;
 @extern("fs_remove_dir") fn RawRemoveDir(path: view Bytes) -> I64;
 @extern("fs_move") fn RawMove(from: view Bytes, to: view Bytes) -> I64;
+// La ruta entera, sin enlaces ni `..`.
+@extern("fs_real") fn RawReal(path: view Bytes, out: edit Bytes) -> I64;
+@extern("fs_time") fn RawTime(path: view Bytes, nanos: edit I64) -> I64;
+@extern("fs_rights") fn RawRights(from: view Bytes, to: view Bytes) -> I64;
 // Pone o quita «solo lectura», y dice si ha cambiado.
 @extern("fs_lock") fn RawLock(path: view Bytes, lock: view Bool) -> Bool;
 // `mode`: 0 leer, 1 escribir desde el principio, 2 añadir. Lo abierto se cierra al soltarlo.
@@ -149,6 +153,16 @@ fn Move(from: view String, to: view String) -> Result<(), I64> {
     if Kind(from) > 0 and Kind(to) > 0 { return Err(Note(to, -9203)); }
     return Done(from, RawMove(RawBytes(from), RawBytes(to)));
 }
+fn RealOf(path: view String) -> Result<Path, I64> {
+    var out: Bytes = [];
+    Done(path, RawReal(RawBytes(path), edit out))?;
+    return Path.FromBytes(out);
+}
+fn TimeOf(path: view String) -> Result<I64, I64> {
+    var nanos = 0;
+    Done(path, RawTime(RawBytes(path), edit nanos))?;
+    return Ok(nanos);
+}
 
 // Todo el archivo, que tiene que ser UTF-8. Quita la marca inicial (BOM) si la hay.
 pub fn ReadText(path: view String) -> Result<String, I64> with no_suspend { return LoadText(Checked(path)); }
@@ -198,6 +212,13 @@ pub fn Delete(path: view String) -> Result<(), I64> with no_suspend { return Don
 pub fn DeleteDir(path: view String) -> Result<(), I64> with no_suspend { return Done(Checked(path), RemoveDir(Checked(path))); }
 // Cambia el nombre o mueve. Falla si el destino ya existe.
 pub fn Rename(from: view String, to: view String) -> Result<(), I64> with no_suspend { return Move(Checked(from), Checked(to)); }
+
+// La ruta entera de algo que existe, sin enlaces ni `..`: la misma para dos rutas que llevan al mismo sitio.
+pub fn RealPath(path: view String) -> Result<Path, I64> with no_suspend { return RealOf(Checked(path)); }
+// Cuándo cambió por última vez, en nanosegundos desde 1970. Entre un millón, es el reloj de `time.UnixMillis()`.
+pub fn Modified(path: view String) -> Result<I64, I64> with no_suspend { return TimeOf(Checked(path)); }
+// Da a `to` los permisos de `from`. En Windows, solo si es de solo lectura.
+pub fn CopyRights(from: view String, to: view String) -> Result<(), I64> with no_suspend { return Done(Checked(to), RawRights(RawBytes(Checked(from)), RawBytes(Checked(to)))); }
 
 // Una ruta tal como la tiene el sistema, también si no es Unicode: bytes cualesquiera en Linux, y medias parejas de UTF-16 en
 // Windows. Se copia, se compara, se ordena y se imprime, con `\\xff` donde no hay letra. Ese texto es para leerlo: para
@@ -258,4 +279,7 @@ extend Path {
     pub fn Delete(self: view) -> Result<(), I64> with no_suspend { return Done(self.marked, Remove(self.marked)); }
     pub fn DeleteDir(self: view) -> Result<(), I64> with no_suspend { return Done(self.marked, RemoveDir(self.marked)); }
     pub fn Rename(self: view, to: view Path) -> Result<(), I64> with no_suspend { return Move(self.marked, to.marked); }
+    pub fn Real(self: view) -> Result<Path, I64> with no_suspend { return RealOf(self.marked); }
+    pub fn Modified(self: view) -> Result<I64, I64> with no_suspend { return TimeOf(self.marked); }
+    pub fn CopyRights(self: view, to: view Path) -> Result<(), I64> with no_suspend { return Done(to.marked, RawRights(RawBytes(self.marked), RawBytes(to.marked))); }
 }

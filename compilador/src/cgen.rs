@@ -22,7 +22,7 @@ mod raw;
 pub mod units;
 
 const CORE: &str = concat!(include_str!("../rt/nx_core.h"), include_str!("../rt/nx_raw.h"));
-const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_task.h"), include_str!("../rt/nx_tls.h"), include_str!("../rt/nx_net.h"));
+const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_task.h"), include_str!("../rt/nx_tls.h"), include_str!("../rt/nx_net.h"), include_str!("../rt/nx_process.h"));
 
 /// Código C completo del programa.
 pub fn generate(program: &Program) -> String { write(program, Start::Main, true, &[], None) }

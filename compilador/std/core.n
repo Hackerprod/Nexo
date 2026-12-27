@@ -43,6 +43,15 @@ pub fn MakeList<T, F: CallMut(view I64) -> T with {create(unrestricted), copy(un
     for i in 0..<count { edit out.Push(edit make(i)); }
     return out;
 }
+// Gasta una lista y da sus elementos de uno en uno, ya propios: `for ficha in core.Each(move fichas) { edit otras.Push(move ficha); }`. Con
+// `for ficha in fichas`, en cambio, cada uno se mira y se queda en su sitio.
+pub gen fn Each<T>(items: move List<T>) -> T with unrestricted {
+    var rest = move items;
+    edit rest.Reverse();
+    while true {
+        match edit rest.Pop() { Some(move x) => { yield move x; }, None => { return; } }
+    }
+}
 // Una copia de esos elementos, o None si no son justo los que caben: `let a: Option<Array<I64, length: 3>> = core.CopyArray(xs);`.
 pub fn CopyArray<T: Copy, length: I64>(items: view Slice<T>) -> Option<Array<T, length>> from(items) with no_block, no_suspend, no_io {
     if Len(items) != length { return None; }

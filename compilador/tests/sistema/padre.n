@@ -1,0 +1,87 @@
+// Lanza `hijo.n`, ya construido, de todas las maneras. Recibe su ruta y una carpeta vacía.
+use std.cli;
+use std.core;
+use std.env;
+use std.fs;
+use std.process;
+use std.time;
+
+fn Kid(path: view fs.Path, args: view List<String>) -> process.Command {
+    var c = process.FromPath(path);
+    edit c.Args(args);
+    edit c.NoInput();
+    return c;
+}
+fn Code(r: move Result<I64, I64>) -> I64 { return match r { Ok(n) => { value: n; }, Err(e) => { value: e; } }; }
+
+fn Main() -> Result<(), I64> {
+    let paths = cli.Paths()?;
+    let kid = paths[0];
+    let folder = paths[1];
+
+    // Cada argumento llega como es.
+    let hard = ["dice", "", " ", "a b", "\"", "a\"b c", "\\", "\\\\", "a\\", "a b\\", "\\\"", "a\\\\\"b", "ñ 🙂", "%PATH%", "$HOME", "*", "a\tb", "'x'"];
+    let said = Kid(kid, hard).Output()?;
+    var want = "";
+    for a in hard { edit want.Append("<{a}>\n"); }
+    Print("argumentos {said.Out.ToText()? == want} {said.Code} {said.Err.Len()}");
+
+    var c = Kid(kid, ["entorno", "NEXO_UNA", "NEXO_OTRA", "NEXO_VACIA", "NEXO_NO"]);
+    edit c.Env("NEXO_UNA", "a=b c");
+    edit c.Env("NEXO_OTRA", "ñ");
+    edit c.Env("NEXO_VACIA", "");
+    Print(c.Output()?.Out.ToText()?);
+
+    let inner = folder.Join(fs.Path.New("dentro ñ")?);
+    inner.CreateDir()?;
+    c = Kid(kid, ["carpeta"]);
+    edit c.In(inner);
+    Print(c.Output()?.Out.ToText()?);
+
+    let both = Kid(kid, ["escribe"]).Output()?;
+    Print("mucho {both.Out.Len()} {both.Err.Len()} {both.Out.ToText()?.EndsWith("salida 19999\n")}");
+
+    let end = Kid(kid, ["acaba", "1234567"]).Output()?;
+    Print("código {end.Code} {end.Err.ToText()?}");
+    Print("sin entrada {Kid(kid, ["lee"]).Output()?.Out.ToText()?}");
+    // Lo suyo sale en su sitio, entre lo de antes y lo de después.
+    Print("antes");
+    Print(Kid(kid, ["dice", "en medio"]).Run()?);
+
+    var p = Kid(kid, ["espera"]).Start()?;
+    Print("en marcha {(edit p.WaitFor(30)?).IsNone()} {p.Id() > 0} {p.Id() != process.Id()}");
+    edit p.Stop()?;
+    let cut = edit p.Wait()?;
+    Print("cortado {cut != 0} {edit p.Wait()? == cut} {edit p.WaitFor(0)? == Some(cut)}");
+    // Parar uno que ya acabó no es ningún fallo.
+    edit p.Stop()?;
+
+    // Varios a la vez.
+    var all: List<process.Process> = [];
+    for i in 0..<8 { edit all.Push(Kid(kid, ["acaba", "x".Repeat(i)]).Start()?); }
+    var codes: List<I64> = [];
+    for edit x in all { edit codes.Push(edit x.Wait()?); }
+    Print("a la vez {codes}");
+
+    Print("no existe {Code(process.New("nexo-no-existe").Run())}");
+    Print("no existe {Code(process.New("./no/existe").Run())}");
+    c = Kid(kid, ["dice"]);
+    edit c.In(folder.Join(fs.Path.New("no-esta")?));
+    Print("sin carpeta {Code(c.Run())}");
+    c = Kid(kid, ["dice"]);
+    edit c.Env("A=B", "x");
+    Print("variable mal {Code(c.Run())}");
+
+    // Archivos.
+    let file = inner.Join(fs.Path.New("a.txt")?);
+    let copy = inner.Join(fs.Path.New("b.txt")?);
+    file.WriteText("hola")?;
+    copy.WriteText("hola")?;
+    let age = time.UnixMillis() - file.Modified()? / 1000000;
+    Print("hora {age > -5000 and age < 60000}");
+    Print("real {inner.Join(fs.Path.New("..")?).Join(inner.Name()).Real()? == inner.Real()?} {fs.RealPath("no-esta").IsErr()}");
+    file.CopyRights(copy)?;
+    Print("permisos {copy.ReadText()?}");
+    Print("temporal {env.TempDir()?.IsDir()} {env.Program()?.Exists()} {env.Paths("PATH").Len() > 0} {env.Get("NEXO_NO").IsNone()} {env.Get("").IsNone()}");
+    return Ok(());
+}

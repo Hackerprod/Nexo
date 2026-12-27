@@ -84,6 +84,10 @@ extend Result<T, E> {
     pub fn OrErr<F>(self: move, error: move F) -> Result<T, F> from(self, error) with no_suspend {
         match move self { Ok(move x) => { return Ok(move x); }, Err(_) => { return Err(move error); } }
     }
+    // Cambia el error por lo que `change` haga con él: `fs.ReadText(ruta).MapErr(fn(e: move I64) -> Fallo { return Fallo.Archivo(e); })?`.
+    pub fn MapErr<F, G: Call(move E) -> F with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: move, change: move G) -> Result<T, F> from(self, change) with unrestricted {
+        match move self { Ok(move x) => { return Ok(move x); }, Err(move e) => { return Err(change(move e)); } }
+    }
     // El valor, o None si hubo un error.
     pub fn Value(self: move) -> Option<T> from(self) with no_suspend {
         match move self { Ok(move x) => { return Some(move x); }, Err(_) => { return None; } }
@@ -1046,6 +1050,7 @@ fn Explain(code: view I64) -> String {
         -9208 => { return "la carpeta no está vacía"; },
         -9209 => { return "otro programa está usando el archivo"; },
         -9210 => { return "el archivo está cerrado o abierto para otra cosa"; },
+        -9221 => { return "no se encuentra el programa"; },
         -9211 => { return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos"; },
         -9299 => { return "falló la operación de archivo"; },
         -9300 => { return "el programa termina con su propio código"; },

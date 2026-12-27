@@ -18,9 +18,11 @@ fn Hex(t: view String) -> String {
     }
     return out;
 }
+
 fn Cifra(b: view U8) -> U8 {
     return if b >= 97 then b - 87 else b - 48;
 }
+
 fn DeHex(hex: view String) -> Bytes {
     let h = hex.ToBytes();
     var out: Bytes = [];
@@ -29,11 +31,13 @@ fn DeHex(hex: view String) -> Bytes {
     }
     return out;
 }
+
 fn Lista(xs: view List<String>) -> String {
     return text.Join(xs.Map(fn(x: view) {
         return Hex(x);
     }), ",");
 }
+
 fn Numeros(t: view String) -> List<I64> {
     var out: List<I64> = [];
     for n in t.Split(",") {
@@ -43,6 +47,7 @@ fn Numeros(t: view String) -> List<I64> {
     }
     return out;
 }
+
 fn Dado<T: Format>(r: view Result<T, I64>) -> String {
     return match r {
         Ok(x) => {
@@ -52,6 +57,23 @@ fn Dado<T: Format>(r: view Result<T, I64>) -> String {
             value: "e{e}";
         }
     };
+}
+
+// Dónde empieza y acaba cada tramo de letras, en 16384 caracteres.
+fn Tramos(desde: view I64) -> String {
+    var out = "";
+    var inicio = -1;
+    for c in desde..<desde + 16384 {
+        if text.IsLetter(c) {
+            if inicio < 0 {
+                inicio = c;
+            }
+        } else if inicio >= 0 {
+            edit out.Append("{inicio}-{c} ");
+            inicio = -1;
+        }
+    }
+    return if inicio >= 0 then "{out}{inicio}-{desde + 16384}" else out;
 }
 
 fn Hacer(orden: view String, a: view String, b: view String, c: view String) -> String {
@@ -104,12 +126,15 @@ fn Hacer(orden: view String, a: view String, b: view String, c: view String) -> 
 }
 
 const calculos: List<String> = comptime ["floor", "ceil", "round", "exp", "ln", "pow", "sin", "cos", "atan2"];
+
 fn Numero(t: view String) -> F64 {
     return if t == "inf" then 1.0 / Cero() else if t == "-inf" then -1.0 / Cero() else if t == "NaN" then Cero() / Cero() else parse.F64(t).Or(0.0);
 }
+
 fn Cero() -> F64 {
     return 0.0;
 }
+
 fn Calcular(orden: view String, x: view F64, y: view F64) -> F64 {
     if orden == "floor" {
         return math.Floor(x);
@@ -210,6 +235,8 @@ fn Main() -> Result<(), I64> {
                             Print("mal {e}");
                         }
                     }
+                } else if orden == "tramos" {
+                    Print(Tramos(parse.I64(p[1])?));
                 } else if orden == "fijo" {
                     Print(text.Fixed(parse.F64(p[1])?, parse.I64(p[2])?));
                 } else {

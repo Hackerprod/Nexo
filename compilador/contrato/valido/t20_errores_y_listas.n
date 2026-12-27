@@ -1,0 +1,24 @@
+// `MapErr` cambia un error con una función, y `core.Each` da los elementos de una lista ya propios. Lo que no se llega a dar se cierra.
+//> 7 no: x (-9101)
+//> a c
+//> tengo 1
+//> cierra 1
+//> cierra 2
+//> cierra 3
+//> fin
+use std.core;
+use std.parse;
+enum Fallo { Numero(String, I64) }
+struct Ficha { Nombre: String; }
+struct Llave { Id: I64; }
+impl Resource for Llave { fn Close(self: edit) { Print("cierra {self.Id}"); } }
+fn Lee(t: view String) -> Result<I64, Fallo> { return parse.I64(t).MapErr(fn(e: move I64) -> Fallo { return Fallo.Numero(t, e); }); }
+fn Dice(r: view Result<I64, Fallo>) -> String { return match r { Ok(n) => { value: "{n}"; }, Err(Fallo.Numero(t, e)) => { value: "no: {t} ({e})"; } }; }
+fn Main() {
+    Print("{Dice(Lee("7"))} {Dice(Lee("x"))}");
+    var otras: List<Ficha> = [];
+    for f in core.Each([Ficha("a"), Ficha("b"), Ficha("c")]) { if f.Nombre != "b" { edit otras.Push(move f); } }
+    Print("{otras[0].Nombre} {otras[1].Nombre}");
+    for l in core.Each([Llave(1), Llave(2), Llave(3)]) { Print("tengo {l.Id}"); Drop(l); break; }
+    Print("fin");
+}

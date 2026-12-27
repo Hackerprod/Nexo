@@ -30,6 +30,7 @@ pub mod notes;
 pub mod own;
 pub mod package;
 pub mod parse;
+pub mod process;
 pub mod python;
 pub mod rename;
 pub mod raw;

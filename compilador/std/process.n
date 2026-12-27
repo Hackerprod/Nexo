@@ -1,0 +1,217 @@
+// Otros programas: lanzarlos, esperar a que acaben y leer lo que escriben.
+//
+//     var orden = process.New("git");
+//     edit orden.Args(["status", "--short"]);
+//     let r = edit orden.Output()?;
+//     if r.Code == 0 { Print(r.Out.ToText()?); }
+//
+// No pasa por ninguna consola: cada argumento llega entero al programa, con sus espacios y comillas. Un programa sin ruta se busca
+// en `PATH`.
+use std.fs;
+use std.env;
+
+// Cada palabra acaba en NUL. `io` dice, con dos bits cada una, qué pasa con la entrada, la salida y la de errores: 0, las de este
+// programa; 1, nada; 2, se leen con `process_read`.
+@extern("process_start")
+fn RawStart(words: view Bytes, vars: view Bytes, folder: view Bytes, io: view I64, code: edit I64) -> RawProcess;
+@extern("process_id")
+fn RawId(process: view RawProcess) -> I64;
+// 0, acabó y deja su código; 1, pasó el tiempo. Con `ms` negativo, sin límite.
+@extern("process_wait")
+fn RawWait(process: view RawProcess, ms: view I64, status: edit I64) -> I64;
+// 1, un trozo de la salida; 2, de la de errores; 0, ya no va a escribir más.
+@extern("process_read")
+fn RawRead(process: view RawProcess, out: edit Bytes) -> I64;
+@extern("process_stop")
+fn RawStop(process: view RawProcess) -> I64;
+
+// Lo que se va a lanzar. Vale para lanzarlo varias veces.
+pub struct Command {
+    program: String;
+    words: Bytes;
+    vars: Bytes;
+    folder: String;
+    input: I64;
+    // Lleva un carácter nulo, y ninguna palabra puede.
+    broken: Bool;
+}
+
+// Cómo acabó, y lo que escribió. `Code` es 0 si fue bien; en Linux y macOS, si lo cortó una señal, su número en negativo.
+pub struct Output {
+    pub Code: I64;
+    pub Out: Bytes;
+    pub Err: Bytes;
+}
+
+// Uno en marcha. Soltarlo no lo para: sigue hasta que acabe.
+pub struct Process {
+    raw: RawProcess;
+}
+
+fn Add(to: edit Bytes, word: view Bytes) -> Bool {
+    var good = true;
+    for b in word {
+        if b == 0 {
+            good = false;
+        } else {
+            Push(edit to, b);
+        }
+    }
+    Push(edit to, 0);
+    return good;
+}
+
+fn HasFolder(program: view String) -> Bool {
+    return program.Contains("/") or (OnWindows() and (program.Contains("\\") or program.Contains(":")));
+}
+
+fn IsWhole(path: view String) -> Bool {
+    return ByteAt(path, 0) == 47 or (OnWindows() and (ByteAt(path, 0) == 92 or ByteAt(path, 1) == 58));
+}
+
+fn Ended(process: view RawProcess) -> Result<I64, I64> {
+    var status = 0;
+    let code = RawWait(process, -1, edit status);
+    if code != 0 {
+        return Err(Note("", code));
+    }
+    return Ok(status);
+}
+
+// El número con que el sistema conoce a este programa.
+pub fn Id() -> I64 with no_block, no_suspend {
+    return RawOwn();
+}
+
+@extern("process_own")
+fn RawOwn() -> I64;
+
+pub fn New(program: view String) -> Command with no_block, no_suspend, no_io {
+    return Command(program, [], [], "", 0, program.IsEmpty() or not IsPlain(program));
+}
+
+// El de un archivo que no tiene por qué ser texto.
+pub fn FromPath(program: view fs.Path) -> Command with no_block, no_suspend, no_io {
+    return Command(RawOf(program.ToBytes()), [], [], "", 0, false);
+}
+
+extend Command {
+    pub fn Arg(self: edit, value: view String) with no_block, no_suspend, no_io {
+        if not Add(edit self.words, value.ToBytes()) {
+            self.broken = true;
+        }
+    }
+    pub fn Args(self: edit, values: view List<String>) with no_block, no_suspend, no_io {
+        for v in values {
+            edit self.Arg(v);
+        }
+    }
+    pub fn PathArg(self: edit, value: view fs.Path) with no_block, no_suspend, no_io {
+        let _ = Add(edit self.words, value.ToBytes());
+    }
+    // Una variable más, o con otro valor. Las demás son las de este programa.
+    pub fn Env(self: edit, name: view String, value: view String) with no_block, no_suspend, no_io {
+        if name.IsEmpty() or name.Contains("=") or not Add(edit self.vars, "{name}={value}".ToBytes()) {
+            self.broken = true;
+        }
+    }
+    // La carpeta en que corre. Sin esto, la de este programa.
+    pub fn In(self: edit, folder: view fs.Path) with no_block, no_suspend, no_io {
+        self.folder = RawOf(folder.ToBytes());
+    }
+    // No lee de la consola: para él, la entrada se ha acabado.
+    pub fn NoInput(self: edit) with no_block, no_suspend, no_io {
+        self.input = 1;
+    }
+
+    // Lo lanza y espera. Lee y escribe donde este programa. Da su código, que es 0 si fue bien.
+    pub fn Run(self: view) -> Result<I64, I64> with no_suspend {
+        return Ended(Launch(self, self.input)?);
+    }
+    // Lo lanza, espera y da lo que haya escrito, que no sale por ningún sitio.
+    pub fn Output(self: view) -> Result<Output, I64> with no_suspend {
+        let raw = Launch(self, self.input + 40)?;
+        var out: Bytes = [];
+        var errors: Bytes = [];
+        var part: Bytes = [];
+        while true {
+            match RawRead(raw, edit part) {
+                1 => {
+                    AddAll(edit out, part);
+                },
+                2 => {
+                    AddAll(edit errors, part);
+                },
+                0 => {
+                    break;
+                },
+                code => {
+                    return Err(Note(Shown(self.program, false), code));
+                }
+            }
+        }
+        return Ok(Output(Ended(raw)?, move out, move errors));
+    }
+    // Lo lanza y sigue. Escribe donde este programa.
+    pub fn Start(self: view) -> Result<Process, I64> with no_suspend {
+        return Ok(Process(Launch(self, self.input)?));
+    }
+}
+
+fn Launch(c: view Command, io: view I64) -> Result<RawProcess, I64> {
+    if c.broken {
+        return Err(Note(Shown(c.program, false), -9206));
+    }
+    // Un guion de la consola de Windows vuelve a partir los argumentos a su manera: ahí no se puede prometer que lleguen enteros.
+    let lower = c.program.ToLower();
+    if OnWindows() and (lower.EndsWith(".bat") or lower.EndsWith(".cmd")) {
+        return Err(Note(Shown(c.program, false), -9202));
+    }
+    var program = c.program;
+    if c.folder.ByteLen() > 0 {
+        let folder = fs.Path.FromBytes(RawBytes(c.folder))?;
+        if not folder.IsDir() {
+            return Err(Note(Shown(c.folder, false), if folder.Exists() then -9205 else -9201));
+        }
+        // La ruta del programa cuenta desde la carpeta de este, no desde la suya.
+        if HasFolder(program) and not IsWhole(program) {
+            program = RawOf(env.CurrentDir()?.Join(fs.Path.FromBytes(RawBytes(program))?).ToBytes());
+        }
+    }
+    var words: Bytes = [];
+    let _ = Add(edit words, RawBytes(program));
+    AddAll(edit words, c.words);
+    var code = 0;
+    let raw = RawStart(words, c.vars, RawBytes(c.folder), io, edit code);
+    if code != 0 {
+        return Err(Note(Shown(c.program, false), if code == -9201 then -9221 else code));
+    }
+    return Ok(move raw);
+}
+
+extend Process {
+    pub fn Id(self: view) -> I64 with no_block, no_suspend {
+        return RawId(self.raw);
+    }
+    // Espera a que acabe y da su código.
+    pub fn Wait(self: edit) -> Result<I64, I64> with no_suspend {
+        return Ended(self.raw);
+    }
+    // Lo mismo, con un límite: None si pasan esos milisegundos y sigue en marcha.
+    pub fn WaitFor(self: edit, ms: view I64) -> Result<Option<I64>, I64> with no_suspend {
+        var status = 0;
+        let code = RawWait(self.raw, if ms < 0 then 0 else ms, edit status);
+        if code < 0 {
+            return Err(Note("", code));
+        }
+        return Ok(if code == 0 then Some(status) else None);
+    }
+    // Lo corta sin avisarle. `Wait` da después cómo acabó.
+    pub fn Stop(self: edit) -> Result<(), I64> with no_suspend {
+        let code = RawStop(self.raw);
+        if code != 0 {
+            return Err(Note("", code));
+        }
+        return Ok(());
+    }
+}

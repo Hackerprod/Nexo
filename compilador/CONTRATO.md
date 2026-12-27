@@ -32,6 +32,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D03 y T20 | `@json(name: "…")`: otro nombre para un campo en JSON, al escribir, al leer y en los errores. Dos iguales se rechazan | CUMPLE | `d03_json_dos_nombres_iguales` `d03_json_nombre_con_hueco` `d03_json_nombre_repetido` `d03_json_nombre_sin_texto` `d03_json_nombre_vacio` `d03_json_nombres` |
 | D03 y T20 | `@json(skip)`: un campo fuera del JSON. Si se lee, tiene que ser `Option` y queda en `None` | CUMPLE | `d03_json_fuera` `d03_json_fuera_generico` `d03_json_nombre_y_fuera` `t20_json_fuera_parametro` `t20_json_fuera_sin_reconstruir` |
 | D03 y T20 | `@json` solo va encima de un campo de un `struct` que deriva JSON, una vez y con esas dos opciones | CUMPLE | `d03_json_atributo_en_tipo` `d03_json_atributo_en_variante` `d03_json_atributo_repetido` `d03_json_atributo_sin_derivar` `d03_json_atributo_vacio` `d03_json_opcion_desconocida` `d03_json_opcion_repetida` `d03_json_otro_atributo` |
+| T20 | `MapErr` cambia un error con una función y `core.Each` gasta una lista dando sus elementos: lo que no se llega a dar se cierra | CUMPLE | `t20_errores_y_listas` |
 | D07 y T07 | Orden de evaluación, valor inicial obligatorio y sin nulos | CUMPLE | `d07_orden_de_evaluacion` `d07_sin_iniciar` `d07_sin_nulos` |
 | D07 y T07 | Enteros comprobados, sin mezclas, y decimales según IEEE 754 | CUMPLE | `d07_limites` `d02_fallo_desborde` `d07_flotantes_especiales` `d07_literal_fuera` `d07_mezcla_de_enteros` |
 | D07 | Enteros que avisan, dan la vuelta o se quedan en el límite | CUMPLE | `d07_enteros_try` `d07_enteros_modulares` `d07_enteros_saturados` `d07_try_en_cadena` `d07_modular_sin_signo` `d07_saturado_en_los_limites` `d07_decimal_enorme` `t07_repetir_sin_memoria` |
@@ -406,13 +407,13 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 127 funciones externas distintas, en 140 declaraciones.
+Hay 140 funciones externas distintas, en 153 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
 | Memoria | 55 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 13 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 36 | Una llamada al sistema, y se quedan |
+| Sistema | 49 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
 
@@ -489,10 +490,14 @@ Hay 127 funciones externas distintas, en 140 declaraciones.
 | `app_interrupt` | http | Sistema | entra o sale del programa | Ctrl+C y la señal de terminar |
 | `cli_arg` | cli | Sistema | reserva memoria, entra o sale del programa | Un argumento de los que se dieron al programa, en bytes |
 | `console_fill` | console | Sistema | entra o sale del programa, puede esperar | Lee un trozo de la consola |
+| `console_terminal` | console | Sistema | entra o sale del programa | Si lo que se escribe o se lee es una terminal |
 | `console_write` | console | Sistema | entra o sale del programa | Escribir, con el mismo búfer que `Print` |
 | `console_write_error` | prelude | Sistema | entra o sale del programa | Escribir en la salida de errores |
 | `dir_next` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | El siguiente nombre de una carpeta abierta |
 | `dir_open` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Abre una carpeta para leer sus nombres |
+| `env_folder` | env | Sistema | reserva memoria, entra o sale del programa | La carpeta en que corre el programa |
+| `env_get` | env | Sistema | reserva memoria, entra o sale del programa | Una variable del entorno, en bytes |
+| `env_program` | env | Sistema | reserva memoria, entra o sale del programa | El archivo de este programa |
 | `file_open` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Abre un archivo |
 | `file_read` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Lee un trozo |
 | `file_write` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Escribe un trozo de una lista |
@@ -501,8 +506,11 @@ Hay 127 funciones externas distintas, en 140 declaraciones.
 | `fs_lock` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Pone o quita el «solo lectura»: en Windows hay que quitarlo antes de borrar |
 | `fs_make_dir` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Crea una carpeta |
 | `fs_move` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Cambia un nombre, si el nuevo está libre |
+| `fs_real` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | La ruta entera de algo que existe, sin enlaces |
 | `fs_remove` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Borra un archivo |
 | `fs_remove_dir` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Quita una carpeta vacía |
+| `fs_rights` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Da a un archivo los permisos de otro |
+| `fs_time` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Cuándo cambió un archivo |
 | `mock_env` | prelude | Sistema | reserva memoria, entra o sale del programa | Lee una variable del entorno, para esas pruebas |
 | `net_accept` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Recoge una conexión que ha llegado, y desde dónde |
 | `net_any` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera a que se pueda leer o escribir en una de varias conexiones |
@@ -517,6 +525,12 @@ Hay 127 funciones externas distintas, en 140 declaraciones.
 | `net_send_text` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Envía lo que quepa de un texto, sin copiarlo antes a una lista |
 | `net_shut_write` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Avisa de que no se escribe más |
 | `net_wait` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera a que se pueda leer o escribir en una conexión |
+| `process_id` | process | Sistema | entra o sale del programa | El número que da el sistema a un programa |
+| `process_own` | process | Sistema | entra o sale del programa | El número que da el sistema a este programa |
+| `process_read` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera a que un programa escriba algo, y lo lee |
+| `process_start` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Lanza un programa |
+| `process_stop` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Corta un programa |
+| `process_wait` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera a que un programa acabe |
 | `system_windows` | prelude | Sistema | nada más | En qué sistema está. Lo usan las rutas |
 | `task_clock` | http, task | Sistema | nada más | El mismo reloj que usa la espera de tareas |
 | `test_dir` | test | Sistema | reserva memoria | La carpeta que `nexo test` da a cada prueba |

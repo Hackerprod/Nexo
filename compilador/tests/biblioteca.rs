@@ -272,6 +272,24 @@ fn letters_follow_unicode() {
     agrees(&asks);
 }
 
+/// `text.IsLetter` en todos los caracteres, contra Rust. La tabla es de Unicode 18: con otra versión, solo lo que las dos conocen, que
+/// son las que Rust ya da por letras.
+#[test]
+fn letters_are_letters() {
+    let mut asks = vec![];
+    for from in (0..0x110000u32).step_by(0x4000) { asks.push(format!("tramos {from}")); }
+    for (who, out) in answers(&asks.iter().map(String::as_str).collect::<Vec<_>>()) {
+        let mut ours = vec![false; 0x110000];
+        for part in out.iter().flat_map(|l| l.split_whitespace()) { let (a, b) = part.split_once('-').unwrap(); ours[a.parse().unwrap()..b.parse().unwrap()].fill(true); }
+        let same = char::UNICODE_VERSION.0 == 18;
+        for (c, own) in ours.iter().enumerate() {
+            let real = char::from_u32(c as u32).is_some_and(char::is_alphabetic);
+            assert!(*own == real || !same && *own, "{who}: {c:x} es {real}");
+        }
+        assert!(ours.iter().filter(|x| **x).count() < 170_000, "{who}");
+    }
+}
+
 /// Cambian el latín, el griego y el cirílico básicos cuando la otra forma es un solo carácter, y vuelven; el resto queda igual.
 #[test]
 fn case_follows_unicode() {

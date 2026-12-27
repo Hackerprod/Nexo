@@ -21,7 +21,11 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 #endif
@@ -427,6 +431,63 @@ static inline bool nx_os_lock(const wchar_t *path, bool lock) {
     if (old == INVALID_FILE_ATTRIBUTES || !(old & FILE_ATTRIBUTE_READONLY) == !lock) return false;
     return SetFileAttributesW(path, old ^ (DWORD)FILE_ATTRIBUTE_READONLY);
 }
+/* Un texto que da el sistema en dos veces: cuánto ocupa, y ya con sitio. */
+#define NX_ASK(call) \
+    DWORD room = 256, n; \
+    wchar_t *text = NULL; \
+    for (;;) { \
+        nx_free(text); \
+        text = (wchar_t *)nx_alloc((size_t)room * sizeof *text); \
+        SetLastError(0); \
+        n = call; \
+        if (n < room) break; \
+        room = n > room ? n + 1 : room * 2; \
+    }
+static inline int64_t nx_os_real(const wchar_t *path, nx_u8s *out) {
+    HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return nx_os_error();
+    NX_ASK(GetFinalPathNameByHandleW(h, text, room, 0))
+    int64_t failed = n ? 0 : nx_os_error();
+    if (n) nx_name(text, n, out);
+    nx_free(text);
+    CloseHandle(h);
+    return failed;
+}
+static inline int64_t nx_os_time(const wchar_t *path, int64_t *nanos) {
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    if (!GetFileAttributesExW(path, GetFileExInfoStandard, &data)) return nx_os_error();
+    *nanos = ((int64_t)((uint64_t)data.ftLastWriteTime.dwHighDateTime << 32 | data.ftLastWriteTime.dwLowDateTime) - 116444736000000000LL) * 100;
+    return 0;
+}
+static inline bool nx_os_rights(const wchar_t *from, const wchar_t *to) {
+    DWORD like = GetFileAttributesW(from), now = GetFileAttributesW(to);
+    if (like == INVALID_FILE_ATTRIBUTES || now == INVALID_FILE_ATTRIBUTES) return false;
+    DWORD next = (now & ~(DWORD)FILE_ATTRIBUTE_READONLY) | (like & FILE_ATTRIBUTE_READONLY);
+    return next == now || SetFileAttributesW(to, next);
+}
+static inline int64_t nx_env_folder(nx_u8s *out) {
+    NX_ASK(GetCurrentDirectoryW(room, text))
+    if (n) nx_name(text, n, out);
+    nx_free(text);
+    return n ? 0 : nx_os_error();
+}
+static inline int64_t nx_env_program(nx_u8s *out) {
+    NX_ASK(GetModuleFileNameW(NULL, text, room))
+    if (n) nx_name(text, n, out);
+    nx_free(text);
+    return n ? 0 : nx_os_error();
+}
+static inline bool nx_env_get(const nx_u8s *name, nx_u8s *out) {
+    if (!name->n || memchr(name->p, 0, (size_t)name->n)) return false;
+    wchar_t *wide = nx_wide((const char *)name->p, name->n, 0);
+    NX_ASK(GetEnvironmentVariableW(wide, text, room))
+    bool there = n || GetLastError() != ERROR_ENVVAR_NOT_FOUND;
+    nx_name(text, n, out);
+    nx_free(text);
+    nx_free(wide);
+    return there;
+}
+static inline bool nx_console_terminal(int64_t which) { return _isatty((int)which) != 0; }
 static inline int64_t nx_time_unix_millis(void) {
     FILETIME t;
     GetSystemTimeAsFileTime(&t);
@@ -511,6 +572,61 @@ static inline bool nx_os_lock(const char *path, bool lock) {
     mode_t mode = lock ? data.st_mode & ~(mode_t)0222 : data.st_mode | 0200;
     return mode != data.st_mode && chmod(path, mode) == 0;
 }
+static inline int64_t nx_give(const char *text, nx_u8s *out) {
+    int64_t n = (int64_t)strlen(text);
+    nx_u8s_fit(out, n);
+    if (n) memcpy(out->p, text, (size_t)n);
+    out->n = n;
+    return 0;
+}
+static inline int64_t nx_os_real(const char *path, nx_u8s *out) {
+    char *real = realpath(path, NULL);
+    if (!real) return nx_os_error();
+    nx_give(real, out);
+    free(real);
+    return 0;
+}
+static inline int64_t nx_os_time(const char *path, int64_t *nanos) {
+    struct stat data;
+    if (stat(path, &data) != 0) return nx_os_error();
+#ifdef __APPLE__
+    *nanos = (int64_t)data.st_mtimespec.tv_sec * 1000000000LL + data.st_mtimespec.tv_nsec;
+#else
+    *nanos = (int64_t)data.st_mtim.tv_sec * 1000000000LL + data.st_mtim.tv_nsec;
+#endif
+    return 0;
+}
+static inline bool nx_os_rights(const char *from, const char *to) { struct stat data; return stat(from, &data) == 0 && chmod(to, data.st_mode & 07777) == 0; }
+static inline int64_t nx_env_folder(nx_u8s *out) {
+    char *now = getcwd(NULL, 0);
+    if (!now) return nx_os_error();
+    nx_give(now, out);
+    free(now);
+    return 0;
+}
+/* El archivo de este programa, sin enlaces por medio. */
+static inline int64_t nx_env_program(nx_u8s *out) {
+#ifdef __APPLE__
+    uint32_t n = 0;
+    _NSGetExecutablePath(NULL, &n);
+    char *path = (char *)nx_alloc(n);
+    _NSGetExecutablePath(path, &n);
+    int64_t failed = nx_os_real(path, out);
+    nx_free(path);
+    return failed;
+#else
+    return nx_os_real("/proc/self/exe", out);
+#endif
+}
+static inline bool nx_env_get(const nx_u8s *name, nx_u8s *out) {
+    if (!name->n || memchr(name->p, 0, (size_t)name->n)) return false;
+    char *text = nx_os_path((const char *)name->p, name->n);
+    const char *value = getenv(text);
+    if (value) nx_give(value, out);
+    nx_free(text);
+    return value != NULL;
+}
+static inline bool nx_console_terminal(int64_t which) { return isatty((int)which) != 0; }
 static inline int64_t nx_time_unix_millis(void) {
     struct timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
@@ -715,6 +831,29 @@ static inline bool nx_fs_lock(const nx_u8s *s, bool lock) {
     bool changed = path && nx_os_lock(path, lock);
     nx_free(path);
     return changed;
+}
+
+/* La ruta entera, sin enlaces ni `..`, de algo que existe. */
+static inline int64_t nx_fs_real(const nx_u8s *s, nx_u8s *out) {
+    NxPathChar *path = nx_path(s);
+    int64_t failed = path ? nx_os_real(path, out) : NX_BAD_PATH;
+    nx_free(path);
+    return failed;
+}
+/* Cuándo cambió, en nanosegundos desde 1970. */
+static inline int64_t nx_fs_time(const nx_u8s *s, int64_t *nanos) {
+    NxPathChar *path = nx_path(s);
+    int64_t failed = path ? nx_os_time(path, nanos) : NX_BAD_PATH;
+    nx_free(path);
+    return failed;
+}
+/* Da a `to` los permisos de `from`. */
+static inline int64_t nx_fs_rights(const nx_u8s *from, const nx_u8s *to) {
+    NxPathChar *a = nx_path(from), *b = nx_path(to);
+    int64_t failed = !a || !b ? NX_BAD_PATH : nx_os_rights(a, b) ? 0 : nx_os_error();
+    nx_free(a);
+    nx_free(b);
+    return failed;
 }
 
 /* El número del recurso es el del sistema más uno: el 0 es «ninguno». */

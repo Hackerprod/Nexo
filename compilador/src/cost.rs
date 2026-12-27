@@ -70,7 +70,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
             is("copy_list", "copia una lista", "copiar una lista", Estimated, flat.then_some(1))
         }
         Inst::CallExt(l, n, _) => match c.types.get(locals[*l as usize].ty) {
-            _ if n.starts_with("fs_") || n.starts_with("net_") => is("system", "prepara una petición al sistema", "preparar una petición al sistema", Estimated, None),
+            _ if ["fs_", "net_", "env_", "process_"].iter().any(|x| n.starts_with(x)) => is("system", "prepara una petición al sistema", "preparar una petición al sistema", Estimated, None),
             _ if n.starts_with("task_") => is("task", "apunta una tarea en el reparto", "apuntar una tarea en el reparto", Estimated, None),
             Ty::List(_) => is("library_list", "crea una lista", "crear una lista", Estimated, None),
             _ => is("library_text", "crea un texto", "crear un texto", Estimated, None),

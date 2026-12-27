@@ -9,6 +9,9 @@
 // Añade a `out` esos bytes y quita además los `skip` siguientes. 1: se los llevó otro hilo.
 @extern("console_take") fn RawTake(out: edit String, from: view I64, count: view I64, skip: view I64) -> I64;
 
+// 0 la entrada, 1 la salida, 2 la de errores.
+@extern("console_terminal") fn RawTerminal(which: view I64) -> Bool;
+
 fn Done(code: view I64) -> Result<(), I64> {
     if code != 0 { return Err(code); }
     return Ok(());
@@ -62,3 +65,8 @@ pub fn Ask(question: view String) -> Result<String, I64> with no_suspend {
     let answer = ReadLine()?;
     return Ok(answer.Or(""));
 }
+
+// Si hay una persona delante: una terminal, y no un archivo u otro programa.
+pub fn InputIsTerminal() -> Bool with no_alloc, no_block, no_suspend { return RawTerminal(0); }
+pub fn OutputIsTerminal() -> Bool with no_alloc, no_block, no_suspend { return RawTerminal(1); }
+pub fn ErrorIsTerminal() -> Bool with no_alloc, no_block, no_suspend { return RawTerminal(2); }
