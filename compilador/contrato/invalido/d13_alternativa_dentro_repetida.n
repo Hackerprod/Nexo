@@ -1,5 +1,5 @@
 // D13 §4. Lo mismo, dentro de los datos.
 //! NX-E1304 `1`
 enum V { A(I64), B(String), C(I64, I64), N }
-fn F(v: view V) { match v { V.A(1 or 2) or V.C(3 or 4 or 1, _) => { }, V.A(2 or 5) or V.C(6 or 1, _) => { }, _ => { } } }
+fn F(v: view V) { match v { V.A(1 or 2) or V.C(3 or 4 or 1, _) => { }, V.A(6 or 5) or V.C(6 or 1, _) => { }, _ => { } } }
 fn Main() { }
