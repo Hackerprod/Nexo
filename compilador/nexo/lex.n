@@ -1,0 +1,313 @@
+// Analizador léxico: el de `lex.rs`, escrito en Nexo.
+use super.diag;
+use super.diag.Diag;
+use std.parse;
+
+@derive(PartialEq)
+pub enum Tok { Name(String), Kw(String), Int(U64), Float(F64), Str(List<Part>), Sym(String), Eof }
+@derive(PartialEq)
+pub enum Part { Text(String), Hole(List<Token>) }
+@derive(PartialEq)
+pub struct Token { pub Tok: Tok; pub Start: U32; pub End: U32; pub Nl: Bool; }
+
+pub const bitsHelp: String = comptime "las operaciones de bits son métodos de los enteros sin signo: `a.BitAnd(b)`, `a.BitOr(b)`, `a.ShiftLeft(3)`";
+
+const keywords: List<String> = comptime ["fn", "let", "var", "return", "if", "then", "else", "while", "true", "false", "with", "and", "or", "not", "match", "for", "break", "continue", "gen", "yield", "async", "await", "region", "struct", "enum", "type", "trait", "impl", "where", "dyn", "mod", "use", "pub", "extend", "extension", "comptime", "const", "self", "super", "package", "unsafe"];
+
+struct Lexer { File: U32; Src: String; I: I64; }
+
+// Primer error, o todos los tokens.
+pub fn Lex(file: view U32, src: view String) -> Result<List<Token>, Diag> with no_io {
+    match LexAll(file, src) {
+        Ok(move t) => { return Ok(move t); },
+        Err(e) => { return Err(e[0]); }
+    }
+}
+
+pub fn LexAll(file: view U32, src: view String) -> Result<List<Token>, List<Diag>> with no_io {
+    var lx = Lexer(file, src, 0);
+    var out: List<Token> = [];
+    var bad: List<Diag> = [];
+    while true {
+        match edit lx.Next(false) {
+            Ok(move t) => {
+                let end = t.Tok == Tok.Eof;
+                edit out.Push(move t);
+                if end { if bad.IsEmpty() { return Ok(move out); } return Err(move bad); }
+            },
+            Err(move e) => {
+                let at = I64(e.Start);
+                if ByteOr(src, at) == 34 or e.Code == "NX-E1401" {
+                    lx.I = LineEnd(src, at);
+                } else if I64(e.End) > lx.I { lx.I = I64(e.End); }
+                edit bad.Push(move e);
+            }
+        }
+    }
+}
+fn LineEnd(src: view String, from: view I64) -> I64 {
+    var at = from;
+    while at < src.ByteLen() and src.ByteAt(at) != 10 { at += 1; }
+    return at;
+}
+
+// El byte, o -1 fuera.
+fn ByteOr(s: view String, at: view I64) -> I64 { return if at >= 0 and at < s.ByteLen() then I64(s.ByteAt(at)) else -1; }
+fn Digit(b: view I64) -> Bool { return b >= 48 and b <= 57; }
+fn Letter(b: view I64) -> Bool { return (b >= 97 and b <= 122) or (b >= 65 and b <= 90); }
+fn Wordy(b: view I64) -> Bool { return Letter(b) or Digit(b) or b == 95; }
+fn Width(b: view I64) -> I64 { return if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4; }
+// El carácter que empieza ahí.
+fn ScalarAt(s: view String, at: view I64) -> I64 {
+    let a = ByteOr(s, at);
+    if a < 128 { return a; }
+    let b = ByteOr(s, at + 1) - 128;
+    if a < 224 { return (a - 192) * 64 + b; }
+    let c = ByteOr(s, at + 2) - 128;
+    if a < 240 { return ((a - 224) * 64 + b) * 64 + c; }
+    return (((a - 240) * 64 + b) * 64 + c) * 64 + ByteOr(s, at + 3) - 128;
+}
+fn Space(c: view I64) -> Bool {
+    if c < 128 { return c == 32 or (c >= 9 and c <= 13); }
+    return c == 133 or c == 160 or c == 5760 or (c >= 8192 and c <= 8202) or c == 8232 or c == 8233 or c == 8239 or c == 8287 or c == 12288;
+}
+fn Cut(s: view String, a: view I64, b: view I64) -> String { return s.SliceBytes(a, b).Or(""); }
+
+extend Lexer {
+    fn Err0(self: view, a: view I64, b: view I64, m: view String) -> Diag { return diag.New(self.File, a, b, "NX-E0001", m); }
+    fn Hole0(self: view, a: view I64, b: view I64, m: view String) -> Diag { return diag.New(self.File, a, b, "NX-E1401", m); }
+    fn At(self: view, more: view I64) -> I64 { return ByteOr(self.Src, self.I + more); }
+
+    fn Next(self: edit, hole: view Bool) -> Result<Token, Diag> {
+        var nl = false;
+        while true {
+            let c = self.At(0);
+            if c == 10 or c == 13 {
+                if hole { return Err(self.Hole0(self.I, self.I + 1, "un hueco `{{…}}` no puede ocupar varias líneas")); }
+                nl = true;
+                self.I += 1;
+            } else if c == 32 or (c >= 9 and c <= 12) {
+                self.I += 1;
+            } else if c == 47 and self.At(1) == 47 {
+                if hole { return Err(self.Hole0(self.I, self.I + 2, "no se admite un comentario dentro de `{{…}}`")); }
+                while self.At(0) >= 0 and self.At(0) != 10 and self.At(0) != 13 { self.I += 1; }
+            } else if c >= 128 and Space(ScalarAt(self.Src, self.I)) {
+                self.I += Width(c);
+            } else { break; }
+        }
+        let start = self.I;
+        let c = self.At(0);
+        if c < 0 { return Ok(Token(Tok.Eof, U32(start), U32(start), nl)); }
+        var tok = Tok.Eof;
+        if Letter(c) or c == 95 {
+            self.I += 1;
+            while Wordy(self.At(0)) { self.I += 1; }
+            let w = Cut(self.Src, start, self.I);
+            tok = if keywords.Contains(w) then Tok.Kw(w) else Tok.Name(w);
+        } else if Digit(c) {
+            tok = edit self.Number(start)?;
+        } else if c == 34 {
+            self.I += 1;
+            tok = Tok.Str(edit self.Text(start)?);
+        } else {
+            let s = SymbolAt(self.Src, start, c);
+            if s == 0 { return Err(self.Odd(start)); }
+            self.I += s;
+            tok = Tok.Sym(Cut(self.Src, start, self.I));
+        }
+        return Ok(Token(move tok, U32(start), U32(self.I), nl));
+    }
+
+    fn Number(self: edit, start: view I64) -> Result<Tok, Diag> {
+        while Digit(self.At(0)) { self.I += 1; }
+        // `1_000`, `0xFF`, `5u8` y `1e3`. Una palabra del lenguaje pegada, como en `1then`, sí vale.
+        var from = self.I;
+        if self.At(0) == 46 and Digit(self.At(1)) {
+            from += 1;
+            while Digit(ByteOr(self.Src, from)) { from += 1; }
+        }
+        var to = from;
+        while Wordy(ByteOr(self.Src, to)) { to += 1; }
+        if to > from and not keywords.Contains(Cut(self.Src, from, to)) {
+            self.I = to;
+            return Err(self.Err0(start, to, "`{Cut(self.Src, start, to)}` no es un número").With("un número lleva solo cifras y, si es decimal, un punto: sin `_`, `0x`, exponente ni tipo detrás. Para darle un tipo: `U8(5)`"));
+        }
+        if self.At(0) == 46 and Digit(self.At(1)) {
+            self.I += 1;
+            while Digit(self.At(0)) { self.I += 1; }
+            match parse.F64(Cut(self.Src, start, self.I)) {
+                Ok(v) => { if v < 1.0 / 0.0 { return Ok(Tok.Float(v)); } },
+                Err(_) => {}
+            }
+            return Err(diag.New(self.File, start, self.I, "NX-E0107", "este número es demasiado grande para `F64`"));
+        }
+        var n: U64 = 0;
+        for i in start..<self.I {
+            let d = U64(I64(self.Src.ByteAt(i)) - 48);
+            if n > 1844674407370955161 or (n == 1844674407370955161 and d > 5) { return Err(self.Err0(start, self.I, "el número no cabe en ningún entero de Nexo")); }
+            n = n * 10 + d;
+        }
+        return Ok(Tok.Int(n));
+    }
+
+    // Un carácter que no empieza nada.
+    fn Odd(self: view, start: view I64) -> Diag {
+        let c = ScalarAt(self.Src, start);
+        let after = start + Width(self.At(0));
+        let shown = Cut(self.Src, start, after);
+        // `&&`, `||` y `'a'` son un solo error.
+        var end = after;
+        if (c == 38 or c == 124) and ByteOr(self.Src, after) == c { end += 1; }
+        if c == 39 {
+            var at = after;
+            for k in 0..<3 {
+                if ByteOr(self.Src, at) < 0 { break; }
+                if k > 0 and ByteOr(self.Src, at) == 39 { end = at + 1; break; }
+                at += Width(ByteOr(self.Src, at));
+            }
+        }
+        if c == 124 {
+            // `|x| …`, donde empieza un valor, es una función sin nombre de otros lenguajes.
+            let value = Cut(self.Src, 0, start).TrimEnd();
+            var opens = false;
+            for k in ["(", ",", "=", "[", "{{", ";", "edit", "move", "view", "return"] { if value.EndsWith(k) { opens = true; } }
+            if opens {
+                if end - start == 1 {
+                    var at = end;
+                    while ByteOr(self.Src, at) >= 0 and ByteOr(self.Src, at) != 124 and ByteOr(self.Src, at) != 10 { at += 1; }
+                    if ByteOr(self.Src, at) == 124 { end = at + 1; }
+                }
+                return diag.New(self.File, start, end, "NX-E0001", "una función sin nombre no se escribe con `|`").With("se escribe `fn(x: view I64) -> I64 {{ return x + 1; }}`; si cambia algo de fuera, lo dice delante: `fn [edit total](x: view I64) {{ … }}`");
+            }
+        }
+        let hint = match shown {
+            "!" => { value: "; para negar se usa `not`"; },
+            "&" => { value: "; la conjunción es `and`"; },
+            "|" => { value: "; la disyunción es `or`"; },
+            "'" => { value: "; el texto va entre comillas dobles"; },
+            _ => { value: ""; }
+        };
+        let help = match shown {
+            "&" => { value: if end - start == 1 then bitsHelp else ""; },
+            "|" => { value: if end - start == 1 then bitsHelp else ""; },
+            "^" => { value: "las operaciones de bits son métodos de los enteros sin signo: `a.BitXor(b)`, `a.BitNot()`. Una potencia es `math.Pow(a, b)`"; },
+            "~" => { value: "las operaciones de bits son métodos de los enteros sin signo: `a.BitXor(b)`, `a.BitNot()`. Una potencia es `math.Pow(a, b)`"; },
+            "'" => { value: "una letra también es un texto: `\"a\"`. `texto.Graphemes()` da así cada una"; },
+            "#" => { value: "un comentario empieza por `//`"; },
+            // La biblioteca no dice si un carácter es una letra: se supone que sí en los alfabetos de abajo.
+            _ => { value: if c >= 192 and c < 8192 and c != 215 and c != 247 then "los nombres llevan letras sin acento, números y `_`" else ""; }
+        };
+        let e = diag.New(self.File, start, end, "NX-E0001", "carácter no válido `{shown}`{hint}");
+        if help == "" { return e; }
+        return e.With(help);
+    }
+
+    fn Text(self: edit, open: view I64) -> Result<List<Part>, Diag> {
+        if self.At(0) == 34 and self.At(1) == 34 {
+            return Err(self.Err0(open, open + 3, "un texto ocupa una sola línea: no existe `\"\"\"`").With("escribe `\\n` donde cambie de línea, o une las líneas con `text.Join([\"una\", \"dos\"], \"\\n\")`"));
+        }
+        var parts: List<Part> = [];
+        var text = "";
+        while true {
+            // De una vez lo que no es especial.
+            var plain = self.I;
+            while true {
+                let b = ByteOr(self.Src, plain);
+                if b < 0 or b == 10 or b == 13 or b == 34 or b == 92 or b == 123 or b == 125 { break; }
+                plain += 1;
+            }
+            if plain > self.I { edit text.Append(Cut(self.Src, self.I, plain)); self.I = plain; }
+            let at = self.I;
+            let c = self.At(0);
+            if c < 0 { return Err(self.Err0(open, at, "falta cerrar el texto con `\"`")); }
+            self.I += 1;
+            if c == 34 {
+                if not text.IsEmpty() or parts.IsEmpty() { edit parts.Push(Part.Text(move text)); }
+                return Ok(move parts);
+            }
+            if c == 92 {
+                let e = self.At(0);
+                if e >= 0 { self.I += Width(e); }
+                if e == 110 { edit text.Append("\n"); }
+                else if e == 114 { edit text.Append("\r"); }
+                else if e == 116 { edit text.Append("\t"); }
+                else if e == 34 { edit text.Append("\""); }
+                else if e == 92 { edit text.Append("\\"); }
+                else { return Err(self.Err0(at, self.I, "escape no válido; existen \\\" \\\\ \\n \\r \\t")); }
+            } else if c == 123 and self.At(0) == 123 {
+                self.I += 1;
+                edit text.Append("{{");
+            } else if c == 125 and self.At(0) == 125 {
+                self.I += 1;
+                edit text.Append("}}");
+            } else if c == 125 {
+                return Err(self.Hole0(at, at + 1, "una `}}` literal se escribe `}}}}`"));
+            } else if c == 123 {
+                if not text.IsEmpty() { edit parts.Push(Part.Text(text)); text = ""; }
+                edit parts.Push(Part.Hole(edit self.Inside(at)?));
+            } else {
+                return Err(self.Err0(open, at, "falta cerrar el texto con `\"` antes del salto de línea").With("un texto ocupa una sola línea; el cambio de línea se escribe `\\n`"));
+            }
+        }
+    }
+
+    // Los tokens de un hueco, hasta su `}`.
+    fn Inside(self: edit, at: view I64) -> Result<List<Token>, Diag> {
+        var toks: List<Token> = [];
+        var depth = 0;
+        while true {
+            // Si la `{` era una llave normal, la comilla que cierra el texto parece abrir otro.
+            var k = self.I;
+            while ByteOr(self.Src, k) == 32 or ByteOr(self.Src, k) == 9 { k += 1; }
+            let quote = ByteOr(self.Src, k) == 34;
+            let ends = not toks.IsEmpty() and EndsValue(toks[toks.Len() - 1].Tok);
+            let r = edit self.Next(true);
+            var unclosed = false;
+            match r { Ok(_) => {}, Err(e) => { unclosed = e.Msg.StartsWith("falta cerrar el texto"); } }
+            if quote and (ends or unclosed) { return Err(self.Hole0(at, at + 1, "esta `{{` abre un hueco y no se cierra").With("una llave normal se escribe `{{{{`, y la de cierre, `}}}}`")); }
+            let t = (move r)?;
+            match t.Tok {
+                Tok.Eof => { return Err(self.Hole0(at, at + 1, "falta cerrar el hueco con `}}`")); },
+                Tok.Sym(s) => {
+                    if s == "{{" { depth += 1; }
+                    if s == "}}" {
+                        if depth == 0 {
+                            if toks.IsEmpty() { return Err(self.Hole0(at, self.I, "hueco vacío: escribe una expresión entre las llaves").With("si eran llaves normales: `{{{{}}}}`")); }
+                            edit toks.Push(Token(Tok.Eof, t.Start, t.Start, false));
+                            return Ok(move toks);
+                        }
+                        depth -= 1;
+                    }
+                },
+                _ => {}
+            }
+            edit toks.Push(move t);
+        }
+    }
+}
+fn EndsValue(t: view Tok) -> Bool {
+    return match t {
+        Tok.Name(_) => { value: true; },
+        Tok.Int(_) => { value: true; },
+        Tok.Float(_) => { value: true; },
+        Tok.Str(_) => { value: true; },
+        Tok.Sym(s) => { value: s == ")" or s == "]" or s == ";"; },
+        _ => { value: false; }
+    };
+}
+
+// Cuánto mide el signo que empieza ahí, o 0.
+fn SymbolAt(s: view String, at: view I64, c: view I64) -> I64 {
+    let d = ByteOr(s, at + 1);
+    if c == 46 {
+        if d != 46 { return 1; }
+        let e = ByteOr(s, at + 2);
+        return if e == 60 or e == 61 then 3 else 2;
+    }
+    if c == 33 { return if d == 61 then 2 else 0; }
+    if c == 45 { return if d == 61 or d == 62 then 2 else 1; }
+    if c == 61 { return if d == 61 or d == 62 then 2 else 1; }
+    if c == 43 or c == 42 or c == 47 or c == 37 or c == 60 or c == 62 { return if d == 61 then 2 else 1; }
+    // ( ) { } [ ] , : ; ? @
+    return if c == 40 or c == 41 or c == 123 or c == 125 or c == 91 or c == 93 or c == 44 or c == 58 or c == 59 or c == 63 or c == 64 then 1 else 0;
+}

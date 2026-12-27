@@ -1,0 +1,7 @@
+mod ast;
+mod diag;
+mod ir;
+mod lex;
+mod parse;
+mod types;
+fn Main() { var t = types.New(); Print(edit t.Add(types.Ty.List(3))); Print(edit t.Add(types.Ty.List(3))); }
