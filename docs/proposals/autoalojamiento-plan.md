@@ -91,6 +91,18 @@ Los dos que no: un mensaje escribía `3.0` donde Rust escribe `3`. Está corregi
 **Lo que no cubre:** `async`, `dyn`, regiones, tablas, memoria a mano, bibliotecas de C y paquetes, ni las promesas de los contratos, que van
 después de donde se compara. Por eso quedan fuera 706 de los 1.554 programas. Eso sigue siendo trabajo de E4 y ahí puede haber sorpresas.
 
+### 2.5 Leer y dar formato (etapa E1, hecha)
+
+Está en `compilador/nexo/`, y `tests/autoalojamiento.rs` lo compara con Rust en cada batería: piezas, árbol con sus posiciones, errores,
+formato, contratos que faltan y nombres. Coinciden los 1.593 `.n` del repositorio como ejecutable, uno de cada ocho con `nexo run`, y
+36.000 programas estropeados al azar.
+
+| Entrada | Nexo, mediana (p95) | Rust, mediana (p95) | Memoria, Nexo y Rust |
+|---|---:|---:|---:|
+| 5.619 líneas, las suyas | 98 ms (130) | 144 ms (188) | 20 y 20 MB |
+| 67.428 líneas en varios archivos | 1,1 s (1,3) | 1,7 s (2,1) | 20 y 20 MB |
+| Un archivo de 85.750 líneas | 0,55 veces lo de Rust | | 529 y 705 MB |
+
 ## 3. Qué le falta a Nexo
 
 Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
@@ -206,7 +218,7 @@ Una pieza es lo que cierra una sesión: código, comparación, medidas y unión 
 |---|---|---:|---:|---|
 | **E0** Preparar | Las faltas de §3.1, varios casos por brazo y las herramientas de comparar y medir | | 3 | pruebas nuevas en `nexo run` y como ejecutable |
 | **P** Prueba del comprobador | Un trozo de verdad de E4, sobre el parser del ensayo: tipos, genéricos con traits, `match` y préstamos | | 2 | misma IR y mismos errores que Rust. Si no sale, se para (§7) |
-| **E1** Leer y dar formato | Lexer, parser, `nexo fmt`, nombres y contratos escritos | 235 KB | 2 | piezas, árbol, errores y formato iguales |
+| **E1** Leer y dar formato **(hecha)** | Lexer, parser, `nexo fmt`, nombres y contratos escritos | 235 KB | 2 | piezas, árbol, errores y formato iguales |
 | **E2** Escribir C | De la IR al C, y la caché | 236 KB, sin la recarga | 3 | con la IR de Rust, el mismo C |
 | **E3** Pases de la IR | Propiedad, marcos, cortes, costes, confianza y el evaluador de `comptime` | parte de 550 KB | 2 | misma IR a la salida, mismos errores |
 | **E4** Comprobar y bajar | Tipos, traits, genéricos, préstamos, promesas, y pasar a IR | 282 KB y el resto de 550 | 5 | misma IR función a función, mismos errores con su texto |
