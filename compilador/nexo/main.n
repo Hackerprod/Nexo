@@ -2,6 +2,7 @@ mod ast;
 mod check;
 mod diag;
 mod dump;
+mod fmt;
 mod ir;
 mod lex;
 mod parse;
@@ -13,6 +14,14 @@ const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "ato
 
 fn Main() {
     let args = cli.Args();
+    if args[0] == "fmt" {
+        match fmt.Format(0, (fs.ReadText(args[1])).Or("")) {
+            Ok(t) => { if args.Len() < 3 { Print((t.SliceBytes(0, t.ByteLen() - 1)).Or("")); } },
+            Err(fmt.Fail.Syntax(e)) => { Print("error {e.Start}-{e.End} {e.Code} {e.Msg} | {e.Help.Or("")}"); },
+            Err(fmt.Fail.Changed) => { Print("cambia"); }
+        }
+        return;
+    }
     var std: List<check.Source> = [];
     for n in library { edit std.Push(check.Source(n, (fs.ReadText("{args[0]}/{n}.n")).Or(""))); }
     let path = args[1];

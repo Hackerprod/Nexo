@@ -1,0 +1,344 @@
+// La forma única de escribir un programa: el de `fmt.rs`.
+//
+// No imprime el árbol: recorre los tokens del texto con las marcas que deja el analizador (`parse.Mark`), así que nombres,
+// literales, paréntesis y comentarios son los escritos. Solo elige los espacios, pone o quita `;` y `,` donde no cambian nada, y
+// abrevia una rama que únicamente entrega un valor. Antes de darlo por bueno vuelve a leer lo que ha escrito.
+use super.ast.Decl;
+use super.diag.Diag;
+use super.lex;
+use super.lex.{Tok, Token};
+use super.parse;
+use super.parse.{Mark, Role};
+
+pub enum Fail {
+    // El mismo error que daría `check`.
+    Syntax(Diag),
+    // Lo escrito no decía lo mismo que lo leído: un fallo del formateador.
+    Changed
+}
+
+pub fn Format(file: view U32, src: view String) -> Result<String, Fail> with no_io {
+    let read = Read(file, src);
+    match read.Bad { Some(e) => { return Err(Fail.Syntax(e)); }, None => {} }
+    let text = Written(read.Out, read.Rest);
+    // Lo escrito dice lo mismo que lo leído: mismo árbol, mismos tokens salvo separadores y las llaves de una rama abreviada, y mismos comentarios.
+    let again = Read(file, text);
+    if again.Bad.IsSome() or again.All != read.All or again.Out.Len() != read.Out.Len() { return Err(Fail.Changed); }
+    for i in 0..<read.Out.Len() { if read.Out[i].Text != again.Out[i].Text { return Err(Fail.Changed); } }
+    if again.Tree != read.Tree or Written(again.Out, again.Rest) != text { return Err(Fail.Changed); }
+    return Ok(text);
+}
+
+struct Comment { Text: String; Trailing: Bool; Blank: Bool; }
+
+@derive(PartialEq)
+enum Part {
+    Word, BlockOpen, BlockClose, Open, Close, Sep,
+    // Pegado a los dos lados: `.`, `..<`, `..=`.
+    Tight,
+    // Pegado a lo anterior: `:`, `?`.
+    After,
+    // Pegado a lo siguiente: `@`, `-` de signo.
+    Before
+}
+
+// Un token de la salida.
+struct Out {
+    Text: String;
+    Part: Part;
+    // Apertura pegada a lo anterior.
+    Attach: Bool;
+    // Llave del cuerpo de una sentencia o declaración.
+    Own: Bool;
+    // Empieza línea.
+    Start: Bool;
+    // Declaración de módulo, y si va sin cuerpo.
+    Decl: Bool;
+    Bare: Bool;
+    // Había una línea vacía justo delante.
+    Blank: Bool;
+    Comments: List<Comment>;
+}
+struct Sheet { Out: List<Out>; Rest: List<Comment>; All: List<String>; Tree: String; Bad: Option<Diag>; }
+// Un trozo del texto: un token, salvo `>=` cuando cierra tipos, que son dos.
+struct Piece { Start: I64; End: I64; }
+
+// El árbol sin posiciones.
+fn Bare(tree: view List<Decl>) -> String {
+    var out = "";
+    for d in tree {
+        var first = true;
+        for p in ("{d}").Split("Span(Start: ") {
+            var from = 0;
+            if not first { while p.ByteAt(from) != 41 { from += 1; } from += 1; }
+            first = false;
+            edit out.Append((p.SliceBytes(from, p.ByteLen())).Or(""));
+        }
+    }
+    return out;
+}
+
+struct Gap { Comments: List<Comment>; Blank: Bool; }
+// Los comentarios que hay entre dos tokens, y si hay una línea vacía al final.
+fn Between(src: view String, from: view I64, to: view I64, first: view Bool) -> Gap {
+    var out: List<Comment> = [];
+    var lines = 0;
+    var i = from;
+    while i < to {
+        let c = src.ByteAt(i);
+        if c == 47 {
+            var end = i;
+            while end < to and src.ByteAt(end) != 10 and src.ByteAt(end) != 13 { end += 1; }
+            edit out.Push(Comment(((src.SliceBytes(i, end)).Or("")).TrimEnd(), lines == 0 and not first, lines > 1));
+            i = end;
+            lines = 0;
+            continue;
+        }
+        i += if c == 13 and i + 1 < to and src.ByteAt(i + 1) == 10 then 2 else 1;
+        if c == 10 or c == 13 { lines += 1; }
+    }
+    return Gap(out, lines > 1);
+}
+
+// Las marcas de cada sitio, en bits.
+const attach: U32 = comptime 1;
+const angle: U32 = comptime 2;
+const unary: U32 = comptime 4;
+const start: U32 = comptime 8;
+const decl: U32 = comptime 16;
+const bare: U32 = comptime 32;
+const end: U32 = comptime 64;
+const comma: U32 = comptime 128;
+const drop: U32 = comptime 256;
+const semi: U32 = comptime 512;
+const body: U32 = comptime 1024;
+const inner: U32 = comptime 2048;
+fn BitOf(r: view Role) -> U32 {
+    return match r {
+        Role.Attach => { value: attach; }, Role.Angle => { value: angle; }, Role.Unary => { value: unary; }, Role.Start => { value: start; },
+        Role.Decl => { value: decl; }, Role.BareDecl => { value: bare; }, Role.End => { value: end; }, Role.Comma => { value: comma; },
+        Role.Drop => { value: drop; }, Role.Semi => { value: semi; }, Role.Body => { value: body; }, Role.Inner => { value: inner; },
+        Role.Simple or Role.Grouped => { value: 0; }
+    };
+}
+fn Find(list: view List<Piece>, at: view I64) -> I64 {
+    var low = 0;
+    var high = list.Len();
+    while low < high { let m = (low + high) / 2; if list[m].Start < at { low = m + 1; } else { high = m; } }
+    return low;
+}
+
+fn Read(file: view U32, src: view String) -> Sheet {
+    var toks: List<Token> = [];
+    match lex.Lex(file, src) { Ok(move t) => { toks = move t; }, Err(e) => { return Sheet([], [], [], "", Some(e)); } }
+    let size = src.ByteLen();
+    var pieces: List<Piece> = [];
+    var closes: List<I64> = [];
+    edit pieces.Reserve(toks.Len());
+    for t in toks { edit pieces.Push(Piece(I64(t.Start), I64(t.End))); if t.Tok == Tok.Sym(">=") { edit closes.Push(I64(t.Start)); } }
+    let tree = parse.ParseAll(file, move toks);
+    if not tree.Bad.IsEmpty() { return Sheet([], [], [], "", Some(tree.Bad[0])); }
+    var at: List<U32> = [];
+    edit at.Reserve(size + 1);
+    for _ in 0..=size { edit at.Push(0); }
+    for m in tree.Marks { let p = I64(m.At); at[p] = at[p].BitOr(BitOf(m.Role)); }
+    // `>=` que cierra tipos son dos tokens.
+    var list: List<Piece> = [];
+    edit list.Reserve(pieces.Len());
+    var next = 0;
+    for p in pieces {
+        if next < closes.Len() and closes[next] == p.Start {
+            next += 1;
+            if Has(at, p.Start, angle) { edit list.Push(Piece(p.Start, p.Start + 1)); edit list.Push(Piece(p.Start + 1, p.End)); continue; }
+        }
+        edit list.Push(p);
+    }
+    // El hueco que hay delante de cada token.
+    var gaps: List<Gap> = [];
+    edit gaps.Reserve(list.Len());
+    var all: List<String> = [];
+    for i in 0..<list.Len() {
+        let g = Between(src, if i == 0 then 0 else list[i - 1].End, list[i].Start, i == 0);
+        for c in g.Comments { edit all.Push(c.Text); }
+        edit gaps.Push(g);
+    }
+
+    // Ramas que se abrevian: qué se escribe en lugar de cada token. 0, lo suyo; 1, nada; 2, `(`; 3, `)`.
+    var instead: List<U8> = [];
+    edit instead.Reserve(list.Len());
+    for _ in list { edit instead.Push(0); }
+    for m in tree.Marks {
+        if m.Role != Role.Simple and m.Role != Role.Grouped { continue; }
+        let a = Find(list, I64(m.At));
+        let b = Find(list, I64(m.Close));
+        var said = false;
+        for i in a..=b { if not gaps[i].Comments.IsEmpty() { said = true; } }
+        if said { continue; }
+        let stop = I64(m.End);
+        // El final de la sentencia deja de contar.
+        at[stop] = at[stop].BitAnd(end.BitNot());
+        instead[a] = if m.Role == Role.Grouped then 2 else 1;
+        instead[b] = if m.Role == Role.Grouped then 3 else 1;
+        instead[a + 1] = 1;
+        instead[a + 2] = 1;
+        var i = b - 1;
+        while i >= a and list[i].Start >= stop { instead[i] = 1; i -= 1; }
+    }
+
+    var out: List<Out> = [];
+    edit out.Reserve(list.Len() + list.Len() / 8);
+    var open: List<Part> = [];
+    var owned: List<Bool> = [];
+    var waiting: List<Comment> = [];
+    for i in 0..<list.Len() {
+        let p = list[i];
+        edit waiting.Append(gaps[i].Comments);
+        if i + 1 == list.Len() { break; }
+        let here = at[p.Start];
+        let text = match instead[i] {
+            1 => { value: ""; },
+            2 => { value: "("; },
+            3 => { value: ")"; },
+            _ => { value: if here.BitAnd(drop) != 0 then "" else if here.BitAnd(semi) != 0 then ";" else (src.SliceBytes(p.Start, p.End)).Or(""); }
+        };
+        // El final de una sentencia sigue contando aunque su último token se quite.
+        let extra = if Has(at, p.End, end) then ";" else if Has(at, p.End, comma) then "," else "";
+        if not text.IsEmpty() {
+            let pointed = here.BitAnd(angle) != 0;
+            var own = here.BitAnd(body) != 0;
+            var part = Part.Word;
+            match text {
+                "{{" => {
+                    let block = own or here.BitAnd(inner) != 0;
+                    edit open.Push(if block then Part.BlockClose else Part.Close);
+                    edit owned.Push(block and own);
+                    part = if block then Part.BlockOpen else Part.Open;
+                },
+                "(" or "[" => { edit open.Push(Part.Close); edit owned.Push(false); part = Part.Open; },
+                "}}" or ")" or "]" => { part = (edit open.Pop()).Or(Part.Close); own = (edit owned.Pop()).Or(false); },
+                "<" => { if pointed { part = Part.Open; } },
+                ">" => { if pointed { part = Part.Close; } },
+                "," or ";" => { part = Part.Sep; },
+                "." or "..<" or "..=" => { part = Part.Tight; },
+                ":" or "?" => { part = Part.After; },
+                "@" => { part = Part.Before; },
+                "-" => { if here.BitAnd(unary) != 0 { part = Part.Before; } },
+                _ => {}
+            }
+            let first = here.BitAnd(decl.BitOr(bare)) != 0;
+            // Un separador nunca se aparta de lo que cierra: los comentarios van detrás.
+            var comments: List<Comment> = [];
+            if part != Part.Sep { comments = waiting; waiting = []; }
+            edit out.Push(Out(text, part, here.BitAnd(attach) != 0 or pointed, own, first or here.BitAnd(start) != 0, first, here.BitAnd(bare) != 0, gaps[i].Blank, move comments));
+        }
+        if not extra.IsEmpty() { edit out.Push(Out(extra, Part.Sep, false, false, false, false, false, false, [])); }
+    }
+    // Solo puede compartir línea con el código el primer comentario de cada hueco.
+    for k in 1..<waiting.Len() { waiting[k].Trailing = false; }
+    // Entre dos declaraciones hay una línea vacía, salvo que las dos ocupen una sola línea.
+    var had = false;
+    var before = false;
+    for k in 0..<out.Len() {
+        for j in 1..<out[k].Comments.Len() { out[k].Comments[j].Trailing = false; }
+        if not out[k].Decl { continue; }
+        if had and not (before and out[k].Bare) {
+            var own = -1;
+            var apart = out[k].Blank;
+            for j in 0..<out[k].Comments.Len() {
+                if not out[k].Comments[j].Trailing { if own < 0 { own = j; } if out[k].Comments[j].Blank { apart = true; } }
+            }
+            if not apart { if own >= 0 { out[k].Comments[own].Blank = true; } else { out[k].Blank = true; } }
+        }
+        had = true;
+        before = out[k].Bare;
+    }
+    return Sheet(move out, move waiting, move all, Bare(tree.Decls), None);
+}
+fn Has(at: view List<U32>, p: view I64, m: view U32) -> Bool { return at[p].BitAnd(m) != 0; }
+
+// Dónde estamos: un bloque o una lista entre paréntesis. `More`: la línea sigue a otra que cortó un comentario.
+// `Split`: sus elementos van en líneas propias, porque dentro hay un comentario.
+struct Frame { Indent: I64; More: Bool; Split: Bool; }
+struct Page { Text: String; Fresh: Bool; Frames: List<Frame>; }
+
+extend Page {
+    fn Put(self: edit, s: view String) { edit self.Text.Append(s); self.Fresh = false; }
+    fn Line(self: edit) { if not self.Fresh { edit self.Text.Append("\n"); self.Fresh = true; } }
+    fn Blank(self: edit) { edit self.Line(); if not self.Text.IsEmpty() { edit self.Text.Append("\n"); } }
+    fn Indent(self: edit, n: view I64) { for _ in 0..<n { edit self.Put("    "); } }
+    fn Comment(self: edit, c: view Comment, indent: view I64, first: view Bool) {
+        if c.Trailing and not self.Fresh { edit self.Put(" "); } else {
+            edit self.Line();
+            if c.Blank and not first { edit self.Blank(); }
+            edit self.Indent(indent);
+        }
+        edit self.Put(c.Text);
+        edit self.Line();
+    }
+}
+
+fn Written(out: view List<Out>, rest: view List<Comment>) -> String {
+    // Qué listas se parten: las que llevan un comentario directamente dentro.
+    var split: List<Bool> = [];
+    var stack: List<I64> = [];
+    for i in 0..<out.Len() {
+        edit split.Push(false);
+        if not out[i].Comments.IsEmpty() and not stack.IsEmpty() { let top = stack[stack.Len() - 1]; split[top] = true; }
+        match out[i].Part {
+            Part.BlockOpen or Part.Open => { edit stack.Push(i); },
+            Part.BlockClose or Part.Close => { Drop(edit stack.Pop()); },
+            _ => {}
+        }
+    }
+    var p = Page("", true, [Frame(0, false, false)]);
+    var last = Part.Sep;
+    var lastOwn = false;
+    var lastComma = false;
+    for i in 0..<out.Len() {
+        let part = out[i].Part;
+        let some = i > 0;
+        let closes = part == Part.Close or part == Part.BlockClose;
+        let afterOpen = some and last == Part.Open;
+        let afterBlock = some and last == Part.BlockOpen;
+        // Un comentario a mitad de algo deja el resto en otra línea, con más sangría.
+        let hangs = not (out[i].Own or (some and lastOwn and out[i].Text == "else"));
+        var t = p.Frames.Len() - 1;
+        if out[i].Start or closes or afterBlock { p.Frames[t].More = false; } else if not out[i].Comments.IsEmpty() {
+            p.Frames[t].More = hangs and not (p.Frames[t].Split and (afterOpen or (some and lastComma)));
+        }
+        let deep = p.Frames[t].Indent + (if p.Frames[t].More then 1 else 0);
+        let opened = afterBlock or (p.Frames[t].Split and afterOpen);
+        for k in 0..<out[i].Comments.Len() { edit p.Comment(out[i].Comments[k], deep, opened and k == 0); }
+        if closes {
+            let f = (edit p.Frames.Pop()).Or(Frame(0, false, false));
+            if (part == Part.BlockClose and not afterBlock) or f.Split { edit p.Line(); }
+        } else if out[i].Start {
+            edit p.Line();
+            if out[i].Blank and (not opened or not out[i].Comments.IsEmpty()) { edit p.Blank(); }
+        } else if opened { edit p.Line(); }
+        t = p.Frames.Len() - 1;
+        if out[i].Own { p.Frames[t].More = false; }
+        let here = p.Frames[t].Indent + (if p.Frames[t].More then 1 else 0);
+        if p.Fresh { edit p.Indent(here); } else if some and Space(last, part, out[i].Attach) { edit p.Put(" "); }
+        edit p.Put(out[i].Text);
+        if part == Part.BlockOpen or part == Part.Open {
+            edit p.Frames.Push(Frame(here + (if part == Part.BlockOpen or split[i] then 1 else 0), false, split[i] and part == Part.Open));
+        }
+        last = part;
+        lastOwn = out[i].Own;
+        lastComma = part == Part.Sep and out[i].Text == ",";
+    }
+    for c in rest { edit p.Comment(c, 0, false); }
+    edit p.Line();
+    return p.Text;
+}
+
+fn Space(a: view Part, b: view Part, attached: view Bool) -> Bool {
+    if a == Part.Open or a == Part.Tight or a == Part.Before { return false; }
+    return match b {
+        Part.Sep or Part.Tight or Part.After or Part.Close => { value: false; },
+        Part.BlockClose => { value: a != Part.BlockOpen; },
+        Part.Open => { value: not attached; },
+        _ => { value: true; }
+    };
+}

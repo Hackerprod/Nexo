@@ -59,3 +59,11 @@ pub fn main(path: &str, src: &str, quiet: bool) {
     print!("{}", c.dump());
     for e in &c.errors { println!("error {}:{}-{} {} {} | {}", c.files[e.file as usize].0, e.start, e.end, e.code, e.msg, e.help.as_deref().unwrap_or("")); }
 }
+/// `nexo formato archivo.n`: lo que da el formateador, o el error.
+pub fn format(src: &str, quiet: bool) {
+    match crate::fmt::format(0, src.strip_prefix('\u{feff}').unwrap_or(src)) {
+        Ok(f) => if !quiet { print!("{}", f.text); if f.text.is_empty() { println!(); } },
+        Err(crate::fmt::Fail::Syntax(e)) => println!("error {}-{} {} {} | {}", e.start, e.end, e.code, e.msg, e.help.as_deref().unwrap_or("")),
+        Err(crate::fmt::Fail::Changed) => println!("cambia"),
+    }
+}

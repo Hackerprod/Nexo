@@ -1,4 +1,4 @@
-// Analizador sintáctico: el de `parse.rs`, sin las marcas del formateador ni los contratos que faltan.
+// Analizador sintáctico: el de `parse.rs`, sin los contratos que faltan.
 use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, BinOp, Block, Bound, CallBound, Calls, CapKind, Capture, Closure, Decl, Expr, ExprKind, Field, FnDecl, Generic, Ident, JsonField, Members, Mode, ModeType, Op, Param, PatKind, Pattern, Provenance, Retain, Span, Stmt, StmtKind, StorageAttr, StrPart, TestSpec, Type, TypeKind, UseItem, Variant, With};
 use super.diag;
 use super.diag.Diag;
@@ -12,18 +12,57 @@ const asyncOps: List<String> = comptime ["create", "resume", "cancel", "drop"];
 @derive(PartialEq)
 enum Contract { Fn, Async, Closure, Bound, Work }
 
-struct Parser { File: U32; Toks: List<Token>; I: I64; Depth: I64; Loose: Bool; Bad: List<Diag>; }
+// Lo que el texto no dice por sí solo y el formateador necesita: qué papel tiene un token.
+@derive(PartialEq)
+pub enum Role {
+    // `{` de un bloque: su contenido va en líneas propias. `Body` es el cuerpo de la sentencia o declaración; `Inner` está dentro de una expresión.
+    Body, Inner,
+    // `(`, `[` o `<` pegados a lo anterior.
+    Attach,
+    // `<` o `>` de argumentos de tipo. `>=` puede empezar por un cierre.
+    Angle,
+    // `-` de signo.
+    Unary,
+    // Empieza una sentencia, un miembro, una variante, un brazo o un atributo.
+    Start,
+    // Empieza una declaración de módulo, con cuerpo o sin él.
+    Decl, BareDecl,
+    // Aquí acaba (posición final de un token) algo que lleva `;` y no lo tiene escrito.
+    End,
+    // Aquí acaba un brazo sin coma y detrás viene otro.
+    Comma,
+    // Separador que sobra.
+    Drop,
+    // `,` de un campo, que se escribe `;`.
+    Semi,
+    // `{` de una rama que solo entrega un valor. Con `Grouped`, sin llaves necesita paréntesis.
+    Simple, Grouped
+}
+// `Close` y `End` son de `Simple` y `Grouped`: dónde está su `}` y dónde acaba el valor.
+pub struct Mark { pub At: U32; pub Role: Role; pub Close: U32; pub End: U32; }
 
-pub struct Parsed { pub Decls: List<Decl>; pub Bad: List<Diag>; }
+struct Parser { File: U32; Toks: List<Token>; I: I64; Depth: I64; Loose: Bool; Bad: List<Diag>; Marks: List<Mark>; }
+
+pub struct Parsed { pub Decls: List<Decl>; pub Bad: List<Diag>; pub Marks: List<Mark>; }
 
 // Lo que se entiende y todos los errores, en orden.
 pub fn ParseAll(file: view U32, toks: move List<Token>) -> Parsed with no_io {
-    var p = Parser(file, move toks, 0, 0, false, []);
+    var p = Parser(file, move toks, 0, 0, false, [], []);
     var out: List<Decl> = [];
     while not p.AtEof() {
         let from = p.I;
+        let start = p.Start();
         match edit p.Decl() {
-            Ok(move d) => { edit out.Push(move d); },
+            Ok(move d) => {
+                let bare = match d {
+                    Decl.Fn(f) => { value: f.Body.IsNone(); },
+                    Decl.Adt(a) => { value: match a.Body { AdtBody.Handle(_) => { value: true; }, _ => { value: false; } }; },
+                    Decl.Trait(_, _, _, _) or Decl.Impl(_, _, _, _) or Decl.Extend(_, _) => { value: false; },
+                    _ => { value: true; }
+                };
+                edit p.MarkAt(start, if bare then Role.BareDecl else Role.Decl);
+                edit out.Push(move d);
+            },
             Err(move e) => {
                 edit p.Bad.Push(move e);
                 p.Depth = 0;
@@ -33,7 +72,7 @@ pub fn ParseAll(file: view U32, toks: move List<Token>) -> Parsed with no_io {
         }
     }
     edit p.Bad.SortBy(fn(e: view) { return e.Start; });
-    return Parsed(move out, p.Bad);
+    return Parsed(move out, p.Bad, p.Marks);
 }
 
 fn Show(t: view Tok) -> String {
@@ -152,7 +191,16 @@ extend Parser {
     fn Dup(self: view, n: view Ident, what: view String) -> Diag {
         return self.At(n.Span, if what == "método" then "NX-E1322" else if what == "captura" then "NX-E1102" else "NX-E0104", "{what} `{n.Name}` repetido");
     }
-    fn NeedOpen(self: edit) -> Result<(), Diag> {
+    fn MarkAt(self: edit, at: view U32, r: view Role) { edit self.Marks.Push(Mark(at, r, 0, 0)); }
+    // Marca el token en el que estamos.
+    fn Mark(self: edit, r: view Role) { let at = self.Start(); edit self.MarkAt(at, r); }
+    fn EndHere(self: edit, r: view Role) { let at = self.PrevEnd(); edit self.MarkAt(at, r); }
+    fn NeedAttached(self: edit) -> Result<(), Diag> { edit self.Mark(Role.Attach); return edit self.Need("("); }
+    // Una coma justo antes del cierre sobra.
+    fn Trailing(self: edit, close: view String) { if self.Is(",") and self.IsAhead(1, close) { edit self.Mark(Role.Drop); } }
+    fn NeedOpen(self: edit) -> Result<(), Diag> { return edit self.NeedOpenAs(Role.Body); }
+    fn NeedOpenAs(self: edit, role: view Role) -> Result<(), Diag> {
+        edit self.Mark(role);
         let r = edit self.Need("{{");
         if r.IsErr() and self.Is("=>") { return Helped(move r, noArrow); }
         return move r;
@@ -168,6 +216,7 @@ extend Parser {
     }
     // Cierra argumentos de tipo; parte `>=` si hace falta.
     fn CloseAngle(self: edit) -> Result<(), Diag> {
+        edit self.Mark(Role.Angle);
         if self.Is(">=") {
             let i = self.I;
             self.Toks[i].Tok = Tok.Sym("=");
@@ -179,7 +228,7 @@ extend Parser {
     fn Terminator(self: edit) -> Result<(), Diag> {
         if edit self.Eat(";") { return Ok(()); }
         if self.Loose and self.AtEof() { return Ok(()); }
-        if self.Toks[self.I].Nl and not self.AtEof() { return Ok(()); }
+        if self.Toks[self.I].Nl and not self.AtEof() { edit self.EndHere(Role.End); return Ok(()); }
         let d = self.At(self.Here(), "NX-E0005", "falta `;` o un salto de línea antes de {Show(self.Toks[self.I].Tok)}");
         if self.Is("=>") { return Err((move d).With(noArrow)); }
         if self.Is("{{") and self.I > 0 {
@@ -190,7 +239,7 @@ extend Parser {
         return Err(move d);
     }
     // En una declaración de módulo, el final del archivo también termina.
-    fn TerminatorEof(self: edit) -> Result<(), Diag> { if self.AtEof() { return Ok(()); } return edit self.Terminator(); }
+    fn TerminatorEof(self: edit) -> Result<(), Diag> { if self.AtEof() { edit self.EndHere(Role.End); return Ok(()); } return edit self.Terminator(); }
     fn Enter(self: edit) -> Result<(), Diag> {
         self.Depth += 1;
         if self.Depth > maxDepth { return Err(self.At(self.Here(), "NX-E0003", "el código está anidado demasiado profundo")); }
@@ -213,10 +262,11 @@ extend Parser {
             if a.Name == "test" {
                 if test.IsSome() { return Err(self.Dup(a, "atributo")); }
                 test = Some(edit self.TestSpec(a)?);
+                edit self.Mark(Role.Start);
                 continue;
             }
             if a.Name == "json" { return Err(self.At(a.Span, "NX-E1404", "`@json` va encima de un campo").With("delante del `struct` va `@derive(JsonEncode, JsonDecode)`, y dentro, encima del campo, `@json(name: \"…\")` o `@json(skip)`")); }
-            edit self.Need("(")?;
+            edit self.NeedAttached()?;
             match a.Name {
                 "derive" => {
                     while true {
@@ -248,6 +298,7 @@ extend Parser {
                 _ => { return Err(self.At(a.Span, "NX-E0002", "no existe el atributo `@{a.Name}`")); }
             }
             edit self.Need(")")?;
+            edit self.Mark(Role.Start);
         }
         let public = edit self.EatKw("pub");
         let foreign = edit self.EatKw("unsafe");
@@ -388,6 +439,7 @@ extend Parser {
         edit self.NeedOpen()?;
         var fields: List<Field> = [];
         while not edit self.Eat("}}") {
+            edit self.Mark(Role.Start);
             let json = edit self.JsonField()?;
             let shown = edit self.EatKw("pub");
             let field = edit self.Ident(if json.IsSome() then "un campo" else "un campo o `}}`")?;
@@ -402,6 +454,7 @@ extend Parser {
                 edit self.Bad.Push(move d);
             }
             edit fields.Push(Field(field, shown, move ty, json));
+            if self.Is(",") or self.Is(";") { edit self.Mark(Role.Semi); } else { edit self.EndHere(Role.End); }
             if not (edit self.Eat(",") or edit self.Eat(";") or self.Is("}}") or self.Toks[self.I].Nl) { return Err(self.Expected("`;`, `,` o un salto de línea")); }
         }
         return Ok(Decl.Adt(AdtDecl(name, public, move generics, derives, storage, AdtBody.Struct(move fields))));
@@ -413,6 +466,7 @@ extend Parser {
         edit self.NeedOpen()?;
         var vs: List<Variant> = [];
         while not self.Is("}}") {
+            edit self.Mark(Role.Start);
             if self.Is("@") {
                 let t = self.Ahead(1);
                 return Err(self.At(Span(self.Toks[t].Start, self.Toks[t].End), "NX-E1404", "una variante no lleva atributos").With("`@json` va encima de un campo de un `struct`; en JSON, una variante se llama como en el programa"));
@@ -421,7 +475,8 @@ extend Parser {
             for x in vs { if x.Name.Name == v.Name { return Err(self.Dup(v, "variante")); } }
             var payload: List<Type> = [];
             var labels: List<Ident> = [];
-            if edit self.Eat("(") {
+            if self.Is("(") {
+                edit self.NeedAttached()?;
                 var told = false;
                 while true {
                     var label: Option<Ident> = None;
@@ -450,6 +505,7 @@ extend Parser {
                 edit self.Need(")")?;
             }
             edit vs.Push(Variant(v, move payload, move labels));
+            edit self.Trailing("}}");
             if not edit self.Eat(",") { break; }
         }
         edit self.Need("}}")?;
@@ -475,6 +531,7 @@ extend Parser {
         var out: List<FnDecl> = [];
         var types: List<Assoc> = [];
         while not edit self.Eat("}}") {
+            edit self.Mark(Role.Start);
             let start = self.Start();
             if assoc and self.Kw("type") {
                 edit self.Bump();
@@ -492,11 +549,12 @@ extend Parser {
             while edit self.Eat("@") {
                 let a = edit self.Ident("`extern` o `free`")?;
                 if a.Name == "test" { return Err(self.At(a.Span, "NX-E0002", "`@test` va delante de una función del módulo, no de un método")); }
-                edit self.Need("(")?;
+                edit self.NeedAttached()?;
                 if a.Name == "extern" { external = Some(edit self.PlainString()?); }
                 else if a.Name == "free" { free = Some(edit self.PlainString()?); }
                 else { return Err(self.Dup(a, "atributo no admitido aquí:")); }
                 edit self.Need(")")?;
+                edit self.Mark(Role.Start);
             }
             let public = edit self.EatKw("pub");
             if not self.Kw("fn") and not self.Kw("gen") and not self.Kw("async") { return Err(self.Expected("un método `fn` o `}}`")); }
@@ -539,7 +597,7 @@ extend Parser {
             }
             if out.IsSome() { return Err(self.Dup(a, "atributo")); }
             if not self.Is("(") or self.IsAhead(1, ")") { return Err(self.At(a.Span, "NX-E1404", "`@json` no dice qué hacer con el campo").With(show)); }
-            edit self.Need("(")?;
+            edit self.NeedAttached()?;
             var name: Option<Ident> = None;
             var skip: Option<Span> = None;
             while true {
@@ -563,11 +621,13 @@ extend Parser {
                     edit self.Bump();
                     name = Some(Ident(text, span));
                 }
+                edit self.Trailing(")");
                 if not edit self.Eat(",") or self.Is(")") { break; }
             }
             edit self.Need(")")?;
             match skip { Some(s) => { if name.IsSome() { return Err(self.At(s, "NX-E1404", "un campo que se deja fuera no tiene nombre en JSON").With("quita `name` o `skip`")); } }, None => {} }
             out = Some(JsonField(name, a.Span));
+            edit self.Mark(Role.Start);
         }
         return Ok(out);
     }
@@ -576,7 +636,7 @@ extend Parser {
         let show = "`@test(fails: \"motivo\")`, `@test(timeout: 5)` o `@test(memory: 200)`";
         var t = TestSpec(None, None, None, a.Span);
         if not self.Is("(") or self.IsAhead(1, ")") { return Err(self.At(a.Span, "NX-E0002", "`@test` solo hace falta para pedir algo más: una función `Test…` ya es una prueba").With("escribe {show}, o quítalo")); }
-        edit self.Need("(")?;
+        edit self.NeedAttached()?;
         while true {
             let n = edit self.Ident("una opción: `fails`, `timeout` o `memory`")?;
             if n.Name != "fails" and n.Name != "timeout" and n.Name != "memory" { return Err(self.At(n.Span, "NX-E0002", "`@test` no tiene la opción `{n.Name}`").With("valen {show}")); }
@@ -606,6 +666,7 @@ extend Parser {
                 t.Memory = Some(v);
                 edit self.Bump();
             }
+            edit self.Trailing(")");
             if not edit self.Eat(",") or self.Is(")") { break; }
         }
         edit self.Need(")")?;
@@ -613,7 +674,7 @@ extend Parser {
     }
 
     fn Params(self: edit, closure: view Bool) -> Result<List<Param>, Diag> {
-        edit self.Need("(")?;
+        edit self.NeedAttached()?;
         var out: List<Param> = [];
         if edit self.Eat(")") { return Ok(out); }
         while true {
@@ -653,7 +714,7 @@ extend Parser {
                 return Err((move d).With(if k == last then "júntalos: `{word.Name}(a, b)`" else "el orden es `from`, `result_from`, `retains` y después `with`"));
             }
             last = k;
-            edit self.Need("(")?;
+            edit self.NeedAttached()?;
             if k == 2 {
                 let what = edit self.Origin()?;
                 Helped(edit self.Need(","), "dice qué se guarda y dónde: `retains(valor, in: lista)`")?;
@@ -687,12 +748,13 @@ extend Parser {
             while not self.Is("}}") {
                 let op = edit self.Ident("una operación: `call`")?;
                 if not ["create", "copy", "call", "resume", "cancel", "drop"].Contains(op.Name) { return Err(self.At(op.Span, "NX-E0002", "no existe la operación `{op.Name}`").With("se escribe `with {{ call(no_io) }}`")); }
-                edit self.Need("(")?;
+                edit self.NeedAttached()?;
                 let list = edit self.Restrictions()?;
                 edit self.Need(")")?;
                 for x in ops { if x.Name.Name == op.Name { return Err(self.At(op.Span, "NX-E0417", "`{op.Name}` está dos veces")); } }
                 if op.Name == (if work then "resume" else "call") { items = list; }
                 edit ops.Push(Op(op, move list));
+                edit self.Trailing("}}");
                 if not edit self.Eat(",") { break; }
             }
             edit self.Need("}}")?;
@@ -733,7 +795,9 @@ extend Parser {
 
     fn Generics(self: edit) -> Result<List<Generic>, Diag> {
         var out: List<Generic> = [];
-        if not edit self.Eat("<") { return Ok(out); }
+        if not self.Is("<") { return Ok(out); }
+        edit self.Mark(Role.Angle);
+        edit self.Bump();
         while true {
             let name = edit self.Ident("un parámetro de tipo")?;
             for g in out { if g.Name.Name == name.Name { return Err(self.Dup(name, "parámetro de tipo")); } }
@@ -752,7 +816,7 @@ extend Parser {
             if (self.Word("Call") or self.Word("CallMut") or self.Word("CallOnce")) and self.IsAhead(1, "(") {
                 let calls = if self.Word("CallMut") then Calls.Edit else if self.Word("CallOnce") then Calls.Once else Calls.Many;
                 edit self.Bump();
-                edit self.Need("(")?;
+                edit self.NeedAttached()?;
                 var params: List<ModeType> = [];
                 var names: List<Option<Ident>> = [];
                 if not self.Is(")") {
@@ -828,7 +892,9 @@ extend Parser {
         } else {
             let p = edit self.Path()?;
             var args: List<Type> = [];
-            if edit self.Eat("<") {
+            if self.Is("<") {
+                edit self.Mark(Role.Angle);
+                edit self.Bump();
                 while true { edit args.Push(edit self.TypeArg()?); if not edit self.Eat(",") { break; } }
                 edit self.CloseAngle()?;
             }
@@ -841,6 +907,7 @@ extend Parser {
     fn Work(self: edit) -> Result<TypeKind, Diag> {
         let from = self.Start();
         edit self.Bump();
+        edit self.Mark(Role.Angle);
         if not edit self.Eat("<") { return Err(self.Expected("`<`, y detrás lo que dará el trabajo: `(Future<I64> with {{ … }})`")); }
         let arg = edit self.TypeArg()?;
         edit self.CloseAngle()?;
@@ -870,7 +937,7 @@ extend Parser {
         var kind = TypeKind.Unit;
         match number {
             Some(n) => {
-                if minus { edit self.Bump(); }
+                if minus { edit self.Mark(Role.Unary); edit self.Bump(); }
                 edit self.Bump();
                 kind = TypeKind.Int(minus, n);
             },
@@ -885,15 +952,17 @@ extend Parser {
 
     // ---- Sentencias ----
 
-    fn Block(self: edit) -> Result<Block, Diag> {
+    fn Block(self: edit) -> Result<Block, Diag> { return edit self.BlockAs(Role.Body); }
+    fn BlockAs(self: edit, role: view Role) -> Result<Block, Diag> {
         edit self.Enter()?;
         let start = self.Start();
-        edit self.NeedOpen()?;
+        edit self.NeedOpenAs(role)?;
         var stmts: List<Stmt> = [];
         while true {
-            while edit self.Eat(";") {}
+            while self.Is(";") { edit self.Mark(Role.Drop); edit self.Bump(); }
             if edit self.Eat("}}") { break; }
             if self.AtEof() { return Err(self.Expected("`}}`")); }
+            edit self.Mark(Role.Start);
             if not self.Loose and self.DeclAt(self.I) {
                 return Err(self.At(self.Here(), "NX-E0002", "aquí empieza otra declaración y sigue abierto el bloque de antes").With("falta una `}}` antes, o sobra una `{{`. Dentro de una función no se declaran otras: sácala fuera, o guarda una closure con `let`"));
             }
@@ -962,7 +1031,7 @@ extend Parser {
             "match" => {
                 edit self.Bump();
                 let e = edit self.Expr()?;
-                return Ok(StmtKind.Match(move e, edit self.Arms()?));
+                return Ok(StmtKind.Match(move e, edit self.Arms(Role.Body)?));
             },
             "{{" => { return Ok(StmtKind.Block(edit self.Block()?)); },
             "region" => { return edit self.RegionStmt(); },
@@ -1035,7 +1104,7 @@ extend Parser {
     fn RegionStmt(self: edit) -> Result<StmtKind, Diag> {
         edit self.Bump();
         let name = edit self.Ident("el nombre de la región")?;
-        edit self.Need("(")?;
+        edit self.NeedAttached()?;
         if not edit self.EatWord("capacity") { return Err(self.Expected("`capacity: bytes`")); }
         edit self.Need(":")?;
         let capacity = edit self.Expr()?;
@@ -1048,15 +1117,17 @@ extend Parser {
             if n.Name != "local" and n.Name != "migrable" { return Err(self.At(n.Span, "NX-E0002", "no existe el ejecutor `{n.Name}`").With("`local` reparte el tiempo de este hilo; `migrable` puede usar otros")); }
             executor = Some(n);
         }
+        edit self.Trailing(")");
         let _comma = edit self.Eat(",");
         edit self.Need(")")?;
         return Ok(StmtKind.Region(name, move capacity, executor, edit self.Block()?));
     }
 
-    fn Arms(self: edit) -> Result<List<Arm>, Diag> {
-        edit self.NeedOpen()?;
+    fn Arms(self: edit, role: view Role) -> Result<List<Arm>, Diag> {
+        edit self.NeedOpenAs(role)?;
         var out: List<Arm> = [];
         while not edit self.Eat("}}") {
+            edit self.Mark(Role.Start);
             let start = self.Start();
             let pat = edit self.Pattern()?;
             var guard: Option<Expr> = None;
@@ -1076,6 +1147,8 @@ extend Parser {
                 body = Block([], self.Span(at));
             }
             edit out.Push(Arm(move pat, move guard, move body, self.Span(start)));
+            edit self.Trailing("}}");
+            if not self.Is(",") and not self.Is("}}") { edit self.EndHere(Role.Comma); }
             if not edit self.Eat(",") and not self.Is("}}") and not self.Toks[self.I].Nl { return Err(self.Expected("`,` o `}}`")); }
         }
         return Ok(move out);
@@ -1111,7 +1184,9 @@ extend Parser {
         if edit self.EatWord("_") { return Ok(PatKind.Any); }
         if edit self.EatKw("true") { return Ok(PatKind.Bool(true)); }
         if edit self.EatKw("false") { return Ok(PatKind.Bool(false)); }
-        if edit self.Eat("-") {
+        if self.Is("-") {
+            edit self.Mark(Role.Unary);
+            edit self.Bump();
             match self.Number() { Some(n) => { edit self.Bump(); return Ok(PatKind.Int(true, n)); }, None => { return Err(self.Expected("un número")); } }
         }
         if edit self.Eat("(") {
@@ -1128,7 +1203,8 @@ extend Parser {
         }
         if not self.NameAhead(0) and not self.Kw("self") and not self.Kw("super") and not self.Kw("package") { return Err(self.Expected("un patrón")); }
         let p = edit self.Path()?;
-        if edit self.Eat("(") {
+        if self.Is("(") {
+            edit self.NeedAttached()?;
             var args: List<Pattern> = [];
             while true {
                 if self.IsAhead(1, ":") {
@@ -1157,14 +1233,14 @@ extend Parser {
                 let d = self.Expected("`then`");
                 return Err(if self.Is("{{") then d.With("un `if` que da un valor no lleva llaves: `if a > b then a else b`") else d);
             }
-            let yes = edit self.Branch()?;
+            let yes = edit self.Branch(false)?;
             edit self.NeedKw("else")?;
             // `… else if …`: otra elección, sin paréntesis.
-            let no = if self.Kw("if") then ValueOf(edit self.Expr()?) else edit self.Branch()?;
+            let no = if self.Kw("if") then ValueOf(edit self.Expr()?) else edit self.Branch(true)?;
             kind = ExprKind.If(Single(move c), move yes, move no);
         } else if edit self.EatKw("match") {
             let c = edit self.Expr()?;
-            kind = ExprKind.Match(Single(move c), edit self.Arms()?);
+            kind = ExprKind.Match(Single(move c), edit self.Arms(Role.Inner)?);
         } else {
             let e = edit self.OrExpr()?;
             self.Depth -= 1;
@@ -1173,8 +1249,26 @@ extend Parser {
         self.Depth -= 1;
         return Ok(self.Mk(start, move kind));
     }
-    fn Branch(self: edit) -> Result<Block, Diag> {
-        if self.Is("{{") { return edit self.Block(); }
+    fn Branch(self: edit, last: view Bool) -> Result<Block, Diag> {
+        if self.Is("{{") {
+            let at = self.I;
+            let open = self.Start();
+            let b = edit self.BlockAs(Role.Inner)?;
+            let named = match self.Toks[at + 1].Tok { Tok.Name(n) => { value: n == "value"; }, _ => { value: false; } };
+            if named and b.Stmts.Len() == 1 {
+                match b.Stmts[0].Kind {
+                    StmtKind.Value(e) => {
+                        let chained = match e.Kind { ExprKind.If(_, _, _) => { value: true; }, _ => { value: false; } };
+                        if not (last and chained) {
+                            let group = self.Toks[at + 3].Tok == Tok.Kw("if") or self.Toks[at + 3].Tok == Tok.Kw("match");
+                            edit self.Marks.Push(Mark(open, if group then Role.Grouped else Role.Simple, self.Toks[self.I - 1].Start, e.Span.End));
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            return Ok(move b);
+        }
         return Ok(ValueOf(edit self.OrExpr()?));
     }
     // Pasa el signo de una operación y dice dónde está.
@@ -1265,6 +1359,7 @@ extend Parser {
         if self.Is("-") or self.Kw("not") {
             edit self.Enter()?;
             let neg = self.Is("-");
+            if neg { edit self.Mark(Role.Unary); }
             edit self.Bump();
             let e = Single(edit self.NegExpr()?);
             self.Depth -= 1;
@@ -1314,7 +1409,9 @@ extend Parser {
             if edit self.Eat(".") {
                 let n = edit self.Ident("un campo o un método")?;
                 e = self.Mk(start, ExprKind.Field(Single(move e), n));
-            } else if edit self.Eat("[") {
+            } else if self.Is("[") {
+                edit self.Mark(Role.Attach);
+                edit self.Bump();
                 let i = edit self.Expr()?;
                 edit self.Need("]")?;
                 e = self.Mk(start, ExprKind.Index(Single(move e), Single(move i)));
@@ -1335,22 +1432,26 @@ extend Parser {
         let i = self.I;
         let depth = self.Depth;
         let saved = self.Toks[i..<(if i + 64 < self.Toks.Len() then i + 64 else self.Toks.Len())];
+        let marks = self.Marks.Len();
+        edit self.Mark(Role.Angle);
         edit self.Bump();
         var out: List<Type> = [];
         while true {
             match edit self.TypeArg() { Ok(move t) => { edit out.Push(move t); }, Err(_) => { break; } }
             if edit self.Eat(",") { continue; }
+            edit self.Mark(Role.Angle);
             if not edit self.Eat(">") { break; }
             for s in ["(", ".", ";", ",", ")", "]", "}}"] { if self.Is(s) { return Some(move out); } }
             break;
         }
         for k in 0..<saved.Len() { self.Toks[i + k] = saved[k]; }
+        while self.Marks.Len() > marks { Drop(edit self.Marks.Pop()); }
         self.I = i;
         self.Depth = depth;
         return None;
     }
     fn Args(self: edit) -> Result<List<Arg>, Diag> {
-        edit self.Need("(")?;
+        edit self.NeedAttached()?;
         var out: List<Arg> = [];
         if edit self.Eat(")") { return Ok(move out); }
         var named = false;
@@ -1397,7 +1498,7 @@ extend Parser {
                 match move p {
                     Part.Text(move s) => { edit out.Push(StrPart.Text(move s)); },
                     Part.Hole(move toks) => {
-                        var sub = Parser(self.File, move toks, 0, self.Depth, false, []);
+                        var sub = Parser(self.File, move toks, 0, self.Depth, false, [], []);
                         let e = edit sub.Expr()?;
                         for d in sub.Bad { edit self.Bad.Push(d); }
                         if not sub.AtEof() { return Err(sub.Expected("`}}`").With("si la `{{` era una llave normal del texto, se escribe `{{{{`, y la de cierre, `}}}}`")); }
@@ -1448,6 +1549,7 @@ extend Parser {
                 let n = edit self.PathHead()?;
                 for c in v { if c.Name.Name == n.Name { return Err(self.Dup(n, "captura")); } }
                 edit v.Push(Capture(k, n));
+                edit self.Trailing("]");
                 if not edit self.Eat(",") { break; }
             }
             edit self.Need("]")?;
@@ -1458,7 +1560,7 @@ extend Parser {
         if edit self.Eat("->") { ret = Some(edit self.Type()?); }
         let origins = edit self.Provenance()?;
         let with_ = edit self.WithClause(if isAsync then Contract.Async else Contract.Closure, false)?;
-        return Ok(Closure(move captures, move params, move ret, move origins, move with_, isAsync, edit self.Block()?));
+        return Ok(Closure(move captures, move params, move ret, move origins, move with_, isAsync, edit self.BlockAs(Role.Inner)?));
     }
 }
 fn Named(e: view Expr) -> Bool { return match e.Kind { ExprKind.Name(_) => { value: true; }, ExprKind.Field(_, _) => { value: true; }, _ => { value: false; } }; }
