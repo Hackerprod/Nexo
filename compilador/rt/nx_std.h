@@ -657,9 +657,18 @@ static inline int64_t nx_console_write(const nx_str *s, bool line) {
     if (nx_interactive()) nx_out_flush();
     return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
 }
+/* Una línea sale de una vez: así no se mezcla con la de otro hilo ni con la de otro programa que escriba en el mismo sitio. */
 static inline int64_t nx_console_write_error(const nx_str *s) {
-    nx_err_bytes(nx_str_p(s), nx_str_n(s));
-    nx_err_bytes("\n", 1);
+    char line[1024];
+    const nx_i64 n = nx_str_n(s);
+    if (n < (nx_i64)sizeof line) {
+        if (n) memcpy(line, nx_str_p(s), (size_t)n);
+        line[n] = '\n';
+        nx_err_bytes(line, n + 1);
+    } else {
+        nx_err_bytes(nx_str_p(s), n);
+        nx_err_bytes("\n", 1);
+    }
     return nx_out_failed() || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
 }
 /* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
