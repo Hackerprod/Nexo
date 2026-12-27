@@ -51,3 +51,4 @@ pub mod toolchain;
 pub mod trust;
 pub mod types;
 pub mod vivo;
+pub mod volcado;

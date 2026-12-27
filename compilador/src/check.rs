@@ -284,6 +284,8 @@ pub struct Checker {
     pub derived: Vec<crate::derive::Expansion>,
     /// Ya se repartieron las tablas en columnas: los campos de una son esos.
     pub physical: bool,
+    /// Para comparar (`volcado.rs`): se queda antes de rematar las funciones.
+    pub stop: bool,
     /// El nombre de cada región abierta en el programa, por su número.
     pub regions: Vec<String>,
     index: Index,
@@ -440,7 +442,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), trust: None, foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, upgrades: vec![], derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None, gaps: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, upgrades: vec![], derived: vec![], stop: false, physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None, gaps: vec![],
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -574,6 +576,7 @@ impl Checker {
     pub fn finish(&mut self, want: Want) -> R<()> {
         let _t = part("rematar funciones");
         self.drain()?;
+        if self.stop { return Ok(()); }
         if self.errors.is_empty() { self.find_upgrades()?; }
         for (h, t, at) in std::mem::take(&mut self.looks) {
             if let Some(f) = self.hook(h, t) { self.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }

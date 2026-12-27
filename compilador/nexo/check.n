@@ -1,0 +1,1010 @@
+// Módulos, declaraciones, tipos e instancias: `src/check.rs`. Las firmas se recogen en `collect.n` y los cuerpos se bajan en `lower.n`.
+//
+// De un trozo a otro no va una referencia al comprobador guardada en un struct, porque en Nexo no se puede: va como parámetro `edit`.
+use super.ast;
+use super.ast.{AdtBody, AdtDecl, Assoc, Bound, Calls, CapKind, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Provenance, Span, Type, TypeKind, UseItem};
+use super.diag;
+use super.diag.Diag;
+use super.ir;
+use super.ir.{IntKind, Num};
+use super.lex;
+use super.parse;
+use super.types;
+use super.types.{CallRule, Cap, Excess, Fixed, Flow, Moded, NoFlow, Origin, RBound, Retained, Ty, Types};
+use std.shared.{Shared};
+
+pub mod collect;
+pub mod lower;
+pub mod own;
+pub mod loans;
+
+// `Nothing`: no hay nada con ese nombre.
+@derive(PartialEq, Format)
+pub enum Item { Module(I64), Fn(I64), Adt(I64), Const(I64), Alias(I64), Trait(I64), Variant(I64, I64), Nothing }
+pub struct Named { pub Item: Item; pub Public: Bool; }
+pub struct Used { pub In: I64; pub Public: Bool; pub Item: UseItem; }
+pub struct Source { pub Name: String; pub Text: String; }
+pub struct Module { pub Name: String; pub Parent: I64; pub File: U32; pub Items: Map<String, Named>; pub Uses: List<Used>; pub Foreign: Bool; }
+
+pub struct NameType { pub Name: String; pub Type: I64; }
+// Los parámetros genéricos de una declaración. `Kinds`: el tipo de los que son un valor constante, o -1.
+pub struct Owner { pub Names: List<String>; pub Bounds: List<List<RBound>>; pub Kinds: List<I64>; pub Extra: List<NameType>; }
+pub struct PSig { pub Name: String; pub Mode: Mode; pub Type: I64; pub Default: Option<Expr>; }
+pub struct Sig { pub Params: List<PSig>; pub Ret: I64; pub Flow: Flow; }
+pub struct FnInfo { pub Decl: Shared<FnDecl>; pub Module: I64; pub Owner: I64; pub Sig: Shared<Sig>; pub Prefix: String; }
+pub struct AdtInfo { pub Decl: Shared<AdtDecl>; pub Module: I64; pub Owner: I64; pub Parts: List<List<I64>>; pub Derives: List<Cap>; }
+pub struct AssocInfo { pub Name: String; pub Bounds: List<RBound>; }
+pub struct TraitInfo { pub Name: String; pub Module: I64; pub Public: Bool; pub Owner: I64; pub Methods: Map<String, I64>; pub Assoc: List<AssocInfo>; }
+// Un `extend` (`Trait` es -1) o un `impl`.
+pub struct Methods { pub Owner: I64; pub Type: I64; pub Module: I64; pub Trait: I64; pub Args: List<I64>; pub Assoc: List<I64>; pub Fns: Map<String, I64>; pub At: Span; }
+pub struct AliasInfo { pub Type: Shared<Type>; pub Module: I64; pub Found: I64; }
+pub struct ConstInfo { pub Type: I64; pub Value: Shared<Expr>; pub Module: I64; pub Name: String; pub At: Span; pub Func: I64; }
+
+@derive(PartialEq, Format)
+pub enum CapMode { Own, Ref }
+pub struct Captured { pub Name: String; pub Mode: CapMode; pub Type: I64; }
+pub struct ClosureInfo { pub Params: List<Moded>; pub Ret: I64; pub Caps: List<Captured>; pub Calls: Calls; pub Heavy: Bool; pub Func: I64; pub Flow: Flow; }
+
+pub enum Conf { Impl(I64, List<I64>), Bound(List<I64>), Builtin(List<I64>), No }
+extend Conf { pub fn IsNo(self: view) -> Bool with no_io { return match self { Conf.No => { value: true; }, _ => { value: false; } }; } }
+// Un método encontrado: su bloque, su función y los argumentos que ya se saben. Sin función, -1.
+pub struct Found { pub Block: I64; pub Fn: I64; pub Sol: List<I64>; }
+pub struct Extended { pub On: List<Found>; pub Off: List<I64>; }
+pub struct Static { pub Fn: I64; pub Owner: I64; pub Type: I64; }
+pub struct Callable { pub Params: List<Moded>; pub Ret: I64; pub Calls: Calls; }
+
+@derive(PartialEq, Hash)
+enum Shape { Any, List, Dyn, Adt(I64), Only(I64) }
+@derive(PartialEq, Hash)
+struct BlockKey { Trait: I64; Shape: Shape; }
+@derive(PartialEq, Hash)
+pub struct Instance { pub Fn: I64; pub Args: List<I64>; }
+@derive(PartialEq, Hash)
+pub struct Site { pub File: U32; pub Start: U32; pub End: U32; }
+@derive(PartialEq)
+struct Goal { Type: I64; Trait: I64; Args: List<I64>; }
+@derive(PartialEq, Hash)
+struct Lends { Type: I64; Open: Bool; }
+pub enum Chosen { Trait(I64, List<I64>), Own(I64) }
+struct Work { What: Instance; Id: I64; }
+pub struct ModDecl { pub In: I64; pub Decl: Decl; }
+pub struct Env { pub Module: I64; pub Names: List<NameType>; }
+
+pub struct Lang { pub Iterator: I64; pub Suspend: I64; pub Resource: I64; pub Neg: I64; pub Index: I64; pub Ops: List<I64>; pub Caps: List<I64>; }
+
+// Lo que la bajada recuerda entre una función genérica y sus instancias.
+pub struct Checker {
+    pub Files: List<Source>;
+    pub Library: List<Source>;
+    pub Modules: List<Module>;
+    pub Types: Types;
+    pub Owners: List<Owner>;
+    pub Fns: List<FnInfo>;
+    pub Adts: List<AdtInfo>;
+    pub Traits: List<TraitInfo>;
+    pub Consts: List<ConstInfo>;
+    pub Defaults: Map<Moment, I64>;
+    pub Aliases: List<AliasInfo>;
+    pub Methods: List<Methods>;
+    pub Closures: List<ClosureInfo>;
+    // Una función por hacer va como una lista vacía.
+    pub Funcs: List<List<ir.Func>>;
+    pub Instances: Map<Instance, I64>;
+    Queue: List<Work>;
+    Next: I64;
+    pub Errors: List<Diag>;
+    pub Beyond: List<Diag>;
+    pub Option: I64;
+    pub Result: I64;
+    pub Shared: I64;
+    pub Array: I64;
+    pub Lang: Lang;
+    AliasStack: List<I64>;
+    Active: List<List<Activated>>;
+    pub Chosen: Map<Site, Chosen>;
+    pub Spoken: Map<Site, I64>;
+    pub Needs: List<Instance>;
+    pub Operands: Map<Site, List<List<I64>>>;
+    Goals: List<Goal>;
+    pub Broken: Map<I64, Bool>;
+    Blocks: Map<BlockKey, List<I64>>;
+    AllBlocks: Map<I64, List<I64>>;
+    BlockOf: Map<I64, I64>;
+    TraitOf: Map<I64, I64>;
+    NamedIn: Map<String, List<I64>>;
+    Weights: Map<I64, I64>;
+    LendsOf: Map<Lends, Bool>;
+    Fresh: List<Instance>;
+    Fresher: Bool;
+}
+struct Activated { Module: I64; Type: I64; }
+@derive(PartialEq, Hash)
+pub struct Moment { pub Fn: I64; pub Param: I64; }
+
+pub const prelude: I64 = comptime 0;
+pub const root: I64 = comptime 1;
+const maxWeight: I64 = comptime 100000;
+
+pub fn New(library: move List<Source>) -> Checker with no_io {
+    return Checker([], move library, [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [],
+        NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false);
+}
+
+pub fn ModeName(m: view Mode) -> String with no_io { return match m { Mode.View => { value: "view"; }, Mode.Edit => { value: "edit"; }, Mode.Move => { value: "move"; } }; }
+pub fn Nones(n: view I64) -> List<I64> with no_io { var out: List<I64> = []; for _ in 0..<n { edit out.Push(-1); } return out; }
+pub fn IsPath(t: view Type, n: view I64) -> Bool with no_io { return match t.Kind { TypeKind.Path(p, _) => { value: p.Len() == n; }, _ => { value: false; } }; }
+pub fn Range(a: view Span, b: view Span) -> Span with no_io { return Span(a.Start, b.End); }
+
+// Los tipos con nombre propio del lenguaje.
+pub fn Builtin(n: view String) -> Option<Ty> with no_io {
+    match n {
+        "Bool" => { return Some(Ty.Bool); },
+        "F32" => { return Some(Ty.F32); },
+        "F64" => { return Some(Ty.F64); },
+        "String" => { return Some(Ty.String); },
+        "MockResource" or "MockBlockingResource" or "RawSocket" or "RawFile" or "RawDir" or "RawProcess" => { return Some(Ty.Resource(n)); },
+        _ => {}
+    }
+    for k in ir.kinds { if k.Name() == n { return Some(Ty.Int(k)); } }
+    return None;
+}
+
+// Se escribe tal cual donde haga falta: no hay nada que calcular.
+pub fn IsLiteral(e: view Expr) -> Bool with no_io {
+    match e.Kind {
+        ExprKind.Int(_) or ExprKind.Float(_) or ExprKind.Bool(_) or ExprKind.Unit => { return true; },
+        ExprKind.Str(ps) => { for p in ps { match p { ast.StrPart.Hole(_) => { return false; }, _ => {} } } return true; },
+        ExprKind.Neg(x) => { return match x[0].Kind { ExprKind.Int(_) or ExprKind.Float(_) => { value: true; }, _ => { value: false; } }; },
+        ExprKind.List(v) => { return v.IsEmpty(); },
+        ExprKind.Name(n) => { return n == "None"; },
+        _ => { return false; }
+    }
+}
+
+extend Checker {
+    pub fn Diag(self: view, m: view I64, s: view Span, code: view String, msg: view String) -> Diag with no_io { return Diag(self.Modules[m].File, s.Start, s.End, code, msg, None); }
+    // Lo que este trozo del compilador todavía no sabe mirar: no es un error del programa.
+    pub fn Outside(self: view, m: view I64, s: view Span, what: view String) -> Diag with no_io { return self.Diag(m, s, "NX-FUERA", what); }
+    pub fn Fail(self: edit, e: move Diag) with no_io { if e.Code == "NX-FUERA" { edit self.Beyond.Push(move e); } else { edit self.Errors.Push(move e); } }
+
+    // ---- Carga ----
+
+    pub fn NewModule(self: edit, name: view String, parent: view I64, path: view String, text: view String, decls: edit List<ModDecl>) -> I64 with no_io {
+        // La marca que ponen algunos editores de Windows al guardar en UTF-8 no es parte del texto.
+        let marked = text.ByteLen() > 2 and text.ByteAt(0) == 239 and text.ByteAt(1) == 187 and text.ByteAt(2) == 191;
+        let src = if marked then (text.SliceBytes(3, text.ByteLen())).Or(text) else text;
+        let file = U32(self.Files.Len());
+        edit self.Files.Push(Source(path, src));
+        let id = self.Modules.Len();
+        edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false));
+        match lex.LexAll(file, src) {
+            Ok(move toks) => {
+                let p = parse.ParseAll(file, move toks);
+                edit self.Errors.Append(p.Bad);
+                for d in p.Decls { edit decls.Push(ModDecl(id, d)); }
+            },
+            Err(bad) => { edit self.Errors.Append(bad); }
+        }
+        return id;
+    }
+    pub fn StdModule(self: view, name: view String) -> I64 with no_io { let full = "std.{name}"; for i in 0..<self.Modules.Len() { if self.Modules[i].Name == full { return i; } } return -1; }
+    pub fn LoadStd(self: edit, name: view String, decls: edit List<ModDecl>) -> I64 with no_io {
+        let m = self.StdModule(name);
+        if m >= 0 { return m; }
+        for i in 0..<self.Library.Len() {
+            if self.Library[i].Name == name { let text = self.Library[i].Text; return edit self.NewModule("std.{name}", -1, "std/{name}.n", text, edit decls); }
+        }
+        return -1;
+    }
+    fn LoadUsedStd(self: edit, decls: edit List<ModDecl>) -> Result<(), Diag> {
+        var i = 0;
+        while i < decls.Len() {
+            let d = decls[i];
+            i += 1;
+            match d.Decl {
+                Decl.Use(_, items) => {
+                    for it in items {
+                        if it.Path[0].Name != "std" { continue; }
+                        if it.Path.Len() < 2 { return Err(self.Diag(d.In, it.Path[0].Span, "NX-E0101", "importa un módulo concreto: `use std.console`")); }
+                        let n = it.Path[1];
+                        if edit self.LoadStd(n.Name, edit decls) < 0 {
+                            var names: List<String> = [];
+                            for x in self.Library { if x.Name != "prelude" { edit names.Push(x.Name); } }
+                            return Err(self.Diag(d.In, n.Span, "NX-E0101", "no existe el módulo `std.{n.Name}`").With("existen: {Joined(names, ", ")}"));
+                        }
+                        if beyond.Contains(n.Name) { return Err(self.Outside(d.In, n.Span, "std.{n.Name}")); }
+                    }
+                },
+                Decl.Fn(f) => { if f.IsAsync { return Err(self.Outside(d.In, f.Name.Span, "async")); } },
+                _ => {}
+            }
+        }
+        return Ok(());
+    }
+    // Comprueba un programa de un solo archivo, o con los módulos que ya estén en `decls`.
+    pub fn Run(self: edit, path: view String, text: view String) -> Result<(), Diag> with no_io {
+        var decls: List<ModDecl> = [];
+        Drop(edit self.LoadStd("prelude", edit decls));
+        Drop(edit self.NewModule("package", -1, path, text, edit decls));
+        for d in decls { match d.Decl { Decl.Mod(n, _, _, _) => { return Err(self.Outside(d.In, n.Span, "otro archivo")); }, _ => {} } }
+        match edit self.Errors.Pop() { Some(move e) => { return Err(move e); }, None => {} }
+        edit self.Define(move decls)?;
+        return edit self.Drain();
+    }
+    fn Define(self: edit, given: move List<ModDecl>) -> Result<(), Diag> {
+        var decls = move given;
+        edit self.LoadUsedStd(edit decls)?;
+        collect.Collect(edit self, move decls)?;
+        edit self.DefaultValues()?;
+        for k in 0..<self.Consts.Len() {
+            if IsLiteral(self.Consts[k].Value.Value) { continue; }
+            self.Consts[k].Func = self.Funcs.Len();
+            edit self.Funcs.Push([]);
+        }
+        for k in 0..<self.Consts.Len() { match lower.LowerConst(edit self, k) { Ok(_) => {}, Err(move e) => { edit self.Fail(move e); } } }
+        // Cada función se comprueba una vez con sus parámetros de tipo sin resolver.
+        for f in 0..<self.Fns.Len() {
+            let args = edit self.OwnParams(f);
+            if self.Fns[f].Decl.Value.Body.IsNone() { continue; }
+            if args.IsEmpty() { Drop(edit self.Instance(f, args)); } else { edit self.CheckGeneric(f, args); }
+        }
+        edit self.SettleNeeds();
+        return Ok(());
+    }
+    fn Drain(self: edit) -> Result<(), Diag> {
+        while self.Next < self.Queue.Len() {
+            let w = self.Queue[self.Next];
+            self.Next += 1;
+            let f = w.What.Fn;
+            if self.Funcs.Len() > 60000 {
+                return Err(self.Diag(self.Fns[f].Module, self.Fns[f].Decl.Value.Name.Span, "NX-E0003", "demasiadas instancias de funciones genéricas: ¿se llama a sí misma con tipos cada vez mayores?"));
+            }
+            if self.Broken.Has(f) { continue; }
+            match lower.LowerFn(edit self, f, w.What.Args, w.Id) {
+                Ok(move func) => { self.Funcs[w.Id] = [move func]; },
+                Err(move bad) => {
+                    var e = move bad;
+                    if not w.What.Args.IsEmpty() {
+                        var names: List<String> = [];
+                        for t in w.What.Args { edit names.Push(self.Name(t)); }
+                        e.Msg = "{e.Msg} (al usar `{self.Fns[f].Decl.Value.Name.Name}` con {Joined(names, ", ")})";
+                    }
+                    edit self.Fail(move e);
+                }
+            }
+        }
+        return Ok(());
+    }
+    // Un valor por defecto es una constante sin nombre: no depende de quien llama.
+    fn DefaultValues(self: edit) -> Result<(), Diag> {
+        for f in 0..<self.Fns.Len() {
+            let sig = self.Fns[f].Sig;
+            let m = self.Fns[f].Module;
+            for i in 0..<sig.Value.Params.Len() {
+                match sig.Value.Params[i].Default {
+                    None => {},
+                    Some(d) => {
+                        if IsLiteral(d) { continue; }
+                        let t = sig.Value.Params[i].Type;
+                        if self.Types.HasParam(t) { return Err(self.Diag(m, d.Span, "NX-E1316", "un valor por defecto de tipo genérico tiene que ser un literal")); }
+                        edit self.Defaults.Set(Moment(f, i), self.Consts.Len());
+                        edit self.Consts.Push(ConstInfo(t, Shared(d), m, sig.Value.Params[i].Name, d.Span, -1));
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
+    fn CheckGeneric(self: edit, f: view I64, args: view List<I64>) {
+        let n = self.Funcs.Len();
+        let queued = self.Queue.Len();
+        let made = self.Closures.Len();
+        self.Fresh = [];
+        self.Fresher = true;
+        edit self.Funcs.Push([]);
+        match lower.LowerFn(edit self, f, args, n) {
+            Ok(_) => {},
+            Err(move e) => { edit self.Fail(move e); edit self.Broken.Set(f, true); }
+        }
+        while self.Funcs.Len() > n { Drop(edit self.Funcs.Pop()); }
+        for i in made..<self.Closures.Len() { self.Closures[i].Func = -1; }
+        while self.Queue.Len() > queued { Drop(edit self.Queue.Pop()); }
+        self.Fresher = false;
+        for k in self.Fresh { Drop(edit self.Instances.Remove(k)); }
+    }
+    // Las llamadas de un cuerpo genérico con tipos ya sabidos se miran por la función concreta, que es la que será.
+    fn SettleNeeds(self: edit) {
+        let needs = self.Needs;
+        self.Needs = [];
+        for n in needs { if not self.Broken.Has(n.Fn) { Drop(edit self.Instance(n.Fn, n.Args)); } }
+    }
+    pub fn Portable(self: view, t: view I64) -> Bool with no_io {
+        match self.Types.All[t] {
+            Ty.Closure(_) or Ty.Gen(_, _) => { return false; },
+            Ty.List(x) => { return self.Portable(x); },
+            Ty.Adt(_, a) => { for x in a { if not self.Portable(x) { return false; } } return true; },
+            _ => { return true; }
+        }
+    }
+    pub fn OwnParams(self: edit, f: view I64) -> List<I64> with no_io {
+        let o = self.Fns[f].Owner;
+        return edit self.ParamsOf(o);
+    }
+    pub fn ParamsOf(self: edit, o: view I64) -> List<I64> with no_io {
+        var out: List<I64> = [];
+        for i in 0..<self.Owners[o].Names.Len() { edit out.Push(edit self.Types.Add(Ty.Param(o, i))); }
+        return out;
+    }
+    pub fn Instance(self: edit, f: view I64, args: view List<I64>) -> I64 with no_io {
+        let key = Instance(f, args);
+        match self.Instances.Get(key) { Some(i) => { return i; }, None => {} }
+        let id = self.Funcs.Len();
+        edit self.Funcs.Push([]);
+        edit self.Instances.Set(key, id);
+        if self.Fresher { edit self.Fresh.Push(key); }
+        edit self.Queue.Push(Work(key, id));
+        return id;
+    }
+
+    // ---- Parámetros de tipo ----
+
+    pub fn NewOwner(self: edit, names: view List<String>) -> I64 with no_io {
+        var bounds: List<List<RBound>> = [];
+        for _ in names { edit bounds.Push([]); }
+        edit self.Owners.Push(Owner(names, move bounds, Nones(names.Len()), []));
+        return self.Owners.Len() - 1;
+    }
+    pub fn EnvOf(self: edit, owner: view I64) -> List<NameType> with no_io {
+        var out = self.Owners[owner].Extra;
+        for i in 0..<self.Owners[owner].Names.Len() { let t = edit self.Types.Add(Ty.Param(owner, i)); edit out.Push(NameType(self.Owners[owner].Names[i], t)); }
+        return out;
+    }
+    fn SubstAll(self: edit, ts: view List<I64>, owner: view I64, args: view List<I64>) -> Option<List<I64>> {
+        var out: List<I64> = [];
+        for t in ts { let x = edit self.Subst(t, owner, args); if x < 0 { return None; } edit out.Push(x); }
+        return Some(out);
+    }
+    // Cambia los parámetros de `owner` por `args`. -1 si alguno falta.
+    pub fn Subst(self: edit, t: view I64, owner: view I64, args: view List<I64>) -> I64 with no_io {
+        if not self.Types.HasParam(t) { return t; }
+        let ty = self.Types.All[t];
+        match ty {
+            Ty.Param(o, i) => { if o != owner { return t; } return if i < args.Len() then args[i] else -1; },
+            Ty.List(e) => { let x = edit self.Subst(e, owner, args); return if x < 0 then -1 else edit self.Types.Add(Ty.List(x)); },
+            Ty.Adt(d, a) => { match edit self.SubstAll(a, owner, args) { Some(v) => { return edit self.Types.Add(Ty.Adt(d, v)); }, None => { return -1; } } },
+            Ty.Assoc(b, tr, a, i) => {
+                let base = edit self.Subst(b, owner, args);
+                if base < 0 { return -1; }
+                match edit self.SubstAll(a, owner, args) { Some(v) => { return edit self.AssocOf(base, tr, v, i); }, None => { return -1; } }
+            },
+            _ => { return t; }
+        }
+    }
+    // El tipo asociado `i` de `tr` para `base`: el que eligió su `impl` o el que fija una cota.
+    pub fn AssocOf(self: edit, base: view I64, tr: view I64, args: view List<I64>, i: view I64) -> I64 with no_io {
+        for b in edit self.BoundsOf(base) {
+            match b { RBound.Trait(x, a, eqs) => { if x == tr and a == args { for e in eqs { if e.Index == i { return e.Type; } } } }, _ => {} }
+        }
+        match edit self.Conforms(base, tr, args) {
+            Conf.Impl(k, sol) => {
+                if i < self.Methods[k].Assoc.Len() {
+                    let t = self.Methods[k].Assoc[i];
+                    let o = self.Methods[k].Owner;
+                    let out = edit self.Subst(t, o, sol);
+                    return if out < 0 then t else out;
+                }
+            },
+            Conf.Builtin(a) => { return a[i]; },
+            _ => {}
+        }
+        return edit self.Types.Add(Ty.Assoc(base, tr, args, i));
+    }
+    // Lo que se sabe de un tipo sin resolver: sus cotas.
+    pub fn BoundsOf(self: edit, t: view I64) -> List<RBound> with no_io {
+        let ty = self.Types.All[t];
+        match ty {
+            Ty.Param(o, i) => { return self.Owners[o].Bounds[i]; },
+            Ty.Assoc(base, tr, args, i) => {
+                let o = self.Traits[tr].Owner;
+                let full = JoinLists([base], args);
+                var out: List<RBound> = [];
+                for b in self.Traits[tr].Assoc[i].Bounds { edit out.Push(b); }
+                for k in 0..<out.Len() { let b = out[k]; out[k] = edit self.SubstBound(b, o, full); }
+                return out;
+            },
+            _ => { return []; }
+        }
+    }
+    pub fn SubstBound(self: edit, b: view RBound, o: view I64, args: view List<I64>) -> RBound with no_io {
+        var ts = b.Types();
+        for i in 0..<ts.Len() { let x = edit self.Subst(ts[i], o, args); if x >= 0 { ts[i] = x; } }
+        return b.Put(ts);
+    }
+    pub fn CallBound(self: view, o: view I64, i: view I64) -> Option<CallRule> with no_io { for b in self.Owners[o].Bounds[i] { match b { RBound.Call(r) => { return Some(r); }, _ => {} } } return None; }
+
+    // ---- Nombres ----
+
+    // Paquete de un módulo: su raíz. Toda la biblioteca es uno solo.
+    pub fn Package(self: view, m: view I64) -> I64 with no_io { let top = self.Top(m); return if self.Modules[top].Name.StartsWith("std.") then prelude else top; }
+    fn Top(self: view, from: view I64) -> I64 { var m = from; while self.Modules[m].Parent >= 0 { m = self.Modules[m].Parent; } return m; }
+    pub fn FromLibrary(self: view, m: view I64) -> Bool with no_io { return self.Modules[m].Name.StartsWith("std."); }
+    // Lo que `m` llama `n`, sin contar lo que todo programa ve.
+    pub fn ItemOf(self: view, m: view I64, n: view String) -> Named with no_io { return match self.Modules[m].Items.Get(n) { Some(x) => { value: x; }, None => { value: Named(Item.Nothing, true); } }; }
+    pub fn Lookup(self: view, m: view I64, n: view String) -> Named with no_io {
+        let x = self.ItemOf(m, n);
+        if x.Item != Item.Nothing { return x; }
+        let y = self.ItemOf(prelude, n);
+        // Lo privado del preámbulo es de la biblioteca.
+        return if y.Public or self.Package(m) == prelude then y else Named(Item.Nothing, true);
+    }
+    // ¿Puede el código de `from` ver lo privado de `outer`?
+    pub fn Sees(self: view, from: view I64, outer: view I64) -> Bool with no_io { var m = from; while m >= 0 { if m == outer { return true; } m = self.Modules[m].Parent; } return false; }
+    pub fn Head(self: view, m: view I64, n: view String) -> Item with no_io {
+        match n {
+            "self" => { return Item.Module(m); },
+            "super" => { return if self.Modules[m].Parent >= 0 then Item.Module(self.Modules[m].Parent) else Item.Nothing; },
+            "package" => { return Item.Module(self.Top(m)); },
+            _ => { return self.Lookup(m, n).Item; }
+        }
+    }
+    // Cómo se nombra el módulo `k` desde `m`.
+    pub fn Called(self: view, m: view I64, k: view I64) -> String with no_io {
+        let to = self.Top(k);
+        return if self.Top(m) == to then "package{self.Modules[k].Name.RemovePrefix(self.Modules[to].Name)}" else self.Modules[k].Name;
+    }
+    // `archivo:línea`.
+    pub fn PlaceOf(self: view, m: view I64, s: view Span) -> String with no_io {
+        let f = self.Files[I64(self.Modules[m].File)];
+        var line = 1;
+        for i in 0..<I64(s.Start) { if f.Text.ByteAt(i) == 10 { line += 1; } }
+        return "{f.Name}:{line}";
+    }
+    // Un paso de ruta: `it.n`.
+    pub fn Step(self: view, from: view I64, it: view Item, n: view Ident) -> Result<Item, Diag> with no_io {
+        match it {
+            Item.Module(k) => {
+                let x = self.ItemOf(k, n.Name);
+                if x.Item != Item.Nothing {
+                    if not x.Public and not self.Sees(from, k) {
+                        return Err(self.Diag(from, n.Span, "NX-E1308", "`{n.Name}` es privado de `{self.Called(from, k)}`").With(if self.Package(k) == self.Package(from) then "decláralo con `pub`" else "es de otro paquete: usa lo que publica, que está en `nexo doc`"));
+                    }
+                    return Ok(x.Item);
+                }
+                let d = self.Diag(from, n.Span, "NX-E0101", "`{self.Called(from, k)}` no tiene `{n.Name}`");
+                let p = self.ItemOf(prelude, n.Name);
+                if p.Item != Item.Nothing and p.Public { return Err(d.With("`{n.Name}` está siempre a mano: no hace falta `use`")); }
+                if self.FromLibrary(k) { match Renamed(n.Name) { Some(h) => { return Err(d.With(h)); }, None => {} } }
+                var has: List<String> = [];
+                for e in self.Modules[k].Items.Entries() { if e.Value.Public or self.Sees(from, k) { edit has.Push(e.Key); } }
+                edit has.Sort();
+                return Err(diag.Offer(d, n.Name, has));
+            },
+            Item.Adt(a) => {
+                match self.Adts[a].Decl.Value.Body { AdtBody.Enum(vs) => { for i in 0..<vs.Len() { if vs[i].Name.Name == n.Name { return Ok(Item.Variant(a, i)); } } }, _ => {} }
+                return Ok(Item.Nothing);
+            },
+            _ => { return Ok(Item.Nothing); }
+        }
+    }
+    // Lo que nombra `p`, si es algo declarado.
+    pub fn Known(self: view, m: view I64, p: view List<Ident>) -> Item with no_io {
+        if p[0].Name != "std" and self.Head(m, p[0].Name) == Item.Nothing { return Item.Nothing; }
+        return match self.ResolvePath(m, p) { Ok(it) => { value: it; }, Err(_) => { value: Item.Nothing; } };
+    }
+    pub fn ResolvePath(self: view, m: view I64, p: view List<Ident>) -> Result<Item, Diag> with no_io {
+        var start = 1;
+        var it = Item.Nothing;
+        if p[0].Name == "std" and p.Len() > 1 and self.Lookup(m, "std").Item == Item.Nothing {
+            start = 2;
+            let k = self.StdModule(p[1].Name);
+            if k < 0 { return Err(self.Diag(m, p[1].Span, "NX-E0101", "importa antes `std.{p[1].Name}`")); }
+            it = Item.Module(k);
+        } else {
+            it = self.Head(m, p[0].Name);
+            if it == Item.Nothing {
+                let e = self.Unknown(m, p[0]);
+                let first = p[0].Name.ByteAt(0);
+                if p.Len() > 1 and e.Help.IsNone() and first >= 97 and first <= 122 { return Err(e.With("un archivo tuyo se declara con `mod {p[0].Name};`, y otro proyecto, en las dependencias de `nexo.toml`")); }
+                return Err(e);
+            }
+        }
+        for i in start..<p.Len() {
+            it = self.Step(m, it, p[i])?;
+            if it == Item.Nothing { return Err(self.Diag(m, p[i].Span, "NX-E0101", "no existe `{p[i].Name}` ahí")); }
+        }
+        return Ok(it);
+    }
+    pub fn Unknown(self: view, m: view I64, n: view Ident) -> Diag with no_io {
+        let d = self.Diag(m, n.Span, "NX-E0101", "no existe `{n.Name}`");
+        match Renamed(n.Name) { Some(h) => { return d.With(h); }, None => {} }
+        if n.Name == "super" { return d.With("este archivo se está abriendo como el principal, y encima no tiene ninguno: dale a `nexo` el programa que lo carga con `mod`"); }
+        for x in self.Library { if x.Name == n.Name { return d.With("falta `use std.{n.Name}` al principio del archivo"); } }
+        match n.Name {
+            "String" or "I64" => { return d; },
+            "print" or "println" => { return d.With("para escribir: `Print(x)`, o `console.Println(texto)` con `use std.console`"); },
+            "i64" or "int" or "Int" => { return d.With("el entero de 64 bits es `I64`"); },
+            "bool" => { return d.With("es `Bool`"); },
+            "str" or "string" => { return d.With("es `String`"); },
+            "len" => { return d.With("es `Len(x)`"); },
+            "Drop" or "Dispose" or "Closeable" or "Disposable" => { return d.With("lo que se hace al acabar un valor: `impl Resource for Tipo {{ fn Close(self: edit) {{ … }} }}`"); },
+            "Display" or "Debug" or "ToString" or "Show" => { return d.With("para que se imprima: `@derive(Format)` delante del tipo, o `impl Format for Tipo {{ fn Format(self: view) -> String {{ … }} }}`"); },
+            "Ord" or "PartialOrd" or "Comparable" => { return d.With("lo que se puede ordenar es `Order`"); },
+            "Clone" => { return d.With("no hace falta: los valores se copian solos, y lo que se puede copiar es `Copy`"); },
+            "List" => { return d.With("una lista vacía es `[]`, con su tipo: `var xs: List<I64> = [];`; para llenarla, `for _ in 0..<n {{ edit xs.Push(0); }}`"); },
+            "Span" => { return d.With("una vista de una parte es `Slice<T>`: `xs: view Slice<T>`"); },
+            "Vec" or "vec" => { return d.With("una lista es `List<T>`, y se escribe `[1, 2, 3]`"); },
+            "HashMap" or "Dict" or "Dictionary" or "BTreeMap" => { return d.With("es `Map<K, V>`, que se crea con `map.New()` y `use std.map`"); },
+            "Box" or "Rc" or "Arc" => { return d.With("no existe: un tipo que se contiene a sí mismo lo hace dentro de una lista, `List<Nodo>`, o con `std.arena`"); },
+            "float" or "double" or "f64" or "Float" => { return d.With("es `F64`"); },
+            "Self" => { return d.With("`Self` solo existe dentro de un `trait`; en un `impl` o un `extend` escribe el nombre del tipo"); },
+            "null" or "nil" => { return d.With("la ausencia de valor es `None`, de tipo `Option<T>`"); },
+            _ => {}
+        }
+        let low = n.Name.ToLower();
+        for k in self.Modules[m].Items.Keys() { if k.ToLower() == low { return d.With("¿querías decir `{k}`?"); } }
+        for e in self.Modules[prelude].Items.Entries() { if e.Value.Public and e.Key.ToLower() == low { return d.With("¿querías decir `{e.Key}`?"); } }
+        let up = self.Modules[m].Parent;
+        if up >= 0 and self.Modules[up].Items.Has(n.Name) { return d.With("está en el módulo que carga a este: `use super.{n.Name};`"); }
+        let first = n.Name.ByteAt(0);
+        if n.Name.ByteLen() == 1 and first >= 65 and first <= 90 { return d.With("si es un parámetro de tipo, decláralo: `fn F<{n.Name}>(…)`, `struct S<{n.Name}>` o `impl<{n.Name}> Trait for S<{n.Name}>`"); }
+        for x in self.Library { if x.Name != "prelude" and Publishes(x.Text, n.Name) { return d.With("está en la biblioteca: `{x.Name}.{n.Name}`, con `use std.{x.Name}`"); } }
+        return d;
+    }
+    // Las funciones que se llaman por el nombre del tipo, `Tipo.Nuevo()`, para nombrarlas en un error.
+    pub fn StaticsOf(self: view, m: view I64, a: view I64) -> List<String> with no_io {
+        var out: List<String> = [];
+        for x in self.Methods {
+            if x.Trait >= 0 or self.Types.Adt(x.Type) != a { continue; }
+            for n in x.Fns.Keys() { let f = self.StaticMethod(a, n); if f.Fn >= 0 and (self.Fns[f.Fn].Decl.Value.Public or self.Sees(m, self.Adts[a].Module)) { edit out.Push(n); } }
+        }
+        return Unique(out);
+    }
+    fn OnSelf(self: view, f: view I64) -> Bool { let d = self.Fns[f].Decl; return not d.Value.Params.IsEmpty() and d.Value.Params[0].Name.Name == "self"; }
+    // Los métodos de `t` que se pueden llamar desde `m`, para nombrarlos en un error.
+    pub fn MethodsOf(self: edit, m: view I64, t: view I64) -> List<String> with no_io {
+        var out: List<String> = [];
+        for i in 0..<self.Methods.Len() {
+            let k = self.Methods[i].Module;
+            if self.Methods[i].Trait >= 0 or not self.Inherent(i) and k != m and not self.Activates(m, i) { continue; }
+            for e in self.Methods[i].Fns.Entries() {
+                if (self.Fns[e.Value].Decl.Value.Public or self.Sees(m, k)) and self.OnSelf(e.Value) and (self.MethodIn(i, t, e.Key)).Fn >= 0 { edit out.Push(e.Key); }
+            }
+        }
+        for tr in 0..<self.Traits.Len() {
+            let k = self.Traits[tr].Module;
+            let mine = self.Package(k) != prelude or self.Types.IsOpen(t);
+            if mine and tr != self.Lang.Resource and (self.Traits[tr].Public or self.Sees(m, k)) and not (edit self.TraitArgs(t, tr)).IsEmpty() { edit out.Append(self.Traits[tr].Methods.Keys()); }
+        }
+        return Unique(out);
+    }
+    // Las funciones que crean un `a` y se ven desde `m`: `Tipo.New(…)`, o `modulo.New(…)` si están sueltas.
+    pub fn Makers(self: view, m: view I64, a: view I64) -> List<String> with no_io {
+        var out: List<String> = [];
+        for x in self.Methods {
+            if x.Trait >= 0 or self.Types.Adt(x.Type) != a { continue; }
+            for e in x.Fns.Entries() {
+                let f = e.Value;
+                if (self.Fns[f].Decl.Value.Public or self.Sees(m, x.Module)) and self.Types.Adt(self.Fns[f].Sig.Value.Ret) == a and not self.OnSelf(f) { edit out.Push("`{self.Adts[a].Decl.Value.Name.Name}.{e.Key}({self.ParamNames(f)})`"); }
+            }
+        }
+        let home = self.Adts[a].Module;
+        for e in self.Modules[home].Items.Entries() {
+            match e.Value.Item {
+                Item.Fn(f) => {
+                    if self.Fns[f].Module == home and self.Fns[f].Decl.Value.Public and self.Types.Adt(self.Fns[f].Sig.Value.Ret) == a { edit out.Push("`{if home == m then "" else "{self.Called(m, home)}."}{e.Key}({self.ParamNames(f)})`"); }
+                },
+                _ => {}
+            }
+        }
+        return Unique(out);
+    }
+    fn ParamNames(self: view, f: view I64) -> String { var out: List<String> = []; for p in self.Fns[f].Decl.Value.Params { edit out.Push(p.Name.Name); } return Joined(out, ", "); }
+    // Función sin `self` declarada en un `extend` del tipo `a`: `Tipo.Crear()`.
+    pub fn StaticMethod(self: view, a: view I64, n: view String) -> Static with no_io {
+        var best = -1;
+        var out = Static(-1, -1, -1);
+        for x in self.Methods {
+            if self.Types.Adt(x.Type) != a or x.Module <= best { continue; }
+            match x.Fns.Get(n) { Some(f) => { if not self.OnSelf(f) { best = x.Module; out = Static(f, x.Owner, x.Type); } }, None => {} }
+        }
+        return out;
+    }
+
+    // ---- Tipos ----
+
+    pub fn MkOption(self: edit, t: view I64) -> I64 with no_io { let o = self.Option; return edit self.Types.Add(Ty.Adt(o, [t])); }
+    pub fn MkList(self: edit, t: view I64) -> I64 with no_io { return edit self.Types.Add(Ty.List(t)); }
+    pub fn MkSlice(self: edit, t: view I64) -> I64 with no_io { let s = self.Types.Slice; return edit self.Types.Add(Ty.Adt(s, [t])); }
+    // El tipo de los elementos de algo que se recorre y se indexa: una lista, un `Array` o un `Slice`. O -1.
+    pub fn Items(self: view, t: view I64) -> I64 with no_io {
+        match self.Types.All[t] { Ty.List(e) => { return e; }, Ty.Adt(a, x) => { return if a == self.Array or a == self.Types.Slice then x[0] else -1; }, _ => { return -1; } }
+    }
+    pub fn IsSlice(self: view, t: view I64) -> Bool with no_io { return self.Types.IsSlice(t); }
+    pub fn IsArray(self: view, t: view I64) -> Bool with no_io { return self.Types.Adt(t) == self.Array; }
+    // Cuántos elementos lleva un `Array`, si ya se sabe.
+    pub fn LengthOf(self: view, t: view I64) -> Option<Num> with no_io { if not self.IsArray(t) { return None; } return match self.Types.All[(self.Types.Args(t))[1]] { Ty.Val(_, n) => { value: Some(n); }, _ => { value: None; } }; }
+    // ¿Tiene `Slice` un método con este nombre?
+    pub fn Views(self: view, n: view String) -> Bool with no_io { for x in self.Methods { if x.Trait < 0 and self.IsSlice(x.Type) and x.Fns.Has(n) { return true; } } return false; }
+    pub fn IsEnum(self: view, a: view I64) -> Bool with no_io { return match self.Adts[a].Decl.Value.Body { AdtBody.Enum(_) => { value: true; }, _ => { value: false; } }; }
+
+    // Tipos de los campos (struct) o de los datos de la variante `v`, ya sustituidos.
+    pub fn Parts(self: edit, a: view I64, args: view List<I64>, v: view I64) -> List<I64> with no_io {
+        let o = self.Adts[a].Owner;
+        var out = self.Adts[a].Parts[v];
+        for i in 0..<out.Len() { out[i] = edit self.Subst(out[i], o, args); }
+        return out;
+    }
+    // Cuántas partes sueltas tiene un valor, contando las de sus campos. Lo que va aparte en memoria es una.
+    fn Weight(self: edit, t: view I64) -> I64 {
+        let a = self.Types.Adt(t);
+        if a < 0 or a == self.Shared or self.Types.TooDeep(t) { return 1; }
+        match self.Weights.Get(t) { Some(w) => { return w; }, None => {} }
+        let args = self.Types.Args(t);
+        var w = 1;
+        for v in 0..<self.Adts[a].Parts.Len() { for p in edit self.Parts(a, args, v) { w = w.SaturatingAdd(edit self.Weight(p)); } }
+        match self.LengthOf(t) { Some(n) => { w = (w - 1).SaturatingMul(if n.Abs > 4294967295 then 4294967295 else I64(n.Abs)); if w < 1 { w = 1; } }, None => {} }
+        if w > 4294967295 { w = 4294967295; }
+        edit self.Weights.Set(t, w);
+        return w;
+    }
+    // Un tipo que no se puede usar: crece sin fin, o cada nivel dobla el anterior y no cabría en memoria.
+    pub fn Oversized(self: edit, t: view I64) -> Bool with no_io { return self.Types.TooDeep(t) or edit self.Weight(t) > maxWeight; }
+
+    pub fn HasCap(self: edit, t: view I64, c: view Cap) -> Bool with no_io { var seen: List<I64> = []; return edit self.CapIn(t, c, edit seen); }
+    pub fn Copyable(self: edit, t: view I64) -> Bool with no_io { return edit self.HasCap(t, Cap.Copy); }
+    fn CapIn(self: edit, t: view I64, c: view Cap, seen: edit List<I64>) -> Bool {
+        // Un valor así no llega a existir: se rechaza donde se crea.
+        if edit self.Oversized(t) { return true; }
+        let ty = self.Types.All[t];
+        match ty {
+            Ty.Never or Ty.Unit or Ty.Bool or Ty.Int(_) or Ty.String or Ty.Val(_, _) => { return true; },
+            Ty.F32 or Ty.F64 => { return c != Cap.Eq; },
+            Ty.List(e) => { if seen.Contains(t) { return true; } edit seen.Push(t); return edit self.CapIn(e, c, edit seen); },
+            Ty.Adt(a, args) => {
+                if seen.Contains(t) { return true; }
+                edit seen.Push(t);
+                if c == Cap.Copy {
+                    if self.IsSlice(t) { return true; }
+                    if edit self.Closes(t) { return false; }
+                } else if not self.Adts[a].Derives.Contains(c) {
+                    let tr = self.CapTrait(c);
+                    return match edit self.Conforms(t, tr, []) { Conf.No => { value: false; }, _ => { value: true; } };
+                }
+                for v in 0..<self.Adts[a].Parts.Len() { for p in edit self.Parts(a, args, v) { if not edit self.CapIn(p, c, edit seen) { return false; } } }
+                return true;
+            },
+            Ty.Closure(i) => {
+                if c != Cap.Copy or self.Closures[i].Calls == Calls.Edit { return false; }
+                for x in self.Closures[i].Caps { if x.Mode == CapMode.Ref { return false; } }
+                for k in 0..<self.Closures[i].Caps.Len() { let x = self.Closures[i].Caps[k].Type; if not edit self.CapIn(x, c, edit seen) { return false; } }
+                return true;
+            },
+            Ty.Param(_, _) or Ty.Assoc(_, _, _, _) => { for b in edit self.BoundsOf(t) { match b { RBound.Cap(x) => { if x == c { return true; } }, _ => {} } } return false; },
+            _ => { return false; }
+        }
+    }
+    // El tipo de dentro que impide la capacidad.
+    pub fn Lacks(self: edit, t: view I64, c: view Cap) -> I64 with no_io {
+        var inner: List<I64> = [];
+        let ty = self.Types.All[t];
+        match ty {
+            Ty.List(e) => { inner = [e]; },
+            Ty.Adt(a, args) => { if self.Adts[a].Derives.Contains(c) { for v in 0..<self.Adts[a].Parts.Len() { edit inner.Append(edit self.Parts(a, args, v)); } } },
+            _ => {}
+        }
+        for p in inner { if p != t and not edit self.HasCap(p, c) { return edit self.Lacks(p, c); } }
+        return t;
+    }
+    pub fn Closes(self: edit, t: view I64) -> Bool with no_io {
+        if self.Types.Adt(t) < 0 { return false; }
+        let r = self.Lang.Resource;
+        return match edit self.Conforms(t, r, []) { Conf.Impl(_, _) => { value: true; }, _ => { value: false; } };
+    }
+    // ¿Puede llevar un valor de este tipo algo prestado? `open`: también un `T` que no dice que no.
+    pub fn Lends(self: edit, t: view I64, open: view Bool) -> Bool with no_io {
+        var seen: List<I64> = [];
+        var cut = false;
+        let r = edit self.LendsIn(t, open, edit seen, edit cut);
+        edit self.LendsOf.Set(Lends(t, open), r);
+        return r;
+    }
+    // `cut`: la respuesta depende de un tipo que se está mirando más arriba, y todavía no se puede apuntar.
+    fn LendsIn(self: edit, t: view I64, open: view Bool, seen: edit List<I64>, cut: edit Bool) -> Bool {
+        match self.LendsOf.Get(Lends(t, open)) { Some(x) => { return x; }, None => {} }
+        if seen.Contains(t) { cut = true; return false; }
+        edit seen.Push(t);
+        var mine = false;
+        let r = edit self.LendsPart(t, open, edit seen, edit mine);
+        if r or not mine { edit self.LendsOf.Set(Lends(t, open), r); }
+        cut = cut or mine;
+        return r;
+    }
+    fn LendsPart(self: edit, t: view I64, open: view Bool, seen: edit List<I64>, cut: edit Bool) -> Bool {
+        let ty = self.Types.All[t];
+        match ty {
+            Ty.Closure(i) => {
+                for k in 0..<self.Closures[i].Caps.Len() { if self.Closures[i].Caps[k].Mode == CapMode.Ref { return true; } let x = self.Closures[i].Caps[k].Type; if edit self.LendsIn(x, open, edit seen, edit cut) { return true; } }
+                return false;
+            },
+            Ty.List(e) => { return edit self.LendsIn(e, open, edit seen, edit cut); },
+            Ty.Adt(a, args) => {
+                if self.IsSlice(t) { return true; }
+                if self.Types.TooDeep(t) or a == self.Shared { for x in args { if edit self.LendsIn(x, open, edit seen, edit cut) { return true; } } return false; }
+                for v in 0..<self.Adts[a].Parts.Len() { for p in edit self.Parts(a, args, v) { if edit self.LendsIn(p, open, edit seen, edit cut) { return true; } } }
+                return false;
+            },
+            // Una vista se copia, se muestra y se compara: esas cotas no dicen nada.
+            Ty.Param(o, i) => {
+                if not open or self.Owners[o].Kinds[i] >= 0 { return false; }
+                for b in self.Owners[o].Bounds[i] { match b { RBound.Trait(x, _, _) => { if x == self.Lang.Suspend { return false; } }, _ => {} } }
+                return true;
+            },
+            Ty.Assoc(_, _, _, _) => { return open; },
+            _ => { return false; }
+        }
+    }
+
+    // ---- Traits ----
+
+    pub fn CapTrait(self: view, c: view Cap) -> I64 with no_io { for i in 0..<types.caps.Len() { if types.caps[i] == c { return self.Lang.Caps[i]; } } return -1; }
+    pub fn Satisfies(self: edit, t: view I64, b: view RBound) -> Bool with no_io {
+        match b {
+            RBound.Cap(c) => { return edit self.HasCap(t, c); },
+            RBound.Trait(tr, args, eqs) => {
+                match edit self.Conforms(t, tr, args) { Conf.No => { return false; }, _ => {} }
+                for e in eqs { if edit self.AssocOf(t, tr, args, e.Index) != e.Type { return false; } }
+                return true;
+            },
+            RBound.Call(r) => {
+                match edit self.CallableAs(t) {
+                    Some(x) => { return x.Params == r.Params and x.Ret == r.Ret and x.Calls <= r.Calls and (edit self.CallFlow(t)).Excess(r.Flow).IsNone(); },
+                    None => { return false; }
+                }
+            }
+        }
+    }
+    // Cómo cumple `t` un trait, si lo cumple.
+    pub fn Conforms(self: edit, t: view I64, tr: view I64, targs: view List<I64>) -> Conf with no_io {
+        for b in edit self.BoundsOf(t) { match b { RBound.Trait(x, a, _) => { if x == tr and a == targs { return Conf.Bound(a); } }, _ => {} } }
+        if tr == self.Lang.Iterator { match self.Types.All[t] { Ty.Gen(_, item) => { return Conf.Builtin([item]); }, _ => {} } }
+        if tr == self.Lang.Suspend { return if edit self.Lends(t, false) then Conf.No else Conf.Builtin([]); }
+        if self.Types.IsNum(t) and (tr == self.Lang.Neg or targs == [t] and self.Lang.Ops.Contains(tr)) {
+            let sign = match self.Types.Int(t) { Some(k) => { value: k.Signed(); }, None => { value: true; } };
+            if (tr != self.Lang.Neg or sign) and not (self.Types.IsFloat(t) and tr == self.Lang.Ops[4]) { return Conf.Builtin([t]); }
+        }
+        let goal = Goal(t, tr, targs);
+        if self.Goals.Contains(goal) { return Conf.No; }
+        edit self.Goals.Push(goal);
+        let r = edit self.FindImpl(t, tr, targs);
+        Drop(edit self.Goals.Pop());
+        return r;
+    }
+    fn FindImpl(self: edit, t: view I64, tr: view I64, targs: view List<I64>) -> Conf {
+        for i in self.BlocksFor(tr, t) {
+            let o = self.Methods[i].Owner;
+            var sol = Nones(self.Owners[o].Names.Len());
+            if not self.Types.Unify(self.Methods[i].Type, t, o, edit sol) { continue; }
+            var fits = true;
+            for k in 0..<self.Methods[i].Args.Len() { if k < targs.Len() and not self.Types.Unify(self.Methods[i].Args[k], targs[k], o, edit sol) { fits = false; break; } }
+            if fits and edit self.BoundsOk(o, edit sol) { for k in 0..<sol.Len() { if sol[k] < 0 { sol[k] = types.unit; } } return Conf.Impl(i, sol); }
+        }
+        return Conf.No;
+    }
+    // Los argumentos con los que `t` cumple un trait genérico: `Vec2` con `Mul` da `[[F64]]`.
+    pub fn TraitArgs(self: edit, t: view I64, tr: view I64) -> List<List<I64>> with no_io {
+        var out: List<List<I64>> = [];
+        for b in edit self.BoundsOf(t) { match b { RBound.Trait(x, a, _) => { if x == tr { edit out.Push(a); } }, _ => {} } }
+        let own: List<I64> = if self.Lang.Ops.Contains(tr) then [t] else [];
+        match edit self.Conforms(t, tr, own) { Conf.Builtin(_) => { edit out.Push(own); }, _ => {} }
+        for i in self.BlocksFor(tr, t) {
+            let o = self.Methods[i].Owner;
+            var sol = Nones(self.Owners[o].Names.Len());
+            if not self.Types.Unify(self.Methods[i].Type, t, o, edit sol) or not edit self.BoundsOk(o, edit sol) { continue; }
+            let args = self.Methods[i].Args;
+            match edit self.SubstAll(args, o, sol) { Some(a) => { edit out.Push(a); }, None => {} }
+        }
+        return out;
+    }
+    fn BoundsOk(self: edit, o: view I64, sol: edit List<I64>) -> Bool {
+        edit self.SolveFromBounds(o, edit sol);
+        for i in 0..<sol.Len() {
+            if sol[i] < 0 { continue; }
+            for k in 0..<self.Owners[o].Bounds[i].Len() {
+                let b = self.Owners[o].Bounds[i][k];
+                let x = edit self.SubstBound(b, o, sol);
+                if not edit self.Satisfies(sol[i], x) { return false; }
+            }
+        }
+        return true;
+    }
+    // De un parámetro ya resuelto salen otros: lo que devuelve una función o su tipo asociado.
+    pub fn SolveFromBounds(self: edit, o: view I64, sol: edit List<I64>) with no_io {
+        if not sol.Contains(-1) { return; }
+        for i in 0..<sol.Len() {
+            let t = sol[i];
+            if t < 0 { continue; }
+            for k in 0..<self.Owners[o].Bounds[i].Len() {
+                let b = self.Owners[o].Bounds[i][k];
+                match b {
+                    RBound.Call(r) => {
+                        match edit self.CallableAs(t) {
+                            Some(x) => {
+                                if x.Params.Len() == r.Params.Len() {
+                                    for j in 0..<r.Params.Len() { Drop(self.Types.Unify(r.Params[j].Type, x.Params[j].Type, o, edit sol)); }
+                                    Drop(self.Types.Unify(r.Ret, x.Ret, o, edit sol));
+                                }
+                            },
+                            None => {}
+                        }
+                    },
+                    RBound.Trait(tr, args, eqs) => {
+                        match edit self.SubstAll(args, o, sol) {
+                            Some(a) => { for e in eqs { let have = edit self.AssocOf(t, tr, a, e.Index); Drop(self.Types.Unify(e.Type, have, o, edit sol)); } },
+                            None => {}
+                        }
+                    },
+                    RBound.Cap(_) => {}
+                }
+            }
+        }
+    }
+    // Parámetros, resultado y cómo se llama.
+    pub fn CallableAs(self: edit, t: view I64) -> Option<Callable> with no_io {
+        let i = self.Types.Closure(t);
+        if i >= 0 { return Some(Callable(self.Closures[i].Params, self.Closures[i].Ret, self.Closures[i].Calls)); }
+        for b in edit self.BoundsOf(t) { match b { RBound.Call(r) => { return Some(Callable(r.Params, r.Ret, r.Calls)); }, _ => {} } }
+        return None;
+    }
+    // De quién son los préstamos que da o se queda llamar a `t`.
+    pub fn CallFlow(self: edit, t: view I64) -> Flow with no_io {
+        let i = self.Types.Closure(t);
+        if i >= 0 { return self.Closures[i].Flow; }
+        for b in edit self.BoundsOf(t) { match b { RBound.Call(r) => { return r.Flow; }, _ => {} } }
+        return NoFlow();
+    }
+
+    fn ShapeOf(self: view, t: view I64) -> Shape {
+        return match self.Types.All[t] { Ty.Param(_, _) or Ty.Assoc(_, _, _, _) => { value: Shape.Any; }, Ty.List(_) => { value: Shape.List; }, Ty.Dyn(_) => { value: Shape.Dyn; }, Ty.Adt(a, _) => { value: Shape.Adt(a); }, _ => { value: Shape.Only(t); } };
+    }
+    // Los bloques de un trait, o los `extend` (-1), que pueden valer para `t`. En el orden en que se escribieron.
+    fn BlocksFor(self: view, tr: view I64, t: view I64) -> List<I64> {
+        let shape = self.ShapeOf(t);
+        var out = self.Blocks.GetOr(BlockKey(tr, Shape.Any), []);
+        if shape != Shape.Any { match self.Blocks.Get(BlockKey(tr, shape)) { Some(more) => { if out.IsEmpty() { return more; } edit out.Append(more); edit out.Sort(); }, None => {} } }
+        return out;
+    }
+    // Los que pueden chocar con otro bloque para `t`.
+    fn Rivals(self: view, tr: view I64, t: view I64) -> List<I64> { return if self.ShapeOf(t) != Shape.Any then self.BlocksFor(tr, t) else self.AllBlocks.GetOr(tr, []); }
+    fn AddBlock(self: edit, m: move Methods) {
+        let i = self.Methods.Len();
+        let shape = self.ShapeOf(m.Type);
+        edit self.Blocks.EditOr(BlockKey(m.Trait, shape), [], fn(v: edit List<I64>) { edit v.Push(i); });
+        edit self.AllBlocks.EditOr(m.Trait, [], fn(v: edit List<I64>) { edit v.Push(i); });
+        for f in m.Fns.Values() { edit self.BlockOf.Set(f, i); }
+        edit self.Methods.Push(move m);
+    }
+    // El trait que declara esta función, y el `extend` o `impl` en que está escrita. O -1.
+    pub fn TraitFor(self: view, f: view I64) -> I64 with no_io { return self.TraitOf.GetOr(f, -1); }
+    pub fn BlockFor(self: view, f: view I64) -> I64 with no_io { return self.BlockOf.GetOr(f, -1); }
+    // ¿Está el `extend` junto a su tipo? Entonces vale en todas partes.
+    fn Inherent(self: view, i: view I64) -> Bool { let a = self.Types.Adt(self.Methods[i].Type); return self.Methods[i].Trait < 0 and self.Methods[i].Module == (if a >= 0 then self.Adts[a].Module else prelude); }
+    fn Activates(self: view, m: view I64, i: view I64) -> Bool { for x in self.Active[m] { if x.Module == self.Methods[i].Module and self.SameHead(x.Type, self.Methods[i].Type) { return true; } } return false; }
+    fn SameHead(self: view, a: view I64, b: view I64) -> Bool { let x = self.Types.Adt(a); return a == b or x >= 0 and x == self.Types.Adt(b) or self.Types.IsList(a) and self.Types.IsList(b); }
+    // Un método de `extend`, con los argumentos genéricos ya fijados.
+    pub fn OwnMethod(self: view, t: view I64, n: view String) -> Found with no_io {
+        var best = -1;
+        var out = Found(-1, -1, []);
+        for i in self.BlocksFor(-1, t) {
+            if not self.Inherent(i) or self.Methods[i].Module <= best { continue; }
+            let x = self.MethodIn(i, t, n);
+            if x.Fn >= 0 { best = self.Methods[i].Module; out = x; }
+        }
+        return out;
+    }
+    // Extensiones de otros módulos con ese método: las que `m` ve, y las que no.
+    pub fn Extensions(self: view, m: view I64, t: view I64, n: view String) -> Extended with no_io {
+        var out = Extended([], []);
+        for i in self.BlocksFor(-1, t) {
+            if self.Inherent(i) { continue; }
+            let x = self.MethodIn(i, t, n);
+            if x.Fn < 0 { continue; }
+            if self.Methods[i].Module == m or self.Activates(m, i) { edit out.On.Push(x); } else { edit out.Off.Push(i); }
+        }
+        return out;
+    }
+    pub fn MethodIn(self: view, i: view I64, t: view I64, n: view String) -> Found with no_io {
+        let f = self.Methods[i].Fns.GetOr(n, -1);
+        if f < 0 or self.Methods[i].Trait >= 0 { return Found(-1, -1, []); }
+        let o = self.Methods[i].Owner;
+        var sol = Nones(self.Owners[o].Names.Len());
+        return if self.Types.Unify(self.Methods[i].Type, t, o, edit sol) then Found(i, f, self.Pad(f, sol)) else Found(-1, -1, []);
+    }
+    // Los traits que dan a `t` un método `n`. `m`: desde dónde se mira; un trait privado de otro módulo no cuenta.
+    pub fn TraitMethods(self: edit, m: view I64, t: view I64, n: view String) -> List<I64> with no_io {
+        var out: List<I64> = [];
+        for b in edit self.BoundsOf(t) { match b { RBound.Trait(tr, _, _) => { if self.Traits[tr].Methods.Has(n) { edit out.Push(tr); } }, _ => {} } }
+        if not out.IsEmpty() { return out; }
+        for tr in self.NamedIn.GetOr(n, []) { if (self.Traits[tr].Public or self.Sees(m, self.Traits[tr].Module)) and not (edit self.TraitArgs(t, tr)).IsEmpty() { edit out.Push(tr); } }
+        return out;
+    }
+    // La función que da `tr` para `t`: la de su `impl` o la del propio trait.
+    pub fn TraitFn(self: edit, t: view I64, tr: view I64, targs: view List<I64>, n: view String) -> Found with no_io {
+        let tf = self.Traits[tr].Methods.GetOr(n, -1);
+        if tf < 0 { return Found(-1, -1, []); }
+        match edit self.Conforms(t, tr, targs) {
+            Conf.No => { return Found(-1, -1, []); },
+            Conf.Impl(i, sol) => { let f = self.Methods[i].Fns.GetOr(n, -1); if f >= 0 { return Found(i, f, self.Pad(f, sol)); } },
+            _ => {}
+        }
+        return Found(-1, tf, self.Pad(tf, JoinLists([t], targs)));
+    }
+    fn Pad(self: view, f: view I64, given: view List<I64>) -> List<I64> { var sol = given; for _ in sol.Len()..<self.Owners[self.Fns[f].Owner].Names.Len() { edit sol.Push(-1); } return sol; }
+
+    // ---- Para enseñarlos ----
+
+    // Los nombres de dos tipos distintos; si se llaman igual, con su módulo.
+    pub fn Apart(self: view, a: view I64, b: view I64) -> List<String> with no_io {
+        let x = self.Name(a);
+        let y = self.Name(b);
+        return if x == y then [self.Whole(a, x), self.Whole(b, y)] else [x, y];
+    }
+    fn Whole(self: view, t: view I64, n: view String) -> String { let k = self.Types.Adt(t); return if k >= 0 then "{self.Modules[self.Adts[k].Module].Name}.{n}" else n; }
+    pub fn Name(self: view, t: view I64) -> String with no_io {
+        if self.Types.IsHuge(t) { return "…"; }
+        match self.Types.All[t] {
+            Ty.Never => { return "nada"; },
+            Ty.Unit => { return "()"; },
+            Ty.Bool => { return "Bool"; },
+            Ty.Int(k) => { return k.Name(); },
+            Ty.F32 => { return "F32"; },
+            Ty.F64 => { return "F64"; },
+            Ty.String => { return "String"; },
+            Ty.List(e) => { return "List<{self.Name(e)}>"; },
+            Ty.Adt(a, args) => {
+                let n = self.Adts[a].Decl.Value.Name.Name;
+                if args.IsEmpty() { return n; }
+                let o = self.Adts[a].Owner;
+                var out: List<String> = [];
+                for i in 0..<args.Len() { edit out.Push(if self.Owners[o].Kinds[i] >= 0 then "{self.Owners[o].Names[i]}: {self.Name(args[i])}" else self.Name(args[i])); }
+                return "{n}<{Joined(out, ", ")}>";
+            },
+            Ty.Closure(i) => {
+                var out: List<String> = [];
+                for p in self.Closures[i].Params { edit out.Push("{ModeName(p.Mode)} {self.Name(p.Type)}"); }
+                return "fn({Joined(out, ", ")}) -> {self.Name(self.Closures[i].Ret)}";
+            },
+            Ty.Gen(_, i) => { return "generador de {self.Name(i)}"; },
+            Ty.Resource(n) => { return n; },
+            Ty.Param(o, i) => { return self.Owners[o].Names[i]; },
+            Ty.Assoc(b, tr, _, i) => { return "{self.Name(b)}.{self.Traits[tr].Assoc[i].Name}"; },
+            Ty.Val(k, v) => { return if k == types.bool_ then (if v.Abs != 0 then "true" else "false") else v.Text(); },
+            _ => { return "?"; }
+        }
+    }
+}
+
+// Los módulos que usan regiones, tareas, tablas o memoria sin comprobar: quedan fuera de este trozo.
+const beyond: List<String> = comptime ["alloc", "app", "arena", "atomic", "http", "json", "log", "mem", "memory", "net", "reload", "table", "task", "tls"];
+
+fn Renamed(n: view String) -> Option<String> {
+    let new = match n { "JoinArrays" => { value: "JoinLists"; }, "RegionArray" => { value: "RegionList"; }, "NewArray" => { value: "NewList"; }, "CopyArray" => { value: "CopyList"; }, _ => { value: ""; } };
+    return if new.IsEmpty() then None else Some("ahora se llama `{new}`; `nexo fmt --migrate programa.n` lo cambia todo de una vez");
+}
+// ¿Declara este módulo de la biblioteca algo público con ese nombre?
+fn Publishes(text: view String, name: view String) -> Bool {
+    for l in text.Lines() {
+        for k in ["struct", "enum", "trait", "fn"] {
+            let start = "pub {k} {name}";
+            if l.StartsWith(start) and (l.ByteLen() == start.ByteLen() or not lex.Wordy(I64(l.ByteAt(start.ByteLen())))) { return true; }
+        }
+    }
+    return false;
+}
+fn Unique(given: view List<String>) -> List<String> {
+    var all = given;
+    edit all.Sort();
+    var out: List<String> = [];
+    for x in all { if out.IsEmpty() or out[out.Len() - 1] != x { edit out.Push(x); } }
+    return out;
+}
+pub fn Joined(items: view List<String>, by: view String) -> String with no_io { var out = ""; for i in 0..<items.Len() { out = if i == 0 then items[0] else "{out}{by}{items[i]}"; } return out; }

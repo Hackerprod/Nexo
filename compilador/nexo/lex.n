@@ -55,7 +55,7 @@ fn LineEnd(src: view String, from: view I64) -> I64 {
 fn ByteOr(s: view String, at: view I64) -> I64 { return if at >= 0 and at < s.ByteLen() then I64(s.ByteAt(at)) else -1; }
 fn Digit(b: view I64) -> Bool { return b >= 48 and b <= 57; }
 fn Letter(b: view I64) -> Bool { return (b >= 97 and b <= 122) or (b >= 65 and b <= 90); }
-fn Wordy(b: view I64) -> Bool { return Letter(b) or Digit(b) or b == 95; }
+pub fn Wordy(b: view I64) -> Bool with no_alloc, no_io, no_block, no_suspend { return Letter(b) or Digit(b) or b == 95; }
 fn Width(b: view I64) -> I64 { return if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4; }
 // El carácter que empieza ahí.
 fn ScalarAt(s: view String, at: view I64) -> I64 {

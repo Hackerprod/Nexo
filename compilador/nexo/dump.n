@@ -1,0 +1,43 @@
+// Lo que da el comprobador, en texto, igual que `src/volcado.rs`.
+use package.check.Checker;
+use package.ir.{Arg, Func, Inst, Opnd, Place, Proj, Value};
+use std.math;
+
+fn Val(v: view Value) -> String { return match v { Value.Unit => { value: "()"; }, Value.Bool(b) => { value: "{b}"; }, Value.Int(n) => { value: n.Text(); }, Value.Float(x) => { value: "f{math.Bits(x)}"; }, Value.Str(s) => { value: "\"{s.Replace("\n", "\\n")}\""; } }; }
+fn Op(o: view Opnd) -> String { return match o { Opnd.Local(l) => { value: "%{l}"; }, Opnd.Const(v) => { value: Val(v); } }; }
+fn At(p: view Place) -> String {
+    var s = "%{p.Base}";
+    for x in p.Proj { s = match x { Proj.Field(i) => { value: "{s}.{i}"; }, Proj.Index(o) => { value: "{s}[{Op(o)}]"; }, Proj.At(o) => { value: "{s}[!{Op(o)}]"; }, Proj.Payload(v, i) => { value: "{s}#{v}.{i}"; } }; }
+    return s;
+}
+fn Ops(v: view List<Opnd>) -> String { var s = ""; for i in 0..<v.Len() { s = if i == 0 then Op(v[0]) else "{s}, {Op(v[i])}"; } return s; }
+fn Ats(v: view List<Place>) -> String { var s = ""; for i in 0..<v.Len() { s = if i == 0 then At(v[0]) else "{s}, {At(v[i])}"; } return s; }
+fn ArgOf(a: view Arg) -> String { return match a { Arg.Val(o) => { value: Op(o); }, Arg.Ref(p) => { value: "&{At(p)}"; } }; }
+fn Args(v: view List<Arg>) -> String { var s = ""; for i in 0..<v.Len() { s = if i == 0 then ArgOf(v[0]) else "{s}, {ArgOf(v[i])}"; } return s; }
+fn KeyOf(c: view Checker, f: view I64) -> String {
+    if f < 0 or f >= c.Funcs.Len() or c.Funcs[f].IsEmpty() { return "?"; }
+    let at = if c.Funcs[f][0].Locs.IsEmpty() then "" else "{c.Files[I64(c.Funcs[f][0].Locs[0].File)].Name}:{c.Funcs[f][0].Locs[0].Start}";
+    return if c.Funcs[f][0].Name.StartsWith("closure#") then "closure @{at}" else "{c.Funcs[f][0].Name} @{at}";
+}
+fn Text(c: view Checker, i: view Inst) -> String {
+    return match i {
+        Inst.Const(l, v) => { value: "Const %{l} {Val(v)}"; }, Inst.Copy(l, p) => { value: "Copy %{l} {At(p)}"; }, Inst.Take(l, p) => { value: "Take %{l} {At(p)}"; }, Inst.Store(p, o) => { value: "Store {At(p)} {Op(o)}"; },
+        Inst.Ref(l, p) => { value: "Ref %{l} {At(p)}"; }, Inst.Peek(l, p) => { value: "Peek %{l} {At(p)}"; }, Inst.Slice(l, p, a, b) => { value: "Slice %{l} {At(p)} {Op(a)} {Op(b)}"; }, Inst.Drop(p) => { value: "Drop {At(p)}"; },
+        Inst.Bin(l, op, a, b, t) => { value: "Bin %{l} {op} {Op(a)} {Op(b)} {c.Name(t)}"; }, Inst.Un(l, neg, o, t) => { value: "Un %{l} {if neg then "Neg" else "Not"} {Op(o)} {c.Name(t)}"; }, Inst.Cast(l, o, t) => { value: "Cast %{l} {Op(o)} {c.Name(t)}"; }, Inst.Trunc(l, o, t) => { value: "Trunc %{l} {Op(o)} {c.Name(t)}"; },
+        Inst.Eq(l, p, q) => { value: "Eq %{l} {At(p)} {At(q)}"; }, Inst.Cmp(l, p, q) => { value: "Cmp %{l} {At(p)} {At(q)}"; }, Inst.Hash(l, p) => { value: "Hash %{l} {At(p)}"; }, Inst.Format(l, p) => { value: "Format %{l} {At(p)}"; }, Inst.Concat(l, v) => { value: "Concat %{l} {Ats(v)}"; },
+        Inst.MakeStruct(l, v) => { value: "MakeStruct %{l} {Ops(v)}"; }, Inst.MakeEnum(l, k, v) => { value: "MakeEnum %{l} {k} {Ops(v)}"; }, Inst.MakeList(l, v) => { value: "MakeList %{l} {Ops(v)}"; }, Inst.MakeClosure(l, a) => { value: "MakeClosure %{l} {Args(a)}"; }, Inst.MakeGen(l, a) => { value: "MakeGen %{l} {Args(a)}"; },
+        Inst.Tag(l, p) => { value: "Tag %{l} {At(p)}"; }, Inst.Call(l, f, a) => { value: "Call %{l} {KeyOf(c, f)} ({Args(a)})"; }, Inst.Static(l, f) => { value: "Static %{l} {KeyOf(c, f)}"; }, Inst.CallExt(l, n, a) => { value: "CallExt %{l} {n} ({Args(a)})"; },
+        Inst.Next(l, p) => { value: "Next %{l} {At(p)}"; }, Inst.Len(l, p) => { value: "Len %{l} {At(p)}"; }, Inst.Push(p, o) => { value: "Push {At(p)} {Op(o)}"; }, Inst.Extend(p, q) => { value: "Extend {At(p)} {At(q)}"; }, Inst.Room(l, p, o) => { value: "Room %{l} {At(p)} {Op(o)}"; },
+        Inst.Alone(l, p) => { value: "Alone %{l} {At(p)}"; }, Inst.Unique(p) => { value: "Unique {At(p)}"; }, Inst.Pop(l, p) => { value: "Pop %{l} {At(p)}"; }, Inst.Print(p) => { value: "Print {At(p)}"; },
+        Inst.Jump(t) => { value: "Jump {t}"; }, Inst.Br(o, a, b) => { value: "Br {Op(o)} {a} {b}"; }, Inst.Ret(o) => { value: "Ret {Op(o)}"; }, Inst.Yield(o) => { value: "Yield {Op(o)}"; }, Inst.Fault(o) => { value: "Fault {Op(o)}"; }
+    };
+}
+pub fn Show(c: view Checker) with unrestricted {
+    for k in 0..<c.Funcs.Len() {
+        for f in c.Funcs[k] {
+            Print("fn {KeyOf(c, k)} params={f.Params} ret={c.Name(f.Ret)} item={if f.Item < 0 then "-" else c.Name(f.Item)}");
+            for i in 0..<f.Locals.Len() { Print(" %{i} {if f.Locals[i].IsRef then "&" else ""}{c.Name(f.Locals[i].Type)} {f.Locals[i].Name.Or("-")}"); }
+            for i in 0..<f.Code.Len() { Print(" {i} {c.Files[I64(f.Locs[i].File)].Name}:{f.Locs[i].Start}-{f.Locs[i].End} {Text(c, f.Code[i])}"); }
+        }
+    }
+}

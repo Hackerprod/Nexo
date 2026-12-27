@@ -1,0 +1,100 @@
+// Uso después de mover: rechaza leer una variable que por algún camino ya se entregó con `move`, entera o en parte. Es `src/own.rs`.
+use package.ast.{Span};
+use package.diag.Diag;
+use package.ir.{Func, Inst, Place, Proj, Use};
+
+// Dónde se nombra una variable.
+pub struct NameAt { pub Local: I64; pub At: Span; }
+// Un sitio que se puede entregar: una variable o un campo suyo.
+@derive(PartialEq)
+struct Spot { Base: I64; Path: List<I64>; }
+struct Taken { Id: I64; At: I64; }
+struct Bad { At: I64; Id: I64; }
+
+// El sitio más concreto que nombra un lugar sin entrar en listas ni variantes.
+fn SpotOf(p: view Place) -> Spot {
+    var path: List<I64> = [];
+    for x in p.Proj { match x { Proj.Field(i) => { edit path.Push(i); }, _ => { break; } } }
+    return Spot(p.Base, path);
+}
+fn Touches(a: view Spot, b: view Spot) -> Bool {
+    if a.Base != b.Base { return false; }
+    for i in 0..<a.Path.Len() { if i < b.Path.Len() and a.Path[i] != b.Path[i] { return false; } }
+    return true;
+}
+fn Of(ids: view List<Spot>, s: view Spot) -> List<I64> { var out: List<I64> = []; for k in 0..<ids.Len() { if Touches(ids[k], s) { edit out.Push(k); } } return out; }
+
+struct Walk { At: Map<I64, List<Bool>>; Work: List<I64>; }
+extend Walk {
+    fn Flow(self: edit, to: view I64, s: view List<Bool>) {
+        var changed = false;
+        match self.At.Get(to) {
+            None => { edit self.At.Set(to, s); changed = true; },
+            Some(old) => { var all = old; for i in 0..<s.Len() { if s[i] and not all[i] { all[i] = true; changed = true; } } if changed { edit self.At.Set(to, all); } }
+        }
+        if changed and not self.Work.Contains(to) { edit self.Work.Push(to); }
+    }
+}
+
+pub fn Check(f: view Func, names: view List<NameAt>) -> Result<(), Diag> with no_io {
+    var ids: List<Spot> = [];
+    for i in f.Code {
+        match i {
+            Inst.Take(_, p) => { let s = SpotOf(p); if s.Path.Len() == p.Proj.Len() and f.Locals[p.Base].Name.IsSome() and not f.Locals[p.Base].IsRef and not ids.Contains(s) { edit ids.Push(s); } },
+            _ => {}
+        }
+    }
+    if ids.IsEmpty() { return Ok(()); }
+    var targets: List<Bool> = [];
+    var none: List<Bool> = [];
+    for _ in ids { edit none.Push(false); }
+    for _ in 0..=f.Code.Len() { edit targets.Push(false); }
+    targets[0] = true;
+    for i in f.Code { match i { Inst.Jump(t) => { targets[t] = true; }, Inst.Br(_, a, b) => { targets[a] = true; targets[b] = true; }, _ => {} } }
+    // Estado a la entrada de cada instrucción a la que se salta.
+    var w = Walk(NewMap(), [0]);
+    edit w.At.Set(0, none);
+    var taken: Map<I64, I64> = NewMap();
+    var bad = Bad(-1, -1);
+    var uses: List<Use> = [];
+    while true {
+        let start = match edit w.Work.Pop() { Some(x) => { value: x; }, None => { value: -1; } };
+        if start < 0 { break; }
+        var s = w.At.GetOr(start, none);
+        var pc = start;
+        while pc < f.Code.Len() {
+            f.Code[pc].Places(edit uses);
+            for u in uses {
+                let to = SpotOf(u.At);
+                // Escribir en un campo solo pide que siga estando lo que lo contiene.
+                for k in Of(ids, to) { if s[k] and (not u.Write or ids[k].Path.Len() < to.Path.Len() or u.At.Proj.Len() > to.Path.Len()) and (bad.At < 0 or pc < bad.At) { bad = Bad(pc, k); } }
+            }
+            var whole = Spot(f.Code[pc].Dst(), []);
+            match f.Code[pc] {
+                Inst.Take(_, p) => { let x = SpotOf(p); if x.Path.Len() == p.Proj.Len() { for k in 0..<ids.Len() { if ids[k] == x { s[k] = true; if not taken.Has(k) { edit taken.Set(k, pc); } } } } },
+                Inst.Store(p, _) => { let x = SpotOf(p); if x.Path.Len() == p.Proj.Len() { whole = x; } },
+                _ => {}
+            }
+            if whole.Base >= 0 { for k in Of(ids, whole) { if ids[k].Path.Len() >= whole.Path.Len() { s[k] = false; } } }
+            match f.Code[pc] {
+                Inst.Jump(t) => { edit w.Flow(t, s); break; },
+                Inst.Br(_, a, b) => { edit w.Flow(a, s); edit w.Flow(b, s); break; },
+                Inst.Ret(_) or Inst.Fault(_) => { break; },
+                _ => {}
+            }
+            pc += 1;
+            if targets[pc] { edit w.Flow(pc, s); break; }
+        }
+    }
+    if bad.At < 0 { return Ok(()); }
+    let l = ids[bad.Id].Base;
+    let loc = f.Locs[bad.At];
+    let from = f.Locs[taken.GetOr(bad.Id, 0)];
+    let plain = f.Locals[l].Name.Or("");
+    let name = if ids[bad.Id].Path.IsEmpty() then "`{plain}`" else "una parte de `{plain}`";
+    let again = loc.File == from.File and loc.Start == from.Start and loc.End == from.End;
+    // La instrucción abarca toda la llamada: dentro de ella, la variable.
+    var at = Span(loc.Start, loc.End);
+    if not again { for x in names { if x.Local == l and x.At.Start >= loc.Start and x.At.End <= loc.End { at = x.At; break; } } }
+    return Err(Diag(loc.File, at.Start, at.End, "NX-E0202", if again then "{name} se entrega con `move` dentro de un bucle: en la segunda vuelta ya no está" else "{name} ya se entregó con `move`", Some("entrega una copia, o úsala antes de moverla")));
+}

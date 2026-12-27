@@ -425,6 +425,7 @@ fn order() -> u8 {
         }
         "test" => testing::main(&args[1..]),
         "test-caso" => testing::case(&args[1..]),
+        "volcar" => { let src = match read(&args[1]) { Ok(s) => s, Err(c) => return c }; nexo::volcado::main(&args[1], &src, args.get(2).is_some()); 0 }
         "ir" => {
             let p = match load(&args[1], false, true) { Ok(p) => p, Err(c) => return c };
             for (i, f) in p.funcs.iter().enumerate() {

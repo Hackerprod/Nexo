@@ -1,7 +1,44 @@
-// Un error de compilación, como `diag.rs`.
+// Un error de compilación: `src/diag.rs`.
 pub struct Diag { pub File: U32; pub Start: U32; pub End: U32; pub Code: String; pub Msg: String; pub Help: Option<String>; }
 
 pub fn New(file: view U32, start: view I64, end: view I64, code: view String, msg: view String) -> Diag with no_io { return Diag(file, U32(start), U32(end), code, msg, None); }
 extend Diag {
-    pub fn With(self: move, help: view String) -> Diag with no_io { var d = move self; d.Help = Some(help); return move d; }
+    pub fn With(self: view, help: view String) -> Diag with no_io { return Diag(self.File, self.Start, self.End, self.Code, self.Msg, Some(help)); }
+}
+
+// El nombre de `all` que más se parece a `n`: solo cambian mayúsculas, o una o dos letras.
+pub fn Near(n: view String, all: view List<String>) -> Option<String> with no_io {
+    let low = n.ToLower();
+    let most = if n.ByteLen() < 4 then 0 else if n.ByteLen() < 7 then 1 else 2;
+    var best = most + 1;
+    var out: Option<String> = None;
+    for a in all { let d = Distance(low, a.ToLower()); if d < best { best = d; out = Some(a); } }
+    return out;
+}
+fn Distance(a: view String, b: view String) -> I64 {
+    let bs = b.Scalars();
+    var row: List<I64> = [];
+    for i in 0..=bs.Len() { edit row.Push(i); }
+    var i = 0;
+    for x in a.Scalars() {
+        var diagonal = row[0];
+        row[0] = i + 1;
+        for j in 0..<bs.Len() {
+            var least = if row[j] < row[j + 1] then row[j] else row[j + 1];
+            if diagonal < least { least = diagonal; }
+            let next = if x == bs[j] then diagonal else 1 + least;
+            diagonal = row[j + 1];
+            row[j + 1] = next;
+        }
+        i += 1;
+    }
+    return row[bs.Len()];
+}
+// Dice el nombre que se quería escribir o, si no se adivina, cuáles hay.
+pub fn Offer(d: view Diag, n: view String, all: view List<String>) -> Diag with no_io {
+    if d.Help.IsSome() or all.IsEmpty() { return d; }
+    match Near(n, all) { Some(k) => { return d.With("¿querías decir `{k}`?"); }, None => {} }
+    var out = "";
+    for i in 0..<all.Len() { out = if i == 0 then all[0] else "{out}, {all[i]}"; }
+    return d.With("tiene: {out}");
 }
