@@ -1,0 +1,282 @@
+# El compilador de Nexo, escrito en Nexo: plan por etapas
+
+27 de diciembre de 2026, sobre `main` 46ade673 (0.9.0). **Aceptado por el propietario el mismo día, con cuatro ajustes**, que ya
+están dentro: un trozo difícil del comprobador al principio (§5), medidas de extremo a extremo (§4.2), las garantías con pruebas
+propias (§4.3) y lo que viene después escrito como compromiso (§9). Los ensayos que se citan están en
+`compilador/ensayos/autoalojamiento/`, en la rama `autoalojamiento-plan`; no son el principio del paso y no se unen a `main`.
+
+## 1. En corto
+
+- **Merece la pena empezar ya.** Nexo escribe un compilador igual de rápido que Rust y con el mismo resultado. Faltan piezas
+  pequeñas de biblioteca, ninguna del lenguaje que bloquee.
+- **Aún no está demostrado que el compilador entero iguale a Rust.** Lo difícil es el comprobador, así que un trozo de verdad suyo va
+  justo después de preparar, y no tras nueve sesiones.
+- **Es largo:** unas 26 piezas del tamaño de una sesión.
+- **Hasta el final no cambia nada para quien usa Nexo.** El compilador nuevo crece al lado, en su carpeta. `main` sigue
+  saliendo con el de Rust hasta que el nuevo pasa todo, y entonces se cambia de una vez.
+- **La recarga en caliente no queda nunca a medias.** Sigue entera en Rust hasta el cambio, y no hay cambio sin ella.
+- **Quitar Rust es un hito, no el final.** Quedan el compilador de C y unas 5.000 líneas de runtime en C. Son deuda temporal (§9).
+
+## 2. Qué se ha medido
+
+En Linux, cuatro procesadores Xeon a 2,3 GHz, 15 GB, clang 18. Tiempos: la mejor de varias vueltas, que basta para
+ensayos y no para cerrar etapas (§4.2). No se ha medido en Windows, en Mac ni en ARM.
+
+### 2.1 Mismo resultado, mismo tiempo
+
+| Ensayo | Con qué se compara | Resultado | Rust | Nexo |
+|---|---|---|---:|---:|
+| Lexer | los 1.575 `.n` del repositorio, 380.571 piezas | todas iguales | 27,3 ms | 21,5 ms |
+| Parser | los mismos, 1,64 MB | el árbol entero, igual, con sus errores | 34,4 ms | 33,4 ms |
+| Un pase de la IR (usar algo ya movido) | 57.759 funciones, 1,75 millones de instrucciones, 3.902 errores provocados | igual | 79 ms | 63 ms |
+| Forma del comprobador (tablas de tipos, funciones compartidas) | 4.333 funciones | igual | 24 ms | 21 ms |
+
+- **Memoria** al leer y analizar todo: 58 MB en Rust, 60 en Nexo.
+- **Programas estropeados a propósito:** 60.000, con unos 42.000 errores y 210 mensajes distintos. Solo hay dos clases de
+  diferencia: si una letra rara como `µ` cuenta como letra (falta en la biblioteca) y un decimal que un mensaje escribe `0`
+  en vez de `0.0`.
+- **Memoria segura:** los ensayos, compilados con los detectores de gcc, no dan ni un acceso malo ni una fuga.
+- **Con `nexo run`** el lexer y el parser tardan 2,1 y 1,5 s, entre 45 y 75 veces más que en Rust. Sirve para comprobar, no para trabajar.
+
+El tercer ensayo es solo un pase, y el cuarto copia la forma del comprobador y no sus reglas. Prueban que el modo de
+escribirlo sirve; no prueban que las 13.500 líneas de comprobar y bajar a IR salgan a la primera.
+
+### 2.2 El intérprete puede mejorar al pasar
+
+Ensayo de un intérprete con la memoria seguida, como la de C, compilado con Nexo. Proceso entero, en milisegundos:
+
+| Programa | `nexo run` de hoy | Ensayo |
+|---|---:|---:|
+| Fibonacci de 32 | 306 | 188 |
+| Criba de 3 millones | 661 | 299 |
+| Matrices de 160 | 505 | 215 |
+| Puntos | 284 | 169 |
+
+Es un núcleo: no lleva texto, ni hilos, ni recarga, ni el sitio de cada fallo. Parte de esa ventaja se perderá al ponerlos.
+
+### 2.3 Aguanta el tamaño
+
+Un programa de 79.137 líneas, 18 copias de los módulos de los ensayos. Es más grande que el compilador entero:
+
+| Operación | Tiempo | Memoria |
+|---|---:|---:|
+| `nexo check` | 0,85 s | 161 MB |
+| Construir sin optimizar, desde cero | 9,2 s | |
+| Construir sin optimizar, tras un cambio | 2,9 s | |
+| Construir optimizado | 158 s | 711 MB, del compilador de C |
+
+El C que sale ocupa 13,4 MB, 2,4 comprimido, y es igual en todos los sistemas.
+
+## 3. Qué le falta a Nexo
+
+Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
+
+### 3.1 Biblioteca: se añade en la etapa 0
+
+| Falta | Programa | Para qué |
+|---|---|---|
+| `std.process`: lanzar, esperar y leer lo que dice | `proceso.n` | llamar al compilador de C y al enlazador. Hoy se puede con `@link` y C a mano |
+| Variables de entorno, carpeta temporal, ruta absoluta, fecha y permisos de un archivo, ruta del propio ejecutable, si la salida es una terminal | (las mismas) | la caché, encontrar el compilador de C, los colores |
+| Gastar una lista elemento a elemento | `consumir.n` | `for x in move xs` presta cada uno. El ensayo lo rodea con un generador |
+| `MapErr` en `Result` | `maperr.n` | cambiar un error sin escribir el `match` entero |
+| Saber si un carácter de Unicode es letra | `letra.n` | la única diferencia de verdad del lexer |
+
+### 3.2 No bloquea
+
+- **Traer todos los nombres de un módulo** (`todo.n`): se escriben uno a uno.
+- **Enteros de 128 bits** (`entero128.n`): basta con el signo aparte y un `U64`.
+- **Meter archivos al compilar:** la biblioteca y el runtime en C van dentro del compilador. Un módulo generado con 649 KB de
+  textos se comprueba en 0,02 s y sale igual byte a byte.
+- **Guardar una referencia dentro de un tipo:** el comprobador de Rust lo hace. En Nexo se pasa `c: edit Checker` de función en
+  función, y el ensayo no ha perdido velocidad.
+
+### 3.3 Sintaxis: la única que hacía falta pedir
+
+Varios casos en un mismo brazo de `match` (`alternativas.n`), aceptada y añadida en la etapa 0:
+
+```
+match op {
+    Op.Add(x) or Op.Sub(x) => { return x; },
+    Op.Nop => { return 0; },
+}
+```
+
+El compilador de Rust lo usa en 524 líneas, con 1.238 casos. Sirve también con números, textos y dentro de otros datos. Todos los casos
+dan los mismos nombres, con el mismo tipo y recibidos igual; el préstamo de lo que se examina es uno, se entre por donde se entre; y cada
+caso cuenta para que no falte ni sobre ninguno.
+
+### 3.4 Velocidad y errores
+
+- **Copias calladas** (`copia.n`): `let f = p.Funcs[0];` copia la función entera, con su lista. `nexo check --costs` lo enseña,
+  así que cada pieza se mira con él antes de cerrarla.
+- **Los mensajes de error** han bastado: 1.900 líneas del lexer y el parser dieron 4 errores al primer intento, y los cuatro
+  decían qué hacer.
+- **No ha aparecido ningún fallo** del compilador ni de la biblioteca.
+
+## 4. Cómo se trabaja
+
+### 4.1 Las reglas
+
+1. **Carpeta propia en `main`** (`compilador/nexo/`), que no se instala ni se reparte. Volver atrás es, en cualquier etapa,
+   no usarla.
+2. **El compilador de Rust es la referencia.** En cada frontera los dos escriben lo mismo en texto y se compara byte a byte:
+   piezas, árbol, errores, programa con formato, IR y C.
+3. **Corpus:** todos los `.n` del repositorio (unos 980 son los programas del contrato), los de escala, y programas estropeados con
+   semilla fija.
+4. **Las mismas pruebas:** de los 28 archivos de pruebas, 26 lanzan el ejecutable. Apuntándolos al nuevo sirven sin
+   traducirlos. Los otros dos se sustituyen por esas comparaciones.
+5. **Una pieza se cierra** cuando todo sale igual, pasan sus pruebas propias (§4.3) y las medidas cumplen (§4.2).
+6. **Un solo cambio al final** (D17, R29). Nunca se mezclan trozos de Rust y de Nexo en un compilador que se reparta, ni hay una
+   opción para elegir.
+
+### 4.2 Qué se mide
+
+La mejor de varias vueltas no cierra nada. Se alternan los dos compiladores con las mismas entradas y se dan **mediana, p95 y memoria
+máxima**:
+
+| Qué | Con qué | Cuándo |
+|---|---|---|
+| Comprobar, construir limpio y construir tras un cambio | los programas de 10.000 y 100.000 líneas y las clases de cambio de `medidas/escala.md` | cada etapa, en lo que ya cubra; entero en el hito y en E8 |
+| Lo mismo, con programas de verdad | `ejemplos/validacion/envios`, la aplicación de transacciones y el propio compilador | igual |
+| Lo que tardan los programas ya construidos y con `nexo run` | las dos comparaciones guardadas, **sin tocar los programas** | E2, E5 y E8 |
+
+- **Límite de cada pieza:** mediana y p95 hasta 1,2 veces los de Rust, memoria hasta 1,3. D17 deja llegar a 2.
+- **Límite del cambio (E8):** no perder nada frente a lo que haya en `main` ese día.
+- **Dónde se va el tiempo:** en `medidas/escala.md` el compilador de C es el 99 % de una construcción optimizada, y es de la 0.6. Se
+  repite con la 0.9 en la etapa 0. Pasar el compilador a Nexo no baja ese tiempo: lo hará el backend propio (§9).
+
+### 4.3 Garantías que no se pierden
+
+Que el C sea igual no basta: si los dos se equivocan igual, no se ve. Cada una tiene pruebas que ejecutan programas y miran lo que hacen,
+sin preguntar a Rust, y son condición de E8:
+
+| Garantía | Prueba propia |
+|---|---|
+| Recarga en caliente nativa, encendida de serie, en `nexo run` y en ejecutables | `tests/recarga.rs` |
+| Cambiar tipos con datos vivos: todo o nada (H3) | la parte de H3 de `tests/recarga.rs`, con conversiones que fallan a medias |
+| Concurrencia y tareas en varios hilos | `tests/carreras.rs` y los programas de tareas, con el detector de carreras |
+| Contratos y promesas | `tests/contrato.rs`: programas que deben pasar y programas que deben rechazarse |
+| Mensajes de error | los del contrato, `tests/errores.rs` y los estropeados al azar |
+| Seguridad de la memoria | los programas al azar de `tests/fuzz.rs`, con los detectores de memoria |
+
+### Tres diferencias con D17
+
+D17 se escribió para el compilador viejo. Aprobar este plan aprueba esto:
+
+- **El orden de escribir.** D17 pone el emisor quinto. Aquí va segundo, porque se comprueba solo, con la IR que da Rust.
+  Al final se exigen las mismas seis filas.
+- **Dónde vive.** D17 pide una copia aislada del repositorio. Aquí es una carpeta de `main`, para que las pruebas la vigilen
+  cada vez que cambie el lenguaje.
+- **La semilla.** D17 guarda un ejecutable por sistema. Aquí es el C generado: un archivo para todos, que se lee y que compila
+  cualquier compilador de C.
+
+## 5. Las etapas
+
+Una pieza es lo que cierra una sesión: código, comparación, medidas y unión a `main`.
+
+| Etapa | Qué pasa a Nexo | Rust hoy | Piezas | Cómo se comprueba |
+|---|---|---:|---:|---|
+| **E0** Preparar | Las faltas de §3.1, varios casos por brazo y las herramientas de comparar y medir | | 3 | pruebas nuevas en `nexo run` y como ejecutable |
+| **P** Prueba del comprobador | Un trozo de verdad de E4, sobre el parser del ensayo: tipos, genéricos con traits, `match` y préstamos | | 2 | misma IR y mismos errores que Rust. Si no sale, se para (§7) |
+| **E1** Leer y dar formato | Lexer, parser, `nexo fmt`, nombres y contratos escritos | 235 KB | 2 | piezas, árbol, errores y formato iguales |
+| **E2** Escribir C | De la IR al C, y la caché | 236 KB, sin la recarga | 3 | con la IR de Rust, el mismo C |
+| **E3** Pases de la IR | Propiedad, marcos, cortes, costes, confianza y el evaluador de `comptime` | parte de 550 KB | 2 | misma IR a la salida, mismos errores |
+| **E4** Comprobar y bajar | Tipos, traits, genéricos, préstamos, promesas, y pasar a IR | 282 KB y el resto de 550 | 5 | misma IR función a función, mismos errores con su texto |
+| **Hito** | El compilador se compila a sí mismo | | 1 | tres generaciones (§6) |
+| **E5** Intérprete | `nexo run`, tareas, hilos, red, `nexo test`, consola | 211 KB | 3 | mismas salidas y fallos, más rápido o igual que hoy |
+| **E6** Recarga en caliente | Los tres niveles, en `nexo run` y en ejecutables | 179 KB | 2 | las pruebas de recarga de hoy, sin tocarlas |
+| **E7** Órdenes | `check`, `build`, `test`, `doc`, consola, módulo de Python | 87 KB | 1 | las pruebas del ejecutable, enteras |
+| **E8** El cambio | Sale Rust y entra Nexo | | 2 | todo a la vez, en los cuatro sistemas |
+
+**Por qué P va delante de todo:** es donde está el riesgo. Lleva reglas difíciles de verdad, no la forma: funciones genéricas con cotas,
+el tipo que se deduce, `match` que lo cubre todo y préstamos que atraviesan una llamada genérica. Lo que salga bien es ya parte de E4.
+
+**Por qué E1 va después:** es la que más hecha está, y todo lo demás lee de ella.
+
+**Por qué E2 va antes que el comprobador:** no necesita nada más que la IR, y «el mismo C» no admite dudas. Cuando llegue E4,
+lo que haya detrás ya estará probado, y un fallo será del comprobador.
+
+**E4 por dentro**, en este orden: módulos, tipos y firmas; traits, genéricos y derivados; expresiones, `match` y llamadas;
+closures, `async` y regiones; préstamos y promesas; mensajes exactos. Lleva una cuenta a la vista: cuántos de los 1.575
+archivos salen iguales.
+
+**E5 no se traduce, se rediseña.** El intérprete de hoy tiene su propio runtime en Rust (texto, red, cifrado, tareas), que
+repite el de C. El nuevo usaría la memoria como la de C y llamaría al mismo runtime que los ejecutables. Desaparecen unas
+2.100 líneas en vez de pasarse, y `nexo run` y el ejecutable dejan de poder separarse en eso. Lo difícil son los hilos.
+
+### Qué queda fuera de Nexo en cada momento
+
+| | Hasta E4 | Tras el hito | Tras E5 a E7 | Tras E8 |
+|---|---|---|---|---|
+| El `nexo` que se instala | Rust | Rust | Rust | **Nexo** |
+| `nexo run` | Rust | Rust | Rust; el nuevo, en pruebas | Nexo |
+| Recarga en caliente | Rust y C | Rust y C | Rust y C; la nueva, en pruebas | Nexo y C |
+| Compilador de C | fuera | fuera | fuera | fuera |
+| Runtime en C (unas 5.000 líneas) | C | C | C | C |
+| Cifrado de red | el del sistema | igual | igual | igual |
+| Módulo de Python | Rust escribe C | igual | igual | Nexo escribe el mismo C |
+| Rust y cargo | hacen falta | hacen falta | hacen falta | **ya no** |
+
+### La recarga en caliente
+
+- **Mientras dure el paso** funciona como hoy, encendida de serie, en `nexo run` y en los ejecutables. No se toca.
+- **Al escribir C (E2)** el código que la recarga necesita se deja fuera con su sitio marcado, y se completa en E6.
+- **El cambio (E8) está cerrado** hasta que las pruebas de recarga de hoy pasen enteras con el compilador nuevo, sin costar más
+  que ahora. Si E6 se atasca, se retrasa el cambio, no se recorta la recarga.
+
+## 6. Que se reproduce a sí mismo
+
+1. Rust compila el compilador en Nexo: **primera generación**.
+2. La primera lo compila otra vez: **segunda**.
+3. La segunda, otra vez: **tercera**.
+4. La segunda y la tercera tienen que ser iguales byte a byte, en el C y en el ejecutable.
+
+Eso no descarta que Rust haya metido un fallo que se copie solo. Para eso, antes de retirarlo, se compila también por otro
+camino: el compilador en Nexo ejecutado con el `nexo run` de Rust. Tiene que dar el mismo C. A la velocidad medida serían minutos.
+
+En E8, además: Rust queda guardado con una etiqueta (`nexo-bootstrap-r0`) y sale de `main`; la semilla en C entra con las
+versiones; y el instalador pide un compilador de C en lugar de cargo. **Volver atrás** tras el cambio es volver a esa etiqueta.
+
+## 7. Riesgos, y dónde pararía
+
+| Riesgo | Qué se hace |
+|---|---|
+| El lenguaje se mueve mientras se copia: cientos de cambios en cuatro días | Las novedades del lenguaje se pausan durante E4 (§8) |
+| Comprobar y bajar a IR es casi la mitad del código, y el ensayo no lo cubre | La prueba P va delante de todo lo demás |
+| Un mismo error en los dos | Pasan también las pruebas de siempre, no solo la comparación |
+| Construir el compilador optimizado tardará más de un minuto, y hoy cargo tarda 35 s | Se trabaja sin optimizar, 3 s por cambio. El optimizado, solo para medir y repartir |
+| Windows y Mac | Las máquinas de GitHub en cada etapa. La velocidad en Windows, cuando vuelva tu PC |
+
+**Pararía o cambiaría de camino si:**
+
+- una pieza pasa de 1,2 veces el tiempo de Rust o de 1,3 la memoria: se para y se mejora Nexo antes de seguir;
+- la prueba P no sale igual, o tarda más de 1,5 veces: se para y se te cuenta antes de seguir;
+- E5 no iguala al `nexo run` de hoy: se traduce el de ahora tal cual, sin rediseñarlo;
+- hace falta otra sintaxis nueva: te la pregunto.
+
+**Si se deja a medias**, `main` no lo nota. Quedan de provecho las piezas de biblioteca de E0 y las herramientas de comparar.
+
+**Lo que no puedo prometer:** 26 piezas es un cálculo por el tamaño del código de Rust y por lo que costaron los ensayos. E4 y
+E5 son las que más se pueden ir.
+
+## 8. Lo decidido
+
+El propietario, el 27 de diciembre:
+
+1. **Se sigue por C por ahora.** LLVM sería otra dependencia que luego habría que quitar, y con C se comparan las salidas.
+2. **Las novedades del lenguaje se pausan durante E4.** Solo arreglos y la biblioteca imprescindible.
+3. **`A(x) or B(x) =>` en `match`:** sí, por útil para cualquiera. Respeta tipos, préstamos y que no falte ningún caso.
+
+## 9. Lo que sigue: E8 no es el final
+
+Con E8 el compilador deja de necesitar Rust. **No es la independencia total que pide el roadmap**: siguen el compilador de C y el
+runtime en C. Los dos son deuda temporal y no decisiones definitivas. Se quitan después, en este orden, ya aprobado:
+
+| Paso | Qué quita | Se cierra cuando |
+|---|---|---|
+| **Las dos capas** | `List`, `String`, closures, `Shared`, `Mutex`, regiones y tablas dejan de ser piezas del compilador y pasan a Nexo | dan lo mismo y no tardan más que las de hoy |
+| **El runtime** | Lo que pueda escribirse en Nexo de esas 5.000 líneas de C. En C quedaría, si queda algo, la llamada al sistema | hay una lista de lo que sigue en C, con el porqué de cada parte |
+| **Backend propio** | El compilador de C y el enlazador | hace los programas de los cuatro sistemas, con la misma velocidad y la misma recarga |
+
+El backend es además lo que puede bajar el tiempo de una construcción optimizada, que hoy es casi todo del compilador de C. Ocupa el
+sitio de E2, con las mismas etapas alrededor.
