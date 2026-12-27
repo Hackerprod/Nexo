@@ -199,7 +199,8 @@ fn show(t: &Tok) -> String {
         Tok::Name(n) => format!("`{n}`"),
         Tok::Kw(k) => format!("la palabra reservada `{k}`"),
         Tok::Int(n) => format!("`{n}`"),
-        Tok::Float(n) => format!("`{n}`"),
+        // Como se escribe en Nexo: `3.0`, y `1e300` sin trescientos ceros.
+        Tok::Float(n) => format!("`{n:?}`"),
         Tok::Str(_) => "un texto".into(),
         Tok::Sym(s) => format!("`{s}`"),
         Tok::Eof => "el final".into(),

@@ -1,0 +1,101 @@
+// El compilador de Nexo, escrito en Nexo. Crece pieza a pieza al lado del de Rust, que es la referencia: `LEEME.md` dice qué hay.
+//
+//   volcar LISTA   de cada archivo de la lista, uno por línea: tokens, árbol y errores; formato; contratos que faltan; y nombres
+//   leer LISTA     lo mismo sin escribir nada, para medir
+//   fmt ARCHIVO    el archivo con la forma oficial
+mod ast;
+mod contracts;
+mod diag;
+mod dump;
+mod fmt;
+mod lex;
+mod naming;
+mod parse;
+use std.cli;
+use std.fs;
+
+fn Main() {
+    let args = cli.Args();
+    if args.Len() != 2 {
+        Print("uso: volcar|leer LISTA, o fmt ARCHIVO");
+        return;
+    }
+    if args[0] == "fmt" {
+        match fmt.Format(0, Unmarked((fs.ReadText(args[1])).Or(""))) {
+            Ok(t) => {
+                Print((t.SliceBytes(0, t.ByteLen() - 1)).Or(""));
+            },
+            Err(fmt.Fail.Syntax(e)) => {
+                Print("error: {e.Msg}");
+            },
+            Err(fmt.Fail.Changed) => {
+                Print("error: no sé darle forma sin cambiar lo que dice");
+            }
+        }
+        return;
+    }
+    for path in ((fs.ReadText(args[1])).Or("")).Lines() {
+        let text = All(Unmarked((fs.ReadText(path)).Or("")));
+        if args[0] == "volcar" {
+            Print("=== {path}\n{text}");
+        }
+    }
+}
+
+// La marca que ponen algunos editores de Windows al guardar en UTF-8 no es parte del texto.
+fn Unmarked(s: view String) -> String {
+    let marked = s.ByteLen() > 2 and s.ByteAt(0) == 239 and s.ByteAt(1) == 187 and s.ByteAt(2) == 191;
+    return if marked then (s.SliceBytes(3, s.ByteLen())).Or("") else s;
+}
+
+fn All(src: view String) -> String {
+    var out = dump.Out("");
+    match lex.LexAll(0, src) {
+        Err(bad) => {
+            for e in bad {
+                edit out.Diag(e);
+            }
+        },
+        Ok(move toks) => {
+            edit out.Tokens(toks);
+            let p = parse.ParseAll(0, move toks);
+            edit out.Decls(p.Decls);
+            for e in p.Bad {
+                edit out.Diag(e);
+            }
+            for g in p.Gaps {
+                edit out.Diag(g.Diag(0, "no_io"));
+            }
+            for o in naming.Check(p.Decls) {
+                edit out.Text.Append("nombre {o.Span.Start}-{o.Span.End} {o.Name} {o.Want}\n");
+            }
+        }
+    }
+    match fmt.Format(0, src) {
+        Ok(t) => {
+            edit out.Text.Append("formato\n{t}");
+        },
+        Err(fmt.Fail.Syntax(e)) => {
+            edit out.Text.Append("sin formato\n");
+            edit out.Diag(e);
+        },
+        Err(fmt.Fail.Changed) => {
+            edit out.Text.Append("cambia\n");
+        }
+    }
+    match contracts.Add(0, src) {
+        Ok(a) => {
+            if not a.Gaps.IsEmpty() {
+                for g in a.Gaps {
+                    edit out.Text.Append("falta {g.Span.Start}-{g.Span.End} {g.Msg}\n");
+                }
+                edit out.Text.Append(a.Text);
+            }
+        },
+        Err(e) => {
+            edit out.Text.Append("sin contratos\n");
+            edit out.Diag(e);
+        }
+    }
+    return out.Text;
+}

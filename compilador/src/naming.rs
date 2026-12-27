@@ -49,6 +49,8 @@ impl Check {
         let want = convert(word, style);
         // `_1`, o un nombre que empezaría por cifra: no hay a qué cambiarlo.
         if want == word || !want.starts_with(|c: char| c.is_ascii_alphabetic()) { return; }
+        // `type_`: el `_` lo aparta de una palabra reservada.
+        if lead.is_empty() && crate::lex::KEYWORDS.contains(&want.as_str()) { return; }
         self.out.push(Odd { span: n.span, name: n.name.clone(), want: format!("{lead}{want}") });
     }
     fn either(&mut self, n: &Ident, public: bool) { self.name(n, if public { Pascal } else { Camel }); }
@@ -156,5 +158,9 @@ mod tests {
             assert_eq!(convert(camel, Camel), camel);
         }
         assert_eq!(convert("redLocal", Module), "red_local");
+        // Un `_` detrás aparta el nombre de una palabra reservada; en los demás, sobra.
+        for (name, want) in [("type_", None), ("with_", None), ("edit_", Some("edit")), ("largo_", Some("largo"))] {
+            assert_eq!(bound(&Ident { name: name.into(), span: Span::default() }).map(|o| o.want).as_deref(), want, "{name}");
+        }
     }
 }

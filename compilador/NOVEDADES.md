@@ -23,6 +23,8 @@
 **Arreglado**
 
 - En un ejecutable, si varios hilos llamaban a la vez a `console.ReadLine`, se perdían y se mezclaban líneas.
+- `nexo fmt` ya no pide quitar el `_` de un nombre como `type_`, que sin él sería una palabra reservada.
+- Un número con decimales sale en los errores como se escribe: `3.0`, y no `3`.
 - Las líneas de `console.PrintError` de varios hilos o de varios programas a la vez ya no se mezclan en un ejecutable.
 - Reconstruir un programa grande con la recarga encendida tardaba más con el cuadrado de su tamaño: con 100.000 líneas, 12,4 segundos tras cambiar
   una función. Vuelve a tardar 3,3.
