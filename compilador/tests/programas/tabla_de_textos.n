@@ -1,0 +1,46 @@
+// Un elemento de una lista constante de textos sale sin construir la lista entera.
+struct Fila {
+    nombre: String;
+    sitio: I64;
+}
+
+fn Nombres() -> List<String> {
+    var out: List<String> = [];
+    for i in 0..<119 {
+        edit out.Push("un nombre bastante largo, el {i}");
+    }
+    return move out;
+}
+
+const nombres: List<String> = comptime Nombres();
+const cortos: List<String> = comptime ["rojo", "azul"];
+
+fn Dame(i: view I64) -> String with no_alloc, no_io {
+    return nombres[i];
+}
+
+fn Uno(i: view I64) -> String with no_alloc, no_io {
+    let x = cortos[i];
+    return x;
+}
+
+fn Hazla(i: view I64) -> Fila with no_alloc, no_io {
+    return Fila(nombres[i], i);
+}
+
+fn Main() {
+    var suma = 0;
+    for i in 0..<1000 {
+        suma += Dame(i % 119).ByteLen() + Hazla(i % 119).nombre.ByteLen();
+    }
+    Print(suma);
+    // Cambiar lo que ha salido, o una copia de la lista, no toca la constante.
+    var t = Dame(3);
+    edit t.Append("!");
+    var copia = nombres;
+    copia[3] = "otro";
+    var f = Hazla(3);
+    f.nombre = "nada";
+    Print("{t} | {copia[3]} | {f.nombre} | {Dame(3)} | {Uno(1)}");
+    Print(Dame(119));
+}

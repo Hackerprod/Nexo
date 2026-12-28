@@ -573,6 +573,8 @@ impl<'c> Lower<'c> {
                 match x {
                     Inst::Drop(p) => !own(p) || *p == Place::local(l),
                     Inst::Ref(..) | Inst::Peek(..) => true,
+                    // Sacar un elemento de la lista que se iba a soltar: se copia de donde está, y no se construye entera.
+                    Inst::Take(_, p) if own(p) => p.proj.len() > usize::from(p.base != l),
                     // Lo que ve una vista de solo lectura no cambia, y la constante no acaba nunca.
                     Inst::Slice(d, ..) => !self.sliced.iter().any(|x| x.0 == *d && x.2),
                     Inst::Copy(..) | Inst::Len(..) | Inst::Hash(..) | Inst::Format(..) | Inst::Tag(..) | Inst::Eq(..) | Inst::Cmp(..) | Inst::Concat(..) | Inst::Print(_) => true,
@@ -583,6 +585,7 @@ impl<'c> Lower<'c> {
             });
             if !only_read { continue; }
             self.locals[l as usize].is_ref = true;
+            for x in &mut self.code { if let Inst::Take(d, p) = x && group.contains(&p.base) { *x = Inst::Copy(*d, p.clone()); } }
             for x in &mut self.code { if matches!(x, Inst::Call(d, ..) if *d == l) || matches!(x, Inst::Drop(p) if *p == Place::local(l)) { *x = Inst::Static(l, g); } }
         }
     }
