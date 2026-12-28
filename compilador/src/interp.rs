@@ -847,6 +847,8 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
                 Inst::Call(d, callee, args) => {
                     if let Some(q) = self.quick.get(*callee as usize).copied().flatten() {
+                        // Si ningún argumento puede fallar, ni se miran.
+                        if let quick::Quick::Same(x) = q && args.iter().all(|a| !matches!(a, Arg::Ref(p) if !p.proj.is_empty())) { set!(d, V::I(x)); continue; }
                         // El primero es siempre el texto; los demás, según cuál.
                         let number = Cell::new(V::Nil);
                         let v = |i: usize| match args.get(i) {
