@@ -1,0 +1,251 @@
+// Proyectos y dependencias locales (F0-D13 §11): `nexo.toml` dice qué paquete es y de qué otros depende. Leer el grafo no escribe nada. Es la
+// parte de `src/package.rs` que necesita el comprobador; `nexo.lock` lo llevan las órdenes.
+use super.ast.{Ident, Span};
+use super.diag.Diag;
+use super.lex;
+use super.toml;
+use super.toml.{Entry, Quote, Value};
+use std.env;
+use std.fs;
+use std.text;
+
+pub const Manifest: String = comptime "nexo.toml";
+const example: String = comptime "así: `geometria = {{ path = \"../geometria\" }}`";
+
+// Un texto del manifiesto y dónde está.
+struct Said { Text: String; At: Span; }
+struct Dep { alias: Ident; path: Said; version: Option<Said>; }
+struct Read { name: Said; version: Said; root: Said; deps: List<Dep>; }
+
+// Con qué nombre llama un paquete a otro, y cuál es.
+pub struct Link { pub Name: String; pub To: I64; }
+pub struct Package {
+    pub Name: String;
+    pub Version: String;
+    // Su carpeta, como la escribiría quien da la orden.
+    pub Dir: String;
+    // La misma carpeta, sin enlaces ni otras formas de decirla: es su identidad.
+    pub Id: String;
+    // Y desde la raíz del disco.
+    pub Whole: String;
+    // Su archivo principal.
+    pub Root: String;
+    pub Deps: List<Link>;
+}
+// Un error de un archivo que no es un módulo.
+pub struct Rejected { pub Name: String; pub Text: String; pub Error: Diag; }
+
+// ---- Rutas ----
+
+fn Whole(p: view String) -> Bool { return p.StartsWith("/"); }
+fn Steps(p: view String) -> List<String> { var out: List<String> = []; for x in p.Split("/") { if not x.IsEmpty() and x != "." { edit out.Push(x); } } return out; }
+pub fn JoinPath(dir: view String, name: view String) -> String with no_io { return if dir.IsEmpty() or Whole(name) then name else if dir.EndsWith("/") then "{dir}{name}" else "{dir}/{name}"; }
+// La carpeta de un archivo.
+pub fn Folder(path: view String) -> String with no_io {
+    match path.LastIndexOf("/") { Some(i) => { return (path.SliceBytes(0, if i == 0 then 1 else i)).Or(""); }, None => { return ""; } }
+}
+// Quita los `.` y resuelve los `..` que se pueden.
+pub fn Clean(p: view String) -> String with no_io {
+    var out: List<String> = [];
+    for x in Steps(p) {
+        if x != ".." { edit out.Push(x); continue; }
+        if not out.IsEmpty() and out[out.Len() - 1] != ".." { Drop(edit out.Pop()); } else if not Whole(p) { edit out.Push(x); }
+    }
+    let all = text.Join(out, "/");
+    return if Whole(p) then "/{all}" else all;
+}
+fn Absolute(p: view String) -> String with no_block, no_suspend {
+    if Whole(p) { return Clean(p); }
+    let here = match env.CurrentDir() { Ok(d) => { value: (d.ToText()).Or("/"); }, Err(_) => { value: "/"; } };
+    return Clean(JoinPath(here, p));
+}
+// `to` vista desde `from`.
+pub fn Relative(from: view String, to: view String) -> String with no_block, no_suspend { return Between(Absolute(from), Absolute(to)); }
+fn Between(from: view String, to: view String) -> String {
+    let a = Steps(from);
+    let b = Steps(to);
+    var same = 0;
+    while same < a.Len() and same < b.Len() and a[same] == b[same] { same += 1; }
+    var out: List<String> = [];
+    for _ in same..<a.Len() { edit out.Push(".."); }
+    for i in same..<b.Len() { edit out.Push(b[i]); }
+    return text.Join(out, "/");
+}
+// Una carpeta para un mensaje.
+fn Shown(p: view String) -> String { return if p.IsEmpty() then "." else p; }
+fn IsFile(p: view String) -> Bool with no_suspend { return fs.Exists(Shown(p)) and not fs.IsDir(Shown(p)); }
+// La ruta de verdad de algo que existe.
+pub fn RealOf(p: view String) -> Option<String> with no_suspend { return match fs.RealPath(Shown(p)) { Ok(x) => { value: x.ToText(); }, Err(_) => { value: None; } }; }
+
+// La carpeta del proyecto en que está `path`, un archivo o una carpeta: la suya o la primera hacia arriba que tenga un `nexo.toml`.
+pub fn Find(path: view String) -> Option<String> with no_suspend {
+    let start = if path.IsEmpty() or fs.IsDir(path) then path else Folder(path);
+    var steps = Steps(Absolute(start));
+    while true {
+        let dir = "/{text.Join(steps, "/")}";
+        if IsFile(JoinPath(dir, Manifest)) { return Some(if Whole(path) then dir else Relative("", dir)); }
+        if steps.IsEmpty() { return None; }
+        Drop(edit steps.Pop());
+    }
+    return None;
+}
+
+// ---- nexo.toml ----
+
+fn Low(b: view U8) -> Bool { return b >= 97 and b <= 122 or b >= 48 and b <= 57; }
+fn NameError(n: view String) -> Option<String> {
+    var good = not n.IsEmpty() and n.ByteAt(0) >= 97 and n.ByteAt(0) <= 122;
+    for i in 0..<n.ByteLen() { good = good and (Low(n.ByteAt(i)) or n.ByteAt(i) == 95); }
+    if good and n != "std" and not lex.Keywords.Contains(n) { return None; }
+    var better = "";
+    for c in (n.ToLower()).Scalars() { edit better.Append(if c < 128 and Low(U8(c)) then (text.FromScalars([c])).Or("_") else "_"); }
+    if better != n and (NameError(better)).IsNone() { return Some("en minúsculas, con números y `_`: `{better}`"); }
+    return Some(if good then "`{n}` ya significa algo en Nexo: elige otro" else "en minúsculas, con números y `_`, como `mi_juego`");
+}
+fn IsVersion(v: view String) -> Bool {
+    let cut = (v.IndexOf("-")).Or(-1);
+    let parts = ((v.SliceBytes(0, if cut < 0 then v.ByteLen() else cut)).Or("")).Split(".");
+    if parts.Len() != 3 { return false; }
+    for p in parts {
+        if p.IsEmpty() or p.ByteLen() >= 10 or p != "0" and p.ByteAt(0) == 48 { return false; }
+        for i in 0..<p.ByteLen() { if p.ByteAt(i) < 48 or p.ByteAt(i) > 57 { return false; } }
+    }
+    if cut < 0 { return true; }
+    if cut + 1 == v.ByteLen() { return false; }
+    for i in cut + 1..<v.ByteLen() { let b = v.ByteAt(i); if not (Low(b) or b >= 65 and b <= 90 or b == 46 or b == 45) { return false; } }
+    return true;
+}
+fn Bad(s: view Span, msg: view String) -> Diag { return Diag(0, s.Start, s.End, "NX-E0002", msg, None); }
+fn TextOf(k: view Entry) -> Result<Said, Diag> {
+    match k.Value.Kind { toml.Kind.Text(t) => { return Ok(Said(t, k.Value.Span())); }, _ => { return Err(Bad(k.Value.Span(), "`{k.Name}` es un texto: va entre comillas")); } }
+}
+fn Need(x: view Option<Said>, at: view Span, what: view String) -> Result<Said, Diag> { return match x { Some(y) => { value: Ok(y); }, None => { value: Err(Bad(at, "falta `{what}` en `[package]`")); } }; }
+
+fn Parsed(src: view String) -> Result<Read, Diag> {
+    let tables = toml.Parse(src)?;
+    if not tables[0].Entries.IsEmpty() { let k = tables[0].Entries[0]; return Err(Bad((k.Key()).Span, "`{k.Name}` va dentro de `[package]` o de `[dependencies]`")); }
+    var own = -1;
+    var deps: List<Dep> = [];
+    for i in 1..<tables.Len() {
+        let t = tables[i];
+        var names: List<String> = [];
+        for n in t.Name { edit names.Push(n.Name); }
+        if not t.Many and names == ["package"] { own = i; }
+        else if not t.Many and names == ["dependencies"] {
+            for k in t.Entries {
+                match k.Value.Kind {
+                    toml.Kind.Table(e) => { edit deps.Push(DepOf(k.Key(), k.Value.Span(), e)?); },
+                    _ => { return Err((Bad(k.Value.Span(), "falta decir en qué carpeta está `{k.Name}`")).With(example)); }
+                }
+            }
+        }
+        else if not t.Many and names.Len() == 2 and names[0] == "dependencies" { edit deps.Push(DepOf(t.Name[1], t.Span, t.Entries)?); }
+        else { return Err((Bad(t.Span, "no existe la tabla `{text.Join(names, ".")}`")).With("las de `nexo.toml` son `[package]` y `[dependencies]`")); }
+    }
+    for i in 0..<deps.Len() { for j in 0..<i { if deps[j].alias.Name == deps[i].alias.Name { return Err(Bad(deps[i].alias.Span, "`{deps[i].alias.Name}` está dos veces")); } } }
+    if own < 0 { return Err((Bad(Span(0, 0), "falta la tabla `[package]`")).With("con `name = \"mi_programa\"`, `version = \"0.1.0\"` y `root = \"main.n\"`")); }
+    let at = tables[own].Span;
+    var name: Option<Said> = None;
+    var version: Option<Said> = None;
+    var root: Option<Said> = None;
+    for k in tables[own].Entries {
+        match k.Name {
+            "name" => { name = Some(TextOf(k)?); },
+            "version" => { version = Some(TextOf(k)?); },
+            "root" => { root = Some(TextOf(k)?); },
+            _ => { return Err((Bad((k.Key()).Span, "`[package]` no lleva `{k.Name}`")).With("lleva `name`, `version` y `root`")); }
+        }
+    }
+    let n = Need(name, at, "name = \"mi_programa\"")?;
+    let v = Need(version, at, "version = \"0.1.0\"")?;
+    let r = Need(root, at, "root = \"main.n\"")?;
+    match NameError(n.Text) { Some(why) => { return Err((Bad(n.At, "`{n.Text}` no puede ser el nombre de un paquete")).With(why)); }, None => {} }
+    if not IsVersion(v.Text) { return Err((Bad(v.At, "`{v.Text}` no es una versión")).With("son tres números, como `1.4.0`")); }
+    if Whole(r.Text) or (Steps(r.Text)).Contains("..") or not r.Text.EndsWith(".n") { return Err((Bad(r.At, "`root` es el archivo principal, un `.n` de esta carpeta")).With("por ejemplo `root = \"main.n\"`")); }
+    return Ok(Read(n, v, r, deps));
+}
+fn DepOf(alias: view Ident, at: view Span, entries: view List<Entry>) -> Result<Dep, Diag> {
+    match NameError(alias.Name) { Some(why) => { return Err((Bad(alias.Span, "`{alias.Name}` no puede ser el nombre de una dependencia")).With(why)); }, None => {} }
+    var path: Option<Said> = None;
+    var version: Option<Said> = None;
+    for k in entries {
+        match k.Name {
+            "path" => { path = Some(TextOf(k)?); },
+            "version" => { version = Some(TextOf(k)?); },
+            _ => { return Err((Bad((k.Key()).Span, "una dependencia no lleva `{k.Name}`")).With("lleva `path`, y `version` si quieres exigir una")); }
+        }
+    }
+    match version { Some(v) => { if not IsVersion(v.Text) { return Err((Bad(v.At, "`{v.Text}` no es una versión")).With("aquí se pide una exacta, como `1.4.0`")); } }, None => {} }
+    match path { Some(p) => { return Ok(Dep(alias, p, version)); }, None => { return Err((Bad(at, "falta decir en qué carpeta está `{alias.Name}`")).With(example)); } }
+}
+
+// ---- El grafo ----
+
+struct Source { name: String; text: String; }
+// La marca que ponen algunos editores de Windows al guardar en UTF-8.
+pub fn Marked(t: view String) -> Bool with no_io { return t.ByteLen() > 2 and t.ByteAt(0) == 239 and t.ByteAt(1) == 187 and t.ByteAt(2) == 191; }
+fn Load(path: view String) -> Result<Source, Rejected> with no_suspend {
+    match fs.ReadText(path) {
+        Ok(t) => { return Ok(Source(path, if Marked(t) then (t.SliceBytes(3, t.ByteLen())).Or("") else t)); },
+        Err(e) => { return Err(Rejected(path, "", Diag(0, 0, 0, "NX-E0004", match fs.ReadBytes(path) { Ok(_) => { value: "no es texto UTF-8"; }, Err(_) => { value: "no puedo leerlo: error {e}"; } }, None))); }
+    }
+}
+fn Fault(src: view Source, s: view Span, code: view String, msg: view String, help: view String) -> Rejected {
+    return Rejected(src.name, src.text, Diag(0, s.Start, s.End, code, msg, if help.IsEmpty() then None else Some(help)));
+}
+
+// El grafo del proyecto de `dir`: él, que va el primero, y todo lo que usa, directa o indirectamente.
+pub fn Graph(dir: view String) -> Result<List<Package>, Rejected> with no_suspend {
+    var all: List<Package> = [];
+    var open: List<I64> = [];
+    Drop(Add(edit all, dir, Load(JoinPath(dir, Manifest))?, edit open)?);
+    return Ok(all);
+}
+fn IdOf(dir: view String) -> String with no_suspend { return (RealOf(dir)).Or(dir); }
+
+fn Add(all: edit List<Package>, dir: view String, src: view Source, open: edit List<I64>) -> Result<I64, Rejected> with no_suspend {
+    let m = match Parsed(src.text) { Ok(x) => { value: x; }, Err(e) => { return Err(Rejected(src.name, src.text, e)); } };
+    let root = Clean(JoinPath(dir, m.root.Text));
+    if not IsFile(root) { return Err(Fault(src, m.root.At, "NX-E1321", "no existe el archivo principal, {root}", "")); }
+    let me = all.Len();
+    edit all.Push(Package(m.name.Text, m.version.Text, dir, IdOf(dir), Absolute(dir), root, []));
+    edit open.Push(me);
+    for d in m.deps {
+        let raw = JoinPath(dir, d.path.Text);
+        let short = Clean(raw);
+        // `a/enlace/..` no siempre es `a`.
+        let folder = if short.IsEmpty() or RealOf(short) == RealOf(raw) then short else raw;
+        if not fs.IsDir(Shown(folder)) {
+            return Err(Fault(src, d.path.At, "NX-E1321", "no existe la carpeta de `{d.alias.Name}`: {Shown(folder)}", if IsFile(folder) then "`path` es la carpeta donde está su `nexo.toml`, no un archivo" else "la ruta parte de la carpeta de este `nexo.toml`"));
+        }
+        if not IsFile(JoinPath(folder, Manifest)) { return Err(Fault(src, d.path.At, "NX-E1321", "en {Shown(folder)} no hay ningún `nexo.toml`", "para usarla como paquete, créalo allí con su `[package]`")); }
+        let id = IdOf(folder);
+        for i in 0..<open.Len() {
+            if all[open[i]].Id != id { continue; }
+            var chain: List<String> = [];
+            for j in i..<open.Len() { edit chain.Push(all[open[j]].Name); }
+            edit chain.Push(all[open[i]].Name);
+            return Err(Fault(src, d.alias.Span, "NX-E1311", "los paquetes se necesitan en círculo: {text.Join(chain, " → ")}", if chain.Len() == 2 then "un paquete no depende de sí mismo: dentro de él se escribe `package.`" else "quita una de esas dependencias, o pasa lo que comparten a otro paquete"));
+        }
+        var to = -1;
+        for i in 0..<all.Len() { if to < 0 and all[i].Id == id { to = i; } }
+        if to < 0 {
+            to = Add(edit all, folder, Load(JoinPath(folder, Manifest))?, edit open)?;
+            for i in 0..<all.Len() {
+                if i == to or all[i].Name != all[to].Name { continue; }
+                return Err(Fault(src, d.path.At, "NX-E1311", "hay dos paquetes que se llaman `{all[to].Name}`: uno en {Shown(all[i].Dir)} y otro en {Shown(all[to].Dir)}", "si son el mismo, apunta siempre a la misma carpeta; si no, cambia el `name` de uno"));
+            }
+        }
+        match d.version {
+            Some(v) => { if v.Text != all[to].Version { return Err(Fault(src, v.At, "NX-E1311", "se pide `{all[to].Name}` {v.Text} y en {Shown(all[to].Dir)} está la {all[to].Version}", "cambia la que pides o usa una carpeta que la tenga")); } },
+            None => {}
+        }
+        for x in all[me].Deps { if x.To == to { return Err(Fault(src, d.alias.Span, "NX-E1309", "`{x.Name}` y `{d.alias.Name}` son el mismo paquete", "deja solo un nombre")); } }
+        edit all[me].Deps.Push(Link(d.alias.Name, to));
+    }
+    Drop(edit open.Pop());
+    return Ok(me);
+}
+
+// Qué línea habría que añadir en `[dependencies]` del paquete `from` para usar `to`.
+pub fn LineFor(from: view Package, to: view Package) -> String with no_io { return "{to.Name} = {{ path = {Quote(Shown(Between(from.Whole, to.Whole)))} }}"; }

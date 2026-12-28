@@ -9,6 +9,8 @@ use super.ir;
 use super.ir.{IntKind, Num};
 use super.lex;
 use super.parse;
+use super.project;
+use super.project.Package;
 use super.types;
 use super.types.{CallRule, Cap, Excess, Fixed, Flow, Moded, NoFlow, Origin, RBound, Retained, Ty, Types};
 use std.fs;
@@ -67,6 +69,14 @@ pub struct Module {
     pub Items: Map<String, Named>;
     pub Uses: List<Used>;
     pub Foreign: Bool;
+    // De la raíz de un paquete: con qué nombre ve a los otros, y el módulo de cada uno.
+    pub Deps: List<project.Link>;
+}
+
+// La raíz de un paquete y lo que dice su `nexo.toml`.
+pub struct Home {
+    pub Module: I64;
+    pub Package: Package;
 }
 
 pub struct NameType {
@@ -342,6 +352,8 @@ pub struct Checker {
     pub Files: List<Source>;
     pub Library: List<Source>;
     pub Modules: List<Module>;
+    // Los paquetes cargados.
+    pub Homes: List<Home>;
     pub Types: Types;
     pub Owners: List<Owner>;
     pub Fns: List<FnInfo>;
@@ -427,7 +439,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
 }
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
 pub fn Pledged(p: view List<U64>) -> String with no_io {
@@ -457,6 +469,12 @@ pub fn Nones(n: view I64) -> List<I64> with no_io {
     for _ in 0..<n {
         edit out.Push(-1);
     }
+    return out;
+}
+// A qué módulo corresponde cada dependencia.
+fn Placed(deps: view List<project.Link>, roots: view List<I64>) -> List<project.Link> {
+    var out: List<project.Link> = [];
+    for d in deps { edit out.Push(project.Link(d.Name, roots[d.To])); }
     return out;
 }
 
@@ -562,12 +580,12 @@ extend Checker {
 
     pub fn NewModule(self: edit, name: view String, parent: view I64, path: view String, text: view String, decls: edit List<ModDecl>) -> I64 with no_io {
         // La marca que ponen algunos editores de Windows al guardar en UTF-8 no es parte del texto.
-        let marked = text.ByteLen() > 2 and text.ByteAt(0) == 239 and text.ByteAt(1) == 187 and text.ByteAt(2) == 191;
+        let marked = project.Marked(text);
         let src = if marked then (text.SliceBytes(3, text.ByteLen())).Or(text) else text;
         let file = U32(self.Files.Len());
         edit self.Files.Push(Source(path, src));
         let id = self.Modules.Len();
-        edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false));
+        edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false, []));
         match lex.LexAll(file, src) {
             Ok(move toks) => {
                 for t in toks { if t.Tok == lex.Tok.Kw("async") or t.Tok == lex.Tok.Name("TaskHandle") or t.Tok == lex.Tok.Name("TaskOutcome") { self.tasks = true; } }
@@ -643,7 +661,14 @@ extend Checker {
         var decls: List<ModDecl> = [];
         Drop(edit self.LoadStd("prelude", edit decls));
         Drop(edit self.NewModule("package", -1, path, text, edit decls));
-        edit self.LoadChildren(self.Modules.Len() - 1, path, edit decls)?;
+        let root = self.Modules.Len() - 1;
+        match project.Find(path) {
+            Some(dir) => {
+                match project.Graph(dir) { Ok(g) => { edit self.LoadPackages(root, path, g, edit decls)?; }, Err(e) => { return Err(edit self.Adopt(e)); } }
+            },
+            None => {}
+        }
+        edit self.LoadChildren(root, path, edit decls)?;
         match edit self.Errors.Pop() {
             Some(move e) => {
                 return Err(move e);
@@ -708,6 +733,53 @@ extend Checker {
             }
         }
         return Ok(());
+    }
+    // Un error de un archivo que no es un módulo.
+    fn Adopt(self: edit, e: view project.Rejected) -> Diag {
+        edit self.Files.Push(Source(e.Name, e.Text));
+        var d = e.Error;
+        d.File = U32(self.Files.Len() - 1);
+        return d;
+    }
+    // Carga las dependencias del paquete en que está el módulo raíz `m`. Van todas, se usen o no: un `impl` cuenta aunque nadie importe su módulo.
+    fn LoadPackages(self: edit, m: view I64, path: view String, g: view List<Package>, decls: edit List<ModDecl>) -> Result<(), Diag> {
+        var roots = Nones(g.Len());
+        // Primero lo que no depende de nadie: un choque se señala en quien llega después.
+        var left = g.Len() - 1;
+        while left > 0 {
+            for i in 1..<g.Len() {
+                if roots[i] >= 0 { continue; }
+                var ready = true;
+                for d in g[i].Deps { ready = ready and roots[d.To] >= 0; }
+                if not ready { continue; }
+                roots[i] = edit self.LoadPackage(g[i], edit decls)?;
+                left -= 1;
+                break;
+            }
+        }
+        // Otro programa de la misma carpeta usa el proyecto por su nombre, como cualquiera. Solo se carga si lo nombran.
+        let me = g[0];
+        var asks = false;
+        match lex.LexAll(0, self.Files[I64(self.Modules[m].File)].Text) { Ok(ts) => { for t in ts { if t.Tok == lex.Tok.Name(me.Name) { asks = true; } } }, Err(_) => {} }
+        let real = project.RealOf(path);
+        if asks and not (real.IsSome() and real == project.RealOf(me.Root)) { roots[0] = edit self.LoadPackage(me, edit decls)?; }
+        for i in 0..<g.Len() { if roots[i] >= 0 { self.Modules[roots[i]].Deps = Placed(g[i].Deps, roots); } }
+        self.Modules[m].Deps = Placed(me.Deps, roots);
+        if roots[0] >= 0 and self.Dependency(m, me.Name) < 0 { edit self.Modules[m].Deps.Push(project.Link(me.Name, roots[0])); }
+        edit self.Homes.Push(Home(m, me));
+        return Ok(());
+    }
+    fn LoadPackage(self: edit, p: view Package, decls: edit List<ModDecl>) -> Result<I64, Diag> {
+        let text = match fs.ReadText(p.Root) { Ok(t) => { value: t; }, Err(_) => { return Err(edit self.Adopt(project.Rejected(p.Root, "", Diag(0, 0, 0, "NX-E0004", "no es texto UTF-8", None)))); } };
+        let r = edit self.NewModule(p.Name, -1, p.Root, text, edit decls);
+        edit self.Homes.Push(Home(r, p));
+        edit self.LoadChildren(r, p.Root, edit decls)?;
+        return Ok(r);
+    }
+    // El módulo del paquete que se llama `n` desde `m`. O -1.
+    pub fn Dependency(self: view, m: view I64, n: view String) -> I64 with no_io {
+        for d in self.Modules[self.Top(m)].Deps { if d.Name == n { return d.To; } }
+        return -1;
     }
     fn CheckMain(self: edit) -> Result<(), Diag> {
         var r = -1;
@@ -1207,14 +1279,20 @@ extend Checker {
                 return Item.Module(self.Top(m));
             },
             _ => {
-                return self.Lookup(m, n).Item;
+                let it = self.Lookup(m, n).Item;
+                let k = if it == Item.Nothing then self.Dependency(m, n) else -1;
+                return if k >= 0 then Item.Module(k) else it;
             }
         }
     }
     // Cómo se nombra el módulo `k` desde `m`.
     pub fn Called(self: view, m: view I64, k: view I64) -> String with no_io {
         let to = self.Top(k);
-        return if self.Top(m) == to then "package{self.Modules[k].Name.RemovePrefix(self.Modules[to].Name)}" else self.Modules[k].Name;
+        let from = self.Top(m);
+        let rest = self.Modules[k].Name.RemovePrefix(self.Modules[to].Name);
+        if from == to { return "package{rest}"; }
+        for d in self.Modules[from].Deps { if d.To == to { return "{d.Name}{rest}"; } }
+        return self.Modules[k].Name;
     }
     // `archivo:línea`.
     pub fn PlaceOf(self: view, m: view I64, s: view Span) -> String with no_io {
@@ -1323,6 +1401,17 @@ extend Checker {
     }
     pub fn Unknown(self: view, m: view I64, n: view Ident) -> Diag with no_io {
         let d = self.Diag(m, n.Span, "NX-E0101", "no existe `{n.Name}`");
+        // Un paquete que está en el programa pero que este no ha pedido, o él mismo.
+        let top = self.Top(m);
+        for own in self.Homes {
+            if own.Module != top { continue; }
+            if own.Package.Name == n.Name { return d.With("`{n.Name}` es este paquete: dentro de él se escribe `package`"); }
+            for x in self.Homes {
+                if x.Package.Name != n.Name or self.Modules[x.Module].Name != n.Name { continue; }
+                for a in self.Modules[top].Deps { if a.To == x.Module { return d.With("en este proyecto se llama `{a.Name}`"); } }
+                return (self.Diag(m, n.Span, "NX-E1311", "`{n.Name}` no está entre las dependencias de `{own.Package.Name}`")).With("añade a `[dependencies]` de {project.JoinPath(own.Package.Dir, project.Manifest)}: `{project.LineFor(own.Package, x.Package)}`");
+            }
+        }
         match Renamed(n.Name) {
             Some(h) => {
                 return d.With(h);

@@ -18,6 +18,8 @@ mod ir_write;
 mod lex;
 mod naming;
 mod parse;
+mod project;
+mod toml;
 mod types;
 mod wide;
 use std.cli;

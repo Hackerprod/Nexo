@@ -70,6 +70,7 @@ pub struct Who {
 }
 
 pub fn AddItem(c: edit Checker, m: view I64, n: view Ident, it: view Item, public: view Bool) -> Result<(), Diag> with no_io {
+    for d in c.Modules[m].Deps { if d.Name == n.Name and it != Item.Module(d.To) { return Err((c.Diag(m, n.Span, "NX-E1309", "`{n.Name}` ya es el nombre de una dependencia")).With("cambia uno de los dos: el de la dependencia lo eliges tú en `nexo.toml`")); } }
     let had = c.Modules[m].Items.Has(n.Name);
     edit c.Modules[m].Items.Set(n.Name, Named(it, public));
     if had {
