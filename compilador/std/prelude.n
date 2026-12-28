@@ -1195,6 +1195,7 @@ fn Explain(code: view I64) -> String {
         -9210 => { return "el archivo está cerrado o abierto para otra cosa"; },
         -9221 => { return "no se encuentra el programa"; },
         -9211 => { return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos"; },
+        -9212 => { return "hay que pedir al menos un byte"; },
         -9299 => { return "falló la operación de archivo"; },
         -9300 => { return "el programa termina con su propio código"; },
         -9301 => { return "falta un argumento"; },

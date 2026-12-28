@@ -187,6 +187,13 @@ externs! {
         if out.is_empty() { *out = Rc::new(text); } else { Rc::make_mut(out).push_str(&text); }
         Ext::Int(0)
     };
+    "console_take_bytes" => |a, h| {
+        let mut input = hold(&h.world.input);
+        let (start, count) = (input.base + input.at as i64, (input.bytes.len() - input.at).min(usize::try_from(i(a, 1)).unwrap_or(0)));
+        let got = if count == 0 { -1 - input.end() } else { count as i64 };
+        a[0] = Ext::Bytes(input.take(start, count as i64, 0).unwrap_or_default());
+        Ext::Int(got)
+    };
     "cli_arg" => |a, h| {
         let Some(arg) = usize::try_from(i(a, 0)).ok().and_then(|at| h.world.args.get(at)) else { return Ext::Bool(false) };
         a[1] = Ext::Bytes(arg.as_encoded_bytes().to_vec());

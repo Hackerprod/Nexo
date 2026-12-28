@@ -12,6 +12,9 @@
 // 0 la entrada, 1 la salida, 2 la de errores.
 @extern("console_terminal") fn RawTerminal(which: view I64) -> Bool;
 
+// Cambia `out` por los siguientes bytes sin pedir, `most` como mucho, y dice cuántos. Si no hay ninguno, `-1 - fin` de lo leído.
+@extern("console_take_bytes") fn RawTakeBytes(out: edit Bytes, most: view I64) -> I64;
+
 fn Done(code: view I64) -> Result<(), I64> {
     if code != 0 { return Err(code); }
     return Ok(());
@@ -51,6 +54,21 @@ pub fn ReadLine() -> Result<Option<String>, I64> with no_suspend {
         }
         if start == 0 { line = Unmarked(line); }
         return Ok(Some(move line));
+    }
+}
+// Los siguientes bytes de la entrada tal como llegan, sin quitar saltos de línea ni marcas y sin mirar si son texto. Cambia por ellos lo que
+// hubiera en `buffer`, y dice cuántos son: los que haya, `most` como mucho, o 0 si se acabó la entrada. Solo espera si no hay ninguno, y
+// da menos de los pedidos aunque queden más por llegar. Err(-9212) si `most` no llega a 1.
+// Lee de donde `ReadLine`: se pueden usar los dos, y cada uno sigue donde lo dejó el otro.
+pub fn ReadBytes(buffer: edit Bytes, most: view I64 = 65536) -> Result<I64, I64> with no_suspend {
+    if most < 1 { return Err(-9212); }
+    while true {
+        let got = RawTakeBytes(edit buffer, most);
+        if got > 0 { return Ok(got); }
+        let end = -1 - got;
+        let more = RawFill(end);
+        if more < 0 { return Err(more); }
+        if more == end { return Ok(0); }
     }
 }
 // Sin la marca con que empiezan algunos textos (BOM).

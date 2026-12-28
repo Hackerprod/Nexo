@@ -107,6 +107,7 @@ pub const LEAVES: &[(&str, Class, &str)] = &[
     ("mock_log", State, "Apunta lo que hacen los recursos de mentira de las pruebas del lenguaje"),
     ("mock_next", State, "Recursos de mentira para las pruebas del lenguaje"),
     ("console_find", State, "Busca un byte en lo que se ha leído de la consola y nadie ha pedido todavía"),
+    ("console_take_bytes", State, "Se lleva los siguientes bytes de lo leído, tal como están"),
     ("console_take", State, "Pasa a un texto unos bytes de los que se han leído de la consola, y mira que sean UTF-8"),
     ("app_interrupt", System, "Ctrl+C y la señal de terminar"),
     ("cli_arg", System, "Un argumento de los que se dieron al programa, en bytes"),

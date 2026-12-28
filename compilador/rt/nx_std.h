@@ -798,6 +798,23 @@ static inline int64_t nx_console_take(nx_str *out, int64_t from, int64_t count, 
     NX_OPEN_IN(data);
     return code;
 }
+/* Cambia `out` por los siguientes bytes sin pedir, `most` como mucho: cuántos. Si no hay ninguno, `-1 - fin` de lo leído. */
+static inline int64_t nx_console_take_bytes(nx_u8s *out, int64_t most) {
+    NxInput *in = nx_console_input();
+    NX_CLOSE_IN(data);
+    int64_t count = in->n - in->at;
+    if (count > most) count = most;
+    int64_t got = -1 - (in->base + in->n);
+    out->n = 0;
+    if (count > 0) {
+        nx_u8s_fit(out, count);
+        memcpy(out->p, in->p + in->at, (size_t)count);
+        in->at += count;
+        out->n = got = count;
+    }
+    NX_OPEN_IN(data);
+    return got;
+}
 /* El argumento `at`, con los bytes de un nombre. Falso si no hay tantos. */
 static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {
 #ifdef _WIN32
