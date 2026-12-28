@@ -172,6 +172,8 @@ fn text_externals_match() {
         calls.push(("f64_bits", vec![Ext::Float(x)]));
         calls.push(("f64_of_bits", vec![Ext::Int(x.to_bits() as i64)]));
         calls.push(("math_sqrt", vec![Ext::Float(x.abs())]));
+        calls.push(("f32_bits", vec![Ext::Float(f64::from(x as f32))]));
+        calls.push(("f32_of_bits", vec![Ext::Int(i64::from((x as f32).to_bits()))]));
     }
     compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
 }
@@ -423,6 +425,64 @@ fn numbers_are_read_in_place() {
     for t in ["", "-", "x1", ".5", "5.", "5.x", "1e", "1e+", "-e", "+1", " 1"] { cases.push((format!("numero {}", hex(t)), "e-9101".into())); }
     cases.push((format!("numero {}", hex("1e999;")), "e-9102".into()));
     agrees(&cases);
+}
+
+/// `parse.F32`, los lectores que admiten más formas y `parse.U64`, contra Rust. En F32, sobre todo los que están justo en medio de dos.
+#[test]
+fn numbers_are_read_once() {
+    let mut texts: Vec<String> = ["", "-", "+", ".", "-.", "+-1", "-+1", "1e+", "1e", "1.", ".25", "+2.5", "1.e+3", "-.5e1", "1..", "1.0", "-0", "0", " 1", "1 ", "1,0", "1e-320", "1e39", "-1e39", "3.4028235e38", "3.4028235677973366e38", "3.4028235677973365e38", "1e400",
+        "0.5000000298023224", "0.5000000298023223876953125", "1.000004947185516357421874999", "1.000004947185516357421875000", "1.000004947185516357421875001", "7.006492321624085354618e-46", "7.006492321624085354619e-46", "inf", "nan", "0x1p1",
+        "9223372036854775807", "9223372036854775808", "18446744073709551615", "18446744073709551616", "18446744073709551619", "18446744073709551620", "99999999999999999999999", "99999999999999999999999x", "00000000000000000000000000007", "184467440737095516150"].map(str::to_owned).to_vec();
+    let mut seed = 77u64;
+    let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); seed ^ seed >> 29 };
+    for i in 0..1500 {
+        let x = f32::from_bits(next() as u32 & 0x7fff_ffff);
+        if !x.is_finite() { continue; }
+        texts.push(format!("{x:e}"));
+        texts.push(next().to_string());
+        // El punto medio entre él y el siguiente cabe entero en un F64.
+        let middle = (f64::from(x) + f64::from(x.next_up())) / 2.0;
+        if !middle.is_finite() { continue; }
+        let written = format!("{middle:.170}");
+        texts.push(written.trim_end_matches('0').to_owned() + ["", "0", "1", "00000000000000000000001"][i % 4]);
+        texts.push(format!("{}{}", ["-", "+", ""][i % 3], written.trim_start_matches('0')));
+    }
+    let cases: Vec<_> = texts.iter().map(|t| {
+        let body = t.strip_prefix(['-', '+']).unwrap_or(t);
+        let loose = !body.is_empty() && body.starts_with(|c: char| c.is_ascii_digit() || c == '.') && !body.contains(['x', ' ', ',']) && t.parse::<f64>().is_ok();
+        let digits = body.split(['e', 'E']).next().unwrap();
+        let strict = loose && !t.starts_with('+') && !digits.starts_with('.') && !digits.ends_with('.');
+        let small: Option<f32> = t.parse().ok();
+        let shape = |ok: bool, finite: bool, text: String| if !ok { "e-9101".into() } else if finite { text } else { "e-9102".to_owned() };
+        let single = shape(strict, small.is_some_and(f32::is_finite), small.map_or(String::new(), |x| x.to_bits().to_string()));
+        let wide: Option<f64> = t.parse().ok();
+        let all = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+        let whole = if all(t) { t.parse::<u64>().map_or("e-9102".into(), |n| n.to_string()) } else { "e-9101".into() };
+        let want = format!("{single} {} {} {whole}", shape(loose, wide.is_some_and(f64::is_finite), wide.map_or(String::new(), shown)), shape(loose, small.is_some_and(f32::is_finite), small.map_or(String::new(), |x| format!("{x:?}"))));
+        (format!("simple {}", hex(t)), want)
+    }).collect();
+    agrees(&cases);
+}
+
+/// Lo que dice `exactos.txt`, calculado con enteros sin límite y 80 cifras: las operaciones de `std.math` con un solo redondeo, el formato
+/// con cifras que cuentan, y dónde acaba y qué pierde cada lectura. Ahí se dice cómo se hizo.
+#[test]
+fn exact_values_match() {
+    let file = include_str!("biblioteca/exactos.txt");
+    let (mut asks, mut wants) = (vec![], vec![]);
+    for line in file.lines().filter(|l| !l.starts_with('#')) {
+        let (ask, want) = line.split_once(" = ").unwrap();
+        asks.push(if let Some(rest) = ask.strip_prefix("leido ") { let (all, t) = rest.split_once(' ').unwrap(); format!("leido {all} {}", hex(t)) } else { format!("exacto {ask}") });
+        wants.push((ask, want));
+    }
+    assert!(asks.len() > 900);
+    for (who, out) in answers(&asks.iter().map(String::as_str).collect::<Vec<_>>()) {
+        for ((ask, want), got) in wants.iter().zip(&out) {
+            // Un logaritmo o una exponencial pueden dar el de al lado.
+            let near = (ask.starts_with("log1p") || ask.starts_with("expm1")) && got.parse::<u64>().is_ok_and(|g| want.parse::<u64>().is_ok_and(|w| g.abs_diff(w) <= 1));
+            assert!(got == want || near, "{who}: {ask}: {got} y es {want}");
+        }
+    }
 }
 
 /// La mitad de un decimal escrito, exacta.

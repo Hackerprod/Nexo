@@ -142,6 +142,21 @@ externs! {
     // Números.
     "f64_bits" => |a, _| Ext::Int(f(a, 0).to_bits() as i64);
     "f64_of_bits" => |a, _| Ext::Float(f64::from_bits(i(a, 0) as u64));
+    // Aquí un F32 va dentro de un F64, y su NaN se pasa a mano: una conversión no promete conservarlo.
+    "f32_bits" => |a, _| {
+        let (x, all) = (f(a, 0), f(a, 0).to_bits());
+        Ext::Int(i64::from(if x.is_nan() { ((all >> 32) as u32 & 1 << 31) | 0x7fc0_0000 | (all >> 29) as u32 & 0x3f_ffff } else { (x as f32).to_bits() }))
+    };
+    "f32_of_bits" => |a, _| {
+        let bits = i(a, 0) as u32;
+        let nan = bits & 0x7fff_ffff > 0x7f80_0000;
+        Ext::Float(if nan { f64::from_bits(u64::from(bits >> 31) << 63 | 0x7ff8 << 48 | u64::from(bits & 0x3f_ffff) << 29) } else { f64::from(f32::from_bits(bits)) })
+    };
+    "float_unsign" => |a, _| {
+        let Ext::Float(x) = &mut a[0] else { bad("F64 o F32") };
+        *x = f64::from_bits(x.to_bits() & !(1 << 63));
+        Ext::Unit
+    };
     "u64_high" => |a, _| Ext::Int((u128::from(i(a, 0) as u64) * u128::from(i(a, 1) as u64) >> 64) as i64);
     "u64_leading" => |a, _| Ext::Int(i64::from((i(a, 0) as u64).leading_zeros()));
     "u64_trailing" => |a, _| Ext::Int(i64::from((i(a, 0) as u64).trailing_zeros()));

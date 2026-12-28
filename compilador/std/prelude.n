@@ -117,6 +117,22 @@ extend Result<T, E> {
 // `a * b` entero, en 128 bits.
 struct Wide { pub High: U64; pub Low: U64; }
 fn Times(a: view U64, b: view U64) -> Wide { return Wide(HighOf(a, b), a.WrappingMul(b)); }
+// Los bits del decimal más cercano a `digits * 2^exponent`, con el bit de arriba de `digits` encendido; en el empate, el par. `more`: hay algo
+// más detrás. Con `size` 53 y `lowest` -1022 es un F64, y con 24 y -126, un F32.
+fn RoundedTo(digits: view U64, exponent: view I64, more: view Bool, size: view I64, lowest: view I64) -> U64 {
+    // El bit de arriba vale 2^top.
+    let top = 63 + exponent;
+    if top > 1 - lowest { return U64(3 - 2 * lowest).ShiftLeft(size - 1); }
+    let drop = if top < lowest then 64 - size + lowest - top else 64 - size;
+    if drop > 64 { return 0; }
+    if drop == 64 { return if digits > 9223372036854775808 or more then 1 else 0; }
+    let whole = digits.ShiftRight(drop);
+    let half = U64(1).ShiftLeft(drop - 1);
+    let rest = digits.BitAnd(half.WrappingMul(2).WrappingSub(1));
+    let up = rest > half or (rest == half and (more or whole % 2 == 1));
+    let bits = if top < lowest then whole else U64(top - lowest).ShiftLeft(size - 1) + whole;
+    return if up then bits + 1 else bits;
+}
 
 // ---- Ocho bytes a la vez ----
 //

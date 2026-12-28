@@ -2513,6 +2513,17 @@ impl<'c> Lower<'c> {
                 ("list_room", [IArg::Ref(xs), IArg::Val(n)]) => Some(Inst::Room(0, xs.clone(), n.clone())),
                 ("region_left", [IArg::Ref(r)]) => Some(Inst::Left(0, r.clone())),
                 ("list_append", [IArg::Ref(xs), IArg::Val(Opnd::Local(part))]) => { self.facts.passing.insert(*part); self.emit(Inst::Extend(xs.clone(), Place::local(*part))); return Ok(self.cval(UNIT, Const::Unit)); }
+                // Solo los decimales tienen un signo que apagar, y se apaga en un F64.
+                ("float_unsign", _) if !self.c.types.is_float(ts[0]) => return Ok(self.cval(UNIT, Const::Unit)),
+                ("float_unsign", [IArg::Ref(p)]) if ts[0] != F64 => {
+                    let (small, wide, back) = (self.tmp(ts[0]), self.tmp(F64), self.tmp(ts[0]));
+                    self.emit(Inst::Copy(small, p.clone()));
+                    self.emit(Inst::Cast(wide, Opnd::Local(small), ts[0]));
+                    let done = self.invoke(f, vec![F64], vec![IArg::Ref(Place::local(wide))], s)?;
+                    self.emit(Inst::Cast(back, Opnd::Local(wide), F64));
+                    self.emit(Inst::Store(p.clone(), Opnd::Local(back)));
+                    return Ok(done);
+                }
                 ("shared_alone", [IArg::Ref(x)]) => Some(Inst::Alone(0, x.clone())),
                 ("task_fetch", [IArg::Val(id)]) => Some(Inst::Fetch(0, id.clone())),
                 ("task_finish", [IArg::Ref(f)]) => Some(Inst::Finish(0, f.clone())),
