@@ -1838,7 +1838,7 @@ impl<'c> Lower<'c> {
         if arith {
             if !self.c.types.is_num(t) || (op == BinOp::Rem && self.c.types.is_float(t)) {
                 let d = self.diag(e.span, "NX-E0102", format!("esta operación no existe para `{}`", self.n(t)));
-                return Err(if t == STRING { d.help("para unir textos: `\"{a}{b}\"` o `a.Concat(b)`") } else if op == BinOp::Rem && self.c.types.is_float(t) { d.help("el resto es de enteros; con decimales: `a - b * math.Floor(a / b)`") } else { d });
+                return Err(if t == STRING { d.help("para unir textos: `\"{a}{b}\"` o `a.Concat(b)`") } else if op == BinOp::Rem && self.c.types.is_float(t) { d.help("el resto es de enteros; con decimales, `math.Fmod(a, b)`, con el signo de `a`") } else { d });
             }
             if let (VK::Const(Const::Int(p)), VK::Const(Const::Int(q)), Ty::Int(k)) = (&x.k, &y.k, self.c.types.get(t)) {
                 let r = match op { BinOp::Add => p.checked_add(*q), BinOp::Sub => p.checked_sub(*q), BinOp::Mul => p.checked_mul(*q), BinOp::Div => p.checked_div(*q), _ => p.checked_rem(*q) };

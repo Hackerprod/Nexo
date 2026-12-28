@@ -407,12 +407,12 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 140 funciones externas distintas, en 153 declaraciones.
+Hay 146 funciones externas distintas, en 163 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 55 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 13 | Guardan algo que dura más que quien lo apunta |
+| Memoria | 60 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Estado | 14 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 49 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
@@ -426,15 +426,19 @@ Hay 140 funciones externas distintas, en 153 declaraciones.
 | `atomic_load` | atomic, mem | Memoria | nada más | Lee un entero que comparten varios hilos: hoja C07 de D16 |
 | `atomic_store` | atomic, mem | Memoria | nada más | Escribe un entero que comparten varios hilos: hoja C07 |
 | `atomic_sub` | atomic, mem | Memoria | nada más | Resta a un entero que comparten varios hilos: hoja C07 |
+| `bytes_append` | prelude | Memoria | reserva memoria | Copia de una vez un trozo de un texto al final de una lista de bytes, que crece si hace falta |
+| `f32_bits` | math | Memoria | nada más | Los bits de un F32: hoja `ScalarBits` de D16 |
+| `f32_of_bits` | math | Memoria | nada más | El F32 que tiene esos bits: hoja `ScalarBits` de D16 |
 | `f64_bits` | prelude | Memoria | nada más | Los bits de un decimal: hoja `ScalarBits` de D16 |
 | `f64_of_bits` | prelude | Memoria | nada más | El decimal que tiene esos bits: hoja `ScalarBits` de D16 |
+| `float_unsign` | math | Memoria | nada más | Apaga el bit del signo de un F64 o un F32 |
 | `list_append` | prelude | Memoria | reserva memoria | Copia de una vez al final de una lista lo que mira una vista, con el sitio justo |
 | `list_room` | prelude | Memoria | reserva memoria | Guarda sitio de una vez para lo que se vaya a añadir a una lista |
 | `math_sqrt` | math | Memoria | nada más | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
 | `mem_adopt` | mem | Memoria | nada más | Vuelve a dar un solo dueño a un bloque que tenía varios |
 | `mem_age` | mem | Memoria | nada más | La edad de la entrada de un bloque de varios dueños, para notar un nombre caducado |
 | `mem_align` | mem | Memoria | nada más | La alineación de un tipo: hoja C03 |
-| `mem_capacity` | mem | Memoria | nada más | Lee cuántos sitios tiene el bloque |
+| `mem_capacity` | mem, prelude | Memoria | nada más | Lee para cuántos valores tiene sitio un bloque o una lista |
 | `mem_disown` | mem | Memoria | reserva memoria | Pasa un bloque a tener varios dueños: guarda su entrada en una tabla |
 | `mem_filled` | mem | Memoria | nada más | Cuántos sitios seguidos del bloque tienen valor |
 | `mem_free` | mem | Memoria | nada más | Devuelve la memoria: hoja C04 |
@@ -463,17 +467,18 @@ Hay 140 funciones externas distintas, en 153 declaraciones.
 | `task_keep` | task | Memoria | nada más | Guarda un trabajo sin saber de qué tipo es |
 | `task_pause` | http, net, task | Memoria | se para a mitad | Donde se para: es del lenguaje |
 | `text_add_bytes` | prelude | Memoria | reserva memoria | Copia un trozo de una lista al final de un texto, y mira que sea UTF-8 mientras lee |
-| `text_append` | prelude | Memoria | reserva memoria | Escribe en el sitio que le sobra al texto, si nadie más lo tiene |
+| `text_append` | prelude | Memoria | reserva memoria | Escribe detrás del texto. En un ejecutable de un solo hilo, en el sitio que le sobra a su memoria, aunque la comparta con otros textos: ellos siguen viendo lo suyo. Con varios hilos o en `nexo run`, solo si no la comparte. Si no cabe, lo pasa a otra con el doble. A un texto vacío le basta con compartir la memoria del otro, si no le sobra mucha |
 | `text_byte_at` | prelude | Memoria | nada más | Lee un byte del texto |
 | `text_byte_len` | prelude | Memoria | nada más | Lee un campo del valor |
 | `text_find_byte` | prelude | Memoria | nada más | Buscar un byte. En Nexo se puede, pero byte a byte es bastante más lento que `memchr`, y todo lo que busca texto pasa por aquí |
+| `text_held` | prelude | Memoria | nada más | Lee cuánta memoria mantiene ocupada un texto |
 | `text_room` | prelude | Memoria | reserva memoria | Amplía el sitio que le sobra a un texto |
-| `text_slice` | prelude | Memoria | reserva memoria | Un trozo que comparte la memoria del texto, sin copiarla |
+| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. En un ejecutable, uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` la suelta); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
 | `text_to_bytes` | prelude | Memoria | reserva memoria | Copia de un texto a una lista |
 | `text_word_at` | prelude | Memoria | nada más | Lee ocho bytes del texto de una vez: con ella se buscan y se leen números y JSON en Nexo |
-| `u64_high` | prelude | Memoria | nada más | La mitad alta de un producto de 64 bits por 64: una instrucción del procesador |
-| `u64_leading` | prelude | Memoria | nada más | Cuántos ceros tiene delante: una instrucción del procesador |
-| `u64_trailing` | prelude | Memoria | nada más | Cuántos tiene detrás: una instrucción del procesador |
+| `u64_high` | math, prelude | Memoria | nada más | La mitad alta de un producto de 64 bits por 64: una instrucción del procesador |
+| `u64_leading` | math, prelude | Memoria | nada más | Cuántos ceros tiene delante: una instrucción del procesador |
+| `u64_trailing` | math, prelude | Memoria | nada más | Cuántos tiene detrás: una instrucción del procesador |
 | `app_detail` | prelude | Estado | reserva memoria, entra o sale del programa | Lee el mensaje del último fallo de este hilo |
 | `app_exit` | cli | Estado | entra o sale del programa | Apunta el código con que acaba el programa |
 | `app_exit_status` | cli | Estado | entra o sale del programa | Lee el código con que acaba el programa |
@@ -481,6 +486,7 @@ Hay 140 funciones externas distintas, en 153 declaraciones.
 | `app_note` | prelude | Estado | entra o sale del programa | Apunta el último fallo de este hilo: `Main` lo devuelve cuando el que lo apuntó ya acabó |
 | `console_find` | console | Estado | entra o sale del programa | Busca un byte en lo que se ha leído de la consola y nadie ha pedido todavía |
 | `console_take` | console | Estado | reserva memoria, entra o sale del programa | Pasa a un texto unos bytes de los que se han leído de la consola, y mira que sean UTF-8 |
+| `console_take_bytes` | console | Estado | reserva memoria, entra o sale del programa | Se lleva los siguientes bytes de lo leído, tal como están |
 | `mock_blocking_open` | prelude | Estado | entra o sale del programa, puede esperar | Abre un recurso de mentira que tarda: `MockBlockingOpen`, de las pruebas del lenguaje |
 | `mock_id` | prelude | Estado | entra o sale del programa | Numera los recursos de mentira de las pruebas del lenguaje |
 | `mock_inspect` | prelude | Estado | entra o sale del programa | Mira un recurso de mentira: `MockInspect`, de las pruebas del lenguaje |
