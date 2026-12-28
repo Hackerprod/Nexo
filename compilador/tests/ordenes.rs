@@ -1,0 +1,196 @@
+//! Las órdenes de `nexo` tal como se escriben: qué hacen, qué dicen y con qué código acaban. Casos que encontraron otros usándolo.
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const NEXO: &str = env!("CARGO_BIN_EXE_nexo");
+
+fn folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ordenes").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, text) in files { let p = dir.join(file); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, text).unwrap(); }
+    dir
+}
+/// Código, salida y salida de errores.
+fn said(c: &mut Command) -> (i32, String, String) {
+    let o = c.stdin(Stdio::null()).output().unwrap();
+    let text = |b: Vec<u8>| String::from_utf8_lossy(&b).replace('\r', "").replace('\\', "/");
+    (o.status.code().unwrap_or(-1), text(o.stdout), text(o.stderr))
+}
+fn nexo(dir: &Path, args: &[&str]) -> (i32, String, String) { said(Command::new(NEXO).current_dir(dir).args(args)) }
+
+#[test]
+fn each_command_explains_itself() {
+    let dir = folder("ayuda", &[]);
+    for (order, has) in [("build", ["--cc", "--emit-c", "--no-hot"]), ("check", ["--costs", "--trust", "--json"]), ("run", ["--no-hot", "--json", "ejecuta"]), ("test", ["--timeout", "--filter", "--doc"])] {
+        let (code, out, err) = nexo(&dir, &[order, "--help"]);
+        assert_eq!((code, err.as_str()), (0, ""), "{order}");
+        for h in has { assert!(out.contains(h), "{order} no dice {h}:\n{out}"); }
+        // Lo de las demás no va.
+        assert_eq!(out.lines().filter(|l| l.starts_with("  nexo ")).count(), 1, "{out}");
+        for same in [&[order, "-h"][..], &["help", order]] { assert_eq!(nexo(&dir, same), (0, out.clone(), String::new()), "{same:?}"); }
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    assert!(nexo(&dir, &["--help"]).1.contains("nexo repl"));
+    assert_eq!(nexo(&dir, &["build", "--ayuda"]).0, 2);
+    assert_eq!(nexo(&dir, &["help", "nada"]).0, 2);
+    // Detrás del programa es suya.
+    std::fs::write(dir.join("a.n"), "use std.cli;\nfn Main() { Print(cli.Args()); }\n").unwrap();
+    assert_eq!(nexo(&dir, &["run", "a.n", "--help"]).1, "[--help]\n");
+    assert_eq!(nexo(&dir, &["run", "a.n", "--", "-h"]).1, "[-h]\n");
+}
+
+#[test]
+fn a_project_runs_with_arguments_and_no_path() {
+    let dir = folder("argumentos", &[
+        ("p/nexo.toml", "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nroot = \"src/app.n\"\n"),
+        ("p/src/app.n", "use std.cli;\nfn Main() { Print(cli.Args()); }\n"),
+    ]);
+    let p = dir.join("p");
+    for hot in [&[][..], &["--no-hot"]] {
+        for (more, want) in [(&["--", "hola"][..], "[hola]\n"), (&["--", "-x", "--"], "[-x, --]\n"), (&["--"], "[]\n"), (&[], "[]\n"), (&[".", "--", "hola"], "[hola]\n"), (&[".", "hola"], "[hola]\n"), (&["src/app.n", "--", "-x"], "[-x]\n")] {
+            let args = [&["run"][..], hot, more].concat();
+            assert_eq!(nexo(&p, &args), (0, want.into(), String::new()), "{args:?}");
+        }
+    }
+    let (code, _, err) = nexo(&dir, &["run", "--", "hola"]);
+    assert!(code == 2 && err.contains("no hay ningún nexo.toml"), "{err}");
+    let (code, _, err) = nexo(&p, &["run", "--nada"]);
+    assert!(code == 2 && err.contains("opción desconocida: --nada"), "{err}");
+}
+
+/// Un compilador de C que no va no es un fallo de Nexo.
+#[cfg(unix)]
+#[test]
+fn a_broken_c_compiler_is_not_blamed_on_nexo() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = folder("compilador", &[("main.n", "fn Main() { Print(42); }\n"), ("cc-malo", "#!/bin/sh\nexec cc \"$@\" -include falta_esta_cabecera.h\n"), ("cc-escogido", "#!/bin/sh\ncase \"$*\" in *programa.c*|*parte*) echo 'no me gusta' >&2; exit 1;; esac\nexec cc \"$@\"\n")]);
+    for f in ["cc-malo", "cc-escogido"] { std::fs::set_permissions(dir.join(f), std::fs::Permissions::from_mode(0o755)).unwrap(); }
+    let bad = dir.join("cc-malo").display().to_string();
+    // En un `.c` y en varios.
+    for (unit, debug) in [("", &[][..]), ("1", &["--debug"])] {
+        let mut c = Command::new(NEXO);
+        c.current_dir(&dir).args(["build", "--no-hot", "main.n", "-o", "x", "--cc", &bad]).args(debug);
+        if !unit.is_empty() { c.env("NEXO_UNIT", unit); }
+        let (code, _, err) = said(&mut c);
+        assert_eq!(code, 2);
+        assert!(err.contains("falta_esta_cabecera.h") && err.contains("no es por el código de Nexo") && err.contains("El código está en") && !err.contains("error de Nexo"), "{err}");
+    }
+    let (code, _, err) = nexo(&dir, &["build", "--no-hot", "main.n", "-o", "x", "--cc", &dir.join("cc-escogido").display().to_string()]);
+    assert!(code == 2 && err.contains("no me gusta") && err.contains("Lo más probable es un error de Nexo"), "{err}");
+}
+
+/// `--stack`: un programa pequeño cabe donde hay poco sitio, y agotar la pila se dice igual.
+#[test]
+fn the_stack_can_be_smaller() {
+    let dir = folder("pila", &[("main.n", "use std.cli;\nfn Baja(n: view I64) -> I64 { if n == 0 { return 0; } return 1 + Baja(n - 1); }\nfn Main() { Print(\"{Baja(100)} {1.5} {cli.Args()}\"); if cli.Args().Len() > 0 { Print(Baja(1000000000)); } }\n")]);
+    for size in ["512K", "16"] {
+        for more in [&["--no-hot"][..], &["--debug"]] {
+            let (code, _, err) = nexo(&dir, &[&["build", "main.n", "-o", "x.exe", "--stack", size][..], more].concat());
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(said(&mut Command::new(dir.join("x.exe"))), (0, "100 1.5 []\n".into(), String::new()));
+            let (code, _, err) = said(Command::new(dir.join("x.exe")).arg("mucho"));
+            assert!(code == 101 && err.contains("se agotó la pila de llamadas"), "{size} {code} {err}");
+        }
+        if cfg!(target_os = "linux") {
+            nexo(&dir, &["build", "main.n", "-o", "x.exe", "--stack", size, "--no-hot"]);
+            assert_eq!(said(Command::new("sh").current_dir(&dir).args(["-c", "ulimit -v 65536; ./x.exe"])).1, "100 1.5 []\n");
+        }
+    }
+    for bad in ["0", "1K", "abc", "-5", "99999999999999999999", "20G", "", "ñ"] { assert_eq!(nexo(&dir, &["build", "main.n", "--stack", bad]).0, 2, "{bad}"); }
+    assert_eq!(nexo(&dir, &["build", "main.n", "--stack"]).0, 2);
+    assert!(nexo(&dir, &["build", "main.n", "--stack", "16", "--emit-c"]).1.starts_with("#define NX_STACK_BYTES 16777216\n"));
+}
+
+/// `--cpu`: el de este equipo sirve, y uno que no existe se dice sin culpar a Nexo.
+#[test]
+fn a_processor_can_be_chosen() {
+    let dir = folder("procesador", &[("main.n", "fn Main() { var xs = [0.1, 0.2, 0.3, 0.4]; for i in 0..<Len(xs) { xs[i] += xs[i] * 3.0; } Print(xs); }\n")]);
+    let plain = nexo(&dir, &["run", "--no-hot", "main.n"]);
+    if !cfg!(windows) {
+        let (code, _, err) = nexo(&dir, &["build", "main.n", "-o", "x.exe", "--cpu", "native"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(said(&mut Command::new(dir.join("x.exe"))), plain);
+    }
+    let (code, _, err) = nexo(&dir, &["build", "main.n", "-o", "x.exe", "--cpu", "no-existe"]);
+    assert!(code == 2 && !err.contains("error de Nexo"), "{err}");
+    for bad in ["-O0", "a b", "", "x;y"] { assert_eq!(nexo(&dir, &["build", "main.n", "--cpu", bad]).0, 2, "{bad}"); }
+}
+
+/// `@test` vale en una prueba que recibe algo preparado, y sus límites se cumplen.
+#[test]
+fn a_prepared_test_can_have_its_own_limits() {
+    let head = "use std.test;\nuse std.app;\nstruct Caso { n: I64; }\nimpl test.Fixture for Caso { fn Prepare() -> Result<Caso, app.Error> { return Ok(Caso(1)); } }\nstruct Otro { n: I64; }\nfn Main() {}\n";
+    let dir = folder("pruebas", &[
+        ("bien.n", &format!("{head}@test(timeout: 5)\nfn TestCaso(c: view Caso) {{ AssertEq(c.n, 1); }}\n@test(fails: \"prueba\")\nfn TestFalla(c: view Caso) {{ Fail(\"prueba {{c.n}}\"); }}\n@test(memory: 200)\nfn TestMemoria(c: view Caso) {{ AssertEq(c.n, 1); }}\n")),
+        ("lenta.n", &format!("{head}@test(timeout: 1)\nfn TestLenta(c: view Caso) {{ while c.n == 1 {{ }} }}\n")),
+        ("mal.n", &format!("{head}@test(timeout: 5)\nfn TestOtro(c: view Otro) {{ AssertEq(c.n, 1); }}\n")),
+        ("nombres.n", "fn Test() { Fail(\"no\"); }\nfn Testar() { Fail(\"no\"); }\nfn Test3() {}\nfn TestValido() {}\nfn Main() {}\n"),
+        ("ninguna.n", "fn Test() { Fail(\"no\"); }\nfn Testar() { Fail(\"no\"); }\nfn Main() {}\n"),
+    ]);
+    assert_eq!(nexo(&dir, &["check", "bien.n"]).0, 0);
+    let (code, out, err) = nexo(&dir, &["test", "bien.n"]);
+    assert!(code == 0 && out.contains("3 pruebas: 3 bien"), "{out}{err}");
+    let (code, out, _) = nexo(&dir, &["test", "lenta.n"]);
+    assert!(code == 1 && out.contains("FALLA"), "{out}");
+    let (code, _, err) = nexo(&dir, &["check", "mal.n"]);
+    assert!(code == 1 && err.contains("NX-E0002") && err.contains("test.Fixture"), "{err}");
+    let (code, out, _) = nexo(&dir, &["test", "nombres.n"]);
+    assert!(code == 0 && out.contains("2 pruebas: 2 bien"), "{out}");
+    let (code, _, err) = nexo(&dir, &["test", "ninguna.n"]);
+    assert!(code == 2 && err.contains("`Testar` no lo son") && err.contains("test.Fixture"), "{err}");
+}
+
+const TOML: &str = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nroot = \"main.n\"\n\n[dependencies]\nui = { path = \"../ui\" }\n";
+const UI: [(&str, &str); 4] = [
+    ("ui/nexo.toml", "[package]\nname = \"ui\"\nversion = \"0.1.0\"\nroot = \"ui.n\"\n"),
+    ("ui/ui.n", "pub fn Ancho() -> I64 with no_alloc, no_io, no_block, no_suspend { return 20; }\n"),
+    ("app/nexo.toml", TOML),
+    ("app/main.n", "use ui;\nfn Main() { Print(ui.Ancho()); }\n"),
+];
+
+/// Cambiar de carpeta una dependencia no tapa que su código sea otro.
+#[test]
+fn a_moved_package_with_new_code_says_both() {
+    let dir = folder("mudanza", &UI);
+    let app = dir.join("app");
+    assert_eq!(nexo(&app, &["lock"]).0, 0);
+    let first = std::fs::read_to_string(app.join("nexo.lock")).unwrap();
+    std::fs::create_dir_all(dir.join("otra/ui")).unwrap();
+    for f in ["nexo.toml", "ui.n"] { std::fs::copy(dir.join("ui").join(f), dir.join("otra/ui").join(f)).unwrap(); }
+    std::fs::write(app.join("nexo.toml"), TOML.replace("../ui", "../otra/ui")).unwrap();
+    assert_eq!(nexo(&app, &["lock", "--check"]), (1, "ui 0.1.0: fijado en ../ui y está en ../otra/ui\n".into(), String::new()));
+    std::fs::write(dir.join("otra/ui/ui.n"), "pub fn Ancho() -> I64 with no_alloc, no_io, no_block, no_suspend { return 21; }\n").unwrap();
+    assert_eq!(nexo(&app, &["lock", "--check"]), (1, "ui 0.1.0: fijado en ../ui y está en ../otra/ui; su código ha cambiado\n".into(), String::new()));
+    assert_eq!(std::fs::read_to_string(app.join("nexo.lock")).unwrap(), first);
+    assert_eq!(nexo(&app, &["lock"]), (0, "ui 0.1.0: ahora en ../otra/ui; su código ha cambiado\n".into(), String::new()));
+    assert_eq!(nexo(&app, &["lock", "--check"]).0, 0);
+    std::fs::write(dir.join("otra/ui/ui.n"), "pub fn Ancho() -> I64 with no_alloc, no_io, no_block, no_suspend { return 22; }\n").unwrap();
+    assert_eq!(nexo(&app, &["lock"]).1, "ui 0.1.0: su código ha cambiado\n");
+}
+
+/// `nexo lock` que no puede escribir falla, y no estropea lo que había.
+#[cfg(unix)]
+#[test]
+fn a_lock_that_cannot_be_written_fails() {
+    let dir = folder("bloqueo", &UI);
+    let app = dir.join("app");
+    let lock = app.join("nexo.lock");
+    // Sin sitio para escribir ni un byte: así falla también para el administrador.
+    let full = |args: &str| said(Command::new("sh").current_dir(&app).args(["-c", &format!("trap '' XFSZ; ulimit -f 0; exec \"$0\" {args}"), NEXO]));
+    let (code, out, err) = full("lock");
+    assert!(code == 1 && out.is_empty() && err.starts_with("error: no puedo escribir nexo.lock"), "{code} {out} {err}");
+    assert!(!lock.exists());
+    assert_eq!(nexo(&app, &["lock"]).0, 0);
+    let first = std::fs::read(&lock).unwrap();
+    assert_eq!(full("lock"), (0, "todo está como en nexo.lock\n".into(), String::new()), "ya estaba como debe");
+    std::fs::write(dir.join("ui/ui.n"), "pub fn Ancho() -> I64 with no_alloc, no_io, no_block, no_suspend { return 21; }\n").unwrap();
+    let (code, out, err) = full("lock");
+    assert!(code == 1 && out.is_empty() && err.starts_with("error: no puedo escribir nexo.lock"), "{code} {out} {err}");
+    assert_eq!(std::fs::read(&lock).unwrap(), first);
+    assert_eq!(std::fs::read_dir(&app).unwrap().count(), 3, "no deja archivos a medias");
+    // Una orden que solo lo usa avisa y sigue.
+    std::fs::remove_file(&lock).unwrap();
+    let (code, out, err) = full("run");
+    assert!(code == 0 && out == "21\n" && err.starts_with("aviso: no puedo escribir nexo.lock"), "{code} {out} {err}");
+}

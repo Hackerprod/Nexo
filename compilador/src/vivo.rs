@@ -20,7 +20,8 @@ const MOST: usize = 100;
 
 fn parts(path: &str, p: &Program, o: &Options) -> Vec<String> {
     let here = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut all = vec![env!("CARGO_PKG_VERSION").into(), here, path.into(), if o.debug { "debug" } else { "" }.into(), o.cc.clone().unwrap_or_default()];
+    let mut all = vec![env!("CARGO_PKG_VERSION").into(), here, path.into(), if o.debug { "debug" } else { "" }.into(), o.cc.clone().unwrap_or_default(),
+        o.stack.map_or_else(String::new, |n| n.to_string()), o.cpu.clone().unwrap_or_default()];
     for (n, t) in &p.files { if !n.starts_with("std/") { all.push(n.clone()); all.push(t.clone()); } }
     all
 }
@@ -96,7 +97,7 @@ impl Sink for Live {
 /// `nexo recarga CARPETA`: prepara los cambios de un ejecutable en marcha hasta que acaba.
 pub fn help(dir: &str) -> u8 {
     let json = std::env::var("NEXO_RELOAD").is_ok_and(|v| v == "json");
-    let Some(all) = std::fs::read(Path::new(dir).join("fuentes")).ok().and_then(|b| unpack(&b)).filter(|a| a.len() > 6 && a.len() % 2 == 1) else { eprintln!("recarga: falta lo que dejó `nexo build`; constrúyelo otra vez"); return 2 };
+    let Some(all) = std::fs::read(Path::new(dir).join("fuentes")).ok().and_then(|b| unpack(&b)).filter(|a| a.len() > 8 && a.len() % 2 == 1) else { eprintln!("recarga: falta lo que dejó `nexo build`; constrúyelo otra vez"); return 2 };
     if all[0] != env!("CARGO_PKG_VERSION") || std::env::set_current_dir(&all[1]).is_err() { eprintln!("recarga: el ejecutable se hizo con otro Nexo, o en una carpeta que ya no está; constrúyelo otra vez"); return 2; }
     let Ok(room) = Workspace::new() else { eprintln!("recarga: no se puede escribir en la carpeta de archivos temporales"); return 2 };
     // Cuando se cierra la entrada, el programa ha acabado.
@@ -109,8 +110,8 @@ pub fn help(dir: &str) -> u8 {
         std::process::exit(0);
     });
     let path = all[2].clone();
-    let options = Options { debug: !all[3].is_empty(), cc: Some(all[4].clone()).filter(|c| !c.is_empty()), ..Options::default() };
-    let files: Vec<(String, String)> = all[5..].chunks(2).map(|x| (x[0].clone(), x[1].clone())).collect();
+    let options = Options { debug: !all[3].is_empty(), cc: Some(all[4].clone()).filter(|c| !c.is_empty()), stack: all[5].parse().ok(), cpu: Some(all[6].clone()).filter(|c| !c.is_empty()), ..Options::default() };
+    let files: Vec<(String, String)> = all[7..].chunks(2).map(|x| (x[0].clone(), x[1].clone())).collect();
     let (dir, again) = (room.path().to_owned(), path.clone());
     let work = move || {
         let open = std::rc::Rc::new(files.iter().map(|(n, t)| (PathBuf::from(n), t.clone())).collect());

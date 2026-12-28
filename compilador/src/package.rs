@@ -285,12 +285,14 @@ pub type News = Vec<String>;
 ///
 /// Que una dependencia cambie de versión no se acepta solo: hay que pedirlo con `again`. Que cambie
 /// su código con la misma versión no se mira aquí, sino en `drift`.
-pub fn settle(dir: &Path, again: bool) -> Result<News, Rejected> {
+///
+/// Lo segundo es por qué no se ha podido escribir, si es así: quien lo ha pedido con `nexo lock` tiene que enterarse.
+pub fn settle(dir: &Path, again: bool) -> Result<(News, Option<String>), Rejected> {
     let g = graph(dir)?;
     let path = dir.join(LOCK);
     let mut want = g.wanted();
     let found = path.exists();
-    if !found && want.is_empty() { return Ok(vec![]); }
+    if !found && want.is_empty() { return Ok((vec![], None)); }
     let (mut old, mut news) = (vec![], vec![]);
     if found {
         let src = Source::read(&path)?;
@@ -309,36 +311,42 @@ pub fn settle(dir: &Path, again: bool) -> Result<News, Rejected> {
         }
     }
     let like = |o: &Locked, w: &Locked| (&o.name, &o.version.0, &o.path, &o.deps) == (&w.name, &w.version.0, &w.path, &w.deps);
-    if found && !again && old.len() == want.len() && old.iter().zip(&want).all(|(o, w)| like(o, w)) { return Ok(vec![]); }
+    if found && !again && old.len() == want.len() && old.iter().zip(&want).all(|(o, w)| like(o, w)) { return Ok((vec![], None)); }
     for w in &mut want {
         let was = old.iter().find(|o| o.name == w.name);
         w.checksum = match was { Some(o) if !again && like(o, w) => o.checksum.clone(), _ => checksum(g.package(&w.name)) };
         match was {
             None => news.push(format!("{} {}: fijado", w.name, w.version.0)),
             Some(o) if o.version.0 != w.version.0 => news.push(format!("{}: de la {} a la {}", w.name, o.version.0, w.version.0)),
-            Some(o) if o.path != w.path => news.push(format!("{} {}: ahora en {}", w.name, w.version.0, w.path)),
-            Some(o) if o.checksum != w.checksum => news.push(format!("{} {}: su código ha cambiado", w.name, w.version.0)),
-            Some(_) => {}
+            Some(o) => {
+                // Mudarla de carpeta no puede tapar que además sea otro código.
+                let mut facts = vec![];
+                if o.path != w.path { facts.push(format!("ahora en {}", w.path)); }
+                if o.checksum != w.checksum { facts.push("su código ha cambiado".into()); }
+                if !facts.is_empty() { news.push(format!("{} {}: {}", w.name, w.version.0, facts.join("; "))); }
+            }
         }
     }
     for o in &old { if !want.iter().any(|w| w.name == o.name) { news.push(format!("{} {}: ya no se usa", o.name, o.version.0)); } }
     let text = write_lock(&want);
     let same = |p: &Path| std::fs::read_to_string(p).is_ok_and(|t| t.replace('\r', "") == text);
-    if same(&path) { return Ok(news); }
+    if same(&path) { return Ok((news, None)); }
     let temp = dir.join(format!(".{LOCK}-{}", std::process::id()));
     let done = std::fs::write(&temp, &text).and_then(|()| std::fs::rename(&temp, &path));
     if let Err(e) = done {
         let _ = std::fs::remove_file(&temp);
         // Otra orden puede haberlo escrito a la vez.
-        if !same(&path) { news = vec![format!("aviso: no puedo escribir {}: {e}", path.display())]; }
+        if !same(&path) { return Ok((vec![], Some(format!("no puedo escribir {}: {e}", path.display())))); }
     }
-    Ok(news)
+    Ok((news, None))
 }
 
 /// Antes de compilar `path`: si es de un proyecto, mira su `nexo.lock` y cuenta lo que cambie en él.
 pub fn settled(path: &Path) -> Result<(), Rejected> {
     let Some(dir) = find(path) else { return Ok(()) };
-    for n in settle(&dir, false)? { eprintln!("{}{n}", if n.starts_with("aviso") { "" } else { "nexo.lock: " }); }
+    let (news, unwritten) = settle(&dir, false)?;
+    for n in news { eprintln!("nexo.lock: {n}"); }
+    if let Some(why) = unwritten { eprintln!("aviso: {why}"); }
     Ok(())
 }
 
@@ -355,10 +363,13 @@ pub fn drift(dir: &Path) -> Result<News, Rejected> {
         match old.iter().find(|o| o.name == w.name) {
             None => news.push(format!("{} {}: no está fijado", w.name, w.version.0)),
             Some(o) if o.version.0 != w.version.0 => news.push(format!("{}: fijada la {} y está la {}", w.name, o.version.0, w.version.0)),
-            Some(o) if o.path != w.path => news.push(format!("{} {}: fijado en {} y está en {}", w.name, w.version.0, o.path, w.path)),
-            Some(o) if o.checksum != checksum(g.package(&w.name)) => news.push(format!("{} {}: su código ha cambiado", w.name, w.version.0)),
-            Some(o) if o.deps != w.deps => news.push(format!("{} {}: han cambiado sus dependencias", w.name, w.version.0)),
-            Some(_) => {}
+            Some(o) => {
+                let mut facts = vec![];
+                if o.path != w.path { facts.push(format!("fijado en {} y está en {}", o.path, w.path)); }
+                if o.checksum != checksum(g.package(&w.name)) { facts.push("su código ha cambiado".into()); }
+                if o.deps != w.deps && facts.is_empty() { facts.push("han cambiado sus dependencias".into()); }
+                if !facts.is_empty() { news.push(format!("{} {}: {}", w.name, w.version.0, facts.join("; "))); }
+            }
         }
     }
     for o in &old { if !want.iter().any(|w| w.name == o.name) { news.push(format!("{} {}: ya no se usa", o.name, o.version.0)); } }

@@ -31,6 +31,9 @@ Nexo
         --debug        sin optimizar y con símbolos
         --no-hot       un ejecutable que no se puede cambiar en marcha
         --cc RUTA      compilador de C que se usará
+        --stack MB     pila de cada hilo, en megas o como 512K; sin decirlo, 256
+        --cpu NOMBRE   aprovecha las instrucciones de ese procesador, como x86-64-v3
+                       o native; el ejecutable ya no vale en uno anterior
         -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo
         --times        cuánto tarda cada parte, y la memoria que usa
@@ -42,8 +45,35 @@ Nexo
   nexo lock [--check]                   fija las versiones de las dependencias, o mira si han cambiado
   nexo version
 
-  Con un nexo.toml en la carpeta, `run`, `check`, `build` y `fmt` valen sin decir el archivo.
+  nexo help build                       la ayuda de una sola orden; también `nexo build --help`
+
+  Con un nexo.toml en la carpeta, `run`, `check`, `build` y `fmt` valen sin decir el archivo: `nexo run -- uno dos`.
 ";
+
+/// Lo que dice la ayuda de una orden, o nada si no la hay.
+fn help(order: &str) -> String {
+    let mut inside = false;
+    HELP.lines().filter(|l| {
+        if let Some(l) = l.strip_prefix("  nexo ") { inside = l.split(' ').next() == Some(order); }
+        inside &= !l.is_empty();
+        inside
+    }).fold(String::new(), |o, l| o + l + "\n")
+}
+/// ¿Se pide la ayuda de esa orden? Lo que va detrás del programa de `run`, o de una opción con valor, es otra cosa.
+fn asks_help(order: &str, args: &[String]) -> bool {
+    if matches!(order, "test-caso" | "ir" | "recarga") || help(order).is_empty() { return false; }
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--help" | "-h" => return true,
+            "--" => return false,
+            "-o" | "--cc" | "-L" | "--filter" | "--timeout" | "--memory" | "--stack" | "--cpu" => { it.next(); }
+            x if order == "run" && !x.starts_with('-') => return false,
+            _ => {}
+        }
+    }
+    false
+}
 
 fn main() -> ExitCode {
     // El comprobador es recursivo: le damos pila de sobra.
@@ -89,9 +119,11 @@ fn lock(args: &[String]) -> u8 {
         }
     }
     let Some(dir) = package::find(dir.as_deref().unwrap_or(Path::new(""))) else { eprintln!("error: no hay ningún {}", package::MANIFEST); return 2 };
-    match if only_check { package::drift(&dir) } else { package::settle(&dir, true) } {
+    match if only_check { package::drift(&dir).map(|n| (n, None)) } else { package::settle(&dir, true) } {
         Err(e) => diag::report(&e, false),
-        Ok(news) => {
+        // Se ha pedido escribirlo: si no se puede, no ha ido bien.
+        Ok((_, Some(why))) => { eprintln!("error: {why}"); 1 }
+        Ok((news, None)) => {
             for n in &news { println!("{n}"); }
             if news.is_empty() { println!("todo está como en {}", package::LOCK); }
             u8::from(only_check && !news.is_empty())
@@ -333,18 +365,25 @@ fn order() -> u8 {
     // Y al programa, tal como es: puede ser una ruta.
     let exact: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
+    if asks_help(cmd, &args[1..]) { print!("{}", help(cmd)); return 0; }
     match cmd.as_str() {
         "version" | "--version" => { println!("nexo {}", env!("CARGO_PKG_VERSION")); 0 }
-        "help" | "--help" | "-h" => { print!("{HELP}"); 0 }
+        "help" | "--help" | "-h" => match args.get(1) {
+            Some(x) if help(x).is_empty() => { eprintln!("no hay ninguna orden `{x}`\n\n{HELP}"); 2 }
+            x => { print!("{}", x.map_or(HELP.to_owned(), |x| help(x))); 0 }
+        },
         "run" => {
             // Las opciones van delante del programa: detrás, son suyas.
             let n = args[1..].iter().take_while(|a| matches!(a.as_str(), "--no-hot" | "--json")).count();
             let has = |o: &str| args[1..=n].iter().any(|a| a == o);
             let (hot, json) = (!has("--no-hot"), has("--json"));
             if json && !hot { eprintln!("`--json` dice en JSON qué pasa con cada cambio del código, y con `--no-hot` no los hay"); return 2; }
-            let path = match program(args.get(1 + n).map(String::as_str), "run programa.n", false) { Ok(p) => p.0, Err(c) => return c };
+            // `nexo run -- uno`: el `--` donde iría el programa deja el del proyecto.
+            let said = args.get(1 + n).filter(|a| *a != "--");
+            if let Some(o) = said.filter(|a| a.starts_with('-')) { eprintln!("opción desconocida: {o}"); return 2; }
+            let path = match program(said.map(String::as_str), "run programa.n [-- argumentos…]", false) { Ok(p) => p.0, Err(c) => return c };
             // `nexo run a.n -- --help`: el `--` separa lo de `nexo` de lo del programa.
-            let more = exact.get(2 + n..).unwrap_or(&[]);
+            let more = exact.get(1 + n + usize::from(said.is_some())..).unwrap_or(&[]);
             let more = if more.first().is_some_and(|a| a == "--") { &more[1..] } else { more };
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             if !p.foreign.is_empty() {
@@ -442,6 +481,8 @@ fn order() -> u8 {
                     "-o" => match it.next() { Some(x) => o.output = PathBuf::from(x), None => { eprintln!("falta el nombre después de -o"); return 2; } },
                     "--cc" => match it.next() { Some(x) => o.cc = Some(x.clone()), None => { eprintln!("falta la ruta después de --cc"); return 2; } },
                     "-L" => match it.next() { Some(x) => o.folders.push(x.into()), None => { eprintln!("falta la carpeta después de -L"); return 2; } },
+                    "--stack" => match it.next().ok_or("falta el tamaño después de --stack".to_owned()).and_then(|x| toolchain::stack_size(x)) { Ok(n) => o.stack = Some(n), Err(e) => { eprintln!("{e}"); return 2; } },
+                    "--cpu" => match it.next().ok_or("falta el nombre después de --cpu".to_owned()).and_then(|x| toolchain::cpu_name(x)) { Ok(n) => o.cpu = Some(n), Err(e) => { eprintln!("{e}"); return 2; } },
                     "--debug" => o.debug = true,
                     "--emit-c" => emit = true,
                     "--no-hot" => hot = false,
@@ -453,12 +494,14 @@ fn order() -> u8 {
                 }
             }
             if json && !o.shared { eprintln!("`--json` va con `--python`; para ver los errores de un programa en JSON, `nexo check --json`"); return 2; }
+            if o.shared && o.stack.is_some() { eprintln!("`--stack` es de un ejecutable: un módulo de Python usa la pila de quien lo llama"); return 2; }
             let (path, project) = match program(path.as_deref(), "build programa.n [-o salida]", json) { Ok(p) => p, Err(c) => return c };
             if o.shared { return build_python(&path, project, o, emit, json); }
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             o.links = p.links.clone();
             if emit {
-                let code = cgen::generate(&p);
+                if o.cpu.is_some() { eprintln!("`--cpu` es del compilador de C, y con `--emit-c` no se usa ninguno"); return 2; }
+                let code = o.stack.map_or_else(String::new, |n| format!("#define NX_STACK_BYTES {n}\n")) + &cgen::generate(&p);
                 if o.output.as_os_str().is_empty() { print!("{code}"); return 0; }
                 return match std::fs::write(&o.output, code) { Ok(()) => 0, Err(e) => { eprintln!("error: {e}"); 2 } };
             }

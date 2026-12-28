@@ -31,6 +31,13 @@ Hola, Ana
 
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
 
+Cada hilo de un ejecutable reserva 256 MB de direcciones para su pila, aunque solo ocupe lo que usa. Donde ese espacio esté limitado,
+`nexo build --stack 16` pide 16 MB, y `--stack 512K`, el mínimo, medio. La cuarta parte, hasta 8 MB, se guarda para la biblioteca de C: el programa falla con
+«se agotó la pila de llamadas» antes de llegar a ella. Con tan poca, no guardes `Array` grandes en variables.
+
+`nexo build --cpu x86-64-v3` aprovecha las instrucciones de ese procesador (AVX2, en este caso), y las cuentas dan lo mismo. Los nombres son los del
+compilador de C; `native` es el de este equipo. El ejecutable no vale en un procesador anterior: si le falta SSE4.2, AVX2 o AVX-512, lo dice al empezar.
+
 `nexo build --debug` parte un programa grande, compila las partes a la vez y las guarda para la próxima en la carpeta de caché
 de tu usuario (`~/.cache/nexo`, o `%LOCALAPPDATA%\nexo\cache` en Windows). Ocupa hasta 1 GB y puedes borrarla cuando quieras.
 `NEXO_CACHE` dice otra carpeta, o `no` para no guardar nada. Sin `--debug` se compila entero cada vez, porque así el ejecutable
@@ -2426,7 +2433,7 @@ fn Main() {
 ```
 
 Con un `nexo.toml` en la carpeta, `nexo run`, `check`, `build`, `test`, `fmt`, `repl` y `doc` valen sin decir el archivo.
-Para pasar argumentos al programa: `nexo run . uno dos`. Este ejemplo está entero en `ejemplos/paquetes`.
+Para pasar argumentos al programa: `nexo run . uno dos`, o `nexo run -- uno dos` desde su carpeta. Este ejemplo está entero en `ejemplos/paquetes`.
 
 - El nombre de la izquierda lo eliges tú: con `cuentas = { path = "../dinero" }` se escribe `cuentas.De(12, 5)`.
 - Solo ves lo que declaras. Lo que use `dinero` por dentro no es tuyo hasta que lo pones en tu `nexo.toml`.
@@ -2528,7 +2535,9 @@ proyecto, ve sus dependencias y el propio proyecto por su nombre.
 
 ## Probar tu código
 
-Una prueba es una función sin parámetros cuyo nombre empieza por `Test`. Va junto al código que prueba, en cualquier
+Una prueba es una función que se llama `Test` y, justo detrás, una mayúscula o un número: `TestEdad` o `Test3`. `Test` a secas
+y `Testar` son funciones como las demás, y no se ejecutan. No lleva parámetros, o solo los que prepara
+`test.Fixture`, y no devuelve nada o un `Result<(), E>`. Va junto al código que prueba, en cualquier
 archivo o módulo, y por eso puede usar también lo privado. Falla si algo de dentro falla o si devuelve un error.
 
 ```nexo
