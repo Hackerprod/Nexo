@@ -605,8 +605,12 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let (place, t) = self.place(&f, func, p)?;
                     let nt = self.opnd_type(func, n);
                     let n = int(&self.val(&f, func, n, nt));
-                    // En una lista normal guardar sitio no cambia nada que se vea.
-                    let v = truth(matches!(self.def(t), TyDef::List(_)) || self.room(unsafe { &mut *place }, t, n));
+                    let v = if let TyDef::List(_) = self.def(t) {
+                        // Si no cabe, el fallo es el mismo que al llenarla.
+                        if limited { self.burn(n.max(0) as u64 / 16)?; }
+                        if let V::A(items) = unsafe { &mut *place } && let Ok(n) = usize::try_from(n) && items.try_reserve(n).is_err() { self.host.out_of_memory(); }
+                        V::I(1)
+                    } else { truth(self.room(unsafe { &mut *place }, t, n)) };
                     set!(d, v)
                 }
                 Inst::Raw(d, op, p, v) => {
@@ -620,6 +624,11 @@ impl<'p, 'h> Machine<'p, 'h> {
                     if *op == RawOp::Fence { fence(SeqCst); }
                     let Some(p) = p else { set!(d, if *op == RawOp::Empty { V::M(Box::default()) } else { V::I(0) }); continue };
                     let (place, t) = self.place(&f, func, p)?;
+                    // `List.Capacity`.
+                    if let TyDef::List(_) = self.def(t) {
+                        set!(d, V::I(if let V::A(items) = unsafe { &*place } { items.capacity() as i64 } else { 0 }));
+                        continue;
+                    }
                     if let TyDef::Int(_) = self.def(t) {
                         let mut arg = |i: usize| self.val(&f, func, &v[i], t);
                         let (x, y) = (if v.is_empty() { V::I(0) } else { arg(0) }, if v.len() > 1 { arg(1) } else { V::I(0) });
@@ -872,6 +881,18 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let V::S(s) = at!(p) else { unreachable!("texto") };
                     let v = if args.len() == 1 { s.len() as i64 } else { usize::try_from(at).ok().and_then(|at| s.as_bytes().get(at)).map_or(-1, |b| i64::from(*b)) };
                     set!(d, V::I(v))
+                }
+                // Sin pasar toda la lista a bytes y de vuelta.
+                Inst::CallExt(d, name, args) if let ("bytes_append", [Arg::Ref(to), Arg::Ref(p), from, end]) = (name.as_str(), args.as_slice()) => {
+                    let mut at = [from, end].map(|x| match x { Arg::Val(Opnd::Local(x)) => int(unsafe { &*l(x) }) as usize, Arg::Val(Opnd::Const(Const::Int(x))) => *x as usize, _ => unreachable!("índice") });
+                    at.sort_unstable();
+                    if limited { self.burn(1 + (at[1] - at[0]) as u64 / 16)?; }
+                    let V::S(s) = at!(p) else { unreachable!("texto") };
+                    let s = s.clone();
+                    let (place, _) = self.place(&f, func, to)?;
+                    let part = s.as_bytes()[at[0]..at[1]].iter().map(|b| V::I(i64::from(*b)));
+                    match unsafe { &mut *place } { V::A(items) => items.extend(part), other => *other = V::A(Box::new(part.collect())) }
+                    set!(d, V::I(0))
                 }
                 Inst::CallExt(d, name, args) => {
                     let (mut list, mut back) = std::mem::take(&mut self.spare);

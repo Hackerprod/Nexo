@@ -197,11 +197,14 @@ NX_INLINE uint64_t nx_word_at(const char *p, int64_t n, int64_t at) {
     return v;
 }
 static inline uint64_t nx_text_word_at(const nx_str *s, int64_t at) { return nx_word_at(nx_str_p(s), nx_str_n(s), at); }
-NX_INLINE int64_t nx_find_byte(const char *p, int64_t n, int64_t byte, int64_t from) {
+NX_INLINE int64_t nx_find_byte(const char *p, int64_t n, int64_t byte, int64_t from, int64_t end) {
+    if (end < n) n = end;
     const char *hit = byte >= 0 && byte < 256 && from >= 0 && from < n ? (const char *)memchr(p + from, (int)byte, (size_t)(n - from)) : NULL;
     return hit ? hit - p : -1;
 }
-static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from) { return nx_find_byte(nx_str_p(s), nx_str_n(s), byte, from); }
+static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from, int64_t end) { return nx_find_byte(nx_str_p(s), nx_str_n(s), byte, from, end); }
+/* Lo que ocupa su búfer, aunque de él solo se vea un trozo. */
+static inline int64_t nx_text_held(const nx_str *s) { nx_strbuf *b = nx_str_buf(s); return b ? b->cap : 0; }
 static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) {
     if (start == 0 && end == nx_str_n(s)) return nx_str_copy(s);
     if (start < 0 || end < start || !nx_boundary(s, start) || !nx_boundary(s, end)) return nx_str_lit("");
@@ -224,8 +227,8 @@ static inline void nx_text_put(nx_str *s, const char *p, int64_t n) {
 }
 static inline void nx_text_append(nx_str *s, const nx_str *other) {
     int64_t n = nx_str_n(other);
-    /* Añadir a uno vacío es quedarse con el otro, si es todo lo que hay en su búfer: un trozo retendría el resto. */
-    if (n > NX_SHORT && other->b && other->n == other->b->used && !nx_str_n(s) && !nx_str_last(s, n)) nx_put_str(s, nx_str_copy(other));
+    /* Añadir a uno vacío es quedarse con el otro, si es todo lo que hay en su búfer y no le sobra mucho sitio: un trozo retendría el resto. */
+    if (n > NX_SHORT && other->b && other->n == other->b->used && other->b->cap / 2 <= n + 32 && !nx_str_n(s) && !nx_str_last(s, n)) nx_put_str(s, nx_str_copy(other));
     else nx_text_put(s, nx_str_p(other), n);
 }
 /* Sitio para esos bytes más, si no lo hay ya. */
@@ -241,6 +244,17 @@ static inline void nx_text_room(nx_str *s, int64_t bytes) {
     s->p = b->data;
     s->n = n;
     s->b = b;
+}
+static inline void nx_bytes_append(nx_u8s *to, const nx_str *s, int64_t start, int64_t end) {
+    int64_t n = end - start;
+    if (n > to->c - to->n) {
+        if (n > INT64_MAX / 4 || to->c > INT64_MAX / 4) nx_oom();
+        int64_t c = to->c * 2 > to->n + n ? to->c * 2 : to->n + n;
+        to->p = (uint8_t *)nx_realloc(to->p, (size_t)c);
+        to->c = c;
+    }
+    if (n) memcpy(to->p + to->n, nx_str_p(s) + start, (size_t)n);
+    to->n += n;
 }
 static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     nx_u8s out = {0};

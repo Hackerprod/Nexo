@@ -156,8 +156,9 @@ fn text_externals_match() {
             calls.push(("text_word_at", vec![s(text), Ext::Int(at)]));
             calls.push(("text_slice", vec![s(text), Ext::Int(1), Ext::Int(at)]));
             calls.push(("text_slice", vec![s(text), Ext::Int(at), Ext::Int(text.len() as i64)]));
-            for byte in [0, 10, 97, 195, 300, -1] { calls.push(("text_find_byte", vec![s(text), Ext::Int(byte), Ext::Int(at)])); }
+            for byte in [0, 10, 97, 195, 300, -1] { calls.push(("text_find_byte", vec![s(text), Ext::Int(byte), Ext::Int(at), Ext::Int(text.len() as i64)])); for end in [-1, 0, at + 1, i64::MAX] { calls.push(("text_find_byte", vec![s(text), Ext::Int(byte), Ext::Int(at / 2), Ext::Int(end)])); } }
         }
+        for had in [vec![], vec![7u8; n % 40]] { for from in [0, text.len() / 2] { calls.push(("bytes_append", vec![Ext::Bytes(had.clone()), s(text), Ext::Int(from as i64), Ext::Int(text.len() as i64)])); } }
         calls.push(("text_append", vec![s(text), s(&texts[(n * 7 + 3) % texts.len()])]));
         calls.push(("text_room", vec![s(text), Ext::Int(n as i64 * 100 - 5)]));
         // Entero, y sin su primer byte: a menudo ya no es UTF-8.
@@ -225,7 +226,7 @@ fn text_does_what_it_says() {
         add(format!("largo {h}"), format!("{} {} {}", t.len(), t.chars().count(), t.is_empty()));
         add(format!("recorta {h}"), format!("{} {} {}", sh(t.trim()), sh(t.trim_start()), sh(t.trim_end())));
         add(format!("palabras {h}"), list(t.split_whitespace()));
-        add(format!("lineas {h}"), list(t.split_terminator('\n').map(|l| l.strip_suffix('\r').unwrap_or(l))));
+        add(format!("lineas {h}"), list(t.split_inclusive('\n').map(|l| l.strip_suffix('\n').map_or(l, |l| l.strip_suffix('\r').unwrap_or(l)))));
         add(format!("caracteres {h}"), format!("{} true", ints(t.chars().map(|c| i64::from(u32::from(c))))));
         add(format!("bytes {h}"), format!("{} true", ints(t.bytes().map(i64::from))));
         for part in ["", "a", "aa", ",", "é", "\n", &texts[(n * 7 + 3) % texts.len()], t] {
@@ -240,6 +241,21 @@ fn text_does_what_it_says() {
             let inside = a >= 0 && a <= b && b <= t.len() as i64;
             add(format!("corta {h} {a} {b}"), if inside { t.get(a as usize..b as usize).map_or("e-9111".into(), sh) } else { "e-9110".into() });
         }
+        for (from, to) in (-1..=t.len() as i64 + 1).flat_map(|x| [(0, x), (x, i64::MAX), (x, x + 3), (x, x - 1)]) {
+            let (a, b) = (from.max(0) as usize, to.clamp(0, t.len() as i64) as usize);
+            for byte in [0u8, 10, 97, 195, 255] {
+                add(format!("byte {h} {byte} {from},{to}"), maybe(t.as_bytes().get(a..b).and_then(|s| s.iter().position(|x| *x == byte)).map(|x| x + a)));
+            }
+            let mut out = vec![65u8];
+            out.extend(t.as_bytes().get(a..b).unwrap_or(&[]));
+            out.extend("ñ".bytes().chain(t.bytes()));
+            add(format!("copia {h} {from},{to}"), ints(out.into_iter().map(i64::from)));
+        }
+        for at in -1..=t.len() as i64 + 1 {
+            let edge = usize::try_from(at).is_ok_and(|at| t.is_char_boundary(at));
+            let next = if edge { t[at as usize..].chars().next() } else { None };
+            add(format!("sitio {h} {at}"), format!("{edge} {}", next.map_or("None".into(), |c| format!("Some([{}, {}])", u32::from(c), at + c.len_utf8() as i64))));
+        }
         for count in [-1i64, 0, 1, 3, 20] {
             let pad = " ".repeat((count - t.chars().count() as i64).max(0) as usize);
             add(format!("repite {h} {count}"), format!("{} {} {}", sh(&t.repeat(count.max(0) as usize)), sh(&format!("{pad}{t}")), sh(&format!("{t}{pad}"))));
@@ -250,6 +266,14 @@ fn text_does_what_it_says() {
         let scalars = list.iter().map(|c| u32::try_from(*c).ok().and_then(char::from_u32)).collect::<Option<String>>();
         add(format!("de_bytes {}", list.iter().map(i64::to_string).collect::<Vec<_>>().join(",")), format!("{} {}", ok(bytes), ok(scalars)));
     }
+    let edges = [0, 127, 128, 2047, 2048, 55295, 57344, 65535, 65536, 1114111, -1, 55296, 57343, 1114112, i64::MIN, i64::MAX];
+    let (mut said, mut bytes) = (String::new(), vec![65u8]);
+    for c in edges {
+        let c = u32::try_from(c).ok().and_then(char::from_u32);
+        said += &format!("{} ", c.is_some());
+        if let Some(c) = c { bytes.extend(c.to_string().bytes()); }
+    }
+    cases.push((format!("escalar {}", edges.map(|n| n.to_string()).join(",")), said + &ints(bytes.into_iter().map(i64::from))));
     agrees(&cases);
 }
 

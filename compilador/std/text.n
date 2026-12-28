@@ -97,6 +97,19 @@ pub fn IsLetter(c: view I64) -> Bool with no_block, no_suspend, no_io {
     }
     return low % 2 == 0;
 }
+// El carácter que empieza en un byte de un texto, y el byte que le sigue.
+@derive(Format, PartialEq)
+pub struct Scalar {
+    pub Value: I64;
+    pub End: I64;
+}
+// El carácter que empieza en el byte `at`, sin mirar lo de antes: `text.ScalarAt("A😀", 1)` da el 128512, que acaba en el 5. None si ahí no
+// empieza ninguno: fuera del texto, en su final o en medio de un carácter.
+pub fn ScalarAt(s: view String, at: view I64) -> Option<Scalar> with no_alloc, no_block, no_suspend, no_io {
+    if at < 0 or at >= s.ByteLen() or not s.IsBoundary(at) { return None; }
+    let value = ScalarIn(s, at);
+    return Some(Scalar(value, at + WidthOf(value)));
+}
 // Bytes de un texto UTF-8, de 0 a 255 cada uno. Falla con -9120 si no lo son.
 pub fn FromBytes(bytes: view List<I64>) -> Result<String, I64> with no_block, no_suspend, no_io {
     var out: Bytes = [];

@@ -76,6 +76,33 @@ fn Tramos(desde: view I64) -> String {
     return if inicio >= 0 then "{out}{inicio}-{desde + 16384}" else out;
 }
 
+// Si se puede cortar ahí y qué carácter empieza, sin reservar nada.
+fn Mira(t: view String, at: view I64) -> Option<text.Scalar> with no_alloc, no_io, no_block, no_suspend {
+    let hay = text.ScalarAt(t, at);
+    return if t.IsBoundary(at) then hay else None;
+}
+
+fn Sitio(t: view String, at: view I64) -> String {
+    return "{t.IsBoundary(at)} {Mira(t, at).Map(fn(s: view text.Scalar) -> List<I64> { return [s.Value, s.End]; })}";
+}
+
+fn Copia(t: view String, desde: view I64, hasta: view I64) -> String {
+    var out: Bytes = [65];
+    edit out.AppendText(t, desde, hasta);
+    edit out.AppendText("ñ");
+    edit out.AppendText(t);
+    return "{out}";
+}
+
+fn Escalar(cs: view List<I64>) -> String {
+    var out: Bytes = [65];
+    var dichos = "";
+    for c in cs {
+        edit dichos.Append("{edit out.AppendScalar(c)} ");
+    }
+    return "{dichos}{out}";
+}
+
 fn Hacer(orden: view String, a: view String, b: view String, c: view String) -> String {
     return match orden {
         "largo" => {
@@ -181,7 +208,19 @@ fn Main() -> Result<(), I64> {
             Some(linea) => {
                 let p = linea.Split(" ");
                 let orden = p[0];
-                if orden == "corta" {
+                if orden == "byte" or orden == "sitio" or orden == "copia" {
+                    let t = DeHex(p[1]).ToText()?;
+                    let n = Numeros(p[p.Len() - 1]);
+                    if orden == "sitio" {
+                        Print(Sitio(t, n[0]));
+                    } else if orden == "copia" {
+                        Print(Copia(t, n[0], n[1]));
+                    } else {
+                        Print(t.IndexOfByte(U8(parse.I64(p[2])?), n[0], n[1]));
+                    }
+                } else if orden == "escalar" {
+                    Print(Escalar(Numeros(p[1])));
+                } else if orden == "corta" {
                     match DeHex(p[1]).ToText()?.SliceBytes(parse.I64(p[2])?, parse.I64(p[3])?) {
                         Ok(t) => {
                             Print(Hex(t));

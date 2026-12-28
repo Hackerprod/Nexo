@@ -111,7 +111,8 @@ static int nx_program(void) {
         CASE(u64_leading) INT(nx_u64_leading((uint64_t)a[0].i));
         CASE(u64_trailing) INT(nx_u64_trailing((uint64_t)a[0].i));
         CASE(text_slice) STR(nx_text_slice(S(0), a[1].i, a[2].i));
-        CASE(text_find_byte) INT(nx_text_find_byte(S(0), a[1].i, a[2].i));
+        CASE(text_find_byte) INT(nx_text_find_byte(S(0), a[1].i, a[2].i, a[3].i));
+        CASE(bytes_append) { nx_bytes_append(&a[0].bs, S(1), a[2].i, a[3].i); r.k = 'u'; }
         CASE(text_room) nx_text_room(S(0), a[1].i);
         CASE(f64_bits) INT((int64_t)nx_f64_bits(a[0].f));
         CASE(f64_of_bits) FLT(nx_f64_of_bits((uint64_t)a[0].i));

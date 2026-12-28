@@ -138,6 +138,8 @@ pub struct Lower<'c> {
     task: Option<L>,
     /// Se llama a `std.task`.
     lax: bool,
+    /// Se está bajando `Slice.EditTwo`, que presta dos sitios de la misma lista después de mirar que son distintos.
+    apart: bool,
     /// Los grupos de tareas de las regiones abiertas, y lo que esas tareas tienen prestado.
     crews: Vec<tasks::Crew>,
     spawned: Vec<(u32, Borrow)>,
@@ -184,6 +186,7 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     let open = env.open;
     let mut l = Lower::new(c, module, Rc::new(env));
     l.at = d.name.span;
+    l.apart = module == crate::check::PRELUDE && d.name.name == "EditTwo";
     let mut params = vec![];
     for p in &sig.params { params.push((p.name.clone(), p.mode, l.c.subst(p.ty, owner, &full).unwrap())); }
     if d.is_gen { l.gen_item = Some(ret); l.ret = Some(UNIT); } else { l.ret = Some(ret); }
@@ -302,7 +305,7 @@ impl<'c> Lower<'c> {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
             regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], edited: vec![], held: vec![], wrapped: vec![], brief: vec![], nest: 0, loans: vec![], facts: Facts::default(), cutters: Default::default(), sliced: vec![], part: None, wanted_field: None,
-            task: None, lax: false, crews: vec![], spawned: vec![], origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
+            task: None, lax: false, apart: false, crews: vec![], spawned: vec![], origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
 
@@ -1123,7 +1126,7 @@ impl<'c> Lower<'c> {
     }
     fn can_read(&self, p: &Place, s: Span) -> Out<()> {
         self.intact(p, s)?;
-        match self.active().find(|b| b.excl && overlap(&b.place, p)) {
+        match self.active().find(|b| b.excl && self.clash(&b.place, p)) {
             Some(b) => Err(self.how_to_free(b, self.diag(s, "NX-E1105", format!("`{}` no se puede usar aquí: {}", self.pname(p), b.why)))),
             None => Ok(()),
         }
@@ -1136,7 +1139,7 @@ impl<'c> Lower<'c> {
     }
     fn can_write(&self, p: &Place, s: Span) -> Out<()> {
         self.intact(p, s)?;
-        match self.active().find(|b| overlap(&b.place, p)) {
+        match self.active().find(|b| self.clash(&b.place, p)) {
             Some(b) => {
                 let e = self.diag(s, "NX-E1105", format!("`{}` no se puede modificar ni mover aquí: {}", self.lname(p.base), b.why));
                 Err(self.how_to_free(b, e))
@@ -2669,12 +2672,17 @@ impl<'c> Lower<'c> {
         Ok(())
     }
 
+    /// `overlap`, sabiendo que en `Slice.EditTwo` dos índices escritos con otro nombre son otro sitio.
+    fn clash(&self, p: &Place, q: &Place) -> bool {
+        let index = |x: &Place| if let [Proj::Index(Opnd::Local(i))] = x.proj.as_slice() { Some(*i) } else { None };
+        overlap(p, q) && !(self.apart && index(p).zip(index(q)).is_some_and(|(i, j)| i != j))
+    }
     /// El mismo valor no puede ir a la vez con `edit` y de otra forma.
     fn conflicts(&mut self, args: &[IArg], modes: &[Mode], s: Span) -> Out<()> {
         let refs: Vec<_> = args.iter().zip(modes).filter_map(|(a, m)| if let IArg::Ref(p) = a { Some((self.lent.iter().find(|x| p.proj.is_empty() && x.0 == p.base).map_or(p, |x| &x.1), *m == Mode::Edit)) } else { self.seen(a).map(|x| (&x.1, *m == Mode::Edit)) }).collect();
         for (i, (p, x)) in refs.iter().enumerate() {
             for (q, y) in &refs[i + 1..] {
-                if !(*x || *y) || !overlap(p, q) { continue; }
+                if !(*x || *y) || !self.clash(p, q) { continue; }
                 return self.err(s, "NX-E1105", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base)));
             }
         }

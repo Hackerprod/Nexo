@@ -103,9 +103,13 @@ externs! {
     };
     "text_find_byte" => |a, _| {
         let from = usize::try_from(i(a, 2)).unwrap_or(usize::MAX);
-        let hit = u8::try_from(i(a, 1)).ok().and_then(|byte| seek(s(a, 0).as_bytes().get(from..)?, byte));
+        let all = s(a, 0).as_bytes();
+        let end = usize::try_from(i(a, 3)).unwrap_or(0).min(all.len());
+        let hit = u8::try_from(i(a, 1)).ok().and_then(|byte| seek(all.get(from..end)?, byte));
         Ext::Int(hit.map_or(-1, |at| (at + from) as i64))
     };
+    // Los cortos van en el valor en un ejecutable: aquí, como si fueran.
+    "text_held" => |a, _| { let Ext::Str(s) = &a[0] else { bad("String") }; Ext::Int(if s.capacity() <= 23 { 0 } else { s.capacity() as i64 }) };
     "text_slice" => |a, _| {
         let range = usize::try_from(i(a, 1)).unwrap_or(usize::MAX)..usize::try_from(i(a, 2)).unwrap_or(0);
         string(s(a, 0).get(range).unwrap_or(""))
@@ -123,6 +127,12 @@ externs! {
         Ext::Unit
     };
     "text_to_bytes" => |a, _| Ext::Bytes(s(a, 0).as_bytes().to_vec());
+    "bytes_append" => |a, _| {
+        let (text, from, to) = (str_rc(a, 1), i(a, 2) as usize, i(a, 3) as usize);
+        let Ext::Bytes(out) = &mut a[0] else { bad("Bytes") };
+        out.extend_from_slice(&text.as_bytes()[from..to]);
+        Ext::Unit
+    };
     "text_add_bytes" => |a, _| {
         let [Ext::Str(target), Ext::Bytes(bytes)] = a else { bad("String y Bytes") };
         let Ok(part) = std::str::from_utf8(bytes) else { return Ext::Bool(false) };
@@ -699,7 +709,7 @@ impl Host {
     }
 
     /// Como en el ejecutable: el programa acaba aquí.
-    fn out_of_memory(&mut self) -> ! {
+    pub(crate) fn out_of_memory(&mut self) -> ! {
         let mut out = hold(&self.world.output);
         let _ = out.normal.flush();
         let _ = out.errors.write_all("fallo: no queda memoria\n".as_bytes());

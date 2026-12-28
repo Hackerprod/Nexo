@@ -1,0 +1,115 @@
+// Dos elementos de una lista a la vez, cuánto sitio tiene y mirar dentro de una opción.
+struct Nodo {
+    nombre: String;
+    hijos: List<I64>;
+}
+
+fn Pasa(xs: edit List<I64>, de: view I64, a: view I64, cuanto: view I64) -> Bool with no_alloc, no_io, no_block, no_suspend {
+    return edit xs.EditTwo(de, a, fn [copy cuanto](x: edit I64, y: edit I64) {
+        x -= cuanto;
+        y += cuanto;
+    });
+}
+
+fn Junta(filas: edit List<List<I64>>, a: view I64, b: view I64) -> Bool {
+    return edit filas.EditTwo(a, b, fn(x: edit List<I64>, y: edit List<I64>) {
+        edit x.Append(y);
+        edit y.Clear();
+    });
+}
+
+// Sin copia ni valor vacío que poner mientras.
+struct Unico {
+    n: I64;
+}
+
+impl Resource for Unico {
+    fn Close(self: edit) {
+        Print("cierra {self.n}");
+    }
+}
+
+fn Largo(s: view Option<String>) -> I64 {
+    return s.Map(fn(t: view String) -> I64 {
+        return t.ByteLen();
+    }).Or(-1);
+}
+
+fn Main() {
+    var xs = [10, 4, 7];
+    Print("{Pasa(edit xs, 0, 2, 3)} {xs}");
+    Print("{Pasa(edit xs, 2, 0, 1)} {xs}");
+    // Uno que no está, o el mismo dos veces, y no cambia nada.
+    for par in [[1, 1], [0, 3], [3, 0], [-1, 0], [0, -1], [9223372036854775807, 0], [-9223372036854775808, 1]] {
+        AssertEq(Pasa(edit xs, par[0], par[1], 5), false);
+    }
+    Print(xs);
+
+    var filas = [[1, 2], [], [3]];
+    Print("{Junta(edit filas, 2, 0)} {Junta(edit filas, 0, 1)} {Junta(edit filas, 1, 1)} {filas}");
+
+    // También en una parte de una lista y en un `Array`.
+    var parte: Slice<I64> = edit xs[1..<3];
+    AssertEq(edit parte.EditTwo(0, 1, fn(a: edit I64, b: edit I64) {
+        a = 100;
+        b = 200;
+    }), true);
+    AssertEq(edit parte.EditTwo(0, 2, fn(a: edit I64, b: edit I64) {
+        a = 0;
+    }), false);
+    Drop(parte);
+    Print(xs);
+    var fijo: Array<I64, length: 2> = [1, 2];
+    Drop(edit fijo.EditTwo(1, 0, fn(a: edit I64, b: edit I64) {
+        a += b * 10;
+    }));
+    Print(fijo);
+
+    var unicos = [Unico(1), Unico(2)];
+    var suma = 0;
+    Drop(edit unicos.EditTwo(1, 0, fn [edit suma](a: edit Unico, b: edit Unico) {
+        suma = a.n * 10 + b.n;
+        a.n = 20;
+    }));
+    Print("{suma} {unicos[1].n}");
+
+    var sitio: List<Nodo> = [];
+    AssertEq(sitio.Capacity(), 0);
+    edit sitio.Reserve(16384);
+    let hay = sitio.Capacity();
+    for i in 0..<100 {
+        edit sitio.Push(Nodo("n{i}", [i]));
+        AssertEq(sitio.Capacity(), hay);
+    }
+    edit sitio.Clear();
+    Print("{hay >= 16384} {sitio.Len()} {sitio.Capacity() == hay}");
+    sitio = [];
+    Print(sitio.Capacity());
+    var crece: List<I64> = [];
+    for i in 0..<1000 {
+        edit crece.Push(i);
+        if crece.Capacity() < crece.Len() {
+            Fail("tiene menos sitio que elementos");
+        }
+    }
+    Drop(edit crece.Pop());
+    Print(crece.Copia().Len());
+
+    for s in [Some("abc"), Some(""), Some("á"), None] {
+        Print("{Largo(s)} {s}");
+    }
+    let nada: Option<I64> = None;
+    Print(nada.Map(fn(x: view I64) -> String {
+        Fail("no se llama");
+    }));
+    let texto = Some(3).Map(fn(x: view I64) -> String {
+        return "número {x}";
+    });
+    Print(texto);
+}
+
+extend List<I64> {
+    fn Copia(self: view) -> List<I64> {
+        return self;
+    }
+}

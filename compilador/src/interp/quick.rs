@@ -79,7 +79,7 @@ pub fn call(q: Quick, a: Option<&V>, b: Option<&V>, c: Option<&V>) -> Option<V> 
         Quick::TrimEnd => part(s, s.trim_end()),
         Quick::Words => all(s.split_whitespace()),
         Quick::Split => { let by = text(b)?; if by.is_empty() { all(std::iter::once(s.as_str())) } else { all(s.split(by.as_str())) } }
-        Quick::Lines => all(s.split_terminator('\n').map(|l| l.strip_suffix('\r').unwrap_or(l))),
+        Quick::Lines => all(s.split_inclusive('\n').map(|l| l.strip_suffix('\n').map_or(l, |l| l.strip_suffix('\r').unwrap_or(l)))),
         Quick::ReadI64 => read(s),
     })
 }

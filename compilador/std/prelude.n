@@ -70,6 +70,10 @@ extend Option<T> {
     pub fn IsNone(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return not self.IsSome(); }
     // El valor, o `other` si no hay.
     pub fn Or(self: move, other: move T) -> T from(self, other) with no_suspend { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
+    // Lo que dé `change` del valor, o None si no hay: `nombre.Map(fn(s: view String) -> I64 { return s.ByteLen(); })`. No gasta la opción.
+    pub fn Map<U, F: Call(view T) -> U with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, change: view F) -> Option<U> with unrestricted {
+        match self { Some(x) => { return Some(change(x)); }, None => { return None; } }
+    }
     // Convierte None en un error, para usarlo con `?`.
     pub fn OrErr<E>(self: move, error: move E) -> Result<T, E> from(self, error) with no_suspend {
         match move self { Some(move x) => { return Ok(move x); }, None => { return Err(move error); } }
@@ -94,10 +98,13 @@ extend Result<T, E> {
     }
 }
 
-// Lo que la biblioteca pide a cada texto. `ByteAt` da -1 fuera, y `Cut` no copia: el trozo comparte la memoria.
+// Lo que la biblioteca pide a cada texto. `ByteAt` da -1 fuera. En un ejecutable, un trozo de `Cut` de más de 23 bytes comparte la
+// memoria del texto y la mantiene mientras exista; uno más corto se copia dentro de su valor. En `nexo run` se copian todos.
 @extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
 // Deja sitio para esos bytes más: ampliar una vez es más rápido que hacerlo a trozos.
 @extern("text_room") fn Room(text: edit String, bytes: view I64);
+// Los bytes que mantiene ocupados: los de todo su búfer, aunque se vean menos. 0 si van dentro del valor o son de un literal.
+@extern("text_held") fn Held(text: view String) -> I64;
 @extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
 
 // Los bits de un decimal, tal como están en memoria, y la vuelta.
@@ -156,6 +163,16 @@ fn Follows(byte: view I64) -> Bool { return byte >= 128 and byte < 192; }
 // Cuántos bytes ocupa un carácter.
 fn WidthOf(scalar: view I64) -> I64 {
     return if scalar < 128 then 1 else if scalar < 2048 then 2 else if scalar < 65536 then 3 else 4;
+}
+// El carácter que empieza en `at`, que tiene que ser el principio de uno.
+fn ScalarIn(text: view String, at: view I64) -> I64 {
+    let a = ByteAt(text, at);
+    if a < 128 { return a; }
+    let b = ByteAt(text, at + 1) - 128;
+    if a < 224 { return (a - 192) * 64 + b; }
+    let c = ByteAt(text, at + 2) - 128;
+    if a < 240 { return ((a - 224) * 64 + b) * 64 + c; }
+    return (((a - 240) * 64 + b) * 64 + c) * 64 + ByteAt(text, at + 3) - 128;
 }
 // Añade un carácter en UTF-8. No mira si lo es: `ToText` lo hace después.
 fn PushScalar(out: edit Bytes, c: view I64) {
@@ -230,11 +247,19 @@ extend String {
         }
         return count;
     }
-    fn IsBoundary(self: view, at: view I64) -> Bool {
+    // Si en ese byte empieza un carácter o acaba el texto: si se puede cortar ahí. Falso fuera del texto.
+    pub fn IsBoundary(self: view, at: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io {
         return at >= 0 and at <= self.ByteLen() and not Follows(ByteAt(self, at));
     }
-    // Dónde aparece ese byte desde `from`, o -1. Es la única búsqueda que hace el sistema: mira muchos bytes a la vez.
-    @extern("text_find_byte") fn FindByte(self: view, byte: view I64, from: view I64) -> I64;
+    // Dónde aparece ese byte desde `from` y antes de `end`, o -1. Es la única búsqueda que hace el sistema: mira muchos bytes a la vez.
+    @extern("text_find_byte") fn FindByte(self: view, byte: view I64, from: view I64, end: view I64) -> I64;
+    // La posición del primer byte igual a `byte` de los que van de `start` a `end`, sin incluir `end`. Lo que se salga no cuenta, y con
+    // `start` detrás de `end` no hay ninguno. No copia nada ni mira más allá de `end`.
+    pub fn IndexOfByte(self: view, byte: view U8, start: view I64 = 0, end: view I64 = 9223372036854775807) -> Option<I64> with no_alloc, no_block, no_suspend, no_io {
+        let at = self.FindByte(I64(byte), if start < 0 then 0 else start, end);
+        if at < 0 { return None; }
+        return Some(at);
+    }
     // ¿Está `part` justo en `at`? Quien llama sabe que cabe.
     fn IsAt(self: view, part: view String, at: view I64) -> Bool {
         for i in 0..<part.ByteLen() {
@@ -248,10 +273,10 @@ extend String {
         if part.IsEmpty() { return from; }
         let first = ByteAt(part, 0);
         let last = self.ByteLen() - part.ByteLen();
-        var at = self.FindByte(first, from);
+        var at = self.FindByte(first, from, last + 1);
         while at >= 0 and at <= last {
             if self.IsAt(part, at) { return at; }
-            at = self.FindByte(first, at + 1);
+            at = self.FindByte(first, at + 1, last + 1);
         }
         return -1;
     }
@@ -334,6 +359,18 @@ extend String {
             hit = self.Find(from, start);
         }
         edit out.Append(Cut(self, start, self.ByteLen()));
+        // El sitio que se pidió era para el texto entero, y puede haber quedado en nada.
+        return out.Compact();
+    }
+    // El mismo texto sin memoria de más: la que mantiene ocupada no pasa del doble de sus bytes y 64. Si ya es así lo comparte, y si no,
+    // copia solo lo suyo. Para guardar mucho tiempo un trozo de un texto grande sin guardar el texto grande.
+    pub fn Compact(self: view) -> String with no_block, no_suspend, no_io {
+        let size = self.ByteLen();
+        let held = Held(self);
+        if held == 0 or (size > 23 and held <= size.SaturatingMul(2).SaturatingAdd(64)) { return self; }
+        var out = "";
+        Room(edit out, size);
+        edit out.Append(self);
         return out;
     }
     pub fn ToUpper(self: view) -> String with no_block, no_suspend, no_io {
@@ -346,7 +383,7 @@ extend String {
         var at = 0;
         // Lo del principio que no cambia, muchas veces todo, se deja como está.
         while at < self.ByteLen() {
-            let scalar = self.ScalarAt(at);
+            let scalar = ScalarIn(self, at);
             if change(scalar) != scalar { break; }
             at += WidthOf(scalar);
         }
@@ -363,23 +400,13 @@ extend String {
         if at == Len(out) { return out.ToText().Or(""); }
         out = out[0..<at];
         while at < self.ByteLen() {
-            let scalar = self.ScalarAt(at);
+            let scalar = ScalarIn(self, at);
             PushScalar(edit out, change(scalar));
             at += WidthOf(scalar);
         }
         return out.ToText().Or("");
     }
 
-    // El carácter que empieza en `at`, que tiene que ser el principio de uno.
-    fn ScalarAt(self: view, at: view I64) -> I64 {
-        let a = ByteAt(self, at);
-        if a < 128 { return a; }
-        let b = ByteAt(self, at + 1) - 128;
-        if a < 224 { return (a - 192) * 64 + b; }
-        let c = ByteAt(self, at + 2) - 128;
-        if a < 240 { return ((a - 224) * 64 + b) * 64 + c; }
-        return (((a - 240) * 64 + b) * 64 + c) * 64 + ByteAt(self, at + 3) - 128;
-    }
     // Cuántos bytes ocupa el espacio de Unicode que empieza en `at`, o 0 si ahí no hay uno.
     fn SpaceAt(self: view, at: view I64) -> I64 {
         let a = ByteAt(self, at);
@@ -439,9 +466,10 @@ extend String {
         var out: List<String> = [];
         var start = 0;
         while start < self.ByteLen() {
-            let hit = self.FindByte(10, start);
+            let hit = self.FindByte(10, start, self.ByteLen());
             let end = if hit < 0 then self.ByteLen() else hit;
-            let cut = if end > start and ByteAt(self, end - 1) == 13 then end - 1 else end;
+            // Un CR es del salto solo si detrás va el LF.
+            let cut = if hit > start and ByteAt(self, hit - 1) == 13 then hit - 1 else end;
             Push(edit out, Cut(self, start, cut));
             start = end + 1;
         }
@@ -478,7 +506,7 @@ extend String {
         var out: List<I64> = [];
         var at = 0;
         while at < self.ByteLen() {
-            let scalar = self.ScalarAt(at);
+            let scalar = ScalarIn(self, at);
             Push(edit out, scalar);
             at += WidthOf(scalar);
         }
@@ -496,7 +524,7 @@ extend String {
         var picture = 0;
         var link = false;
         while at < self.ByteLen() {
-            let scalar = self.ScalarAt(at);
+            let scalar = ScalarIn(self, at);
             let k = JoinClass(scalar);
             // Entre dos caracteres corrientes siempre se corta.
             if k + before == 0 {
@@ -628,6 +656,25 @@ fn AddPart(text: edit String, broken: edit Bytes, part: view Slice<U8>) -> Bool 
     return true;
 }
 
+// Añade al final esos bytes de un texto, de `start` a `end`. Quien llama sabe que están.
+@extern("bytes_append") fn AddText(to: edit Bytes, text: view String, start: view I64, end: view I64);
+
+extend List<U8> {
+    // Añade los bytes de `text` que van de `start` a `end`, sin incluir `end`, de una vez y sin nada en medio. Lo que se salga no cuenta.
+    pub fn AppendText(self: edit, text: view String, start: view I64 = 0, end: view I64 = 9223372036854775807) with no_block, no_suspend, no_io {
+        let first = if start < 0 then 0 else start;
+        let last = if end > text.ByteLen() then text.ByteLen() else end;
+        if first < last { AddText(edit self, text, first, last); }
+    }
+    // Añade un carácter Unicode, por su número, con sus 1 a 4 bytes de UTF-8. Da falso, sin tocar nada, si no lo es: un número
+    // negativo, uno de más de 1114111 o medio par de UTF-16 (de 55296 a 57343).
+    pub fn AppendScalar(self: edit, scalar: view I64) -> Bool with no_block, no_suspend, no_io {
+        if scalar < 0 or scalar > 1114111 or (scalar >= 55296 and scalar <= 57343) { return false; }
+        PushScalar(edit self, scalar);
+        return true;
+    }
+}
+
 extend Slice<U8> {
     // El texto que forman, o Err(-9120) si no es UTF-8.
     pub fn ToText(self: view) -> Result<String, I64> with no_block, no_suspend, no_io {
@@ -652,6 +699,11 @@ extend List<T> {
 
     // Guarda sitio de una vez para `count` elementos más. No cambia lo que hay ni cuántos son: solo ahorra pedirlo poco a poco.
     pub fn Reserve(self: edit, count: view I64) with no_block, no_suspend, no_io { Drop(ListRoom(edit self, count)); }
+
+    // Para cuántos elementos tiene sitio sin pedir más memoria: nunca menos que los que hay. `Reserve` y añadir lo amplían; `Pop` y `Clear`
+    // lo dejan como está, una copia tiene el suyo, y `xs = []` lo devuelve. Cuánto crece de una vez no está dicho, y puede cambiar de
+    // `nexo run` a un ejecutable.
+    @extern("mem_capacity") pub fn Capacity(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io;
 
     // Copia del elemento, o None si no existe.
     pub fn Get(self: view, index: view I64) -> Option<T> from(self) with no_block, no_suspend, no_io where T: Copy {
@@ -718,6 +770,16 @@ extend Slice<T> {
             if item == value { return true; }
         }
         return false;
+    }
+
+    // Pasa a `action` dos elementos a la vez, donde están, en el orden en que se piden: `edit xs.EditTwo(i, j, fn(a: edit T, b: edit T) { … })`.
+    // Falso, sin llamarla, si alguno no existe o son el mismo. Mientras dura, nadie más usa la lista.
+    pub fn EditTwo<F: CallMut(edit T, edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, first: view I64, second: view I64, action: move F) -> Bool with unrestricted {
+        if first == second or first < 0 or second < 0 or first >= Len(self) or second >= Len(self) { return false; }
+        // El compilador rechaza dos `edit` de la misma lista porque no sabe si son el mismo sitio. Aquí se acaba de mirar que no, y esta es
+        // la única función en la que se fía (`Lower::clash`).
+        edit action(edit self[first], edit self[second]);
+        return true;
     }
 
     pub fn Reverse(self: edit) with no_alloc, no_block, no_suspend, no_io {
@@ -1172,7 +1234,7 @@ fn ReportOf(code: view I64) -> String {
 // `String` del programa nunca las lleva: `std.fs` y `std.cli` las quitan o las rechazan.
 @extern("system_windows") fn OnWindows() -> Bool;
 
-fn IsPlain(path: view String) -> Bool { return path.FindByte(0, 0) < 0; }
+fn IsPlain(path: view String) -> Bool { return path.FindByte(0, 0, path.ByteLen()) < 0; }
 // Lo que dice la marca que empieza en `at`, o -1 si ahí no hay una.
 fn MarkAt(path: view String, at: view I64) -> I64 {
     let windows = OnWindows();
@@ -1192,7 +1254,7 @@ fn Shown(path: view String, exact: view Bool) -> String {
     var out = "";
     var start = 0;
     while start < path.ByteLen() {
-        let hit = path.FindByte(0, start);
+        let hit = path.FindByte(0, start, path.ByteLen());
         let end = if hit < 0 then path.ByteLen() else hit;
         edit out.Append(Cut(path, start, end));
         start = end;

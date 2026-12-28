@@ -194,3 +194,47 @@ fn a_lock_that_cannot_be_written_fails() {
     let (code, out, err) = full("run");
     assert!(code == 0 && out == "21\n" && err.starts_with("aviso: no puedo escribir nexo.lock"), "{code} {out} {err}");
 }
+
+/// Un trozo guardado no guarda el texto grande del que sale: aquí serían más de 5 GB, y hay 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn small_texts_do_not_keep_big_ones() {
+    let dir = folder("retener", &[("main.n", r#"fn Clave(i: view I64, largo: view I64) -> String {
+    return "{i}-{"p".Repeat(largo)}".SliceBytes(0, largo).Or("");
+}
+
+fn Main() {
+    let cola = "x".Repeat(33554432);
+    var hay: List<String> = [];
+    var bien: List<String> = [];
+    for i in 0..<40 {
+        // De cero a unos cuantos más de lo que cabe dentro del valor.
+        let clave = Clave(i, i);
+        edit bien.Push(clave);
+        edit bien.Push(clave);
+        edit bien.Push(clave);
+        edit bien.Push(clave);
+        let todo = "{clave}{cola}";
+        edit hay.Push(todo.Replace(cola, ""));
+        edit hay.Push(todo.SliceBytes(0, clave.ByteLen()).Or("").Compact());
+        var poco = "";
+        edit poco.Append(todo.RemoveSuffix(cola).Compact());
+        edit hay.Push(poco);
+        edit hay.Push(if i % 13 == 0 then todo.Replace("x", "").Compact() else clave);
+    }
+    AssertEq(hay, bien);
+    // Uno que ya es compacto se comparte: tampoco cabrían las copias.
+    let uno = "y".Repeat(67108864).Compact();
+    var iguales: List<String> = [];
+    for i in 0..<64 {
+        edit iguales.Push(uno.Compact());
+    }
+    AssertEq(iguales[63].ByteLen(), 67108864);
+    Print("bien");
+}
+"#)]);
+    let (code, _, err) = nexo(&dir, &["build", "--no-hot", "main.n", "-o", "x", "--stack", "16"]);
+    assert_eq!(code, 0, "{err}");
+    let tight = |what: &str| said(Command::new("sh").current_dir(&dir).args(["-c", &format!("ulimit -v {what}")]));
+    assert_eq!(tight("1000000; ./x"), (0, "bien\n".into(), String::new()));
+}
