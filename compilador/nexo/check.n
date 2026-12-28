@@ -383,7 +383,6 @@ pub struct Checker {
     queue: List<Work>;
     next: I64;
     pub Errors: List<Diag>;
-    pub Beyond: List<Diag>;
     pub Option: I64;
     pub Result: I64;
     pub Shared: I64;
@@ -452,7 +451,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -587,16 +586,8 @@ extend Checker {
     pub fn Diag(self: view, m: view I64, s: view Span, code: view String, msg: view String) -> Diag with no_io {
         return Diag(self.Modules[m].File, s.Start, s.End, code, msg, None);
     }
-    // Lo que este trozo del compilador todavía no sabe mirar: no es un error del programa.
-    pub fn Outside(self: view, m: view I64, s: view Span, what: view String) -> Diag with no_io {
-        return self.Diag(m, s, "NX-FUERA", what);
-    }
     pub fn Fail(self: edit, e: move Diag) with no_io {
-        if e.Code == "NX-FUERA" {
-            edit self.Beyond.Push(move e);
-        } else {
-            edit self.Errors.Push(move e);
-        }
+        edit self.Errors.Push(move e);
     }
 
     // ---- Carga ----

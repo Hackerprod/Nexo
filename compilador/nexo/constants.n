@@ -82,6 +82,7 @@ fn Visit(p: edit Program, m: edit Machine, list: view List<Pending>, places: vie
                     var locs: List<Loc> = [];
                     for _ in b.Code { edit locs.Push(loc); }
                     p.Funcs[c.Func] = Func(old.Name, 0, t, b.Locals, b.Code, locs, -1, -1, -1);
+                    edit m.Changed(c.Func);
                 },
                 None => { edit errors.Push(Costly(c, "el resultado es demasiado grande")); }
             }

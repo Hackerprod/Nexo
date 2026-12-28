@@ -34,6 +34,8 @@ pub struct Machine {
     // De cada función, dónde va cada local; el último, cuánto ocupan.
     offs: List<List<I64>>;
     loose: List<Loose>;
+    // De cada constante que se lee donde está, su trozo.
+    fixed: List<I64>;
     fuel: I64;
     tag: I64;
     code: I64;
@@ -42,7 +44,7 @@ pub struct Machine {
 }
 
 pub fn NewMachine(p: view Program) -> Machine with no_io {
-    var m = Machine([[]], [], [""], [], [], [], [], [], 0, 0, 0, "", Loc(0, 0, 0));
+    var m = Machine([[]], [], [""], [], [], [], [], [], [], 0, 0, 0, "", Loc(0, 0, 0));
     for _ in p.Types { edit m.wide.Push(-1); edit m.drops.Push(false); edit m.heavy.Push(false); }
     for i in 0..<p.Types.Len() { Drop(edit m.Width(p, i)); m.drops[i] = p.NeedsDrop(i); }
     for i in 0..<p.Types.Len() { m.heavy[i] = m.drops[i] and m.Heavy(p, i); }
@@ -315,6 +317,8 @@ extend Machine {
         }
         return self.offs[f][self.offs[f].Len() - 1];
     }
+    // Esta función tiene otro cuerpo.
+    pub fn Changed(self: edit, f: view I64) with no_io { self.offs[f] = []; }
     fn Slot(self: view, f: view Frame, l: view I64) -> I64 { return f.base + self.offs[f.func][l]; }
     fn Home(self: view, p: view Program, f: view Frame, l: view I64) -> I64 { let at = self.Slot(f, l); return if p.Funcs[f.func].Locals[l].IsRef then self.Get(at) else at; }
     fn Place(self: view, p: view Program, f: view Frame, x: view Place) -> Result<Spot, Stop> {
@@ -813,6 +817,8 @@ extend Machine {
         self.spare = [];
         self.strs = [""];
         self.loose = [];
+        self.fixed = [];
+        for _ in p.Funcs { edit self.fixed.Push(0); }
         let result = edit self.Fresh(self.wide[p.Funcs[start].Ret]) * page;
         var stack: List<Frame> = [];
         var f = edit self.Enter(p, start, result, 0);
@@ -829,10 +835,7 @@ extend Machine {
         return Ok(result);
     }
     fn Jump(self: edit, p: view Program, f: edit Frame, next: view Frame, stack: edit List<Frame>) -> Result<Bool, Stop> {
-        if stack.Len() >= depthLimit {
-            if next.source < 0 and not p.Funcs[next.func].Locs.IsEmpty() { self.At = p.Funcs[next.func].Locs[0]; }
-            return Err(Stop("más de {depthLimit} llamadas anidadas", true));
-        }
+        if stack.Len() >= depthLimit { return Err(Stop("más de {depthLimit} llamadas anidadas", true)); }
         edit stack.Push(f);
         f = next;
         return Ok(false);
@@ -847,7 +850,16 @@ extend Machine {
             Inst.Ref(d, x) => { let s = self.Place(p, f, x)?; edit self.Set(self.Slot(f, d), s.at); },
             // Las mismas palabras, sin dueño: nadie lo suelta.
             Inst.Peek(d, x) => { let s = self.Place(p, f, x)?; edit self.Words(s.at, self.Slot(f, d), self.wide[s.Type]); },
-            Inst.Static(d, g) => { let at = edit self.Fixed(p, g); edit self.Set(self.Slot(f, d), at); },
+            Inst.Static(d, g) => {
+                // Se calcula la primera vez que se lee.
+                let old = self.fixed[g];
+                if old > 0 { edit self.Set(self.Slot(f, d), old * page); return Ok(false); }
+                let s = edit self.Fresh(self.wide[p.Funcs[g].Ret]);
+                self.fixed[g] = s;
+                edit self.Set(self.Slot(f, d), s * page);
+                let next = edit self.Enter(p, g, s * page, f.top);
+                return edit self.Jump(p, edit f, next, edit stack);
+            },
             Inst.Slice(d, x, a, n) => {
                 let s = self.Place(p, f, x)?;
                 let skip = Bits(self.Index(p, f, a));
@@ -1076,28 +1088,6 @@ extend Machine {
         if self.Get(at) == 0 { let s = edit self.Fresh(0); edit self.Set(at, s); }
         return self.Get(at);
     }
-    // Una lista constante que se lee donde está: ya calculada, es solo sus valores.
-    fn Fixed(self: edit, p: view Program, g: view I64) -> I64 {
-        let t = p.Funcs[g].Ret;
-        let r = self.Items(p, t, 0);
-        match p.Funcs[g].Code[0] {
-            Inst.MakeList(_, ops) => {
-                let e = match p.Types[t] { TyDef.List(e) => { value: e; }, _ => { value: 0; } };
-                let s = edit self.Fresh(ops.Len());
-                for i in 0..<ops.Len() { match ops[i] { Opnd.Const(v) => { let w = edit self.Constant(p, v, e); self.segs[s][i] = w; }, _ => {} } }
-                let at = edit self.Fresh(1);
-                self.segs[at][0] = s;
-                return at * page;
-            },
-            Inst.MakeStruct(_, ops) => {
-                let s = edit self.Fresh(ops.Len());
-                for i in 0..<ops.Len() { match ops[i] { Opnd.Const(v) => { let w = edit self.Constant(p, v, r.Type); self.segs[s][i] = w; }, _ => {} } }
-                return s * page;
-            },
-            _ => { return 0; }
-        }
-    }
-
     // ---- El resultado, como código que lo escribe ----
 
     // Lo que da `t` en `at`. `None`: no se puede escribir, o es demasiado grande.

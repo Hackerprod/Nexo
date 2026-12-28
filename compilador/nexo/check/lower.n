@@ -1874,7 +1874,7 @@ pub fn LowerFn(c: edit Checker, f: view I64, given: view List<I64>, id: view I64
             return Ok(func);
         },
         None => {
-            return Err(c.Outside(module, d.Value.Name.Span, "sin cuerpo"));
+            return Err(c.Diag(module, d.Value.Name.Span, "NX-E0000", "una función sin cuerpo no se baja"));
         }
     }
 }
@@ -2702,9 +2702,6 @@ extend Lower {
     // Un error no impide mirar las sentencias siguientes: así salen todos de una vez. El primero se guarda para devolverlo al final; el
     // código de esta función ya no se usa.
     fn Missed(self: edit, c: edit Checker, e: view Diag) -> Result<(), Diag> {
-        if e.Code == "NX-FUERA" {
-            return Err(e);
-        }
         // Lo que tropieza con algo que ya falló no es otro error.
         let echo = self.tainted and e.Code != "NX-E0101" and (e.Msg.Contains("nada`") or e.Msg.Contains("nada>") or e.Msg.Contains("nada,"));
         self.tainted = true;

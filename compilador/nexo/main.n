@@ -104,10 +104,6 @@ fn Checked(path: view String) -> String {
             edit c.Fail(move e);
         }
     }
-    if c.Errors.IsEmpty() and not c.Beyond.IsEmpty() {
-        let e = c.Beyond[0];
-        return "fuera {c.Files[I64(e.File)].Name} {e.Start} {e.Msg}\n";
-    }
     var out = dump.Out("");
     match check.finish.Whole(edit c) {
         Ok(move p) => {

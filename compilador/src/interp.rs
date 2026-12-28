@@ -169,9 +169,10 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
     let mut host = Host::with_streams(Box::new(std::io::empty()), Box::new(std::io::sink()), Box::new(std::io::sink()), vec![]);
     let mut m = Machine::new(p, &mut host, Limits { fuel: CONST_FUEL, frames: CONST_FRAMES, alone: false }, Arc::default());
     let (mut result, mut at) = (V::Nil, Loc::default());
-    let r = m.execute(f, &mut result, &mut at, &mut vec![]);
+    let mut stack = vec![];
+    let r = m.execute(f, &mut result, &mut at, &mut stack);
     if r.is_err() { std::mem::forget(std::mem::take(&mut m.chunks)); }
-    if let Err(e) = r { return Err(Failed { msg: e.msg, limit: e.limit, at }); }
+    if let Err(e) = r { return Err(Failed { msg: e.msg, limit: e.limit, at: blamed(p, at, &stack) }); }
     let mut left = CONST_PARTS;
     m.lit(&result, p.funcs[f as usize].ret, &mut left).ok_or(Failed { msg: "el resultado es demasiado grande".into(), limit: true, at })
 }

@@ -1,5 +1,5 @@
 //! El compilador escrito en Nexo, `nexo/`, da lo mismo que el de Rust: tokens, árbol con sus posiciones, errores con su texto y su ayuda,
-//! formato, contratos que faltan y nombres; y, del programa ya comprobado, el mismo C. Se compara con todos los `.n` del repositorio, buenos y malos, y con esos mismos
+//! formato, contratos que faltan y nombres; del programa entero, la misma IR o los mismos errores, con sus constantes calculadas; y, del programa ya comprobado, el mismo C. Se compara con todos los `.n` del repositorio, buenos y malos, y con esos mismos
 //! estropeados al azar.
 //!
 //! `NEXO_FUZZ=N` cambia cuántos se estropean y `NEXO_SEMILLA=N` por dónde empieza.
@@ -168,21 +168,108 @@ fn the_same_c() { same_c("c", compiled, &corpus(), false); }
 #[test]
 fn the_same_c_in_parts() { same_c("c-partes", compiled, &corpus().into_iter().step_by(6).collect::<Vec<_>>(), true); }
 
-/// Lo mismo con programas al azar: de tipos de toda clase, de bucles que cuentan y de préstamos.
-#[test]
-fn the_same_c_of_random_programs() {
-    let (dir, first, count) = (folder("azar"), number("NEXO_SEMILLA", 1), number("NEXO_FUZZ", 300));
-    let files: Vec<_> = (first..first + count).map(|seed| {
+/// Programas al azar: de tipos de toda clase, de bucles que cuentan y de préstamos.
+fn random(name: &str, change: impl Fn(String) -> String) -> Vec<PathBuf> {
+    let (dir, first, count) = (folder(name), number("NEXO_SEMILLA", 1), number("NEXO_FUZZ", 300));
+    (first..first + count).map(|seed| {
         let text = match seed % 3 {
             0 => tipos::Gen::program(seed),
             1 => bucles::Gen::program(seed, 24),
             _ => { let case = prestamos::Lend::case(seed); let call = prestamos::Lend::call(seed, case.starts_with("async")); format!("{}{case}fn Main() {{\n{call}}}\n", prestamos::LENT) }
         };
         let p = dir.join(format!("{seed}.n"));
-        std::fs::write(&p, text).unwrap();
+        std::fs::write(&p, change(text)).unwrap();
         p
+    }).collect()
+}
+#[test]
+fn the_same_c_of_random_programs() { same_c("c-azar", compiled, &random("azar", |t| t), false); }
+
+/// Lo que da el comprobador de Rust: la IR del programa, o sus errores.
+fn checked(path: &Path, text: &str) -> String {
+    match nexo::check::compile(&path.display().to_string(), text, true) {
+        Ok(p) => ir::program(&p),
+        Err((files, bad)) => { let mut out = Out(String::new()); for e in &bad { write!(out.0, "{} ", files[e.file as usize].0).unwrap(); out.diag(e); } out.0 }
+    }
+}
+/// Compara lo que dicen los dos comprobadores de cada programa: la misma IR, instrucción a instrucción, o los mismos errores.
+fn same_ir(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
+    let dir = folder(name);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let (order, dir, next) = (&order, &dir, &next);
+    let found: Vec<(usize, Vec<String>)> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|k| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, move || {
+            let (mut good, mut bad) = (0, vec![]);
+            loop {
+                let from = next.fetch_add(16, std::sync::atomic::Ordering::Relaxed);
+                let Some(part) = files.get(from..(from + 16).min(files.len())).filter(|p| !p.is_empty()) else { break };
+                let (at, to) = (dir.join(format!("{k}.txt")), |i: usize| dir.join(format!("{k}-{i}.ir")));
+                std::fs::write(&at, part.iter().enumerate().map(|(i, p)| format!("{}\t{}\n", p.display(), to(i).display())).collect::<String>()).unwrap();
+                let o = order().env("NEXO_STD", here().join("std")).arg("comprobar").arg(&at).output().unwrap();
+                assert!(o.status.success(), "{}: {}", part[0].display(), String::from_utf8_lossy(&o.stderr));
+                for (i, path) in part.iter().enumerate() {
+                    let (want, given) = (checked(path, &std::fs::read_to_string(path).unwrap()), std::fs::read_to_string(to(i)).unwrap());
+                    if want == given { good += !want.contains(" ! NX-") as usize; continue; }
+                    let near = |s: &str, at: usize| String::from_utf8_lossy(&s.as_bytes()[at.saturating_sub(90).min(s.len())..(at + 90).min(s.len())]).into_owned();
+                    let at = given.bytes().zip(want.bytes()).take_while(|(a, b)| a == b).count();
+                    bad.push(format!("{}:\n  Rust: {}\n  Nexo: {}", path.display(), near(&want, at), near(&given, at)));
+                }
+            }
+            (good, bad)
+        }).unwrap()).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let (good, bad) = (found.iter().map(|f| f.0).sum::<usize>(), found.into_iter().flat_map(|f| f.1).collect::<Vec<_>>());
+    assert!(bad.is_empty(), "{} de {} distintos\n{}", bad.len(), files.len(), bad.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+    println!("{} programas, {good} de ellos buenos", files.len());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_same_checks() { same_ir("comprobar", compiled, &corpus()); }
+#[test]
+fn the_same_checks_of_random_programs() { same_ir("comprobar-azar", compiled, &random("azar-ir", |t| t)); }
+#[test]
+fn the_same_checks_of_damaged_programs() { same_ir("comprobar-estropeados", compiled, &damaged("estropeados-ir")); }
+
+/// El mismo programa con todo lo que hacía `Main` calculado al compilar: lo que iba a escribir queda en una lista constante.
+fn as_constant(text: &str) -> Option<String> {
+    let closing = |from: usize, open: u8, close: u8| {
+        let (mut depth, mut i) = (0, from);
+        while i < text.len() {
+            match text.as_bytes()[i] {
+                b'\\' => i += 1,
+                b if b == open => depth += 1,
+                b if b == close => { depth -= 1; if depth == 0 { return Some(i); } }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    };
+    let start = text.find("\nfn Main()")? + 1;
+    let open = start + text[start..].find('{')?;
+    let end = closing(open, b'{', b'}')?;
+    let (mut body, mut at) = (String::new(), open + 1);
+    while let Some(i) = text.get(at..end)?.find("Print(").map(|i| at + i) {
+        let j = closing(i, b'(', b')')?;
+        body += &format!("{}edit zz.Push(\"{{({})}}\")", &text[at..i], text.get(i + 6..j)?);
+        at = j + 1;
+    }
+    body += text.get(at..end)?;
+    Some(format!("{}fn Zz() -> List<String> {{ var zz: List<String> = [];{} return zz; }}\nconst zq: List<String> = comptime Zz();\nfn Main() {{ for z in zq {{ Print(z); }} }}{}", &text[..start], body.replace("return;", "return zz;"), &text[end + 1..]))
+}
+/// Calculan lo mismo al compilar, o dicen el mismo fallo en el mismo sitio.
+#[test]
+fn the_same_constants() {
+    let dir = folder("constantes-n");
+    let files: Vec<_> = corpus().iter().enumerate().filter_map(|(i, p)| {
+        let p = (as_constant(&std::fs::read_to_string(p).unwrap())?, dir.join(format!("{i}.n")));
+        std::fs::write(&p.1, p.0).unwrap();
+        Some(p.1)
     }).collect();
-    same_c("c-azar", compiled, &files, false);
+    same_ir("constantes", compiled, &files);
+    same_ir("constantes-azar", compiled, &random("constantes-azar-n", |t| as_constant(&t).unwrap()));
 }
 
 /// Los dos motores dan lo mismo: con `nexo run`, uno de cada ocho, y el C, uno de cada cuarenta.
@@ -190,17 +277,17 @@ fn the_same_c_of_random_programs() {
 fn the_interpreter_agrees() {
     same("interpretado", interpreted, &corpus().into_iter().step_by(8).collect::<Vec<_>>());
     same_c("c-interpretado", interpreted, &corpus().into_iter().step_by(40).collect::<Vec<_>>(), false);
+    same_ir("comprobar-interpretado", interpreted, &corpus().into_iter().step_by(40).collect::<Vec<_>>());
 }
 
 /// Programas estropeados: un token quitado, repetido o cambiado por otro, comentarios y saltos en medio, y contratos quitados.
-#[test]
-fn damaged_programs() {
-    let (dir, sources) = (folder("estropeados"), corpus().iter().map(|p| std::fs::read_to_string(p).unwrap()).filter(|s| (20..20_000).contains(&s.len())).collect::<Vec<_>>());
+fn damaged(name: &str) -> Vec<PathBuf> {
+    let (dir, sources) = (folder(name), corpus().iter().map(|p| std::fs::read_to_string(p).unwrap()).filter(|s| (20..20_000).contains(&s.len())).collect::<Vec<_>>());
     let mut seed = number("NEXO_SEMILLA", 1).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     let mut next = move |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed >> 11) as usize % n.max(1) };
     const NOTES: [&str; 7] = [" // nota\n", "\n// nota\n", "\n\n// a\n\n// b\n", "\n", "\n\n\n", "\r\n", "  "];
     const WORDS: [&str; 16] = ["view", "edit", "move", "let", "I64", "0", "x", "<", "?", ".", "(", ")", ";", ",", "with no_io", "Future<I64>"];
-    let files: Vec<_> = (0..number("NEXO_FUZZ", 1500)).map(|i| {
+    (0..number("NEXO_FUZZ", 1500)).map(|i| {
         let mut s = sources[next(sources.len())].clone();
         for _ in 0..1 + next(4) {
             let Ok(toks) = lex::lex(0, &s) else { break };
@@ -224,9 +311,10 @@ fn damaged_programs() {
         let p = dir.join(format!("{i}.n"));
         std::fs::write(&p, s).unwrap();
         p
-    }).collect();
-    same("lista", compiled, &files);
+    }).collect()
 }
+#[test]
+fn damaged_programs() { same("lista", compiled, &damaged("estropeados")); }
 
 /// Tiempo y memoria de los dos, por turnos: `cargo test --release --test autoalojamiento measure -- --ignored --nocapture`.
 /// La referencia hace lo mismo desde esta misma prueba, en un proceso aparte.

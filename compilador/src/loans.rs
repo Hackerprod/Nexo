@@ -7,7 +7,7 @@ use crate::check::{Checker, RBound};
 use crate::diag::{Diag, R};
 use crate::ir::*;
 use crate::types::*;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Uno de los que recibe una función: su número. En una closure, el 0 es ella misma. `deep`: se presta también el
 /// valor, y no solo lo que él tenía prestado.
@@ -264,7 +264,7 @@ struct Pass<'a> {
     telling: bool,
     out: Flow,
 }
-type State = HashMap<L, Set>;
+type State = BTreeMap<L, Set>;
 
 /// Comprueba el cuerpo y dice qué hace con los préstamos que recibe.
 pub fn check(c: &mut Checker, f: &Func, x: &Facts) -> R<Flow> {
