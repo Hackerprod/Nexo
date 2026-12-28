@@ -37,6 +37,21 @@ fn Whole(size: view U64, up: view Bool) -> F64 {
 // Los 64 bits con que se guarda un decimal, y la vuelta: para calcular una suma de control o escribirlo en un formato binario.
 pub fn Bits(x: view F64) -> U64 with no_alloc, no_block, no_suspend, no_io { return BitsOf(x); }
 pub fn FromBits(bits: view U64) -> F64 with no_alloc, no_block, no_suspend, no_io { return OfBits(bits); }
+// Lo mismo con los 32 bits de un F32. Un NaN conserva su signo y su carga, siempre como NaN silencioso: el bit que lo dice se enciende.
+@extern("f32_bits") pub fn Bits32(x: view F32) -> U32 with no_alloc, no_block, no_suspend, no_io;
+@extern("f32_of_bits") pub fn FromBits32(bits: view U32) -> F32 with no_alloc, no_block, no_suspend, no_io;
+
+// Si no es infinito ni NaN. Vale para F64 y F32, cada uno con su límite.
+pub fn IsFinite<T: Order and Copy and Sub<T, Output: T>>(x: view T) -> Bool with unrestricted {
+    // Un infinito menos él mismo es NaN, y un NaN no se ordena con nadie.
+    let none = x - x;
+    return none <= none;
+}
+
+// Cuántos ceros tiene un U64 por arriba y por abajo, 64 si es cero, y los 64 bits de arriba de `a * b`; los de abajo los da `WrappingMul`.
+@extern("u64_leading") pub fn LeadingZeros(x: view U64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("u64_trailing") pub fn TrailingZeros(x: view U64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("u64_high") pub fn MulHigh(a: view U64, b: view U64) -> U64 with no_alloc, no_block, no_suspend, no_io;
 
 @extern("math_sqrt") pub fn Sqrt(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
 
@@ -94,6 +109,189 @@ pub fn Cos(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     let turn = Reduce(x);
     let out = if turn.quarter % 2 == 0 then CosOf(turn.high, turn.low) else SinOf(turn.high, turn.low);
     return if turn.quarter == 0 or turn.quarter == 3 then out else -out;
+}
+
+// `Ln(1.0 + x)` y `Exp(x) - 1.0` sin perder un `x` pequeño al sumar o restar el 1. Conservan el cero con su signo.
+pub fn Log1p(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
+    if not (x > -1.0 and x < infinity) { return if x == -1.0 then -infinity else if x > 0.0 then x else notNumber; }
+    if BitsOf(x).BitAnd(negative - 1) < tiny { return x; }
+    let sum = 1.0 + x;
+    // Lo que se pierde al sumar.
+    let lost = if x < 1.0 then x - (sum - 1.0) else 1.0 - (sum - x);
+    let log = Log(sum);
+    return log.high + (log.low + lost / sum);
+}
+pub fn Expm1(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
+    if BitsOf(x).BitAnd(negative - 1) < tiny { return x; }
+    if not (x < 40.0) { return Raise(x, 0.0) - 1.0; }
+    if x < -38.0 { return -1.0; }
+    let step = x * 184.6649652337873 + rounding;
+    let k = step - rounding;
+    let a = x - k * 0.0054152123482253955;
+    let b = k * -0.00000000000010082281460997769;
+    let r = a - b;
+    let r2 = r * r;
+    // e^r - 1 = r + rest
+    let rest = a - r - b + r2 * (0.5 + r * 0.16666666666666666) + r2 * r2 * (0.041666666666666664 + r * (0.008333333333333333 + r * 0.001388888888888889));
+    if k == 0.0 { return r + rest; }
+    let steps = BitsOf(step);
+    let i = I64(steps.BitAnd(127)) * 2;
+    let scale = OfBits(powers[i + 1].WrappingAdd(steps.BitAnd(18446744073709551488).ShiftLeft(45)));
+    let tail = OfBits(powers[i]);
+    let less = scale - 1.0;
+    let lost = if scale > 1.0 then scale - less - 1.0 else scale - (less + 1.0);
+    let more = Product(scale, r);
+    let sum = less + more.high;
+    return sum + (less - sum + more.high + lost + more.low + scale * (rest + tail + tail * r));
+}
+
+// Lo que queda de `x` al quitarle `y` las veces que quepa entera, exacto y con el signo de `x`: `Fmod(-721.5, 360.0)` es -1.5 y
+// `Fmod(-720.0, 360.0)` es -0.0. NaN si `x` es infinito, `y` es cero o alguno es NaN; `x` si `y` es infinito.
+// Para F32, `F32(math.Fmod(F64(x), F64(y)))`, que también es exacto.
+pub fn Fmod(x: view F64, y: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
+    let a = BitsOf(x).BitAnd(negative - 1);
+    let b = BitsOf(y).BitAnd(negative - 1);
+    if a >= infinite or b > infinite or b == 0 { return notNumber; }
+    if a < b { return x; }
+    let from = Split(a);
+    let by = Split(b);
+    var left = from.digits % by.digits;
+    var steps = from.exponent - by.exponent;
+    while steps > 0 and left > 0 {
+        let room = LeadingZeros(left);
+        let now = if steps < room then steps else room;
+        left = left.ShiftLeft(now) % by.digits;
+        steps -= now;
+    }
+    let out = OfBits(if left == 0 then U64(0) else RoundedTo(left.ShiftLeft(LeadingZeros(left)), by.exponent - LeadingZeros(left), false, 53, -1022));
+    return if BitsOf(x) >= negative then -out else out;
+}
+// Un positivo distinto de cero, por sus bits: `digits * 2^exponent`, con 53 bits justos en `digits`.
+struct Digits { digits: U64; exponent: I64; }
+fn Split(bits: view U64) -> Digits {
+    if bits >= 4503599627370496 { return Digits(bits.BitAnd(4503599627370495) + 4503599627370496, I64(bits.ShiftRight(52)) - 1075); }
+    let up = LeadingZeros(bits) - 11;
+    return Digits(bits.ShiftLeft(up), -1074 - up);
+}
+
+// `x = Mantissa * 2^Exponent`, exacto, con la mantisa de 0.5 a 1.0, sin el 1.0, y el signo de `x`. Un cero, un infinito y un NaN quedan
+// en la mantisa, con exponente 0. `Ldexp` hace la vuelta.
+@derive(Format, PartialEq)
+pub struct Parts { pub Mantissa: F64; pub Exponent: I64; }
+pub fn Frexp(x: view F64) -> Parts with no_alloc, no_block, no_suspend, no_io {
+    let size = BitsOf(x).BitAnd(negative - 1);
+    if size == 0 or size >= infinite { return Parts(x, 0); }
+    let all = Split(size);
+    let mantissa = OfBits(all.digits.BitAnd(4503599627370495).BitOr(4602678819172646912));
+    return Parts(if BitsOf(x) >= negative then -mantissa else mantissa, all.exponent + 53);
+}
+// `x * 2^exponent` con un solo redondeo, aunque esa potencia no quepa en un F64. Infinito si se pasa, y cero con el signo de `x` si no llega.
+pub fn Ldexp(x: view F64, exponent: view I64) -> F64 with no_alloc, no_block, no_suspend, no_io {
+    let size = BitsOf(x).BitAnd(negative - 1);
+    if size == 0 or size >= infinite { return x; }
+    let all = Split(size);
+    let power = if exponent > 5000 then 5000 else if exponent < -5000 then -5000 else exponent;
+    let out = OfBits(RoundedTo(all.digits.ShiftLeft(11), all.exponent + power - 11, false, 53, -1022));
+    return if BitsOf(x) >= negative then -out else out;
+}
+
+// El F64 que va justo después de `x` hacia `toward`, sin ninguno en medio, o `toward` si son iguales. Desde cualquiera de los ceros va al
+// menor subnormal, y desde el mayor finito, a infinito.
+pub fn NextAfter(x: view F64, toward: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
+    if x != x or toward != toward { return notNumber; }
+    if x == toward { return toward; }
+    if x == 0.0 { return OfBits(if toward > 0.0 then one else negative + 1); }
+    return OfBits(if (x < toward) == (x > 0.0) then BitsOf(x) + 1 else BitsOf(x) - 1);
+}
+
+// `a * b + c` con un solo redondeo: `Fma(a, b, -(a * b))` da justo lo que pierde `a * b`.
+pub fn Fma(a: view F64, b: view F64, c: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
+    let aSize = BitsOf(a).BitAnd(negative - 1);
+    let bSize = BitsOf(b).BitAnd(negative - 1);
+    let cSize = BitsOf(c).BitAnd(negative - 1);
+    if aSize == 0 or bSize == 0 or aSize >= infinite or bSize >= infinite { return a * b + c; }
+    if cSize == 0 { return a * b; }
+    if cSize >= infinite { return c + c; }
+    let x = Split(aSize);
+    let y = Split(bSize);
+    let z = Split(cSize);
+    let minus = (BitsOf(a) >= negative) != (BitsOf(b) >= negative);
+    let other = (BitsOf(c) >= negative) != minus;
+    // Los dos en 128 bits, con el primero en el bit 124 o el 125 y sitio debajo de sobra. El menor baja hasta el exponente del mayor.
+    let all = Times(x.digits, y.digits);
+    var big = Wide(all.High.ShiftLeft(20).BitOr(all.Low.ShiftRight(44)), all.Low.ShiftLeft(20));
+    var small = Wide(z.digits.ShiftLeft(8), 0);
+    var exponent = x.exponent + y.exponent - 20;
+    let apart = exponent - (z.exponent - 72);
+    if apart >= 0 {
+        small = Lowered(small, apart);
+    } else {
+        big = Lowered(big, -apart);
+        exponent = z.exponent - 72;
+    }
+    var flip = false;
+    if other {
+        flip = big.High < small.High or (big.High == small.High and big.Low < small.Low);
+        if flip {
+            let kept = Wide(big.High, big.Low);
+            big = small;
+            small = kept;
+        }
+        let low = big.Low.WrappingSub(small.Low);
+        big = Wide(big.High.WrappingSub(small.High).WrappingSub(if low > big.Low then 1 else 0), low);
+    } else {
+        let low = big.Low.WrappingAdd(small.Low);
+        big = Wide(big.High + small.High + (if low < small.Low then U64(1) else U64(0)), low);
+    }
+    if big.High == 0 {
+        if big.Low == 0 { return 0.0; }
+        big = Wide(big.Low, 0);
+        exponent -= 64;
+    }
+    let up = LeadingZeros(big.High);
+    let top = if up == 0 then big.High else big.High.ShiftLeft(up).BitOr(big.Low.ShiftRight(64 - up));
+    let out = OfBits(RoundedTo(top, exponent + 64 - up, big.Low.ShiftLeft(up) > 0, 53, -1022));
+    return if minus != flip then -out else out;
+}
+// `x / 2^bits`. Si se pierde algo, el último bit queda encendido.
+fn Lowered(x: view Wide, bits: view I64) -> Wide {
+    if bits == 0 { return Wide(x.High, x.Low); }
+    if bits >= 128 { return Wide(0, 1); }
+    if bits >= 64 {
+        let lost = x.Low > 0 or (bits > 64 and x.High.ShiftLeft(128 - bits) > 0);
+        let low = if bits == 64 then x.High else x.High.ShiftRight(bits - 64);
+        return Wide(0, if lost then low.BitOr(1) else low);
+    }
+    let low = x.High.ShiftLeft(64 - bits).BitOr(x.Low.ShiftRight(bits));
+    return Wide(x.High.ShiftRight(bits), if x.Low.ShiftLeft(64 - bits) > 0 then low.BitOr(1) else low);
+}
+
+// La raíz de `x² + y²`, aunque esos cuadrados no quepan en un F64. Infinito si alguno lo es, aunque el otro sea NaN.
+pub fn Hypot(x: view F64, y: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
+    let a = OfBits(BitsOf(x).BitAnd(negative - 1));
+    let b = OfBits(BitsOf(y).BitAnd(negative - 1));
+    if a == infinity or b == infinity { return infinity; }
+    if a != a or b != b { return notNumber; }
+    var big = if a < b then b else a;
+    var small = if a < b then a else b;
+    if small <= big * 0.00000000000000005551115123125783 { return big; }
+    var back = 1.0;
+    if big > hypotHuge {
+        big *= hypotDown;
+        small *= hypotDown;
+        back = hypotUp;
+    } else if small < hypotTiny {
+        big *= hypotUp;
+        small *= hypotUp;
+        back = hypotDown;
+    }
+    let out = Sqrt(big * big + small * small);
+    // Lo que le falta al cuadrado de `out`, con el doble de cifras.
+    let p = Product(big, big);
+    let q = Product(small, small);
+    let have = Product(out, out);
+    let rest = p.high - have.high + q.high + (p.low - have.low + q.low);
+    return (out + rest / (2.0 * out)) * back;
 }
 
 // El ángulo del punto `(x, y)`, de -Pi a Pi.
@@ -156,7 +354,14 @@ pub fn Atan2(y: view F64, x: view F64) -> F64 with no_alloc, no_block, no_suspen
 // Para enteros y decimales. `Min` y `Max` valen para todo lo que se ordena.
 pub fn Min<T: Order and Copy>(a: view T, b: view T) -> T from(a, b) with no_block, no_suspend, no_io { return if b < a then b else a; }
 pub fn Max<T: Order and Copy>(a: view T, b: view T) -> T from(a, b) with no_block, no_suspend, no_io { return if a < b then b else a; }
-pub fn Abs<T: Order and Copy and Neg<Output: T>>(x: view T) -> T from(x) with unrestricted { return if x < -x then -x else x; }
+// Sin el signo. De un F64 o un F32 lo quita siempre, también a -0.0 y a un NaN.
+pub fn Abs<T: Order and Copy and Neg<Output: T>>(x: view T) -> T from(x) with unrestricted {
+    var out = if x < -x then -x else x;
+    Unsign(edit out);
+    return out;
+}
+// Apaga el signo de un F64 o un F32. De los demás no toca nada.
+@extern("float_unsign") fn Unsign<T>(x: edit T);
 
 pub fn Pi() -> F64 with no_alloc, no_block, no_suspend, no_io { return 3.141592653589793; }
 
@@ -169,6 +374,14 @@ const one: U64 = comptime 1;
 const negative: U64 = comptime 9223372036854775808;
 const infinity: F64 = comptime OfBits(9218868437227405312);
 const notNumber: F64 = comptime OfBits(9221120237041090560);
+const infinite: U64 = comptime 9218868437227405312;
+// Los bits de 2^-54.
+const tiny: U64 = comptime 4363988038922010624;
+// 2^500, 2^-450, 2^600 y 2^-600.
+const hypotHuge: F64 = comptime OfBits(6858982232485265408);
+const hypotTiny: F64 = comptime OfBits(2580562586483294208);
+const hypotUp: F64 = comptime OfBits(7309342195222315008);
+const hypotDown: F64 = comptime OfBits(1905022642377719808);
 // Sumarlo y restarlo deja el entero más cercano, que además queda en los bits de abajo.
 const rounding: F64 = comptime 6755399441055744.0;
 const halfPi: F64 = comptime 1.5707963267948966;

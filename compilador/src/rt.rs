@@ -103,9 +103,13 @@ externs! {
     };
     "text_find_byte" => |a, _| {
         let from = usize::try_from(i(a, 2)).unwrap_or(usize::MAX);
-        let hit = u8::try_from(i(a, 1)).ok().and_then(|byte| seek(s(a, 0).as_bytes().get(from..)?, byte));
+        let all = s(a, 0).as_bytes();
+        let end = usize::try_from(i(a, 3)).unwrap_or(0).min(all.len());
+        let hit = u8::try_from(i(a, 1)).ok().and_then(|byte| seek(all.get(from..end)?, byte));
         Ext::Int(hit.map_or(-1, |at| (at + from) as i64))
     };
+    // Los cortos van en el valor en un ejecutable: aquí, como si fueran.
+    "text_held" => |a, _| { let Ext::Str(s) = &a[0] else { bad("String") }; Ext::Int(if s.capacity() <= 23 { 0 } else { s.capacity() as i64 }) };
     "text_slice" => |a, _| {
         let range = usize::try_from(i(a, 1)).unwrap_or(usize::MAX)..usize::try_from(i(a, 2)).unwrap_or(0);
         string(s(a, 0).get(range).unwrap_or(""))
@@ -123,6 +127,12 @@ externs! {
         Ext::Unit
     };
     "text_to_bytes" => |a, _| Ext::Bytes(s(a, 0).as_bytes().to_vec());
+    "bytes_append" => |a, _| {
+        let (text, from, to) = (str_rc(a, 1), i(a, 2) as usize, i(a, 3) as usize);
+        let Ext::Bytes(out) = &mut a[0] else { bad("Bytes") };
+        out.extend_from_slice(&text.as_bytes()[from..to]);
+        Ext::Unit
+    };
     "text_add_bytes" => |a, _| {
         let [Ext::Str(target), Ext::Bytes(bytes)] = a else { bad("String y Bytes") };
         let Ok(part) = std::str::from_utf8(bytes) else { return Ext::Bool(false) };
@@ -132,6 +142,21 @@ externs! {
     // Números.
     "f64_bits" => |a, _| Ext::Int(f(a, 0).to_bits() as i64);
     "f64_of_bits" => |a, _| Ext::Float(f64::from_bits(i(a, 0) as u64));
+    // Aquí un F32 va dentro de un F64, y su NaN se pasa a mano: una conversión no promete conservarlo.
+    "f32_bits" => |a, _| {
+        let (x, all) = (f(a, 0), f(a, 0).to_bits());
+        Ext::Int(i64::from(if x.is_nan() { ((all >> 32) as u32 & 1 << 31) | 0x7fc0_0000 | (all >> 29) as u32 & 0x3f_ffff } else { (x as f32).to_bits() }))
+    };
+    "f32_of_bits" => |a, _| {
+        let bits = i(a, 0) as u32;
+        let nan = bits & 0x7fff_ffff > 0x7f80_0000;
+        Ext::Float(if nan { f64::from_bits(u64::from(bits >> 31) << 63 | 0x7ff8 << 48 | u64::from(bits & 0x3f_ffff) << 29) } else { f64::from(f32::from_bits(bits)) })
+    };
+    "float_unsign" => |a, _| {
+        let Ext::Float(x) = &mut a[0] else { bad("F64 o F32") };
+        *x = f64::from_bits(x.to_bits() & !(1 << 63));
+        Ext::Unit
+    };
     "u64_high" => |a, _| Ext::Int((u128::from(i(a, 0) as u64) * u128::from(i(a, 1) as u64) >> 64) as i64);
     "u64_leading" => |a, _| Ext::Int(i64::from((i(a, 0) as u64).leading_zeros()));
     "u64_trailing" => |a, _| Ext::Int(i64::from((i(a, 0) as u64).trailing_zeros()));
@@ -161,6 +186,13 @@ externs! {
         let Ext::Str(out) = &mut a[0] else { bad("String") };
         if out.is_empty() { *out = Rc::new(text); } else { Rc::make_mut(out).push_str(&text); }
         Ext::Int(0)
+    };
+    "console_take_bytes" => |a, h| {
+        let mut input = hold(&h.world.input);
+        let (start, count) = (input.base + input.at as i64, (input.bytes.len() - input.at).min(usize::try_from(i(a, 1)).unwrap_or(0)));
+        let got = if count == 0 { -1 - input.end() } else { count as i64 };
+        a[0] = Ext::Bytes(input.take(start, count as i64, 0).unwrap_or_default());
+        Ext::Int(got)
     };
     "cli_arg" => |a, h| {
         let Some(arg) = usize::try_from(i(a, 0)).ok().and_then(|at| h.world.args.get(at)) else { return Ext::Bool(false) };
@@ -699,7 +731,7 @@ impl Host {
     }
 
     /// Como en el ejecutable: el programa acaba aquí.
-    fn out_of_memory(&mut self) -> ! {
+    pub(crate) fn out_of_memory(&mut self) -> ! {
         let mut out = hold(&self.world.output);
         let _ = out.normal.flush();
         let _ = out.errors.write_all("fallo: no queda memoria\n".as_bytes());

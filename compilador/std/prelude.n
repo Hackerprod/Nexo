@@ -70,6 +70,10 @@ extend Option<T> {
     pub fn IsNone(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return not self.IsSome(); }
     // El valor, o `other` si no hay.
     pub fn Or(self: move, other: move T) -> T from(self, other) with no_suspend { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
+    // Lo que dé `change` del valor, o None si no hay: `nombre.Map(fn(s: view String) -> I64 { return s.ByteLen(); })`. No gasta la opción.
+    pub fn Map<U, F: Call(view T) -> U with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, change: view F) -> Option<U> with unrestricted {
+        match self { Some(x) => { return Some(change(x)); }, None => { return None; } }
+    }
     // Convierte None en un error, para usarlo con `?`.
     pub fn OrErr<E>(self: move, error: move E) -> Result<T, E> from(self, error) with no_suspend {
         match move self { Some(move x) => { return Ok(move x); }, None => { return Err(move error); } }
@@ -94,10 +98,13 @@ extend Result<T, E> {
     }
 }
 
-// Lo que la biblioteca pide a cada texto. `ByteAt` da -1 fuera, y `Cut` no copia: el trozo comparte la memoria.
+// Lo que la biblioteca pide a cada texto. `ByteAt` da -1 fuera. En un ejecutable, un trozo de `Cut` de más de 23 bytes comparte la
+// memoria del texto y la mantiene mientras exista; uno más corto se copia dentro de su valor. En `nexo run` se copian todos.
 @extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
 // Deja sitio para esos bytes más: ampliar una vez es más rápido que hacerlo a trozos.
 @extern("text_room") fn Room(text: edit String, bytes: view I64);
+// Los bytes que mantiene ocupados: los de todo su búfer, aunque se vean menos. 0 si van dentro del valor o son de un literal.
+@extern("text_held") fn Held(text: view String) -> I64;
 @extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
 
 // Los bits de un decimal, tal como están en memoria, y la vuelta.
@@ -110,6 +117,22 @@ extend Result<T, E> {
 // `a * b` entero, en 128 bits.
 struct Wide { pub High: U64; pub Low: U64; }
 fn Times(a: view U64, b: view U64) -> Wide { return Wide(HighOf(a, b), a.WrappingMul(b)); }
+// Los bits del decimal más cercano a `digits * 2^exponent`, con el bit de arriba de `digits` encendido; en el empate, el par. `more`: hay algo
+// más detrás. Con `size` 53 y `lowest` -1022 es un F64, y con 24 y -126, un F32.
+fn RoundedTo(digits: view U64, exponent: view I64, more: view Bool, size: view I64, lowest: view I64) -> U64 {
+    // El bit de arriba vale 2^top.
+    let top = 63 + exponent;
+    if top > 1 - lowest { return U64(3 - 2 * lowest).ShiftLeft(size - 1); }
+    let drop = if top < lowest then 64 - size + lowest - top else 64 - size;
+    if drop > 64 { return 0; }
+    if drop == 64 { return if digits > 9223372036854775808 or more then 1 else 0; }
+    let whole = digits.ShiftRight(drop);
+    let half = U64(1).ShiftLeft(drop - 1);
+    let rest = digits.BitAnd(half.WrappingMul(2).WrappingSub(1));
+    let up = rest > half or (rest == half and (more or whole % 2 == 1));
+    let bits = if top < lowest then whole else U64(top - lowest).ShiftLeft(size - 1) + whole;
+    return if up then bits + 1 else bits;
+}
 
 // ---- Ocho bytes a la vez ----
 //
@@ -156,6 +179,16 @@ fn Follows(byte: view I64) -> Bool { return byte >= 128 and byte < 192; }
 // Cuántos bytes ocupa un carácter.
 fn WidthOf(scalar: view I64) -> I64 {
     return if scalar < 128 then 1 else if scalar < 2048 then 2 else if scalar < 65536 then 3 else 4;
+}
+// El carácter que empieza en `at`, que tiene que ser el principio de uno.
+fn ScalarIn(text: view String, at: view I64) -> I64 {
+    let a = ByteAt(text, at);
+    if a < 128 { return a; }
+    let b = ByteAt(text, at + 1) - 128;
+    if a < 224 { return (a - 192) * 64 + b; }
+    let c = ByteAt(text, at + 2) - 128;
+    if a < 240 { return ((a - 224) * 64 + b) * 64 + c; }
+    return (((a - 240) * 64 + b) * 64 + c) * 64 + ByteAt(text, at + 3) - 128;
 }
 // Añade un carácter en UTF-8. No mira si lo es: `ToText` lo hace después.
 fn PushScalar(out: edit Bytes, c: view I64) {
@@ -230,11 +263,19 @@ extend String {
         }
         return count;
     }
-    fn IsBoundary(self: view, at: view I64) -> Bool {
+    // Si en ese byte empieza un carácter o acaba el texto: si se puede cortar ahí. Falso fuera del texto.
+    pub fn IsBoundary(self: view, at: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io {
         return at >= 0 and at <= self.ByteLen() and not Follows(ByteAt(self, at));
     }
-    // Dónde aparece ese byte desde `from`, o -1. Es la única búsqueda que hace el sistema: mira muchos bytes a la vez.
-    @extern("text_find_byte") fn FindByte(self: view, byte: view I64, from: view I64) -> I64;
+    // Dónde aparece ese byte desde `from` y antes de `end`, o -1. Es la única búsqueda que hace el sistema: mira muchos bytes a la vez.
+    @extern("text_find_byte") fn FindByte(self: view, byte: view I64, from: view I64, end: view I64) -> I64;
+    // La posición del primer byte igual a `byte` de los que van de `start` a `end`, sin incluir `end`. Lo que se salga no cuenta, y con
+    // `start` detrás de `end` no hay ninguno. No copia nada ni mira más allá de `end`.
+    pub fn IndexOfByte(self: view, byte: view U8, start: view I64 = 0, end: view I64 = 9223372036854775807) -> Option<I64> with no_alloc, no_block, no_suspend, no_io {
+        let at = self.FindByte(I64(byte), if start < 0 then 0 else start, end);
+        if at < 0 { return None; }
+        return Some(at);
+    }
     // ¿Está `part` justo en `at`? Quien llama sabe que cabe.
     fn IsAt(self: view, part: view String, at: view I64) -> Bool {
         for i in 0..<part.ByteLen() {
@@ -248,10 +289,10 @@ extend String {
         if part.IsEmpty() { return from; }
         let first = ByteAt(part, 0);
         let last = self.ByteLen() - part.ByteLen();
-        var at = self.FindByte(first, from);
+        var at = self.FindByte(first, from, last + 1);
         while at >= 0 and at <= last {
             if self.IsAt(part, at) { return at; }
-            at = self.FindByte(first, at + 1);
+            at = self.FindByte(first, at + 1, last + 1);
         }
         return -1;
     }
@@ -334,6 +375,18 @@ extend String {
             hit = self.Find(from, start);
         }
         edit out.Append(Cut(self, start, self.ByteLen()));
+        // El sitio que se pidió era para el texto entero, y puede haber quedado en nada.
+        return out.Compact();
+    }
+    // El mismo texto sin memoria de más: la que mantiene ocupada no pasa del doble de sus bytes y 64. Si ya es así lo comparte, y si no,
+    // copia solo lo suyo. Para guardar mucho tiempo un trozo de un texto grande sin guardar el texto grande.
+    pub fn Compact(self: view) -> String with no_block, no_suspend, no_io {
+        let size = self.ByteLen();
+        let held = Held(self);
+        if held == 0 or (size > 23 and held <= size.SaturatingMul(2).SaturatingAdd(64)) { return self; }
+        var out = "";
+        Room(edit out, size);
+        edit out.Append(self);
         return out;
     }
     pub fn ToUpper(self: view) -> String with no_block, no_suspend, no_io {
@@ -346,7 +399,7 @@ extend String {
         var at = 0;
         // Lo del principio que no cambia, muchas veces todo, se deja como está.
         while at < self.ByteLen() {
-            let scalar = self.ScalarAt(at);
+            let scalar = ScalarIn(self, at);
             if change(scalar) != scalar { break; }
             at += WidthOf(scalar);
         }
@@ -363,23 +416,13 @@ extend String {
         if at == Len(out) { return out.ToText().Or(""); }
         out = out[0..<at];
         while at < self.ByteLen() {
-            let scalar = self.ScalarAt(at);
+            let scalar = ScalarIn(self, at);
             PushScalar(edit out, change(scalar));
             at += WidthOf(scalar);
         }
         return out.ToText().Or("");
     }
 
-    // El carácter que empieza en `at`, que tiene que ser el principio de uno.
-    fn ScalarAt(self: view, at: view I64) -> I64 {
-        let a = ByteAt(self, at);
-        if a < 128 { return a; }
-        let b = ByteAt(self, at + 1) - 128;
-        if a < 224 { return (a - 192) * 64 + b; }
-        let c = ByteAt(self, at + 2) - 128;
-        if a < 240 { return ((a - 224) * 64 + b) * 64 + c; }
-        return (((a - 240) * 64 + b) * 64 + c) * 64 + ByteAt(self, at + 3) - 128;
-    }
     // Cuántos bytes ocupa el espacio de Unicode que empieza en `at`, o 0 si ahí no hay uno.
     fn SpaceAt(self: view, at: view I64) -> I64 {
         let a = ByteAt(self, at);
@@ -439,9 +482,10 @@ extend String {
         var out: List<String> = [];
         var start = 0;
         while start < self.ByteLen() {
-            let hit = self.FindByte(10, start);
+            let hit = self.FindByte(10, start, self.ByteLen());
             let end = if hit < 0 then self.ByteLen() else hit;
-            let cut = if end > start and ByteAt(self, end - 1) == 13 then end - 1 else end;
+            // Un CR es del salto solo si detrás va el LF.
+            let cut = if hit > start and ByteAt(self, hit - 1) == 13 then hit - 1 else end;
             Push(edit out, Cut(self, start, cut));
             start = end + 1;
         }
@@ -478,7 +522,7 @@ extend String {
         var out: List<I64> = [];
         var at = 0;
         while at < self.ByteLen() {
-            let scalar = self.ScalarAt(at);
+            let scalar = ScalarIn(self, at);
             Push(edit out, scalar);
             at += WidthOf(scalar);
         }
@@ -496,7 +540,7 @@ extend String {
         var picture = 0;
         var link = false;
         while at < self.ByteLen() {
-            let scalar = self.ScalarAt(at);
+            let scalar = ScalarIn(self, at);
             let k = JoinClass(scalar);
             // Entre dos caracteres corrientes siempre se corta.
             if k + before == 0 {
@@ -628,6 +672,25 @@ fn AddPart(text: edit String, broken: edit Bytes, part: view Slice<U8>) -> Bool 
     return true;
 }
 
+// Añade al final esos bytes de un texto, de `start` a `end`. Quien llama sabe que están.
+@extern("bytes_append") fn AddText(to: edit Bytes, text: view String, start: view I64, end: view I64);
+
+extend List<U8> {
+    // Añade los bytes de `text` que van de `start` a `end`, sin incluir `end`, de una vez y sin nada en medio. Lo que se salga no cuenta.
+    pub fn AppendText(self: edit, text: view String, start: view I64 = 0, end: view I64 = 9223372036854775807) with no_block, no_suspend, no_io {
+        let first = if start < 0 then 0 else start;
+        let last = if end > text.ByteLen() then text.ByteLen() else end;
+        if first < last { AddText(edit self, text, first, last); }
+    }
+    // Añade un carácter Unicode, por su número, con sus 1 a 4 bytes de UTF-8. Da falso, sin tocar nada, si no lo es: un número
+    // negativo, uno de más de 1114111 o medio par de UTF-16 (de 55296 a 57343).
+    pub fn AppendScalar(self: edit, scalar: view I64) -> Bool with no_block, no_suspend, no_io {
+        if scalar < 0 or scalar > 1114111 or (scalar >= 55296 and scalar <= 57343) { return false; }
+        PushScalar(edit self, scalar);
+        return true;
+    }
+}
+
 extend Slice<U8> {
     // El texto que forman, o Err(-9120) si no es UTF-8.
     pub fn ToText(self: view) -> Result<String, I64> with no_block, no_suspend, no_io {
@@ -652,6 +715,11 @@ extend List<T> {
 
     // Guarda sitio de una vez para `count` elementos más. No cambia lo que hay ni cuántos son: solo ahorra pedirlo poco a poco.
     pub fn Reserve(self: edit, count: view I64) with no_block, no_suspend, no_io { Drop(ListRoom(edit self, count)); }
+
+    // Para cuántos elementos tiene sitio sin pedir más memoria: nunca menos que los que hay. `Reserve` y añadir lo amplían; `Pop` y `Clear`
+    // lo dejan como está, una copia tiene el suyo, y `xs = []` lo devuelve. Cuánto crece de una vez no está dicho, y puede cambiar de
+    // `nexo run` a un ejecutable.
+    @extern("mem_capacity") pub fn Capacity(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io;
 
     // Copia del elemento, o None si no existe.
     pub fn Get(self: view, index: view I64) -> Option<T> from(self) with no_block, no_suspend, no_io where T: Copy {
@@ -718,6 +786,16 @@ extend Slice<T> {
             if item == value { return true; }
         }
         return false;
+    }
+
+    // Pasa a `action` dos elementos a la vez, donde están, en el orden en que se piden: `edit xs.EditTwo(i, j, fn(a: edit T, b: edit T) { … })`.
+    // Falso, sin llamarla, si alguno no existe o son el mismo. Mientras dura, nadie más usa la lista.
+    pub fn EditTwo<F: CallMut(edit T, edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, first: view I64, second: view I64, action: move F) -> Bool with unrestricted {
+        if first == second or first < 0 or second < 0 or first >= Len(self) or second >= Len(self) { return false; }
+        // El compilador rechaza dos `edit` de la misma lista porque no sabe si son el mismo sitio. Aquí se acaba de mirar que no, y esta es
+        // la única función en la que se fía (`Lower::clash`).
+        edit action(edit self[first], edit self[second]);
+        return true;
     }
 
     pub fn Reverse(self: edit) with no_alloc, no_block, no_suspend, no_io {
@@ -862,21 +940,31 @@ pub struct Entry<K, V> {
 }
 
 // Mapa que recuerda el orden en que se añadieron las claves. Se crea con `map.New()`.
-// `entries` son las claves con su valor, en orden. `slots` es una tabla de dispersión: 0 es libre, y si no, los 40 bits bajos dicen
-// la entrada, contando desde 1, y los altos son parte del hash de su clave, para no ir a mirar claves que no son. Al borrar una, su
-// entrada se queda sin valor y su sitio con `goneSlot`, que no se parece a ninguna, hasta que la tabla se rehace.
-struct Pair<K, V> { key: K; value: Option<V>; }
+// `entries` son las claves con su valor, en orden; al borrar una queda `None` en su sitio hasta que la tabla se rehace. `slots` es una
+// tabla de dispersión de 2^`bits` sitios: 0 es libre, y si no, sus `bits` más altos dicen la entrada, contando desde 1, y los demás son los
+// bajos del hash de su clave. Con ellos se ve, sin ir a mirarla, que una clave no es; y como dicen también qué sitio le toca, la
+// tabla crece y se borra de ella sin volver a calcular ningún hash. Al borrar, los de detrás se corren: no quedan marcas.
+struct Pair<K, V> { key: K; value: V; }
 pub struct Map<K: PartialEq and Hash, V> {
-    entries: List<Pair<K, V>>;
+    entries: List<Option<Pair<K, V>>>;
     slots: List<U64>;
     count: I64;
+    bits: I64;
 }
 
-// Lo que se guarda del hash: los 23 bits más altos, y el que queda siempre a uno.
-fn SlotTag(hash: view U64) -> U64 { return hash.BitOr(9223372036854775808).BitAnd(18446742974197923840); }
-const goneSlot: U64 = comptime 1099511627776;
+// Hasta este tamaño, el sitio que toca a una clave está entero en lo que se guarda de su hash.
+const homeSlots: I64 = comptime 4294967296;
+// Una tabla libre de ese tamaño, que es una potencia de dos desde 8.
+fn FreeSlots(size: view I64) -> List<U64> {
+    if size <= 8 { return [0, 0, 0, 0, 0, 0, 0, 0]; }
+    let some = FreeSlots(if size > 8192 then 1024 else size / 8);
+    var out: List<U64> = [];
+    Drop(ListRoom(edit out, size));
+    while Len(out) < size { AddAll(edit out, some); }
+    return out;
+}
 
-pub fn NewMap<K: PartialEq and Hash, V>() -> Map<K, V> with no_block, no_suspend, no_io { return Map([], [], 0); }
+pub fn NewMap<K: PartialEq and Hash, V>() -> Map<K, V> with no_block, no_suspend, no_io { return Map([], [], 0, 0); }
 
 extend Map<K, V> {
     pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return self.count; }
@@ -885,18 +973,15 @@ extend Map<K, V> {
     // Entrada de la clave, o -1.
     fn Find(self: view, key: view K, hash: view U64) -> I64 {
         if self.count == 0 { return -1; }
-        // El tamaño es una potencia de dos.
         let last = U64(Len(self.slots) - 1);
-        let tag = SlotTag(hash);
         var at = hash.BitAnd(last).WrappingI64();
         while true {
             let slot = self.slots[at];
             if slot == 0 { return -1; }
-            // Con la misma parte del hash, queda solo la entrada.
-            let rest = slot.BitXor(tag);
-            if rest < goneSlot {
-                let entry = rest.WrappingI64() - 1;
-                if self.entries[entry].key == key { return entry; }
+            // Con la misma parte del hash, casi siempre es ella.
+            if slot.BitXor(hash).ShiftLeft(self.bits) == 0 {
+                let entry = slot.ShiftRight(64 - self.bits).WrappingI64() - 1;
+                match self.entries[entry] { Some(e) => { if e.key == key { return entry; } }, None => { } }
             }
             at = U64(at + 1).BitAnd(last).WrappingI64();
         }
@@ -905,14 +990,17 @@ extend Map<K, V> {
         let last = U64(Len(self.slots) - 1);
         var at = hash.BitAnd(last).WrappingI64();
         while self.slots[at] != 0 { at = U64(at + 1).BitAnd(last).WrappingI64(); }
-        self.slots[at] = SlotTag(hash).BitOr(U64(entry + 1));
+        self.slots[at] = U64(entry + 1).ShiftLeft(64 - self.bits).BitOr(hash.ShiftLeft(self.bits).ShiftRight(self.bits));
     }
-    // Quita las entradas borradas y deja sitio para crecer.
-    fn Rebuild(self: edit) {
+    // Quita lo de las claves borradas y deja la tabla con sitio para `more` más.
+    fn Rebuild(self: edit, more: view I64) {
+        // Adónde va cada entrada, si alguna cambia de sitio.
+        var moved: List<I64> = [];
         if self.count < Len(self.entries) {
             var kept = 0;
             for i in 0..<Len(self.entries) {
-                if self.entries[i].value.IsSome() {
+                Push(edit moved, kept);
+                if self.entries[i].IsSome() {
                     Swap(edit self.entries, i, kept);
                     kept += 1;
                 }
@@ -920,46 +1008,86 @@ extend Map<K, V> {
             while Len(self.entries) > kept { Drop(Pop(edit self.entries)); }
         }
         var size = 8;
-        while size < self.count * 3 { size *= 2; }
-        self.slots = [];
-        for i in 0..<size { Push(edit self.slots, 0); }
-        for i in 0..<self.count { edit self.Link(i, HashOf(self.entries[i].key)); }
+        while size * 2 < (self.count + more) * 3 { size *= 2; }
+        let old = Replace(edit self.slots, []);
+        let shift = 64 - self.bits;
+        self.bits = TrailingZeros(U64(size));
+        self.slots = FreeSlots(size);
+        if size < Len(old) or size > homeSlots {
+            // Para un sitio más pequeño, o para uno enorme, falta parte del hash.
+            for i in 0..<self.count { edit self.Link(i, self.HashAt(i)); }
+            return;
+        }
+        // En el orden de la tabla de antes: así cada uno va cerca del anterior, y no de un lado a otro de la memoria.
+        let last = U64(size - 1);
+        let bits = self.bits;
+        let same = Len(moved) == 0;
+        for slot in old {
+            if slot == 0 { continue; }
+            var entry = slot.ShiftRight(shift);
+            if not same { entry = U64(moved[entry.WrappingI64() - 1] + 1); }
+            var at = slot.BitAnd(last).WrappingI64();
+            while self.slots[at] != 0 { at = U64(at + 1).BitAnd(last).WrappingI64(); }
+            self.slots[at] = entry.ShiftLeft(64 - bits).BitOr(slot.ShiftLeft(bits).ShiftRight(bits));
+        }
+    }
+    fn HashAt(self: view, entry: view I64) -> U64 {
+        match self.entries[entry] { Some(e) => { return HashOf(e.key); }, None => { return 0; } }
     }
     // Una clave que no está.
     fn Add(self: edit, key: move K, value: move V, hash: view U64) retains(key, in: self) retains(value, in: self) {
-        if (Len(self.entries) + 1) * 3 > Len(self.slots) * 2 { edit self.Rebuild(); }
-        Push(edit self.entries, Pair(move key, Some(move value)));
+        if (Len(self.entries) + 1) * 3 > Len(self.slots) * 2 { edit self.Rebuild(self.count); }
+        Push(edit self.entries, Some(Pair(move key, move value)));
         self.count += 1;
         edit self.Link(Len(self.entries) - 1, hash);
+    }
+
+    // Guarda sitio de una vez para `count` claves más. No cambia lo que hay: solo ahorra hacer crecer la tabla poco a poco.
+    pub fn Reserve(self: edit, count: view I64) with no_suspend {
+        if count <= 0 { return; }
+        // Primero esto: si es demasiado, se dice que no queda memoria.
+        Drop(ListRoom(edit self.entries, count));
+        if (Len(self.entries) + count) * 3 > Len(self.slots) * 2 { edit self.Rebuild(if count > self.count then count else self.count); }
     }
 
     // Añade la clave o cambia su valor sin moverla de sitio.
     pub fn Set(self: edit, key: move K, value: move V) retains(key, in: self) retains(value, in: self) with no_suspend {
         let hash = HashOf(key);
         let entry = self.Find(key, hash);
-        if entry >= 0 { self.entries[entry].value = Some(move value); } else { edit self.Add(move key, move value, hash); }
+        if entry < 0 { edit self.Add(move key, move value, hash); return; }
+        match edit self.entries[entry] { Some(edit e) => { e.value = move value; }, None => { } }
+    }
+    // Como `Set`, y si ya estaba una clave igual, pone en su lugar esta: la de antes se suelta y sigue en su sitio del orden.
+    // Para cuando dos claves iguales no son lo mismo, como dos textos con memoria distinta.
+    pub fn SetEntry(self: edit, key: move K, value: move V) retains(key, in: self) retains(value, in: self) with no_suspend {
+        let hash = HashOf(key);
+        let entry = self.Find(key, hash);
+        if entry < 0 { edit self.Add(move key, move value, hash); return; }
+        self.entries[entry] = Some(Pair(move key, move value));
     }
     pub fn Has(self: view, key: view K) -> Bool with no_block, no_suspend, no_io { return self.Find(key, HashOf(key)) >= 0; }
     // Copia del valor, o None si no está la clave.
     pub fn Get(self: view, key: view K) -> Option<V> from(self) with no_block, no_suspend, no_io where V: Copy {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return None; }
-        return self.entries[entry].value;
+        match self.entries[entry] { Some(e) => { return Some(e.value); }, None => { return None; } }
     }
     pub fn GetOr(self: view, key: view K, default: view V) -> V from(self, default) with no_suspend where V: Copy {
-        return self.Get(key).Or(default);
+        let entry = self.Find(key, HashOf(key));
+        if entry < 0 { return default; }
+        match self.entries[entry] { Some(e) => { return e.value; }, None => { return default; } }
     }
     // Pasa el valor a `action` para que lo mire o lo cambie donde está, sin copiarlo. Dicen si estaba la clave.
     pub fn View<F: CallMut(view V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return false; }
-        match self.entries[entry].value { Some(value) => { edit action(value); }, None => { } }
+        match self.entries[entry] { Some(e) => { edit action(e.value); }, None => { } }
         return true;
     }
     pub fn Edit<F: CallMut(edit V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return false; }
-        match edit self.entries[entry].value { Some(edit value) => { edit action(edit value); }, None => { } }
+        match edit self.entries[entry] { Some(edit e) => { edit action(edit e.value); }, None => { } }
         return true;
     }
     // Como `Edit`; si falta la clave, la añade antes con `default`.
@@ -970,51 +1098,66 @@ extend Map<K, V> {
             edit self.Add(move key, move default, hash);
             entry = Len(self.entries) - 1;
         }
-        match edit self.entries[entry].value { Some(edit value) => { edit action(edit value); }, None => { } }
+        match edit self.entries[entry] { Some(edit e) => { edit action(edit e.value); }, None => { } }
     }
-    pub fn Remove(self: edit, key: view K) -> Option<V> from(self) with no_block, no_suspend, no_io {
+    // Pasa a `action` cada clave con su valor, en orden, sin copiar ni reservar nada:
+    // `m.Visit(fn [edit suma](k: view String, v: view I64) { suma += v; })`.
+    pub fn Visit<F: CallMut(view K, view V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, action: move F) with unrestricted {
+        for item in self.entries {
+            match item { Some(e) => { edit action(e.key, e.value); }, None => { } }
+        }
+    }
+    // Suelta la clave y da su valor.
+    pub fn Remove(self: edit, key: view K) -> Option<V> from(self) with no_suspend {
         let hash = HashOf(key);
         let entry = self.Find(key, hash);
         if entry < 0 { return None; }
         let last = U64(Len(self.slots) - 1);
-        let slot = SlotTag(hash).BitOr(U64(entry + 1));
-        var at = hash.BitAnd(last).WrappingI64();
-        while self.slots[at] != slot { at = U64(at + 1).BitAnd(last).WrappingI64(); }
-        self.slots[at] = goneSlot;
+        let slot = U64(entry + 1).ShiftLeft(64 - self.bits).BitOr(hash.ShiftLeft(self.bits).ShiftRight(self.bits));
+        var at = hash.BitAnd(last);
+        while self.slots[at.WrappingI64()] != slot { at = (at + 1).BitAnd(last); }
+        // Los que siguen se corren al hueco, menos los que ya están en el sitio que les toca o más atrás de él.
+        var hole = at;
+        while true {
+            at = (at + 1).BitAnd(last);
+            let next = self.slots[at.WrappingI64()];
+            if next == 0 { break; }
+            let home = if Len(self.slots) > homeSlots then self.HashAt(next.ShiftRight(64 - self.bits).WrappingI64() - 1) else next;
+            if at.WrappingSub(home).BitAnd(last) >= at.WrappingSub(hole).BitAnd(last) {
+                self.slots[hole.WrappingI64()] = next;
+                hole = at;
+            }
+        }
+        self.slots[hole.WrappingI64()] = 0;
         self.count -= 1;
-        return Replace(edit self.entries[entry].value, None);
+        match move Replace(edit self.entries[entry], None) { Some(move e) => { return Some(move e.value); }, None => { return None; } }
     }
     pub fn Clear(self: edit) with no_suspend {
         self.count = 0;
         self.entries = [];
         self.slots = [];
+        self.bits = 0;
     }
 
     pub fn Keys(self: view) -> List<K> from(self) with no_block, no_suspend, no_io where K: Copy {
         var out: List<K> = [];
-        for e in self.entries {
-            if e.value.IsSome() { Push(edit out, e.key); }
+        for item in self.entries {
+            match item { Some(e) => { Push(edit out, e.key); }, None => { } }
         }
         return out;
     }
     pub fn Values(self: view) -> List<V> from(self) with no_block, no_suspend, no_io where V: Copy {
         var out: List<V> = [];
-        for e in self.entries {
-            match e.value {
-                Some(found) => { Push(edit out, found); },
-                None => { }
-            }
+        for item in self.entries {
+            match item { Some(e) => { Push(edit out, e.value); }, None => { } }
         }
         return out;
     }
-    // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`.
+    // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`. `Visit` lo hace sin copiarlos.
     pub fn Entries(self: view) -> List<Entry<K, V>> from(self) with no_block, no_suspend, no_io where K: Copy, V: Copy {
         var out: List<Entry<K, V>> = [];
-        for e in self.entries {
-            match e.value {
-                Some(found) => { Push(edit out, Entry(e.key, found)); },
-                None => { }
-            }
+        for item in self.entries {
+            match item { Some(e) => { Push(edit out, Entry(e.key, e.value)); }, None => { } }
         }
         return out;
     }
@@ -1052,6 +1195,7 @@ fn Explain(code: view I64) -> String {
         -9210 => { return "el archivo está cerrado o abierto para otra cosa"; },
         -9221 => { return "no se encuentra el programa"; },
         -9211 => { return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos"; },
+        -9212 => { return "hay que pedir al menos un byte"; },
         -9299 => { return "falló la operación de archivo"; },
         -9300 => { return "el programa termina con su propio código"; },
         -9301 => { return "falta un argumento"; },
@@ -1107,7 +1251,7 @@ fn ReportOf(code: view I64) -> String {
 // `String` del programa nunca las lleva: `std.fs` y `std.cli` las quitan o las rechazan.
 @extern("system_windows") fn OnWindows() -> Bool;
 
-fn IsPlain(path: view String) -> Bool { return path.FindByte(0, 0) < 0; }
+fn IsPlain(path: view String) -> Bool { return path.FindByte(0, 0, path.ByteLen()) < 0; }
 // Lo que dice la marca que empieza en `at`, o -1 si ahí no hay una.
 fn MarkAt(path: view String, at: view I64) -> I64 {
     let windows = OnWindows();
@@ -1127,7 +1271,7 @@ fn Shown(path: view String, exact: view Bool) -> String {
     var out = "";
     var start = 0;
     while start < path.ByteLen() {
-        let hit = path.FindByte(0, start);
+        let hit = path.FindByte(0, start, path.ByteLen());
         let end = if hit < 0 then path.ByteLen() else hit;
         edit out.Append(Cut(path, start, end));
         start = end;

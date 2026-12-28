@@ -120,7 +120,7 @@ impl Lower<'_> {
         }
         for (i, (p, x, _)) in lent.iter().enumerate() {
             for (q, y, s) in &lent[i + 1..] {
-                if (*x || *y) && overlap(p, q) { return self.err(*s, "NX-E1105", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base))).help2("guarda antes una copia: `let copia = …;`"); }
+                if (*x || *y) && self.clash(p, q) { return self.err(*s, "NX-E1105", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base))).help2("guarda antes una copia: `let copia = …;`"); }
             }
         }
         for (pt, v, s) in late { if let Some(t) = self.c.subst(pt, o, sol) { self.expect(&v, t, s)?; } }

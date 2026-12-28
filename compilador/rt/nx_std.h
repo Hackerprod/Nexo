@@ -197,11 +197,14 @@ NX_INLINE uint64_t nx_word_at(const char *p, int64_t n, int64_t at) {
     return v;
 }
 static inline uint64_t nx_text_word_at(const nx_str *s, int64_t at) { return nx_word_at(nx_str_p(s), nx_str_n(s), at); }
-NX_INLINE int64_t nx_find_byte(const char *p, int64_t n, int64_t byte, int64_t from) {
+NX_INLINE int64_t nx_find_byte(const char *p, int64_t n, int64_t byte, int64_t from, int64_t end) {
+    if (end < n) n = end;
     const char *hit = byte >= 0 && byte < 256 && from >= 0 && from < n ? (const char *)memchr(p + from, (int)byte, (size_t)(n - from)) : NULL;
     return hit ? hit - p : -1;
 }
-static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from) { return nx_find_byte(nx_str_p(s), nx_str_n(s), byte, from); }
+static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from, int64_t end) { return nx_find_byte(nx_str_p(s), nx_str_n(s), byte, from, end); }
+/* Lo que ocupa su búfer, aunque de él solo se vea un trozo. */
+static inline int64_t nx_text_held(const nx_str *s) { nx_strbuf *b = nx_str_buf(s); return b ? b->cap : 0; }
 static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) {
     if (start == 0 && end == nx_str_n(s)) return nx_str_copy(s);
     if (start < 0 || end < start || !nx_boundary(s, start) || !nx_boundary(s, end)) return nx_str_lit("");
@@ -224,8 +227,8 @@ static inline void nx_text_put(nx_str *s, const char *p, int64_t n) {
 }
 static inline void nx_text_append(nx_str *s, const nx_str *other) {
     int64_t n = nx_str_n(other);
-    /* Añadir a uno vacío es quedarse con el otro, si es todo lo que hay en su búfer: un trozo retendría el resto. */
-    if (n > NX_SHORT && other->b && other->n == other->b->used && !nx_str_n(s) && !nx_str_last(s, n)) nx_put_str(s, nx_str_copy(other));
+    /* Añadir a uno vacío es quedarse con el otro, si es todo lo que hay en su búfer y no le sobra mucho sitio: un trozo retendría el resto. */
+    if (n > NX_SHORT && other->b && other->n == other->b->used && other->b->cap / 2 <= n + 32 && !nx_str_n(s) && !nx_str_last(s, n)) nx_put_str(s, nx_str_copy(other));
     else nx_text_put(s, nx_str_p(other), n);
 }
 /* Sitio para esos bytes más, si no lo hay ya. */
@@ -241,6 +244,17 @@ static inline void nx_text_room(nx_str *s, int64_t bytes) {
     s->p = b->data;
     s->n = n;
     s->b = b;
+}
+static inline void nx_bytes_append(nx_u8s *to, const nx_str *s, int64_t start, int64_t end) {
+    int64_t n = end - start;
+    if (n > to->c - to->n) {
+        if (n > INT64_MAX / 4 || to->c > INT64_MAX / 4) nx_oom();
+        int64_t c = to->c * 2 > to->n + n ? to->c * 2 : to->n + n;
+        to->p = (uint8_t *)nx_realloc(to->p, (size_t)c);
+        to->c = c;
+    }
+    if (n) memcpy(to->p + to->n, nx_str_p(s) + start, (size_t)n);
+    to->n += n;
 }
 static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     nx_u8s out = {0};
@@ -273,6 +287,11 @@ static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
 
 static inline uint64_t nx_f64_bits(double x) { uint64_t bits; memcpy(&bits, &x, 8); return bits; }
 static inline double nx_f64_of_bits(uint64_t bits) { double x; memcpy(&x, &bits, 8); return x; }
+/* Un NaN sale siempre silencioso: al pasar de un tipo a otro, el procesador le enciende ese bit. */
+static inline uint32_t nx_f32_quiet(uint32_t bits) { return (bits & 0x7fffffffu) > 0x7f800000u ? bits | 0x400000u : bits; }
+static inline uint32_t nx_f32_bits(float x) { uint32_t bits; memcpy(&bits, &x, 4); return nx_f32_quiet(bits); }
+static inline float nx_f32_of_bits(uint32_t bits) { float x; bits = nx_f32_quiet(bits); memcpy(&x, &bits, 4); return x; }
+static inline void nx_float_unsign(double *x) { *x = nx_f64_of_bits(nx_f64_bits(*x) & ~(1ull << 63)); }
 /* Los 64 bits de arriba de un producto, y cuántos ceros tiene un número por arriba y por abajo: 64 si es cero. */
 #if defined(_MSC_VER) && !defined(__clang__)
 static inline uint64_t nx_u64_high(uint64_t a, uint64_t b) { return __umulh(a, b); }
@@ -778,6 +797,23 @@ static inline int64_t nx_console_take(nx_str *out, int64_t from, int64_t count, 
     }
     NX_OPEN_IN(data);
     return code;
+}
+/* Cambia `out` por los siguientes bytes sin pedir, `most` como mucho: cuántos. Si no hay ninguno, `-1 - fin` de lo leído. */
+static inline int64_t nx_console_take_bytes(nx_u8s *out, int64_t most) {
+    NxInput *in = nx_console_input();
+    NX_CLOSE_IN(data);
+    int64_t count = in->n - in->at;
+    if (count > most) count = most;
+    int64_t got = -1 - (in->base + in->n);
+    out->n = 0;
+    if (count > 0) {
+        nx_u8s_fit(out, count);
+        memcpy(out->p, in->p + in->at, (size_t)count);
+        in->at += count;
+        out->n = got = count;
+    }
+    NX_OPEN_IN(data);
+    return got;
 }
 /* El argumento `at`, con los bytes de un nombre. Falso si no hay tantos. */
 static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {

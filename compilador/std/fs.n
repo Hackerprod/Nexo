@@ -1,4 +1,4 @@
-// Archivos y carpetas. Cada función abre y cierra dentro de la llamada, también si falla.
+// Archivos y carpetas. Cada función abre y cierra dentro de la llamada, también si falla. `OpenRead` lo deja abierto, para leerlo por partes.
 //
 // Una ruta se escribe como un texto. Pero el sistema deja nombres que no son Unicode: para esos está `Path`, que lleva
 // cualquiera, con las mismas funciones como métodos.
@@ -190,6 +190,26 @@ pub fn ReadBytes(path: view String) -> Result<Bytes, I64> with no_suspend { retu
 pub fn WriteBytes(path: view String, bytes: view Bytes) -> Result<(), I64> with no_suspend { return SaveBytes(Checked(path), bytes, 1); }
 pub fn AppendBytes(path: view String, bytes: view Bytes) -> Result<(), I64> with no_suspend { return SaveBytes(Checked(path), bytes, 2); }
 
+// Un archivo abierto para leerlo por partes, con la memoria de una sola. Se cierra solo al dejar de usarse, también si la función acaba
+// antes, por `return` o por `?`:
+// `var file = fs.OpenRead("datos.csv")?; var part: Bytes = []; while edit file.Read(edit part)? > 0 { … }`
+pub struct Reader { file: RawFile; path: String; }
+pub fn OpenRead(path: view String) -> Result<Reader, I64> with no_suspend { return StartRead(Checked(path)); }
+fn StartRead(path: view String) -> Result<Reader, I64> {
+    let file = Open(path, 0)?;
+    return Ok(Reader(move file, path));
+}
+extend Reader {
+    // Cambia lo que hubiera en `buffer` por los bytes que siguen, sin tocarlos, y dice cuántos son: `most` como mucho, o 0 si no quedan.
+    // Puede dar menos de los pedidos antes del final. `buffer` guarda su memoria de una vez a otra. Err(-9212) si `most` no llega a 1.
+    pub fn Read(self: edit, buffer: edit Bytes, most: view I64 = 65536) -> Result<I64, I64> with no_suspend {
+        if most < 1 { return Err(-9212); }
+        let got = RawRead(self.file, most, edit buffer);
+        if got < 0 { return Err(Note(self.path, got)); }
+        return Ok(got);
+    }
+}
+
 pub fn Exists(path: view String) -> Bool with no_suspend { return Kind(Checked(path)) > 0; }
 pub fn IsDir(path: view String) -> Bool with no_suspend { return Kind(Checked(path)) == 2; }
 
@@ -266,6 +286,7 @@ extend Path {
     pub fn WriteText(self: view, text: view String) -> Result<(), I64> with no_suspend { return SaveText(self.marked, text, 1); }
     pub fn AppendText(self: view, text: view String) -> Result<(), I64> with no_suspend { return SaveText(self.marked, text, 2); }
     pub fn ReadBytes(self: view) -> Result<Bytes, I64> with no_suspend { return LoadBytes(self.marked); }
+    pub fn OpenRead(self: view) -> Result<Reader, I64> with no_suspend { return StartRead(self.marked); }
     pub fn WriteBytes(self: view, bytes: view Bytes) -> Result<(), I64> with no_suspend { return SaveBytes(self.marked, bytes, 1); }
     pub fn AppendBytes(self: view, bytes: view Bytes) -> Result<(), I64> with no_suspend { return SaveBytes(self.marked, bytes, 2); }
 

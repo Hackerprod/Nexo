@@ -1012,8 +1012,11 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 }
 
 /* ---- Arranque: el programa corre en un hilo con pila grande y límite conocido ---- */
+/* Lo cambia `nexo build --stack`. El margen es para la biblioteca de C, que no mira cuánta queda: con una pila pequeña, la cuarta parte. */
+#ifndef NX_STACK_BYTES
 #define NX_STACK_BYTES ((size_t)256 << 20)
-#define NX_STACK_MARGIN ((size_t)8 << 20)
+#endif
+#define NX_STACK_MARGIN (NX_STACK_BYTES / 4 < ((size_t)8 << 20) ? NX_STACK_BYTES / 4 : (size_t)8 << 20)
 NX_OWN(NX_STATE NX_LOCAL char* nx_stack_limit;)
 #ifndef NX_PYTHON
 #define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)
@@ -1075,6 +1078,33 @@ static int nx_finish(int status) {
   if (status || !nx_out_failed()) return status;
   fputs("error: no se pudo escribir en la consola (-9002)\n", stderr); return 1;
 }
+/* Con `nexo build --cpu`: qué instrucciones hacen falta y no hay, para decirlo en vez de cerrarse de golpe. */
+static const char* nx_cpu_lacks(void) {
+#if defined(_WIN32) && defined(__AVX512F__)
+  if (!IsProcessorFeaturePresent(41)) return "AVX-512";
+#endif
+#if defined(_WIN32) && defined(__AVX2__)
+  if (!IsProcessorFeaturePresent(40)) return "AVX2";
+#endif
+#if !defined(_WIN32) && defined(__x86_64__) && (defined(__AVX512F__) || defined(__AVX2__) || defined(__SSE4_2__))
+  __builtin_cpu_init();
+#ifdef __AVX512F__
+  if (!__builtin_cpu_supports("avx512f")) return "AVX-512";
+#endif
+#ifdef __AVX2__
+  if (!__builtin_cpu_supports("avx2")) return "AVX2";
+#endif
+#ifdef __SSE4_2__
+  if (!__builtin_cpu_supports("sse4.2")) return "SSE4.2";
+#endif
+#endif
+  return 0;
+}
+static nx_bool nx_cpu_bad(void) {
+  const char* what = nx_cpu_lacks();
+  if (what) fprintf(stderr, "error: este ejecutable se hizo para procesadores con %s, y este no lo tiene\n", what);
+  return what != 0;
+}
 #ifdef NX_THREADS
 #define NX_START() nx_mutex_make(&nx_gate)
 #define NX_END() nx_out_flush()
@@ -1086,6 +1116,7 @@ static int nx_finish(int status) {
 static DWORD WINAPI nx_thread(LPVOID x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); NX_END(); return 0; }
 int main(int argc, char** argv) {
   HANDLE h; UINT cp;
+  if (nx_cpu_bad()) return 2;
   nx_argc = argc; nx_argv = argv;
   nx_tty = _isatty(_fileno(stdout)) != 0; nx_no_out = _fileno(stdout) < 0;
   _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stderr), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
@@ -1101,6 +1132,7 @@ int main(int argc, char** argv) {
 static void* nx_thread(void* x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); NX_END(); return 0; }
 int main(int argc, char** argv) {
   pthread_attr_t a; pthread_t t;
+  if (nx_cpu_bad()) return 2;
   nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0; nx_no_out = fcntl(1, F_GETFD) < 0;
   if (pthread_attr_init(&a) || pthread_attr_setstacksize(&a, NX_STACK_BYTES) || pthread_create(&t, &a, nx_thread, 0)) {
     fputs("error: no se pudo crear la pila del programa\n", stderr); return 2;

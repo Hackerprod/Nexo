@@ -1,0 +1,231 @@
+// Un mapa contra una lista que hace lo mismo a lo tonto: altas, bajas, cambios y vueltas a entrar, con claves que chocan a propósito.
+use std.atomic;
+use std.map;
+use std.shared.Shared;
+
+// El hash no distingue casi nada: todo se decide comparando, y las bajas tienen que dejar encontrables a las que chocaron con ellas.
+struct Dura {
+    n: I64;
+    texto: String;
+}
+
+impl PartialEq for Dura {
+    fn Equals(self: view, other: view Dura) -> Bool {
+        return self.n == other.n;
+    }
+}
+
+impl Hash for Dura {
+    fn Hash(self: view) -> U64 {
+        return U64(self.n % 5) * 1152921504606846976 + U64(self.n % 3);
+    }
+}
+
+struct Azar {
+    estado: U64;
+}
+
+extend Azar {
+    fn Hasta(self: edit, tope: view I64) -> I64 {
+        self.estado = self.estado.WrappingMul(6364136223846793005).WrappingAdd(1442695040888963407);
+        return I64(self.estado.ShiftRight(33) % U64(tope));
+    }
+}
+
+fn Repasa(m: view Map<Dura, List<I64>>, claves: view List<Dura>, valores: view List<I64>) {
+    AssertEq(m.Len(), claves.Len());
+    var i = 0;
+    m.Visit(fn [edit i, view claves, view valores](k: view Dura, v: view List<I64>) {
+        AssertEq(k.n, claves[i].n);
+        AssertEq(k.texto, claves[i].texto);
+        AssertEq(v[0], valores[i]);
+        i += 1;
+    });
+    AssertEq(i, claves.Len());
+    for j in 0..<claves.Len() {
+        AssertEq(m.Get(claves[j]), Some([valores[j]]));
+    }
+    AssertEq(m.Values().Map(fn(v: view List<I64>) -> I64 {
+        return v[0];
+    }), valores);
+}
+
+fn Donde(claves: view List<Dura>, n: view I64) -> I64 {
+    for i in 0..<claves.Len() {
+        if claves[i].n == n {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn Prueba(semilla: view I64, distintas: view I64, vueltas: view I64) {
+    var azar = Azar(U64(semilla));
+    var m = map.New<Dura, List<I64>>();
+    var claves: List<Dura> = [];
+    var valores: List<I64> = [];
+    for v in 0..<vueltas {
+        let n = edit azar.Hasta(distintas);
+        let que = edit azar.Hasta(10);
+        let en = Donde(claves, n);
+        if que < 4 {
+            edit m.Set(Dura(n, "a{v}"), [v]);
+            if en < 0 {
+                edit claves.Push(Dura(n, "a{v}"));
+                edit valores.Push(v);
+            } else {
+                valores[en] = v;
+            }
+        } else if que < 5 {
+            // La clave nueva se queda, en el sitio de la de antes.
+            edit m.SetEntry(Dura(n, "b{v}"), [v]);
+            if en < 0 {
+                edit claves.Push(Dura(n, "b{v}"));
+                edit valores.Push(v);
+            } else {
+                claves[en] = Dura(n, "b{v}");
+                valores[en] = v;
+            }
+        } else if que < 9 {
+            let dio = edit m.Remove(Dura(n, ""));
+            AssertEq(dio, if en < 0 then None else Some([valores[en]]));
+            if en >= 0 {
+                Drop(edit claves.RemoveAt(en));
+                Drop(edit valores.RemoveAt(en));
+            }
+        } else {
+            edit m.Reserve(edit azar.Hasta(20) - 5);
+        }
+        if v % 16 == 0 {
+            Repasa(m, claves, valores);
+        }
+    }
+    Repasa(m, claves, valores);
+}
+
+fn Suelta(key: edit Shared<I64>) -> Bool {
+    return edit key.TryEdit(fn(v: edit I64) {
+        v += 0;
+    });
+}
+
+// Una clave que cuenta cuántas veces se calcula su hash.
+struct Contada {
+    n: I64;
+    veces: atomic.Atomic<I64>;
+}
+
+impl PartialEq for Contada {
+    fn Equals(self: view, other: view Contada) -> Bool {
+        return self.n == other.n;
+    }
+}
+
+impl Hash for Contada {
+    fn Hash(self: view) -> U64 {
+        Drop(self.veces.FetchAdd(1));
+        return U64(self.n) * 7919;
+    }
+}
+
+// Recorrer no copia ni reserva, y vale con valores que no se pueden copiar.
+struct Unico {
+    n: I64;
+}
+
+impl Resource for Unico {
+    fn Close(self: edit) {
+        Print("cierra {self.n}");
+    }
+}
+
+fn Suma(m: view Map<I64, I64>) -> I64 with no_alloc, no_io, no_block, no_suspend {
+    var suma = 0;
+    m.Visit(fn [edit suma](k: view I64, v: view I64) {
+        suma += k * v;
+    });
+    return suma;
+}
+
+fn Main() {
+    for semilla in 1..=6 {
+        Prueba(semilla, 12, 400);
+    }
+    Prueba(7, 90, 600);
+
+    // Quitar y volver a poner la misma clave cuesta lo mismo la primera vez que la última: con marcas en la tabla, esto no acabaría.
+    var grande = map.New<I64, I64>();
+    for i in 0..<100000 {
+        edit grande.Set(i, i);
+    }
+    for i in 0..<30000 {
+        edit grande.Set(-1, i);
+        AssertEq(edit grande.Remove(-1), Some(i));
+    }
+    AssertEq(grande.Len(), 100000);
+    AssertEq(grande.Get(99999), Some(99999));
+
+    // Crecer no vuelve a calcular el hash de las que hay, ni reservando antes ni después.
+    let veces = atomic.New(0);
+    var c = map.New<Contada, I64>();
+    for i in 0..<3000 {
+        edit c.Set(Contada(i, veces), i);
+    }
+    edit c.Reserve(5000);
+    Print("{c.Len()} {veces.Load()}");
+
+    // Encoger tampoco pierde ninguna.
+    for i in 0..<2990 {
+        AssertEq(edit c.Remove(Contada(i, veces)), Some(i));
+    }
+    for i in 0..<9000 {
+        edit c.Set(Contada(10000 + i % 20, veces), i);
+        if i >= 20 {
+            AssertEq((edit c.Remove(Contada(10000 + (i + 1) % 20, veces))).IsSome(), true);
+        }
+    }
+    Print("{c.Len()} {c.Keys().Slice(0, 10).Map(fn(k: view Contada) -> I64 { return k.n; })}");
+
+    // Al quitar una clave se suelta en el momento, aunque queden otras.
+    var clave = Shared(7);
+    var s = map.New<Shared<I64>, I64>();
+    edit s.Set(Shared(1), 1);
+    edit s.Set(clave, 9);
+    edit s.Set(Shared(2), 2);
+    Print(Suelta(edit clave));
+    AssertEq(edit s.Remove(clave), Some(9));
+    Print("{s.Len()} {s.Has(clave)} {Suelta(edit clave)}");
+
+    // Cambiar también la clave por otra igual.
+    var primera = Shared(7);
+    var segunda = Shared(7);
+    var t = map.New<Shared<I64>, I64>();
+    edit t.SetEntry(primera, 3);
+    edit t.Set(Shared(8), 4);
+    edit t.SetEntry(segunda, 5);
+    AssertEq(t.Get(primera), Some(5));
+    Print("{Suelta(edit primera)} {Suelta(edit segunda)} {t.Keys()} {t.Values()}");
+
+    // Vacío, y con lo que no se puede reservar.
+    var u = map.New<I64, I64>();
+    edit u.Reserve(-3);
+    edit u.Reserve(0);
+    edit u.Reserve(20000);
+    AssertEq(u.Get(1), None);
+    AssertEq(edit u.Remove(1), None);
+    AssertEq(Suma(u), 0);
+    for i in 0..<20000 {
+        edit u.Set(i, i + 1);
+    }
+    Print("{u.Len()} {u.Get(0)} {u.Get(19999)} {Suma(u)}");
+
+    var r = map.New<String, Unico>();
+    edit r.Set("a", Unico(1));
+    edit r.Set("b", Unico(2));
+    edit r.Set("a", Unico(3));
+    r.Visit(fn(k: view String, v: view Unico) {
+        Print("{k} {v.n}");
+    });
+    Drop(edit r.Remove("b"));
+    Print("queda {r.Len()}");
+}

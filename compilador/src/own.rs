@@ -200,7 +200,7 @@ pub fn outside(c: &Checker, n: &str, ret: T) -> u8 {
     let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
     let mut e = 0;
     // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-    if any(&["fs_", "file_", "dir_", "net_", "env_", "process_"]) && !matches!(n, "process_id" | "process_own") || matches!(n, "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "list_append" | "list_room" | "text_room" | "text_add_bytes" | "console_take" | "cli_arg") { e |= ALLOC; }
+    if any(&["fs_", "file_", "dir_", "net_", "env_", "process_"]) && !matches!(n, "process_id" | "process_own") || matches!(n, "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "list_append" | "list_room" | "text_room" | "text_add_bytes" | "bytes_append" | "console_take" | "console_take_bytes" | "cli_arg") { e |= ALLOC; }
     if c.threads && matches!(n, "task_next" | "task_wake" | "task_stop" | "task_end" | "task_settle" | "task_close") { e |= ALLOC; }
     if any(&["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
     if any(&["console_fill", "fs_", "file_", "dir_", "net_", "process_", "mock_blocking", "task_send"]) && !matches!(n, "process_id" | "process_own") { e |= BLOCK; }

@@ -611,9 +611,7 @@ impl Checker {
         }
         Ok(())
     }
-    /// Por qué una función no se puede ejecutar como prueba, si es así.
-    fn unfit(&mut self, f: usize) -> Option<&'static str> { self.unfit_with(f, false) }
-    /// Como `unfit`; con `params`, los parámetros no importan.
+    /// Por qué una función no se puede ejecutar como prueba, si es así. Con `params`, los parámetros no importan.
     fn unfit_with(&mut self, f: usize, params: bool) -> Option<&'static str> {
         let (sig, d) = (self.fns[f].sig.clone(), self.fns[f].decl.clone());
         if d.is_gen { return Some("es un generador"); }
@@ -646,7 +644,7 @@ impl Checker {
             let name = &d.name.name;
             let e = if !names_test(name) {
                 self.diag(m, t.span, "NX-E0002", format!("`@test` va delante de una prueba, y `{name}` no lo es")).help("el nombre de una prueba es `Test` y otra palabra, como `TestSuma`")
-            } else if let Some(why) = self.unfit(f) {
+            } else if let Some(why) = { let prepared = self.prepares(f); self.unfit_with(f, prepared) } {
                 self.diag(m, t.span, "NX-E0002", format!("`{name}` no puede ser una prueba: {why}")).help("una prueba no lleva parámetros, o solo de tipos con `test.Fixture`, y devuelve `()` o `Result<(), E>`")
             } else { continue };
             self.errors.push(*e);

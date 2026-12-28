@@ -76,6 +76,33 @@ fn Tramos(desde: view I64) -> String {
     return if inicio >= 0 then "{out}{inicio}-{desde + 16384}" else out;
 }
 
+// Si se puede cortar ahí y qué carácter empieza, sin reservar nada.
+fn Mira(t: view String, at: view I64) -> Option<text.Scalar> with no_alloc, no_io, no_block, no_suspend {
+    let hay = text.ScalarAt(t, at);
+    return if t.IsBoundary(at) then hay else None;
+}
+
+fn Sitio(t: view String, at: view I64) -> String {
+    return "{t.IsBoundary(at)} {Mira(t, at).Map(fn(s: view text.Scalar) -> List<I64> { return [s.Value, s.End]; })}";
+}
+
+fn Copia(t: view String, desde: view I64, hasta: view I64) -> String {
+    var out: Bytes = [65];
+    edit out.AppendText(t, desde, hasta);
+    edit out.AppendText("ñ");
+    edit out.AppendText(t);
+    return "{out}";
+}
+
+fn Escalar(cs: view List<I64>) -> String {
+    var out: Bytes = [65];
+    var dichos = "";
+    for c in cs {
+        edit dichos.Append("{edit out.AppendScalar(c)} ");
+    }
+    return "{dichos}{out}";
+}
+
 fn Hacer(orden: view String, a: view String, b: view String, c: view String) -> String {
     return match orden {
         "largo" => {
@@ -163,6 +190,83 @@ fn Calcular(orden: view String, x: view F64, y: view F64) -> F64 {
     return math.Atan2(x, y);
 }
 
+// Lo que comprueba `exactos.txt`: los números van y vienen por sus bits.
+fn Bits(x: view F64) -> String {
+    return if x != x then "nan" else "{math.Bits(x)}";
+}
+
+fn Finitos(x: view F64) -> String with no_block, no_suspend, no_io {
+    return "{math.IsFinite(x)} {math.IsFinite(F32(x))}";
+}
+
+fn Exacto(p: view List<String>) -> Result<String, I64> {
+    let n = parse.U64(p[2])?;
+    let otro = parse.U64(p.Get(3).Or("0"))?;
+    let a = math.FromBits(n);
+    let b = math.FromBits(otro);
+    let c = math.FromBits(parse.U64(p.Get(4).Or("0"))?);
+    return Ok(match p[1] {
+        "fma" => {
+            value: Bits(math.Fma(a, b, c));
+        },
+        "fmod" => {
+            value: Bits(math.Fmod(a, b));
+        },
+        "hypot" => {
+            value: Bits(math.Hypot(a, b));
+        },
+        "next" => {
+            value: Bits(math.NextAfter(a, b));
+        },
+        "log1p" => {
+            value: Bits(math.Log1p(a));
+        },
+        "expm1" => {
+            value: Bits(math.Expm1(a));
+        },
+        "ldexp" => {
+            value: Bits(math.Ldexp(a, otro.WrappingI64()));
+        },
+        "frexp" => {
+            let f = math.Frexp(a);
+            value: "{Bits(f.Mantissa)} {f.Exponent}";
+        },
+        "general" => {
+            value: text.General(a, otro.WrappingI64());
+        },
+        "abs" => {
+            let corto = math.FromBits32(n.WrappingU32());
+            value: "{math.Bits(math.Abs(a))} {math.Bits32(math.Abs(corto))} {math.Bits32(corto)} {math.Bits32(F32(a))} {Finitos(a)}";
+        },
+        "cuenta" => {
+            value: "{math.LeadingZeros(n)} {math.TrailingZeros(n)} {math.MulHigh(n, otro)}";
+        },
+        _ => {
+            value: "?";
+        }
+    });
+}
+
+fn Leido(t: view String, at: view I64, todo: view Bool) -> String {
+    let largo = match text.ReadF64(t, at, loose: todo, hex: todo, names: todo) {
+        Ok(r) => {
+            value: "{math.Bits(r.Value)} {r.End - at} {r.Range} {r.Negative}";
+        },
+        Err(e) => {
+            value: "e{e}";
+        }
+    };
+    let corto = match text.ReadF32(t, at, loose: todo, hex: todo, names: todo) {
+        Ok(r) => {
+            value: "{math.Bits32(r.Value)} {r.End - at} {r.Range} {r.Negative}";
+        },
+        Err(e) => {
+            value: "e{e}";
+        }
+    };
+    return "{largo}|{corto}";
+}
+
 // `Report` de un fallo que acaba de pasar con ese mensaje.
 fn Fallo(codigo: view I64, mensaje: view String) -> String {
     if codigo == -9201 {
@@ -181,7 +285,19 @@ fn Main() -> Result<(), I64> {
             Some(linea) => {
                 let p = linea.Split(" ");
                 let orden = p[0];
-                if orden == "corta" {
+                if orden == "byte" or orden == "sitio" or orden == "copia" {
+                    let t = DeHex(p[1]).ToText()?;
+                    let n = Numeros(p[p.Len() - 1]);
+                    if orden == "sitio" {
+                        Print(Sitio(t, n[0]));
+                    } else if orden == "copia" {
+                        Print(Copia(t, n[0], n[1]));
+                    } else {
+                        Print(t.IndexOfByte(U8(parse.I64(p[2])?), n[0], n[1]));
+                    }
+                } else if orden == "escalar" {
+                    Print(Escalar(Numeros(p[1])));
+                } else if orden == "corta" {
                     match DeHex(p[1]).ToText()?.SliceBytes(parse.I64(p[2])?, parse.I64(p[3])?) {
                         Ok(t) => {
                             Print(Hex(t));
@@ -197,6 +313,24 @@ fn Main() -> Result<(), I64> {
                 } else if orden == "de_bytes" {
                     let xs = Numeros(p[1]);
                     Print("{text.FromBytes(xs)} {text.FromScalars(xs)}");
+                } else if orden == "exacto" {
+                    Print(Exacto(p)?);
+                } else if orden == "leido" {
+                    // En su sitio y detrás de otras cosas.
+                    let t = DeHex(p[2]).ToText()?;
+                    let suelto = Leido(t, 0, p[1] == "todo");
+                    Print(if suelto == Leido("-9e{t}", 3, p[1] == "todo") then suelto else "distinto");
+                } else if orden == "simple" {
+                    let t = DeHex(p[1]).ToText()?;
+                    let corto = match parse.F32(t) {
+                        Ok(x) => {
+                            value: "{math.Bits32(x)}";
+                        },
+                        Err(e) => {
+                            value: "e{e}";
+                        }
+                    };
+                    Print("{corto} {Dado(parse.LooseF64(t))} {Dado(parse.LooseF32(t))} {Dado(parse.U64(t))}");
                 } else if orden == "entero" {
                     Print(Dado(parse.I64(DeHex(p[1]).ToText()?)));
                 } else if orden == "decimal" {

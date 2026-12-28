@@ -33,6 +33,26 @@ pub struct Options {
     pub shared: bool,
     /// El ejecutable se puede cambiar en marcha: con qué nombre busca lo que dejó `vivo::save`.
     pub hot: Option<String>,
+    /// Bytes de pila de cada hilo del programa. Sin decirlo, los de `NX_STACK_BYTES`.
+    pub stack: Option<u64>,
+    /// Para qué procesador, y de ahí en adelante. Sin decirlo, cualquiera del sistema.
+    pub cpu: Option<String>,
+}
+
+/// `--stack`: megas, o `512K`, `64M` y `1G`. Con menos de medio mega no queda sitio para lo que usa la biblioteca de C.
+pub fn stack_size(text: &str) -> Result<u64, String> {
+    let (digits, unit) = match text.char_indices().last() { Some((i, 'K')) => (&text[..i], 10), Some((i, 'M')) => (&text[..i], 20), Some((i, 'G')) => (&text[..i], 30), _ => (text, 20) };
+    let size = digits.parse::<u64>().ok().filter(|_| digits.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.checked_mul(1 << unit));
+    match size {
+        None => Err(format!("`{text}` no es un tamaño de pila: se escribe en megas, `--stack 16`, o con su unidad, `--stack 512K`")),
+        Some(n) if !(512 << 10..=16 << 30).contains(&n) => Err(format!("la pila va de 512K a 16G, y `{text}` se sale")),
+        Some(n) => Ok(n),
+    }
+}
+/// `--cpu`: el nombre que entiende el compilador de C, sin nada que pueda ser otra opción.
+pub fn cpu_name(text: &str) -> Result<String, String> {
+    if text.is_empty() || text.starts_with(['-', '+', '.']) || !text.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_+.".contains(&b)) { return Err(format!("`{text}` no es el nombre de un procesador, como `x86-64-v3`, `native` o `cortex-a76`")); }
+    Ok(text.to_owned())
 }
 
 /// Lo que se le pasa al compilador por cada librería.
@@ -114,18 +134,32 @@ pub fn build_program(p: &Program, options: &Options) -> Result<(), String> {
 }
 
 /// Las opciones de compilar, iguales con un `.c` y con muchos.
-fn flags(style: Style, o: &Options) -> Vec<&'static str> {
-    match style {
-        Style::Gnu => {
-            let mut v = vec!["-std=gnu11", "-w", "-fno-strict-aliasing", "-ffp-contract=off"];
-            v.extend(if o.debug { ["-O0", "-g"] } else { ["-O3", "-DNDEBUG"] });
-            v
-        }
-        Style::Msvc => {
-            let mut v = vec!["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"];
-            v.extend(if o.debug { ["/Od", "/Z7"] } else { ["/O2", "/DNDEBUG"] });
-            v
-        }
+fn flags(style: Style, o: &Options) -> Vec<String> {
+    let (mut v, more, define) = match style {
+        Style::Gnu => (vec!["-std=gnu11", "-w", "-fno-strict-aliasing", "-ffp-contract=off"], if o.debug { ["-O0", "-g"] } else { ["-O3", "-DNDEBUG"] }, "-D"),
+        Style::Msvc => (vec!["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"], if o.debug { ["/Od", "/Z7"] } else { ["/O2", "/DNDEBUG"] }, "/D"),
+    };
+    v.extend(more);
+    let mut v: Vec<String> = v.into_iter().map(str::to_owned).collect();
+    if let Some(n) = o.stack { v.push(format!("{define}NX_STACK_BYTES={n}")); }
+    match (&o.cpu, style) {
+        (None, _) => {}
+        // En ARM, `-mcpu` elige el procesador y `-march`, la versión de las instrucciones.
+        (Some(c), Style::Gnu) => v.push(format!("{}{c}", if cfg!(target_arch = "aarch64") && !c.starts_with("armv") { "-mcpu=" } else { "-march=" })),
+        (Some(c), Style::Msvc) => match c.as_str() {
+            "x86-64-v3" => v.push("/arch:AVX2".into()),
+            "x86-64-v4" => v.push("/arch:AVX512".into()),
+            // Las que faltan no tienen opción propia, y lo que hace sin ninguna vale también ahí.
+            _ => {}
+        },
+    }
+    v
+}
+/// Con el de Visual Studio no hay más nombres que los que tienen su opción.
+fn knows_cpu(compiler: &Compiler, o: &Options) -> Result<(), String> {
+    match &o.cpu {
+        Some(c) if compiler.style == Style::Msvc && !["x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"].contains(&c.as_str()) => Err(format!("el compilador de Visual Studio solo admite en `--cpu` de `x86-64` a `x86-64-v4`, y se pide `{c}`; con clang valen los demás")),
+        _ => Ok(()),
     }
 }
 
@@ -133,6 +167,7 @@ fn flags(style: Style, o: &Options) -> Vec<&'static str> {
 pub fn build(code: &str, options: &Options) -> Result<(), String> {
     let _t = part("compilar C");
     let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
+    knows_cpu(&compiler, options)?;
     let folder = Workspace::new()?;
     let source = folder.0.join("programa.c");
     std::fs::write(&source, code).map_err(|e| format!("no puedo escribir {}: {e}", source.display()))?;
@@ -143,6 +178,7 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
 fn build_units(units: &[String], options: &Options) -> Result<(), String> {
     let t = part("compilar C");
     let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
+    knows_cpu(&compiler, options)?;
     let folder = Workspace::new()?;
     let cache = Cache::open(options.cache.clone());
     // Con qué se compila. Un compilador que se actualiza cambia de fecha o de tamaño.
@@ -175,7 +211,7 @@ fn build_units(units: &[String], options: &Options) -> Result<(), String> {
         done.sort_by_key(|x| x.0);
         done.into_iter().map(|x| x.1).collect()
     };
-    let made = match all(false) { Ok(m) => m, Err(text) => return Err(rejected(&compiler, folder.keep().join("parte*.c"), &text)) };
+    let made = match all(false) { Ok(m) => m, Err(text) => return Err(rejected(&compiler, options, folder.keep().join("parte*.c"), &text)) };
     drop(t);
     let _t = part("enlazar");
     let files = |m: &[(PathBuf, String)]| m.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
@@ -186,11 +222,26 @@ fn build_units(units: &[String], options: &Options) -> Result<(), String> {
     if finish(&compiler, Workspace::new()?, &files(&made), options, &code).is_ok() { return Ok(()); }
     // Algo de lo guardado puede estar roto, o haberse borrado mientras tanto.
     for (_, key) in &made { cache.forget(key); }
-    match all(true) { Ok(m) => { let f = files(&m); finish(&compiler, folder, &f, options, &code) } Err(text) => Err(rejected(&compiler, folder.keep().join("parte*.c"), &text)) }
+    match all(true) { Ok(m) => { let f = files(&m); finish(&compiler, folder, &f, options, &code) } Err(text) => Err(rejected(&compiler, options, folder.keep().join("parte*.c"), &text)) }
 }
 
-fn rejected(compiler: &Compiler, code: PathBuf, text: &str) -> String {
-    format!("el compilador de C ({}) rechazó el código generado; es un error de Nexo. El código está en {}\n{text}", compiler.program.display(), code.display())
+/// De quién es la culpa se sabe con un programa que no tiene nada de Nexo: si tampoco lo compila, es de ese compilador o de cómo se le llama.
+fn rejected(compiler: &Compiler, options: &Options, code: PathBuf, text: &str) -> String {
+    let (who, at) = (compiler.program.display(), code.display());
+    match works(compiler, options) {
+        Some(false) => format!("el compilador de C ({who}) falló, y falla también con un programa de una línea: no es por el código de Nexo, sino por ese compilador, su configuración o las opciones pedidas. El código está en {at}\n{text}"),
+        _ => format!("el compilador de C ({who}) no pudo compilar o enlazar el código generado, y uno de una línea sí. Lo más probable es un error de Nexo. El código está en {at}\n{text}"),
+    }
+}
+/// ¿Hace un ejecutable de un programa de una línea, con las mismas opciones? `None` si no se puede probar.
+fn works(compiler: &Compiler, options: &Options) -> Option<bool> {
+    let folder = Workspace::new().ok()?;
+    let (source, made) = (folder.0.join("prueba.c"), folder.0.join(if cfg!(windows) { "prueba.exe" } else { "prueba" }));
+    std::fs::write(&source, "#include <stdio.h>\nint main(void) { return puts(\"\") < 0; }\n").ok()?;
+    let mut c = compiler.command(&folder.0);
+    c.args(flags(compiler.style, options)).arg(&source);
+    match compiler.style { Style::Gnu => { c.arg("-o").arg(&made); } Style::Msvc => { c.arg(format!("/Fe{}", made.display())); } }
+    Some(c.args(&options.extra).output().ok()?.status.success())
 }
 
 /// Los archivos de una orden. Si son muchos van en una lista aparte: Windows no admite órdenes de más de 32.767 letras.
@@ -218,7 +269,7 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
     let mut command = compiler.command(&folder.0);
     let parts = listed(compiler, &folder.0, sources)?;
     let ready = sources.first().is_some_and(|s| s.extension().is_some_and(|e| e == "o"));
-    command.args(flags(compiler.style, options).into_iter().filter(|f| !ready || *f != "/TC"));
+    command.args(flags(compiler.style, options).into_iter().filter(|f| !ready || f != "/TC"));
     match compiler.style {
         Style::Gnu => {
             if options.shared {
@@ -268,7 +319,7 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
             }
             return Err(format!("no pude compilar el programa con sus librerías de C ({}):\n{}", options.links.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", "), String::from_utf8_lossy(&text)));
         }
-        return Err(rejected(compiler, folder.keep().join("programa.c"), &String::from_utf8_lossy(&text)));
+        return Err(rejected(compiler, options, folder.keep().join("programa.c"), &String::from_utf8_lossy(&text)));
     }
     if cfg!(target_os = "macos") { for f in &linked.files { by_folder(f, &made); } }
     install(&made, &options.output)?;

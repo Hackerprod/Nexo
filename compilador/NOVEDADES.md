@@ -19,6 +19,15 @@
 - **Los datos de una variante pueden llevar nombre**: `Caja(ancho: I64, alto: I64)` se crea con `Forma.Caja(3, alto: 2)`. El de `Some`, `Ok` y `Err` se
   llama `v`. Si un cambio en marcha los cambia de nombre o de sitio, pide `reload.Upgrade`, como con los campos de un `struct`.
 - **`console.ReadLine` está escrita en Nexo**, y varios hilos pueden pedir líneas a la vez.
+- **Leer por partes**: `fs.OpenRead` y `Read`, con un tope de bytes y el mismo búfer, y `console.ReadBytes` para la entrada tal como llega.
+- **Más maneras de leer y escribir números**: `parse.F32` con un solo redondeo, `parse.U64`, `parse.LooseF64`, y `text.ReadF64` y `text.ReadF32`, que dicen dónde acaba el
+  número y si se ha perdido algo, y leen también `0x1.8p+1`, `inf` y `nan` si se les pide. `text.General` escribe con las cifras que cuentan, como `%.9g`.
+- En `std.math`: `IsFinite`, `Bits32` y `FromBits32`, `Fma`, `Fmod`, `Hypot`, `Log1p`, `Expm1`, `Frexp`, `Ldexp`, `NextAfter`, `LeadingZeros`, `TrailingZeros` y `MulHigh`.
+- En un `Map`: `Reserve`, `Visit`, para recorrerlo sin copiar, y `SetEntry`. En una lista: `EditTwo` y `Capacity`. `Map` en un `Option`.
+- En un texto: `IndexOfByte`, `IsBoundary`, `Compact` y `text.ScalarAt`. En unos bytes: `AppendText` y `AppendScalar`.
+- `@test` vale en una prueba que recibe un `test.Fixture`.
+- `nexo help build` y `nexo build --help` explican cada orden, `nexo run -- uno dos` da los argumentos del proyecto de la carpeta, y `nexo build` tiene
+  `--stack`, para la pila del programa, y `--cpu`, para las instrucciones de un procesador concreto.
 
 **Arreglado**
 
@@ -32,8 +41,17 @@
 - Reconstruir un programa grande con la recarga encendida tardaba más con el cuadrado de su tamaño: con 100.000 líneas, 12,4 segundos tras cambiar
   una función. Vuelve a tardar 3,3.
 
+- `math.Abs(-0.0)` da `0.0`, y el de un NaN, uno sin signo.
+- `Lines` ya no se come un retorno de carro suelto al final, y `Replace` no se queda con más memoria de la que hace falta.
+- Quitar una clave de un `Map` suelta su clave y su valor en ese momento, y no al crecer el mapa.
+- `nexo lock` falla si no puede escribir `nexo.lock`, un proyecto con `path` y versión dice los dos, y un fallo del compilador de C dice si es de Nexo
+  o de la instalación.
+- `nexo check --trust` dice cuándo se copia un texto y cuándo se comparte.
+
 **Más rápido, con el mismo programa**
 
+- Un `Map` ya no recalcula ningún hash al crecer, y quitar claves no lo deja más lento.
+- Sacar un elemento de una lista constante de textos ya no construye la lista: devolver uno de 119 no reserva nada.
 - Leer líneas de la consola tarda menos de la mitad en un ejecutable si son cortas, 35 ns en vez de 84, y casi la cuarta parte menos si son de cien letras. La salida
   se muestra al ir a esperar más entrada, y no antes de cada línea: un programa que lee y escribe líneas tarda la tercera parte. Con `nexo run`, lo mismo
   que antes.

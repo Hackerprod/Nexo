@@ -347,7 +347,7 @@ fn help_says_how() {
         ("struct C<X>{x:X;} impl Iterator for C<X>{} fn Main(){}", "impl<X>"),
         ("use std.map.Map; fn Main(){}", "no hace falta `use`"),
         ("use std.math; fn Main(){Print(math.sqrt(1.0));}", "`Sqrt`"),
-        ("use std.math; fn Main(){Print(math.Tangente(1.0));}", "Atan2, Bits, Ceil"),
+        ("use std.math; fn Main(){Print(math.Tangente(1.0));}", "Atan2, Bits, Bits32, Ceil"),
         ("fn Main(){Print(\"a\".Chars());}", "Graphemes"),
         ("fn Main(){Print(\"a\".ToUper());}", "`ToUpper`"),
         ("struct S{uno:I64;dos:I64;} fn Main(){Print(S(1,2).tres);}", "tiene: uno, dos"),
@@ -363,7 +363,7 @@ fn help_says_how() {
         ("fn Main(){var a=[1]; match a{b=>{a=[2];}}}", "después"),
         ("fn Main(){var n=1; let f=fn [edit n](){n+=1;}; edit f(); Print(n);}", "Drop(f)"),
         ("fn Main(){var n=1; let f=fn()->I64{return n;}; n=2; Print(f());}", "Drop(f)"),
-        ("fn Main(){Print(2.0 % 1.5);}", "math.Floor"),
+        ("fn Main(){Print(2.0 % 1.5);}", "math.Fmod(a, b)"),
         ("trait A{fn F(self:view,n:view I64)->Bool;} struct S{x:I64;} impl A for S{fn F(self:view)->Bool{return true;}} fn Main(){}", "fn F(self: view, n: view I64) -> Bool"),
         ("use std.parse; fn Main(){let a=parse.I64(\"1\")?;}", "app.Error"),
     ];

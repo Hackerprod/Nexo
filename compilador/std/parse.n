@@ -1,7 +1,30 @@
-// De texto a número. Fallan con -9101 si está mal escrito y -9102 si no cabe.
+// De texto a número. Fallan con -9101 si está mal escrito y -9102 si no cabe. Lo primero que se mira es cómo está escrito.
 use std.text;
 
 // Cifras con un `-` delante si es negativo. Sin espacios, `+` ni separadores.
 pub fn I64(s: view String) -> Result<I64, I64> with no_alloc, no_block, no_suspend, no_io { return ReadI64(s); }
-// Como `-12.5` o `1.5e3`, siempre con punto. Da el decimal más cercano a lo escrito; si hay dos, el par.
+// Solo cifras, hasta 18446744073709551615.
+pub fn U64(s: view String) -> Result<U64, I64> with no_alloc, no_block, no_suspend, no_io {
+    let size = s.ByteLen();
+    if size == 0 { return Err(-9101); }
+    var value: U64 = 0;
+    var fits = true;
+    for at in 0..<size {
+        let digit = ByteAt(s, at) - 48;
+        if digit < 0 or digit > 9 { return Err(-9101); }
+        if value < 1844674407370955161 or (value == 1844674407370955161 and digit <= 5) { value = value * 10 + digit.WrappingU64(); } else { fits = false; }
+    }
+    return if fits then Ok(value) else Err(-9102);
+}
+// Como `12`, `-12.5` o `1.5e3`: si lleva punto, con cifras a los dos lados. Da el decimal más cercano a lo escrito; si hay dos, el par.
 pub fn F64(s: view String) -> Result<F64, I64> with no_block, no_suspend, no_io { return text.ToF64(s); }
+// Lo mismo en F32, con un solo redondeo: leer un F64 y pasarlo a F32 redondea dos veces, y a veces da el de al lado.
+pub fn F32(s: view String) -> Result<F32, I64> with no_block, no_suspend, no_io { return text.ToF32(s); }
+// Admiten además un `+` delante y el punto sin cifras a un lado: `+2.5`, `.25`, `1.` y `1.e+3`. Para otras formas, y para leer en medio
+// de un texto, `text.ReadF64`.
+pub fn LooseF64(s: view String) -> Result<F64, I64> with no_block, no_suspend, no_io { return Whole(text.ReadF64(s, loose: true)?, s.ByteLen()); }
+pub fn LooseF32(s: view String) -> Result<F32, I64> with no_block, no_suspend, no_io { return Whole(text.ReadF32(s, loose: true)?, s.ByteLen()); }
+fn Whole<T: Copy>(r: view text.Reading<T>, size: view I64) -> Result<T, I64> {
+    if r.End != size { return Err(-9101); }
+    return if r.Range == text.Range.Above then Err(-9102) else Ok(r.Value);
+}

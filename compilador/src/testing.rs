@@ -557,7 +557,7 @@ impl Report {
             eprintln!("error: {}", match (docs, filter.is_empty()) {
                 (_, false) => format!("no hay nada con `{filter}` en el nombre"),
                 (true, _) => "no hay ningún bloque ```nexo".into(),
-                (false, _) => "no hay ninguna prueba: son las funciones sin parámetros que empiezan por `Test`, como `fn TestSuma()`".into(),
+                (false, _) => "no hay ninguna prueba: son las funciones que se llaman `Test` y detrás una mayúscula o un número, como `fn TestSuma()` o `fn Test3()`, sin parámetros o con los que prepara `test.Fixture`; `Test` y `Testar` no lo son".into(),
             });
             return 2;
         }
