@@ -2795,7 +2795,7 @@ extend Lower {
             return Ok(());
         }
         let t = v.Type;
-        if IsFuture(c, t) and edit c.Lends(t, false) { self.NoLoose(bm, e.Span)?; }
+        if edit c.Lends(t, false) and IsFuture(c, t) { self.NoLoose(bm, e.Span)?; }
         var l = -1;
         match v.k {
             Vk.Tmp(x) => {
@@ -5480,11 +5480,16 @@ extend Lower {
                 value: RowLike(b);
             }
         };
-        let v = if place then edit self.PlaceExpr(edit c, b, snapshot or AnyEffects(range))? else edit self.Expr(edit c, b, want)?;
+        var v = if place then edit self.PlaceExpr(edit c, b, snapshot or AnyEffects(range))? else edit self.Expr(edit c, b, want)?;
         if v.Type == types.Never {
             return Ok(Seen(-1, At(0), false));
         }
-        let have = c.Items(v.Type);
+        if self.Regional(edit c, v.Type) >= 0 { v = edit self.ListIn(edit c, v); }
+        if RawOf(c, v.Type) >= 0 {
+            self.Trusted(c, b.Span, "mirar dentro de un bloque")?;
+            if range.IsEmpty() { return Err(self.Bad(b.Span, "NX-E0102", "de un bloque se miran los sitios que se digan, porque puede haberlos vacíos").With("los llenos seguidos desde el primero: `bloque[0..<mem.Filled(bloque)]`")); }
+        }
+        let have = Either(c.Items(v.Type), RawOf(c, v.Type));
         if have < 0 or el >= 0 and have != el {
             let t = if el >= 0 then el else have;
             return Err(self.Instead(edit c, self.Bad(b.Span, "NX-E0102", if t < 0 then "se esperaba una lista, un `Array` o un `Slice`, y hay `{c.Name(v.Type)}`" else "se esperaba `Slice<{c.Name(t)}>` y hay `{c.Name(v.Type)}`"), v.Type, [], []));
@@ -5521,7 +5526,7 @@ extend Lower {
     }
     // La vista de `v`, que ya se sabe que tiene elementos.
     fn See(self: edit, c: edit Checker, v: view Val, range: view List<Expr>, inclusive: view Bool, edits: view Bool, s: view Span) -> Result<Seen, Diag> {
-        let el = c.Items(v.Type);
+        let el = Either(c.Items(v.Type), RawOf(c, v.Type));
         let temp = v.temp or not IsPlace(v);
         let of = edit self.ToPlace(edit c, v);
         if edits {
@@ -5603,6 +5608,14 @@ extend Lower {
         self.at = s;
         let a = ends[0];
         let b = ends[1];
+        if self.IsRaw(edit c, p) {
+            // Los sitios de un bloque, además, tienen que tener valor.
+            let end = edit self.Tmp(edit c, types.Signed);
+            let u = edit self.Tmp(edit c, types.Unit);
+            edit self.Put(if inclusive then Inst.Bin(end, Bin.WrapAdd, b, IntVal(1), types.Signed) else Inst.Store(At(end), b));
+            edit self.Put(Inst.Raw(u, ir.RawOp.Span, Some(p), [a, Opnd.Local(end)]));
+            return Ok(Ends(true, a, end));
+        }
         let n = edit self.Tmp(edit c, types.Signed);
         let q = edit self.Tmp(edit c, types.Boolean);
         edit self.Put(Inst.Len(n, p));
