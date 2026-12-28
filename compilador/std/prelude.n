@@ -862,21 +862,31 @@ pub struct Entry<K, V> {
 }
 
 // Mapa que recuerda el orden en que se añadieron las claves. Se crea con `map.New()`.
-// `entries` son las claves con su valor, en orden. `slots` es una tabla de dispersión: 0 es libre, y si no, los 40 bits bajos dicen
-// la entrada, contando desde 1, y los altos son parte del hash de su clave, para no ir a mirar claves que no son. Al borrar una, su
-// entrada se queda sin valor y su sitio con `goneSlot`, que no se parece a ninguna, hasta que la tabla se rehace.
-struct Pair<K, V> { key: K; value: Option<V>; }
+// `entries` son las claves con su valor, en orden; al borrar una queda `None` en su sitio hasta que la tabla se rehace. `slots` es una
+// tabla de dispersión de 2^`bits` sitios: 0 es libre, y si no, sus `bits` más altos dicen la entrada, contando desde 1, y los demás son los
+// bajos del hash de su clave. Con ellos se ve, sin ir a mirarla, que una clave no es; y como dicen también qué sitio le toca, la
+// tabla crece y se borra de ella sin volver a calcular ningún hash. Al borrar, los de detrás se corren: no quedan marcas.
+struct Pair<K, V> { key: K; value: V; }
 pub struct Map<K: PartialEq and Hash, V> {
-    entries: List<Pair<K, V>>;
+    entries: List<Option<Pair<K, V>>>;
     slots: List<U64>;
     count: I64;
+    bits: I64;
 }
 
-// Lo que se guarda del hash: los 23 bits más altos, y el que queda siempre a uno.
-fn SlotTag(hash: view U64) -> U64 { return hash.BitOr(9223372036854775808).BitAnd(18446742974197923840); }
-const goneSlot: U64 = comptime 1099511627776;
+// Hasta este tamaño, el sitio que toca a una clave está entero en lo que se guarda de su hash.
+const homeSlots: I64 = comptime 4294967296;
+// Una tabla libre de ese tamaño, que es una potencia de dos desde 8.
+fn FreeSlots(size: view I64) -> List<U64> {
+    if size <= 8 { return [0, 0, 0, 0, 0, 0, 0, 0]; }
+    let some = FreeSlots(if size > 8192 then 1024 else size / 8);
+    var out: List<U64> = [];
+    Drop(ListRoom(edit out, size));
+    while Len(out) < size { AddAll(edit out, some); }
+    return out;
+}
 
-pub fn NewMap<K: PartialEq and Hash, V>() -> Map<K, V> with no_block, no_suspend, no_io { return Map([], [], 0); }
+pub fn NewMap<K: PartialEq and Hash, V>() -> Map<K, V> with no_block, no_suspend, no_io { return Map([], [], 0, 0); }
 
 extend Map<K, V> {
     pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return self.count; }
@@ -885,18 +895,15 @@ extend Map<K, V> {
     // Entrada de la clave, o -1.
     fn Find(self: view, key: view K, hash: view U64) -> I64 {
         if self.count == 0 { return -1; }
-        // El tamaño es una potencia de dos.
         let last = U64(Len(self.slots) - 1);
-        let tag = SlotTag(hash);
         var at = hash.BitAnd(last).WrappingI64();
         while true {
             let slot = self.slots[at];
             if slot == 0 { return -1; }
-            // Con la misma parte del hash, queda solo la entrada.
-            let rest = slot.BitXor(tag);
-            if rest < goneSlot {
-                let entry = rest.WrappingI64() - 1;
-                if self.entries[entry].key == key { return entry; }
+            // Con la misma parte del hash, casi siempre es ella.
+            if slot.BitXor(hash).ShiftLeft(self.bits) == 0 {
+                let entry = slot.ShiftRight(64 - self.bits).WrappingI64() - 1;
+                match self.entries[entry] { Some(e) => { if e.key == key { return entry; } }, None => { } }
             }
             at = U64(at + 1).BitAnd(last).WrappingI64();
         }
@@ -905,14 +912,17 @@ extend Map<K, V> {
         let last = U64(Len(self.slots) - 1);
         var at = hash.BitAnd(last).WrappingI64();
         while self.slots[at] != 0 { at = U64(at + 1).BitAnd(last).WrappingI64(); }
-        self.slots[at] = SlotTag(hash).BitOr(U64(entry + 1));
+        self.slots[at] = U64(entry + 1).ShiftLeft(64 - self.bits).BitOr(hash.ShiftLeft(self.bits).ShiftRight(self.bits));
     }
-    // Quita las entradas borradas y deja sitio para crecer.
-    fn Rebuild(self: edit) {
+    // Quita lo de las claves borradas y deja la tabla con sitio para `more` más.
+    fn Rebuild(self: edit, more: view I64) {
+        // Adónde va cada entrada, si alguna cambia de sitio.
+        var moved: List<I64> = [];
         if self.count < Len(self.entries) {
             var kept = 0;
             for i in 0..<Len(self.entries) {
-                if self.entries[i].value.IsSome() {
+                Push(edit moved, kept);
+                if self.entries[i].IsSome() {
                     Swap(edit self.entries, i, kept);
                     kept += 1;
                 }
@@ -920,46 +930,86 @@ extend Map<K, V> {
             while Len(self.entries) > kept { Drop(Pop(edit self.entries)); }
         }
         var size = 8;
-        while size < self.count * 3 { size *= 2; }
-        self.slots = [];
-        for i in 0..<size { Push(edit self.slots, 0); }
-        for i in 0..<self.count { edit self.Link(i, HashOf(self.entries[i].key)); }
+        while size * 2 < (self.count + more) * 3 { size *= 2; }
+        let old = Replace(edit self.slots, []);
+        let shift = 64 - self.bits;
+        self.bits = TrailingZeros(U64(size));
+        self.slots = FreeSlots(size);
+        if size < Len(old) or size > homeSlots {
+            // Para un sitio más pequeño, o para uno enorme, falta parte del hash.
+            for i in 0..<self.count { edit self.Link(i, self.HashAt(i)); }
+            return;
+        }
+        // En el orden de la tabla de antes: así cada uno va cerca del anterior, y no de un lado a otro de la memoria.
+        let last = U64(size - 1);
+        let bits = self.bits;
+        let same = Len(moved) == 0;
+        for slot in old {
+            if slot == 0 { continue; }
+            var entry = slot.ShiftRight(shift);
+            if not same { entry = U64(moved[entry.WrappingI64() - 1] + 1); }
+            var at = slot.BitAnd(last).WrappingI64();
+            while self.slots[at] != 0 { at = U64(at + 1).BitAnd(last).WrappingI64(); }
+            self.slots[at] = entry.ShiftLeft(64 - bits).BitOr(slot.ShiftLeft(bits).ShiftRight(bits));
+        }
+    }
+    fn HashAt(self: view, entry: view I64) -> U64 {
+        match self.entries[entry] { Some(e) => { return HashOf(e.key); }, None => { return 0; } }
     }
     // Una clave que no está.
     fn Add(self: edit, key: move K, value: move V, hash: view U64) retains(key, in: self) retains(value, in: self) {
-        if (Len(self.entries) + 1) * 3 > Len(self.slots) * 2 { edit self.Rebuild(); }
-        Push(edit self.entries, Pair(move key, Some(move value)));
+        if (Len(self.entries) + 1) * 3 > Len(self.slots) * 2 { edit self.Rebuild(self.count); }
+        Push(edit self.entries, Some(Pair(move key, move value)));
         self.count += 1;
         edit self.Link(Len(self.entries) - 1, hash);
+    }
+
+    // Guarda sitio de una vez para `count` claves más. No cambia lo que hay: solo ahorra hacer crecer la tabla poco a poco.
+    pub fn Reserve(self: edit, count: view I64) with no_suspend {
+        if count <= 0 { return; }
+        // Primero esto: si es demasiado, se dice que no queda memoria.
+        Drop(ListRoom(edit self.entries, count));
+        if (Len(self.entries) + count) * 3 > Len(self.slots) * 2 { edit self.Rebuild(if count > self.count then count else self.count); }
     }
 
     // Añade la clave o cambia su valor sin moverla de sitio.
     pub fn Set(self: edit, key: move K, value: move V) retains(key, in: self) retains(value, in: self) with no_suspend {
         let hash = HashOf(key);
         let entry = self.Find(key, hash);
-        if entry >= 0 { self.entries[entry].value = Some(move value); } else { edit self.Add(move key, move value, hash); }
+        if entry < 0 { edit self.Add(move key, move value, hash); return; }
+        match edit self.entries[entry] { Some(edit e) => { e.value = move value; }, None => { } }
+    }
+    // Como `Set`, y si ya estaba una clave igual, pone en su lugar esta: la de antes se suelta y sigue en su sitio del orden.
+    // Para cuando dos claves iguales no son lo mismo, como dos textos con memoria distinta.
+    pub fn SetEntry(self: edit, key: move K, value: move V) retains(key, in: self) retains(value, in: self) with no_suspend {
+        let hash = HashOf(key);
+        let entry = self.Find(key, hash);
+        if entry < 0 { edit self.Add(move key, move value, hash); return; }
+        self.entries[entry] = Some(Pair(move key, move value));
     }
     pub fn Has(self: view, key: view K) -> Bool with no_block, no_suspend, no_io { return self.Find(key, HashOf(key)) >= 0; }
     // Copia del valor, o None si no está la clave.
     pub fn Get(self: view, key: view K) -> Option<V> from(self) with no_block, no_suspend, no_io where V: Copy {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return None; }
-        return self.entries[entry].value;
+        match self.entries[entry] { Some(e) => { return Some(e.value); }, None => { return None; } }
     }
     pub fn GetOr(self: view, key: view K, default: view V) -> V from(self, default) with no_suspend where V: Copy {
-        return self.Get(key).Or(default);
+        let entry = self.Find(key, HashOf(key));
+        if entry < 0 { return default; }
+        match self.entries[entry] { Some(e) => { return e.value; }, None => { return default; } }
     }
     // Pasa el valor a `action` para que lo mire o lo cambie donde está, sin copiarlo. Dicen si estaba la clave.
     pub fn View<F: CallMut(view V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return false; }
-        match self.entries[entry].value { Some(value) => { edit action(value); }, None => { } }
+        match self.entries[entry] { Some(e) => { edit action(e.value); }, None => { } }
         return true;
     }
     pub fn Edit<F: CallMut(edit V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return false; }
-        match edit self.entries[entry].value { Some(edit value) => { edit action(edit value); }, None => { } }
+        match edit self.entries[entry] { Some(edit e) => { edit action(edit e.value); }, None => { } }
         return true;
     }
     // Como `Edit`; si falta la clave, la añade antes con `default`.
@@ -970,51 +1020,66 @@ extend Map<K, V> {
             edit self.Add(move key, move default, hash);
             entry = Len(self.entries) - 1;
         }
-        match edit self.entries[entry].value { Some(edit value) => { edit action(edit value); }, None => { } }
+        match edit self.entries[entry] { Some(edit e) => { edit action(edit e.value); }, None => { } }
     }
-    pub fn Remove(self: edit, key: view K) -> Option<V> from(self) with no_block, no_suspend, no_io {
+    // Pasa a `action` cada clave con su valor, en orden, sin copiar ni reservar nada:
+    // `m.Visit(fn [edit suma](k: view String, v: view I64) { suma += v; })`.
+    pub fn Visit<F: CallMut(view K, view V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, action: move F) with unrestricted {
+        for item in self.entries {
+            match item { Some(e) => { edit action(e.key, e.value); }, None => { } }
+        }
+    }
+    // Suelta la clave y da su valor.
+    pub fn Remove(self: edit, key: view K) -> Option<V> from(self) with no_suspend {
         let hash = HashOf(key);
         let entry = self.Find(key, hash);
         if entry < 0 { return None; }
         let last = U64(Len(self.slots) - 1);
-        let slot = SlotTag(hash).BitOr(U64(entry + 1));
-        var at = hash.BitAnd(last).WrappingI64();
-        while self.slots[at] != slot { at = U64(at + 1).BitAnd(last).WrappingI64(); }
-        self.slots[at] = goneSlot;
+        let slot = U64(entry + 1).ShiftLeft(64 - self.bits).BitOr(hash.ShiftLeft(self.bits).ShiftRight(self.bits));
+        var at = hash.BitAnd(last);
+        while self.slots[at.WrappingI64()] != slot { at = (at + 1).BitAnd(last); }
+        // Los que siguen se corren al hueco, menos los que ya están en el sitio que les toca o más atrás de él.
+        var hole = at;
+        while true {
+            at = (at + 1).BitAnd(last);
+            let next = self.slots[at.WrappingI64()];
+            if next == 0 { break; }
+            let home = if Len(self.slots) > homeSlots then self.HashAt(next.ShiftRight(64 - self.bits).WrappingI64() - 1) else next;
+            if at.WrappingSub(home).BitAnd(last) >= at.WrappingSub(hole).BitAnd(last) {
+                self.slots[hole.WrappingI64()] = next;
+                hole = at;
+            }
+        }
+        self.slots[hole.WrappingI64()] = 0;
         self.count -= 1;
-        return Replace(edit self.entries[entry].value, None);
+        match move Replace(edit self.entries[entry], None) { Some(move e) => { return Some(move e.value); }, None => { return None; } }
     }
     pub fn Clear(self: edit) with no_suspend {
         self.count = 0;
         self.entries = [];
         self.slots = [];
+        self.bits = 0;
     }
 
     pub fn Keys(self: view) -> List<K> from(self) with no_block, no_suspend, no_io where K: Copy {
         var out: List<K> = [];
-        for e in self.entries {
-            if e.value.IsSome() { Push(edit out, e.key); }
+        for item in self.entries {
+            match item { Some(e) => { Push(edit out, e.key); }, None => { } }
         }
         return out;
     }
     pub fn Values(self: view) -> List<V> from(self) with no_block, no_suspend, no_io where V: Copy {
         var out: List<V> = [];
-        for e in self.entries {
-            match e.value {
-                Some(found) => { Push(edit out, found); },
-                None => { }
-            }
+        for item in self.entries {
+            match item { Some(e) => { Push(edit out, e.value); }, None => { } }
         }
         return out;
     }
-    // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`.
+    // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`. `Visit` lo hace sin copiarlos.
     pub fn Entries(self: view) -> List<Entry<K, V>> from(self) with no_block, no_suspend, no_io where K: Copy, V: Copy {
         var out: List<Entry<K, V>> = [];
-        for e in self.entries {
-            match e.value {
-                Some(found) => { Push(edit out, Entry(e.key, found)); },
-                None => { }
-            }
+        for item in self.entries {
+            match item { Some(e) => { Push(edit out, Entry(e.key, e.value)); }, None => { } }
         }
         return out;
     }
