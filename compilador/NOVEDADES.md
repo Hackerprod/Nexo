@@ -7,7 +7,7 @@
 - **Varios casos de un `match` pueden compartir cuerpo**: `Op.Suma(x) or Op.Resta(x) => { … }`, también con números y textos y dentro de otros datos. Todos dan
   los mismos nombres, y uno que no se alcanza nunca se rechaza, como un caso de sobra. Está en la guía, en «Tipos propios».
 - **Lanzar otros programas**, con `std.process`: esperar a que acaben, recoger lo que escriben, dejarlos en marcha y pararlos. Los argumentos llegan enteros, sin
-  pasar por una consola. Y `std.env`: variables del entorno, la carpeta en que corre el programa, la de paso y su propio archivo.
+  pasar por una consola. Y `std.env`: variables del entorno, la carpeta en que corre el programa, la de paso, su propio archivo y si es Windows.
 - `fs.RealPath`, `fs.Modified` y `fs.CopyRights`; `console.OutputIsTerminal`; `text.IsLetter`, para las letras de cualquier alfabeto;
   `core.Each(move lista)`, que da los elementos ya propios en un `for`, y `MapErr` en un `Result`.
 - **`nexo check --trust` dice en qué se confía sin comprobarlo**: las librerías de C, los módulos `unsafe mod` del programa y de sus paquetes, y lo que usa

@@ -277,7 +277,7 @@ Una pieza es lo que cierra una sesión: código, comparación, medidas y unión 
 | **Hito (hecho)** | El compilador se compila a sí mismo | | 1 | tres generaciones (§6) |
 | **E5** Intérprete | `nexo run`, tareas, hilos, red, `nexo test`, consola | 211 KB | 3 | mismas salidas y fallos, más rápido o igual que hoy |
 | **E6** Recarga en caliente | Los tres niveles, en `nexo run` y en ejecutables | 179 KB | 2 | las pruebas de recarga de hoy, sin tocarlas |
-| **E7** Órdenes | `check`, `build`, `test`, `doc`, consola, módulo de Python; la caché, los costes, la confianza, `nexo.lock` y las rutas de Windows | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
+| **E7** Órdenes | `check`, `build`, `test`, `doc`, consola, módulo de Python; la caché, los costes, la confianza y `nexo.lock` | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
 | **E8** El cambio | Sale Rust y entra Nexo | | 2 | todo a la vez, en los cuatro sistemas |
 
 **Por qué P va delante de todo:** es donde está el riesgo. Lleva reglas difíciles de verdad, no la forma: funciones genéricas con cotas,

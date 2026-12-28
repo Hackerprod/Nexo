@@ -12,7 +12,7 @@ reparte: el `nexo` que se usa es el de Rust, `compilador/src`, que además es la
 | Escribir el C | `ir.n`, `cgen.n`, `cgen/`, `wide.n` | `ir.rs`, `cgen.rs`, `cgen/` |
 
 Del emisor faltan la recarga en marcha (`hot.rs`, `alive.rs`), que va con ella, y las entradas de Python y de `nexo test`, que van con sus órdenes.
-Del comprobador faltan `nexo.lock` y las rutas con `\` de Windows, que van con las órdenes, como los costes, la confianza y la caché.
+Del comprobador falta `nexo.lock`, que va con las órdenes, como los costes, la confianza y la caché.
 `ir_read.n` y `ir_write.n` leen y escriben un programa ya comprobado, para comparar cada mitad por separado.
 
 `eval.n` no es una copia del intérprete de Rust: guarda los valores en palabras, y no como un árbol.

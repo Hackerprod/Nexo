@@ -265,7 +265,7 @@ pub fn Outside(c: view Checker, n: view String, ret: view I64) -> U64 with no_io
     let own = n == "process_id" or n == "process_own";
     var e: U64 = 0;
     // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-    if Begins(n, ["fs_", "file_", "dir_", "net_", "env_", "process_"]) and not own or ["task_open", "task_new", "task_send", "task_hire", "task_alarm", "text_append", "list_append", "list_room", "text_room", "text_add_bytes", "console_take", "cli_arg"].Contains(n) {
+    if Begins(n, ["fs_", "file_", "dir_", "net_", "env_", "process_"]) and not own or ["task_open", "task_new", "task_send", "task_hire", "task_alarm", "text_append", "list_append", "list_room", "text_room", "text_add_bytes", "bytes_append", "console_take", "console_take_bytes", "cli_arg"].Contains(n) {
         e = Alloc;
     }
     if c.Threads and ["task_next", "task_wake", "task_stop", "task_end", "task_settle", "task_close"].Contains(n) {

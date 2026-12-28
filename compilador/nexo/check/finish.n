@@ -225,6 +225,23 @@ pub fn NamesTest(name: view String) -> Bool with no_io {
     return name.ToLower().Scalars()[4] != s[4];
 }
 
+// Si la función lleva parámetros y cada uno es de un tipo con `test.Fixture`.
+fn Prepares(c: edit Checker, f: view I64) -> Bool {
+    let sig = c.Fns[f].Sig;
+    for i in 0..<c.Traits.Len() {
+        if c.Traits[i].Name != "Fixture" or c.Modules[c.Traits[i].Module].Name != "std.test" {
+            continue;
+        }
+        for p in sig.Value.Params {
+            if (edit c.FindImpl(p.Type, i, [])).IsNo() {
+                return false;
+            }
+        }
+        return not sig.Value.Params.IsEmpty();
+    }
+    return false;
+}
+
 // Por qué una función no se puede ejecutar como prueba, o nada si se puede.
 fn Unfit(c: edit Checker, f: view I64) -> String {
     let d = c.Fns[f].Decl;
@@ -234,7 +251,7 @@ fn Unfit(c: edit Checker, f: view I64) -> String {
     if not d.Value.Generics.IsEmpty() {
         return "es genérica";
     }
-    if not c.Fns[f].Sig.Value.Params.IsEmpty() {
+    if not c.Fns[f].Sig.Value.Params.IsEmpty() and not Prepares(edit c, f) {
         return "lleva parámetros que no implementan `test.Fixture`";
     }
     let ret = c.Fns[f].Sig.Value.Ret;

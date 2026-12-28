@@ -313,6 +313,8 @@ struct Lower {
     task: I64;
     // Se llama a `std.task`.
     lax: Bool;
+    // Se está bajando `Slice.EditTwo`, que presta dos sitios de la misma lista después de mirar que son distintos.
+    apart: Bool;
     // Los grupos de tareas de las regiones abiertas, y lo que esas tareas tienen prestado.
     crews: List<Crew>;
     spawned: List<Spawned>;
@@ -333,7 +335,7 @@ const unshares: String = comptime "abre con `PrepareUnique` algo compartido, que
 const intrinsics: List<String> = comptime ["Print", "AssertEq", "Drop", "Fail", "Len", "Push", "Pop", "Next", "HashOf", "Replace", "Swap", "MockOpen", "MockBlockingOpen", "Inspect"];
 
 fn NewLower(c: view Checker, module: view I64, env: view Shared<Generic>) -> Lower {
-    return Lower(module, c.Modules[module].File, env, [], [], [], Span(0, 0), [], 0, [], [], [], [], -1, -1, false, None, false, 0, false, 0, 0, 0, false, [], 0, None, [], [], NewMap(), [], loans.NewFacts(), [], [], None, effects.NewDraft(), [], [], [], [], [], [], -1, false, [], [], NewMap(), NewMap(), [], None);
+    return Lower(module, c.Modules[module].File, env, [], [], [], Span(0, 0), [], 0, [], [], [], [], -1, -1, false, None, false, 0, false, 0, 0, 0, false, [], 0, None, [], [], NewMap(), [], loans.NewFacts(), [], [], None, effects.NewDraft(), [], [], [], [], [], [], -1, false, false, [], [], NewMap(), NewMap(), [], None);
 }
 
 fn NoEnv() -> Shared<Generic> {
@@ -495,6 +497,21 @@ fn Overlap(p: view Place, q: view Place) -> Bool {
         }
     }
     return true;
+}
+
+// El local del índice de `xs[i]`, o -1 si el sitio no es eso.
+fn OnlyIndex(p: view Place) -> I64 {
+    if p.Proj.Len() != 1 {
+        return -1;
+    }
+    return match p.Proj[0] {
+        Proj.Index(Opnd.Local(i)) => {
+            value: i;
+        },
+        _ => {
+            value: -1;
+        }
+    };
 }
 
 fn OpIndex(op: view BinOp) -> I64 {
@@ -1834,6 +1851,7 @@ pub fn LowerFn(c: edit Checker, f: view I64, given: view List<I64>, id: view I64
     }
     var l = NewLower(c, module, Shared(Generic(names, owner, given, open)));
     l.at = d.Value.Name.Span;
+    l.apart = module == check.Prelude and d.Value.Name.Name == "EditTwo";
     var params: List<Param> = [];
     var called: List<String> = [];
     for p in sig.Value.Params {
@@ -2543,6 +2561,15 @@ extend Lower {
             }
             self.locals[l].IsRef = true;
             for i in 0..<self.code.Len() {
+                let x = self.code[i];
+                match x {
+                    Inst.Take(d, p) => {
+                        if group.Contains(p.Base) {
+                            self.code[i] = Inst.Copy(d, p);
+                        }
+                    },
+                    _ => {}
+                }
                 let mine = match self.code[i] {
                     Inst.Call(d, _, _) => {
                         value: d == l;
@@ -2575,6 +2602,10 @@ extend Lower {
         match x {
             Inst.Drop(p) => {
                 return not group.Contains(p.Base) or p.Base == l and p.Proj.IsEmpty();
+            },
+            // Sacar un elemento de la lista que se iba a soltar: se copia de donde está, y no se construye entera.
+            Inst.Take(_, p) => {
+                return not group.Contains(p.Base) or p.Proj.Len() > (if p.Base == l then 0 else 1);
             },
             // Lo que ve una vista de solo lectura no cambia, y la constante no acaba nunca.
             Inst.Slice(d, _, _, _) => {
@@ -3563,14 +3594,23 @@ extend Lower {
         }
         return d;
     }
+    // `Overlap`, sabiendo que en `Slice.EditTwo` dos índices escritos con otro nombre son otro sitio.
+    fn Clash(self: view, p: view Place, q: view Place) -> Bool {
+        if not Overlap(p, q) {
+            return false;
+        }
+        let i = OnlyIndex(p);
+        let j = OnlyIndex(q);
+        return not self.apart or i < 0 or j < 0 or i == j;
+    }
     fn CanRead(self: view, c: view Checker, p: view Place, s: view Span) -> Result<(), Diag> {
         for b in self.borrows {
-            if b.excl and Overlap(b.place, p) {
+            if b.excl and self.Clash(b.place, p) {
                 return Err(self.Freeing(b, self.Bad(s, "NX-E1105", "`{self.PlaceName(c, p)}` no se puede usar aquí: {b.why}")));
             }
         }
         for x in self.spawned {
-            if x.borrow.excl and Overlap(x.borrow.place, p) {
+            if x.borrow.excl and self.Clash(x.borrow.place, p) {
                 return Err(self.Bad(s, "NX-E1105", "`{self.PlaceName(c, p)}` no se puede usar aquí: {x.borrow.why}"));
             }
         }
@@ -3578,12 +3618,12 @@ extend Lower {
     }
     fn CanWrite(self: view, c: view Checker, p: view Place, s: view Span) -> Result<(), Diag> {
         for b in self.borrows {
-            if Overlap(b.place, p) {
+            if self.Clash(b.place, p) {
                 return Err(self.Freeing(b, self.Bad(s, "NX-E1105", "`{self.Called(p.Base)}` no se puede modificar ni mover aquí: {b.why}")));
             }
         }
         for x in self.spawned {
-            if Overlap(x.borrow.place, p) {
+            if self.Clash(x.borrow.place, p) {
                 return Err(self.Bad(s, "NX-E1105", "`{self.Called(p.Base)}` no se puede modificar ni mover aquí: {x.borrow.why}"));
             }
         }
@@ -4991,7 +5031,7 @@ extend Lower {
         if arith {
             if not c.Types.IsNum(t) or op == BinOp.Rem and c.Types.IsFloat(t) {
                 let d = self.Bad(e.Span, "NX-E0102", "esta operación no existe para `{c.Name(t)}`");
-                return Err(if t == types.Text then d.With("para unir textos: `\"{{a}}{{b}}\"` o `a.Concat(b)`") else if op == BinOp.Rem and c.Types.IsFloat(t) then d.With("el resto es de enteros; con decimales: `a - b * math.Floor(a / b)`") else d);
+                return Err(if t == types.Text then d.With("para unir textos: `\"{{a}}{{b}}\"` o `a.Concat(b)`") else if op == BinOp.Rem and c.Types.IsFloat(t) then d.With("el resto es de enteros; con decimales, `math.Fmod(a, b)`, con el signo de `a`") else d);
             }
             match Folded(c, op, two.a, two.b, t) {
                 Some(n) => {
@@ -5347,7 +5387,7 @@ extend Lower {
         }
         for i in 0..<lent.Len() {
             for j in i + 1..<lent.Len() {
-                if (lent[i].edit or lent[j].edit) and Overlap(lent[i].place, lent[j].place) {
+                if (lent[i].edit or lent[j].edit) and self.Clash(lent[i].place, lent[j].place) {
                     return Err(self.Bad(lent[j].at, "NX-E1105", "`{self.Called(lent[i].place.Base)}` se pasa con `edit` y otra vez en la misma llamada").With("guarda antes una copia: `let copia = …;`"));
                 }
             }
@@ -8352,6 +8392,24 @@ extend Lower {
                 edit self.Put(Inst.Yield(Opnd.Const(Value.Unit)));
                 return Ok(ConstVal(types.Unit, Value.Unit));
             },
+            // Solo los decimales tienen un signo que apagar, y se apaga en un F64.
+            "float_unsign" => {
+                if not c.Types.IsFloat(ts[0]) {
+                    return Ok(ConstVal(types.Unit, Value.Unit));
+                }
+                if ts[0] != types.Double {
+                    let small = edit self.Tmp(edit c, ts[0]);
+                    let wide = edit self.Tmp(edit c, types.Double);
+                    let back = edit self.Tmp(edit c, ts[0]);
+                    let p = PlaceIn(out[0]);
+                    edit self.Put(Inst.Copy(small, p));
+                    edit self.Put(Inst.Cast(wide, Opnd.Local(small), ts[0]));
+                    let done = edit self.Invoke(edit c, f, [types.Double], [IArg.Ref(At(wide))], s)?;
+                    edit self.Put(Inst.Cast(back, Opnd.Local(wide), types.Double));
+                    edit self.Put(Inst.Store(p, Opnd.Local(back)));
+                    return Ok(done);
+                }
+            },
             // Lo que toca una región lo hace la propia IR.
             "region_array" or "region_room" or "list_room" or "region_left" or "shared_alone" or "task_fetch" or "task_finish" or "task_advance" => {
                 if x == "task_advance" {
@@ -8650,7 +8708,7 @@ extend Lower {
         }
         for i in 0..<refs.Len() {
             for j in i + 1..<refs.Len() {
-                if (refs[i].edit or refs[j].edit) and Overlap(refs[i].place, refs[j].place) {
+                if (refs[i].edit or refs[j].edit) and self.Clash(refs[i].place, refs[j].place) {
                     return Err(self.Bad(s, "NX-E1105", "`{self.Called(refs[i].place.Base)}` se pasa con `edit` y otra vez en la misma llamada"));
                 }
             }

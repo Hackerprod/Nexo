@@ -888,6 +888,11 @@ extend Machine {
                 value: -1;
             }
         };
+        // `List.Capacity`: aquí, lo justo.
+        if op == RawOp.Capacity and e < 0 {
+            edit self.Set(to, (self.Items(p, t, at)).count);
+            return Ok(());
+        }
         let a = if v.IsEmpty() then 0 else edit self.Word(p, f, v[0], t);
         if e < 0 {
             // Aquí no hay más hilos: un entero compartido es un entero.
@@ -1482,11 +1487,12 @@ extend Machine {
             },
             "text_find_byte" => {
                 let s = self.strs[w[0]];
-                out = if w[2] > 0 then w[2] else 0;
-                while out < s.ByteLen() and I64(s.ByteAt(out)) != w[1] {
+                let end = if w[3] < s.ByteLen() then w[3] else s.ByteLen();
+                out = w[2];
+                while out >= 0 and out < end and I64(s.ByteAt(out)) != w[1] {
                     out += 1;
                 }
-                if out >= s.ByteLen() {
+                if out >= end or out < 0 {
                     out = -1;
                 }
             },
@@ -1506,6 +1512,15 @@ extend Machine {
                     self.segs[out][i] = I64(s.ByteAt(i));
                 }
             },
+            // Aquí un texto no ocupa más de lo que dice.
+            "text_held" => {},
+            "bytes_append" => {
+                let s = self.strs[w[1]];
+                let to = edit self.Ready(at[0]);
+                for i in w[2]..<w[3] {
+                    edit self.segs[to].Push(I64(s.ByteAt(i)));
+                }
+            },
             "text_add_bytes" => {
                 var bytes: List<U8> = [];
                 for i in 0..<self.Get(at[1] + 1) {
@@ -1522,6 +1537,20 @@ extend Machine {
             },
             "f64_bits" or "f64_of_bits" => {
                 out = w[0];
+            },
+            // Un NaN sale siempre silencioso.
+            "f32_bits" => {
+                let all = w[0].WrappingU64();
+                let sign = all.ShiftRight(63).ShiftLeft(31);
+                out = if Real(w[0]) != Real(w[0]) then sign.BitOr(2143289344).BitOr(all.ShiftRight(29).BitAnd(4194303)).WrappingI64() else I64(math.Bits32(F32(Real(w[0]))));
+            },
+            "f32_of_bits" => {
+                let all = w[0].WrappingU64();
+                let sign = all.ShiftRight(31).ShiftLeft(63);
+                out = if all.BitAnd(2147483647) > 2139095040 then sign.BitOr(9221120237041090560).BitOr(all.BitAnd(4194303).ShiftLeft(29)).WrappingI64() else ToWord(F64(math.FromBits32(U32(all))));
+            },
+            "float_unsign" => {
+                edit self.Set(at[0], w[0].WrappingU64().BitAnd(9223372036854775807).WrappingI64());
             },
             "u64_high" => {
                 let a = w[0].WrappingU64();
@@ -1787,6 +1816,12 @@ extend Machine {
             Inst.Room(d, x, o) => {
                 let y = self.Place(p, f, x)?;
                 let n = Bits(self.Index(p, f, o));
+                match p.Types[y.Type] {
+                    TyDef.List(_) => {
+                        edit self.Burn((if n < 0 then 0 else n) / 16)?;
+                    },
+                    _ => {}
+                }
                 let ok = edit self.Room(p, y.Type, y.at, n);
                 edit self.Set(self.Home(p, f, d), Flag(ok));
             },
