@@ -710,13 +710,7 @@ extend Checker {
     }
     // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
     fn LoadChildren(self: edit, m: view I64, path: view String, decls: edit List<ModDecl>) -> Result<(), Diag> {
-        var cut = 0;
-        for i in 0..<path.ByteLen() {
-            if path.ByteAt(i) == 47 {
-                cut = i + 1;
-            }
-        }
-        let dir = if self.Modules[m].Parent < 0 then (path.SliceBytes(0, cut)).Or("") else "{(path.SliceBytes(0, path.ByteLen() - 2)).Or(path)}/";
+        let dir = if self.Modules[m].Parent < 0 then project.Folder(path) else (path.SliceBytes(0, path.ByteLen() - 2)).Or(path);
         var mods: List<Decl> = [];
         for d in decls {
             if d.In == m {
@@ -743,7 +737,7 @@ extend Checker {
         for d in mods {
             match d {
                 Decl.Mod(n, public, foreign, _) => {
-                    let file = "{dir}{n.Name}.n";
+                    let file = project.JoinPath(dir, "{n.Name}.n");
                     let text = match fs.ReadText(file) {
                         Ok(t) => {
                             value: t;

@@ -60,13 +60,56 @@ pub struct Rejected {
 
 // ---- Rutas ----
 
+fn Slash() -> String {
+    return if env.IsWindows() then "\\" else "/";
+}
+
+fn IsSlash(b: view U8) -> Bool {
+    return b == 47 or b == 92 and env.IsWindows();
+}
+
+// Cuánto ocupa el principio de una ruta entera: `/`, y en Windows `D:\` o `\\equipo\carpeta\`. 0 si no lo es.
+fn Head(p: view String) -> I64 {
+    if not env.IsWindows() {
+        return if p.StartsWith("/") then 1 else 0;
+    }
+    if p.ByteLen() > 2 and p.ByteAt(1) == 58 and IsSlash(p.ByteAt(2)) {
+        return 3;
+    }
+    if p.ByteLen() < 3 or not IsSlash(p.ByteAt(0)) or not IsSlash(p.ByteAt(1)) {
+        return 0;
+    }
+    var left = 2;
+    for i in 2..<p.ByteLen() {
+        if IsSlash(p.ByteAt(i)) {
+            left -= 1;
+            if left == 0 {
+                return i + 1;
+            }
+        }
+    }
+    return p.ByteLen();
+}
+
 fn Whole(p: view String) -> Bool {
-    return p.StartsWith("/");
+    return Head(p) > 0;
+}
+
+// El principio de una ruta entera, con las barras del sistema.
+fn Start(p: view String) -> String {
+    let head = (p.SliceBytes(0, Head(p))).Or("");
+    return if env.IsWindows() then head.Replace("/", "\\") else head;
 }
 
 fn Steps(p: view String) -> List<String> {
     var out: List<String> = [];
-    for x in p.Split("/") {
+    var from = Head(p);
+    for i in from..=p.ByteLen() {
+        if i < p.ByteLen() and not IsSlash(p.ByteAt(i)) {
+            continue;
+        }
+        let x = (p.SliceBytes(from, i)).Or("");
+        from = i + 1;
         if not x.IsEmpty() and x != "." {
             edit out.Push(x);
         }
@@ -75,19 +118,20 @@ fn Steps(p: view String) -> List<String> {
 }
 
 pub fn JoinPath(dir: view String, name: view String) -> String with no_io {
-    return if dir.IsEmpty() or Whole(name) then name else if dir.EndsWith("/") then "{dir}{name}" else "{dir}/{name}";
+    return if dir.IsEmpty() or Whole(name) then name else if IsSlash(dir.ByteAt(dir.ByteLen() - 1)) then "{dir}{name}" else "{dir}{Slash()}{name}";
 }
 
 // La carpeta de un archivo.
 pub fn Folder(path: view String) -> String with no_io {
-    match path.LastIndexOf("/") {
-        Some(i) => {
-            return (path.SliceBytes(0, if i == 0 then 1 else i)).Or("");
-        },
-        None => {
-            return "";
+    let head = Head(path);
+    var i = path.ByteLen() - 1;
+    while i >= head {
+        if IsSlash(path.ByteAt(i)) {
+            return (path.SliceBytes(0, i)).Or("");
         }
+        i -= 1;
     }
+    return (path.SliceBytes(0, head)).Or("");
 }
 
 // Quita los `.` y resuelve los `..` que se pueden.
@@ -104,8 +148,7 @@ pub fn Clean(p: view String) -> String with no_io {
             edit out.Push(x);
         }
     }
-    let all = text.Join(out, "/");
-    return if Whole(p) then "/{all}" else all;
+    return "{Start(p)}{text.Join(out, Slash())}";
 }
 
 fn Absolute(p: view String) -> String with no_block, no_suspend {
@@ -123,12 +166,15 @@ fn Absolute(p: view String) -> String with no_block, no_suspend {
     return Clean(JoinPath(here, p));
 }
 
-// `to` vista desde `from`.
+// `to` vista desde `from`. Si están en discos distintos, entera.
 pub fn Relative(from: view String, to: view String) -> String with no_block, no_suspend {
     return Between(Absolute(from), Absolute(to));
 }
 
 fn Between(from: view String, to: view String) -> String {
+    if Start(from) != Start(to) {
+        return to;
+    }
     let a = Steps(from);
     let b = Steps(to);
     var same = 0;
@@ -142,7 +188,12 @@ fn Between(from: view String, to: view String) -> String {
     for i in same..<b.Len() {
         edit out.Push(b[i]);
     }
-    return text.Join(out, "/");
+    return text.Join(out, Slash());
+}
+
+// Como se escribe en `nexo.toml`, igual en todos los sistemas.
+fn Slashes(p: view String) -> String {
+    return if env.IsWindows() then p.Replace("\\", "/") else p;
 }
 
 // Una carpeta para un mensaje.
@@ -169,9 +220,10 @@ pub fn RealOf(p: view String) -> Option<String> with no_suspend {
 // La carpeta del proyecto en que está `path`, un archivo o una carpeta: la suya o la primera hacia arriba que tenga un `nexo.toml`.
 pub fn Find(path: view String) -> Option<String> with no_suspend {
     let start = if path.IsEmpty() or fs.IsDir(path) then path else Folder(path);
-    var steps = Steps(Absolute(start));
+    let whole = Absolute(start);
+    var steps = Steps(whole);
     while true {
-        let dir = "/{text.Join(steps, "/")}";
+        let dir = "{Start(whole)}{text.Join(steps, Slash())}";
         if IsFile(JoinPath(dir, Manifest)) {
             return Some(if Whole(path) then dir else Relative("", dir));
         }
@@ -506,5 +558,5 @@ fn Add(all: edit List<Package>, dir: view String, src: view Source, open: edit L
 
 // Qué línea habría que añadir en `[dependencies]` del paquete `from` para usar `to`.
 pub fn LineFor(from: view Package, to: view Package) -> String with no_io {
-    return "{to.Name} = {{ path = {Quote(Shown(Between(from.Whole, to.Whole)))} }}";
+    return "{to.Name} = {{ path = {Quote(Slashes(Shown(Between(from.Whole, to.Whole))))} }}";
 }
