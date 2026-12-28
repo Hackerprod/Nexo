@@ -12,17 +12,28 @@ pub fn New(file: view U32, start: view I64, end: view I64, code: view String, ms
     return Diag(file, U32(start), U32(end), code, msg, None);
 }
 
-pub fn At(file: view U32, start: view U32, end: view U32, code: view String, msg: view String) -> Diag with no_io { return Diag(file, start, end, code, msg, None); }
+pub fn At(file: view U32, start: view U32, end: view U32, code: view String, msg: view String) -> Diag with no_io {
+    return Diag(file, start, end, code, msg, None);
+}
 
 // La línea de este byte.
 pub fn Row(text: view String, at: view U32) -> I64 with no_io {
     var line = 1;
-    for i in 0..<I64(at) { if text.ByteAt(i) == 10 { line += 1; } }
+    for i in 0..<I64(at) {
+        if text.ByteAt(i) == 10 {
+            line += 1;
+        }
+    }
     return line;
 }
 
 @derive(PartialEq, Hash)
-struct Key { file: U32; start: U32; end: U32; what: String; }
+struct Key {
+    file: U32;
+    start: U32;
+    end: U32;
+    what: String;
+}
 
 // En orden de archivo y de sitio, y sin repetir: dos son el mismo si están en el mismo sitio y dicen lo mismo, o con `byCode`, si tienen el mismo código.
 pub fn Sorted(all: view List<Diag>, byCode: view Bool) -> List<Diag> with no_io {
@@ -30,11 +41,15 @@ pub fn Sorted(all: view List<Diag>, byCode: view Bool) -> List<Diag> with no_io 
     var out: List<Diag> = [];
     for d in all {
         let k = Key(d.File, d.Start, d.End, if byCode then d.Code else d.Msg);
-        if seen.Has(k) { continue; }
+        if seen.Has(k) {
+            continue;
+        }
         edit seen.Set(k, true);
         edit out.Push(d);
     }
-    edit out.SortBy(fn(d: view Diag) -> List<U32> { return [d.File, d.Start]; });
+    edit out.SortBy(fn(d: view Diag) -> List<U32> {
+        return [d.File, d.Start];
+    });
     return out;
 }
 

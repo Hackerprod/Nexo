@@ -10,70 +10,175 @@ use package.check.Checker;
 use super.{ConstVal, Inside, Lower, PlaceType, TmpVal, Val};
 
 // Lo que guarda un `RawAllocation`, si lo es. O -1.
-pub fn RawOf(c: view Checker, t: view I64) -> I64 with no_io { let a = c.Types.Adt(t); return if a >= 0 and a == c.Special.Raw then (c.Types.Args(t))[0] else -1; }
+pub fn RawOf(c: view Checker, t: view I64) -> I64 with no_io {
+    let a = c.Types.Adt(t);
+    return if a >= 0 and a == c.Special.Raw then (c.Types.Args(t))[0] else -1;
+}
+
 // ¿Lleva a algo que solo existe en la ejecución que lo dio? Un `RawHandle`, un `Mutex` o un `@storage`.
-pub fn IsLoose(c: view Checker, t: view I64) -> Bool with no_io { var seen: List<I64> = []; return Loose(c, t, edit seen); }
+pub fn IsLoose(c: view Checker, t: view I64) -> Bool with no_io {
+    var seen: List<I64> = [];
+    return Loose(c, t, edit seen);
+}
+
 fn Loose(c: view Checker, t: view I64, seen: edit List<I64>) -> Bool {
-    if seen.Contains(t) { return false; }
+    if seen.Contains(t) {
+        return false;
+    }
     edit seen.Push(t);
     match c.Types.All[t] {
         Ty.Adt(a, x) => {
-            if a == c.Special.Loose or a == c.Special.Common or c.Adts[a].Storage.IsSome() { return true; }
-            for y in x { if Loose(c, y, edit seen) { return true; } }
-            for v in c.Adts[a].Parts { for y in v { if Loose(c, y, edit seen) { return true; } } }
+            if a == c.Special.Loose or a == c.Special.Common or c.Adts[a].Storage.IsSome() {
+                return true;
+            }
+            for y in x {
+                if Loose(c, y, edit seen) {
+                    return true;
+                }
+            }
+            for v in c.Adts[a].Parts {
+                for y in v {
+                    if Loose(c, y, edit seen) {
+                        return true;
+                    }
+                }
+            }
             return false;
         },
-        Ty.List(e) => { return Loose(c, e, edit seen); },
-        _ => { return false; }
+        Ty.List(e) => {
+            return Loose(c, e, edit seen);
+        },
+        _ => {
+            return false;
+        }
     }
 }
+
 // ¿Es una operación de confianza? Las de `std.mem` que reciben o dan un bloque.
 pub fn IsTrusted(c: view Checker, f: view I64) -> Bool with no_io {
     let raw = c.Special.Raw;
-    if raw < 0 or c.Fns[f].Module != c.Adts[raw].Module { return false; }
-    for p in c.Fns[f].Sig.Value.Params { if Holds(c, p.Type) { return true; } }
+    if raw < 0 or c.Fns[f].Module != c.Adts[raw].Module {
+        return false;
+    }
+    for p in c.Fns[f].Sig.Value.Params {
+        if Holds(c, p.Type) {
+            return true;
+        }
+    }
     return Holds(c, c.Fns[f].Sig.Value.Ret);
 }
+
 fn Holds(c: view Checker, t: view I64) -> Bool {
-    match c.Types.All[t] { Ty.Adt(a, x) => { if a == c.Special.Raw or a == c.Special.Loose { return true; } for y in x { if Holds(c, y) { return true; } } return false; }, _ => { return false; } }
+    match c.Types.All[t] {
+        Ty.Adt(a, x) => {
+            if a == c.Special.Raw or a == c.Special.Loose {
+                return true;
+            }
+            for y in x {
+                if Holds(c, y) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        _ => {
+            return false;
+        }
+    }
 }
 
 extend Lower {
-    pub fn IsRaw(self: view, c: edit Checker, p: view Place) -> Bool with no_io { let t = PlaceType(edit c, self.locals, p); return RawOf(c, t) >= 0; }
+    pub fn IsRaw(self: view, c: edit Checker, p: view Place) -> Bool with no_io {
+        let t = PlaceType(edit c, self.locals, p);
+        return RawOf(c, t) >= 0;
+    }
     pub fn Trusted(self: view, c: view Checker, s: view Span, what: view String) -> Result<(), Diag> with no_io {
-        if c.Modules[self.module].Foreign or c.Modules[self.module].Name.StartsWith("std.") { return Ok(()); }
+        if c.Modules[self.module].Foreign or c.Modules[self.module].Name.StartsWith("std.") {
+            return Ok(());
+        }
         return Err(self.Bad(s, "NX-E1601", "{what} solo se puede en un módulo marcado como no comprobado").With("pon ese código en otro archivo, `nombre.n`, y aquí `unsafe mod nombre;`. Lo que ese archivo publique se usa desde cualquier sitio"));
     }
-    pub fn Confided(self: view, c: view Checker, f: view I64, s: view Span) -> Result<(), Diag> with no_io { return if IsTrusted(c, f) then self.Trusted(c, s, "`mem.{c.Fns[f].Decl.Value.Name.Name}`") else Ok(()); }
+    pub fn Confided(self: view, c: view Checker, f: view I64, s: view Span) -> Result<(), Diag> with no_io {
+        return if IsTrusted(c, f) then self.Trusted(c, s, "`mem.{c.Fns[f].Decl.Value.Name.Name}`") else Ok(());
+    }
     pub fn RawCall(self: edit, c: edit Checker, given: view RawOp, args: view List<IArg>, ts: view List<I64>, ret: view I64, s: view Span) -> Result<Val, Diag> with no_io {
         var next = 0;
         var at: Option<Place> = None;
         match given {
             RawOp.Empty or RawOp.Fence => {},
-            RawOp.Size or RawOp.Align or RawOp.Offset(_) => { at = Some(At(edit self.Local(edit c, ts[0], true, None))); },
+            RawOp.Size or RawOp.Align or RawOp.Offset(_) => {
+                at = Some(At(edit self.Local(edit c, ts[0], true, None)));
+            },
             _ => {
                 next = 1;
-                if not args.IsEmpty() { match args[0] { IArg.Ref(p) => { at = Some(p); }, IArg.Val(o) => { match o { Opnd.Local(l) => { at = Some(At(l)); }, _ => {} } } } }
+                if not args.IsEmpty() {
+                    match args[0] {
+                        IArg.Ref(p) => {
+                            at = Some(p);
+                        },
+                        IArg.Val(o) => {
+                            match o {
+                                Opnd.Local(l) => {
+                                    at = Some(At(l));
+                                },
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 // Lo que ya dio un error no tiene valor.
-                if at.IsNone() { return Ok(ConstVal(ret, Value.Unit)); }
+                if at.IsNone() {
+                    return Ok(ConstVal(ret, Value.Unit));
+                }
             }
         }
         var op = given;
-        let isOffset = match given { RawOp.Offset(_) => { value: true; }, _ => { value: false; } };
+        let isOffset = match given {
+            RawOp.Offset(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
         if isOffset {
             // El texto ya no hace falta: solo decía el nombre.
             if next < args.Len() {
-                let l = match args[next] { IArg.Ref(p) => { value: p.Base; }, IArg.Val(o) => { value: match o { Opnd.Local(l) => { value: l; }, _ => { value: -1; } }; } };
+                let l = match args[next] {
+                    IArg.Ref(p) => {
+                        value: p.Base;
+                    },
+                    IArg.Val(o) => {
+                        value: match o {
+                            Opnd.Local(l) => {
+                                value: l;
+                            },
+                            _ => {
+                                value: -1;
+                            }
+                        };
+                    }
+                };
                 next += 1;
                 var i = self.code.Len() - 1;
-                while i >= 0 { if self.IsText(i, l) { self.code[i] = Inst.Const(l, Value.Str("")); break; } i -= 1; }
+                while i >= 0 {
+                    if self.IsText(i, l) {
+                        self.code[i] = Inst.Const(l, Value.Str(""));
+                        break;
+                    }
+                    i -= 1;
+                }
             }
             let name = self.wantedField;
             self.wantedField = None;
             match name {
-                None => { return Err(self.Bad(s, "NX-E0102", "el campo se dice con su nombre escrito ahí mismo").With("`mem.OffsetOf<Punto>(\"x\")`")); },
+                None => {
+                    return Err(self.Bad(s, "NX-E0102", "el campo se dice con su nombre escrito ahí mismo").With("`mem.OffsetOf<Punto>(\"x\")`"));
+                },
                 Some(n) => {
-                    if c.Types.HasParam(ts[0]) { return Ok(ConstVal(ret, Value.Int(ir.Whole(0)))); }
+                    if c.Types.HasParam(ts[0]) {
+                        return Ok(ConstVal(ret, Value.Int(ir.Whole(0))));
+                    }
                     op = RawOp.Offset(self.FieldNumber(c, ts[0], n, s)?);
                 }
             }
@@ -84,24 +189,64 @@ extend Lower {
             if self.IsRaw(edit c, p) {
                 let i = if next < args.Len() then args[next] else IArg.Ref(p);
                 next += 1;
-                match i { IArg.Val(o) => { at = Some(Inside(p, Proj.Index(o))); }, _ => { return Ok(ConstVal(ret, Value.Unit)); } }
-            } else { at = Some(Inside(p, Proj.Field(0))); }
-            let ok = match c.Types.All[ts[0]] { Ty.Int(k) => { value: k == IntKind.I32 or k == IntKind.I64 or k == IntKind.U32 or k == IntKind.U64; }, _ => { value: false; } };
-            if not c.Types.HasParam(ts[0]) and not ok { return Err(self.Bad(s, "NX-E0102", "un `{c.Name(ts[0])}` no puede ser atómico").With("valen `I32`, `I64`, `U32` y `U64`")); }
+                match i {
+                    IArg.Val(o) => {
+                        at = Some(Inside(p, Proj.Index(o)));
+                    },
+                    _ => {
+                        return Ok(ConstVal(ret, Value.Unit));
+                    }
+                }
+            } else {
+                at = Some(Inside(p, Proj.Field(0)));
+            }
+            let ok = match c.Types.All[ts[0]] {
+                Ty.Int(k) => {
+                    value: k == IntKind.I32 or k == IntKind.I64 or k == IntKind.U32 or k == IntKind.U64;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if not c.Types.HasParam(ts[0]) and not ok {
+                return Err(self.Bad(s, "NX-E0102", "un `{c.Name(ts[0])}` no puede ser atómico").With("valen `I32`, `I64`, `U32` y `U64`"));
+            }
         }
         var rest: List<Opnd> = [];
         for i in next..<args.Len() {
             match args[i] {
-                IArg.Val(o) => { edit rest.Push(o); },
+                IArg.Val(o) => {
+                    edit rest.Push(o);
+                },
                 // Un `view T`, que aquí es un entero.
-                IArg.Ref(p) => { let l = edit self.Tmp(edit c, ts[0]); edit self.Put(Inst.Copy(l, p)); edit rest.Push(Opnd.Local(l)); }
+                IArg.Ref(p) => {
+                    let l = edit self.Tmp(edit c, ts[0]);
+                    edit self.Put(Inst.Copy(l, p));
+                    edit rest.Push(Opnd.Local(l));
+                }
             }
         }
         let l = edit self.OwnedTmp(edit c, ret);
         edit self.Put(Inst.Raw(l, op, at, rest));
         return Ok(TmpVal(ret, l));
     }
-    fn IsText(self: view, i: view I64, l: view I64) -> Bool { return match self.code[i] { Inst.Const(x, v) => { value: x == l and (match v { Value.Str(_) => { value: true; }, _ => { value: false; } }); }, _ => { value: false; } }; }
+    fn IsText(self: view, i: view I64, l: view I64) -> Bool {
+        return match self.code[i] {
+            Inst.Const(x, v) => {
+                value: x == l and (match v {
+                    Value.Str(_) => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                });
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
     // Qué campo de un struct se llama así, si desde aquí se ve.
     fn FieldNumber(self: view, c: view Checker, t: view I64, name: view String, s: view Span) -> Result<I64, Diag> {
         let a = c.Types.Adt(t);
@@ -109,8 +254,12 @@ extend Lower {
             match c.Adts[a].Decl.Value.Body {
                 AdtBody.Struct(fields) => {
                     for i in 0..<fields.Len() {
-                        if fields[i].Name.Name != name { continue; }
-                        if fields[i].Public or c.Sees(self.module, c.Adts[a].Module) { return Ok(i); }
+                        if fields[i].Name.Name != name {
+                            continue;
+                        }
+                        if fields[i].Public or c.Sees(self.module, c.Adts[a].Module) {
+                            return Ok(i);
+                        }
                         return Err(self.Bad(s, "NX-E1308", "el campo `{name}` de `{c.Name(t)}` es privado"));
                     }
                     return Err(self.Bad(s, "NX-E1402", "`{c.Name(t)}` no tiene un campo `{name}`"));

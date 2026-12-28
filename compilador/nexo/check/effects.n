@@ -23,11 +23,19 @@ pub const All: U64 = comptime 31;
 pub const Any: U64 = comptime 7;
 const each: List<U64> = comptime [1, 2, 4, 8, 16];
 
-pub fn Has(m: view U64, b: view U64) -> Bool with no_io { return m.BitAnd(b) != 0; }
+pub fn Has(m: view U64, b: view U64) -> Bool with no_io {
+    return m.BitAnd(b) != 0;
+}
+
 // Lo que hay en `m` y no en `kept`.
-pub fn Less(m: view U64, kept: view U64) -> U64 with no_io { return m.BitAnd(kept.BitNot()); }
+pub fn Less(m: view U64, kept: view U64) -> U64 with no_io {
+    return m.BitAnd(kept.BitNot());
+}
+
 pub fn Does(b: view U64) -> String with no_io {
-    if Has(b, Io) { return "hace entrada o salida"; }
+    if Has(b, Io) {
+        return "hace entrada o salida";
+    }
     return if b == Alloc then "reserva memoria" else if b == Region then "ocupa sitio en una región" else if b == Block then "puede bloquearse" else "puede suspenderse";
 }
 
@@ -48,18 +56,41 @@ pub enum Node {
     // Preparar el trabajo `async` de este sitio. Reserva si su marco sale de la función.
     Frame(Site)
 }
-pub struct Called { pub Who: Node; pub At: Span; }
-pub struct Reason { pub Bits: U64; pub Text: String; pub At: Span; }
+
+pub struct Called {
+    pub Who: Node;
+    pub At: Span;
+}
+
+pub struct Reason {
+    pub Bits: U64;
+    pub Text: String;
+    pub At: Span;
+}
+
 // Lo que hace un cuerpo genérico, sin saber sus tipos. `Frames`: dónde prepara un trabajo `async` cuyo marco se reserva.
-pub struct Draft { pub Bits: U64; pub Calls: List<Called>; pub Why: List<Reason>; pub Frames: List<Site>; }
-pub fn NewDraft() -> Draft with no_io { return Draft(0, [], [], []); }
+pub struct Draft {
+    pub Bits: U64;
+    pub Calls: List<Called>;
+    pub Why: List<Reason>;
+    pub Frames: List<Site>;
+}
+
+pub fn NewDraft() -> Draft with no_io {
+    return Draft(0, [], [], []);
+}
+
 extend Draft {
     // Algo que podría hacer cualquiera de estos efectos.
     pub fn Unknown(self: edit, bits: view U64, at: view Span, why: view String) with no_io {
         let b = bits.BitAnd(All);
-        if b != 0 { self.Bits = self.Bits.BitOr(b); edit self.Why.Push(Reason(b, why, at)); }
+        if b != 0 {
+            self.Bits = self.Bits.BitOr(b);
+            edit self.Why.Push(Reason(b, why, at));
+        }
     }
 }
+
 // Dónde se señala una promesa rota.
 pub enum Where {
     // En la restricción escrita.
@@ -76,140 +107,430 @@ pub enum Where {
     // Una función de `@storage`, y por qué no puede.
     Storage(U32, Span, String)
 }
-pub struct Promise { pub Who: Node; pub Mask: U64; pub At: Where; }
-pub struct Lent { pub Mask: U64; pub At: Where; }
 
-fn IsAdt(c: view Checker, t: view I64, a: view I64) -> Bool { return a >= 0 and c.Types.Adt(t) == a; }
+pub struct Promise {
+    pub Who: Node;
+    pub Mask: U64;
+    pub At: Where;
+}
+
+pub struct Lent {
+    pub Mask: U64;
+    pub At: Where;
+}
+
+fn IsAdt(c: view Checker, t: view I64, a: view I64) -> Bool {
+    return a >= 0 and c.Types.Adt(t) == a;
+}
+
 // Efectos de una instrucción por sí misma, y a quién llama.
 pub fn Of(c: edit Checker, locals: view List<Local>, i: view Inst, to: edit List<Node>) -> U64 with no_io {
     match i {
-        Inst.Push(p, _) or Inst.Extend(p, _) => { let t = hooks.PlaceType(edit c, locals, p); return if IsAdt(c, t, c.Special.Regional) then Region else Alloc; },
-        Inst.Room(_, p, _) => { let t = hooks.PlaceType(edit c, locals, p); return if c.Types.IsList(t) then Alloc else Region; },
-        Inst.MakeRegional(_, _) => { return Region; },
-        Inst.Unique(_) or Inst.Concat(_, _) or Inst.OpenRegion(_, _) or Inst.MakeGen(_, _) => { return Alloc; },
-        Inst.MakeStruct(l, _) => { let t = locals[l].Type; return if IsAdt(c, t, c.Shared) or IsAdt(c, t, c.Special.Common) then Alloc else 0; },
-        Inst.Raw(_, op, _, _) => { return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.Disown then Alloc else 0; },
+        Inst.Push(p, _) or Inst.Extend(p, _) => {
+            let t = hooks.PlaceType(edit c, locals, p);
+            return if IsAdt(c, t, c.Special.Regional) then Region else Alloc;
+        },
+        Inst.Room(_, p, _) => {
+            let t = hooks.PlaceType(edit c, locals, p);
+            return if c.Types.IsList(t) then Alloc else Region;
+        },
+        Inst.MakeRegional(_, _) => {
+            return Region;
+        },
+        Inst.Unique(_) or Inst.Concat(_, _) or Inst.OpenRegion(_, _) or Inst.MakeGen(_, _) => {
+            return Alloc;
+        },
+        Inst.MakeStruct(l, _) => {
+            let t = locals[l].Type;
+            return if IsAdt(c, t, c.Shared) or IsAdt(c, t, c.Special.Common) then Alloc else 0;
+        },
+        Inst.Raw(_, op, _, _) => {
+            return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.Disown then Alloc else 0;
+        },
         // El texto de un String es él mismo.
-        Inst.Format(_, p) => { let t = hooks.PlaceType(edit c, locals, p); return if c.Types.HasParam(t) or c.IsDyn(t) then Any else if t == types.Text then 0 else Alloc; },
-        Inst.Print(p) => { let t = hooks.PlaceType(edit c, locals, p); return if c.Types.HasParam(t) then Any else Io; },
+        Inst.Format(_, p) => {
+            let t = hooks.PlaceType(edit c, locals, p);
+            return if c.Types.HasParam(t) or c.IsDyn(t) then Any else if t == types.Text then 0 else Alloc;
+        },
+        Inst.Print(p) => {
+            let t = hooks.PlaceType(edit c, locals, p);
+            return if c.Types.HasParam(t) then Any else Io;
+        },
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
-        Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => { let t = hooks.PlaceType(edit c, locals, p); return if c.Types.HasParam(t) then Alloc else 0; },
-        Inst.MakeList(_, v) => { return if v.IsEmpty() then 0 else Alloc; },
-        Inst.Copy(l, _) => { return if Deep(edit c, locals[l].Type) then Alloc else 0; },
+        Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => {
+            let t = hooks.PlaceType(edit c, locals, p);
+            return if c.Types.HasParam(t) then Alloc else 0;
+        },
+        Inst.MakeList(_, v) => {
+            return if v.IsEmpty() then 0 else Alloc;
+        },
+        Inst.Copy(l, _) => {
+            return if Deep(edit c, locals[l].Type) then Alloc else 0;
+        },
         // Avanzar un generador ejecuta su cuerpo.
-        Inst.Next(_, p) => { let t = hooks.PlaceType(edit c, locals, p); match c.Types.All[t] { Ty.Gen(g, _) => { edit to.Push(Node.Made(g)); }, _ => {} } return Suspend; },
-        Inst.Yield(_) => { return Suspend; },
-        Inst.MakeFuture(_, _, _, cell) => { return if cell >= 0 then 0 else Alloc; },
-        Inst.Runs(f, waits, may) => { if f >= 0 { edit to.Push(Node.Made(f)); } let none: U64 = 0; return (if f >= 0 then none else may).BitOr(if waits then Suspend else none); },
-        Inst.Lock(_, _) => { return Block; },
-        Inst.Drop(p) => { return Dropped(edit c, locals, p, edit to); },
-        Inst.Call(_, g, _) => { edit to.Push(Node.Made(g)); return 0; },
+        Inst.Next(_, p) => {
+            let t = hooks.PlaceType(edit c, locals, p);
+            match c.Types.All[t] {
+                Ty.Gen(g, _) => {
+                    edit to.Push(Node.Made(g));
+                },
+                _ => {}
+            }
+            return Suspend;
+        },
+        Inst.Yield(_) => {
+            return Suspend;
+        },
+        Inst.MakeFuture(_, _, _, cell) => {
+            return if cell >= 0 then 0 else Alloc;
+        },
+        Inst.Runs(f, waits, may) => {
+            if f >= 0 {
+                edit to.Push(Node.Made(f));
+            }
+            let none: U64 = 0;
+            return (if f >= 0 then none else may).BitOr(if waits then Suspend else none);
+        },
+        Inst.Lock(_, _) => {
+            return Block;
+        },
+        Inst.Drop(p) => {
+            return Dropped(edit c, locals, p, edit to);
+        },
+        Inst.Call(_, g, _) => {
+            edit to.Push(Node.Made(g));
+            return 0;
+        },
         // Lo que diga su contrato: en un `unsafe mod` se cree lo que está escrito.
-        Inst.CallC(_, f, _) => { return Less(Any, if f >= 0 and f < c.Kept.Len() then c.Kept[f] else 0); },
-        Inst.CallExt(l, n, _) => { return Outside(c, n, locals[l].Type); },
-        _ => { return 0; }
+        Inst.CallC(_, f, _) => {
+            return Less(Any, if f >= 0 and f < c.Kept.Len() then c.Kept[f] else 0);
+        },
+        Inst.CallExt(l, n, _) => {
+            return Outside(c, n, locals[l].Type);
+        },
+        _ => {
+            return 0;
+        }
     }
 }
+
 fn Dropped(c: edit Checker, locals: view List<Local>, p: view Place, to: edit List<Node>) -> U64 {
     let f = LeftOpen(c, locals, p);
-    if f >= 0 { edit to.Push(Node.Made(f)); return 0; }
+    if f >= 0 {
+        edit to.Push(Node.Made(f));
+        return 0;
+    }
     let t = hooks.PlaceType(edit c, locals, p);
     match c.Types.All[t] {
         // El marco: lo que tenía se suelta antes, parte por parte.
-        Ty.Gen(g, _) => { if g < c.Funcs.Len() and not c.Funcs[g].IsEmpty() and c.Funcs[g][0].Result >= 0 { return 0; } },
+        Ty.Gen(g, _) => {
+            if g < c.Funcs.Len() and not c.Funcs[g].IsEmpty() and c.Funcs[g][0].Result >= 0 {
+                return 0;
+            }
+        },
         // En un marco que se suelta a medias puede haber empezado: es cancelarlo. En lo demás, nadie lo ha avanzado todavía.
-        Ty.Future(_, _, x) => { if not x.IsEmpty() { match c.Types.All[locals[p.Base].Type] { Ty.Gen(_, _) => { return Less(Any, x[2].BitAnd(x[3])); }, _ => {} } } },
+        Ty.Future(_, _, x) => {
+            if not x.IsEmpty() {
+                match c.Types.All[locals[p.Base].Type] {
+                    Ty.Gen(_, _) => {
+                        return Less(Any, x[2].BitAnd(x[3]));
+                    },
+                    _ => {}
+                }
+            }
+        },
         _ => {}
     }
     var seen: Map<I64, Bool> = NewMap();
     return Closing(edit c, t, edit seen, edit to);
 }
-fn Begins(n: view String, starts: view List<String>) -> Bool { for p in starts { if n.StartsWith(p) { return true; } } return false; }
+
+fn Begins(n: view String, starts: view List<String>) -> Bool {
+    for p in starts {
+        if n.StartsWith(p) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Lo que hace una función de la biblioteca escrita fuera de Nexo, que devuelve un `ret`.
 pub fn Outside(c: view Checker, n: view String, ret: view I64) -> U64 with no_io {
-    match RawOf(n) { Some(op) => { return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.Disown then Alloc else 0; }, None => {} }
+    match RawOf(n) {
+        Some(op) => {
+            return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.Disown then Alloc else 0;
+        },
+        None => {}
+    }
     let own = n == "process_id" or n == "process_own";
     var e: U64 = 0;
     // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-    if Begins(n, ["fs_", "file_", "dir_", "net_", "env_", "process_"]) and not own or ["task_open", "task_new", "task_send", "task_hire", "task_alarm", "text_append", "list_append", "list_room", "text_room", "text_add_bytes", "console_take", "cli_arg"].Contains(n) { e = Alloc; }
-    if c.Threads and ["task_next", "task_wake", "task_stop", "task_end", "task_settle", "task_close"].Contains(n) { e = Alloc; }
-    if Begins(n, ["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e = e.BitOr(Io); }
-    if Begins(n, ["console_fill", "fs_", "file_", "dir_", "net_", "process_", "mock_blocking", "task_send"]) and not own { e = e.BitOr(Block); }
-    let made = match c.Types.All[ret] { Ty.String or Ty.List(_) or Ty.Adt(_, _) or Ty.Gen(_, _) => { value: true; }, _ => { value: false; } };
+    if Begins(n, ["fs_", "file_", "dir_", "net_", "env_", "process_"]) and not own or ["task_open", "task_new", "task_send", "task_hire", "task_alarm", "text_append", "list_append", "list_room", "text_room", "text_add_bytes", "console_take", "cli_arg"].Contains(n) {
+        e = Alloc;
+    }
+    if c.Threads and ["task_next", "task_wake", "task_stop", "task_end", "task_settle", "task_close"].Contains(n) {
+        e = Alloc;
+    }
+    if Begins(n, ["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) {
+        e = e.BitOr(Io);
+    }
+    if Begins(n, ["console_fill", "fs_", "file_", "dir_", "net_", "process_", "mock_blocking", "task_send"]) and not own {
+        e = e.BitOr(Block);
+    }
+    let made = match c.Types.All[ret] {
+        Ty.String or Ty.List(_) or Ty.Adt(_, _) or Ty.Gen(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
     return if made or n.Contains("read") then e.BitOr(Alloc) else e;
 }
+
 // La operación que hay detrás de una función `@extern` de `std/mem.n`: `src/raw.rs`.
 pub fn RawOf(n: view String) -> Option<RawOp> with no_io {
     return match n {
-        "mem_none" => { value: Some(RawOp.Empty); }, "mem_reserve" => { value: Some(RawOp.Reserve); }, "mem_resize" => { value: Some(RawOp.Resize); }, "mem_free" => { value: Some(RawOp.Release); },
-        "mem_capacity" => { value: Some(RawOp.Capacity); }, "mem_is_live" => { value: Some(RawOp.IsLive); }, "mem_filled" => { value: Some(RawOp.Filled); }, "mem_init" => { value: Some(RawOp.Init); },
-        "mem_take" => { value: Some(RawOp.Take); }, "mem_source" => { value: Some(RawOp.Source); }, "mem_mark" => { value: Some(RawOp.Mark); }, "mem_size" => { value: Some(RawOp.Size); },
-        "mem_align" => { value: Some(RawOp.Align); }, "mem_offset" => { value: Some(RawOp.Offset(0)); }, "mem_disown" => { value: Some(RawOp.Disown); }, "mem_age" => { value: Some(RawOp.Age); },
-        "mem_adopt" => { value: Some(RawOp.Adopt); }, "mem_look" => { value: Some(RawOp.Lend(false)); }, "mem_open" => { value: Some(RawOp.Lend(true)); }, "mem_looked" => { value: Some(RawOp.Return(false)); },
-        "mem_opened" => { value: Some(RawOp.Return(true)); }, "atomic_load" => { value: Some(RawOp.AtomLoad); }, "atomic_store" => { value: Some(RawOp.AtomStore); }, "atomic_cas" => { value: Some(RawOp.AtomCas); },
-        "atomic_add" => { value: Some(RawOp.AtomAdd); }, "atomic_sub" => { value: Some(RawOp.AtomSub); }, "atomic_fence" => { value: Some(RawOp.Fence); },
-        _ => { value: None; }
+        "mem_none" => {
+            value: Some(RawOp.Empty);
+        },
+        "mem_reserve" => {
+            value: Some(RawOp.Reserve);
+        },
+        "mem_resize" => {
+            value: Some(RawOp.Resize);
+        },
+        "mem_free" => {
+            value: Some(RawOp.Release);
+        },
+        "mem_capacity" => {
+            value: Some(RawOp.Capacity);
+        },
+        "mem_is_live" => {
+            value: Some(RawOp.IsLive);
+        },
+        "mem_filled" => {
+            value: Some(RawOp.Filled);
+        },
+        "mem_init" => {
+            value: Some(RawOp.Init);
+        },
+        "mem_take" => {
+            value: Some(RawOp.Take);
+        },
+        "mem_source" => {
+            value: Some(RawOp.Source);
+        },
+        "mem_mark" => {
+            value: Some(RawOp.Mark);
+        },
+        "mem_size" => {
+            value: Some(RawOp.Size);
+        },
+        "mem_align" => {
+            value: Some(RawOp.Align);
+        },
+        "mem_offset" => {
+            value: Some(RawOp.Offset(0));
+        },
+        "mem_disown" => {
+            value: Some(RawOp.Disown);
+        },
+        "mem_age" => {
+            value: Some(RawOp.Age);
+        },
+        "mem_adopt" => {
+            value: Some(RawOp.Adopt);
+        },
+        "mem_look" => {
+            value: Some(RawOp.Lend(false));
+        },
+        "mem_open" => {
+            value: Some(RawOp.Lend(true));
+        },
+        "mem_looked" => {
+            value: Some(RawOp.Return(false));
+        },
+        "mem_opened" => {
+            value: Some(RawOp.Return(true));
+        },
+        "atomic_load" => {
+            value: Some(RawOp.AtomLoad);
+        },
+        "atomic_store" => {
+            value: Some(RawOp.AtomStore);
+        },
+        "atomic_cas" => {
+            value: Some(RawOp.AtomCas);
+        },
+        "atomic_add" => {
+            value: Some(RawOp.AtomAdd);
+        },
+        "atomic_sub" => {
+            value: Some(RawOp.AtomSub);
+        },
+        "atomic_fence" => {
+            value: Some(RawOp.Fence);
+        },
+        _ => {
+            value: None;
+        }
     };
 }
+
 // Al soltar el marco de una función `async`: lo que suelta el trabajo al que esperaba, si se sabe cuál es. O -1.
 pub fn LeftOpen(c: view Checker, locals: view List<Local>, p: view Place) -> I64 with no_io {
-    if p.Proj.Len() != 1 { return -1; }
-    let field = match p.Proj[0] { Proj.Field(i) => { value: i; }, _ => { value: -1; } };
-    let f = match c.Types.All[locals[p.Base].Type] { Ty.Gen(g, _) => { value: g; }, _ => { value: -1; } };
-    if field < 0 or f < 0 or c.Funcs[f].IsEmpty() { return -1; }
+    if p.Proj.Len() != 1 {
+        return -1;
+    }
+    let field = match p.Proj[0] {
+        Proj.Field(i) => {
+            value: i;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+    let f = match c.Types.All[locals[p.Base].Type] {
+        Ty.Gen(g, _) => {
+            value: g;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+    if field < 0 or f < 0 or c.Funcs[f].IsEmpty() {
+        return -1;
+    }
     var made = -1;
     for x in c.Funcs[f][0].Code {
-        if x.Dst() != field { continue; }
-        let g = match x { Inst.MakeFuture(_, g, _, _) => { value: g; }, _ => { value: -2; } };
-        if g < 0 or made >= 0 and g != made { return -1; }
+        if x.Dst() != field {
+            continue;
+        }
+        let g = match x {
+            Inst.MakeFuture(_, g, _, _) => {
+                value: g;
+            },
+            _ => {
+                value: -2;
+            }
+        };
+        if g < 0 or made >= 0 and g != made {
+            return -1;
+        }
         made = g;
     }
     return if made < 0 or made >= c.Funcs.Len() or c.Funcs[made].IsEmpty() then -1 else c.Funcs[made][0].Closer;
 }
+
 // Lo que puede pasar al cerrar un valor de tipo `t`.
 pub fn Closing(c: edit Checker, t: view I64, seen: edit Map<I64, Bool>, to: edit List<Node>) -> U64 with no_io {
-    if seen.Has(t) { return 0; }
+    if seen.Has(t) {
+        return 0;
+    }
     edit seen.Set(t, true);
     var inner: List<I64> = [];
     let ty = c.Types.All[t];
     match ty {
-        Ty.Resource(n) => { return if n == "MockBlockingResource" then Io.BitOr(Block) else Io; },
+        Ty.Resource(n) => {
+            return if n == "MockBlockingResource" then Io.BitOr(Block) else Io;
+        },
         Ty.Dyn(_) or Ty.Param(_, _) or Ty.Assoc(_, _, _, _) => {
             // Cuando el programa ya está entero, cerrarlo es una llamada, y se cuenta allí.
-            if c.Physical and c.IsDyn(t) or edit c.Copyable(t) { return 0; }
+            if c.Physical and c.IsDyn(t) or edit c.Copyable(t) {
+                return 0;
+            }
             return Less(Any, (edit c.CallRest(t))[2]);
         },
         // Sin contrato no se sabe hasta dónde llegó ni qué tiene abierto.
-        Ty.Future(_, _, x) => { return if x.IsEmpty() then Any else Less(Any, x[3]); },
-        Ty.List(e) => { inner = [e]; },
-        Ty.Closure(i) => { for x in c.Closures[i].Caps { if x.Mode == CapMode.Own { edit inner.Push(x.Type); } } },
-        Ty.Gen(g, _) => { if g < c.Funcs.Len() and not c.Funcs[g].IsEmpty() { for l in c.Funcs[g][0].Locals { if not l.IsRef { edit inner.Push(l.Type); } } } },
+        Ty.Future(_, _, x) => {
+            return if x.IsEmpty() then Any else Less(Any, x[3]);
+        },
+        Ty.List(e) => {
+            inner = [e];
+        },
+        Ty.Closure(i) => {
+            for x in c.Closures[i].Caps {
+                if x.Mode == CapMode.Own {
+                    edit inner.Push(x.Type);
+                }
+            }
+        },
+        Ty.Gen(g, _) => {
+            if g < c.Funcs.Len() and not c.Funcs[g].IsEmpty() {
+                for l in c.Funcs[g][0].Locals {
+                    if not l.IsRef {
+                        edit inner.Push(l.Type);
+                    }
+                }
+            }
+        },
         Ty.Adt(a, args) => {
             // Lo cierra una función de C.
-            match c.Adts[a].Decl.Value.Body { AdtBody.Handle(close) => { return if close.IsSome() then Any else 0; }, _ => {} }
-            if c.IsSlice(t) { return 0; }
-            match hooks.Closer(edit c, t) { Some(f) => { edit to.Push(f); }, None => {} }
-            for v in 0..<c.Adts[a].Parts.Len() { edit inner.Append(edit c.Parts(a, args, v)); }
+            match c.Adts[a].Decl.Value.Body {
+                AdtBody.Handle(close) => {
+                    return if close.IsSome() then Any else 0;
+                },
+                _ => {}
+            }
+            if c.IsSlice(t) {
+                return 0;
+            }
+            match hooks.Closer(edit c, t) {
+                Some(f) => {
+                    edit to.Push(f);
+                },
+                None => {}
+            }
+            for v in 0..<c.Adts[a].Parts.Len() {
+                edit inner.Append(edit c.Parts(a, args, v));
+            }
         },
-        _ => { return 0; }
+        _ => {
+            return 0;
+        }
     }
     var e: U64 = 0;
-    for x in inner { e = e.BitOr(Closing(edit c, x, edit seen, edit to)); }
+    for x in inner {
+        e = e.BitOr(Closing(edit c, x, edit seen, edit to));
+    }
     return e;
 }
+
 pub fn TargetsOf(f: view Func) -> List<Bool> with no_io {
     var out = FillList(false, f.Code.Len() + 1);
-    for i in f.Code { match i { Inst.Jump(t) => { out[t] = true; }, Inst.Br(_, a, b) => { out[a] = true; out[b] = true; }, _ => {} } }
+    for i in f.Code {
+        match i {
+            Inst.Jump(t) => {
+                out[t] = true;
+            },
+            Inst.Br(_, a, b) => {
+                out[a] = true;
+                out[b] = true;
+            },
+            _ => {}
+        }
+    }
     return out;
 }
+
 fn Quiet(c: edit Checker, f: view Func, i: view Inst) -> Bool {
     match i {
-        Inst.Const(_, _) or Inst.Concat(_, _) or Inst.Format(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Len(_, _) or Inst.Tag(_, _) or Inst.Ref(_, _) => { return true; },
-        Inst.Copy(l, _) => { return not Deep(edit c, f.Locals[l].Type); },
-        Inst.Drop(p) => { return p.Proj.IsEmpty() and f.Locals[p.Base].Type == types.Text; },
-        _ => { return false; }
+        Inst.Const(_, _) or Inst.Concat(_, _) or Inst.Format(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Len(_, _) or Inst.Tag(_, _) or Inst.Ref(_, _) => {
+            return true;
+        },
+        Inst.Copy(l, _) => {
+            return not Deep(edit c, f.Locals[l].Type);
+        },
+        Inst.Drop(p) => {
+            return p.Proj.IsEmpty() and f.Locals[p.Base].Type == types.Text;
+        },
+        _ => {
+            return false;
+        }
     }
 }
+
 // Instrucciones que solo preparan el mensaje de un fallo: ahí ya no se promete nada.
 pub fn Doomed(c: edit Checker, f: view Func) -> List<Bool> with no_io {
     let target = TargetsOf(f);
@@ -219,13 +540,17 @@ pub fn Doomed(c: edit Checker, f: view Func) -> List<Bool> with no_io {
             Inst.Fault(_) => {
                 var k = n;
                 out[k] = true;
-                while k > 0 and not target[k] and Quiet(edit c, f, f.Code[k - 1]) { k -= 1; out[k] = true; }
+                while k > 0 and not target[k] and Quiet(edit c, f, f.Code[k - 1]) {
+                    k -= 1;
+                    out[k] = true;
+                }
             },
             _ => {}
         }
     }
     return out;
 }
+
 // Los efectos que un cuerpo genérico tiene por sí mismo, sin contar lo que llama.
 pub fn OwnEffects(c: edit Checker, given: view Func, draft: edit Draft) with no_io {
     var f = given;
@@ -233,46 +558,106 @@ pub fn OwnEffects(c: edit Checker, given: view Func, draft: edit Draft) with no_
     frames.Draft(c, edit f);
     let dead = Doomed(edit c, f);
     for k in 0..<f.Code.Len() {
-        if dead[k] { continue; }
+        if dead[k] {
+            continue;
+        }
         var to: List<Node> = [];
         let e = Of(edit c, f.Locals, f.Code[k], edit to);
         let at = Span(f.Locs[k].Start, f.Locs[k].End);
-        match f.Code[k] { Inst.MakeFuture(_, _, _, cell) => { if cell < 0 { edit draft.Frames.Push(Site(f.Locs[k].File, at.Start, at.End)); } }, _ => {} }
-        for n in to { match n { Node.Made(_) => {}, _ => { edit draft.Calls.Push(Called(n, at)); } } }
+        match f.Code[k] {
+            Inst.MakeFuture(_, _, _, cell) => {
+                if cell < 0 {
+                    edit draft.Frames.Push(Site(f.Locs[k].File, at.Start, at.End));
+                }
+            },
+            _ => {}
+        }
+        for n in to {
+            match n {
+                Node.Made(_) => {},
+                _ => {
+                    edit draft.Calls.Push(Called(n, at));
+                }
+            }
+        }
         let t = Subject(edit c, f.Locals, f.Code[k]);
         if t >= 0 and e != 0 and (c.Types.HasParam(t) or c.HasDyn(t)) {
             let n = c.Name(t);
             let why = match f.Code[k] {
-                Inst.Drop(_) => { value: if (edit c.CallableAs(t)).IsSome() then "suelta un `{n}`, y no se sabe qué hace al soltarse: pídelo en su cota con `drop(…)`, o recíbelo con `view`" else "cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`"; },
-                Inst.Copy(_, _) => { value: "copia un `{n}`, que puede reservar memoria"; },
-                Inst.Format(_, _) or Inst.Print(_) => { value: "muestra un `{n}` con el código de su tipo"; },
-                _ => { value: "compara un `{n}` con el código de su tipo"; }
+                Inst.Drop(_) => {
+                    value: if (edit c.CallableAs(t)).IsSome() then "suelta un `{n}`, y no se sabe qué hace al soltarse: pídelo en su cota con `drop(…)`, o recíbelo con `view`" else "cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`";
+                },
+                Inst.Copy(_, _) => {
+                    value: "copia un `{n}`, que puede reservar memoria";
+                },
+                Inst.Format(_, _) or Inst.Print(_) => {
+                    value: "muestra un `{n}` con el código de su tipo";
+                },
+                _ => {
+                    value: "compara un `{n}` con el código de su tipo";
+                }
             };
             edit draft.Unknown(e, at, why);
-        } else { draft.Bits = draft.Bits.BitOr(e); }
+        } else {
+            draft.Bits = draft.Bits.BitOr(e);
+        }
     }
 }
+
 // El valor cuyo tipo decide qué hace la instrucción. O -1.
 pub fn Subject(c: edit Checker, locals: view List<Local>, i: view Inst) -> I64 with no_io {
     match i {
-        Inst.Drop(p) or Inst.Format(_, p) or Inst.Print(p) or Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => { return hooks.PlaceType(edit c, locals, p); },
-        Inst.Copy(l, _) => { return locals[l].Type; },
-        _ => { return -1; }
+        Inst.Drop(p) or Inst.Format(_, p) or Inst.Print(p) or Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => {
+            return hooks.PlaceType(edit c, locals, p);
+        },
+        Inst.Copy(l, _) => {
+            return locals[l].Type;
+        },
+        _ => {
+            return -1;
+        }
     }
 }
-pub struct Heard { pub Who: Node; pub At: Loc; }
+
+pub struct Heard {
+    pub Who: Node;
+    pub At: Loc;
+}
+
 // Lo que hacen las instrucciones desde `from`, dentro de una guarda. `Bits` es 0 si nada.
-pub struct Guarded { pub Bits: U64; pub At: Loc; pub Calls: List<Heard>; }
+pub struct Guarded {
+    pub Bits: U64;
+    pub At: Loc;
+    pub Calls: List<Heard>;
+}
+
 pub fn Guard(c: edit Checker, locals: view List<Local>, code: view List<Inst>, locs: view List<Loc>, from: view I64) -> Guarded with no_io {
     var out = Guarded(0, Loc(0, 0, 0), []);
     for k in from..<code.Len() {
         var to: List<Node> = [];
         var e = Of(edit c, locals, code[k], edit to);
         // Con qué compara un `T` se mira al saber su tipo.
-        let t = match code[k] { Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => { value: hooks.PlaceType(edit c, locals, p); }, Inst.Copy(l, _) => { value: locals[l].Type; }, _ => { value: types.Unit; } };
-        if c.Types.HasParam(t) { e = 0; }
-        if e != 0 and out.Bits == 0 { out.Bits = e; out.At = locs[k]; }
-        for g in to { edit out.Calls.Push(Heard(g, locs[k])); }
+        let t = match code[k] {
+            Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => {
+                value: hooks.PlaceType(edit c, locals, p);
+            },
+            Inst.Copy(l, _) => {
+                value: locals[l].Type;
+            },
+            _ => {
+                value: types.Unit;
+            }
+        };
+        if c.Types.HasParam(t) {
+            e = 0;
+        }
+        if e != 0 and out.Bits == 0 {
+            out.Bits = e;
+            out.At = locs[k];
+        }
+        for g in to {
+            edit out.Calls.Push(Heard(g, locs[k]));
+        }
     }
     return out;
 }
@@ -280,18 +665,40 @@ pub fn Guard(c: edit Checker, locals: view List<Local>, code: view List<Inst>, l
 // ---- Todo el programa ----
 
 @derive(PartialEq, Hash)
-struct First { Fn: I64; Bit: U64; }
-// `All`: lo que hace cada función, con lo que hacen las que llama. `Drafts`: lo mismo, de cada definición genérica.
-pub struct Effects { Own: List<U64>; Firsts: Map<First, Loc>; Calls: List<List<I64>>; pub All: List<U64>; pub Drafts: Map<Node, U64>; Frames: Map<Site, Bool>; }
+struct First {
+    Fn: I64;
+    bit: U64;
+}
 
-fn Quoted(s: view String) -> String { return if s.StartsWith("closure#") then "una closure" else "`{s}`"; }
+// `All`: lo que hace cada función, con lo que hacen las que llama. `Drafts`: lo mismo, de cada definición genérica.
+pub struct Effects {
+    own: List<U64>;
+    firsts: Map<First, Loc>;
+    calls: List<List<I64>>;
+    pub All: List<U64>;
+    pub Drafts: Map<Node, U64>;
+    frames: Map<Site, Bool>;
+}
+
+fn Quoted(s: view String) -> String {
+    return if s.StartsWith("closure#") then "una closure" else "`{s}`";
+}
+
 extend Effects {
     pub fn Of(self: view, c: view Checker, n: view Node) -> U64 with no_io {
         match n {
-            Node.Bits(b) => { return b; },
-            Node.Frame(s) => { return if self.Frames.Has(s) then Alloc else 0; },
-            Node.Asked(f) => { return Less(All, types.MaskOf(c.Fns[f].Decl.Value.With)); },
-            Node.Made(f) => { return if f < self.All.Len() then self.All[f] else 0; },
+            Node.Bits(b) => {
+                return b;
+            },
+            Node.Frame(s) => {
+                return if self.frames.Has(s) then Alloc else 0;
+            },
+            Node.Asked(f) => {
+                return Less(All, types.MaskOf(c.Fns[f].Decl.Value.With));
+            },
+            Node.Made(f) => {
+                return if f < self.All.Len() then self.All[f] else 0;
+            },
             _ => {}
         }
         let f = self.Concrete(c, n);
@@ -300,19 +707,38 @@ extend Effects {
     // La función concreta que es, o -1.
     fn Concrete(self: view, c: view Checker, n: view Node) -> I64 {
         match n {
-            Node.Made(f) => { return f; },
-            Node.Closure(i) => { let f = c.Closures[i].Func; return if f >= 0 and f < self.All.Len() then f else -1; },
-            Node.Fn(f) => { return if self.Drafts.Has(n) then -1 else c.Instances.GetOr(Instance(f, []), -1); },
-            _ => { return -1; }
+            Node.Made(f) => {
+                return f;
+            },
+            Node.Closure(i) => {
+                let f = c.Closures[i].Func;
+                return if f >= 0 and f < self.All.Len() then f else -1;
+            },
+            Node.Fn(f) => {
+                return if self.Drafts.Has(n) then -1 else c.Instances.GetOr(Instance(f, []), -1);
+            },
+            _ => {
+                return -1;
+            }
         }
     }
     fn Name(self: view, c: view Checker, n: view Node) -> String {
         match n {
-            Node.Made(f) => { return if c.Funcs[f].IsEmpty() then "" else Quoted(c.Funcs[f][0].Name); },
-            Node.Fn(f) => { return "`{c.Fns[f].Prefix}{c.Fns[f].Decl.Value.Name.Name}`"; },
-            Node.Closure(_) => { return "una closure"; },
-            Node.Asked(f) => { return "`{c.Traits[c.TraitFor(f)].Name}.{c.Fns[f].Decl.Value.Name.Name}`"; },
-            _ => { return "lo que recibe"; }
+            Node.Made(f) => {
+                return if c.Funcs[f].IsEmpty() then "" else Quoted(c.Funcs[f][0].Name);
+            },
+            Node.Fn(f) => {
+                return "`{c.Fns[f].Prefix}{c.Fns[f].Decl.Value.Name.Name}`";
+            },
+            Node.Closure(_) => {
+                return "una closure";
+            },
+            Node.Asked(f) => {
+                return "`{c.Traits[c.TraitFor(f)].Name}.{c.Fns[f].Decl.Value.Name.Name}`";
+            },
+            _ => {
+                return "lo que recibe";
+            }
         }
     }
     // El camino hasta quien tiene el efecto: «llama a `B`, que llama a `C`, que reserva memoria en x.n:3».
@@ -321,28 +747,59 @@ extend Effects {
         var seen: Map<Node, Bool> = NewMap();
         var k = 0;
         while k < queue.Len() {
-            let n = queue[k].Who;
-            let path = queue[k].Path;
+            let n = queue[k].who;
+            let path = queue[k].path;
             k += 1;
-            if seen.Has(n) { continue; }
+            if seen.Has(n) {
+                continue;
+            }
             edit seen.Set(n, true);
-            match n { Node.Asked(_) => { return "espera a {self.Name(c, n)}, y ese trait no lo promete: escríbelo en su firma con `with`"; }, _ => {} }
+            match n {
+                Node.Asked(_) => {
+                    return "espera a {self.Name(c, n)}, y ese trait no lo promete: escríbelo en su firma con `with`";
+                },
+                _ => {}
+            }
             let f = self.Concrete(c, n);
             if f >= 0 {
-                match dynamic.Dispatched(c, f) { Some(d) => { return Linked(path, d.Why); }, None => {} }
-                if Has(self.Own[f], b) { return Linked(path, self.Here(c, f, b)); }
-                for g in self.Calls[f] {
-                    if not Has(self.All[g], b) { continue; }
-                    match dynamic.Dispatched(c, g) { Some(d) => { return Linked(path, d.Why); }, None => {} }
+                match dynamic.Dispatched(c, f) {
+                    Some(d) => {
+                        return Linked(path, d.Why);
+                    },
+                    None => {}
+                }
+                if Has(self.own[f], b) {
+                    return Linked(path, self.Here(c, f, b));
+                }
+                for g in self.calls[f] {
+                    if not Has(self.All[g], b) {
+                        continue;
+                    }
+                    match dynamic.Dispatched(c, g) {
+                        Some(d) => {
+                            return Linked(path, d.Why);
+                        },
+                        None => {}
+                    }
                     edit queue.Push(Way(Node.Made(g), Linked(path, "llama a {self.Name(c, Node.Made(g))}")));
                 }
                 continue;
             }
             match c.Drafts.Get(n) {
                 Some(d) => {
-                    for w in d.Why { if Has(w.Bits, b) { return Linked(path, w.Text); } }
-                    if Has(d.Bits, b) { return Linked(path, Does(b)); }
-                    for g in d.Calls { if Has(self.Of(c, g.Who), b) { edit queue.Push(Way(g.Who, Linked(path, "llama a {self.Name(c, g.Who)}"))); } }
+                    for w in d.Why {
+                        if Has(w.Bits, b) {
+                            return Linked(path, w.Text);
+                        }
+                    }
+                    if Has(d.Bits, b) {
+                        return Linked(path, Does(b));
+                    }
+                    for g in d.Calls {
+                        if Has(self.Of(c, g.Who), b) {
+                            edit queue.Push(Way(g.Who, Linked(path, "llama a {self.Name(c, g.Who)}")));
+                        }
+                    }
                 },
                 None => {}
             }
@@ -351,32 +808,75 @@ extend Effects {
     }
     // Lo que tiene el efecto en `f`, y dónde.
     fn Here(self: view, c: view Checker, f: view I64, b: view U64) -> String {
-        let at = self.Firsts.GetOr(First(f, b), Loc(0, 0, 0));
+        let at = self.firsts.GetOr(First(f, b), Loc(0, 0, 0));
         let file = c.Files[I64(at.File)];
         let place = if at.End > 0 and not file.Name.StartsWith("std/") then " en {file.Name}:{diag.Row(file.Text, at.Start)}" else "";
         if not c.Funcs[f].IsEmpty() {
             let code = c.Funcs[f][0].Code;
             let locs = c.Funcs[f][0].Locs;
             for k in 0..<code.Len() {
-                if locs[k] != at { continue; }
+                if locs[k] != at {
+                    continue;
+                }
                 match code[k] {
-                    Inst.Runs(g, _, _) => { if g < 0 { return "{hired}{place}"; } },
+                    Inst.Runs(g, _, _) => {
+                        if g < 0 {
+                            return "{hired}{place}";
+                        }
+                    },
                     // Un trabajo recibido: sin contrato no se sabe qué hace, y con él, puede hacer lo que no prometa.
-                    Inst.Drop(p) => { if p.Proj.IsEmpty() { match c.Types.All[c.Funcs[f][0].Locals[p.Base].Type] { Ty.Future(_, _, _) => { return "{left}{place}"; }, _ => {} } } },
+                    Inst.Drop(p) => {
+                        if p.Proj.IsEmpty() {
+                            match c.Types.All[c.Funcs[f][0].Locals[p.Base].Type] {
+                                Ty.Future(_, _, _) => {
+                                    return "{left}{place}";
+                                },
+                                _ => {}
+                            }
+                        }
+                    },
                     _ => {}
                 }
             }
             if b == Alloc {
                 // El marco de un trabajo que no se queda donde se prepara: `frames.n`.
-                for k in 0..<code.Len() { if locs[k] == at { match code[k] { Inst.MakeFuture(_, g, _, cell) => { if cell < 0 { return "{framed} {self.Name(c, Node.Made(g))}{place}"; } }, _ => {} } } }
-                for k in 0..<code.Len() { if locs[k] == at { match code[k] { Inst.Unique(_) => { return "{unshares}{place}"; }, _ => {} } } }
+                for k in 0..<code.Len() {
+                    if locs[k] == at {
+                        match code[k] {
+                            Inst.MakeFuture(_, g, _, cell) => {
+                                if cell < 0 {
+                                    return "{framed} {self.Name(c, Node.Made(g))}{place}";
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                }
+                for k in 0..<code.Len() {
+                    if locs[k] == at {
+                        match code[k] {
+                            Inst.Unique(_) => {
+                                return "{unshares}{place}";
+                            },
+                            _ => {}
+                        }
+                    }
+                }
             }
         }
         return "{Does(b)}{place}";
     }
 }
-struct Way { Who: Node; Path: String; }
-fn Linked(path: view String, x: view String) -> String { return if path.IsEmpty() then x else "{path}, que {x}"; }
+
+struct Way {
+    who: Node;
+    path: String;
+}
+
+fn Linked(path: view String, x: view String) -> String {
+    return if path.IsEmpty() then x else "{path}, que {x}";
+}
+
 const hired: String = comptime "hace un trabajo recibido, y su tipo no lo promete: pídelo con `resume(…)` en `(Future<…> with {{…}})`";
 const left: String = comptime "suelta un trabajo recibido, y su tipo no lo promete: pídelo con `drop(…)` en `(Future<…> with {{…}})`";
 const framed: String = comptime "reserva el marco de";
@@ -386,7 +886,13 @@ const unshares: String = comptime "abre con `PrepareUnique` algo compartido, que
 pub fn Measure(c: edit Checker) -> Effects with no_io {
     // Una constante se calcula al compilar: usarla solo cuesta montar otra vez su valor. 0: no lo es; 1: lo es; 2: y reserva.
     var fixed = FillList(0, c.Funcs.Len());
-    for k in 0..<c.Consts.Len() { let f = c.Consts[k].Func; if f >= 0 { let t = c.Consts[k].Type; fixed[f] = if Builds(edit c, t) then 2 else 1; } }
+    for k in 0..<c.Consts.Len() {
+        let f = c.Consts[k].Func;
+        if f >= 0 {
+            let t = c.Consts[k].Type;
+            fixed[f] = if Builds(edit c, t) then 2 else 1;
+        }
+    }
     var fx = Effects([], NewMap(), [], [], NewMap(), NewMap());
     for k in 0..<c.Funcs.Len() {
         var e: U64 = 0;
@@ -395,49 +901,104 @@ pub fn Measure(c: edit Checker) -> Effects with no_io {
             let f = c.Funcs[k][0];
             let dead = Doomed(edit c, f);
             for n in 0..<f.Code.Len() {
-                if dead[n] { continue; }
-                match f.Code[n] { Inst.MakeFuture(_, _, _, cell) => { if cell < 0 { edit fx.Frames.Set(Site(f.Locs[n].File, f.Locs[n].Start, f.Locs[n].End), true); } }, _ => {} }
+                if dead[n] {
+                    continue;
+                }
+                match f.Code[n] {
+                    Inst.MakeFuture(_, _, _, cell) => {
+                        if cell < 0 {
+                            edit fx.frames.Set(Site(f.Locs[n].File, f.Locs[n].Start, f.Locs[n].End), true);
+                        }
+                    },
+                    _ => {}
+                }
                 let x = Of(edit c, f.Locals, f.Code[n], edit to);
-                for b in each { if Has(x, b) and not Has(e, b) { edit fx.Firsts.Set(First(k, b), f.Locs[n]); } }
+                for b in each {
+                    if Has(x, b) and not Has(e, b) {
+                        edit fx.firsts.Set(First(k, b), f.Locs[n]);
+                    }
+                }
                 e = e.BitOr(x);
             }
             // De un `dyn` se cuenta lo que promete, no lo que hacen los tipos que lleva hoy.
-            match dynamic.Dispatched(c, k) { Some(d) => { e = d.Bits; to = []; for b in each { edit fx.Firsts.Set(First(k, b), Loc(0, 0, 0)); } }, None => {} }
-            if fixed[k] > 0 { e = e.BitAnd(6).BitOr(if fixed[k] == 2 then Alloc else 0); edit fx.Firsts.Set(First(k, Alloc), f.Locs[0]); }
+            match dynamic.Dispatched(c, k) {
+                Some(d) => {
+                    e = d.Bits;
+                    to = [];
+                    for b in each {
+                        edit fx.firsts.Set(First(k, b), Loc(0, 0, 0));
+                    }
+                },
+                None => {}
+            }
+            if fixed[k] > 0 {
+                e = e.BitAnd(6).BitOr(if fixed[k] == 2 then Alloc else 0);
+                edit fx.firsts.Set(First(k, Alloc), f.Locs[0]);
+            }
         }
-        edit fx.Own.Push(e);
+        edit fx.own.Push(e);
         var made: List<I64> = [];
-        for n in to { match n { Node.Made(f) => { edit made.Push(f); }, _ => {} } }
-        edit fx.Calls.Push(made);
+        for n in to {
+            match n {
+                Node.Made(f) => {
+                    edit made.Push(f);
+                },
+                _ => {}
+            }
+        }
+        edit fx.calls.Push(made);
     }
-    for d in c.Drafts.Values() { for s in d.Frames { edit fx.Frames.Set(s, true); } }
-    fx.All = fx.Own;
+    for d in c.Drafts.Values() {
+        for s in d.Frames {
+            edit fx.frames.Set(s, true);
+        }
+    }
+    fx.All = fx.own;
     var changed = true;
     while changed {
         changed = false;
         for i in 0..<fx.All.Len() {
             var e = fx.All[i];
-            for g in fx.Calls[i] { if g < fx.All.Len() { e = e.BitOr(if fixed[i] > 0 then fx.All[g].BitAnd(6) else fx.All[g]); } }
-            if e != fx.All[i] { changed = true; fx.All[i] = e; }
+            for g in fx.calls[i] {
+                if g < fx.All.Len() {
+                    e = e.BitOr(if fixed[i] > 0 then fx.All[g].BitAnd(6) else fx.All[g]);
+                }
+            }
+            if e != fx.All[i] {
+                changed = true;
+                fx.All[i] = e;
+            }
         }
     }
     let drafts = c.Drafts.Entries();
-    for d in drafts { edit fx.Drafts.Set(d.Key, d.Value.Bits); }
+    for d in drafts {
+        edit fx.Drafts.Set(d.Key, d.Value.Bits);
+    }
     changed = true;
     while changed {
         changed = false;
         for d in drafts {
             let old = fx.Drafts.GetOr(d.Key, 0);
             var e = old;
-            for g in d.Value.Calls { e = e.BitOr(fx.Of(c, g.Who)); }
-            if e != old { changed = true; edit fx.Drafts.Set(d.Key, e); }
+            for g in d.Value.Calls {
+                e = e.BitOr(fx.Of(c, g.Who));
+            }
+            if e != old {
+                changed = true;
+                edit fx.Drafts.Set(d.Key, e);
+            }
         }
     }
     return fx;
 }
+
 // Lo que cumple hoy cada función, por su módulo y el principio de su nombre, como se escribe detrás de `with`.
 @derive(PartialEq, Hash)
-pub struct Kept { pub Module: I64; pub Start: U32; }
+pub struct Kept {
+    pub Module: I64;
+    pub Start: U32;
+}
+
 pub fn KeptBy(c: edit Checker) -> Map<Kept, String> with no_io {
     let fx = Measure(edit c);
     var out: Map<Kept, String> = NewMap();
@@ -445,105 +1006,269 @@ pub fn KeptBy(c: edit Checker) -> Map<Kept, String> with no_io {
         let d = c.Fns[f].Decl;
         let bits = match d.Value.External {
             // De una de C solo se sabe lo que se escriba.
-            Some(n) => { if c.Modules[c.Fns[f].Module].Foreign { continue; } value: Outside(c, n, c.Fns[f].Sig.Value.Ret); },
-            None => { value: fx.Of(c, Node.Fn(f)); }
+            Some(n) => {
+                if c.Modules[c.Fns[f].Module].Foreign {
+                    continue;
+                }
+                value: Outside(c, n, c.Fns[f].Sig.Value.Ret);
+            },
+            None => {
+                value: fx.Of(c, Node.Fn(f));
+            }
         };
         edit out.Set(Kept(c.Fns[f].Module, d.Value.Name.Span.Start), Words(bits));
     }
     return out;
 }
+
 // El contrato de quien solo puede hacer `bits`, como se escribe.
 pub fn Words(bits: view U64) -> String with no_io {
     var out: List<String> = [];
-    if not Has(bits, 17) { edit out.Push("no_alloc"); } else if not Has(bits, Alloc) { edit out.Push("no_heap_alloc"); }
-    if not Has(bits, Block) { edit out.Push("no_block"); }
-    if not Has(bits, Suspend) { edit out.Push("no_suspend"); }
-    if not Has(bits, Io) { edit out.Push("no_io"); }
+    if not Has(bits, 17) {
+        edit out.Push("no_alloc");
+    } else if not Has(bits, Alloc) {
+        edit out.Push("no_heap_alloc");
+    }
+    if not Has(bits, Block) {
+        edit out.Push("no_block");
+    }
+    if not Has(bits, Suspend) {
+        edit out.Push("no_suspend");
+    }
+    if not Has(bits, Io) {
+        edit out.Push("no_io");
+    }
     var all = "";
-    for i in 0..<out.Len() { all = if i == 0 then out[0] else "{all}, {out[i]}"; }
+    for i in 0..<out.Len() {
+        all = if i == 0 then out[0] else "{all}, {out[i]}";
+    }
     return if out.IsEmpty() then "unrestricted" else all;
 }
 
-fn CodeOf(b: view U64) -> String { return if b == Alloc or b == Region then "NX-E0412" else if b == Block then "NX-E0413" else if b == Suspend then "NX-E0414" else "NX-E0415"; }
-fn WordOf(b: view U64) -> String { return if b == Alloc or b == Region then "no_alloc" else if b == Block then "no_block" else if b == Suspend then "no_suspend" else "no_io"; }
+fn CodeOf(b: view U64) -> String {
+    return if b == Alloc or b == Region then "NX-E0412" else if b == Block then "NX-E0413" else if b == Suspend then "NX-E0414" else "NX-E0415";
+}
+
+fn WordOf(b: view U64) -> String {
+    return if b == Alloc or b == Region then "no_alloc" else if b == Block then "no_block" else if b == Suspend then "no_suspend" else "no_io";
+}
+
 pub fn Check(c: edit Checker) -> List<Diag> with no_io {
-    if c.Promises.IsEmpty() { return []; }
+    if c.Promises.IsEmpty() {
+        return [];
+    }
     let fx = Measure(edit c);
     var out: List<Diag> = [];
     var made: Map<I64, I64> = NewMap();
-    for x in c.Instances.Entries() { if not x.Key.Args.IsEmpty() { edit made.Set(x.Value, x.Key.Fn); } }
+    for x in c.Instances.Entries() {
+        if not x.Key.Args.IsEmpty() {
+            edit made.Set(x.Value, x.Key.Fn);
+        }
+    }
     var given = false;
-    for p in c.Promises { if (match p.At { Where.Span(_, _) or Where.Op(_, _, _) => { value: true; }, Where.Work(_, _, _, _, inner) => { value: not inner; }, _ => { value: false; } }) and Has(fx.Of(c, p.Who), p.Mask) { given = true; break; } }
+    for p in c.Promises {
+        if (match p.At {
+            Where.Span(_, _) or Where.Op(_, _, _) => {
+                value: true;
+            },
+            Where.Work(_, _, _, _, inner) => {
+                value: not inner;
+            },
+            _ => {
+                value: false;
+            }
+        }) and Has(fx.Of(c, p.Who), p.Mask) {
+            given = true;
+            break;
+        }
+    }
     for p in c.Promises {
         if given {
             match p.At {
                 // Una genérica que cumple con lo que piden sus cotas solo puede fallar porque alguien le dio lo que no las cumple.
-                Where.With(_, _) => { match p.Who { Node.Made(i) => { let f = made.GetOr(i, -1); if f >= 0 and fx.Drafts.Has(Node.Fn(f)) and not Has(fx.Of(c, Node.Fn(f)), p.Mask) { continue; } }, _ => {} } },
-                Where.Work(_, _, _, _, inner) => { if inner { continue; } },
+                Where.With(_, _) => {
+                    match p.Who {
+                        Node.Made(i) => {
+                            let f = made.GetOr(i, -1);
+                            if f >= 0 and fx.Drafts.Has(Node.Fn(f)) and not Has(fx.Of(c, Node.Fn(f)), p.Mask) {
+                                continue;
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                Where.Work(_, _, _, _, inner) => {
+                    if inner {
+                        continue;
+                    }
+                },
                 _ => {}
             }
         }
         // Sin regiones en el programa, nadie puede ocupar sitio en una.
         var bad = (fx.Of(c, p.Who)).BitAnd(p.Mask);
-        if c.Special.Region < 0 { bad = Less(bad, Region); }
-        if bad == 0 { continue; }
+        if c.Special.Region < 0 {
+            bad = Less(bad, Region);
+        }
+        if bad == 0 {
+            continue;
+        }
         var first = Region;
-        for b in [Alloc, Suspend, Block, Io] { if Has(bad, b) { first = b; } }
+        for b in [Alloc, Suspend, Block, Io] {
+            if Has(bad, b) {
+                first = b;
+            }
+        }
         match p.At {
             Where.With(m, w) => {
                 for n in w.Items {
                     var b: U64 = 0;
-                    for x in each { if b == 0 and Has(bad.BitAnd(types.Bit(n.Name)), x) { b = x; } }
-                    if b == 0 { continue; }
+                    for x in each {
+                        if b == 0 and Has(bad.BitAnd(types.Bit(n.Name)), x) {
+                            b = x;
+                        }
+                    }
+                    if b == 0 {
+                        continue;
+                    }
                     let why = fx.Why(c, p.Who, b);
                     let help = if why.Contains(framed) then "prepararlo no reserva si se espera o se suelta en la misma función; sí si se devuelve, se guarda dentro de otra cosa, se llama a sí mismo o pasa de 64 KB" else if why.Contains(unshares) then "usa `TryEdit`, que lo cambia solo si nadie más lo tiene y si no lo dice" else "quita `{n.Name}`, o evita esa parte";
                     edit out.Push((c.Diag(m, n.Span, if n.Name == "no_heap_alloc" then "NX-E0416" else CodeOf(b), "se promete `{n.Name}` y {why}")).With(help));
                 }
             },
-            Where.Span(file, s) => { edit out.Push((diag.At(file, s.Start, s.End, CodeOf(first), "aquí se exige `{WordOf(first)}` y {fx.Why(c, p.Who, first)}")).With("evita esa parte, o quita `{WordOf(first)}` de donde se exige")); },
+            Where.Span(file, s) => {
+                edit out.Push((diag.At(file, s.Start, s.End, CodeOf(first), "aquí se exige `{WordOf(first)}` y {fx.Why(c, p.Who, first)}")).With("evita esa parte, o quita `{WordOf(first)}` de donde se exige"));
+            },
             Where.Op(file, s, op) => {
-                let what = match op { "create" => { value: "crear"; }, "copy" => { value: "copiar"; }, _ => { value: "soltar"; } };
-                let help = match op { "create" => { value: "captura con `move` o `view` en vez de `copy`, o quita lo que exige la cota"; }, "copy" => { value: "no captures listas, o quita lo que exige la cota"; }, _ => { value: "no captures lo que hace algo al cerrarse, o quita lo que exige la cota"; } };
+                let what = match op {
+                    "create" => {
+                        value: "crear";
+                    },
+                    "copy" => {
+                        value: "copiar";
+                    },
+                    _ => {
+                        value: "soltar";
+                    }
+                };
+                let help = match op {
+                    "create" => {
+                        value: "captura con `move` o `view` en vez de `copy`, o quita lo que exige la cota";
+                    },
+                    "copy" => {
+                        value: "no captures listas, o quita lo que exige la cota";
+                    },
+                    _ => {
+                        value: "no captures lo que hace algo al cerrarse, o quita lo que exige la cota";
+                    }
+                };
                 edit out.Push((diag.At(file, s.Start, s.End, CodeOf(first), "aquí se exige `{op}({WordOf(first)})`, y {what} esta función {fx.Why(c, p.Who, first)}")).With(help));
             },
             Where.Work(file, s, op, known, _) => {
-                let does = match op { "create" => { value: "prepararlo"; }, "resume" => { value: "hacerlo"; }, "cancel" => { value: "cancelarlo"; }, _ => { value: "soltarlo"; } };
-                let why = match known { Some(w) => { value: w; }, None => { value: if op == "create" then "su marco se reserva aquí" else fx.Why(c, p.Who, first); } };
+                let does = match op {
+                    "create" => {
+                        value: "prepararlo";
+                    },
+                    "resume" => {
+                        value: "hacerlo";
+                    },
+                    "cancel" => {
+                        value: "cancelarlo";
+                    },
+                    _ => {
+                        value: "soltarlo";
+                    }
+                };
+                let why = match known {
+                    Some(w) => {
+                        value: w;
+                    },
+                    None => {
+                        value: if op == "create" then "su marco se reserva aquí" else fx.Why(c, p.Who, first);
+                    }
+                };
                 let help = if op == "create" then "prepararlo no reserva si se espera o se suelta en la misma función, o en otra que no se lo lleve; si se devuelve o se guarda, quita `no_alloc` de `create`" else "evita esa parte, o quita `{WordOf(first)}` de `{op}` en el tipo que se espera";
                 edit out.Push((diag.At(file, s.Start, s.End, CodeOf(first), "aquí se espera un trabajo con `{op}({WordOf(first)})`, y {does} no lo cumple: {why}")).With(help));
             },
-            Where.Const(file, s) => { edit out.Push((diag.At(file, s.Start, s.End, "NX-E1316", "esto se calcula al compilar y {fx.Why(c, p.Who, first)}")).With("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")); },
+            Where.Const(file, s) => {
+                edit out.Push((diag.At(file, s.Start, s.End, "NX-E1316", "esto se calcula al compilar y {fx.Why(c, p.Who, first)}")).With("una constante solo puede calcular: ni escribe, ni lee, ni abre nada"));
+            },
             Where.Storage(file, s, says) => {
                 // Con otro tipo dentro ya se dijo.
                 var told = false;
-                for d in out { if d.File == file and d.Start == s.Start and d.Code == "NX-E1603" { told = true; } }
-                if not told { edit out.Push(diag.At(file, s.Start, s.End, "NX-E1603", "{says}, y {fx.Why(c, p.Who, first)}")); }
+                for d in out {
+                    if d.File == file and d.Start == s.Start and d.Code == "NX-E1603" {
+                        told = true;
+                    }
+                }
+                if not told {
+                    edit out.Push(diag.At(file, s.Start, s.End, "NX-E1603", "{says}, y {fx.Why(c, p.Who, first)}"));
+                }
             },
-            Where.Guard(at) => { edit out.Push((diag.At(at.File, at.Start, at.End, "NX-E1305", "la condición de un caso solo mira, y {fx.Why(c, p.Who, first)}")).With("calcula el valor antes del `match`, o hazlo dentro del caso")); }
+            Where.Guard(at) => {
+                edit out.Push((diag.At(at.File, at.Start, at.End, "NX-E1305", "la condición de un caso solo mira, y {fx.Why(c, p.Who, first)}")).With("calcula el valor antes del `match`, o hazlo dentro del caso"));
+            }
         }
     }
     return diag.Sorted(out, true);
 }
+
 // ¿Copiarlo reserva memoria? Un String comparte la suya.
-pub fn Deep(c: edit Checker, t: view I64) -> Bool with no_io { var seen: Map<I64, Bool> = NewMap(); return Reaches(edit c, t, false, edit seen); }
+pub fn Deep(c: edit Checker, t: view I64) -> Bool with no_io {
+    var seen: Map<I64, Bool> = NewMap();
+    return Reaches(edit c, t, false, edit seen);
+}
+
 // ¿Hay que reservar para montar un valor así desde cero? Copiar lo compartido no reserva; crearlo, sí.
-pub fn Builds(c: edit Checker, t: view I64) -> Bool with no_io { var seen: Map<I64, Bool> = NewMap(); return Reaches(edit c, t, true, edit seen); }
+pub fn Builds(c: edit Checker, t: view I64) -> Bool with no_io {
+    var seen: Map<I64, Bool> = NewMap();
+    return Reaches(edit c, t, true, edit seen);
+}
+
 fn Reaches(c: edit Checker, t: view I64, new: view Bool, seen: edit Map<I64, Bool>) -> Bool {
-    if c.Types.Scalar(t) or seen.Has(t) { return false; }
+    if c.Types.Scalar(t) or seen.Has(t) {
+        return false;
+    }
     edit seen.Set(t, true);
     let ty = c.Types.All[t];
     match ty {
-        Ty.List(_) => { return true; },
-        Ty.Param(_, _) or Ty.Assoc(_, _, _, _) or Ty.Dyn(_) => { return not Has((edit c.CallRest(t))[1], Alloc); },
+        Ty.List(_) => {
+            return true;
+        },
+        Ty.Param(_, _) or Ty.Assoc(_, _, _, _) or Ty.Dyn(_) => {
+            return not Has((edit c.CallRest(t))[1], Alloc);
+        },
         Ty.Adt(a, args) => {
-            if a == c.Shared { return new; }
+            if a == c.Shared {
+                return new;
+            }
             // Lo que haga su función al copiarlo, que puede ser reservar.
-            if c.Adts[a].Storage.IsSome() { return true; }
-            if c.IsSlice(t) { return false; }
-            for v in 0..<c.Adts[a].Parts.Len() { for p in edit c.Parts(a, args, v) { if Reaches(edit c, p, new, edit seen) { return true; } } }
+            if c.Adts[a].Storage.IsSome() {
+                return true;
+            }
+            if c.IsSlice(t) {
+                return false;
+            }
+            for v in 0..<c.Adts[a].Parts.Len() {
+                for p in edit c.Parts(a, args, v) {
+                    if Reaches(edit c, p, new, edit seen) {
+                        return true;
+                    }
+                }
+            }
             return false;
         },
-        Ty.Closure(i) => { let caps = c.Closures[i].Caps; for x in caps { if x.Mode == CapMode.Own and Reaches(edit c, x.Type, new, edit seen) { return true; } } return false; },
-        _ => { return false; }
+        Ty.Closure(i) => {
+            let caps = c.Closures[i].Caps;
+            for x in caps {
+                if x.Mode == CapMode.Own and Reaches(edit c, x.Type, new, edit seen) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        _ => {
+            return false;
+        }
     }
 }

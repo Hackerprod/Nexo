@@ -337,15 +337,28 @@ pub struct Special {
 }
 
 extend Special {
-    pub fn Has(self: view, a: view I64) -> Bool with no_io { return a >= 0 and (a == self.Table or a == self.View or a == self.Regional); }
+    pub fn Has(self: view, a: view I64) -> Bool with no_io {
+        return a >= 0 and (a == self.Table or a == self.View or a == self.Regional);
+    }
 }
 
-pub struct Look { pub Hook: Hook; pub Type: I64; pub At: ir.Loc; }
+pub struct Look {
+    pub Hook: Hook;
+    pub Type: I64;
+    pub At: ir.Loc;
+}
 
 // Un `reload.Upgrade` del programa: de qué tipo, a cuál y su función.
-pub struct Upgrade { pub From: I64; pub To: I64; pub Fn: I64; }
+pub struct Upgrade {
+    pub From: I64;
+    pub To: I64;
+    pub Fn: I64;
+}
 
-pub struct MissingContract { pub In: I64; pub Gap: parse.Gap; }
+pub struct MissingContract {
+    pub In: I64;
+    pub Gap: parse.Gap;
+}
 
 // Lo que la bajada recuerda entre una función genérica y sus instancias.
 pub struct Checker {
@@ -441,14 +454,21 @@ const maxWeight: I64 = comptime 100000;
 pub fn New(library: move List<Source>) -> Checker with no_io {
     return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
 }
+
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
 pub fn Pledged(p: view List<U64>) -> String with no_io {
     var out: List<String> = [];
-    for i in 0..<p.Len() { edit out.Push("{pledges[i]}({effects.Words(effects.Less(effects.All, p[i]))})"); }
+    for i in 0..<p.Len() {
+        edit out.Push("{pledges[i]}({effects.Words(effects.Less(effects.All, p[i]))})");
+    }
     return "with {{{Joined(out, ", ")}}}";
 }
+
 const pledges: List<String> = comptime ["create", "resume", "cancel", "drop"];
-fn NoSpecial() -> Special { return Special(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1); }
+
+fn NoSpecial() -> Special {
+    return Special(-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1);
+}
 
 pub fn ModeName(m: view Mode) -> String with no_io {
     return match m {
@@ -471,10 +491,13 @@ pub fn Nones(n: view I64) -> List<I64> with no_io {
     }
     return out;
 }
+
 // A qué módulo corresponde cada dependencia.
 fn Placed(deps: view List<project.Link>, roots: view List<I64>) -> List<project.Link> {
     var out: List<project.Link> = [];
-    for d in deps { edit out.Push(project.Link(d.Name, roots[d.To])); }
+    for d in deps {
+        edit out.Push(project.Link(d.Name, roots[d.To]));
+    }
     return out;
 }
 
@@ -588,10 +611,16 @@ extend Checker {
         edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false, []));
         match lex.LexAll(file, src) {
             Ok(move toks) => {
-                for t in toks { if t.Tok == lex.Tok.Kw("async") or t.Tok == lex.Tok.Name("TaskHandle") or t.Tok == lex.Tok.Name("TaskOutcome") { self.tasks = true; } }
+                for t in toks {
+                    if t.Tok == lex.Tok.Kw("async") or t.Tok == lex.Tok.Name("TaskHandle") or t.Tok == lex.Tok.Name("TaskOutcome") {
+                        self.tasks = true;
+                    }
+                }
                 let p = parse.ParseAll(file, move toks);
                 edit self.Errors.Append(p.Bad);
-                for g in p.Gaps { edit self.Gaps.Push(MissingContract(id, g)); }
+                for g in p.Gaps {
+                    edit self.Gaps.Push(MissingContract(id, g));
+                }
                 for d in p.Decls {
                     edit decls.Push(ModDecl(id, d));
                 }
@@ -625,7 +654,9 @@ extend Checker {
         return -1;
     }
     fn LoadUsedStd(self: edit, decls: edit List<ModDecl>) -> Result<(), Diag> {
-        if self.tasks { Drop(edit self.LoadStd("task", edit decls)); }
+        if self.tasks {
+            Drop(edit self.LoadStd("task", edit decls));
+        }
         var i = 0;
         while i < decls.Len() {
             let d = decls[i];
@@ -664,7 +695,14 @@ extend Checker {
         let root = self.Modules.Len() - 1;
         match project.Find(path) {
             Some(dir) => {
-                match project.Graph(dir) { Ok(g) => { edit self.LoadPackages(root, path, g, edit decls)?; }, Err(e) => { return Err(edit self.Adopt(e)); } }
+                match project.Graph(dir) {
+                    Ok(g) => {
+                        edit self.LoadPackages(root, path, g, edit decls)?;
+                    },
+                    Err(e) => {
+                        return Err(edit self.Adopt(e));
+                    }
+                }
             },
             None => {}
         }
@@ -748,10 +786,16 @@ extend Checker {
         var left = g.Len() - 1;
         while left > 0 {
             for i in 1..<g.Len() {
-                if roots[i] >= 0 { continue; }
+                if roots[i] >= 0 {
+                    continue;
+                }
                 var ready = true;
-                for d in g[i].Deps { ready = ready and roots[d.To] >= 0; }
-                if not ready { continue; }
+                for d in g[i].Deps {
+                    ready = ready and roots[d.To] >= 0;
+                }
+                if not ready {
+                    continue;
+                }
                 roots[i] = edit self.LoadPackage(g[i], edit decls)?;
                 left -= 1;
                 break;
@@ -760,17 +804,41 @@ extend Checker {
         // Otro programa de la misma carpeta usa el proyecto por su nombre, como cualquiera. Solo se carga si lo nombran.
         let me = g[0];
         var asks = false;
-        match lex.LexAll(0, self.Files[I64(self.Modules[m].File)].Text) { Ok(ts) => { for t in ts { if t.Tok == lex.Tok.Name(me.Name) { asks = true; } } }, Err(_) => {} }
+        match lex.LexAll(0, self.Files[I64(self.Modules[m].File)].Text) {
+            Ok(ts) => {
+                for t in ts {
+                    if t.Tok == lex.Tok.Name(me.Name) {
+                        asks = true;
+                    }
+                }
+            },
+            Err(_) => {}
+        }
         let real = project.RealOf(path);
-        if asks and not (real.IsSome() and real == project.RealOf(me.Root)) { roots[0] = edit self.LoadPackage(me, edit decls)?; }
-        for i in 0..<g.Len() { if roots[i] >= 0 { self.Modules[roots[i]].Deps = Placed(g[i].Deps, roots); } }
+        if asks and not (real.IsSome() and real == project.RealOf(me.Root)) {
+            roots[0] = edit self.LoadPackage(me, edit decls)?;
+        }
+        for i in 0..<g.Len() {
+            if roots[i] >= 0 {
+                self.Modules[roots[i]].Deps = Placed(g[i].Deps, roots);
+            }
+        }
         self.Modules[m].Deps = Placed(me.Deps, roots);
-        if roots[0] >= 0 and self.Dependency(m, me.Name) < 0 { edit self.Modules[m].Deps.Push(project.Link(me.Name, roots[0])); }
+        if roots[0] >= 0 and self.Dependency(m, me.Name) < 0 {
+            edit self.Modules[m].Deps.Push(project.Link(me.Name, roots[0]));
+        }
         edit self.Homes.Push(Home(m, me));
         return Ok(());
     }
     fn LoadPackage(self: edit, p: view Package, decls: edit List<ModDecl>) -> Result<I64, Diag> {
-        let text = match fs.ReadText(p.Root) { Ok(t) => { value: t; }, Err(_) => { return Err(edit self.Adopt(project.Rejected(p.Root, "", Diag(0, 0, 0, "NX-E0004", "no es texto UTF-8", None)))); } };
+        let text = match fs.ReadText(p.Root) {
+            Ok(t) => {
+                value: t;
+            },
+            Err(_) => {
+                return Err(edit self.Adopt(project.Rejected(p.Root, "", Diag(0, 0, 0, "NX-E0004", "no es texto UTF-8", None))));
+            }
+        };
         let r = edit self.NewModule(p.Name, -1, p.Root, text, edit decls);
         edit self.Homes.Push(Home(r, p));
         edit self.LoadChildren(r, p.Root, edit decls)?;
@@ -778,7 +846,11 @@ extend Checker {
     }
     // El módulo del paquete que se llama `n` desde `m`. O -1.
     pub fn Dependency(self: view, m: view I64, n: view String) -> I64 with no_io {
-        for d in self.Modules[self.Top(m)].Deps { if d.Name == n { return d.To; } }
+        for d in self.Modules[self.Top(m)].Deps {
+            if d.Name == n {
+                return d.To;
+            }
+        }
         return -1;
     }
     fn CheckMain(self: edit) -> Result<(), Diag> {
@@ -952,22 +1024,50 @@ extend Checker {
     }
     // Las llamadas de un cuerpo genérico con tipos ya sabidos se miran por la función concreta, que es la que será.
     fn SettleNeeds(self: edit) {
-        if self.Needs.IsEmpty() { return; }
+        if self.Needs.IsEmpty() {
+            return;
+        }
         let needs = Replace(edit self.Needs, []);
         var made: List<Node> = [];
-        for n in needs { edit made.Push(if self.Broken.Has(n.Fn) then Node.Fn(n.Fn) else Node.Made(edit self.Instance(n.Fn, n.Args))); }
+        for n in needs {
+            edit made.Push(if self.Broken.Has(n.Fn) then Node.Fn(n.Fn) else Node.Made(edit self.Instance(n.Fn, n.Args)));
+        }
         for k in self.Drafts.Keys() {
-            edit self.Drafts.EditOr(k, effects.NewDraft(), fn(d: edit effects.Draft) { for i in 0..<d.Calls.Len() { match d.Calls[i].Who { Node.Needs(n) => { d.Calls[i].Who = made[n]; }, _ => {} } } });
+            edit self.Drafts.EditOr(k, effects.NewDraft(), fn(d: edit effects.Draft) {
+                for i in 0..<d.Calls.Len() {
+                    match d.Calls[i].Who {
+                        Node.Needs(n) => {
+                            d.Calls[i].Who = made[n];
+                        },
+                        _ => {}
+                    }
+                }
+            });
         }
     }
     // ¿Es un tipo sin closures ni regiones? Esas nacen en un cuerpo concreto y no se pueden pedir de antemano.
     pub fn Portable(self: view, t: view I64) -> Bool with no_io {
         match self.Types.All[t] {
-            Ty.Closure(_) or Ty.Region(_) or Ty.Gen(_, _) => { return false; },
-            Ty.Future(x, held, _) => { return not held and self.Portable(x); },
-            Ty.List(x) => { return self.Portable(x); },
-            Ty.Adt(_, a) => { for x in a { if not self.Portable(x) { return false; } } return true; },
-            _ => { return true; }
+            Ty.Closure(_) or Ty.Region(_) or Ty.Gen(_, _) => {
+                return false;
+            },
+            Ty.Future(x, held, _) => {
+                return not held and self.Portable(x);
+            },
+            Ty.List(x) => {
+                return self.Portable(x);
+            },
+            Ty.Adt(_, a) => {
+                for x in a {
+                    if not self.Portable(x) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            _ => {
+                return true;
+            }
         }
     }
     pub fn OwnParams(self: edit, f: view I64) -> List<I64> with no_io {
@@ -986,68 +1086,179 @@ extend Checker {
         // Una función vale para todas las regiones. Una closure, en cambio, dice de cuál es.
         if not self.Regions.IsEmpty() {
             var all = true;
-            for t in args { if self.Types.Closure(t) >= 0 and self.RegionIn(t, 0) > 0 { all = false; } }
-            if all { for i in 0..<args.Len() { args[i] = edit self.Erased(args[i]); } }
+            for t in args {
+                if self.Types.Closure(t) >= 0 and self.RegionIn(t, 0) > 0 {
+                    all = false;
+                }
+            }
+            if all {
+                for i in 0..<args.Len() {
+                    args[i] = edit self.Erased(args[i]);
+                }
+            }
         }
         let key = Instance(f, args);
-        match self.Instances.Get(key) { Some(i) => { return i; }, None => {} }
+        match self.Instances.Get(key) {
+            Some(i) => {
+                return i;
+            },
+            None => {}
+        }
         let id = self.Funcs.Len();
         edit self.Funcs.Push([]);
         edit self.Instances.Set(key, id);
-        if self.fresher { edit self.fresh.Push(key); }
+        if self.fresher {
+            edit self.fresh.Push(key);
+        }
         edit self.queue.Push(Work(key, id));
         return id;
     }
     // El número de una región, mayor que `from`, de la que cuelga un valor de tipo `t`. O -1.
     pub fn RegionIn(self: view, t: view I64, from: view I64) -> I64 with no_io {
-        if self.Regions.IsEmpty() { return -1; }
+        if self.Regions.IsEmpty() {
+            return -1;
+        }
         var inner: List<I64> = [];
         match self.Types.All[t] {
-            Ty.Region(k) => { return if k > from then k else -1; },
-            Ty.List(e) or Ty.Gen(_, e) or Ty.Future(e, _, _) or Ty.Held(e) => { return self.RegionIn(e, from); },
-            Ty.Adt(_, a) => { inner = a; },
-            Ty.Dyn(bs) => { for b in bs { edit inner.Append(b.Types()); } },
-            Ty.Closure(i) => { for x in self.Closures[i].Caps { edit inner.Push(x.Type); } for p in self.Closures[i].Params { edit inner.Push(p.Type); } edit inner.Push(self.Closures[i].Ret); },
+            Ty.Region(k) => {
+                return if k > from then k else -1;
+            },
+            Ty.List(e) or Ty.Gen(_, e) or Ty.Future(e, _, _) or Ty.Held(e) => {
+                return self.RegionIn(e, from);
+            },
+            Ty.Adt(_, a) => {
+                inner = a;
+            },
+            Ty.Dyn(bs) => {
+                for b in bs {
+                    edit inner.Append(b.Types());
+                }
+            },
+            Ty.Closure(i) => {
+                for x in self.Closures[i].Caps {
+                    edit inner.Push(x.Type);
+                }
+                for p in self.Closures[i].Params {
+                    edit inner.Push(p.Type);
+                }
+                edit inner.Push(self.Closures[i].Ret);
+            },
             _ => {}
         }
-        for x in inner { let k = self.RegionIn(x, from); if k >= 0 { return k; } }
+        for x in inner {
+            let k = self.RegionIn(x, from);
+            if k >= 0 {
+                return k;
+            }
+        }
         return -1;
     }
     // ¿Lleva dentro la closure `k`, o la tiene prestada?
     pub fn Carries(self: view, t: view I64, k: view I64) -> Bool with no_io {
         match self.Types.All[t] {
-            Ty.Closure(i) => { if i == k { return true; } for x in self.Closures[i].Caps { if self.Carries(x.Type, k) { return true; } } return false; },
-            Ty.List(e) or Ty.Future(e, _, _) => { return self.Carries(e, k); },
-            Ty.Adt(_, a) => { for x in a { if self.Carries(x, k) { return true; } } return false; },
-            _ => { return false; }
+            Ty.Closure(i) => {
+                if i == k {
+                    return true;
+                }
+                for x in self.Closures[i].Caps {
+                    if self.Carries(x.Type, k) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            Ty.List(e) or Ty.Future(e, _, _) => {
+                return self.Carries(e, k);
+            },
+            Ty.Adt(_, a) => {
+                for x in a {
+                    if self.Carries(x, k) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            _ => {
+                return false;
+            }
         }
     }
     // El mismo tipo, sin decir de qué región.
     pub fn Erased(self: edit, t: view I64) -> I64 with no_io {
         let ty = self.Types.All[t];
         match ty {
-            Ty.Region(_) => { return edit self.Types.Add(Ty.Region(0)); },
-            Ty.List(e) => { let x = edit self.Erased(e); return edit self.Types.Add(Ty.List(x)); },
-            Ty.Gen(f, e) => { let x = edit self.Erased(e); return edit self.Types.Add(Ty.Gen(f, x)); },
-            Ty.Future(e, _, p) => { let x = edit self.Erased(e); return edit self.Types.Add(Ty.Future(x, false, p)); },
-            Ty.Held(e) => { let x = edit self.Erased(e); return edit self.Types.Add(Ty.Held(x)); },
-            Ty.Adt(a, args) => { var out: List<I64> = []; for x in args { edit out.Push(edit self.Erased(x)); } return edit self.Types.Add(Ty.Adt(a, out)); },
+            Ty.Region(_) => {
+                return edit self.Types.Add(Ty.Region(0));
+            },
+            Ty.List(e) => {
+                let x = edit self.Erased(e);
+                return edit self.Types.Add(Ty.List(x));
+            },
+            Ty.Gen(f, e) => {
+                let x = edit self.Erased(e);
+                return edit self.Types.Add(Ty.Gen(f, x));
+            },
+            Ty.Future(e, _, p) => {
+                let x = edit self.Erased(e);
+                return edit self.Types.Add(Ty.Future(x, false, p));
+            },
+            Ty.Held(e) => {
+                let x = edit self.Erased(e);
+                return edit self.Types.Add(Ty.Held(x));
+            },
+            Ty.Adt(a, args) => {
+                var out: List<I64> = [];
+                for x in args {
+                    edit out.Push(edit self.Erased(x));
+                }
+                return edit self.Types.Add(Ty.Adt(a, out));
+            },
             Ty.Dyn(bs) => {
                 var out: List<RBound> = [];
-                for b in bs { var ts = b.Types(); for i in 0..<ts.Len() { ts[i] = edit self.Erased(ts[i]); } edit out.Push(b.Put(ts)); }
+                for b in bs {
+                    var ts = b.Types();
+                    for i in 0..<ts.Len() {
+                        ts[i] = edit self.Erased(ts[i]);
+                    }
+                    edit out.Push(b.Put(ts));
+                }
                 return dynamic.Make(edit self, out);
             },
-            _ => { return t; }
+            _ => {
+                return t;
+            }
         }
     }
-    pub fn IsDyn(self: view, t: view I64) -> Bool with no_io { return match self.Types.All[t] { Ty.Dyn(_) => { value: true; }, _ => { value: false; } }; }
+    pub fn IsDyn(self: view, t: view I64) -> Bool with no_io {
+        return match self.Types.All[t] {
+            Ty.Dyn(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
     // ¿Hay un `dyn` en algún sitio de este tipo, sin mirar en los campos?
     pub fn HasDyn(self: view, t: view I64) -> Bool with no_io {
         match self.Types.All[t] {
-            Ty.Dyn(_) => { return true; },
-            Ty.List(e) or Ty.Gen(_, e) or Ty.Future(e, _, _) => { return self.HasDyn(e); },
-            Ty.Adt(_, a) => { for x in a { if self.HasDyn(x) { return true; } } return false; },
-            _ => { return false; }
+            Ty.Dyn(_) => {
+                return true;
+            },
+            Ty.List(e) or Ty.Gen(_, e) or Ty.Future(e, _, _) => {
+                return self.HasDyn(e);
+            },
+            Ty.Adt(_, a) => {
+                for x in a {
+                    if self.HasDyn(x) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            _ => {
+                return false;
+            }
         }
     }
 
@@ -1114,7 +1325,14 @@ extend Checker {
             Ty.Dyn(bs) => {
                 var out: List<RBound> = [];
                 for b in bs {
-                    match edit self.SubstAll(b.Types(), owner, args) { Some(v) => { edit out.Push(b.Put(v)); }, None => { return -1; } }
+                    match edit self.SubstAll(b.Types(), owner, args) {
+                        Some(v) => {
+                            edit out.Push(b.Put(v));
+                        },
+                        None => {
+                            return -1;
+                        }
+                    }
                 }
                 return dynamic.Make(edit self, out);
             },
@@ -1290,8 +1508,14 @@ extend Checker {
         let to = self.Top(k);
         let from = self.Top(m);
         let rest = self.Modules[k].Name.RemovePrefix(self.Modules[to].Name);
-        if from == to { return "package{rest}"; }
-        for d in self.Modules[from].Deps { if d.To == to { return "{d.Name}{rest}"; } }
+        if from == to {
+            return "package{rest}";
+        }
+        for d in self.Modules[from].Deps {
+            if d.To == to {
+                return "{d.Name}{rest}";
+            }
+        }
         return self.Modules[k].Name;
     }
     // `archivo:línea`.
@@ -1404,11 +1628,21 @@ extend Checker {
         // Un paquete que está en el programa pero que este no ha pedido, o él mismo.
         let top = self.Top(m);
         for own in self.Homes {
-            if own.Module != top { continue; }
-            if own.Package.Name == n.Name { return d.With("`{n.Name}` es este paquete: dentro de él se escribe `package`"); }
+            if own.Module != top {
+                continue;
+            }
+            if own.Package.Name == n.Name {
+                return d.With("`{n.Name}` es este paquete: dentro de él se escribe `package`");
+            }
             for x in self.Homes {
-                if x.Package.Name != n.Name or self.Modules[x.Module].Name != n.Name { continue; }
-                for a in self.Modules[top].Deps { if a.To == x.Module { return d.With("en este proyecto se llama `{a.Name}`"); } }
+                if x.Package.Name != n.Name or self.Modules[x.Module].Name != n.Name {
+                    continue;
+                }
+                for a in self.Modules[top].Deps {
+                    if a.To == x.Module {
+                        return d.With("en este proyecto se llama `{a.Name}`");
+                    }
+                }
                 return (self.Diag(m, n.Span, "NX-E1311", "`{n.Name}` no está entre las dependencias de `{own.Package.Name}`")).With("añade a `[dependencies]` de {project.JoinPath(own.Package.Dir, project.Manifest)}: `{project.LineFor(own.Package, x.Package)}`");
             }
         }
@@ -1679,7 +1913,12 @@ extend Checker {
         if self.Physical and self.Special.Table >= 0 {
             let t = edit self.Types.Add(Ty.Adt(a, args));
             var cols = split.Columns(edit self, t);
-            if not cols.IsEmpty() { for i in 0..<cols.Len() { cols[i] = edit self.MkList(cols[i]); } return cols; }
+            if not cols.IsEmpty() {
+                for i in 0..<cols.Len() {
+                    cols[i] = edit self.MkList(cols[i]);
+                }
+                return cols;
+            }
         }
         let o = self.Adts[a].Owner;
         var out = self.Adts[a].Parts[v];
@@ -1759,10 +1998,25 @@ extend Checker {
                     return true;
                 }
                 edit seen.Push(t);
-                match self.Adts[a].Decl.Value.Body { AdtBody.Handle(close) => { return close.IsNone() and (c == Cap.Copy or c == Cap.PartialEq); }, _ => {} }
+                match self.Adts[a].Decl.Value.Body {
+                    AdtBody.Handle(close) => {
+                        return close.IsNone() and (c == Cap.Copy or c == Cap.PartialEq);
+                    },
+                    _ => {}
+                }
                 if c == Cap.Copy {
                     let stored = self.Adts[a].Storage;
-                    match stored { Some(x) => { for p in storage.Copied(edit self, a, x, args) { if not edit self.CapIn(p, c, edit seen) { return false; } } return true; }, None => {} }
+                    match stored {
+                        Some(x) => {
+                            for p in storage.Copied(edit self, a, x, args) {
+                                if not edit self.CapIn(p, c, edit seen) {
+                                    return false;
+                                }
+                            }
+                            return true;
+                        },
+                        None => {}
+                    }
                     // Copiar un `Mutex` da otra puerta al mismo valor, y dos vistas pueden mirar lo mismo.
                     if a == self.Special.Common or self.IsSlice(t) {
                         return true;
@@ -1836,7 +2090,12 @@ extend Checker {
             Ty.Adt(a, args) => {
                 if c == Cap.Copy and self.Adts[a].Storage.IsSome() {
                     let stored = self.Adts[a].Storage;
-                    match stored { Some(x) => { inner = [storage.Of(edit self, a, x.Element, args)]; }, None => {} }
+                    match stored {
+                        Some(x) => {
+                            inner = [storage.Of(edit self, a, x.Element, args)];
+                        },
+                        None => {}
+                    }
                 } else if self.Adts[a].Derives.Contains(c) {
                     for v in 0..<self.Adts[a].Parts.Len() {
                         edit inner.Append(edit self.Parts(a, args, v));
@@ -1854,10 +2113,21 @@ extend Checker {
     }
     pub fn Closes(self: edit, t: view I64) -> Bool with no_io {
         let a = self.Types.Adt(t);
-        if a < 0 { return false; }
-        if self.Adts[a].Storage.IsSome() { return true; }
+        if a < 0 {
+            return false;
+        }
+        if self.Adts[a].Storage.IsSome() {
+            return true;
+        }
         let r = self.Lang.Resource;
-        return match edit self.Conforms(t, r, []) { Conf.Impl(_, _) => { value: true; }, _ => { value: false; } };
+        return match edit self.Conforms(t, r, []) {
+            Conf.Impl(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
     }
     // ¿Puede llevar un valor de este tipo algo prestado? `open`: también un `T` que no dice que no.
     pub fn Lends(self: edit, t: view I64, open: view Bool) -> Bool with no_io {
@@ -2010,7 +2280,12 @@ extend Checker {
             }
         }
         if tr == self.Special.Region {
-            match self.Types.All[t] { Ty.Region(_) => { return Conf.Builtin([]); }, _ => {} }
+            match self.Types.All[t] {
+                Ty.Region(_) => {
+                    return Conf.Builtin([]);
+                },
+                _ => {}
+            }
         }
         if tr == self.Lang.Iterator {
             match self.Types.All[t] {
@@ -2198,17 +2473,47 @@ extend Checker {
     }
     // ¿Vale `r` donde se espera `want`? Un trabajo que no depende de nadie vale por uno que podría. Lo que prometa se mira al final.
     pub fn Gives(self: view, r: view I64, want: view I64) -> Bool with no_io {
-        if r == want { return true; }
-        return match self.Types.All[r] { Ty.Future(a, x, _) => { value: match self.Types.All[want] { Ty.Future(b, y, _) => { value: a == b and (y or not x); }, _ => { value: false; } }; }, _ => { value: false; } };
+        if r == want {
+            return true;
+        }
+        return match self.Types.All[r] {
+            Ty.Future(a, x, _) => {
+                value: match self.Types.All[want] {
+                    Ty.Future(b, y, _) => {
+                        value: a == b and (y or not x);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            _ => {
+                value: false;
+            }
+        };
     }
     // Lo que promete la cota de una función recibida de crearla, copiarla y soltarla.
     pub fn CallRest(self: edit, t: view I64) -> List<U64> with no_io {
-        for b in edit self.BoundsOf(t) { match b { RBound.Call(r) => { return r.Rest; }, _ => {} } }
+        for b in edit self.BoundsOf(t) {
+            match b {
+                RBound.Call(r) => {
+                    return r.Rest;
+                },
+                _ => {}
+            }
+        }
         return [0, 0, 0];
     }
     // Lo que promete llamar a `t`, si es una función recibida.
     pub fn CallMask(self: edit, t: view I64) -> Option<U64> with no_io {
-        for b in edit self.BoundsOf(t) { match b { RBound.Call(r) => { return Some(r.Mask); }, _ => {} } }
+        for b in edit self.BoundsOf(t) {
+            match b {
+                RBound.Call(r) => {
+                    return Some(r.Mask);
+                },
+                _ => {}
+            }
+        }
         return None;
     }
 

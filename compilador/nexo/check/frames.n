@@ -14,27 +14,58 @@ const param: I64 = comptime -1;
 
 // Qué preparaciones puede tener ahora cada variable, por su sitio en el código.
 @derive(PartialEq, Hash)
-struct Pair { A: I64; B: I64; }
-// `Out`: las que salen de la función. `Both`: las que están vivas a la vez, que no pueden compartir hueco.
-struct Look { Out: Map<I64, Bool>; Both: Map<Pair, Bool>; }
-@derive(PartialEq, Hash)
-struct Ask { Fn: I64; Param: I64; }
-struct Stays { Known: Map<Ask, Bool>; }
+struct Pair {
+    a: I64;
+    b: I64;
+}
 
-fn Leaves(s: edit Map<I64, List<I64>>, l: view I64, look: edit Look) { match edit s.Remove(l) { Some(all) => { for x in all { edit look.Out.Set(x, true); } }, None => {} } }
+// `Out`: las que salen de la función. `Both`: las que están vivas a la vez, que no pueden compartir hueco.
+struct Look {
+    out: Map<I64, Bool>;
+    both: Map<Pair, Bool>;
+}
+
+@derive(PartialEq, Hash)
+struct Ask {
+    Fn: I64;
+    param: I64;
+}
+
+struct Stays {
+    known: Map<Ask, Bool>;
+}
+
+fn Leaves(s: edit Map<I64, List<I64>>, l: view I64, look: edit Look) {
+    match edit s.Remove(l) {
+        Some(all) => {
+            for x in all {
+                edit look.out.Set(x, true);
+            }
+        },
+        None => {}
+    }
+}
+
 extend Stays {
     // ¿Se queda en su sitio el trabajo que se le da a `g` en el parámetro `k`? Una `async` se lo lleva: su marco puede durar más que el de quien la llama.
     fn Knows(self: edit, c: view Checker, g: view I64, k: view I64) -> Bool {
         let key = Ask(g, k);
-        match self.Known.Get(key) { Some(x) => { return x; }, None => {} }
+        match self.known.Get(key) {
+            Some(x) => {
+                return x;
+            },
+            None => {}
+        }
         // Si para saberlo hay que preguntar por ella misma, no se sabe.
-        edit self.Known.Set(key, false);
-        if g >= c.Funcs.Len() or c.Funcs[g].IsEmpty() or c.Funcs[g][0].Item >= 0 { return false; }
+        edit self.known.Set(key, false);
+        if g >= c.Funcs.Len() or c.Funcs[g].IsEmpty() or c.Funcs[g][0].Item >= 0 {
+            return false;
+        }
         var start: Map<I64, List<I64>> = NewMap();
         edit start.Set(k, [param]);
         let look = edit self.Walk(c, c.Funcs[g][0], start);
-        let stays = not look.Out.Has(param);
-        edit self.Known.Set(key, stays);
+        let stays = not look.out.Has(param);
+        edit self.known.Set(key, stays);
         return stays;
     }
     // Recorre la función desde `start` siguiendo a los trabajos.
@@ -51,13 +82,25 @@ extend Stays {
             while pc < f.Code.Len() {
                 edit self.Step(c, f.Code[pc], pc, edit s, edit look, edit uses);
                 match f.Code[pc] {
-                    Inst.Jump(t) => { Flow(edit at, edit work, t, s); break; },
-                    Inst.Br(_, a, b) => { Flow(edit at, edit work, a, s); Flow(edit at, edit work, b, s); break; },
-                    Inst.Ret(_) or Inst.Fault(_) => { break; },
+                    Inst.Jump(t) => {
+                        Flow(edit at, edit work, t, s);
+                        break;
+                    },
+                    Inst.Br(_, a, b) => {
+                        Flow(edit at, edit work, a, s);
+                        Flow(edit at, edit work, b, s);
+                        break;
+                    },
+                    Inst.Ret(_) or Inst.Fault(_) => {
+                        break;
+                    },
                     _ => {}
                 }
                 pc += 1;
-                if target[pc] { Flow(edit at, edit work, pc, s); break; }
+                if target[pc] {
+                    Flow(edit at, edit work, pc, s);
+                    break;
+                }
             }
         }
         return look;
@@ -67,52 +110,127 @@ extend Stays {
         var from = -1;
         var to = -1;
         match i {
-            Inst.Take(l, p) => { if p.Proj.IsEmpty() { from = p.Base; to = l; } },
-            Inst.Store(p, Opnd.Local(l)) => { if p.Proj.IsEmpty() { from = l; to = p.Base; } },
+            Inst.Take(l, p) => {
+                if p.Proj.IsEmpty() {
+                    from = p.Base;
+                    to = l;
+                }
+            },
+            Inst.Store(p, Opnd.Local(l)) => {
+                if p.Proj.IsEmpty() {
+                    from = l;
+                    to = p.Base;
+                }
+            },
             _ => {}
         }
-        if from >= 0 { match edit s.Remove(from) { Some(all) => { Leaves(edit s, to, edit look); edit s.Set(to, all); return; }, None => {} } }
+        if from >= 0 {
+            match edit s.Remove(from) {
+                Some(all) => {
+                    Leaves(edit s, to, edit look);
+                    edit s.Set(to, all);
+                    return;
+                },
+                None => {}
+            }
+        }
         match i {
-            Inst.Poll(_, p) or Inst.Live(_, p) => { if p.Proj.IsEmpty() { return; } },
-            Inst.Drop(p) => { if p.Proj.IsEmpty() { Drop(edit s.Remove(p.Base)); } return; },
-            Inst.Finish(_, p) => { if p.Proj.IsEmpty() { Drop(edit s.Remove(p.Base)); return; } },
+            Inst.Poll(_, p) or Inst.Live(_, p) => {
+                if p.Proj.IsEmpty() {
+                    return;
+                }
+            },
+            Inst.Drop(p) => {
+                if p.Proj.IsEmpty() {
+                    Drop(edit s.Remove(p.Base));
+                }
+                return;
+            },
+            Inst.Finish(_, p) => {
+                if p.Proj.IsEmpty() {
+                    Drop(edit s.Remove(p.Base));
+                    return;
+                }
+            },
             Inst.Call(_, g, args) => {
-                for k in 0..<args.Len() { match args[k] { Arg.Val(Opnd.Local(l)) => { if s.Has(l) and edit self.Knows(c, g, k) { Drop(edit s.Remove(l)); } }, _ => {} } }
+                for k in 0..<args.Len() {
+                    match args[k] {
+                        Arg.Val(Opnd.Local(l)) => {
+                            if s.Has(l) and edit self.Knows(c, g, k) {
+                                Drop(edit s.Remove(l));
+                            }
+                        },
+                        _ => {}
+                    }
+                }
             },
             _ => {}
         }
         // Cualquier otro uso se lo lleva.
         i.Places(edit uses);
-        for u in uses { Leaves(edit s, u.At.Base, edit look); }
+        for u in uses {
+            Leaves(edit s, u.At.Base, edit look);
+        }
         let l = i.Dst();
-        if l >= 0 { Leaves(edit s, l, edit look); }
+        if l >= 0 {
+            Leaves(edit s, l, edit look);
+        }
         match i {
             Inst.MakeFuture(l, _, _, _) => {
-                for v in s.Values() { for x in v { if x == pc { edit look.Out.Set(pc, true); } else if x != param { edit look.Both.Set(if x < pc then Pair(x, pc) else Pair(pc, x), true); } } }
+                for v in s.Values() {
+                    for x in v {
+                        if x == pc {
+                            edit look.out.Set(pc, true);
+                        } else if x != param {
+                            edit look.both.Set(if x < pc then Pair(x, pc) else Pair(pc, x), true);
+                        }
+                    }
+                }
                 edit s.Set(l, [pc]);
             },
             _ => {}
         }
     }
 }
+
 fn Flow(at: edit Map<I64, Map<I64, List<I64>>>, work: edit List<I64>, to: view I64, s: view Map<I64, List<I64>>) {
     var new = not at.Has(to);
     var e = at.GetOr(to, NewMap());
     for x in s.Entries() {
         var have = e.GetOr(x.Key, []);
         let n = have.Len();
-        for y in x.Value { if not have.Contains(y) { edit have.Push(y); } }
-        if have.Len() > n { new = true; }
+        for y in x.Value {
+            if not have.Contains(y) {
+                edit have.Push(y);
+            }
+        }
+        if have.Len() > n {
+            new = true;
+        }
         edit e.Set(x.Key, have);
     }
-    if new { edit at.Set(to, e); if not work.Contains(to) { edit work.Push(to); } }
+    if new {
+        edit at.Set(to, e);
+        if not work.Contains(to) {
+            edit work.Push(to);
+        }
+    }
 }
 
 // Le da un hueco a cada preparación que se queda en `f`. Dos que no están vivas a la vez comparten el suyo.
 fn Settled(c: view Checker, f: edit Func, stays: edit Stays) {
     var any = false;
-    for i in f.Code { match i { Inst.MakeFuture(_, _, _, _) => { any = true; }, _ => {} } }
-    if not any { return; }
+    for i in f.Code {
+        match i {
+            Inst.MakeFuture(_, _, _, _) => {
+                any = true;
+            },
+            _ => {}
+        }
+    }
+    if not any {
+        return;
+    }
     let look = edit stays.Walk(c, f, NewMap());
     var cells: List<List<I64>> = [];
     for pc in 0..<f.Code.Len() {
@@ -120,13 +238,23 @@ fn Settled(c: view Checker, f: edit Func, stays: edit Stays) {
         match i {
             Inst.MakeFuture(l, g, a, _) => {
                 var cell = -1;
-                if not look.Out.Has(pc) {
+                if not look.out.Has(pc) {
                     for k in 0..<cells.Len() {
                         var free = true;
-                        for x in cells[k] { if look.Both.Has(Pair(x, pc)) { free = false; } }
-                        if free { cell = k; break; }
+                        for x in cells[k] {
+                            if look.both.Has(Pair(x, pc)) {
+                                free = false;
+                            }
+                        }
+                        if free {
+                            cell = k;
+                            break;
+                        }
                     }
-                    if cell < 0 { cell = cells.Len(); edit cells.Push([]); }
+                    if cell < 0 {
+                        cell = cells.Len();
+                        edit cells.Push([]);
+                    }
                     edit cells[cell].Push(pc);
                 }
                 f.Code[pc] = Inst.MakeFuture(l, g, a, cell);
@@ -135,17 +263,27 @@ fn Settled(c: view Checker, f: edit Func, stays: edit Stays) {
         }
     }
 }
-// Una genérica: de las que llama aún no se sabe todo, y entonces se supone que se lo llevan.
-pub fn Draft(c: view Checker, f: edit Func) with no_io { var s = Stays(NewMap()); Settled(c, edit f, edit s); }
 
-struct Todo { Fn: I64; Done: Bool; }
+// Una genérica: de las que llama aún no se sabe todo, y entonces se supone que se lo llevan.
+pub fn Draft(c: view Checker, f: edit Func) with no_io {
+    var s = Stays(NewMap());
+    Settled(c, edit f, edit s);
+}
+
+struct Todo {
+    Fn: I64;
+    done: Bool;
+}
+
 // Con el programa entero: además, ninguno dentro de sí mismo ni demasiado grande. `p`: el programa, para saber cuánto mide cada tipo.
 pub fn Settle(c: edit Checker, p: view ir.Program) with no_io {
     var stays = Stays(NewMap());
     for k in 0..<c.Funcs.Len() {
         // Mientras tanto no está: no hace falta, porque lo que se pregunta es de las que llama con un trabajo ya hecho.
         var f = Replace(edit c.Funcs[k], []);
-        if f.IsEmpty() { continue; }
+        if f.IsEmpty() {
+            continue;
+        }
         Settled(c, edit f[0], edit stays);
         c.Funcs[k] = move f;
     }
@@ -158,23 +296,43 @@ pub fn Settle(c: edit Checker, p: view ir.Program) with no_io {
         while not todo.IsEmpty() {
             let t = (edit todo.Pop()).Or(Todo(0, true));
             let k = t.Fn;
-            if c.Funcs[k].IsEmpty() { continue; }
-            if not t.Done {
-                if state[k] != 0 { continue; }
+            if c.Funcs[k].IsEmpty() {
+                continue;
+            }
+            if not t.done {
+                if state[k] != 0 {
+                    continue;
+                }
                 state[k] = 1;
                 edit todo.Push(Todo(k, true));
-                for i in c.Funcs[k][0].Code { match i { Inst.MakeFuture(_, g, _, cell) => { if cell >= 0 and state[g] == 0 { edit todo.Push(Todo(g, false)); } }, _ => {} } }
+                for i in c.Funcs[k][0].Code {
+                    match i {
+                        Inst.MakeFuture(_, g, _, cell) => {
+                            if cell >= 0 and state[g] == 0 {
+                                edit todo.Push(Todo(g, false));
+                            }
+                        },
+                        _ => {}
+                    }
+                }
                 continue;
             }
             var own = 40;
-            for l in c.Funcs[k][0].Locals { own += if l.IsRef then 8 else (p.Layout(l.Type).Size + 7) / 8 * 8; }
+            for l in c.Funcs[k][0].Locals {
+                own += if l.IsRef then 8 else (p.Layout(l.Type).Size + 7) / 8 * 8;
+            }
             var cells: Map<I64, I64> = NewMap();
             for pc in 0..<c.Funcs[k][0].Code.Len() {
                 let i = c.Funcs[k][0].Code[pc];
                 match i {
                     Inst.MakeFuture(l, g, a, cell) => {
-                        if cell < 0 { continue; }
-                        if state[g] != 2 or size[g] > most { c.Funcs[k][0].Code[pc] = Inst.MakeFuture(l, g, a, -1); continue; }
+                        if cell < 0 {
+                            continue;
+                        }
+                        if state[g] != 2 or size[g] > most {
+                            c.Funcs[k][0].Code[pc] = Inst.MakeFuture(l, g, a, -1);
+                            continue;
+                        }
                         let have = cells.GetOr(cell, 0);
                         let more = size[g];
                         edit cells.Set(cell, if have > more then have else more);
@@ -182,7 +340,9 @@ pub fn Settle(c: edit Checker, p: view ir.Program) with no_io {
                     _ => {}
                 }
             }
-            for x in cells.Values() { own += x; }
+            for x in cells.Values() {
+                own += x;
+            }
             size[k] = own;
             state[k] = 2;
         }

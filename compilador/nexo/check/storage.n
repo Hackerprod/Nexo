@@ -11,10 +11,15 @@ use package.check.effects.{Node, Promise, Where};
 
 fn Named(c: view Checker, m: view I64, p: view List<Ident>, what: view String) -> Result<I64, Diag> {
     return match c.ResolvePath(m, p)? {
-        Item.Fn(f) => { value: Ok(f); },
-        _ => { value: Err(c.Diag(m, p[p.Len() - 1].Span, "NX-E1603", "para {what} hace falta una función, y `{p[p.Len() - 1].Name}` no lo es")); }
+        Item.Fn(f) => {
+            value: Ok(f);
+        },
+        _ => {
+            value: Err(c.Diag(m, p[p.Len() - 1].Span, "NX-E1603", "para {what} hace falta una función, y `{p[p.Len() - 1].Name}` no lo es"));
+        }
     };
 }
+
 // Resuelve los nombres de un `@storage`. Lo demás se mira cuando ya están las firmas.
 pub fn Find(c: edit Checker, x: view StorageAttr, e: view Env) -> Result<Storage, Diag> with no_io {
     let m = e.Module;
@@ -28,19 +33,42 @@ pub fn Find(c: edit Checker, x: view StorageAttr, e: view Env) -> Result<Storage
 
 // La forma, las dos firmas y lo que pueden hacer.
 pub fn Check(c: edit Checker, a: view I64) -> Result<(), Diag> with no_io {
-    let x = match c.Adts[a].Storage { Some(s) => { value: s; }, None => { return Ok(()); } };
+    let x = match c.Adts[a].Storage {
+        Some(s) => {
+            value: s;
+        },
+        None => {
+            return Ok(());
+        }
+    };
     let d = c.Adts[a].Decl;
     let m = c.Adts[a].Module;
     let o = c.Adts[a].Owner;
-    let says = match d.Value.Storage { Some(s) => { value: s; }, None => { return Ok(()); } };
-    let fields = match d.Value.Body { AdtBody.Struct(fs) => { value: fs; }, _ => { return Ok(()); } };
+    let says = match d.Value.Storage {
+        Some(s) => {
+            value: s;
+        },
+        None => {
+            return Ok(());
+        }
+    };
+    let fields = match d.Value.Body {
+        AdtBody.Struct(fs) => {
+            value: fs;
+        },
+        _ => {
+            return Ok(());
+        }
+    };
     let n = d.Value.Name.Name;
     let params = edit c.ParamsOf(o);
     let me = edit c.Types.Add(Ty.Adt(a, params));
     let r = c.Lang.Resource;
     match edit c.Conforms(me, r, []) {
         Conf.No => {},
-        _ => { return Err((c.Diag(m, says.At, "NX-E1603", "`{n}` ya dice cómo se cierra con `impl Resource`")).With("deja solo la función `drop` de `@storage`: se llama en los mismos sitios")); }
+        _ => {
+            return Err((c.Diag(m, says.At, "NX-E1603", "`{n}` ya dice cómo se cierra con `impl Resource`")).With("deja solo la función `drop` de `@storage`: se llama en los mismos sitios"));
+        }
     }
     let parts = c.Adts[a].Parts[0];
     for i in 0..<fields.Len() {
@@ -48,7 +76,9 @@ pub fn Check(c: edit Checker, a: view I64) -> Result<(), Diag> with no_io {
         let b = c.Types.Adt(t);
         var seen: Map<I64, Bool> = NewMap();
         let good = if b >= 0 and b == c.Special.Raw then (c.Types.Args(t))[0] == x.Element else if b >= 0 and b == c.Special.Loose then Family(edit c, (c.Types.Args(t))[0], x.Element, edit seen) else Plain(edit c, t, edit seen);
-        if good { continue; }
+        if good {
+            continue;
+        }
         let e = c.Name(x.Element);
         return Err((c.Diag(m, fields[i].Type.Span, "NX-E1603", "`{n}` guarda `{e}` con `@storage`, y no puede llevar además un `{c.Name(t)}`")).With("sus campos son bloques de `{e}`, `RawHandle` que lleven a ellos, números y `Bool`. Lo demás va en otro struct, por fuera"));
     }
@@ -64,87 +94,189 @@ pub fn Check(c: edit Checker, a: view I64) -> Result<(), Diag> with no_io {
         var shape = "fn {name}{list}(x: edit {n}{list})";
         if copies {
             var gs: List<String> = [];
-            for g in d.Value.Generics { edit gs.Push(if params.Contains(x.Element) and c.Name(x.Element) == g.Name.Name then "{g.Name.Name}: Copy" else g.Name.Name); }
+            for g in d.Value.Generics {
+                edit gs.Push(if params.Contains(x.Element) and c.Name(x.Element) == g.Name.Name then "{g.Name.Name}: Copy" else g.Name.Name);
+            }
             shape = "fn {name}{if list.IsEmpty() then "" else "<{Joined(gs, ", ")}>"}(x: view {n}{list}) -> {n}{list}";
         }
         let full = params;
         var why = "";
-        if decl.Value.IsAsync or decl.Value.IsGen or decl.Value.Body.IsNone() { why = "tiene que ser una función normal, escrita aquí"; }
-        else if c.Owners[fo].Kinds != c.Owners[o].Kinds { why = "no lleva los mismos parámetros de tipo"; }
-        else {
+        if decl.Value.IsAsync or decl.Value.IsGen or decl.Value.Body.IsNone() {
+            why = "tiene que ser una función normal, escrita aquí";
+        } else if c.Owners[fo].Kinds != c.Owners[o].Kinds {
+            why = "no lleva los mismos parámetros de tipo";
+        } else {
             let ret = if copies then me else types.Unit;
             let fits = sig.Value.Params.Len() == 1 and sig.Value.Params[0].Mode == (if copies then Mode.View else Mode.Edit) and edit c.Subst(sig.Value.Params[0].Type, fo, full) == me and edit c.Subst(sig.Value.Ret, fo, full) == ret;
-            if not fits { why = "no recibe o no devuelve lo que toca"; }
+            if not fits {
+                why = "no recibe o no devuelve lo que toca";
+            }
             for i in 0..<c.Owners[fo].Bounds.Len() {
-                if not why.IsEmpty() { break; }
+                if not why.IsEmpty() {
+                    break;
+                }
                 for k in 0..<c.Owners[fo].Bounds[i].Len() {
                     let b = c.Owners[fo].Bounds[i][k];
-                    if copies and b == RBound.Cap(Cap.Copy) { continue; }
+                    if copies and b == RBound.Cap(Cap.Copy) {
+                        continue;
+                    }
                     let want = edit c.SubstBound(b, fo, full);
-                    if not c.Owners[o].Bounds[i].Contains(want) { why = "pide a `{c.Owners[fo].Names[i]}` algo que `{n}` no pide"; break; }
+                    if not c.Owners[o].Bounds[i].Contains(want) {
+                        why = "pide a `{c.Owners[fo].Names[i]}` algo que `{n}` no pide";
+                        break;
+                    }
                 }
             }
         }
-        if not why.IsEmpty() { return Err((c.Diag(m, at, "NX-E1603", "`{name}` no sirve para {if copies then "copiar" else "soltar"} un `{n}`: {why}")).With("tiene que ser `{shape}`")); }
+        if not why.IsEmpty() {
+            return Err((c.Diag(m, at, "NX-E1603", "`{name}` no sirve para {if copies then "copiar" else "soltar"} un `{n}`: {why}")).With("tiene que ser `{shape}`"));
+        }
     }
     return Ok(());
 }
-fn Handled(c: view Checker, a: view I64) -> Bool { return match c.Adts[a].Decl.Value.Body { AdtBody.Handle(_) => { value: true; }, _ => { value: false; } }; }
+
+fn Handled(c: view Checker, a: view I64) -> Bool {
+    return match c.Adts[a].Decl.Value.Body {
+        AdtBody.Handle(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
 // Solo números y `Bool`, también dentro de un struct o un enum: nada que tenga dueño.
 fn Plain(c: edit Checker, t: view I64, seen: edit Map<I64, Bool>) -> Bool {
-    if c.Types.Scalar(t) { return true; }
+    if c.Types.Scalar(t) {
+        return true;
+    }
     let a = c.Types.Adt(t);
-    if a < 0 or c.Special.Has(a) or edit c.Closes(t) or Handled(c, a) { return false; }
-    if seen.Has(t) { return true; }
+    if a < 0 or c.Special.Has(a) or edit c.Closes(t) or Handled(c, a) {
+        return false;
+    }
+    if seen.Has(t) {
+        return true;
+    }
     edit seen.Set(t, true);
     let args = c.Types.Args(t);
-    for v in 0..<c.Adts[a].Parts.Len() { for p in edit c.Parts(a, args, v) { if not Plain(edit c, p, edit seen) { return false; } } }
+    for v in 0..<c.Adts[a].Parts.Len() {
+        for p in edit c.Parts(a, args, v) {
+            if not Plain(edit c, p, edit seen) {
+                return false;
+            }
+        }
+    }
     return true;
 }
+
 // Lo que puede haber al otro lado de un `RawHandle`: elementos, números y enlaces a más de lo mismo.
 fn Family(c: edit Checker, t: view I64, e: view I64, seen: edit Map<I64, Bool>) -> Bool {
     var none: Map<I64, Bool> = NewMap();
-    if t == e or Plain(edit c, t, edit none) or seen.Has(t) { return true; }
+    if t == e or Plain(edit c, t, edit none) or seen.Has(t) {
+        return true;
+    }
     edit seen.Set(t, true);
     let a = c.Types.Adt(t);
-    if a < 0 { return false; }
+    if a < 0 {
+        return false;
+    }
     let args = c.Types.Args(t);
-    if a == c.Special.Raw or a == c.Special.Loose { return Family(edit c, args[0], e, edit seen); }
-    if c.Special.Has(a) or edit c.Closes(t) or Handled(c, a) { return false; }
-    for v in 0..<c.Adts[a].Parts.Len() { for p in edit c.Parts(a, args, v) { if not Family(edit c, p, e, edit seen) { return false; } } }
+    if a == c.Special.Raw or a == c.Special.Loose {
+        return Family(edit c, args[0], e, edit seen);
+    }
+    if c.Special.Has(a) or edit c.Closes(t) or Handled(c, a) {
+        return false;
+    }
+    for v in 0..<c.Adts[a].Parts.Len() {
+        for p in edit c.Parts(a, args, v) {
+            if not Family(edit c, p, e, edit seen) {
+                return false;
+            }
+        }
+    }
     return true;
 }
 
 // Un tipo escrito con los parámetros del struct `a`, con los de verdad.
-pub fn Of(c: edit Checker, a: view I64, t: view I64, args: view List<I64>) -> I64 with no_io { let o = c.Adts[a].Owner; let x = edit c.Subst(t, o, args); return if x < 0 then t else x; }
+pub fn Of(c: edit Checker, a: view I64, t: view I64, args: view List<I64>) -> I64 with no_io {
+    let o = c.Adts[a].Owner;
+    let x = edit c.Subst(t, o, args);
+    return if x < 0 then t else x;
+}
+
 // Se copia si se copia lo que guarda, y todo lo que la función pide que se copie.
 pub fn Copied(c: edit Checker, a: view I64, x: view Storage, args: view List<I64>) -> List<I64> with no_io {
     var out = [Of(edit c, a, x.Element, args)];
     let o = c.Fns[x.Copy].Owner;
-    for i in 0..<args.Len() { if i < c.Owners[o].Bounds.Len() and c.Owners[o].Bounds[i].Contains(RBound.Cap(Cap.Copy)) { edit out.Push(args[i]); } }
+    for i in 0..<args.Len() {
+        if i < c.Owners[o].Bounds.Len() and c.Owners[o].Bounds[i].Contains(RBound.Cap(Cap.Copy)) {
+            edit out.Push(args[i]);
+        }
+    }
     return out;
 }
+
 // La función con que un `t` se copia, o se suelta, si es un `@storage`. O -1.
 pub fn Hook(c: edit Checker, t: view I64, copy: view Bool) -> I64 with no_io {
     let a = c.Types.Adt(t);
-    if a < 0 { return -1; }
-    let x = match c.Adts[a].Storage { Some(s) => { value: s; }, None => { return -1; } };
+    if a < 0 {
+        return -1;
+    }
+    let x = match c.Adts[a].Storage {
+        Some(s) => {
+            value: s;
+        },
+        None => {
+            return -1;
+        }
+    };
     let args = c.Types.Args(t);
     let f = edit c.Instance(if copy then x.Copy else x.Drop, args);
     // Se mira con los tipos ya puestos: antes no se sabe qué hace una función que reciban las que llama.
-    let says = match c.Adts[a].Decl.Value.Storage { Some(s) => { value: if copy then s.Copy else s.Drop; }, None => { return f; } };
+    let says = match c.Adts[a].Decl.Value.Storage {
+        Some(s) => {
+            value: if copy then s.Copy else s.Drop;
+        },
+        None => {
+            return f;
+        }
+    };
     let at = Where.Storage(c.Modules[c.Adts[a].Module].File, says[says.Len() - 1].Span, if copy then "una copia ocurre sin escribirla, así que solo puede calcular y reservar memoria" else "soltar un valor que se copia no puede hacer nada más que soltarlo");
     // Quien suelta algo que se copia no espera que eso haga nada más. Lo demás no puede ni esperar.
     let mask: U64 = if copy then 14 else if edit c.Copyable(t) then 15 else effects.Suspend;
-    for p in c.Promises { if p.Who == Node.Made(f) { match p.At { Where.Storage(_, _, _) => { return f; }, _ => {} } } }
+    for p in c.Promises {
+        if p.Who == Node.Made(f) {
+            match p.At {
+                Where.Storage(_, _, _) => {
+                    return f;
+                },
+                _ => {}
+            }
+        }
+    }
     edit c.Promises.Push(Promise(Node.Made(f), mask, at));
     return f;
 }
+
 // La función que copia un `t` lo copia para copiarlo: no acabaría nunca.
 pub fn CopiesItself(c: edit Checker, t: view I64) with no_io {
     let a = c.Types.Adt(t);
-    if a < 0 { return; }
-    let n = match c.Adts[a].Decl.Value.Storage { Some(s) => { value: s.Copy[s.Copy.Len() - 1]; }, None => { return; } };
-    for e in c.Errors { if e.Start == n.Span.Start and e.Code == "NX-E1603" { return; } }
+    if a < 0 {
+        return;
+    }
+    let n = match c.Adts[a].Decl.Value.Storage {
+        Some(s) => {
+            value: s.Copy[s.Copy.Len() - 1];
+        },
+        None => {
+            return;
+        }
+    };
+    for e in c.Errors {
+        if e.Start == n.Span.Start and e.Code == "NX-E1603" {
+            return;
+        }
+    }
     edit c.Errors.Push((c.Diag(c.Adts[a].Module, n.Span, "NX-E1603", "`{n.Name}` copia el mismo valor que está copiando, y eso vuelve a llamar a `{n.Name}`")).With("pide un bloque nuevo y copia los elementos uno a uno"));
 }

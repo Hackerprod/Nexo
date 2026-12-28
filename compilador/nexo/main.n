@@ -92,14 +92,31 @@ const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "ato
 
 fn Checked(path: view String) -> String {
     var std: List<check.Source> = [];
-    for n in library { edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or(""))); }
+    for n in library {
+        edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or("")));
+    }
     var c = check.New(move std);
-    match edit c.Run(path, (fs.ReadText(path)).Or("")) { Ok(_) => {}, Err(move e) => { edit c.Fail(move e); } }
-    if c.Errors.IsEmpty() and not c.Beyond.IsEmpty() { let e = c.Beyond[0]; return "fuera {c.Files[I64(e.File)].Name} {e.Start} {e.Msg}\n"; }
+    match edit c.Run(path, (fs.ReadText(path)).Or("")) {
+        Ok(_) => {},
+        Err(move e) => {
+            edit c.Fail(move e);
+        }
+    }
+    if c.Errors.IsEmpty() and not c.Beyond.IsEmpty() {
+        let e = c.Beyond[0];
+        return "fuera {c.Files[I64(e.File)].Name} {e.Start} {e.Msg}\n";
+    }
     var out = dump.Out("");
     match check.finish.Whole(edit c) {
-        Ok(p) => { return ir_write.Write(p); },
-        Err(bad) => { for e in bad { edit out.Text.Append("{c.Files[I64(e.File)].Name} "); edit out.Diag(e); } }
+        Ok(p) => {
+            return ir_write.Write(p);
+        },
+        Err(bad) => {
+            for e in bad {
+                edit out.Text.Append("{c.Files[I64(e.File)].Name} ");
+                edit out.Diag(e);
+            }
+        }
     }
     return out.Text;
 }

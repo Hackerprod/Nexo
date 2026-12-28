@@ -5,26 +5,67 @@ use super.diag.Diag;
 use std.parse;
 
 @derive(PartialEq)
-pub enum Kind { Text(String), Int(I64), Bool(Bool), List(List<Value>), Table(List<Entry>) }
+pub enum Kind {
+    Text(String),
+    Int(I64),
+    Bool(Bool),
+    List(List<Value>),
+    Table(List<Entry>)
+}
+
 @derive(PartialEq)
-pub struct Value { pub Kind: Kind; pub Start: U32; pub End: U32; }
-extend Value { pub fn Span(self: view) -> Span with no_io { return Span(self.Start, self.End); } }
+pub struct Value {
+    pub Kind: Kind;
+    pub Start: U32;
+    pub End: U32;
+}
+
+extend Value {
+    pub fn Span(self: view) -> Span with no_io {
+        return Span(self.Start, self.End);
+    }
+}
+
 @derive(PartialEq)
-pub struct Entry { pub Name: String; pub Start: U32; pub End: U32; pub Value: Value; }
-extend Entry { pub fn Key(self: view) -> Ident with no_io { return Ident(self.Name, Span(self.Start, self.End)); } }
+pub struct Entry {
+    pub Name: String;
+    pub Start: U32;
+    pub End: U32;
+    pub Value: Value;
+}
+
+extend Entry {
+    pub fn Key(self: view) -> Ident with no_io {
+        return Ident(self.Name, Span(self.Start, self.End));
+    }
+}
 
 // `[nombre.de.tabla]` o `[[nombre]]`, y lo que lleva debajo. La primera no tiene nombre.
-pub struct Table { pub Name: List<Ident>; pub Many: Bool; pub Span: Span; pub Entries: List<Entry>; }
+pub struct Table {
+    pub Name: List<Ident>;
+    pub Many: Bool;
+    pub Span: Span;
+    pub Entries: List<Entry>;
+}
 
-struct Reader { src: String; i: I64; }
+struct Reader {
+    src: String;
+    i: I64;
+}
 
 const line: I64 = comptime 10;
 const quotes: I64 = comptime 34;
 const single: I64 = comptime 39;
 
 fn SameName(a: view List<Ident>, b: view List<Ident>) -> Bool {
-    if a.Len() != b.Len() { return false; }
-    for i in 0..<a.Len() { if a[i].Name != b[i].Name { return false; } }
+    if a.Len() != b.Len() {
+        return false;
+    }
+    for i in 0..<a.Len() {
+        if a[i].Name != b[i].Name {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -35,7 +76,9 @@ pub fn Parse(src: view String) -> Result<List<Table>, Diag> with no_io {
         edit p.Blank(true);
         let start = p.i;
         let c = p.Peek();
-        if c < 0 { return Ok(out); }
+        if c < 0 {
+            return Ok(out);
+        }
         if c == 91 {
             p.i += 1;
             let many = edit p.Eat(91);
@@ -44,12 +87,20 @@ pub fn Parse(src: view String) -> Result<List<Table>, Diag> with no_io {
                 edit p.Blank(false);
                 edit name.Push(edit p.Key()?);
                 edit p.Blank(false);
-                if not edit p.Eat(46) { break; }
+                if not edit p.Eat(46) {
+                    break;
+                }
             }
-            if not edit p.Eat(93) or many and not edit p.Eat(93) { return Err(p.Fail(p.i, "falta `]`")); }
+            if not edit p.Eat(93) or many and not edit p.Eat(93) {
+                return Err(p.Fail(p.i, "falta `]`"));
+            }
             let span = p.SpanFrom(start);
             if not many {
-                for t in out { if not name.IsEmpty() and SameName(t.Name, name) { return Err(p.At(span, "la tabla `{(src.SliceBytes(start + 1, p.i - 1)).Or("")}` ya está escrita antes")); } }
+                for t in out {
+                    if not name.IsEmpty() and SameName(t.Name, name) {
+                        return Err(p.At(span, "la tabla `{(src.SliceBytes(start + 1, p.i - 1)).Or("")}` ya está escrita antes"));
+                    }
+                }
             }
             edit out.Push(Table(name, many, span, []));
         } else {
@@ -60,22 +111,35 @@ pub fn Parse(src: view String) -> Result<List<Table>, Diag> with no_io {
         }
         edit p.Blank(false);
         let after = p.Peek();
-        if after >= 0 and after != line { return Err(p.Fail(p.i, "sobra esto: cada cosa va en su línea")); }
+        if after >= 0 and after != line {
+            return Err(p.Fail(p.i, "sobra esto: cada cosa va en su línea"));
+        }
     }
     return Ok(out);
 }
 
 extend Reader {
-    fn Peek(self: view) -> I64 { return if self.i < self.src.ByteLen() then I64(self.src.ByteAt(self.i)) else -1; }
+    fn Peek(self: view) -> I64 {
+        return if self.i < self.src.ByteLen() then I64(self.src.ByteAt(self.i)) else -1;
+    }
     // Cuántos bytes ocupa la letra que empieza en `at`.
-    fn Wide(self: view, at: view I64) -> I64 { let b = self.src.ByteAt(at); return if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4; }
+    fn Wide(self: view, at: view I64) -> I64 {
+        let b = self.src.ByteAt(at);
+        return if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4;
+    }
     fn Eat(self: edit, c: view I64) -> Bool {
-        if self.Peek() != c { return false; }
+        if self.Peek() != c {
+            return false;
+        }
         self.i += 1;
         return true;
     }
-    fn SpanFrom(self: view, start: view I64) -> Span { return Span(U32(start), U32(self.i)); }
-    fn At(self: view, s: view Span, msg: view String) -> Diag { return Diag(0, s.Start, s.End, "NX-E0002", msg, None); }
+    fn SpanFrom(self: view, start: view I64) -> Span {
+        return Span(U32(start), U32(self.i));
+    }
+    fn At(self: view, s: view Span, msg: view String) -> Diag {
+        return Diag(0, s.Start, s.End, "NX-E0002", msg, None);
+    }
     fn Fail(self: view, start: view I64, msg: view String) -> Diag {
         let end = if start >= self.src.ByteLen() or I64(self.src.ByteAt(start)) == line then start else start + self.Wide(start);
         return self.At(Span(U32(start), U32(end)), msg);
@@ -84,22 +148,43 @@ extend Reader {
     fn Blank(self: edit, lines: view Bool) {
         while true {
             match self.Peek() {
-                32 or 9 or 13 => { self.i += 1; },
-                10 => { if not lines { return; } self.i += 1; },
-                35 => { while self.Peek() >= 0 and self.Peek() != line { self.i += 1; } },
-                _ => { return; }
+                32 or 9 or 13 => {
+                    self.i += 1;
+                },
+                10 => {
+                    if not lines {
+                        return;
+                    }
+                    self.i += 1;
+                },
+                35 => {
+                    while self.Peek() >= 0 and self.Peek() != line {
+                        self.i += 1;
+                    }
+                },
+                _ => {
+                    return;
+                }
             }
         }
     }
     fn Once(self: view, all: view List<Entry>, n: view Entry) -> Result<(), Diag> {
-        for x in all { if x.Name == n.Name { return Err(self.At(Span(n.Start, n.End), "`{n.Name}` está dos veces")); } }
+        for x in all {
+            if x.Name == n.Name {
+                return Err(self.At(Span(n.Start, n.End), "`{n.Name}` está dos veces"));
+            }
+        }
         return Ok(());
     }
     fn Entry(self: edit) -> Result<Entry, Diag> {
         let k = edit self.Key()?;
         edit self.Blank(false);
-        if self.Peek() == 46 { return Err((self.Fail(self.i, "los nombres con punto no están admitidos")).With("escribe una tabla: `{k.Name} = {{ … }}`")); }
-        if not edit self.Eat(61) { return Err(self.Fail(self.i, "falta `=` detrás de `{k.Name}`")); }
+        if self.Peek() == 46 {
+            return Err((self.Fail(self.i, "los nombres con punto no están admitidos")).With("escribe una tabla: `{k.Name} = {{ … }}`"));
+        }
+        if not edit self.Eat(61) {
+            return Err(self.Fail(self.i, "falta `=` detrás de `{k.Name}`"));
+        }
         edit self.Blank(false);
         let v = edit self.Value()?;
         return Ok(Entry(k.Name, k.Span.Start, k.Span.End, v));
@@ -108,7 +193,9 @@ extend Reader {
         let start = self.i;
         while true {
             let c = self.Peek();
-            if not (c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122 or c == 95 or c == 45) { break; }
+            if not (c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122 or c == 95 or c == 45) {
+                break;
+            }
             self.i += 1;
         }
         return (self.src.SliceBytes(start, self.i)).Or("");
@@ -117,30 +204,53 @@ extend Reader {
         let start = self.i;
         let quoted = self.Peek() == quotes or self.Peek() == single;
         let name = if quoted then edit self.Quoted()? else edit self.Word();
-        if name.IsEmpty() { return Err(self.Fail(start, "aquí va un nombre")); }
+        if name.IsEmpty() {
+            return Err(self.Fail(start, "aquí va un nombre"));
+        }
         return Ok(Ident(name, self.SpanFrom(start)));
     }
     fn Quoted(self: edit) -> Result<String, Diag> {
         let start = self.i;
         let quote = self.Peek();
         self.i += 1;
-        if self.Peek() == quote and self.i + 1 < self.src.ByteLen() and I64(self.src.ByteAt(self.i + 1)) == quote { return Err(self.Fail(start, "los textos de varias líneas no están admitidos")); }
+        if self.Peek() == quote and self.i + 1 < self.src.ByteLen() and I64(self.src.ByteAt(self.i + 1)) == quote {
+            return Err(self.Fail(start, "los textos de varias líneas no están admitidos"));
+        }
         var out = "";
         while true {
             let c = self.Peek();
-            if c < 0 or c == line { return Err(self.Fail(start, "falta cerrar las comillas")); }
+            if c < 0 or c == line {
+                return Err(self.Fail(start, "falta cerrar las comillas"));
+            }
             let from = self.i;
             self.i += self.Wide(from);
-            if c == quote { return Ok(out); }
-            if c != 92 or quote != quotes { edit out.Append((self.src.SliceBytes(from, self.i)).Or("")); continue; }
+            if c == quote {
+                return Ok(out);
+            }
+            if c != 92 or quote != quotes {
+                edit out.Append((self.src.SliceBytes(from, self.i)).Or(""));
+                continue;
+            }
             let e = self.Peek();
-            if e >= 0 { self.i += self.Wide(self.i); }
+            if e >= 0 {
+                self.i += self.Wide(self.i);
+            }
             edit out.Append(match e {
-                34 => { value: "\""; },
-                92 => { value: "\\"; },
-                110 => { value: "\n"; },
-                116 => { value: "\t"; },
-                _ => { return Err((self.At(self.SpanFrom(from), "esa barra no se entiende")).With("en una ruta usa `/`, que también vale en Windows")); }
+                34 => {
+                    value: "\"";
+                },
+                92 => {
+                    value: "\\";
+                },
+                110 => {
+                    value: "\n";
+                },
+                116 => {
+                    value: "\t";
+                },
+                _ => {
+                    return Err((self.At(self.SpanFrom(from), "esa barra no se entiende")).With("en una ruta usa `/`, que también vale en Windows"));
+                }
             });
         }
         return Ok(out);
@@ -149,17 +259,23 @@ extend Reader {
         let start = self.i;
         var kind = Kind.Bool(true);
         match self.Peek() {
-            34 or 39 => { kind = Kind.Text(edit self.Quoted()?); },
+            34 or 39 => {
+                kind = Kind.Text(edit self.Quoted()?);
+            },
             91 => {
                 self.i += 1;
                 var list: List<Value> = [];
                 while true {
                     edit self.Blank(true);
-                    if edit self.Eat(93) { break; }
+                    if edit self.Eat(93) {
+                        break;
+                    }
                     edit list.Push(edit self.Value()?);
                     edit self.Blank(true);
                     if not edit self.Eat(44) {
-                        if not edit self.Eat(93) { return Err(self.Fail(self.i, "falta `,` o `]`")); }
+                        if not edit self.Eat(93) {
+                            return Err(self.Fail(self.i, "falta `,` o `]`"));
+                        }
                         break;
                     }
                 }
@@ -177,7 +293,9 @@ extend Reader {
                         edit list.Push(e);
                         edit self.Blank(false);
                         if not edit self.Eat(44) {
-                            if not edit self.Eat(125) { return Err(self.Fail(self.i, "falta `,` o `}}`")); }
+                            if not edit self.Eat(125) {
+                                return Err(self.Fail(self.i, "falta `,` o `}}`"));
+                            }
                             break;
                         }
                     }
@@ -188,12 +306,20 @@ extend Reader {
                 let w = edit self.Word();
                 match w {
                     "true" => {},
-                    "false" => { kind = Kind.Bool(false); },
-                    "" => { return Err(self.Fail(start, "falta el valor")); },
+                    "false" => {
+                        kind = Kind.Bool(false);
+                    },
+                    "" => {
+                        return Err(self.Fail(start, "falta el valor"));
+                    },
                     _ => {
                         match parse.I64(w) {
-                            Ok(n) => { kind = Kind.Int(n); },
-                            Err(_) => { return Err((self.At(self.SpanFrom(start), "`{w}` no es un valor")).With("un texto va entre comillas: \"{w}\"")); }
+                            Ok(n) => {
+                                kind = Kind.Int(n);
+                            },
+                            Err(_) => {
+                                return Err((self.At(self.SpanFrom(start), "`{w}` no es un valor")).With("un texto va entre comillas: \"{w}\""));
+                            }
                         }
                     }
                 }
@@ -204,4 +330,6 @@ extend Reader {
 }
 
 // Un texto como se escribe en TOML.
-pub fn Quote(s: view String) -> String with no_io { return "\"{(s.Replace("\\", "\\\\")).Replace("\"", "\\\"")}\""; }
+pub fn Quote(s: view String) -> String with no_io {
+    return "\"{(s.Replace("\\", "\\\\")).Replace("\"", "\\\"")}\"";
+}

@@ -17,13 +17,41 @@ pub const Here: List<String> = comptime ["JsonEncode", "JsonDecode"];
 
 // Código nuevo: cada trozo, y el sitio del programa del que sale. Como mucho una llamada a un método por sitio, porque el comprobador recuerda por
 // él qué método eligió.
-struct Piece { Text: String; At: Span; }
+struct Piece {
+    text: String;
+    at: Span;
+}
 
-pub fn IsHere(n: view String) -> Bool with no_io { return n == "JsonEncode" or n == "JsonDecode"; }
-pub fn Decoded(a: view AdtDecl) -> Bool with no_io { for x in a.Derives { if x.Name == "JsonDecode" { return true; } } return false; }
+pub fn IsHere(n: view String) -> Bool with no_io {
+    return n == "JsonEncode" or n == "JsonDecode";
+}
+
+pub fn Decoded(a: view AdtDecl) -> Bool with no_io {
+    for x in a.Derives {
+        if x.Name == "JsonDecode" {
+            return true;
+        }
+    }
+    return false;
+}
+
 // El nombre de un campo en el JSON. Nada: no va.
 pub fn InJson(f: view Field) -> Option<String> with no_io {
-    return match f.Json { None => { value: Some(f.Name.Name); }, Some(k) => { value: match k.Name { Some(n) => { value: Some(n.Name); }, None => { value: None; } }; } };
+    return match f.Json {
+        None => {
+            value: Some(f.Name.Name);
+        },
+        Some(k) => {
+            value: match k.Name {
+                Some(n) => {
+                    value: Some(n.Name);
+                },
+                None => {
+                    value: None;
+                }
+            };
+        }
+    };
 }
 
 // Añade lo que pide cada `@derive`.
@@ -34,28 +62,48 @@ pub fn Expand(c: view Checker, decls: edit List<ModDecl>) -> Result<(), Diag> wi
         match d.Decl {
             Decl.Adt(a) => {
                 // Un puntero de C no tiene nada que escribir: el comprobador dirá que no se puede.
-                match a.Body { AdtBody.Handle(_) => { continue; }, _ => {} }
+                match a.Body {
+                    AdtBody.Handle(_) => {
+                        continue;
+                    },
+                    _ => {}
+                }
                 let file = c.Modules[d.In].File;
                 CheckFields(file, a)?;
                 for what in Here {
                     var at = -1;
-                    for i in 0..<a.Derives.Len() { if at < 0 and a.Derives[i].Name == what { at = i; } }
-                    if at < 0 { continue; }
+                    for i in 0..<a.Derives.Len() {
+                        if at < 0 and a.Derives[i].Name == what {
+                            at = i;
+                        }
+                    }
+                    if at < 0 {
+                        continue;
+                    }
                     let span = a.Derives[at].Span;
-                    if not ready.Contains(d.In) { edit ready.Push(d.In); edit new.Push(ModDecl(d.In, Decl.Use(false, [UseItem([Ident("std", span), Ident("json", span)], Ident(json, span))]))); }
+                    if not ready.Contains(d.In) {
+                        edit ready.Push(d.In);
+                        edit new.Push(ModDecl(d.In, Decl.Use(false, [UseItem([Ident("std", span), Ident("json", span)], Ident(json, span))])));
+                    }
                     var toks: List<Token> = [];
                     for p in Write(a, what, span, c.Files[I64(file)].Text) {
-                        for t in lex.Lex(file, p.Text)? {
-                            if t.Tok == Tok.Eof { continue; }
+                        for t in lex.Lex(file, p.text)? {
+                            if t.Tok == Tok.Eof {
+                                continue;
+                            }
                             // Un `<` pegado a lo anterior abre argumentos de tipo; aquí no hay comparaciones.
-                            let start = if t.Tok == Tok.Sym("<") then p.At.End else p.At.Start;
-                            edit toks.Push(Token(if t.Tok == Tok.Name(j) then Tok.Name(json) else t.Tok, start, p.At.End, t.Nl));
+                            let start = if t.Tok == Tok.Sym("<") then p.at.End else p.at.Start;
+                            edit toks.Push(Token(if t.Tok == Tok.Name(j) then Tok.Name(json) else t.Tok, start, p.at.End, t.Nl));
                         }
                     }
                     edit toks.Push(Token(Tok.Eof, span.End, span.End, true));
                     let got = parse.ParseAll(file, move toks);
-                    if not got.Bad.IsEmpty() { return Err(got.Bad[0]); }
-                    for x in got.Decls { edit new.Push(ModDecl(d.In, x)); }
+                    if not got.Bad.IsEmpty() {
+                        return Err(got.Bad[0]);
+                    }
+                    for x in got.Decls {
+                        edit new.Push(ModDecl(d.In, x));
+                    }
                 }
             },
             _ => {}
@@ -64,46 +112,129 @@ pub fn Expand(c: view Checker, decls: edit List<ModDecl>) -> Result<(), Diag> wi
     edit decls.Append(new);
     return Ok(());
 }
+
 // Lo que `@json` no puede pedir.
 fn CheckFields(file: view U32, a: view AdtDecl) -> Result<(), Diag> {
-    let fs = match a.Body { AdtBody.Struct(x) => { value: x; }, _ => { return Ok(()); } };
+    let fs = match a.Body {
+        AdtBody.Struct(x) => {
+            value: x;
+        },
+        _ => {
+            return Ok(());
+        }
+    };
     var derives = false;
-    for x in a.Derives { derives = derives or IsHere(x.Name); }
+    for x in a.Derives {
+        derives = derives or IsHere(x.Name);
+    }
     let name = a.Name.Name;
     if not derives {
-        for f in fs { match f.Json { Some(k) => { return Err(diag.At(file, k.Span.Start, k.Span.End, "NX-E1404", "`@json` no hace nada aquí: `{name}` no deriva JSON").With("pon `@derive(JsonEncode, JsonDecode)` delante de `{name}`; en un `impl` escrito a mano, el nombre se pone ahí")); }, None => {} } }
+        for f in fs {
+            match f.Json {
+                Some(k) => {
+                    return Err(diag.At(file, k.Span.Start, k.Span.End, "NX-E1404", "`@json` no hace nada aquí: `{name}` no deriva JSON").With("pon `@derive(JsonEncode, JsonDecode)` delante de `{name}`; en un `impl` escrito a mano, el nombre se pone ahí"));
+                },
+                None => {}
+            }
+        }
     }
     for i in 0..<fs.Len() {
-        let n = match InJson(fs[i]) { Some(x) => { value: x; }, None => { continue; } };
+        let n = match InJson(fs[i]) {
+            Some(x) => {
+                value: x;
+            },
+            None => {
+                continue;
+            }
+        };
         for k in 0..<i {
-            if InJson(fs[k]) != Some(n) { continue; }
+            if InJson(fs[k]) != Some(n) {
+                continue;
+            }
             // Se señala el nombre que se escribió a propósito, si es uno solo.
             var at = fs[i].Name.Span;
-            match Given(fs[i]) { Some(s) => { at = s; }, None => { match Given(fs[k]) { Some(s) => { at = s; }, None => {} } } }
+            match Given(fs[i]) {
+                Some(s) => {
+                    at = s;
+                },
+                None => {
+                    match Given(fs[k]) {
+                        Some(s) => {
+                            at = s;
+                        },
+                        None => {}
+                    }
+                }
+            }
             return Err(diag.At(file, at.Start, at.End, "NX-E0104", "`{fs[k].Name.Name}` y `{fs[i].Name.Name}` se llaman igual en JSON: {Quoted(n)}").With("dale otro nombre a uno con `@json(name: \"…\")`, o déjalo fuera con `@json(skip)`"));
         }
     }
     return Ok(());
 }
-fn Given(f: view Field) -> Option<Span> { return match f.Json { Some(k) => { value: match k.Name { Some(n) => { value: Some(n.Span); }, None => { value: None; } }; }, None => { value: None; } }; }
+
+fn Given(f: view Field) -> Option<Span> {
+    return match f.Json {
+        Some(k) => {
+            value: match k.Name {
+                Some(n) => {
+                    value: Some(n.Span);
+                },
+                None => {
+                    value: None;
+                }
+            };
+        },
+        None => {
+            value: None;
+        }
+    };
+}
 
 // Un texto como se escribe en un programa.
 fn Quoted(s: view String) -> String {
     return "\"{s.Replace("\\", "\\\\").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\t", "\\t").Replace("\"", "\\\"").Replace("{{", "{{{{").Replace("}}", "}}}}")}\"";
 }
-fn SliceOf(src: view String, s: view Span) -> String { return (src.SliceBytes(I64(s.Start), I64(s.End))).Or(""); }
+
+fn SliceOf(src: view String, s: view Span) -> String {
+    return (src.SliceBytes(I64(s.Start), I64(s.End))).Or("");
+}
+
 // ¿Se usa el parámetro de tipo `g` solo en campos que no van en el JSON? Entonces no se le pide nada.
 fn LeftOut(a: view AdtDecl, g: view String, src: view String) -> Bool {
-    let fs = match a.Body { AdtBody.Struct(x) => { value: x; }, _ => { return false; } };
+    let fs = match a.Body {
+        AdtBody.Struct(x) => {
+            value: x;
+        },
+        _ => {
+            return false;
+        }
+    };
     var any = false;
     for f in fs {
         var uses = false;
-        match lex.Lex(0, SliceOf(src, f.Type.Span)) { Ok(ts) => { for t in ts { if t.Tok == Tok.Name(g) { uses = true; } } }, Err(_) => {} }
-        if uses { any = true; if InJson(f).IsSome() { return false; } }
+        match lex.Lex(0, SliceOf(src, f.Type.Span)) {
+            Ok(ts) => {
+                for t in ts {
+                    if t.Tok == Tok.Name(g) {
+                        uses = true;
+                    }
+                }
+            },
+            Err(_) => {}
+        }
+        if uses {
+            any = true;
+            if InJson(f).IsSome() {
+                return false;
+            }
+        }
     }
     return any;
 }
-fn Angle(v: view String) -> String { return if v.IsEmpty() then "" else "<{v}>"; }
+
+fn Angle(v: view String) -> String {
+    return if v.IsEmpty() then "" else "<{v}>";
+}
 
 fn Write(a: view AdtDecl, what: view String, span: view Span, src: view String) -> List<Piece> {
     var out: List<Piece> = [];
@@ -111,18 +242,34 @@ fn Write(a: view AdtDecl, what: view String, span: view Span, src: view String) 
     var names: List<String> = [];
     for g in a.Generics {
         var b: List<String> = [];
-        for x in g.Bounds { edit b.Push(SliceOf(src, match x { Bound.Trait(t) => { value: t.Span; }, Bound.Call(r) => { value: r.Span; } })); }
+        for x in g.Bounds {
+            edit b.Push(SliceOf(src, match x {
+                Bound.Trait(t) => {
+                    value: t.Span;
+                },
+                Bound.Call(r) => {
+                    value: r.Span;
+                }
+            }));
+        }
         // `tamano: I64` es un valor, no un tipo.
-        if not (b.Len() == 1 and Builtin(b[0]).IsSome()) and not LeftOut(a, g.Name.Name, src) { edit b.Push("{j}.{what}"); }
+        if not (b.Len() == 1 and Builtin(b[0]).IsSome()) and not LeftOut(a, g.Name.Name, src) {
+            edit b.Push("{j}.{what}");
+        }
         edit gs.Push(if b.IsEmpty() then g.Name.Name else "{g.Name.Name}: {Joined(b, " and ")}");
         edit names.Push(g.Name.Name);
     }
     let of = Angle(Joined(names, ", "));
     edit out.Push(Piece("impl{Angle(Joined(gs, ", "))} {j}.{what} for {a.Name.Name}{of} {{", span));
-    if what == "JsonEncode" { Encode(edit out, a, span); } else { Decode(edit out, a, of, span, src); }
+    if what == "JsonEncode" {
+        Encode(edit out, a, span);
+    } else {
+        Decode(edit out, a, of, span, src);
+    }
     edit out.Push(Piece("}}", span));
     return out;
 }
+
 // `Punto` → "Punto"; `Radio(5)` → {"Radio":5}; `Lado(2, 3)` → {"Lado":[2,3]}.
 fn Encode(o: edit List<Piece>, a: view AdtDecl, span: view Span) {
     edit o.Push(Piece("fn ToJson(self: view) -> {j}.Json {{", span));
@@ -131,7 +278,13 @@ fn Encode(o: edit List<Piece>, a: view AdtDecl, span: view Span) {
             edit o.Push(Piece("return {j}.Json.Object([", span));
             var i = 0;
             for f in fs {
-                match InJson(f) { Some(n) => { edit o.Push(Piece("{if i == 0 then "" else ", "}{j}.Field({Quoted(n)}, self.{f.Name.Name})", f.Type.Span)); i += 1; }, None => {} }
+                match InJson(f) {
+                    Some(n) => {
+                        edit o.Push(Piece("{if i == 0 then "" else ", "}{j}.Field({Quoted(n)}, self.{f.Name.Name})", f.Type.Span));
+                        i += 1;
+                    },
+                    None => {}
+                }
             }
             edit o.Push(Piece("]);", span));
         },
@@ -141,13 +294,19 @@ fn Encode(o: edit List<Piece>, a: view AdtDecl, span: view Span) {
                 let n = v.Name.Name;
                 let k = v.Payload.Len();
                 var xs: List<String> = [];
-                for i in 0..<k { edit xs.Push("x{i}"); }
+                for i in 0..<k {
+                    edit xs.Push("x{i}");
+                }
                 edit o.Push(Piece("{a.Name.Name}.{n}{if k == 0 then "" else "({Joined(xs, ", ")})"} => {{ return", span));
-                if k == 0 { edit o.Push(Piece("{j}.Json.Text(\"{n}\")", span)); }
-                else if k == 1 { edit o.Push(Piece("{j}.Json.Object([{j}.Field(\"{n}\", x0)])", v.Payload[0].Span)); }
-                else {
+                if k == 0 {
+                    edit o.Push(Piece("{j}.Json.Text(\"{n}\")", span));
+                } else if k == 1 {
+                    edit o.Push(Piece("{j}.Json.Object([{j}.Field(\"{n}\", x0)])", v.Payload[0].Span));
+                } else {
                     edit o.Push(Piece("{j}.Json.Object([{j}.Field(\"{n}\", {j}.Json.List([", span));
-                    for i in 0..<k { edit o.Push(Piece("{if i == 0 then "" else ", "}{xs[i]}.ToJson()", v.Payload[i].Span)); }
+                    for i in 0..<k {
+                        edit o.Push(Piece("{if i == 0 then "" else ", "}{xs[i]}.ToJson()", v.Payload[i].Span));
+                    }
                     edit o.Push(Piece("]))])", span));
                 }
                 edit o.Push(Piece("; }},", span));
@@ -158,7 +317,15 @@ fn Encode(o: edit List<Piece>, a: view AdtDecl, span: view Span) {
     }
     edit o.Push(Piece("}}", span));
 }
-fn Moved(n: view I64) -> String { var xs: List<String> = []; for i in 0..<n { edit xs.Push("move x{i}"); } return Joined(xs, ", "); }
+
+fn Moved(n: view I64) -> String {
+    var xs: List<String> = [];
+    for i in 0..<n {
+        edit xs.Push("move x{i}");
+    }
+    return Joined(xs, ", ");
+}
+
 // Lo mismo al revés. Los campos que sobran no molestan; uno que falta es un error, si no es `Option`.
 fn Decode(o: edit List<Piece>, a: view AdtDecl, of: view String, span: view Span, src: view String) {
     let me = a.Name.Name;
@@ -169,9 +336,13 @@ fn Decode(o: edit List<Piece>, a: view AdtDecl, of: view String, span: view Span
             for i in 0..<fs.Len() {
                 let t = SliceOf(src, fs[i].Type.Span);
                 edit o.Push(Piece(match InJson(fs[i]) {
-                    Some(n) => { value: "let x{i} = {j}.Take<{t}>(value, {Quoted(n)})?;"; },
+                    Some(n) => {
+                        value: "let x{i} = {j}.Take<{t}>(value, {Quoted(n)})?;";
+                    },
                     // El comprobador ya ha visto que es un `Option`.
-                    None => { value: "let x{i}: {t} = None;"; }
+                    None => {
+                        value: "let x{i}: {t} = None;";
+                    }
                 }, fs[i].Type.Span));
             }
             edit o.Push(Piece("return Ok({me}({Moved(fs.Len())}));", span));
@@ -184,7 +355,9 @@ fn Decode(o: edit List<Piece>, a: view AdtDecl, of: view String, span: view Span
                 let k = v.Payload.Len();
                 edit all.Push(n);
                 edit o.Push(Piece("\"{n}\" => {{ {j}.CheckData(value, \"{n}\", {k})?;", span));
-                for i in 0..<k { edit o.Push(Piece("let x{i} = {j}.TakeData<{SliceOf(src, v.Payload[i].Span)}>(value, {i}, {k})?;", v.Payload[i].Span)); }
+                for i in 0..<k {
+                    edit o.Push(Piece("let x{i} = {j}.TakeData<{SliceOf(src, v.Payload[i].Span)}>(value, {i}, {k})?;", v.Payload[i].Span));
+                }
                 edit o.Push(Piece("return Ok({me}.{n}{if k == 0 then "" else "({Moved(k)})"}); }},", span));
             }
             edit o.Push(Piece("other => {{ return Err({j}.UnknownVariant(other, \"{Joined(all, ", ")}\")); }},", span));

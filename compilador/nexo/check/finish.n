@@ -21,11 +21,25 @@ use package.check.split;
 // Baja lo que falta y deja cada función como se ejecuta.
 pub fn Finish(c: edit Checker, main: view Bool) -> Result<(), Diag> with no_io {
     edit c.Drain()?;
-    if c.Errors.IsEmpty() { Upgrades(edit c)?; }
+    if c.Errors.IsEmpty() {
+        Upgrades(edit c)?;
+    }
     let looks = Replace(edit c.Looks, []);
-    for x in looks { let f = hooks.HookOf(edit c, x.Hook, x.Type); if f >= 0 { edit c.Promises.Push(Promise(Node.Made(f), effects.All, Where.Guard(x.At))); } }
-    if main and c.Errors.IsEmpty() { let m = MainOf(c); if m >= 0 { c.Entry = hooks.WrapMain(edit c, m); } }
-    if c.Errors.IsEmpty() { Specs(edit c); }
+    for x in looks {
+        let f = hooks.HookOf(edit c, x.Hook, x.Type);
+        if f >= 0 {
+            edit c.Promises.Push(Promise(Node.Made(f), effects.All, Where.Guard(x.At)));
+        }
+    }
+    if main and c.Errors.IsEmpty() {
+        let m = MainOf(c);
+        if m >= 0 {
+            c.Entry = hooks.WrapMain(edit c, m);
+        }
+    }
+    if c.Errors.IsEmpty() {
+        Specs(edit c);
+    }
     // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
     c.Physical = true;
     var i = 0;
@@ -34,7 +48,9 @@ pub fn Finish(c: edit Checker, main: view Bool) -> Result<(), Diag> with no_io {
             if c.Errors.IsEmpty() {
                 split.Tables(edit c, i);
                 var f = Replace(edit c.Funcs[i], []);
-                if not f.IsEmpty() { hooks.Prune(edit c, edit f[0]); }
+                if not f.IsEmpty() {
+                    hooks.Prune(edit c, edit f[0]);
+                }
                 c.Funcs[i] = move f;
                 hooks.Apply(edit c, i);
                 edit c.Drain()?;
@@ -42,72 +58,138 @@ pub fn Finish(c: edit Checker, main: view Bool) -> Result<(), Diag> with no_io {
             i += 1;
         }
         // Lo que mira qué lleva un `dyn` se hace cuando no quedan tipos por aparecer.
-        if not c.Errors.IsEmpty() { break; }
+        if not c.Errors.IsEmpty() {
+            break;
+        }
         let built = dynamic.BuildAll(edit c);
         let closed = hooks.MakeClosers(edit c);
-        if not built and not closed { break; }
+        if not built and not closed {
+            break;
+        }
         edit c.Drain()?;
     }
-    if c.Errors.IsEmpty() { dynamic.CheckSize(edit c); }
+    if c.Errors.IsEmpty() {
+        dynamic.CheckSize(edit c);
+    }
     PromiseTraits(edit c);
     Erase(edit c);
     if c.Errors.IsEmpty() {
         var any = false;
-        for f in c.Funcs { if not f.IsEmpty() and f[0].Result >= 0 { any = true; } }
-        if any { let p = Program([], Lowered(edit c), [], 0, 0, []); frames.Settle(edit c, p); }
+        for f in c.Funcs {
+            if not f.IsEmpty() and f[0].Result >= 0 {
+                any = true;
+            }
+        }
+        if any {
+            let p = Program([], Lowered(edit c), [], 0, 0, []);
+            frames.Settle(edit c, p);
+        }
     }
     return Ok(());
 }
+
 // La función `Main` del programa, o -1.
-fn MainOf(c: view Checker) -> I64 { return match (c.ItemOf(check.Root, "Main")).Item { Item.Fn(f) => { value: c.Instances.GetOr(Instance(f, []), -1); }, _ => { value: -1; } }; }
+fn MainOf(c: view Checker) -> I64 {
+    return match (c.ItemOf(check.Root, "Main")).Item {
+        Item.Fn(f) => {
+            value: c.Instances.GetOr(Instance(f, []), -1);
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
 
 // El programa ya comprobado, o sus errores.
 pub fn Whole(c: edit Checker) -> Result<Program, List<Diag>> with no_io {
     // Un contrato que falta no impide mirar lo demás.
     let gaps = Gaps(edit c);
     edit c.Errors.Append(gaps);
-    if not c.Errors.IsEmpty() { return Err(diag.Sorted(c.Errors, false)); }
+    if not c.Errors.IsEmpty() {
+        return Err(diag.Sorted(c.Errors, false));
+    }
     let main = if c.Entry >= 0 then c.Entry else MainOf(c);
     let bad = effects.Check(edit c);
-    if not bad.IsEmpty() { return Err(bad); }
-    let report = match (c.ItemOf(Prelude, "ReportOf")).Item { Item.Fn(f) => { value: c.Instances.GetOr(Instance(f, []), 0); }, _ => { value: 0; } };
+    if not bad.IsEmpty() {
+        return Err(bad);
+    }
+    let report = match (c.ItemOf(Prelude, "ReportOf")).Item {
+        Item.Fn(f) => {
+            value: c.Instances.GetOr(Instance(f, []), 0);
+        },
+        _ => {
+            value: 0;
+        }
+    };
     let kinds = Lowered(edit c);
     var files: List<ir.Text> = [];
-    for f in c.Files { edit files.Push(ir.Text(f.Name, f.Text, f.Name.StartsWith("std/") and f.Name != "std/prelude.n")); }
+    for f in c.Files {
+        edit files.Push(ir.Text(f.Name, f.Text, f.Name.StartsWith("std/") and f.Name != "std/prelude.n"));
+    }
     var funcs: List<Func> = [];
     let all = Replace(edit c.Funcs, []);
-    for f in all { edit funcs.Push(f[0]); }
+    for f in all {
+        edit funcs.Push(f[0]);
+    }
     return Ok(Program(move files, kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign));
 }
+
 // Los contratos que faltan, y si lo demás está bien, lo que cada función cumple hoy.
 fn Gaps(c: edit Checker) -> List<Diag> {
     let gaps = Replace(edit c.Gaps, []);
-    if gaps.IsEmpty() { return []; }
+    if gaps.IsEmpty() {
+        return [];
+    }
     let kept: Map<effects.Kept, String> = if c.Errors.IsEmpty() then effects.KeptBy(edit c) else NewMap();
     var out: List<Diag> = [];
-    for g in gaps { edit out.Push(g.Gap.Diag(c.Modules[g.In].File, kept.GetOr(effects.Kept(g.In, g.Gap.Span.Start), ""))); }
+    for g in gaps {
+        edit out.Push(g.Gap.Diag(c.Modules[g.In].File, kept.GetOr(effects.Kept(g.In, g.Gap.Span.Start), "")));
+    }
     return out;
 }
 
 // Una instancia de cada `reload.Upgrade` para los tipos que usa el programa.
 fn Upgrades(c: edit Checker) -> Result<(), Diag> {
     let m = c.StdModule("reload");
-    if m < 0 { return Ok(()); }
-    let tr = match (c.ItemOf(m, "Upgrade")).Item { Item.Trait(t) => { value: t; }, _ => { return Ok(()); } };
+    if m < 0 {
+        return Ok(());
+    }
+    let tr = match (c.ItemOf(m, "Upgrade")).Item {
+        Item.Trait(t) => {
+            value: t;
+        },
+        _ => {
+            return Ok(());
+        }
+    };
     for i in 0..<c.Methods.Len() {
-        if c.Methods[i].Trait != tr or c.Methods[i].Args.IsEmpty() or not c.Methods[i].Fns.Has("Upgrade") { continue; }
+        if c.Methods[i].Trait != tr or c.Methods[i].Args.IsEmpty() or not c.Methods[i].Fns.Has("Upgrade") {
+            continue;
+        }
         let to = c.Methods[i].Type;
         let from = c.Methods[i].Args[0];
         let o = c.Methods[i].Owner;
         let f = c.Methods[i].Fns.GetOr("Upgrade", 0);
         let n = c.Owners[o].Names.Len();
         var all: List<I64> = [];
-        if n == 0 { all = [to]; } else { for t in 0..<c.Types.All.Len() { if not c.Types.HasParam(t) { edit all.Push(t); } } }
+        if n == 0 {
+            all = [to];
+        } else {
+            for t in 0..<c.Types.All.Len() {
+                if not c.Types.HasParam(t) {
+                    edit all.Push(t);
+                }
+            }
+        }
         for t in all {
             var sol = Nones(n);
-            if not c.Types.Unify(to, t, o, edit sol) or not edit c.BoundsOk(o, edit sol) { continue; }
+            if not c.Types.Unify(to, t, o, edit sol) or not edit c.BoundsOk(o, edit sol) {
+                continue;
+            }
             let old = edit c.Subst(from, o, sol);
-            if old < 0 or sol.Contains(-1) { continue; }
+            if old < 0 or sol.Contains(-1) {
+                continue;
+            }
             let made = edit c.Instance(f, sol);
             edit c.Upgrades.Push(check.Upgrade(old, t, made));
         }
@@ -116,154 +198,337 @@ fn Upgrades(c: edit Checker) -> Result<(), Diag> {
 }
 
 pub fn NamesTest(name: view String) -> Bool with no_io {
-    if not name.StartsWith("Test") or name.ByteLen() < 5 { return false; }
+    if not name.StartsWith("Test") or name.ByteLen() < 5 {
+        return false;
+    }
     let b = name.ByteAt(4);
-    if b < 128 { return b >= 65 and b <= 90 or b >= 48 and b <= 57; }
+    if b < 128 {
+        return b >= 65 and b <= 90 or b >= 48 and b <= 57;
+    }
     let s = name.Scalars();
     return name.ToLower().Scalars()[4] != s[4];
 }
+
 // Por qué una función no se puede ejecutar como prueba, o nada si se puede.
 fn Unfit(c: edit Checker, f: view I64) -> String {
     let d = c.Fns[f].Decl;
-    if d.Value.IsGen { return "es un generador"; }
-    if not d.Value.Generics.IsEmpty() { return "es genérica"; }
-    if not c.Fns[f].Sig.Value.Params.IsEmpty() { return "lleva parámetros que no implementan `test.Fixture`"; }
+    if d.Value.IsGen {
+        return "es un generador";
+    }
+    if not d.Value.Generics.IsEmpty() {
+        return "es genérica";
+    }
+    if not c.Fns[f].Sig.Value.Params.IsEmpty() {
+        return "lleva parámetros que no implementan `test.Fixture`";
+    }
     let ret = c.Fns[f].Sig.Value.Ret;
-    if ret == types.Unit { return ""; }
-    if c.Types.Adt(ret) != c.Result or (c.Types.Args(ret))[0] != types.Unit { return "devuelve otra cosa"; }
+    if ret == types.Unit {
+        return "";
+    }
+    if c.Types.Adt(ret) != c.Result or (c.Types.Args(ret))[0] != types.Unit {
+        return "devuelve otra cosa";
+    }
     let e = (c.Types.Args(ret))[1];
     return if edit c.HasCap(e, types.Cap.Format) then "" else "su error no se puede imprimir; ponle `@derive(Format)`";
 }
+
 // `@test` solo dice algo de una función que `nexo test` vaya a ejecutar.
 fn Specs(c: edit Checker) {
     for f in 0..<c.Fns.Len() {
-        let at = match c.Fns[f].Decl.Value.Test { Some(t) => { value: t.Span; }, None => { continue; } };
+        let at = match c.Fns[f].Decl.Value.Test {
+            Some(t) => {
+                value: t.Span;
+            },
+            None => {
+                continue;
+            }
+        };
         let m = c.Fns[f].Module;
         let name = c.Fns[f].Decl.Value.Name.Name;
-        if not NamesTest(name) { edit c.Errors.Push((c.Diag(m, at, "NX-E0002", "`@test` va delante de una prueba, y `{name}` no lo es")).With("el nombre de una prueba es `Test` y otra palabra, como `TestSuma`")); continue; }
+        if not NamesTest(name) {
+            edit c.Errors.Push((c.Diag(m, at, "NX-E0002", "`@test` va delante de una prueba, y `{name}` no lo es")).With("el nombre de una prueba es `Test` y otra palabra, como `TestSuma`"));
+            continue;
+        }
         let why = Unfit(edit c, f);
-        if not why.IsEmpty() { edit c.Errors.Push((c.Diag(m, at, "NX-E0002", "`{name}` no puede ser una prueba: {why}")).With("una prueba no lleva parámetros, o solo de tipos con `test.Fixture`, y devuelve `()` o `Result<(), E>`")); }
+        if not why.IsEmpty() {
+            edit c.Errors.Push((c.Diag(m, at, "NX-E0002", "`{name}` no puede ser una prueba: {why}")).With("una prueba no lleva parámetros, o solo de tipos con `test.Fixture`, y devuelve `()` o `Result<(), E>`"));
+        }
     }
 }
+
 // El método de un `impl` cumple lo que promete el del trait.
 fn PromiseTraits(c: edit Checker) {
     // Los tipos concretos con los que se usa cada función.
     var uses: Map<I64, List<I64>> = NewMap();
-    for x in c.Instances.Entries() { if not x.Key.Args.IsEmpty() { let i = x.Value; edit uses.EditOr(x.Key.Fn, [], fn(v: edit List<I64>) { edit v.Push(i); }); } }
+    for x in c.Instances.Entries() {
+        if not x.Key.Args.IsEmpty() {
+            let i = x.Value;
+            edit uses.EditOr(x.Key.Fn, [], fn(v: edit List<I64>) {
+                edit v.Push(i);
+            });
+        }
+    }
     for i in 0..<c.Methods.Len() {
         let tr = c.Methods[i].Trait;
-        if tr < 0 { continue; }
+        if tr < 0 {
+            continue;
+        }
         for e in c.Traits[tr].Methods.Entries() {
             let mask = types.MaskOf(c.Fns[e.Value].Decl.Value.With);
             let f = c.Methods[i].Fns.GetOr(e.Key, -1);
-            if mask == 0 or f < 0 { continue; }
+            if mask == 0 or f < 0 {
+                continue;
+            }
             let at = Where.Span(c.Modules[c.Fns[f].Module].File, c.Fns[f].Decl.Value.Name.Span);
             // La definición, y cada tipo concreto con el que se usa.
             edit c.Promises.Push(Promise(Node.Fn(f), mask, at));
-            for x in uses.GetOr(f, []) { edit c.Promises.Push(Promise(Node.Made(x), mask, at)); }
+            for x in uses.GetOr(f, []) {
+                edit c.Promises.Push(Promise(Node.Made(x), mask, at));
+            }
         }
     }
 }
+
 // La región solo cuenta al comprobar. Para ejecutar, dos listas de lo mismo son del mismo tipo.
 fn Erase(c: edit Checker) {
-    if c.Regions.IsEmpty() { return; }
+    if c.Regions.IsEmpty() {
+        return;
+    }
     for k in 0..<c.Funcs.Len() {
-        if c.Funcs[k].IsEmpty() { continue; }
-        for i in 0..<c.Funcs[k][0].Locals.Len() { let t = c.Funcs[k][0].Locals[i].Type; c.Funcs[k][0].Locals[i].Type = edit c.Erased(t); }
+        if c.Funcs[k].IsEmpty() {
+            continue;
+        }
+        for i in 0..<c.Funcs[k][0].Locals.Len() {
+            let t = c.Funcs[k][0].Locals[i].Type;
+            c.Funcs[k][0].Locals[i].Type = edit c.Erased(t);
+        }
         let ret = c.Funcs[k][0].Ret;
         c.Funcs[k][0].Ret = edit c.Erased(ret);
         let item = c.Funcs[k][0].Item;
-        if item >= 0 { c.Funcs[k][0].Item = edit c.Erased(item); }
+        if item >= 0 {
+            c.Funcs[k][0].Item = edit c.Erased(item);
+        }
     }
     for k in 0..<c.Closures.Len() {
-        for i in 0..<c.Closures[k].Caps.Len() { let t = c.Closures[k].Caps[i].Type; c.Closures[k].Caps[i].Type = edit c.Erased(t); }
-        for i in 0..<c.Closures[k].Params.Len() { let t = c.Closures[k].Params[i].Type; c.Closures[k].Params[i].Type = edit c.Erased(t); }
+        for i in 0..<c.Closures[k].Caps.Len() {
+            let t = c.Closures[k].Caps[i].Type;
+            c.Closures[k].Caps[i].Type = edit c.Erased(t);
+        }
+        for i in 0..<c.Closures[k].Params.Len() {
+            let t = c.Closures[k].Params[i].Type;
+            c.Closures[k].Params[i].Type = edit c.Erased(t);
+        }
         let ret = c.Closures[k].Ret;
         c.Closures[k].Ret = edit c.Erased(ret);
     }
 }
 
-fn Fields(names: view List<String>, all: view List<I64>) -> List<Member> { var out: List<Member> = []; for i in 0..<all.Len() { edit out.Push(Member(names[i], all[i])); } return out; }
+fn Fields(names: view List<String>, all: view List<I64>) -> List<Member> {
+    var out: List<Member> = [];
+    for i in 0..<all.Len() {
+        edit out.Push(Member(names[i], all[i]));
+    }
+    return out;
+}
+
 // Cada tipo, como se guarda. Los números son los mismos.
 fn Lowered(c: edit Checker) -> List<TyDef> {
     var out: List<TyDef> = [];
     var i = 0;
     // La lista puede crecer mientras se sustituyen campos.
-    while i < c.Types.All.Len() { edit out.Push(One(edit c, i)); i += 1; }
+    while i < c.Types.All.Len() {
+        edit out.Push(One(edit c, i));
+        i += 1;
+    }
     // Lo que ninguna función usa (restos de comprobar genéricos) queda como Unit.
     var used = FillList(false, out.Len());
     var stack: List<I64> = [];
-    for f in c.Funcs { if not f.IsEmpty() { for l in f[0].Locals { edit stack.Push(l.Type); } edit stack.Push(f[0].Ret); if f[0].Item >= 0 { edit stack.Push(f[0].Item); } } }
-    for f in c.Foreign { for p in f.Params { edit stack.Push(p.Type); } edit stack.Push(f.Ret); }
+    for f in c.Funcs {
+        if not f.IsEmpty() {
+            for l in f[0].Locals {
+                edit stack.Push(l.Type);
+            }
+            edit stack.Push(f[0].Ret);
+            if f[0].Item >= 0 {
+                edit stack.Push(f[0].Item);
+            }
+        }
+    }
+    for f in c.Foreign {
+        for p in f.Params {
+            edit stack.Push(p.Type);
+        }
+        edit stack.Push(f.Ret);
+    }
     while not stack.IsEmpty() {
         let t = (edit stack.Pop()).Or(0);
-        if used[t] { continue; }
+        if used[t] {
+            continue;
+        }
         used[t] = true;
         match out[t] {
-            TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) or TyDef.Gen(_, e) or TyDef.Regional(e) or TyDef.Raw(e) or TyDef.Shared(e) or TyDef.Future(e) or TyDef.Common(e) or TyDef.Held(e) => { edit stack.Push(e); },
-            TyDef.Struct(_, fs, _) => { for f in fs { edit stack.Push(f.Type); } },
-            TyDef.Enum(_, vs, _) => { for v in vs { edit stack.Append(v.Parts); } },
-            TyDef.Closure(_, caps) => { for x in caps { edit stack.Push(x.Type); } },
+            TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) or TyDef.Gen(_, e) or TyDef.Regional(e) or TyDef.Raw(e) or TyDef.Shared(e) or TyDef.Future(e) or TyDef.Common(e) or TyDef.Held(e) => {
+                edit stack.Push(e);
+            },
+            TyDef.Struct(_, fs, _) => {
+                for f in fs {
+                    edit stack.Push(f.Type);
+                }
+            },
+            TyDef.Enum(_, vs, _) => {
+                for v in vs {
+                    edit stack.Append(v.Parts);
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                for x in caps {
+                    edit stack.Push(x.Type);
+                }
+            },
             _ => {}
         }
     }
     for t in 0..<out.Len() {
-        if used[t] { continue; }
-        match out[t] { TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.String or TyDef.Resource(_) or TyDef.Region or TyDef.Handle(_, _) => {}, _ => { out[t] = TyDef.Unit; } }
+        if used[t] {
+            continue;
+        }
+        match out[t] {
+            TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.String or TyDef.Resource(_) or TyDef.Region or TyDef.Handle(_, _) => {},
+            _ => {
+                out[t] = TyDef.Unit;
+            }
+        }
     }
     return out;
 }
+
 fn One(c: edit Checker, i: view I64) -> TyDef {
-    if c.Types.HasParam(i) or c.Types.TooDeep(i) { return TyDef.Unit; }
+    if c.Types.HasParam(i) or c.Types.TooDeep(i) {
+        return TyDef.Unit;
+    }
     let t = c.Types.All[i];
     match t {
-        Ty.Never or Ty.Unit or Ty.Param(_, _) or Ty.Assoc(_, _, _, _) or Ty.Val(_, _) => { return TyDef.Unit; },
-        Ty.Bool => { return TyDef.Bool; },
-        Ty.Int(k) => { return TyDef.Int(k); },
-        Ty.F32 => { return TyDef.F32; },
-        Ty.F64 => { return TyDef.F64; },
-        Ty.String => { return TyDef.String; },
-        Ty.List(e) => { return TyDef.List(e); },
-        Ty.Region(_) => { return TyDef.Region; },
-        Ty.Future(e, _, _) => { return TyDef.Future(e); },
-        Ty.Held(e) => { return TyDef.Held(e); },
-        Ty.Resource(n) => { return TyDef.Resource(n); },
+        Ty.Never or Ty.Unit or Ty.Param(_, _) or Ty.Assoc(_, _, _, _) or Ty.Val(_, _) => {
+            return TyDef.Unit;
+        },
+        Ty.Bool => {
+            return TyDef.Bool;
+        },
+        Ty.Int(k) => {
+            return TyDef.Int(k);
+        },
+        Ty.F32 => {
+            return TyDef.F32;
+        },
+        Ty.F64 => {
+            return TyDef.F64;
+        },
+        Ty.String => {
+            return TyDef.String;
+        },
+        Ty.List(e) => {
+            return TyDef.List(e);
+        },
+        Ty.Region(_) => {
+            return TyDef.Region;
+        },
+        Ty.Future(e, _, _) => {
+            return TyDef.Future(e);
+        },
+        Ty.Held(e) => {
+            return TyDef.Held(e);
+        },
+        Ty.Resource(n) => {
+            return TyDef.Resource(n);
+        },
         Ty.Closure(k) => {
-            if c.Closures[k].Func < 0 or c.Closures[k].Func >= c.Funcs.Len() { return TyDef.Unit; }
+            if c.Closures[k].Func < 0 or c.Closures[k].Func >= c.Funcs.Len() {
+                return TyDef.Unit;
+            }
             var caps: List<Cap> = [];
-            for x in c.Closures[k].Caps { edit caps.Push(Cap(x.Mode == CapMode.Ref, x.Type)); }
+            for x in c.Closures[k].Caps {
+                edit caps.Push(Cap(x.Mode == CapMode.Ref, x.Type));
+            }
             return TyDef.Closure(c.Closures[k].Func, caps);
         },
-        Ty.Gen(f, item) => { return if f < c.Funcs.Len() then TyDef.Gen(f, item) else TyDef.Unit; },
+        Ty.Gen(f, item) => {
+            return if f < c.Funcs.Len() then TyDef.Gen(f, item) else TyDef.Unit;
+        },
         Ty.Dyn(_) => {
             // Un enum sin variantes no existe, y puede que nadie cree uno.
             var cases: List<Case> = [];
-            for v in dynamic.Variants(c, i) { edit cases.Push(Case(c.Name(v), [v])); }
-            if cases.IsEmpty() { edit cases.Push(Case("nada", [])); }
+            for v in dynamic.Variants(c, i) {
+                edit cases.Push(Case(c.Name(v), [v]));
+            }
+            if cases.IsEmpty() {
+                edit cases.Push(Case("nada", []));
+            }
             return TyDef.Enum(c.Name(i), cases, false);
         },
         Ty.Adt(a, args) => {
             let s = c.Special;
-            if a == s.Regional { return TyDef.Regional(edit c.MkList(args[0])); }
-            if c.IsArray(i) { return TyDef.Array(args[0], match c.LengthOf(i) { Some(n) => { value: n.Abs; }, None => { value: 0; } }); }
-            if c.IsSlice(i) { return TyDef.Slice(args[0]); }
-            if a == s.Raw { return TyDef.Raw(args[0]); }
-            if a == c.Shared { return TyDef.Shared(args[0]); }
-            if a == s.Common { return TyDef.Common(args[0]); }
+            if a == s.Regional {
+                return TyDef.Regional(edit c.MkList(args[0]));
+            }
+            if c.IsArray(i) {
+                return TyDef.Array(args[0], match c.LengthOf(i) {
+                    Some(n) => {
+                        value: n.Abs;
+                    },
+                    None => {
+                        value: 0;
+                    }
+                });
+            }
+            if c.IsSlice(i) {
+                return TyDef.Slice(args[0]);
+            }
+            if a == s.Raw {
+                return TyDef.Raw(args[0]);
+            }
+            if a == c.Shared {
+                return TyDef.Shared(args[0]);
+            }
+            if a == s.Common {
+                return TyDef.Common(args[0]);
+            }
             let d = c.Adts[a].Decl;
             let name = d.Value.Name.Name;
             let cols = split.Columns(edit c, i);
             var names: List<String> = [];
             if not cols.IsEmpty() {
-                match c.Adts[c.Types.Adt(args[0])].Decl.Value.Body { AdtBody.Struct(fs) => { for f in fs { edit names.Push(f.Name.Name); } }, _ => {} }
+                match c.Adts[c.Types.Adt(args[0])].Decl.Value.Body {
+                    AdtBody.Struct(fs) => {
+                        for f in fs {
+                            edit names.Push(f.Name.Name);
+                        }
+                    },
+                    _ => {}
+                }
                 var lists: List<I64> = [];
-                for x in cols { edit lists.Push(edit c.MkList(x)); }
+                for x in cols {
+                    edit lists.Push(edit c.MkList(x));
+                }
                 return TyDef.Struct(name, Fields(names, lists), false);
             }
             match d.Value.Body {
-                AdtBody.Struct(fs) => { for f in fs { edit names.Push(f.Name.Name); } let all = edit c.Parts(a, args, 0); return TyDef.Struct(name, Fields(names, all), edit c.Closes(i)); },
-                AdtBody.Handle(close) => { return TyDef.Handle(name, close); },
-                AdtBody.Enum(vs) => { var cases: List<Case> = []; for v in 0..<vs.Len() { edit cases.Push(Case(vs[v].Name.Name, edit c.Parts(a, args, v))); } return TyDef.Enum(name, cases, edit c.Closes(i)); }
+                AdtBody.Struct(fs) => {
+                    for f in fs {
+                        edit names.Push(f.Name.Name);
+                    }
+                    let all = edit c.Parts(a, args, 0);
+                    return TyDef.Struct(name, Fields(names, all), edit c.Closes(i));
+                },
+                AdtBody.Handle(close) => {
+                    return TyDef.Handle(name, close);
+                },
+                AdtBody.Enum(vs) => {
+                    var cases: List<Case> = [];
+                    for v in 0..<vs.Len() {
+                        edit cases.Push(Case(vs[v].Name.Name, edit c.Parts(a, args, v)));
+                    }
+                    return TyDef.Enum(name, cases, edit c.Closes(i));
+                }
             }
         }
     }

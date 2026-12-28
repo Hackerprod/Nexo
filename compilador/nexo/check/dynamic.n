@@ -26,50 +26,144 @@ pub enum What {
     Call,
     Hook(Hook)
 }
+
 // Una función que mira qué lleva un `dyn` y sigue por ahí. `Seen`: con cuántos tipos se hizo. `Bits`: lo que puede hacer, según lo que promete.
-pub struct Maker { pub Func: I64; pub Type: I64; pub What: What; pub Seen: I64; pub Bits: U64; pub Why: String; }
-pub struct Variant { pub Type: I64; pub At: Loc; }
-pub struct Pending { pub Bounds: List<RBound>; pub In: I64; pub At: Span; }
+pub struct Maker {
+    pub Func: I64;
+    pub Type: I64;
+    pub What: What;
+    pub Seen: I64;
+    pub Bits: U64;
+    pub Why: String;
+}
+
+pub struct Variant {
+    pub Type: I64;
+    pub At: Loc;
+}
+
+pub struct Pending {
+    pub Bounds: List<RBound>;
+    pub In: I64;
+    pub At: Span;
+}
+
 // Los tipos que se convierten a cada `dyn`, por orden, y dónde. `Pending`: usos por comprobar, mientras no se conocen todos los métodos.
-pub struct Dyns { pub Variants: Map<I64, List<Variant>>; pub Made: List<Maker>; pub Pending: List<Pending>; pub Ready: Bool; }
-pub fn NewDyns() -> Dyns with no_io { return Dyns(NewMap(), [], [], false); }
+pub struct Dyns {
+    pub Variants: Map<I64, List<Variant>>;
+    pub Made: List<Maker>;
+    pub Pending: List<Pending>;
+    pub Ready: Bool;
+}
+
+pub fn NewDyns() -> Dyns with no_io {
+    return Dyns(NewMap(), [], [], false);
+}
 
 fn Rank(b: view RBound) -> I64 {
-    return match b { RBound.Trait(t, _, _) => { value: t; }, RBound.Call(_) => { value: 1000000; }, RBound.Cap(k) => { var i = 0; for x in 0..<types.Caps.Len() { if types.Caps[x] == k { i = x; } } value: 1000001 + i; } };
+    return match b {
+        RBound.Trait(t, _, _) => {
+            value: t;
+        },
+        RBound.Call(_) => {
+            value: 1000000;
+        },
+        RBound.Cap(k) => {
+            var i = 0;
+            for x in 0..<types.Caps.Len() {
+                if types.Caps[x] == k {
+                    i = x;
+                }
+            }
+            value: 1000001 + i;
+        }
+    };
 }
+
 // `dyn` con estas cotas. El orden en que se escriben no importa.
 pub fn Make(c: edit Checker, given: view List<RBound>) -> I64 with no_io {
     var bs = given;
-    for i in 0..<bs.Len() { let one = bs[i]; match one { RBound.Trait(t, a, eqs) => { var all = eqs; edit all.SortBy(fn(e: view Fixed) -> I64 { return e.Index; }); bs[i] = RBound.Trait(t, a, all); }, _ => {} } }
-    edit bs.SortBy(fn(b: view RBound) -> I64 { return Rank(b); });
+    for i in 0..<bs.Len() {
+        let one = bs[i];
+        match one {
+            RBound.Trait(t, a, eqs) => {
+                var all = eqs;
+                edit all.SortBy(fn(e: view Fixed) -> I64 {
+                    return e.Index;
+                });
+                bs[i] = RBound.Trait(t, a, all);
+            },
+            _ => {}
+        }
+    }
+    edit bs.SortBy(fn(b: view RBound) -> I64 {
+        return Rank(b);
+    });
     var one: List<RBound> = [];
-    for b in bs { if not one.Contains(b) { edit one.Push(b); } }
+    for b in bs {
+        if not one.Contains(b) {
+            edit one.Push(b);
+        }
+    }
     return edit c.Types.Add(Ty.Dyn(one));
 }
+
 pub fn Name(c: view Checker, bs: view List<RBound>) -> String with no_io {
     var all: List<String> = [];
-    for b in bs { edit all.Push(One(c, b)); }
-    if bs.Len() == 1 { match bs[0] { RBound.Call(_) => {}, _ => { return "dyn {all[0]}"; } } }
+    for b in bs {
+        edit all.Push(One(c, b));
+    }
+    if bs.Len() == 1 {
+        match bs[0] {
+            RBound.Call(_) => {},
+            _ => {
+                return "dyn {all[0]}";
+            }
+        }
+    }
     return "dyn ({Joined(all, " and ")})";
 }
+
 fn One(c: view Checker, b: view RBound) -> String {
     match b {
-        RBound.Cap(k) => { return k.Name(); },
+        RBound.Cap(k) => {
+            return k.Name();
+        },
         RBound.Trait(t, a, eqs) => {
             var out: List<String> = [];
-            for x in a { edit out.Push(c.Name(x)); }
-            for e in eqs { edit out.Push("{c.Traits[t].Assoc[e.Index].Name}: {c.Name(e.Type)}"); }
+            for x in a {
+                edit out.Push(c.Name(x));
+            }
+            for e in eqs {
+                edit out.Push("{c.Traits[t].Assoc[e.Index].Name}: {c.Name(e.Type)}");
+            }
             return if out.IsEmpty() then c.Traits[t].Name else "{c.Traits[t].Name}<{Joined(out, ", ")}>";
         },
         RBound.Call(r) => {
             var ps: List<String> = [];
-            for p in r.Params { edit ps.Push("{ModeName(p.Mode)} {c.Name(p.Type)}"); }
+            for p in r.Params {
+                edit ps.Push("{ModeName(p.Mode)} {c.Name(p.Type)}");
+            }
             // Dos que prometen cosas distintas son tipos distintos: que se vea.
             var kept: List<String> = [];
             let ops = ["create", "copy", "call", "drop"];
             let masks = [r.Rest[0], r.Rest[1], r.Mask, r.Rest[2]];
-            for i in 0..<4 { if masks[i] != 0 { edit kept.Push("{ops[i]}({effects.Words(masks[i].BitNot())})"); } }
-            let calls = match r.Calls { Calls.Many => { value: "Call"; }, Calls.Edit => { value: "CallMut"; }, Calls.Once => { value: "CallOnce"; } };
+            for i in 0..<4 {
+                if masks[i] != 0 {
+                    edit kept.Push("{ops[i]}({effects.Words(masks[i].BitNot())})");
+                }
+            }
+            let calls = match r.Calls {
+                Calls.Many => {
+                    value: "Call";
+                },
+                Calls.Edit => {
+                    value: "CallMut";
+                },
+                Calls.Once => {
+                    value: "CallOnce";
+                }
+            };
             return "{calls}({Joined(ps, ", ")}) -> {c.Name(r.Ret)}{if kept.IsEmpty() then "" else " with {{ {Joined(kept, ", ")} }}"}";
         }
     }
@@ -79,34 +173,49 @@ fn One(c: view Checker, b: view RBound) -> String {
 
 // Apunta que alguien escribió este `dyn`; se comprueba en cuanto se puede.
 pub fn Use(c: edit Checker, bs: view List<RBound>, m: view I64, s: view Span) -> Result<(), Diag> with no_io {
-    if c.Dyns.Ready { return Fit(edit c, bs, m, s); }
+    if c.Dyns.Ready {
+        return Fit(edit c, bs, m, s);
+    }
     edit c.Dyns.Pending.Push(Pending(bs, m, s));
     return Ok(());
 }
+
 pub fn CheckAll(c: edit Checker) -> Result<(), Diag> with no_io {
     let all = Replace(edit c.Dyns.Pending, []);
-    for p in all { Fit(edit c, p.Bounds, p.In, p.At)?; }
+    for p in all {
+        Fit(edit c, p.Bounds, p.In, p.At)?;
+    }
     c.Dyns.Ready = true;
     return Ok(());
 }
+
 // Solo vale lo que se puede hacer sin saber el tipo.
 fn Fit(c: edit Checker, bs: view List<RBound>, m: view I64, s: view Span) -> Result<(), Diag> {
     for b in bs {
         match b {
             RBound.Call(_) => {},
             RBound.Cap(k) => {
-                if k == Cap.Format or k == Cap.Copy { continue; }
+                if k == Cap.Format or k == Cap.Copy {
+                    continue;
+                }
                 return Err((c.Diag(m, s, "NX-E1503", "`{k.Name()}` no puede ir en un `dyn`: dos valores pueden ser de tipos distintos")).With("pon en tu trait un método que dé el dato que quieres comparar"));
             },
-            RBound.Trait(tr, args, eqs) => { FitTrait(edit c, bs, tr, args, eqs, m, s)?; }
+            RBound.Trait(tr, args, eqs) => {
+                FitTrait(edit c, bs, tr, args, eqs, m, s)?;
+            }
         }
     }
     return Ok(());
 }
+
 fn FitTrait(c: edit Checker, bs: view List<RBound>, tr: view I64, args: view List<I64>, eqs: view List<types.Fixed>, m: view I64, s: view Span) -> Result<(), Diag> {
     let name = c.Traits[tr].Name;
-    if tr == c.Lang.Neg or c.Lang.Ops.Contains(tr) { return Err((c.Diag(m, s, "NX-E1503", "`{name}` no puede ir en un `dyn`: es un operador")).With("pon en tu trait un método que haga la cuenta")); }
-    if tr == c.Special.Region or tr == c.Special.Layout { return Err(c.Diag(m, s, "NX-E1503", "`{name}` no puede ir en un `dyn`")); }
+    if tr == c.Lang.Neg or c.Lang.Ops.Contains(tr) {
+        return Err((c.Diag(m, s, "NX-E1503", "`{name}` no puede ir en un `dyn`: es un operador")).With("pon en tu trait un método que haga la cuenta"));
+    }
+    if tr == c.Special.Region or tr == c.Special.Layout {
+        return Err(c.Diag(m, s, "NX-E1503", "`{name}` no puede ir en un `dyn`"));
+    }
     var methods = c.Traits[tr].Methods.Values();
     edit methods.Sort();
     for f in methods {
@@ -115,19 +224,42 @@ fn FitTrait(c: edit Checker, bs: view List<RBound>, tr: view I64, args: view Lis
         let o = c.Fns[f].Owner;
         var why = "";
         var help = "";
-        if not d.Value.Generics.IsEmpty() { why = "tiene parámetros de tipo propios"; help = "su código depende de un tipo que aquí no se sabe; deja ese método en otro trait"; }
-        else if d.Value.IsGen { why = "es un generador"; help = "devuelve el que lleve dentro cada tipo, que es distinto; deja ese método en otro trait"; }
-        else if d.Value.Params.IsEmpty() or d.Value.Params[0].Name.Name != "self" { why = "no actúa sobre un valor"; help = "deja ese método en otro trait"; }
-        else {
-            for i in 1..<sig.Value.Params.Len() { if SaysSelf(c, sig.Value.Params[i].Type, o, tr) { why = "recibe otro `Self` en `{sig.Value.Params[i].Name}`"; help = "dos valores pueden ser de tipos distintos; deja ese método en otro trait"; break; } }
-            if why.IsEmpty() and SaysSelf(c, sig.Value.Ret, o, tr) { why = "devuelve `Self`"; help = "ese tipo no se sabe aquí; haz que devuelva un `dyn`, o deja ese método en otro trait"; }
+        if not d.Value.Generics.IsEmpty() {
+            why = "tiene parámetros de tipo propios";
+            help = "su código depende de un tipo que aquí no se sabe; deja ese método en otro trait";
+        } else if d.Value.IsGen {
+            why = "es un generador";
+            help = "devuelve el que lleve dentro cada tipo, que es distinto; deja ese método en otro trait";
+        } else if d.Value.Params.IsEmpty() or d.Value.Params[0].Name.Name != "self" {
+            why = "no actúa sobre un valor";
+            help = "deja ese método en otro trait";
+        } else {
+            for i in 1..<sig.Value.Params.Len() {
+                if SaysSelf(c, sig.Value.Params[i].Type, o, tr) {
+                    why = "recibe otro `Self` en `{sig.Value.Params[i].Name}`";
+                    help = "dos valores pueden ser de tipos distintos; deja ese método en otro trait";
+                    break;
+                }
+            }
+            if why.IsEmpty() and SaysSelf(c, sig.Value.Ret, o, tr) {
+                why = "devuelve `Self`";
+                help = "ese tipo no se sabe aquí; haz que devuelva un `dyn`, o deja ese método en otro trait";
+            }
         }
-        if not why.IsEmpty() { return Err((c.Diag(m, s, "NX-E1503", "`{name}` no puede ir en un `dyn`: su método `{d.Value.Name.Name}` {why}")).With(help)); }
+        if not why.IsEmpty() {
+            return Err((c.Diag(m, s, "NX-E1503", "`{name}` no puede ir en un `dyn`: su método `{d.Value.Name.Name}` {why}")).With(help));
+        }
     }
     for i in 0..<c.Traits[tr].Assoc.Len() {
         var found = false;
-        for e in eqs { if e.Index == i { found = true; } }
-        if found { continue; }
+        for e in eqs {
+            if e.Index == i {
+                found = true;
+            }
+        }
+        if found {
+            continue;
+        }
         let a = c.Traits[tr].Assoc[i].Name;
         return Err((c.Diag(m, s, "NX-E1503", "falta decir qué es `{a}`: cada tipo elige el suyo")).With("por ejemplo `dyn {name}<{a}: I64>`"));
     }
@@ -139,24 +271,60 @@ fn FitTrait(c: edit Checker, bs: view List<RBound>, tr: view I64, args: view Lis
         for k in 0..<c.Traits[tr].Assoc[e.Index].Bounds.Len() {
             let b = c.Traits[tr].Assoc[e.Index].Bounds[k];
             let want = edit c.SubstBound(b, o, full);
-            if not c.Types.HasParam(e.Type) and not edit c.Satisfies(e.Type, want) { return Err(c.Diag(m, s, "NX-E1501", "`{c.Name(e.Type)}` no vale para `{c.Traits[tr].Assoc[e.Index].Name}`: no cumple lo que `{name}` le pide")); }
+            if not c.Types.HasParam(e.Type) and not edit c.Satisfies(e.Type, want) {
+                return Err(c.Diag(m, s, "NX-E1501", "`{c.Name(e.Type)}` no vale para `{c.Traits[tr].Assoc[e.Index].Name}`: no cumple lo que `{name}` le pide"));
+            }
         }
     }
     return Ok(());
 }
+
 // ¿Nombra el tipo que implementa el trait? Sus tipos asociados no cuentan: están fijados.
 fn SaysSelf(c: view Checker, t: view I64, o: view I64, tr: view I64) -> Bool {
     match c.Types.All[t] {
-        Ty.Param(p, i) => { return p == o and i == 0; },
+        Ty.Param(p, i) => {
+            return p == o and i == 0;
+        },
         Ty.Assoc(base, x, args, _) => {
-            for a in args { if SaysSelf(c, a, o, tr) { return true; } }
-            let param = match c.Types.All[base] { Ty.Param(_, _) => { value: true; }, _ => { value: false; } };
+            for a in args {
+                if SaysSelf(c, a, o, tr) {
+                    return true;
+                }
+            }
+            let param = match c.Types.All[base] {
+                Ty.Param(_, _) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            };
             return not (x == tr and param) and SaysSelf(c, base, o, tr);
         },
-        Ty.List(e) => { return SaysSelf(c, e, o, tr); },
-        Ty.Adt(_, a) => { for x in a { if SaysSelf(c, x, o, tr) { return true; } } return false; },
-        Ty.Dyn(bs) => { for b in bs { for x in b.Types() { if SaysSelf(c, x, o, tr) { return true; } } } return false; },
-        _ => { return false; }
+        Ty.List(e) => {
+            return SaysSelf(c, e, o, tr);
+        },
+        Ty.Adt(_, a) => {
+            for x in a {
+                if SaysSelf(c, x, o, tr) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        Ty.Dyn(bs) => {
+            for b in bs {
+                for x in b.Types() {
+                    if SaysSelf(c, x, o, tr) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        },
+        _ => {
+            return false;
+        }
     }
 }
 
@@ -166,28 +334,68 @@ fn SaysSelf(c: view Checker, t: view I64, o: view I64, tr: view I64) -> Bool {
 pub fn VariantOf(c: edit Checker, d: view I64, given: view I64, at: view Loc) -> I64 with no_io {
     let t = edit c.Erased(given);
     let all = c.Dyns.Variants.GetOr(d, []);
-    for i in 0..<all.Len() { if all[i].Type == t { return i; } }
-    edit c.Dyns.Variants.EditOr(d, [], fn(v: edit List<Variant>) { edit v.Push(Variant(t, at)); });
+    for i in 0..<all.Len() {
+        if all[i].Type == t {
+            return i;
+        }
+    }
+    edit c.Dyns.Variants.EditOr(d, [], fn(v: edit List<Variant>) {
+        edit v.Push(Variant(t, at));
+    });
     return all.Len();
 }
-pub fn Variants(c: view Checker, d: view I64) -> List<I64> with no_io { var out: List<I64> = []; for v in c.Dyns.Variants.GetOr(d, []) { edit out.Push(v.Type); } return out; }
+
+pub fn Variants(c: view Checker, d: view I64) -> List<I64> with no_io {
+    var out: List<I64> = [];
+    for v in c.Dyns.Variants.GetOr(d, []) {
+        edit out.Push(v.Type);
+    }
+    return out;
+}
+
 fn Within(c: edit Checker, t: view I64) -> List<I64> {
     var out: List<I64> = [];
     let ty = c.Types.All[t];
     match ty {
-        Ty.Dyn(_) => { return Variants(c, t); },
-        Ty.Adt(a, args) => { if not c.Special.Has(a) { for v in 0..<c.Adts[a].Parts.Len() { edit out.Append(edit c.Parts(a, args, v)); } } },
-        Ty.Closure(i) => { for x in c.Closures[i].Caps { if x.Mode == CapMode.Own { edit out.Push(x.Type); } } },
+        Ty.Dyn(_) => {
+            return Variants(c, t);
+        },
+        Ty.Adt(a, args) => {
+            if not c.Special.Has(a) {
+                for v in 0..<c.Adts[a].Parts.Len() {
+                    edit out.Append(edit c.Parts(a, args, v));
+                }
+            }
+        },
+        Ty.Closure(i) => {
+            for x in c.Closures[i].Caps {
+                if x.Mode == CapMode.Own {
+                    edit out.Push(x.Type);
+                }
+            }
+        },
         _ => {}
     }
     return out;
 }
-struct Into { Dyn: I64; Type: I64; At: Loc; }
+
+struct Into {
+    Dyn: I64;
+    Type: I64;
+    at: Loc;
+}
+
 // Un tipo que lleva dentro un `dyn` sin una lista por medio no puede convertirse a él.
 pub fn CheckSize(c: edit Checker) with no_io {
     var all: List<Into> = [];
-    for e in c.Dyns.Variants.Entries() { for v in e.Value { edit all.Push(Into(e.Key, v.Type, v.At)); } }
-    edit all.SortBy(fn(x: view Into) -> List<I64> { return [I64(x.At.File), I64(x.At.Start), x.Dyn, x.Type]; });
+    for e in c.Dyns.Variants.Entries() {
+        for v in e.Value {
+            edit all.Push(Into(e.Key, v.Type, v.At));
+        }
+    }
+    edit all.SortBy(fn(x: view Into) -> List<I64> {
+        return [I64(x.at.File), I64(x.at.Start), x.Dyn, x.Type];
+    });
     for x in all {
         var seen: Map<I64, Bool> = NewMap();
         edit seen.Set(x.Type, true);
@@ -196,10 +404,15 @@ pub fn CheckSize(c: edit Checker) with no_io {
             let t = (edit work.Pop()).Or(0);
             if t == x.Dyn {
                 let d = c.Name(x.Dyn);
-                edit c.Errors.Push((diag.At(x.At.File, x.At.Start, x.At.End, "NX-E1323", "`{c.Name(x.Type)}` lleva dentro un `{d}`, y aquí pasa a ser uno: tendría tamaño infinito")).With("guarda esa parte en una lista: `List<{d}>`"));
+                edit c.Errors.Push((diag.At(x.at.File, x.at.Start, x.at.End, "NX-E1323", "`{c.Name(x.Type)}` lleva dentro un `{d}`, y aquí pasa a ser uno: tendría tamaño infinito")).With("guarda esa parte en una lista: `List<{d}>`"));
                 return;
             }
-            for y in Within(edit c, t) { if not seen.Has(y) { edit seen.Set(y, true); edit work.Push(y); } }
+            for y in Within(edit c, t) {
+                if not seen.Has(y) {
+                    edit seen.Set(y, true);
+                    edit work.Push(y);
+                }
+            }
         }
     }
 }
@@ -208,7 +421,11 @@ pub fn CheckSize(c: edit Checker) with no_io {
 
 // La función que hace `what` con un `t`.
 pub fn Dispatch(c: edit Checker, t: view I64, what: view What) -> I64 with no_io {
-    for d in c.Dyns.Made { if d.Type == t and d.What == what { return d.Func; } }
+    for d in c.Dyns.Made {
+        if d.Type == t and d.What == what {
+            return d.Func;
+        }
+    }
     let func = c.Funcs.Len();
     edit c.Funcs.Push([]);
     edit c.Hooks.Finished(func);
@@ -219,20 +436,40 @@ pub fn Dispatch(c: edit Checker, t: view I64, what: view What) -> I64 with no_io
         What.Method(tr, _, m) => {
             let f = c.Traits[tr].Methods.GetOr(m, 0);
             // Llamar a uno `async` solo lo prepara.
-            if c.Fns[f].Decl.Value.IsAsync { bits = effects.Alloc; why = "prepara el trabajo de `{c.Traits[tr].Name}.{m}`"; }
-            else { bits = effects.Less(effects.All, types.MaskOf(c.Fns[f].Decl.Value.With)); why = "llama a `{c.Traits[tr].Name}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`"; }
+            if c.Fns[f].Decl.Value.IsAsync {
+                bits = effects.Alloc;
+                why = "prepara el trabajo de `{c.Traits[tr].Name}.{m}`";
+            } else {
+                bits = effects.Less(effects.All, types.MaskOf(c.Fns[f].Decl.Value.With));
+                why = "llama a `{c.Traits[tr].Name}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`";
+            }
         },
-        What.Work(tr, m) => { let f = c.Traits[tr].Methods.GetOr(m, 0); bits = effects.Less(effects.All, types.MaskOf(c.Fns[f].Decl.Value.With)); why = "espera a `{c.Traits[tr].Name}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`"; },
-        What.Call => { bits = effects.Less(effects.All, (edit c.CallMask(t)).Or(0)); why = "llama a la función de un `{n}`, que no lo promete: pídelo en su cota con `with {{ call(…) }}`"; },
+        What.Work(tr, m) => {
+            let f = c.Traits[tr].Methods.GetOr(m, 0);
+            bits = effects.Less(effects.All, types.MaskOf(c.Fns[f].Decl.Value.With));
+            why = "espera a `{c.Traits[tr].Name}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`";
+        },
+        What.Call => {
+            bits = effects.Less(effects.All, (edit c.CallMask(t)).Or(0));
+            why = "llama a la función de un `{n}`, que no lo promete: pídelo en su cota con `with {{ call(…) }}`";
+        },
         What.Hook(h) => {
-            if h == Hook.Close { bits = if edit c.Copyable(t) then 0 else effects.Less(effects.Any, (edit c.CallRest(t))[2]); why = "cierra un `{n}`, y no se sabe qué hace al cerrarse: añade `Copy` a sus cotas, o recíbelo con `view`"; }
-            else if h == Hook.Copy { bits = effects.Less(effects.Alloc, (edit c.CallRest(t))[1]); why = "copia un `{n}`, que puede reservar memoria"; }
-            else { bits = effects.Any; why = "muestra un `{n}` con el código de su tipo"; }
+            if h == Hook.Close {
+                bits = if edit c.Copyable(t) then 0 else effects.Less(effects.Any, (edit c.CallRest(t))[2]);
+                why = "cierra un `{n}`, y no se sabe qué hace al cerrarse: añade `Copy` a sus cotas, o recíbelo con `view`";
+            } else if h == Hook.Copy {
+                bits = effects.Less(effects.Alloc, (edit c.CallRest(t))[1]);
+                why = "copia un `{n}`, que puede reservar memoria";
+            } else {
+                bits = effects.Any;
+                why = "muestra un `{n}` con el código de su tipo";
+            }
         }
     }
     edit c.Dyns.Made.Push(Maker(func, t, what, -1, bits, why));
     return func;
 }
+
 // Hace, o rehace, las que no conocen todos los tipos. ¿Hubo alguna?
 pub fn BuildAll(c: edit Checker) -> Bool with no_io {
     var any = false;
@@ -246,9 +483,20 @@ pub fn BuildAll(c: edit Checker) -> Bool with no_io {
             let n = c.Name(d.Type);
             var name = "";
             let b = match d.What {
-                What.Method(tr, a, m) => { name = "{n}.{m}"; value: MakeMethod(edit c, d.Type, vs, tr, a, m); },
-                What.Work(_, m) => { name = "el trabajo de {n}.{m}"; var w = NewBuild(0, types.Unit, types.Unit); edit w.Do(Inst.Ret(hooks.Nothing)); value: w; },
-                What.Call => { name = "la función de {n}"; value: MakeCall(edit c, d.Type, vs); },
+                What.Method(tr, a, m) => {
+                    name = "{n}.{m}";
+                    value: MakeMethod(edit c, d.Type, vs, tr, a, m);
+                },
+                What.Work(_, m) => {
+                    name = "el trabajo de {n}.{m}";
+                    var w = NewBuild(0, types.Unit, types.Unit);
+                    edit w.Do(Inst.Ret(hooks.Nothing));
+                    value: w;
+                },
+                What.Call => {
+                    name = "la función de {n}";
+                    value: MakeCall(edit c, d.Type, vs);
+                },
                 What.Hook(h) => {
                     name = "{if h == Hook.Close then "Close" else if h == Hook.Copy then "Copy" else "Format"}<{n}>";
                     value: if h == Hook.Close then hooks.MakeClose(edit c, d.Type) else if h == Hook.Copy then hooks.MakeCopy(edit c, d.Type) else MakeShow(edit c, d.Type, vs);
@@ -260,22 +508,33 @@ pub fn BuildAll(c: edit Checker) -> Bool with no_io {
     }
     return any;
 }
+
 extend Build {
     // Un caso por cada tipo, que acaba con `Ret`. Devuelve dónde está la etiqueta, o -1 si no hay ninguno.
     fn Choose(self: edit, n: view I64) -> I64 {
-        if n == 0 { edit self.Do(Inst.Fault(Opnd.Const(Value.Str("nadie crea un valor de este `dyn`")))); return -1; }
+        if n == 0 {
+            edit self.Do(Inst.Fault(Opnd.Const(Value.Str("nadie crea un valor de este `dyn`"))));
+            return -1;
+        }
         let tag = edit self.Local(types.Signed);
         Drop(edit self.Local(types.Boolean));
         edit self.Do(Inst.Tag(tag, At(0)));
         return tag;
     }
     fn Try(self: edit, tag: view I64, v: view I64, n: view I64) -> I64 {
-        if v + 1 == n { return -1; }
+        if v + 1 == n {
+            return -1;
+        }
         edit self.Do(Inst.Bin(tag + 1, Bin.Eq, Num(tag), Whole(v), types.Signed));
         return edit self.Unless(tag + 1);
     }
 }
-struct Header { Build: Build; Rest: List<Arg>; }
+
+struct Header {
+    build: Build;
+    rest: List<Arg>;
+}
+
 // Los parámetros, y cómo se pasan los que van detrás del primero.
 fn HeaderOf(c: view Checker, ps: view List<Moded>, ret: view I64) -> Header {
     var b = NewBuild(0, types.Unit, ret);
@@ -283,46 +542,88 @@ fn HeaderOf(c: view Checker, ps: view List<Moded>, ret: view I64) -> Header {
     for i in 0..<ps.Len() {
         let r = ByRef(c.Types, ps[i].Mode, ps[i].Type);
         edit b.Param(ps[i].Type, r);
-        if i > 0 { edit out.Push(if r then Arg.Ref(At(i)) else Arg.Val(Num(i))); }
+        if i > 0 {
+            edit out.Push(if r then Arg.Ref(At(i)) else Arg.Val(Num(i)));
+        }
     }
     return Header(move b, move out);
 }
+
 fn MakeMethod(c: edit Checker, t: view I64, vs: view List<I64>, tr: view I64, targs: view List<I64>, n: view String) -> Build {
     let f = c.Traits[tr].Methods.GetOr(n, 0);
     let sig = c.Fns[f].Sig;
     let o = c.Fns[f].Owner;
     let full = JoinLists([t], targs);
     var ps: List<Moded> = [];
-    for p in sig.Value.Params { edit ps.Push(Moded(p.Mode, edit c.Subst(p.Type, o, full))); }
+    for p in sig.Value.Params {
+        edit ps.Push(Moded(p.Mode, edit c.Subst(p.Type, o, full)));
+    }
     var ret = edit c.Subst(sig.Value.Ret, o, full);
     let isAsync = c.Fns[f].Decl.Value.IsAsync;
-    if isAsync { ret = edit c.Types.Add(Ty.Future(ret, false, [])); }
+    if isAsync {
+        ret = edit c.Types.Add(Ty.Future(ret, false, []));
+    }
     let h = HeaderOf(c, ps, ret);
-    var b = h.Build;
+    var b = h.build;
     let tag = edit b.Choose(vs.Len());
     for k in 0..<vs.Len() {
         let next = edit b.Try(tag, k, vs.Len());
         let v = vs[k];
         let p = Part(At(0), Proj.Payload(k, 0));
         let l = edit b.Local(ret);
-        let makes = match c.Types.All[v] { Ty.Gen(_, _) => { value: true; }, _ => { value: false; } };
-        if makes { edit b.Do(Inst.Next(l, p)); edit b.Do(Inst.Ret(Num(l))); if next >= 0 { edit b.Land(next); } continue; }
+        let makes = match c.Types.All[v] {
+            Ty.Gen(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if makes {
+            edit b.Do(Inst.Next(l, p));
+            edit b.Do(Inst.Ret(Num(l)));
+            if next >= 0 {
+                edit b.Land(next);
+            }
+            continue;
+        }
         let nested = Gives(c, v, tr, targs);
         var g = -1;
-        if nested { g = Dispatch(edit c, v, What.Method(tr, targs, n)); } else { let x = edit c.TraitFn(v, tr, targs, n); g = edit c.Instance(x.Fn, x.Sol); }
+        if nested {
+            g = Dispatch(edit c, v, What.Method(tr, targs, n));
+        } else {
+            let x = edit c.TraitFn(v, tr, targs, n);
+            g = edit c.Instance(x.Fn, x.Sol);
+        }
         var args: List<Arg> = [];
-        if ByRef(c.Types, ps[0].Mode, v) { edit args.Push(Arg.Ref(p)); } else { let x = edit b.Local(v); edit b.Do(if c.Types.Scalar(v) then Inst.Copy(x, p) else Inst.Take(x, p)); edit args.Push(Arg.Val(Num(x))); }
-        edit args.Append(h.Rest);
+        if ByRef(c.Types, ps[0].Mode, v) {
+            edit args.Push(Arg.Ref(p));
+        } else {
+            let x = edit b.Local(v);
+            edit b.Do(if c.Types.Scalar(v) then Inst.Copy(x, p) else Inst.Take(x, p));
+            edit args.Push(Arg.Val(Num(x)));
+        }
+        edit args.Append(h.rest);
         edit b.Do(if isAsync and not nested then Inst.MakeFuture(l, g, args, -1) else Inst.Call(l, g, args));
         edit b.Do(Inst.Ret(Num(l)));
-        if next >= 0 { edit b.Land(next); }
+        if next >= 0 {
+            edit b.Land(next);
+        }
     }
     return b;
 }
+
 fn MakeCall(c: edit Checker, t: view I64, vs: view List<I64>) -> Build {
-    let r = match edit c.CallableAs(t) { Some(x) => { value: x; }, None => { Fail("función de un `dyn`"); } };
+    let r = match edit c.CallableAs(t) {
+        Some(x) => {
+            value: x;
+        },
+        None => {
+            Fail("función de un `dyn`");
+        }
+    };
     let h = HeaderOf(c, JoinLists([Moded(Mode.View, t)], r.Params), r.Ret);
-    var b = h.Build;
+    var b = h.build;
     let tag = edit b.Choose(vs.Len());
     for k in 0..<vs.Len() {
         let next = edit b.Try(tag, k, vs.Len());
@@ -331,14 +632,26 @@ fn MakeCall(c: edit Checker, t: view I64, vs: view List<I64>) -> Build {
         let l = edit b.Local(r.Ret);
         let i = c.Types.Closure(v);
         let g = if i >= 0 then c.Closures[i].Func else Dispatch(edit c, v, What.Call);
-        edit b.Do(Inst.Call(l, g, JoinLists([Arg.Ref(p)], h.Rest)));
+        edit b.Do(Inst.Call(l, g, JoinLists([Arg.Ref(p)], h.rest)));
         // La que se consume al llamarla ya no tiene nada; las demás se sueltan aquí.
-        if r.Calls == Calls.Once { match edit c.CallableAs(v) { Some(x) => { if x.Calls != Calls.Once { hooks.ClosePiece(edit c, edit b, p, v); } }, None => {} } }
+        if r.Calls == Calls.Once {
+            match edit c.CallableAs(v) {
+                Some(x) => {
+                    if x.Calls != Calls.Once {
+                        hooks.ClosePiece(edit c, edit b, p, v);
+                    }
+                },
+                None => {}
+            }
+        }
         edit b.Do(Inst.Ret(Num(l)));
-        if next >= 0 { edit b.Land(next); }
+        if next >= 0 {
+            edit b.Land(next);
+        }
     }
     return b;
 }
+
 fn MakeShow(c: edit Checker, t: view I64, vs: view List<I64>) -> Build {
     var b = NewBuild(1, t, types.Text);
     let tag = edit b.Choose(vs.Len());
@@ -347,14 +660,39 @@ fn MakeShow(c: edit Checker, t: view I64, vs: view List<I64>) -> Build {
         let l = edit b.Local(types.Text);
         hooks.FormatPiece(edit c, edit b, l, Part(At(0), Proj.Payload(k, 0)), vs[k]);
         edit b.Do(Inst.Ret(Num(l)));
-        if next >= 0 { edit b.Land(next); }
+        if next >= 0 {
+            edit b.Land(next);
+        }
     }
     return b;
 }
+
 // ¿Lo da el propio `dyn`, y no un `impl` para cualquier tipo?
 pub fn Gives(c: view Checker, t: view I64, tr: view I64, targs: view List<I64>) -> Bool with no_io {
-    match c.Types.All[t] { Ty.Dyn(bs) => { for b in bs { match b { RBound.Trait(x, a, _) => { if x == tr and a == targs { return true; } }, _ => {} } } }, _ => {} }
+    match c.Types.All[t] {
+        Ty.Dyn(bs) => {
+            for b in bs {
+                match b {
+                    RBound.Trait(x, a, _) => {
+                        if x == tr and a == targs {
+                            return true;
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        },
+        _ => {}
+    }
     return false;
 }
+
 // Lo que puede hacer `f`, si es una de estas, y cómo se dice.
-pub fn Dispatched(c: view Checker, f: view I64) -> Option<Maker> with no_io { for d in c.Dyns.Made { if d.Func == f { return Some(d); } } return None; }
+pub fn Dispatched(c: view Checker, f: view I64) -> Option<Maker> with no_io {
+    for d in c.Dyns.Made {
+        if d.Func == f {
+            return Some(d);
+        }
+    }
+    return None;
+}

@@ -553,7 +553,14 @@ pub struct Use {
 }
 
 extend Opnd {
-    fn Moved(self: view, out: edit List<I64>) { match self { Opnd.Local(l) => { edit out.Push(l); }, _ => {} } }
+    fn Moved(self: view, out: edit List<I64>) {
+        match self {
+            Opnd.Local(l) => {
+                edit out.Push(l);
+            },
+            _ => {}
+        }
+    }
     fn Uses(self: view, out: edit List<Use>) {
         match self {
             Opnd.Local(l) => {
@@ -672,10 +679,28 @@ extend Inst {
     pub fn Moves(self: view, out: edit List<I64>) with no_io {
         edit out.Clear();
         match self {
-            Inst.Store(_, o) or Inst.Cast(_, o, _) or Inst.Trunc(_, o, _) or Inst.Ret(o) or Inst.Yield(o) or Inst.Fault(o) or Inst.Push(_, o) or Inst.OpenRegion(_, o) or Inst.Room(_, _, o) or Inst.Fetch(_, o) => { o.Moved(edit out); },
-            Inst.Keep(a, b) or Inst.Slice(_, _, a, b) => { a.Moved(edit out); b.Moved(edit out); },
-            Inst.Raw(_, _, _, v) or Inst.MakeStruct(_, v) or Inst.MakeEnum(_, _, v) or Inst.MakeList(_, v) => { for o in v { o.Moved(edit out); } },
-            _ => { for a in self.Args() { match a { Arg.Val(o) => { o.Moved(edit out); }, _ => {} } } }
+            Inst.Store(_, o) or Inst.Cast(_, o, _) or Inst.Trunc(_, o, _) or Inst.Ret(o) or Inst.Yield(o) or Inst.Fault(o) or Inst.Push(_, o) or Inst.OpenRegion(_, o) or Inst.Room(_, _, o) or Inst.Fetch(_, o) => {
+                o.Moved(edit out);
+            },
+            Inst.Keep(a, b) or Inst.Slice(_, _, a, b) => {
+                a.Moved(edit out);
+                b.Moved(edit out);
+            },
+            Inst.Raw(_, _, _, v) or Inst.MakeStruct(_, v) or Inst.MakeEnum(_, _, v) or Inst.MakeList(_, v) => {
+                for o in v {
+                    o.Moved(edit out);
+                }
+            },
+            _ => {
+                for a in self.Args() {
+                    match a {
+                        Arg.Val(o) => {
+                            o.Moved(edit out);
+                        },
+                        _ => {}
+                    }
+                }
+            }
         }
     }
     // El local que la instrucción escribe entero, o -1.

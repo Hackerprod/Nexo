@@ -244,19 +244,65 @@ pub fn New() -> Types with no_io {
     return s;
 }
 
-pub fn Bit(name: view String) -> U64 with no_io { return match name { "no_alloc" => { value: 17; }, "no_heap_alloc" => { value: 1; }, "no_io" => { value: 2; }, "no_block" => { value: 4; }, "no_suspend" => { value: 8; }, _ => { value: 0; } }; }
+pub fn Bit(name: view String) -> U64 with no_io {
+    return match name {
+        "no_alloc" => {
+            value: 17;
+        },
+        "no_heap_alloc" => {
+            value: 1;
+        },
+        "no_io" => {
+            value: 2;
+        },
+        "no_block" => {
+            value: 4;
+        },
+        "no_suspend" => {
+            value: 8;
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
 
 // Los efectos que promete no tener: cada uno, un número distinto.
-pub fn Mask(items: view List<Ident>) -> U64 with no_io { var out: U64 = 0; for n in items { out = out.BitOr(Bit(n.Name)); } return out; }
+pub fn Mask(items: view List<Ident>) -> U64 with no_io {
+    var out: U64 = 0;
+    for n in items {
+        out = out.BitOr(Bit(n.Name));
+    }
+    return out;
+}
 
-pub fn MaskOf(w: view Option<With>) -> U64 with no_io { return match w { Some(x) => { value: Mask(x.Items); }, None => { value: 0; } }; }
+pub fn MaskOf(w: view Option<With>) -> U64 with no_io {
+    return match w {
+        Some(x) => {
+            value: Mask(x.Items);
+        },
+        None => {
+            value: 0;
+        }
+    };
+}
 
 // Lo mismo, de las operaciones con nombre que se pidan.
 pub fn Ops(w: view Option<With>, names: view List<String>) -> List<U64> with no_io {
     var out: List<U64> = [];
     for n in names {
         var m: U64 = 0;
-        match w { Some(x) => { for o in x.Ops { if o.Name.Name == n { m = Mask(o.Items); break; } } }, None => {} }
+        match w {
+            Some(x) => {
+                for o in x.Ops {
+                    if o.Name.Name == n {
+                        m = Mask(o.Items);
+                        break;
+                    }
+                }
+            },
+            None => {}
+        }
         edit out.Push(m);
     }
     return out;
