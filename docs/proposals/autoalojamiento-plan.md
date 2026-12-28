@@ -122,6 +122,39 @@ El emisor en Nexo recibe el programa ya comprobado por Rust y escribe el mismo C
 Al compararlos salió un fallo de Rust: el C de una misma función podía salir distinto de una vez a otra, según el orden de una tabla. Está
 corregido. La caché de lo ya compilado pasa a E7, con quien lanza el compilador de C.
 
+### 2.7 Comprobar y bajar (etapas E3 y E4, hechas)
+
+Está todo el comprobador: módulos y paquetes, tipos, traits, genéricos, `match`, closures, `async`, `dyn`, regiones, tablas, memoria a mano,
+bibliotecas de C, préstamos, promesas de los contratos, y las constantes, que se calculan al compilar. Los pases de E3 van dentro, porque
+la IR de Rust sin ellos no se puede comparar. Se compara la IR final, instrucción a instrucción, con sus tipos y su sitio en el archivo, o
+los errores, con su texto y su ayuda.
+
+| Con qué | Iguales |
+|---|---:|
+| Los `.n` del repositorio: 561 buenos y 1.066 malos | 1.627 de 1.627 |
+| Los que tienen `Main`, con lo que hace convertido en una constante | 1.224 de 1.224 |
+| Programas al azar: de tipos, de bucles y de préstamos | 4.000 de 4.000 |
+| Los mismos, convertidos en constante | 4.000 de 4.000 |
+| Programas del repositorio estropeados al azar | 10.000 de 10.000 |
+
+Aparte de las diferencias corregidas en Nexo, salieron dos fallos de Rust, ya corregidos: con dos préstamos abiertos en un `await`, el
+error nombraba uno u otro según la vez; y si una constante fallaba dentro de la biblioteca, no decía en qué línea del programa.
+
+| Entrada | Nexo, mediana (p95) | Rust, mediana (p95) | Memoria, Nexo y Rust |
+|---|---:|---:|---:|
+| El propio compilador, 42.600 líneas | 528 ms (643) | 699 ms (999) | 96 y 90 MB |
+| 100.000 líneas | 1,0 s (1,2) | 1,3 s (1,7) | 171 y 191 MB |
+
+### 2.8 Se compila a sí mismo (hito, hecho)
+
+Con el comprobador y el emisor encadenados, el compilador en Nexo escribe su propio C: 7,7 MB, runtime incluido, en 0,6 s, y Rust en 0,9 s.
+
+- **Primera generación,** construida con Rust: escribe el mismo C que Rust, byte a byte.
+- **Segunda y tercera:** el mismo C, y ejecutables iguales byte a byte.
+- **Por el otro camino,** con el `nexo run` de Rust: el mismo C, en 28 s.
+
+Lo vigila `it_compiles_itself` en cada batería. Rust sigue haciendo falta: `nexo run`, la recarga, las órdenes y lanzar el compilador de C son suyos.
+
 ## 3. Qué le falta a Nexo
 
 Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
@@ -239,12 +272,12 @@ Una pieza es lo que cierra una sesión: código, comparación, medidas y unión 
 | **P** Prueba del comprobador | Un trozo de verdad de E4, sobre el parser del ensayo: tipos, genéricos con traits, `match` y préstamos | | 2 | misma IR y mismos errores que Rust. Si no sale, se para (§7) |
 | **E1** Leer y dar formato **(hecha)** | Lexer, parser, `nexo fmt`, nombres y contratos escritos | 235 KB | 2 | piezas, árbol, errores y formato iguales |
 | **E2** Escribir C **(hecha)** | De la IR al C, en uno y en varios archivos | 236 KB, sin la recarga | 3 | con la IR de Rust, el mismo C |
-| **E3** Pases de la IR | Propiedad, marcos, cortes, costes, confianza y el evaluador de `comptime` | parte de 550 KB | 2 | misma IR a la salida, mismos errores |
-| **E4** Comprobar y bajar | Tipos, traits, genéricos, préstamos, promesas, y pasar a IR | 282 KB y el resto de 550 | 5 | misma IR función a función, mismos errores con su texto |
-| **Hito** | El compilador se compila a sí mismo | | 1 | tres generaciones (§6) |
+| **E3** Pases de la IR **(hecha, con E4)** | Propiedad, marcos, cortes y el evaluador de `comptime`. Costes y confianza pasan a E7 | parte de 550 KB | 2 | misma IR a la salida, mismos errores |
+| **E4** Comprobar y bajar **(hecha)** | Tipos, traits, genéricos, préstamos, promesas, y pasar a IR | 282 KB y el resto de 550 | 5 | misma IR función a función, mismos errores con su texto |
+| **Hito (hecho)** | El compilador se compila a sí mismo | | 1 | tres generaciones (§6) |
 | **E5** Intérprete | `nexo run`, tareas, hilos, red, `nexo test`, consola | 211 KB | 3 | mismas salidas y fallos, más rápido o igual que hoy |
 | **E6** Recarga en caliente | Los tres niveles, en `nexo run` y en ejecutables | 179 KB | 2 | las pruebas de recarga de hoy, sin tocarlas |
-| **E7** Órdenes | `check`, `build`, `test`, `doc`, consola, módulo de Python | 87 KB | 1 | las pruebas del ejecutable, enteras |
+| **E7** Órdenes | `check`, `build`, `test`, `doc`, consola, módulo de Python; la caché, los costes, la confianza, `nexo.lock` y las rutas de Windows | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
 | **E8** El cambio | Sale Rust y entra Nexo | | 2 | todo a la vez, en los cuatro sistemas |
 
 **Por qué P va delante de todo:** es donde está el riesgo. Lleva reglas difíciles de verdad, no la forma: funciones genéricas con cotas,

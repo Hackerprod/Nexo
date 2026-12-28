@@ -13,6 +13,9 @@ use std::process::Command;
 mod volcado;
 #[path = "autoalojamiento/ir.rs"]
 mod ir;
+#[allow(dead_code)]
+#[path = "escala/corpus.rs"]
+mod escala;
 #[path = "generadores/bucles.rs"]
 mod bucles;
 #[path = "generadores/tipos.rs"]
@@ -316,6 +319,35 @@ fn damaged(name: &str) -> Vec<PathBuf> {
 #[test]
 fn damaged_programs() { same("lista", compiled, &damaged("estropeados")); }
 
+/// El compilador en Nexo, construido con el de Rust, se compila a sí mismo: escribe el mismo C que Rust, y el que sale de ahí lo vuelve a escribir igual.
+#[test]
+fn it_compiles_itself() {
+    let dir = folder("generaciones");
+    let own = "nexo/main.n";
+    let write = |exe: &Path| {
+        let o = Command::new(exe).arg("compilar").arg(own).current_dir(here()).env("NEXO_STD", "std").env("NEXO_RT", "rt").output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap().trim_end_matches(['\r', '\n']).to_owned()
+    };
+    let rust = std::thread::Builder::new().stack_size(256 << 20).spawn(move || {
+        let p = nexo::check::compile(own, &std::fs::read_to_string(here().join(own)).unwrap(), true).ok().expect("compila");
+        nexo::cgen::generate(&p).trim_end().to_owned()
+    }).unwrap().join().unwrap();
+    let first = write(built());
+    assert!(first == rust, "la primera generación no escribe el C de Rust");
+    let mut code = first;
+    for n in 2..=3 {
+        let exe = dir.join(format!("{n}.exe"));
+        nexo::toolchain::build(&code, &nexo::toolchain::Options { output: exe.clone(), debug: true, ..Default::default() }).unwrap();
+        let next = write(&exe);
+        assert!(next == code, "la generación {n} no escribe el mismo C");
+        code = next;
+    }
+    // Por otro camino, por si el de Rust metiera al construirlo un fallo que se copiara solo: el intérprete.
+    let o = interpreted().arg("compilar").arg(own).current_dir(here()).env("NEXO_STD", "std").env("NEXO_RT", "rt").output().unwrap();
+    assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).trim_end() == code, "con `nexo run` no sale el mismo C");
+}
+
 /// Tiempo y memoria de los dos, por turnos: `cargo test --release --test autoalojamiento measure -- --ignored --nocapture`.
 /// La referencia hace lo mismo desde esta misma prueba, en un proceso aparte.
 #[test]
@@ -370,6 +402,27 @@ fn measure_c() {
     println!("{size} bytes de C, sin contar el runtime");
     for (k, what) in ["en uno", "en varios"].iter().enumerate() {
         for (who, mut t) in [("Rust", rust[k].clone()), ("Nexo", given.iter().map(|x| x[k]).collect())] { t.sort(); println!("{what}, {who}: mediana {:.1} ms, p95 {:.1} ms", t[t.len() / 2] as f64 / 1e3, t[(t.len() * 95).div_ceil(100) - 1] as f64 / 1e3); }
+    }
+}
+
+/// Lo que tardan los dos en comprobar un programa entero, como procesos y por turnos: `NEXO_PROGRAMA=ruta`, o el propio compilador.
+#[test]
+#[ignore = "es una medida: pide la máquina libre"]
+fn measure_checks() {
+    let dir = folder("medida-comprobar");
+    escala::Corpus::new(100_000).write(&dir);
+    let programs = std::env::var("NEXO_PROGRAMA").map_or_else(|_| vec![(here().join("nexo/main.n"), 30), (dir.join("main.n"), 10)], |p| vec![(PathBuf::from(p), 30)]);
+    for (path, times) in programs {
+        let mut took = [vec![], vec![]];
+        for i in 0..times * 2 {
+            let nexo = i % 4 == 0 || i % 4 == 3;
+            let mut c = if nexo { compiled() } else { Command::new(env!("CARGO_BIN_EXE_nexo")) };
+            c.arg(if nexo { "mirar" } else { "check" }).arg(&path).env("NEXO_STD", here().join("std"));
+            let start = std::time::Instant::now();
+            assert!(c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap().success());
+            took[nexo as usize].push(start.elapsed());
+        }
+        for (who, t) in ["Rust", "Nexo"].iter().zip(&mut took) { t.sort(); println!("comprobar {}, {who}: mediana {:.1?}, p95 {:.1?}", path.display(), t[t.len() / 2], t[(t.len() * 95).div_ceil(100) - 1]); }
     }
 }
 

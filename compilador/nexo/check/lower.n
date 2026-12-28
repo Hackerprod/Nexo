@@ -1231,7 +1231,7 @@ fn CasesOf(c: edit Checker, t: view I64) -> List<List<I64>> {
 // ¿Acepta `row` algún valor que ninguna fila de `rows` cubre?
 fn Useful(c: edit Checker, given: view List<List<Pt>>, row: view List<Pt>, tys: view List<I64>) -> Bool {
     let rows = OpenRows(given);
-    if row.IsEmpty() {
+    if row.IsEmpty() or tys.IsEmpty() {
         return rows.IsEmpty();
     }
     let tail = row[1..<row.Len()];

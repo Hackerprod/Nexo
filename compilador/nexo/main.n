@@ -4,6 +4,8 @@
 //   leer LISTA     lo mismo sin escribir nada, para medir
 //   c LISTA        de cada programa ya comprobado (`tests/autoalojamiento/ir.rs`), su C, al lado; `c-partes`, en varios; `c-tiempos`, cuánto tarda de las dos formas, quince veces
 //   comprobar LISTA   de cada línea `programa<tabulador>destino`: el programa ya comprobado, o sus errores
+//   mirar PROGRAMA   solo sus errores
+//   compilar PROGRAMA   su C, entero
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
 mod cgen;
@@ -33,13 +35,13 @@ use std.time;
 fn Main() {
     let args = cli.Args();
     if args.Len() != 2 {
-        Print("uso: volcar|leer LISTA, o fmt ARCHIVO");
+        Print("uso: volcar|leer|c|c-partes|comprobar LISTA, mirar|compilar PROGRAMA, o fmt ARCHIVO");
         return;
     }
     if args[0] == "c" or args[0] == "c-partes" or args[0] == "c-tiempos" {
         // El runtime va aparte: el ejecutable no lo lleva dentro todavía.
-        let core = "{Runtime("core")}{Runtime("raw")}";
-        let rest = "{Runtime("std")}{Runtime("task")}{Runtime("tls")}{Runtime("net")}{Runtime("process")}";
+        let core = Core();
+        let rest = Rest();
         for path in ((fs.ReadText(args[1])).Or("")).Lines() {
             let program = ir_read.Read((fs.ReadText(path)).Or(""));
             if args[0] == "c" {
@@ -64,7 +66,27 @@ fn Main() {
         for line in ((fs.ReadText(args[1])).Or("")).Lines() {
             let cut = (line.IndexOf("\t")).Or(0);
             let path = (line.SliceBytes(0, cut)).Or("");
-            fs.WriteText((line.SliceBytes(cut + 1, line.ByteLen())).Or(""), Checked(path)).Or(());
+            fs.WriteText((line.SliceBytes(cut + 1, line.ByteLen())).Or(""), match Checked(path) {
+                Ok(p) => {
+                    value: ir_write.Write(p);
+                },
+                Err(e) => {
+                    value: e;
+                }
+            }).Or(());
+        }
+        return;
+    }
+    if args[0] == "mirar" or args[0] == "compilar" {
+        match Checked(args[1]) {
+            Ok(p) => {
+                if args[0] == "compilar" {
+                    Print(cgen.Generate(p, Core(), Rest()));
+                }
+            },
+            Err(e) => {
+                Print(e);
+            }
         }
         return;
     }
@@ -92,7 +114,8 @@ fn Main() {
 
 const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "atomic", "cli", "console", "core", "env", "fs", "http", "json", "log", "map", "math", "mem", "memory", "net", "parse", "persistent", "process", "random", "reload", "shared", "table", "task", "test", "text", "time", "tls"];
 
-fn Checked(path: view String) -> String {
+// La IR del programa, con sus constantes calculadas, o sus errores.
+fn Checked(path: view String) -> Result<ir.Program, String> {
     var std: List<check.Source> = [];
     for n in library {
         edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or("")));
@@ -107,20 +130,33 @@ fn Checked(path: view String) -> String {
     var out = dump.Out("");
     match check.finish.Whole(edit c) {
         Ok(move p) => {
-            var made = p;
+            var made = move p;
             let bad = constants.Evaluate(edit made, check.finish.Constants(c));
-            if bad.IsEmpty() { return ir_write.Write(made); }
+            if bad.IsEmpty() {
+                return Ok(move made);
+            }
             Tell(c, bad, edit out);
         },
-        Err(bad) => { Tell(c, bad, edit out); }
+        Err(bad) => {
+            Tell(c, bad, edit out);
+        }
     }
-    return out.Text;
+    return Err(out.Text);
 }
+
 fn Tell(c: view check.Checker, bad: view List<diag.Diag>, out: edit dump.Out) {
     for e in bad {
         edit out.Text.Append("{c.Files[I64(e.File)].Name} ");
         edit out.Diag(e);
     }
+}
+
+fn Core() -> String {
+    return "{Runtime("core")}{Runtime("raw")}";
+}
+
+fn Rest() -> String {
+    return "{Runtime("std")}{Runtime("task")}{Runtime("tls")}{Runtime("net")}{Runtime("process")}";
 }
 
 fn Runtime(name: view String) -> String {

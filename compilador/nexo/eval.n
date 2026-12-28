@@ -13,13 +13,37 @@ const depthLimit: I64 = comptime 10000;
 const crossed: String = comptime "este `Mutex` ya está abierto aquí";
 
 // `Limit`: se acabó el trabajo permitido, no es culpa del programa.
-pub struct Stop { pub Msg: String; pub Limit: Bool; }
-fn Broken(msg: view String) -> Stop { return Stop(msg, false); }
+pub struct Stop {
+    pub Msg: String;
+    pub Limit: Bool;
+}
+
+fn Broken(msg: view String) -> Stop {
+    return Stop(msg, false);
+}
+
 // `gen`: el trozo del generador que se está ejecutando, o -1. `top`: hasta dónde llegaba la pila.
-struct Frame { func: I64; pc: I64; base: I64; dest: I64; source: I64; top: I64; }
-struct Spot { at: I64; Type: I64; }
+struct Frame {
+    func: I64;
+    pc: I64;
+    base: I64;
+    dest: I64;
+    source: I64;
+    top: I64;
+}
+
+struct Spot {
+    at: I64;
+    Type: I64;
+}
+
 // Un bloque de `std.mem` sin dueño. `open`: cuántos lo miran, o -1 si alguien lo cambia.
-struct Loose { seg: I64; age: I64; open: I64; here: Bool; }
+struct Loose {
+    seg: I64;
+    age: I64;
+    open: I64;
+    here: Bool;
+}
 
 pub struct Machine {
     // El primero es la pila de las llamadas.
@@ -45,28 +69,62 @@ pub struct Machine {
 
 pub fn NewMachine(p: view Program) -> Machine with no_io {
     var m = Machine([[]], [], [""], [], [], [], [], [], [], 0, 0, 0, "", Loc(0, 0, 0));
-    for _ in p.Types { edit m.wide.Push(-1); edit m.drops.Push(false); edit m.heavy.Push(false); }
-    for i in 0..<p.Types.Len() { Drop(edit m.Width(p, i)); m.drops[i] = p.NeedsDrop(i); }
-    for i in 0..<p.Types.Len() { m.heavy[i] = m.drops[i] and m.Heavy(p, i); }
-    for _ in p.Funcs { edit m.offs.Push([]); }
+    for _ in p.Types {
+        edit m.wide.Push(-1);
+        edit m.drops.Push(false);
+        edit m.heavy.Push(false);
+    }
+    for i in 0..<p.Types.Len() {
+        Drop(edit m.Width(p, i));
+        m.drops[i] = p.NeedsDrop(i);
+    }
+    for i in 0..<p.Types.Len() {
+        m.heavy[i] = m.drops[i] and m.Heavy(p, i);
+    }
+    for _ in p.Funcs {
+        edit m.offs.Push([]);
+    }
     return m;
 }
 
-fn Flag(b: view Bool) -> I64 { return if b then 1 else 0; }
+fn Flag(b: view Bool) -> I64 {
+    return if b then 1 else 0;
+}
+
 fn Low(k: view IntKind, x: view U64) -> I64 {
     let n = 64 - k.Bits();
     let y = x.ShiftLeft(n).WrappingI64();
-    if n == 0 { return y; }
-    if not k.Signed() { return y.WrappingU64().ShiftRight(n).WrappingI64(); }
+    if n == 0 {
+        return y;
+    }
+    if not k.Signed() {
+        return y.WrappingU64().ShiftRight(n).WrappingI64();
+    }
     let z = y.WrappingU64().ShiftRight(n);
     let top = U64(1).ShiftLeft(k.Bits() - 1);
     return if z.BitAnd(top) == 0 then z.WrappingI64() else z.WrappingSub(top).WrappingSub(top).WrappingI64();
 }
-fn Exact(k: view IntKind, x: view I64) -> Num { return if k.Signed() then ir.Whole(x) else Num(false, x.WrappingU64()); }
-fn Bits(n: view Num) -> I64 { return if n.Neg then n.Abs.BitNot().WrappingAdd(1).WrappingI64() else n.Abs.WrappingI64(); }
-fn ToWord(x: view F64) -> I64 { return math.Bits(x).WrappingI64(); }
-fn Real(w: view I64) -> F64 { return math.FromBits(w.WrappingU64()); }
-fn RealOf(n: view Num) -> F64 { return if n.Neg then -F64(n.Abs) else F64(n.Abs); }
+
+fn Exact(k: view IntKind, x: view I64) -> Num {
+    return if k.Signed() then ir.Whole(x) else Num(false, x.WrappingU64());
+}
+
+fn Bits(n: view Num) -> I64 {
+    return if n.Neg then n.Abs.BitNot().WrappingAdd(1).WrappingI64() else n.Abs.WrappingI64();
+}
+
+fn ToWord(x: view F64) -> I64 {
+    return math.Bits(x).WrappingI64();
+}
+
+fn Real(w: view I64) -> F64 {
+    return math.FromBits(w.WrappingU64());
+}
+
+fn RealOf(n: view Num) -> F64 {
+    return if n.Neg then -F64(n.Abs) else F64(n.Abs);
+}
+
 // Con las mismas cuentas que `nx_core.h`.
 fn Fold(h: view U64, x: view U64, y: view U64) -> U64 {
     let a = h.BitXor(x);
@@ -80,12 +138,17 @@ fn Fold(h: view U64, x: view U64, y: view U64) -> U64 {
     let next = al * bh + mid.BitAnd(low);
     return a.WrappingMul(b).BitXor(ah * bh + mid.ShiftRight(32) + next.ShiftRight(32));
 }
+
 fn WordOf(s: view String, at: view I64) -> U64 {
     var out = U64(0);
     var i = 7;
-    while i >= 0 { out = out.ShiftLeft(8).BitOr(if at + i >= 0 and at + i < s.ByteLen() then U64(s.ByteAt(at + i)) else 0); i -= 1; }
+    while i >= 0 {
+        out = out.ShiftLeft(8).BitOr(if at + i >= 0 and at + i < s.ByteLen() then U64(s.ByteAt(at + i)) else 0);
+        i -= 1;
+    }
     return out;
 }
+
 fn FoldText(given: view U64, s: view String) -> U64 {
     let n = s.ByteLen();
     var h = given.BitXor(U64(n).WrappingMul(11400714819323198485));
@@ -93,99 +156,217 @@ fn FoldText(given: view U64, s: view String) -> U64 {
     while true {
         h = Fold(h, WordOf(s, at), WordOf(s, at + 8));
         at += 16;
-        if at >= n { return h; }
+        if at >= n {
+            return h;
+        }
     }
     return h;
 }
+
 // El nombre de un struct o enum, sin módulo ni argumentos.
 fn ShortName(name: view String) -> String {
     let head = (name.Split("<"))[0];
-    return match head.LastIndexOf(".") { Some(i) => { value: (head.SliceBytes(i + 1, head.ByteLen())).Or(head); }, None => { value: head; } };
+    return match head.LastIndexOf(".") {
+        Some(i) => {
+            value: (head.SliceBytes(i + 1, head.ByteLen())).Or(head);
+        },
+        None => {
+            value: head;
+        }
+    };
 }
 
 extend Machine {
     // ---- Tipos ----
 
     fn Width(self: edit, p: view Program, t: view I64) -> I64 {
-        if self.wide[t] >= 0 { return self.wide[t]; }
+        if self.wide[t] >= 0 {
+            return self.wide[t];
+        }
         var n = 1;
         match p.Types[t] {
-            TyDef.Slice(_) => { n = 2; },
+            TyDef.Slice(_) => {
+                n = 2;
+            },
             // La lista, su región, y qué sitio tiene en ella.
-            TyDef.Regional(_) => { n = 4; },
-            TyDef.Array(e, k) => { n = edit self.Width(p, e) * I64(k); },
+            TyDef.Regional(_) => {
+                n = 4;
+            },
+            TyDef.Array(e, k) => {
+                n = edit self.Width(p, e) * I64(k);
+            },
             TyDef.Struct(_, fields, close) => {
                 n = 0;
-                for f in fields { n += edit self.Width(p, f.Type); }
+                for f in fields {
+                    n += edit self.Width(p, f.Type);
+                }
                 // Si tiene limpieza propia, la última dice si está.
-                if close { n += 1; }
+                if close {
+                    n += 1;
+                }
             },
             TyDef.Enum(_, cases, _) => {
                 n = 0;
-                for x in cases { var m = 0; for y in x.Parts { m += edit self.Width(p, y); } n = if m > n then m else n; }
+                for x in cases {
+                    var m = 0;
+                    for y in x.Parts {
+                        m += edit self.Width(p, y);
+                    }
+                    n = if m > n then m else n;
+                }
                 n += 1;
             },
-            TyDef.Closure(_, caps) => { n = 0; for x in caps { n += if x.Ref then 1 else edit self.Width(p, x.Type); } },
+            TyDef.Closure(_, caps) => {
+                n = 0;
+                for x in caps {
+                    n += if x.Ref then 1 else edit self.Width(p, x.Type);
+                }
+            },
             _ => {}
         }
-        if n < 1 { n = 1; }
+        if n < 1 {
+            n = 1;
+        }
         self.wide[t] = n;
         return n;
     }
     fn Heavy(self: view, p: view Program, t: view I64) -> Bool {
         match p.Types[t] {
-            TyDef.String => { return false; },
-            TyDef.Array(e, _) => { return self.Heavy(p, e); },
-            TyDef.Struct(_, fields, _) => { for f in fields { if self.Heavy(p, f.Type) { return true; } } return false; },
-            TyDef.Enum(_, cases, _) => { for x in cases { for y in x.Parts { if self.Heavy(p, y) { return true; } } } return false; },
-            TyDef.Closure(_, caps) => { for x in caps { if not x.Ref and self.Heavy(p, x.Type) { return true; } } return false; },
-            TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Slice(_) or TyDef.Region => { return false; },
-            _ => { return true; }
+            TyDef.String => {
+                return false;
+            },
+            TyDef.Array(e, _) => {
+                return self.Heavy(p, e);
+            },
+            TyDef.Struct(_, fields, _) => {
+                for f in fields {
+                    if self.Heavy(p, f.Type) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            TyDef.Enum(_, cases, _) => {
+                for x in cases {
+                    for y in x.Parts {
+                        if self.Heavy(p, y) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            },
+            TyDef.Closure(_, caps) => {
+                for x in caps {
+                    if not x.Ref and self.Heavy(p, x.Type) {
+                        return true;
+                    }
+                }
+                return false;
+            },
+            TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Slice(_) or TyDef.Region => {
+                return false;
+            },
+            _ => {
+                return true;
+            }
         }
     }
     // Qué partes tiene un valor de este tipo; de un enum, su variante `k`.
     fn PartsOf(self: view, p: view Program, t: view I64, k: view I64) -> List<I64> {
         match p.Types[t] {
-            TyDef.Struct(_, fields, _) => { var out: List<I64> = []; for f in fields { edit out.Push(f.Type); } return out; },
-            TyDef.Enum(_, cases, _) => { return cases[k].Parts; },
-            _ => { return []; }
+            TyDef.Struct(_, fields, _) => {
+                var out: List<I64> = [];
+                for f in fields {
+                    edit out.Push(f.Type);
+                }
+                return out;
+            },
+            TyDef.Enum(_, cases, _) => {
+                return cases[k].Parts;
+            },
+            _ => {
+                return [];
+            }
         }
     }
 
     // ---- Memoria ----
 
-    fn Get(self: view, at: view I64) -> I64 { return self.segs[at / page][at % page]; }
-    fn Set(self: edit, at: view I64, v: view I64) { self.segs[at / page][at % page] = v; }
+    fn Get(self: view, at: view I64) -> I64 {
+        return self.segs[at / page][at % page];
+    }
+    fn Set(self: edit, at: view I64, v: view I64) {
+        self.segs[at / page][at % page] = v;
+    }
     // Un trozo nuevo de `n` ceros.
     fn Fresh(self: edit, n: view I64) -> I64 {
         var id = self.segs.Len();
-        match edit self.spare.Pop() { Some(i) => { id = i; }, None => { edit self.segs.Push([]); } }
-        for _ in 0..<n { edit self.segs[id].Push(0); }
+        match edit self.spare.Pop() {
+            Some(i) => {
+                id = i;
+            },
+            None => {
+                edit self.segs.Push([]);
+            }
+        }
+        for _ in 0..<n {
+            edit self.segs[id].Push(0);
+        }
         return id;
     }
-    fn Free(self: edit, id: view I64) { if id > 0 { edit self.segs[id].Clear(); edit self.spare.Push(id); } }
-    fn Said(self: edit, s: view String) -> I64 { edit self.strs.Push(s); return self.strs.Len() - 1; }
+    fn Free(self: edit, id: view I64) {
+        if id > 0 {
+            edit self.segs[id].Clear();
+            edit self.spare.Push(id);
+        }
+    }
+    fn Said(self: edit, s: view String) -> I64 {
+        edit self.strs.Push(s);
+        return self.strs.Len() - 1;
+    }
     fn Burn(self: edit, n: view I64) -> Result<(), Stop> {
         self.fuel -= n;
         return if self.fuel < 0 then Err(Stop("pasa del límite de trabajo", true)) else Ok(());
     }
     // Lo que cuesta copiar un valor, contado por sus partes.
     fn Weight(self: view, p: view Program, t: view I64, at: view I64) -> I64 {
-        if not self.heavy[t] { return self.wide[t]; }
+        if not self.heavy[t] {
+            return self.wide[t];
+        }
         match p.Types[t] {
             TyDef.List(e) => {
                 let s = self.Get(at);
-                if s == 0 { return 1; }
+                if s == 0 {
+                    return 1;
+                }
                 let n = self.segs[s].Len();
-                if not self.heavy[e] { return n + 1; }
+                if not self.heavy[e] {
+                    return n + 1;
+                }
                 var out = 1;
                 var i = 0;
-                while i < n { out += self.Weight(p, e, s * page + i); i += self.wide[e]; }
+                while i < n {
+                    out += self.Weight(p, e, s * page + i);
+                    i += self.wide[e];
+                }
                 return out;
             },
-            TyDef.Shared(e) => { return self.Weight(p, e, self.Get(at) * page + 1) + 1; },
-            TyDef.Struct(_, _, _) => { var out = 1; var a = at; for x in self.PartsOf(p, t, 0) { out += self.Weight(p, x, a); a += self.wide[x]; } return out; },
-            _ => { return self.wide[t]; }
+            TyDef.Shared(e) => {
+                return self.Weight(p, e, self.Get(at) * page + 1) + 1;
+            },
+            TyDef.Struct(_, _, _) => {
+                var out = 1;
+                var a = at;
+                for x in self.PartsOf(p, t, 0) {
+                    out += self.Weight(p, x, a);
+                    a += self.wide[x];
+                }
+                return out;
+            },
+            _ => {
+                return self.wide[t];
+            }
         }
     }
 
@@ -196,7 +377,10 @@ extend Machine {
         let b = to / page;
         let i = source % page;
         let j = to % page;
-        for k in 0..<n { let v = self.segs[a][i + k]; self.segs[b][j + k] = v; }
+        for k in 0..<n {
+            let v = self.segs[a][i + k];
+            self.segs[b][j + k] = v;
+        }
     }
     fn Clone(self: edit, p: view Program, t: view I64, source: view I64, to: view I64) -> Result<(), Stop> {
         match p.Types[t] {
@@ -205,100 +389,213 @@ extend Machine {
                 // Lo prestado como `dyn` está en otro sitio.
                 if k < 0 {
                     edit self.Set(to, -k);
-                    for x in self.PartsOf(p, t, -k - 1) { return edit self.Clone(p, x, self.Get(source + 1), to + 1); }
+                    for x in self.PartsOf(p, t, -k - 1) {
+                        return edit self.Clone(p, x, self.Get(source + 1), to + 1);
+                    }
                     return Ok(());
                 }
                 if self.heavy[t] and k > 0 {
                     edit self.Set(to, k);
                     var i = 1;
-                    for x in self.PartsOf(p, t, k - 1) { edit self.Clone(p, x, source + i, to + i)?; i += self.wide[x]; }
+                    for x in self.PartsOf(p, t, k - 1) {
+                        edit self.Clone(p, x, source + i, to + i)?;
+                        i += self.wide[x];
+                    }
                     return Ok(());
                 }
             },
             _ => {}
         }
-        if not self.heavy[t] { edit self.Words(source, to, self.wide[t]); return Ok(()); }
+        if not self.heavy[t] {
+            edit self.Words(source, to, self.wide[t]);
+            return Ok(());
+        }
         match p.Types[t] {
             TyDef.List(e) => {
                 let s = self.Get(source);
-                if s == 0 { edit self.Set(to, 0); return Ok(()); }
+                if s == 0 {
+                    edit self.Set(to, 0);
+                    return Ok(());
+                }
                 let n = self.segs[s].Len();
                 let d = edit self.Fresh(n);
                 edit self.Set(to, d);
-                if not self.heavy[e] { edit self.Words(s * page, d * page, n); return Ok(()); }
+                if not self.heavy[e] {
+                    edit self.Words(s * page, d * page, n);
+                    return Ok(());
+                }
                 var i = 0;
-                while i < n { edit self.Clone(p, e, s * page + i, d * page + i)?; i += self.wide[e]; }
+                while i < n {
+                    edit self.Clone(p, e, s * page + i, d * page + i)?;
+                    i += self.wide[e];
+                }
                 return Ok(());
             },
-            TyDef.Array(e, n) => { for i in 0..<I64(n) { edit self.Clone(p, e, source + i * self.wide[e], to + i * self.wide[e])?; } return Ok(()); },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    edit self.Clone(p, e, source + i * self.wide[e], to + i * self.wide[e])?;
+                }
+                return Ok(());
+            },
             TyDef.Struct(_, fields, close) => {
                 var i = 0;
-                for f in fields { edit self.Clone(p, f.Type, source + i, to + i)?; i += self.wide[f.Type]; }
-                if close { edit self.Set(to + i, 1); }
+                for f in fields {
+                    edit self.Clone(p, f.Type, source + i, to + i)?;
+                    i += self.wide[f.Type];
+                }
+                if close {
+                    edit self.Set(to + i, 1);
+                }
                 return Ok(());
             },
             TyDef.Closure(_, caps) => {
                 var i = 0;
                 for x in caps {
-                    if x.Ref { edit self.Words(source + i, to + i, 1); i += 1; } else { edit self.Clone(p, x.Type, source + i, to + i)?; i += self.wide[x.Type]; }
+                    if x.Ref {
+                        edit self.Words(source + i, to + i, 1);
+                        i += 1;
+                    } else {
+                        edit self.Clone(p, x.Type, source + i, to + i)?;
+                        i += self.wide[x.Type];
+                    }
                 }
                 return Ok(());
             },
             TyDef.Shared(_) or TyDef.Common(_) => {
                 let s = self.Get(source);
                 edit self.Set(to, s);
-                if s > 0 { self.segs[s][0] += 1; }
+                if s > 0 {
+                    self.segs[s][0] += 1;
+                }
                 return Ok(());
             },
-            _ => { return Err(Broken("este valor no se puede copiar al compilar")); }
+            _ => {
+                return Err(Broken("este valor no se puede copiar al compilar"));
+            }
         }
     }
     fn Move(self: edit, t: view I64, source: view I64, to: view I64) {
         let n = self.wide[t];
         edit self.Words(source, to, n);
-        if self.drops[t] { for i in 0..<n { edit self.Set(source + i, 0); } }
+        if self.drops[t] {
+            for i in 0..<n {
+                edit self.Set(source + i, 0);
+            }
+        }
     }
     fn Loosen(self: edit, p: view Program, t: view I64, at: view I64) {
-        if self.heavy[t] { edit self.Empty(p, t, at); }
-        for i in 0..<self.wide[t] { edit self.Set(at + i, 0); }
+        if self.heavy[t] {
+            edit self.Empty(p, t, at);
+        }
+        for i in 0..<self.wide[t] {
+            edit self.Set(at + i, 0);
+        }
     }
     // Suelta lo que un valor tiene aparte.
     fn Empty(self: edit, p: view Program, t: view I64, at: view I64) {
-        if not self.heavy[t] { return; }
+        if not self.heavy[t] {
+            return;
+        }
         let s = self.Get(at);
         match p.Types[t] {
             TyDef.List(e) => {
-                if s == 0 { return; }
-                if self.heavy[e] { var i = 0; while i < self.segs[s].Len() { edit self.Empty(p, e, s * page + i); i += self.wide[e]; } }
+                if s == 0 {
+                    return;
+                }
+                if self.heavy[e] {
+                    var i = 0;
+                    while i < self.segs[s].Len() {
+                        edit self.Empty(p, e, s * page + i);
+                        i += self.wide[e];
+                    }
+                }
                 edit self.Free(s);
             },
-            TyDef.Regional(e) => { edit self.Empty(p, e, at); },
-            TyDef.Array(e, n) => { for i in 0..<I64(n) { edit self.Empty(p, e, at + i * self.wide[e]); } },
-            TyDef.Struct(_, fields, _) => { var i = 0; for f in fields { edit self.Empty(p, f.Type, at + i); i += self.wide[f.Type]; } },
-            TyDef.Closure(_, caps) => { var i = 0; for x in caps { if x.Ref { i += 1; } else { edit self.Empty(p, x.Type, at + i); i += self.wide[x.Type]; } } },
-            TyDef.Enum(_, _, _) => { if s > 0 { var i = 1; for x in self.PartsOf(p, t, s - 1) { edit self.Empty(p, x, at + i); i += self.wide[x]; } } },
+            TyDef.Regional(e) => {
+                edit self.Empty(p, e, at);
+            },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    edit self.Empty(p, e, at + i * self.wide[e]);
+                }
+            },
+            TyDef.Struct(_, fields, _) => {
+                var i = 0;
+                for f in fields {
+                    edit self.Empty(p, f.Type, at + i);
+                    i += self.wide[f.Type];
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                var i = 0;
+                for x in caps {
+                    if x.Ref {
+                        i += 1;
+                    } else {
+                        edit self.Empty(p, x.Type, at + i);
+                        i += self.wide[x.Type];
+                    }
+                }
+            },
+            TyDef.Enum(_, _, _) => {
+                if s > 0 {
+                    var i = 1;
+                    for x in self.PartsOf(p, t, s - 1) {
+                        edit self.Empty(p, x, at + i);
+                        i += self.wide[x];
+                    }
+                }
+            },
             TyDef.Shared(e) or TyDef.Common(e) => {
-                if s == 0 { return; }
+                if s == 0 {
+                    return;
+                }
                 self.segs[s][0] -= 1;
-                if self.segs[s][0] > 0 { return; }
-                edit self.Empty(p, e, s * page + (match p.Types[t] { TyDef.Shared(_) => { value: 1; }, _ => { value: 2; } }));
+                if self.segs[s][0] > 0 {
+                    return;
+                }
+                edit self.Empty(p, e, s * page + (match p.Types[t] {
+                    TyDef.Shared(_) => {
+                        value: 1;
+                    },
+                    _ => {
+                        value: 2;
+                    }
+                }));
                 edit self.Free(s);
             },
             // Un `Mutex` abierto se cierra.
             TyDef.Held(e) => {
-                if s == 0 { return; }
+                if s == 0 {
+                    return;
+                }
                 self.segs[s][1] = 0;
                 self.segs[s][0] -= 1;
-                if self.segs[s][0] == 0 { edit self.Empty(p, e, s * page + 2); edit self.Free(s); }
+                if self.segs[s][0] == 0 {
+                    edit self.Empty(p, e, s * page + 2);
+                    edit self.Free(s);
+                }
             },
             TyDef.Raw(e) => {
-                if s == 0 { return; }
-                for i in 0..<self.segs[s][0] { if self.IsLive(p, e, s, i) { edit self.Empty(p, e, s * page + 3 + i * self.wide[e]); } }
+                if s == 0 {
+                    return;
+                }
+                for i in 0..<self.segs[s][0] {
+                    if self.IsLive(p, e, s, i) {
+                        edit self.Empty(p, e, s * page + 3 + i * self.wide[e]);
+                    }
+                }
                 edit self.Free(s);
             },
             TyDef.Gen(f, _) => {
-                if s == 0 { return; }
-                for i in 0..<p.Funcs[f].Locals.Len() { if not p.Funcs[f].Locals[i].IsRef { edit self.Empty(p, p.Funcs[f].Locals[i].Type, s * page + 3 + self.offs[f][i]); } }
+                if s == 0 {
+                    return;
+                }
+                for i in 0..<p.Funcs[f].Locals.Len() {
+                    if not p.Funcs[f].Locals[i].IsRef {
+                        edit self.Empty(p, p.Funcs[f].Locals[i].Type, s * page + 3 + self.offs[f][i]);
+                    }
+                }
                 edit self.Free(s);
             },
             _ => {}
@@ -311,16 +608,26 @@ extend Machine {
         if self.offs[f].IsEmpty() {
             var at = 0;
             var out: List<I64> = [];
-            for l in p.Funcs[f].Locals { edit out.Push(at); at += if l.IsRef then 1 else self.wide[l.Type]; }
+            for l in p.Funcs[f].Locals {
+                edit out.Push(at);
+                at += if l.IsRef then 1 else self.wide[l.Type];
+            }
             edit out.Push(at);
             self.offs[f] = out;
         }
         return self.offs[f][self.offs[f].Len() - 1];
     }
     // Esta función tiene otro cuerpo.
-    pub fn Changed(self: edit, f: view I64) with no_io { self.offs[f] = []; }
-    fn Slot(self: view, f: view Frame, l: view I64) -> I64 { return f.base + self.offs[f.func][l]; }
-    fn Home(self: view, p: view Program, f: view Frame, l: view I64) -> I64 { let at = self.Slot(f, l); return if p.Funcs[f.func].Locals[l].IsRef then self.Get(at) else at; }
+    pub fn Changed(self: edit, f: view I64) with no_io {
+        self.offs[f] = [];
+    }
+    fn Slot(self: view, f: view Frame, l: view I64) -> I64 {
+        return f.base + self.offs[f.func][l];
+    }
+    fn Home(self: view, p: view Program, f: view Frame, l: view I64) -> I64 {
+        let at = self.Slot(f, l);
+        return if p.Funcs[f.func].Locals[l].IsRef then self.Get(at) else at;
+    }
     fn Place(self: view, p: view Program, f: view Frame, x: view Place) -> Result<Spot, Stop> {
         var at = self.Home(p, f, x.Base);
         var t = p.Funcs[f.func].Locals[x.Base].Type;
@@ -328,46 +635,96 @@ extend Machine {
             match step {
                 Proj.Field(i) => {
                     match p.Types[t] {
-                        TyDef.Struct(_, fields, _) => { for k in 0..<i { at += self.wide[fields[k].Type]; } t = fields[i].Type; },
+                        TyDef.Struct(_, fields, _) => {
+                            for k in 0..<i {
+                                at += self.wide[fields[k].Type];
+                            }
+                            t = fields[i].Type;
+                        },
                         TyDef.Closure(_, caps) => {
-                            for k in 0..<i { at += if caps[k].Ref then 1 else self.wide[caps[k].Type]; }
-                            if caps[i].Ref { at = self.Get(at); }
+                            for k in 0..<i {
+                                at += if caps[k].Ref then 1 else self.wide[caps[k].Type];
+                            }
+                            if caps[i].Ref {
+                                at = self.Get(at);
+                            }
                             t = caps[i].Type;
                         },
                         TyDef.Gen(g, _) => {
                             at = self.Get(at) * page + 3 + self.offs[g][i];
-                            if p.Funcs[g].Locals[i].IsRef { at = self.Get(at); }
+                            if p.Funcs[g].Locals[i].IsRef {
+                                at = self.Get(at);
+                            }
                             t = p.Funcs[g].Locals[i].Type;
                         },
-                        TyDef.Regional(e) => { t = e; },
-                        TyDef.Shared(e) => { at = self.Get(at) * page + 1; t = e; },
-                        TyDef.Held(e) or TyDef.Common(e) => { at = self.Get(at) * page + 2; t = e; },
-                        _ => { return Err(Broken("campo de lo que no tiene campos")); }
+                        TyDef.Regional(e) => {
+                            t = e;
+                        },
+                        TyDef.Shared(e) => {
+                            at = self.Get(at) * page + 1;
+                            t = e;
+                        },
+                        TyDef.Held(e) or TyDef.Common(e) => {
+                            at = self.Get(at) * page + 2;
+                            t = e;
+                        },
+                        _ => {
+                            return Err(Broken("campo de lo que no tiene campos"));
+                        }
                     }
                 },
                 Proj.Payload(k, i) => {
                     let parts = self.PartsOf(p, t, k);
-                    if self.Get(at) < 0 { at = self.Get(at + 1); } else { at += 1; for j in 0..<i { at += self.wide[parts[j]]; } }
+                    if self.Get(at) < 0 {
+                        at = self.Get(at + 1);
+                    } else {
+                        at += 1;
+                        for j in 0..<i {
+                            at += self.wide[parts[j]];
+                        }
+                    }
                     t = parts[i];
                 },
                 Proj.Index(o) or Proj.At(o) => {
                     let i = self.Index(p, f, o);
                     var n = 0;
                     match p.Types[t] {
-                        TyDef.List(e) => { let s = self.Get(at); n = self.segs[s].Len(); at = s * page; if s == 0 { n = 0; } t = e; n = n / self.wide[t]; },
-                        TyDef.Slice(e) => { n = self.Get(at + 1); at = self.Get(at); t = e; },
-                        TyDef.Array(e, k) => { n = I64(k); t = e; },
+                        TyDef.List(e) => {
+                            let s = self.Get(at);
+                            n = self.segs[s].Len();
+                            at = s * page;
+                            if s == 0 {
+                                n = 0;
+                            }
+                            t = e;
+                            n = n / self.wide[t];
+                        },
+                        TyDef.Slice(e) => {
+                            n = self.Get(at + 1);
+                            at = self.Get(at);
+                            t = e;
+                        },
+                        TyDef.Array(e, k) => {
+                            n = I64(k);
+                            t = e;
+                        },
                         TyDef.Raw(e) => {
                             let s = self.Get(at);
                             let k = Bits(i);
-                            if not self.IsLive(p, e, s, k) { return Err(self.Vacant(s, k)); }
+                            if not self.IsLive(p, e, s, k) {
+                                return Err(self.Vacant(s, k));
+                            }
                             at = s * page + 3;
                             n = self.segs[s][0];
                             t = e;
                         },
-                        _ => { return Err(Broken("elemento de lo que no tiene elementos")); }
+                        _ => {
+                            return Err(Broken("elemento de lo que no tiene elementos"));
+                        }
                     }
-                    if i.Neg or i.Abs >= U64(n) { return Err(Broken("índice {i.Text()} fuera de rango (longitud {n})")); }
+                    if i.Neg or i.Abs >= U64(n) {
+                        return Err(Broken("índice {i.Text()} fuera de rango (longitud {n})"));
+                    }
                     at += I64(i.Abs) * self.wide[t];
                 }
             }
@@ -376,54 +733,119 @@ extend Machine {
     }
     fn Index(self: view, p: view Program, f: view Frame, o: view Opnd) -> Num {
         match o {
-            Opnd.Const(Value.Int(n)) => { return n; },
-            Opnd.Const(_) => { return Num(false, 0); },
+            Opnd.Const(Value.Int(n)) => {
+                return n;
+            },
+            Opnd.Const(_) => {
+                return Num(false, 0);
+            },
             Opnd.Local(l) => {
                 let x = self.Get(self.Home(p, f, l));
-                return match p.Types[p.Funcs[f.func].Locals[l].Type] { TyDef.Int(k) => { value: Exact(k, x); }, _ => { value: ir.Whole(x); } };
+                return match p.Types[p.Funcs[f.func].Locals[l].Type] {
+                    TyDef.Int(k) => {
+                        value: Exact(k, x);
+                    },
+                    _ => {
+                        value: ir.Whole(x);
+                    }
+                };
             }
         }
     }
     fn Constant(self: edit, p: view Program, v: view Value, t: view I64) -> I64 {
         match v {
-            Value.Unit => { return 0; },
-            Value.Bool(b) => { return Flag(b); },
-            Value.Int(n) => {
-                return match p.Types[t] { TyDef.F32 => { value: ToWord(F64(F32(RealOf(n)))); }, TyDef.F64 => { value: ToWord(RealOf(n)); }, _ => { value: Bits(n); } };
+            Value.Unit => {
+                return 0;
             },
-            Value.Float(x) => { return ToWord(match p.Types[t] { TyDef.F32 => { value: F64(F32(x)); }, _ => { value: x; } }); },
-            Value.Str(s) => { return edit self.Said(s); }
+            Value.Bool(b) => {
+                return Flag(b);
+            },
+            Value.Int(n) => {
+                return match p.Types[t] {
+                    TyDef.F32 => {
+                        value: ToWord(F64(F32(RealOf(n))));
+                    },
+                    TyDef.F64 => {
+                        value: ToWord(RealOf(n));
+                    },
+                    _ => {
+                        value: Bits(n);
+                    }
+                };
+            },
+            Value.Float(x) => {
+                return ToWord(match p.Types[t] {
+                    TyDef.F32 => {
+                        value: F64(F32(x));
+                    },
+                    _ => {
+                        value: x;
+                    }
+                });
+            },
+            Value.Str(s) => {
+                return edit self.Said(s);
+            }
         }
     }
     // Un valor de una sola palabra, que no se mueve.
     fn Word(self: edit, p: view Program, f: view Frame, o: view Opnd, t: view I64) -> I64 {
-        match o { Opnd.Local(l) => { return self.Get(self.Home(p, f, l)); }, Opnd.Const(v) => { return edit self.Constant(p, v, t); } }
+        match o {
+            Opnd.Local(l) => {
+                return self.Get(self.Home(p, f, l));
+            },
+            Opnd.Const(v) => {
+                return edit self.Constant(p, v, t);
+            }
+        }
     }
     // Entrega un operando de tipo `t` en `to`.
     fn Give(self: edit, p: view Program, f: view Frame, o: view Opnd, t: view I64, to: view I64) {
-        match o { Opnd.Local(l) => { edit self.Move(t, self.Home(p, f, l), to); }, Opnd.Const(v) => { let w = edit self.Constant(p, v, t); edit self.Set(to, w); } }
+        match o {
+            Opnd.Local(l) => {
+                edit self.Move(t, self.Home(p, f, l), to);
+            },
+            Opnd.Const(v) => {
+                let w = edit self.Constant(p, v, t);
+                edit self.Set(to, w);
+            }
+        }
     }
     fn Pass(self: edit, p: view Program, f: view Frame, a: view Arg, t: view I64, to: view I64) -> Result<(), Stop> {
-        match a { Arg.Val(o) => { edit self.Give(p, f, o, t, to); }, Arg.Ref(x) => { let s = self.Place(p, f, x)?; edit self.Set(to, s.at); } }
+        match a {
+            Arg.Val(o) => {
+                edit self.Give(p, f, o, t, to);
+            },
+            Arg.Ref(x) => {
+                let s = self.Place(p, f, x)?;
+                edit self.Set(to, s.at);
+            }
+        }
         return Ok(());
     }
 
     // ---- Bloques de `std.mem`: capacidad, etiqueta, cuántos sitios tienen valor, los sitios, y si cada uno lo tiene ----
 
-    fn IsLive(self: view, p: view Program, e: view I64, s: view I64, i: view I64) -> Bool { return s > 0 and i >= 0 and i < self.segs[s][0] and self.segs[s][3 + self.segs[s][0] * self.wide[e] + i] != 0; }
+    fn IsLive(self: view, p: view Program, e: view I64, s: view I64, i: view I64) -> Bool {
+        return s > 0 and i >= 0 and i < self.segs[s][0] and self.segs[s][3 + self.segs[s][0] * self.wide[e] + i] != 0;
+    }
     fn Vacant(self: view, s: view I64, i: view I64) -> Stop {
         let cap = if s > 0 then self.segs[s][0] else 0;
         return Broken(if i < 0 or i >= cap then "sitio {i} fuera del bloque (capacidad {cap})" else "el sitio {i} está vacío");
     }
     fn Reserve(self: edit, p: view Program, e: view I64, n: view I64) -> Result<I64, Stop> {
-        if n < 0 or n > 4611686018427387903 / (p.Layout(e)).Size { return Ok(-1); }
+        if n < 0 or n > 4611686018427387903 / (p.Layout(e)).Size {
+            return Ok(-1);
+        }
         edit self.Burn(n * self.wide[e])?;
         let s = edit self.Fresh(3 + n * (self.wide[e] + 1));
         self.segs[s][0] = n;
         return Ok(s);
     }
     fn Lent(self: view, i: view I64, age: view I64) -> Result<Loose, Stop> {
-        if i >= 0 and i < self.loose.Len() and self.loose[i].here and self.loose[i].age == age { return Ok(self.loose[i]); }
+        if i >= 0 and i < self.loose.Len() and self.loose[i].here and self.loose[i].age == age {
+            return Ok(self.loose[i]);
+        }
         return Err(Broken("este bloque ya volvió a tener dueño"));
     }
     fn Raw(self: edit, p: view Program, f: view Frame, op: view RawOp, x: view Option<Place>, v: view List<Opnd>, to: view I64) -> Result<(), Stop> {
@@ -433,25 +855,65 @@ extend Machine {
             Some(q) => {
                 if op.OfType() {
                     let b = p.Funcs[f.func].Locals[q.Base].Type;
-                    edit self.Set(to, match op { RawOp.Size => { value: (p.Layout(b)).Size; }, RawOp.Align => { value: (p.Layout(b)).Align; }, RawOp.Offset(i) => { value: p.Offset(b, i); }, _ => { value: 0; } });
+                    edit self.Set(to, match op {
+                        RawOp.Size => {
+                            value: (p.Layout(b)).Size;
+                        },
+                        RawOp.Align => {
+                            value: (p.Layout(b)).Align;
+                        },
+                        RawOp.Offset(i) => {
+                            value: p.Offset(b, i);
+                        },
+                        _ => {
+                            value: 0;
+                        }
+                    });
                     return Ok(());
                 }
                 let s = self.Place(p, f, q)?;
                 at = s.at;
                 t = s.Type;
             },
-            None => { edit self.Set(to, 0); return Ok(()); }
+            None => {
+                edit self.Set(to, 0);
+                return Ok(());
+            }
         }
-        let e = match p.Types[t] { TyDef.Raw(e) => { value: e; }, _ => { value: -1; } };
+        let e = match p.Types[t] {
+            TyDef.Raw(e) => {
+                value: e;
+            },
+            _ => {
+                value: -1;
+            }
+        };
         let a = if v.IsEmpty() then 0 else edit self.Word(p, f, v[0], t);
         if e < 0 {
             // Aquí no hay más hilos: un entero compartido es un entero.
-            let k = match p.Types[t] { TyDef.Int(k) => { value: k; }, _ => { value: IntKind.I64; } };
+            let k = match p.Types[t] {
+                TyDef.Int(k) => {
+                    value: k;
+                },
+                _ => {
+                    value: IntKind.I64;
+                }
+            };
             let old = self.Get(at);
             match op {
-                RawOp.AtomStore => { edit self.Set(at, a); },
-                RawOp.AtomCas => { let b = edit self.Word(p, f, v[1], t); if old == a { edit self.Set(at, b); } },
-                RawOp.AtomAdd or RawOp.AtomSub => { let w = Count(if op == RawOp.AtomAdd then Bin.Add else Bin.Sub, k, old, a)?; edit self.Set(at, w); },
+                RawOp.AtomStore => {
+                    edit self.Set(at, a);
+                },
+                RawOp.AtomCas => {
+                    let b = edit self.Word(p, f, v[1], t);
+                    if old == a {
+                        edit self.Set(at, b);
+                    }
+                },
+                RawOp.AtomAdd or RawOp.AtomSub => {
+                    let w = Count(if op == RawOp.AtomAdd then Bin.Add else Bin.Sub, k, old, a)?;
+                    edit self.Set(at, w);
+                },
                 _ => {}
             }
             edit self.Set(to, if op == RawOp.AtomStore then 0 else old);
@@ -462,38 +924,75 @@ extend Machine {
         let live = 3 + cap * self.wide[e];
         var out = 0;
         match op {
-            RawOp.Reserve => { let n = edit self.Reserve(p, e, a)?; if n > 0 { edit self.Set(at, n); } out = Flag(n > 0); },
+            RawOp.Reserve => {
+                let n = edit self.Reserve(p, e, a)?;
+                if n > 0 {
+                    edit self.Set(at, n);
+                }
+                out = Flag(n > 0);
+            },
             RawOp.Resize => {
                 var last = cap - 1;
-                while last >= 0 and self.segs[s][live + last] == 0 { last -= 1; }
-                if last >= a { return Err(Broken("el sitio {last} tiene un valor y no cabe en {a}")); }
-                if a == 0 { edit self.Free(s); edit self.Set(at, 0); out = 1; } else {
+                while last >= 0 and self.segs[s][live + last] == 0 {
+                    last -= 1;
+                }
+                if last >= a {
+                    return Err(Broken("el sitio {last} tiene un valor y no cabe en {a}"));
+                }
+                if a == 0 {
+                    edit self.Free(s);
+                    edit self.Set(at, 0);
+                    out = 1;
+                } else {
                     let n = edit self.Reserve(p, e, a)?;
                     if n > 0 {
-                        for i in 0..=last { edit self.Words(s * page + 3 + i * self.wide[e], n * page + 3 + i * self.wide[e], self.wide[e]); self.segs[n][3 + a * self.wide[e] + i] = self.segs[s][live + i]; }
-                        if s > 0 { self.segs[n][1] = self.segs[s][1]; self.segs[n][2] = self.segs[s][2]; edit self.Free(s); }
+                        for i in 0..=last {
+                            edit self.Words(s * page + 3 + i * self.wide[e], n * page + 3 + i * self.wide[e], self.wide[e]);
+                            self.segs[n][3 + a * self.wide[e] + i] = self.segs[s][live + i];
+                        }
+                        if s > 0 {
+                            self.segs[n][1] = self.segs[s][1];
+                            self.segs[n][2] = self.segs[s][2];
+                            edit self.Free(s);
+                        }
                         edit self.Set(at, n);
                         out = 1;
                     }
                 }
             },
             RawOp.Release => {
-                if s > 0 and self.segs[s][2] > 0 { return Err(Broken("el bloque todavía tiene {self.segs[s][2]} valores: sácalos antes de devolverlo")); }
+                if s > 0 and self.segs[s][2] > 0 {
+                    return Err(Broken("el bloque todavía tiene {self.segs[s][2]} valores: sácalos antes de devolverlo"));
+                }
                 edit self.Free(s);
                 edit self.Set(at, 0);
             },
-            RawOp.Capacity => { out = cap; },
-            RawOp.IsLive => { out = Flag(self.IsLive(p, e, s, a)); },
-            RawOp.Filled => { while self.IsLive(p, e, s, out) { out += 1; } },
+            RawOp.Capacity => {
+                out = cap;
+            },
+            RawOp.IsLive => {
+                out = Flag(self.IsLive(p, e, s, a));
+            },
+            RawOp.Filled => {
+                while self.IsLive(p, e, s, out) {
+                    out += 1;
+                }
+            },
             RawOp.Init => {
-                if a < 0 or a >= cap { return Err(self.Vacant(s, a)); }
-                if self.IsLive(p, e, s, a) { return Err(Broken("el sitio {a} ya tiene un valor")); }
+                if a < 0 or a >= cap {
+                    return Err(self.Vacant(s, a));
+                }
+                if self.IsLive(p, e, s, a) {
+                    return Err(Broken("el sitio {a} ya tiene un valor"));
+                }
                 edit self.Give(p, f, v[1], e, s * page + 3 + a * self.wide[e]);
                 self.segs[s][live + a] = 1;
                 self.segs[s][2] += 1;
             },
             RawOp.Take => {
-                if not self.IsLive(p, e, s, a) { return Err(self.Vacant(s, a)); }
+                if not self.IsLive(p, e, s, a) {
+                    return Err(self.Vacant(s, a));
+                }
                 self.segs[s][live + a] = 0;
                 self.segs[s][2] -= 1;
                 edit self.Move(e, s * page + 3 + a * self.wide[e], to);
@@ -501,24 +1000,53 @@ extend Machine {
             },
             RawOp.Span => {
                 let z = edit self.Word(p, f, v[1], t);
-                if a < 0 or z < a or z > cap { return Err(Broken("porción {a}..<{z} fuera del bloque (capacidad {cap})")); }
-                for i in a..<z { if not self.IsLive(p, e, s, i) { return Err(self.Vacant(s, i)); } }
+                if a < 0 or z < a or z > cap {
+                    return Err(Broken("porción {a}..<{z} fuera del bloque (capacidad {cap})"));
+                }
+                for i in a..<z {
+                    if not self.IsLive(p, e, s, i) {
+                        return Err(self.Vacant(s, i));
+                    }
+                }
             },
-            RawOp.Source => { out = if s > 0 then self.segs[s][1] else 0; },
-            RawOp.Mark => { if cap > 0 { self.segs[s][1] = a; } },
-            RawOp.Disown => { edit self.loose.Push(Loose(s, 0, 0, true)); edit self.Set(at, 0); out = self.loose.Len() - 1; },
-            RawOp.Age => { out = self.loose[a].age; },
+            RawOp.Source => {
+                out = if s > 0 then self.segs[s][1] else 0;
+            },
+            RawOp.Mark => {
+                if cap > 0 {
+                    self.segs[s][1] = a;
+                }
+            },
+            RawOp.Disown => {
+                edit self.loose.Push(Loose(s, 0, 0, true));
+                edit self.Set(at, 0);
+                out = self.loose.Len() - 1;
+            },
+            RawOp.Age => {
+                out = self.loose[a].age;
+            },
             RawOp.Adopt or RawOp.Lend(_) => {
                 let b = edit self.Word(p, f, v[1], t);
                 let l = self.Lent(a, b)?;
                 let edits = op == RawOp.Lend(true);
-                if l.open < 0 { return Err(Broken("este bloque lo está cambiando alguien")); }
-                if (edits or op == RawOp.Adopt) and l.open > 0 { return Err(Broken("este bloque lo está mirando alguien")); }
+                if l.open < 0 {
+                    return Err(Broken("este bloque lo está cambiando alguien"));
+                }
+                if (edits or op == RawOp.Adopt) and l.open > 0 {
+                    return Err(Broken("este bloque lo está mirando alguien"));
+                }
                 edit self.Set(at, l.seg);
-                if op == RawOp.Adopt { self.loose[a].here = false; self.loose[a].age += 1; } else { self.loose[a].open = if edits then -1 else l.open + 1; }
+                if op == RawOp.Adopt {
+                    self.loose[a].here = false;
+                    self.loose[a].age += 1;
+                } else {
+                    self.loose[a].open = if edits then -1 else l.open + 1;
+                }
             },
             RawOp.Return(edits) => {
-                if edits { self.loose[a].seg = s; }
+                if edits {
+                    self.loose[a].seg = s;
+                }
                 self.loose[a].open = if edits then 0 else self.loose[a].open - 1;
                 edit self.Set(at, 0);
             },
@@ -533,127 +1061,262 @@ extend Machine {
     // De una lista, un `Array` o una vista: dónde empieza y cuántos hay.
     fn Items(self: view, p: view Program, t: view I64, at: view I64) -> Run {
         match p.Types[t] {
-            TyDef.List(e) => { let s = self.Get(at); return Run(s * page, if s == 0 then 0 else self.segs[s].Len() / self.wide[e], e); },
-            TyDef.Slice(e) => { return Run(self.Get(at), self.Get(at + 1), e); },
-            TyDef.Array(e, n) => { return Run(at, I64(n), e); },
-            TyDef.Regional(e) => { return self.Items(p, e, at); },
-            _ => { return Run(at, -1, -1); }
+            TyDef.List(e) => {
+                let s = self.Get(at);
+                return Run(s * page, if s == 0 then 0 else self.segs[s].Len() / self.wide[e], e);
+            },
+            TyDef.Slice(e) => {
+                return Run(self.Get(at), self.Get(at + 1), e);
+            },
+            TyDef.Array(e, n) => {
+                return Run(at, I64(n), e);
+            },
+            TyDef.Regional(e) => {
+                return self.Items(p, e, at);
+            },
+            _ => {
+                return Run(at, -1, -1);
+            }
         }
     }
     fn Same(self: view, p: view Program, t: view I64, a: view I64, b: view I64) -> Bool {
         let r = self.Items(p, t, a);
         if r.count >= 0 {
             let q = self.Items(p, t, b);
-            if r.count != q.count { return false; }
-            for i in 0..<r.count { if not self.Same(p, r.Type, r.at + i * self.wide[r.Type], q.at + i * self.wide[r.Type]) { return false; } }
+            if r.count != q.count {
+                return false;
+            }
+            for i in 0..<r.count {
+                if not self.Same(p, r.Type, r.at + i * self.wide[r.Type], q.at + i * self.wide[r.Type]) {
+                    return false;
+                }
+            }
             return true;
         }
         let x = self.Get(a);
         let y = self.Get(b);
         match p.Types[t] {
-            TyDef.Unit => { return true; },
-            TyDef.F32 or TyDef.F64 => { return Real(x) == Real(y); },
-            TyDef.String => { return self.strs[x] == self.strs[y]; },
-            TyDef.Shared(e) => { return x == y or self.Same(p, e, x * page + 1, y * page + 1); },
+            TyDef.Unit => {
+                return true;
+            },
+            TyDef.F32 or TyDef.F64 => {
+                return Real(x) == Real(y);
+            },
+            TyDef.String => {
+                return self.strs[x] == self.strs[y];
+            },
+            TyDef.Shared(e) => {
+                return x == y or self.Same(p, e, x * page + 1, y * page + 1);
+            },
             TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) => {
                 let k = self.TagOf(p, t, a);
-                if k != self.TagOf(p, t, b) { return false; }
+                if k != self.TagOf(p, t, b) {
+                    return false;
+                }
                 var i = self.Skip(p, t, a);
                 let shift = self.Skip(p, t, b);
                 var j = 0;
-                for e in self.PartsOf(p, t, k) { if not self.Same(p, e, i + j, shift + j) { return false; } j += self.wide[e]; }
+                for e in self.PartsOf(p, t, k) {
+                    if not self.Same(p, e, i + j, shift + j) {
+                        return false;
+                    }
+                    j += self.wide[e];
+                }
                 return true;
             },
-            _ => { return x == y; }
+            _ => {
+                return x == y;
+            }
         }
     }
-    fn TagOf(self: view, p: view Program, t: view I64, at: view I64) -> I64 { match p.Types[t] { TyDef.Enum(_, _, _) => { let k = self.Get(at); return (if k < 0 then -k else k) - 1; }, _ => { return 0; } } }
+    fn TagOf(self: view, p: view Program, t: view I64, at: view I64) -> I64 {
+        match p.Types[t] {
+            TyDef.Enum(_, _, _) => {
+                let k = self.Get(at);
+                return (if k < 0 then -k else k) - 1;
+            },
+            _ => {
+                return 0;
+            }
+        }
+    }
     // Dónde empiezan sus partes.
-    fn Skip(self: view, p: view Program, t: view I64, at: view I64) -> I64 { match p.Types[t] { TyDef.Enum(_, _, _) => { return if self.Get(at) < 0 then self.Get(at + 1) else at + 1; }, _ => { return at; } } }
+    fn Skip(self: view, p: view Program, t: view I64, at: view I64) -> I64 {
+        match p.Types[t] {
+            TyDef.Enum(_, _, _) => {
+                return if self.Get(at) < 0 then self.Get(at + 1) else at + 1;
+            },
+            _ => {
+                return at;
+            }
+        }
+    }
     fn Order(self: view, p: view Program, t: view I64, a: view I64, b: view I64) -> I64 {
         let r = self.Items(p, t, a);
         if r.count >= 0 {
             let q = self.Items(p, t, b);
             for i in 0..<(if r.count < q.count then r.count else q.count) {
                 let o = self.Order(p, r.Type, r.at + i * self.wide[r.Type], q.at + i * self.wide[r.Type]);
-                if o != 0 { return o; }
+                if o != 0 {
+                    return o;
+                }
             }
             return if r.count < q.count then -1 else Flag(r.count > q.count);
         }
         let x = self.Get(a);
         let y = self.Get(b);
         match p.Types[t] {
-            TyDef.Int(IntKind.U64) => { return if x.WrappingU64() < y.WrappingU64() then -1 else Flag(x != y); },
-            TyDef.F32 or TyDef.F64 => { return if Real(x) < Real(y) then -1 else Flag(Real(x) > Real(y)); },
-            TyDef.String => { return if self.strs[x] < self.strs[y] then -1 else Flag(self.strs[x] != self.strs[y]); },
-            TyDef.Shared(e) => { return self.Order(p, e, x * page + 1, y * page + 1); },
+            TyDef.Int(IntKind.U64) => {
+                return if x.WrappingU64() < y.WrappingU64() then -1 else Flag(x != y);
+            },
+            TyDef.F32 or TyDef.F64 => {
+                return if Real(x) < Real(y) then -1 else Flag(Real(x) > Real(y));
+            },
+            TyDef.String => {
+                return if self.strs[x] < self.strs[y] then -1 else Flag(self.strs[x] != self.strs[y]);
+            },
+            TyDef.Shared(e) => {
+                return self.Order(p, e, x * page + 1, y * page + 1);
+            },
             TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) => {
                 let k = self.TagOf(p, t, a);
                 let l = self.TagOf(p, t, b);
-                if k != l { return if k < l then -1 else 1; }
+                if k != l {
+                    return if k < l then -1 else 1;
+                }
                 let i = self.Skip(p, t, a);
                 let m = self.Skip(p, t, b);
                 var j = 0;
-                for e in self.PartsOf(p, t, k) { let o = self.Order(p, e, i + j, m + j); if o != 0 { return o; } j += self.wide[e]; }
+                for e in self.PartsOf(p, t, k) {
+                    let o = self.Order(p, e, i + j, m + j);
+                    if o != 0 {
+                        return o;
+                    }
+                    j += self.wide[e];
+                }
                 return 0;
             },
-            _ => { return if x < y then -1 else Flag(x > y); }
+            _ => {
+                return if x < y then -1 else Flag(x > y);
+            }
         }
     }
     fn Hashed(self: view, p: view Program, t: view I64, at: view I64, given: view U64) -> U64 {
         var h = given;
         let r = self.Items(p, t, at);
         if r.count >= 0 {
-            let bytes = match p.Types[t] { TyDef.Array(_, _) => { value: false; }, _ => { value: match p.Types[r.Type] { TyDef.Int(IntKind.U8) => { value: true; }, _ => { value: false; } }; } };
+            let bytes = match p.Types[t] {
+                TyDef.Array(_, _) => {
+                    value: false;
+                },
+                _ => {
+                    value: match p.Types[r.Type] {
+                        TyDef.Int(IntKind.U8) => {
+                            value: true;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                }
+            };
             if bytes {
                 // De 16 en 16; lo que falte del último trozo son ceros.
                 h = h.BitXor(U64(r.count).WrappingMul(11400714819323198485));
                 var i = 0;
-                while true { h = Fold(h, self.Eight(r, i), self.Eight(r, i + 8)); i += 16; if i >= r.count { return h; } }
+                while true {
+                    h = Fold(h, self.Eight(r, i), self.Eight(r, i + 8));
+                    i += 16;
+                    if i >= r.count {
+                        return h;
+                    }
+                }
             }
             h = Fold(h, U64(r.count), 0);
-            for i in 0..<r.count { h = self.Hashed(p, r.Type, r.at + i * self.wide[r.Type], h); }
+            for i in 0..<r.count {
+                h = self.Hashed(p, r.Type, r.at + i * self.wide[r.Type], h);
+            }
             return h;
         }
         let x = self.Get(at);
         match p.Types[t] {
-            TyDef.Unit => { return h; },
-            TyDef.F32 or TyDef.F64 => { return Fold(h, if Real(x) == 0.0 then 0 else x.WrappingU64(), 0); },
-            TyDef.String => { return FoldText(h, self.strs[x]); },
-            TyDef.Shared(e) => { return self.Hashed(p, e, x * page + 1, h); },
-            TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) => {
-                let k = self.TagOf(p, t, at);
-                match p.Types[t] { TyDef.Enum(_, _, _) => { h = Fold(h, U64(k), 0); }, _ => {} }
-                var i = self.Skip(p, t, at);
-                for e in self.PartsOf(p, t, k) { h = self.Hashed(p, e, i, h); i += self.wide[e]; }
+            TyDef.Unit => {
                 return h;
             },
-            _ => { return Fold(h, x.WrappingU64(), 0); }
+            TyDef.F32 or TyDef.F64 => {
+                return Fold(h, if Real(x) == 0.0 then 0 else x.WrappingU64(), 0);
+            },
+            TyDef.String => {
+                return FoldText(h, self.strs[x]);
+            },
+            TyDef.Shared(e) => {
+                return self.Hashed(p, e, x * page + 1, h);
+            },
+            TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) => {
+                let k = self.TagOf(p, t, at);
+                match p.Types[t] {
+                    TyDef.Enum(_, _, _) => {
+                        h = Fold(h, U64(k), 0);
+                    },
+                    _ => {}
+                }
+                var i = self.Skip(p, t, at);
+                for e in self.PartsOf(p, t, k) {
+                    h = self.Hashed(p, e, i, h);
+                    i += self.wide[e];
+                }
+                return h;
+            },
+            _ => {
+                return Fold(h, x.WrappingU64(), 0);
+            }
         }
     }
     fn Eight(self: view, r: view Run, at: view I64) -> U64 {
         var out = U64(0);
         var i = 7;
-        while i >= 0 { out = out.ShiftLeft(8).BitOr(if at + i < r.count then self.Get(r.at + at + i).WrappingU64().BitAnd(255) else 0); i -= 1; }
+        while i >= 0 {
+            out = out.ShiftLeft(8).BitOr(if at + i < r.count then self.Get(r.at + at + i).WrappingU64().BitAnd(255) else 0);
+            i -= 1;
+        }
         return out;
     }
     fn Show(self: view, p: view Program, t: view I64, at: view I64, out: edit String) {
         let r = self.Items(p, t, at);
         if r.count >= 0 {
             edit out.Append("[");
-            for i in 0..<r.count { if i > 0 { edit out.Append(", "); } self.Show(p, r.Type, r.at + i * self.wide[r.Type], edit out); }
+            for i in 0..<r.count {
+                if i > 0 {
+                    edit out.Append(", ");
+                }
+                self.Show(p, r.Type, r.at + i * self.wide[r.Type], edit out);
+            }
             edit out.Append("]");
             return;
         }
         let x = self.Get(at);
         match p.Types[t] {
-            TyDef.Unit => { edit out.Append("()"); },
-            TyDef.Bool => { edit out.Append(if x != 0 then "true" else "false"); },
-            TyDef.Int(k) => { edit out.Append((Exact(k, x)).Text()); },
-            TyDef.F32 => { edit out.Append("{F32(Real(x))}"); },
-            TyDef.F64 => { edit out.Append("{Real(x)}"); },
-            TyDef.String => { edit out.Append(self.strs[x]); },
-            TyDef.Shared(e) => { self.Show(p, e, x * page + 1, edit out); },
+            TyDef.Unit => {
+                edit out.Append("()");
+            },
+            TyDef.Bool => {
+                edit out.Append(if x != 0 then "true" else "false");
+            },
+            TyDef.Int(k) => {
+                edit out.Append((Exact(k, x)).Text());
+            },
+            TyDef.F32 => {
+                edit out.Append("{F32(Real(x))}");
+            },
+            TyDef.F64 => {
+                edit out.Append("{Real(x)}");
+            },
+            TyDef.String => {
+                edit out.Append(self.strs[x]);
+            },
+            TyDef.Shared(e) => {
+                self.Show(p, e, x * page + 1, edit out);
+            },
             TyDef.Struct(name, fields, _) => {
                 edit out.Append("{ShortName(name)}(");
                 var i = at;
@@ -667,21 +1330,33 @@ extend Machine {
             TyDef.Enum(name, cases, _) => {
                 let k = self.TagOf(p, t, at);
                 let short = ShortName(name);
-                if short != "Option" and short != "Result" and short != "TaskOutcome" { edit out.Append("{short}."); }
+                if short != "Option" and short != "Result" and short != "TaskOutcome" {
+                    edit out.Append("{short}.");
+                }
                 edit out.Append(cases[k].Name);
-                if cases[k].Parts.IsEmpty() { return; }
+                if cases[k].Parts.IsEmpty() {
+                    return;
+                }
                 edit out.Append("(");
                 var i = self.Skip(p, t, at);
                 for j in 0..<cases[k].Parts.Len() {
-                    if j > 0 { edit out.Append(", "); }
+                    if j > 0 {
+                        edit out.Append(", ");
+                    }
                     self.Show(p, cases[k].Parts[j], i, edit out);
                     i += self.wide[cases[k].Parts[j]];
                 }
                 edit out.Append(")");
             },
-            TyDef.Closure(_, _) => { edit out.Append("<closure>"); },
-            TyDef.Gen(_, _) => { edit out.Append("<generador>"); },
-            _ => { edit out.Append("<recurso>"); }
+            TyDef.Closure(_, _) => {
+                edit out.Append("<closure>");
+            },
+            TyDef.Gen(_, _) => {
+                edit out.Append("<generador>");
+            },
+            _ => {
+                edit out.Append("<recurso>");
+            }
         }
     }
 
@@ -689,19 +1364,63 @@ extend Machine {
 
     fn TypeOf(self: view, p: view Program, f: view Frame, o: view Opnd) -> I64 {
         match o {
-            Opnd.Local(l) => { return p.Funcs[f.func].Locals[l].Type; },
+            Opnd.Local(l) => {
+                return p.Funcs[f.func].Locals[l].Type;
+            },
             // Solo se pide de un entero, un texto o algo que ocupa lo mismo.
             Opnd.Const(v) => {
                 for i in 0..<p.Types.Len() {
                     let is = match p.Types[i] {
-                        TyDef.String => { value: match v { Value.Str(_) => { value: true; }, _ => { value: false; } }; },
-                        TyDef.F64 => { value: match v { Value.Float(_) => { value: true; }, _ => { value: false; } }; },
-                        TyDef.Int(IntKind.I64) => { value: match v { Value.Int(_) => { value: true; }, _ => { value: false; } }; },
-                        TyDef.Bool => { value: match v { Value.Bool(_) => { value: true; }, _ => { value: false; } }; },
-                        TyDef.Unit => { value: v == Value.Unit; },
-                        _ => { value: false; }
+                        TyDef.String => {
+                            value: match v {
+                                Value.Str(_) => {
+                                    value: true;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            };
+                        },
+                        TyDef.F64 => {
+                            value: match v {
+                                Value.Float(_) => {
+                                    value: true;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            };
+                        },
+                        TyDef.Int(IntKind.I64) => {
+                            value: match v {
+                                Value.Int(_) => {
+                                    value: true;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            };
+                        },
+                        TyDef.Bool => {
+                            value: match v {
+                                Value.Bool(_) => {
+                                    value: true;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            };
+                        },
+                        TyDef.Unit => {
+                            value: v == Value.Unit;
+                        },
+                        _ => {
+                            value: false;
+                        }
                     };
-                    if is { return i; }
+                    if is {
+                        return i;
+                    }
                 }
                 return 0;
             }
@@ -715,55 +1434,142 @@ extend Machine {
         for a in args {
             var t = -1;
             match a {
-                Arg.Ref(x) => { let s = self.Place(p, f, x)?; edit at.Push(s.at); edit w.Push(self.Get(s.at)); t = s.Type; },
+                Arg.Ref(x) => {
+                    let s = self.Place(p, f, x)?;
+                    edit at.Push(s.at);
+                    edit w.Push(self.Get(s.at));
+                    t = s.Type;
+                },
                 Arg.Val(o) => {
                     t = self.TypeOf(p, f, o);
-                    match o { Opnd.Local(l) => { let h = self.Home(p, f, l); edit at.Push(h); edit w.Push(self.Get(h)); }, Opnd.Const(v) => { edit at.Push(0); edit w.Push(edit self.Constant(p, v, t)); } }
+                    match o {
+                        Opnd.Local(l) => {
+                            let h = self.Home(p, f, l);
+                            edit at.Push(h);
+                            edit w.Push(self.Get(h));
+                        },
+                        Opnd.Const(v) => {
+                            edit at.Push(0);
+                            edit w.Push(edit self.Constant(p, v, t));
+                        }
+                    }
                 }
             }
-            size += match p.Types[t] { TyDef.String => { value: self.strs[w[w.Len() - 1]].ByteLen(); }, _ => { value: 1; } };
+            size += match p.Types[t] {
+                TyDef.String => {
+                    value: self.strs[w[w.Len() - 1]].ByteLen();
+                },
+                _ => {
+                    value: 1;
+                }
+            };
         }
-        if n == "text_room" { size = if w[1] > 0 then w[1] else 0; }
+        if n == "text_room" {
+            size = if w[1] > 0 then w[1] else 0;
+        }
         edit self.Burn(1 + size / 16)?;
         var out = 0;
         match n {
-            "text_byte_len" => { out = self.strs[w[0]].ByteLen(); },
-            "text_byte_at" => { let s = self.strs[w[0]]; out = if w[1] >= 0 and w[1] < s.ByteLen() then I64(s.ByteAt(w[1])) else -1; },
-            "text_word_at" => { out = (WordOf(self.strs[w[0]], w[1])).WrappingI64(); },
+            "text_byte_len" => {
+                out = self.strs[w[0]].ByteLen();
+            },
+            "text_byte_at" => {
+                let s = self.strs[w[0]];
+                out = if w[1] >= 0 and w[1] < s.ByteLen() then I64(s.ByteAt(w[1])) else -1;
+            },
+            "text_word_at" => {
+                out = (WordOf(self.strs[w[0]], w[1])).WrappingI64();
+            },
             "text_find_byte" => {
                 let s = self.strs[w[0]];
                 out = if w[2] > 0 then w[2] else 0;
-                while out < s.ByteLen() and I64(s.ByteAt(out)) != w[1] { out += 1; }
-                if out >= s.ByteLen() { out = -1; }
+                while out < s.ByteLen() and I64(s.ByteAt(out)) != w[1] {
+                    out += 1;
+                }
+                if out >= s.ByteLen() {
+                    out = -1;
+                }
             },
-            "text_slice" => { out = edit self.Said((self.strs[w[0]].SliceBytes(w[1], w[2])).Or("")); },
-            "text_append" => { let s = "{self.strs[w[0]]}{self.strs[w[1]]}"; let k = edit self.Said(s); edit self.Set(at[0], k); },
+            "text_slice" => {
+                out = edit self.Said((self.strs[w[0]].SliceBytes(w[1], w[2])).Or(""));
+            },
+            "text_append" => {
+                let s = "{self.strs[w[0]]}{self.strs[w[1]]}";
+                let k = edit self.Said(s);
+                edit self.Set(at[0], k);
+            },
             "text_room" => {},
             "text_to_bytes" => {
                 let s = self.strs[w[0]];
                 out = edit self.Fresh(s.ByteLen());
-                for i in 0..<s.ByteLen() { self.segs[out][i] = I64(s.ByteAt(i)); }
+                for i in 0..<s.ByteLen() {
+                    self.segs[out][i] = I64(s.ByteAt(i));
+                }
             },
             "text_add_bytes" => {
                 var bytes: List<U8> = [];
-                for i in 0..<self.Get(at[1] + 1) { edit bytes.Push(U8(self.Get(w[1] + i))); }
-                match bytes.ToText() { Ok(s) => { let k = edit self.Said("{self.strs[w[0]]}{s}"); edit self.Set(at[0], k); out = 1; }, Err(_) => {} }
+                for i in 0..<self.Get(at[1] + 1) {
+                    edit bytes.Push(U8(self.Get(w[1] + i)));
+                }
+                match bytes.ToText() {
+                    Ok(s) => {
+                        let k = edit self.Said("{self.strs[w[0]]}{s}");
+                        edit self.Set(at[0], k);
+                        out = 1;
+                    },
+                    Err(_) => {}
+                }
             },
-            "f64_bits" or "f64_of_bits" => { out = w[0]; },
+            "f64_bits" or "f64_of_bits" => {
+                out = w[0];
+            },
             "u64_high" => {
                 let a = w[0].WrappingU64();
                 let b = w[1].WrappingU64();
                 // Lo mismo que `Fold`, sin mezclar.
                 out = (Fold(0, a, b.BitXor(11400714819323198485))).BitXor(a.WrappingMul(b)).WrappingI64();
             },
-            "u64_leading" => { var x = w[0].WrappingU64(); out = 64; while x != 0 { x = x.ShiftRight(1); out -= 1; } },
-            "u64_trailing" => { var x = w[0].WrappingU64(); if x == 0 { out = 64; } else { while x.BitAnd(1) == 0 { x = x.ShiftRight(1); out += 1; } } },
-            "math_sqrt" => { out = ToWord(math.Sqrt(Real(w[0]))); },
-            "arena_tag" => { self.tag += 1; out = self.tag; },
-            "app_note" => { self.detail = self.strs[w[0]]; self.code = w[1]; out = w[1]; },
-            "app_last" => { out = self.code; },
-            "app_detail" => { let s = self.detail; out = edit self.Said(s); },
-            _ => { return Err(Broken("`{n}` no se puede usar al compilar")); }
+            "u64_leading" => {
+                var x = w[0].WrappingU64();
+                out = 64;
+                while x != 0 {
+                    x = x.ShiftRight(1);
+                    out -= 1;
+                }
+            },
+            "u64_trailing" => {
+                var x = w[0].WrappingU64();
+                if x == 0 {
+                    out = 64;
+                } else {
+                    while x.BitAnd(1) == 0 {
+                        x = x.ShiftRight(1);
+                        out += 1;
+                    }
+                }
+            },
+            "math_sqrt" => {
+                out = ToWord(math.Sqrt(Real(w[0])));
+            },
+            "arena_tag" => {
+                self.tag += 1;
+                out = self.tag;
+            },
+            "app_note" => {
+                self.detail = self.strs[w[0]];
+                self.code = w[1];
+                out = w[1];
+            },
+            "app_last" => {
+                out = self.code;
+            },
+            "app_detail" => {
+                let s = self.detail;
+                out = edit self.Said(s);
+            },
+            _ => {
+                return Err(Broken("`{n}` no se puede usar al compilar"));
+            }
         }
         edit self.Set(to, out);
         return Ok(());
@@ -773,10 +1579,19 @@ extend Machine {
 
     // ¿Caben `extra` elementos más? Con las mismas cuentas que un ejecutable.
     fn Room(self: edit, p: view Program, t: view I64, at: view I64, extra: view I64) -> Bool {
-        let e = match p.Types[t] { TyDef.Regional(l) => { value: (self.Items(p, l, at)).Type; }, _ => { return true; } };
+        let e = match p.Types[t] {
+            TyDef.Regional(l) => {
+                value: (self.Items(p, l, at)).Type;
+            },
+            _ => {
+                return true;
+            }
+        };
         let len = (self.Items(p, t, at)).count;
         let has = self.Get(at + 3);
-        if has - len >= extra { return true; }
+        if has - len >= extra {
+            return true;
+        }
         let each = (p.Layout(e)).Size;
         let book = self.Get(at + 1);
         let used = self.segs[book][1];
@@ -785,7 +1600,9 @@ extend Machine {
         let least = len + extra;
         let better = if least < 4 then 4 else least;
         for want in [if better < has * 2 then has * 2 else better, least] {
-            if start > self.segs[book][0] or want > (self.segs[book][0] - start) / each { continue; }
+            if start > self.segs[book][0] or want > (self.segs[book][0] - start) / each {
+                continue;
+            }
             self.segs[book][1] = start + (want * each + 15) / 16 * 16;
             edit self.Set(at + 2, start);
             edit self.Set(at + 3, want);
@@ -793,21 +1610,31 @@ extend Machine {
         }
         return false;
     }
-    fn Full(self: view, at: view I64) -> Stop { let b = self.Get(at + 1); let left = self.segs[b][0] - self.segs[b][1]; return Broken("la región está llena: quedan {if left < 0 then 0 else left} bytes libres"); }
+    fn Full(self: view, at: view I64) -> Stop {
+        let b = self.Get(at + 1);
+        let left = self.segs[b][0] - self.segs[b][1];
+        return Broken("la región está llena: quedan {if left < 0 then 0 else left} bytes libres");
+    }
 
     // ---- Ejecutar ----
 
     fn Enter(self: edit, p: view Program, func: view I64, dest: view I64, top: view I64) -> Frame {
         let n = edit self.Laid(p, func);
-        while self.segs[0].Len() < top + n { edit self.segs[0].Push(0); }
-        for i in top..<top + n { self.segs[0][i] = 0; }
+        while self.segs[0].Len() < top + n {
+            edit self.segs[0].Push(0);
+        }
+        for i in top..<top + n {
+            self.segs[0][i] = 0;
+        }
         return Frame(func, 0, top, dest, -1, top + n);
     }
     // El trozo de un generador: por dónde va, si acabó, uno sin usar y sus locales.
     fn Begin(self: edit, p: view Program, f: view Frame, body: view I64, args: view List<Arg>) -> Result<I64, Stop> {
         let n = edit self.Laid(p, body);
         let s = edit self.Fresh(3 + n);
-        for i in 0..<args.Len() { edit self.Pass(p, f, args[i], p.Funcs[body].Locals[i].Type, s * page + 3 + self.offs[body][i])?; }
+        for i in 0..<args.Len() {
+            edit self.Pass(p, f, args[i], p.Funcs[body].Locals[i].Type, s * page + 3 + self.offs[body][i])?;
+        }
         return Ok(s);
     }
     // Llama a `f`, sin parámetros. Da dónde queda el resultado, hasta la próxima vez.
@@ -818,24 +1645,37 @@ extend Machine {
         self.strs = [""];
         self.loose = [];
         self.fixed = [];
-        for _ in p.Funcs { edit self.fixed.Push(0); }
+        for _ in p.Funcs {
+            edit self.fixed.Push(0);
+        }
         let result = edit self.Fresh(self.wide[p.Funcs[start].Ret]) * page;
         var stack: List<Frame> = [];
         var f = edit self.Enter(p, start, result, 0);
         while true {
             let pc = f.pc;
             f.pc = pc + 1;
-            if pc < p.Funcs[f.func].Locs.Len() { self.At = p.Funcs[f.func].Locs[pc]; }
+            if pc < p.Funcs[f.func].Locs.Len() {
+                self.At = p.Funcs[f.func].Locs[pc];
+            }
             let done = edit self.Step(p, edit f, edit stack);
             match done {
-                Ok(end) => { if end { return Ok(result); } },
-                Err(e) => { self.At = Blamed(p, self.At, stack); return Err(e); }
+                Ok(end) => {
+                    if end {
+                        return Ok(result);
+                    }
+                },
+                Err(e) => {
+                    self.At = Blamed(p, self.At, stack);
+                    return Err(e);
+                }
             }
         }
         return Ok(result);
     }
     fn Jump(self: edit, p: view Program, f: edit Frame, next: view Frame, stack: edit List<Frame>) -> Result<Bool, Stop> {
-        if stack.Len() >= depthLimit { return Err(Stop("más de {depthLimit} llamadas anidadas", true)); }
+        if stack.Len() >= depthLimit {
+            return Err(Stop("más de {depthLimit} llamadas anidadas", true));
+        }
         edit stack.Push(f);
         f = next;
         return Ok(false);
@@ -843,17 +1683,39 @@ extend Machine {
     // `true`: acabó.
     fn Step(self: edit, p: view Program, f: edit Frame, stack: edit List<Frame>) -> Result<Bool, Stop> {
         match p.Funcs[f.func].Code[f.pc - 1] {
-            Inst.Const(d, v) => { let w = edit self.Constant(p, v, p.Funcs[f.func].Locals[d].Type); edit self.Set(self.Home(p, f, d), w); },
-            Inst.Copy(d, x) => { let s = self.Place(p, f, x)?; edit self.Burn(self.Weight(p, s.Type, s.at))?; edit self.Clone(p, s.Type, s.at, self.Home(p, f, d))?; },
-            Inst.Take(d, x) => { let s = self.Place(p, f, x)?; edit self.Move(s.Type, s.at, self.Home(p, f, d)); },
-            Inst.Store(x, o) => { let s = self.Place(p, f, x)?; edit self.Give(p, f, o, s.Type, s.at); },
-            Inst.Ref(d, x) => { let s = self.Place(p, f, x)?; edit self.Set(self.Slot(f, d), s.at); },
+            Inst.Const(d, v) => {
+                let w = edit self.Constant(p, v, p.Funcs[f.func].Locals[d].Type);
+                edit self.Set(self.Home(p, f, d), w);
+            },
+            Inst.Copy(d, x) => {
+                let s = self.Place(p, f, x)?;
+                edit self.Burn(self.Weight(p, s.Type, s.at))?;
+                edit self.Clone(p, s.Type, s.at, self.Home(p, f, d))?;
+            },
+            Inst.Take(d, x) => {
+                let s = self.Place(p, f, x)?;
+                edit self.Move(s.Type, s.at, self.Home(p, f, d));
+            },
+            Inst.Store(x, o) => {
+                let s = self.Place(p, f, x)?;
+                edit self.Give(p, f, o, s.Type, s.at);
+            },
+            Inst.Ref(d, x) => {
+                let s = self.Place(p, f, x)?;
+                edit self.Set(self.Slot(f, d), s.at);
+            },
             // Las mismas palabras, sin dueño: nadie lo suelta.
-            Inst.Peek(d, x) => { let s = self.Place(p, f, x)?; edit self.Words(s.at, self.Slot(f, d), self.wide[s.Type]); },
+            Inst.Peek(d, x) => {
+                let s = self.Place(p, f, x)?;
+                edit self.Words(s.at, self.Slot(f, d), self.wide[s.Type]);
+            },
             Inst.Static(d, g) => {
                 // Se calcula la primera vez que se lee.
                 let old = self.fixed[g];
-                if old > 0 { edit self.Set(self.Slot(f, d), old * page); return Ok(false); }
+                if old > 0 {
+                    edit self.Set(self.Slot(f, d), old * page);
+                    return Ok(false);
+                }
                 let s = edit self.Fresh(self.wide[p.Funcs[g].Ret]);
                 self.fixed[g] = s;
                 edit self.Set(self.Slot(f, d), s * page);
@@ -867,8 +1729,13 @@ extend Machine {
                 let to = self.Home(p, f, d);
                 var start = s.at;
                 match p.Types[s.Type] {
-                    TyDef.Raw(e) => { start = self.Get(s.at) * page + 3 + skip * self.wide[e]; },
-                    _ => { let r = self.Items(p, s.Type, s.at); start = r.at + skip * self.wide[r.Type]; }
+                    TyDef.Raw(e) => {
+                        start = self.Get(s.at) * page + 3 + skip * self.wide[e];
+                    },
+                    _ => {
+                        let r = self.Items(p, s.Type, s.at);
+                        start = r.at + skip * self.wide[r.Type];
+                    }
                 }
                 edit self.Set(to, start);
                 edit self.Set(to + 1, count);
@@ -877,7 +1744,11 @@ extend Machine {
                 let t = p.Funcs[f.func].Locals[d].Type;
                 let s = edit self.Fresh(self.wide[t]) * page;
                 var i = 0;
-                for x in parts { let y = self.Place(p, f, x)?; edit self.Clone(p, y.Type, y.at, s + i)?; i += self.wide[y.Type]; }
+                for x in parts {
+                    let y = self.Place(p, f, x)?;
+                    edit self.Clone(p, y.Type, y.at, s + i)?;
+                    i += self.wide[y.Type];
+                }
                 edit self.Set(self.Slot(f, d), s);
             },
             Inst.Wrap(d, k, x) => {
@@ -889,11 +1760,17 @@ extend Machine {
             },
             Inst.Scatter(parts, l) => {
                 var source = self.Home(p, f, l);
-                for x in parts { let y = self.Place(p, f, x)?; edit self.Clone(p, y.Type, source, y.at)?; source += self.wide[y.Type]; }
+                for x in parts {
+                    let y = self.Place(p, f, x)?;
+                    edit self.Clone(p, y.Type, source, y.at)?;
+                    source += self.wide[y.Type];
+                }
             },
             Inst.OpenRegion(d, o) => {
                 let cap = Bits(self.Index(p, f, o));
-                if cap < 0 { return Err(Broken("una región no puede tener {cap} bytes")); }
+                if cap < 0 {
+                    return Err(Broken("una región no puede tener {cap} bytes"));
+                }
                 let s = edit self.Fresh(2);
                 self.segs[s][0] = cap;
                 edit self.Set(self.Home(p, f, d), s);
@@ -907,36 +1784,101 @@ extend Machine {
                 edit self.Set(to + 2, 0);
                 edit self.Set(to + 3, 0);
             },
-            Inst.Room(d, x, o) => { let y = self.Place(p, f, x)?; let n = Bits(self.Index(p, f, o)); let ok = edit self.Room(p, y.Type, y.at, n); edit self.Set(self.Home(p, f, d), Flag(ok)); },
-            Inst.Left(d, x) => { let y = self.Place(p, f, x)?; let b = self.Get(y.at); let left = self.segs[b][0] - self.segs[b][1]; edit self.Set(self.Home(p, f, d), if left < 0 then 0 else left); },
-            Inst.Raw(d, op, x, v) => { edit self.Raw(p, f, op, x, v, self.Home(p, f, d))?; },
-            Inst.Drop(x) => { let y = self.Place(p, f, x)?; if self.drops[y.Type] { edit self.Loosen(p, y.Type, y.at); } },
+            Inst.Room(d, x, o) => {
+                let y = self.Place(p, f, x)?;
+                let n = Bits(self.Index(p, f, o));
+                let ok = edit self.Room(p, y.Type, y.at, n);
+                edit self.Set(self.Home(p, f, d), Flag(ok));
+            },
+            Inst.Left(d, x) => {
+                let y = self.Place(p, f, x)?;
+                let b = self.Get(y.at);
+                let left = self.segs[b][0] - self.segs[b][1];
+                edit self.Set(self.Home(p, f, d), if left < 0 then 0 else left);
+            },
+            Inst.Raw(d, op, x, v) => {
+                edit self.Raw(p, f, op, x, v, self.Home(p, f, d))?;
+            },
+            Inst.Drop(x) => {
+                let y = self.Place(p, f, x)?;
+                if self.drops[y.Type] {
+                    edit self.Loosen(p, y.Type, y.at);
+                }
+            },
             Inst.Bin(d, op, a, b, t) => {
                 let x = edit self.Word(p, f, a, t);
                 let y = edit self.Word(p, f, b, t);
                 edit self.Set(self.Home(p, f, d), match p.Types[t] {
-                    TyDef.Int(k) => { value: Count(op, k, x, y)?; },
-                    TyDef.F64 => { value: Measure(op, Real(x), Real(y)); },
-                    TyDef.F32 => { value: Single(op, F32(Real(x)), F32(Real(y))); },
-                    _ => { value: Count(op, IntKind.I64, x, y)?; }
+                    TyDef.Int(k) => {
+                        value: Count(op, k, x, y)?;
+                    },
+                    TyDef.F64 => {
+                        value: Measure(op, Real(x), Real(y));
+                    },
+                    TyDef.F32 => {
+                        value: Single(op, F32(Real(x)), F32(Real(y)));
+                    },
+                    _ => {
+                        value: Count(op, IntKind.I64, x, y)?;
+                    }
                 });
             },
             Inst.Un(d, minus, a, t) => {
                 let x = edit self.Word(p, f, a, t);
                 edit self.Set(self.Home(p, f, d), if not minus then Flag(x == 0) else (match p.Types[t] {
-                    TyDef.Int(k) => { let n = (Exact(k, x)).Minus(); if not k.Fits(n) { return Err(Broken("desbordamiento al negar")); } value: Bits(n); },
-                    _ => { value: ToWord(-Real(x)); }
+                    TyDef.Int(k) => {
+                        let n = (Exact(k, x)).Minus();
+                        if not k.Fits(n) {
+                            return Err(Broken("desbordamiento al negar"));
+                        }
+                        value: Bits(n);
+                    },
+                    _ => {
+                        value: ToWord(-Real(x));
+                    }
                 }));
             },
-            Inst.Trunc(d, a, t) => { let x = edit self.Word(p, f, a, t); match p.Types[p.Funcs[f.func].Locals[d].Type] { TyDef.Int(k) => { edit self.Set(self.Home(p, f, d), Low(k, x.WrappingU64())); }, _ => {} } },
-            Inst.Cast(d, a, t) => { let x = edit self.Word(p, f, a, t); edit self.Set(self.Home(p, f, d), Converted(p, x, t, p.Funcs[f.func].Locals[d].Type)?); },
-            Inst.Eq(d, a, b) => { let x = self.Place(p, f, a)?; let y = self.Place(p, f, b)?; edit self.Set(self.Home(p, f, d), Flag(self.Same(p, x.Type, x.at, y.at))); },
-            Inst.Cmp(d, a, b) => { let x = self.Place(p, f, a)?; let y = self.Place(p, f, b)?; edit self.Set(self.Home(p, f, d), self.Order(p, x.Type, x.at, y.at)); },
-            Inst.Hash(d, x) => { let y = self.Place(p, f, x)?; let h = self.Hashed(p, y.Type, y.at, 14695981039346656037); edit self.Set(self.Home(p, f, d), h.BitXor(h.ShiftRight(32)).WrappingI64()); },
-            Inst.Format(d, x) => { let y = self.Place(p, f, x)?; var s = ""; self.Show(p, y.Type, y.at, edit s); let k = edit self.Said(s); edit self.Set(self.Home(p, f, d), k); },
+            Inst.Trunc(d, a, t) => {
+                let x = edit self.Word(p, f, a, t);
+                match p.Types[p.Funcs[f.func].Locals[d].Type] {
+                    TyDef.Int(k) => {
+                        edit self.Set(self.Home(p, f, d), Low(k, x.WrappingU64()));
+                    },
+                    _ => {}
+                }
+            },
+            Inst.Cast(d, a, t) => {
+                let x = edit self.Word(p, f, a, t);
+                edit self.Set(self.Home(p, f, d), Converted(p, x, t, p.Funcs[f.func].Locals[d].Type)?);
+            },
+            Inst.Eq(d, a, b) => {
+                let x = self.Place(p, f, a)?;
+                let y = self.Place(p, f, b)?;
+                edit self.Set(self.Home(p, f, d), Flag(self.Same(p, x.Type, x.at, y.at)));
+            },
+            Inst.Cmp(d, a, b) => {
+                let x = self.Place(p, f, a)?;
+                let y = self.Place(p, f, b)?;
+                edit self.Set(self.Home(p, f, d), self.Order(p, x.Type, x.at, y.at));
+            },
+            Inst.Hash(d, x) => {
+                let y = self.Place(p, f, x)?;
+                let h = self.Hashed(p, y.Type, y.at, 14695981039346656037);
+                edit self.Set(self.Home(p, f, d), h.BitXor(h.ShiftRight(32)).WrappingI64());
+            },
+            Inst.Format(d, x) => {
+                let y = self.Place(p, f, x)?;
+                var s = "";
+                self.Show(p, y.Type, y.at, edit s);
+                let k = edit self.Said(s);
+                edit self.Set(self.Home(p, f, d), k);
+            },
             Inst.Concat(d, parts) => {
                 var s = "";
-                for x in parts { let y = self.Place(p, f, x)?; edit s.Append(self.strs[self.Get(y.at)]); }
+                for x in parts {
+                    let y = self.Place(p, f, x)?;
+                    edit s.Append(self.strs[self.Get(y.at)]);
+                }
                 edit self.Burn(1 + s.ByteLen() / 16)?;
                 let k = edit self.Said(s);
                 edit self.Set(self.Home(p, f, d), k);
@@ -946,18 +1888,42 @@ extend Machine {
                 var to = self.Home(p, f, d);
                 match p.Types[t] {
                     TyDef.Shared(e) or TyDef.Common(e) => {
-                        let skip = match p.Types[t] { TyDef.Shared(_) => { value: 1; }, _ => { value: 2; } };
+                        let skip = match p.Types[t] {
+                            TyDef.Shared(_) => {
+                                value: 1;
+                            },
+                            _ => {
+                                value: 2;
+                            }
+                        };
                         let s = edit self.Fresh(skip + self.wide[e]);
                         self.segs[s][0] = 1;
                         edit self.Give(p, f, ops[0], e, s * page + skip);
                         edit self.Set(to, s);
                     },
                     TyDef.Array(e, n) => {
-                        if ops.IsEmpty() { for i in 0..<self.wide[t] { edit self.Set(to + i, 0); } }
-                        else { for i in 0..<ops.Len() { edit self.Give(p, f, ops[i], e, to + i * self.wide[e]); } }
+                        if ops.IsEmpty() {
+                            for i in 0..<self.wide[t] {
+                                edit self.Set(to + i, 0);
+                            }
+                        } else {
+                            for i in 0..<ops.Len() {
+                                edit self.Give(p, f, ops[i], e, to + i * self.wide[e]);
+                            }
+                        }
                     },
-                    TyDef.Struct(_, fields, close) => { for i in 0..<ops.Len() { edit self.Give(p, f, ops[i], fields[i].Type, to); to += self.wide[fields[i].Type]; } if close { edit self.Set(to, 1); } },
-                    _ => { return Err(Broken("struct sin campos")); }
+                    TyDef.Struct(_, fields, close) => {
+                        for i in 0..<ops.Len() {
+                            edit self.Give(p, f, ops[i], fields[i].Type, to);
+                            to += self.wide[fields[i].Type];
+                        }
+                        if close {
+                            edit self.Set(to, 1);
+                        }
+                    },
+                    _ => {
+                        return Err(Broken("struct sin campos"));
+                    }
                 }
             },
             Inst.MakeEnum(d, k, ops) => {
@@ -965,36 +1931,71 @@ extend Machine {
                 let parts = self.PartsOf(p, p.Funcs[f.func].Locals[d].Type, k);
                 edit self.Set(to, k + 1);
                 to += 1;
-                for i in 0..<ops.Len() { edit self.Give(p, f, ops[i], parts[i], to); to += self.wide[parts[i]]; }
+                for i in 0..<ops.Len() {
+                    edit self.Give(p, f, ops[i], parts[i], to);
+                    to += self.wide[parts[i]];
+                }
             },
             Inst.MakeList(d, ops) => {
-                let e = match p.Types[p.Funcs[f.func].Locals[d].Type] { TyDef.List(e) => { value: e; }, _ => { return Err(Broken("lista de otra cosa")); } };
+                let e = match p.Types[p.Funcs[f.func].Locals[d].Type] {
+                    TyDef.List(e) => {
+                        value: e;
+                    },
+                    _ => {
+                        return Err(Broken("lista de otra cosa"));
+                    }
+                };
                 let s = edit self.Fresh(ops.Len() * self.wide[e]);
-                for i in 0..<ops.Len() { edit self.Give(p, f, ops[i], e, s * page + i * self.wide[e]); }
+                for i in 0..<ops.Len() {
+                    edit self.Give(p, f, ops[i], e, s * page + i * self.wide[e]);
+                }
                 edit self.Set(self.Home(p, f, d), s);
             },
             Inst.MakeClosure(d, args) => {
                 var to = self.Home(p, f, d);
                 match p.Types[p.Funcs[f.func].Locals[d].Type] {
-                    TyDef.Closure(_, caps) => { for i in 0..<args.Len() { edit self.Pass(p, f, args[i], caps[i].Type, to)?; to += if caps[i].Ref then 1 else self.wide[caps[i].Type]; } },
+                    TyDef.Closure(_, caps) => {
+                        for i in 0..<args.Len() {
+                            edit self.Pass(p, f, args[i], caps[i].Type, to)?;
+                            to += if caps[i].Ref then 1 else self.wide[caps[i].Type];
+                        }
+                    },
                     _ => {}
                 }
             },
             Inst.MakeGen(d, args) => {
-                match p.Types[p.Funcs[f.func].Locals[d].Type] { TyDef.Gen(g, _) => { let s = edit self.Begin(p, f, g, args)?; edit self.Set(self.Home(p, f, d), s); }, _ => {} }
+                match p.Types[p.Funcs[f.func].Locals[d].Type] {
+                    TyDef.Gen(g, _) => {
+                        let s = edit self.Begin(p, f, g, args)?;
+                        edit self.Set(self.Home(p, f, d), s);
+                    },
+                    _ => {}
+                }
             },
             Inst.Next(d, x) => {
                 let y = self.Place(p, f, x)?;
                 let s = self.Get(y.at);
                 let to = self.Home(p, f, d);
-                let g = match p.Types[y.Type] { TyDef.Gen(g, _) => { value: g; }, _ => { return Err(Broken("generador de otra cosa")); } };
-                if self.segs[s][1] != 0 { edit self.Set(to, 1); return Ok(false); }
+                let g = match p.Types[y.Type] {
+                    TyDef.Gen(g, _) => {
+                        value: g;
+                    },
+                    _ => {
+                        return Err(Broken("generador de otra cosa"));
+                    }
+                };
+                if self.segs[s][1] != 0 {
+                    edit self.Set(to, 1);
+                    return Ok(false);
+                }
                 return edit self.Jump(p, edit f, Frame(g, self.segs[s][0], s * page + 3, to, s, f.top), edit stack);
             },
             Inst.Lock(d, x) => {
                 let y = self.Place(p, f, x)?;
                 let s = self.Get(y.at);
-                if self.segs[s][1] != 0 { return Err(Broken(crossed)); }
+                if self.segs[s][1] != 0 {
+                    return Err(Broken(crossed));
+                }
                 self.segs[s][1] = 1;
                 self.segs[s][0] += 1;
                 edit self.Set(self.Home(p, f, d), s);
@@ -1003,27 +2004,51 @@ extend Machine {
                 let y = self.Place(p, f, x)?;
                 let s = self.Get(y.at);
                 let last = self.segs[s][0] == 1;
-                if not last { self.segs[s][0] -= 1; edit self.Set(y.at, 0); }
+                if not last {
+                    self.segs[s][0] -= 1;
+                    edit self.Set(y.at, 0);
+                }
                 edit self.Set(self.Home(p, f, d), Flag(last));
             },
             Inst.Live(d, x) => {
                 let y = self.Place(p, f, x)?;
-                let skip = match p.Types[y.Type] { TyDef.Struct(_, _, close) => { value: if close then self.wide[y.Type] - 1 else 0; }, _ => { value: 0; } };
+                let skip = match p.Types[y.Type] {
+                    TyDef.Struct(_, _, close) => {
+                        value: if close then self.wide[y.Type] - 1 else 0;
+                    },
+                    _ => {
+                        value: 0;
+                    }
+                };
                 edit self.Set(self.Home(p, f, d), Flag(self.Get(y.at + skip) != 0));
             },
-            Inst.Tag(d, x) => { let y = self.Place(p, f, x)?; edit self.Set(self.Home(p, f, d), self.TagOf(p, y.Type, y.at)); },
+            Inst.Tag(d, x) => {
+                let y = self.Place(p, f, x)?;
+                edit self.Set(self.Home(p, f, d), self.TagOf(p, y.Type, y.at));
+            },
             Inst.Call(d, g, args) => {
                 edit self.Burn(1)?;
                 let next = edit self.Enter(p, g, self.Home(p, f, d), f.top);
-                for i in 0..<args.Len() { edit self.Pass(p, f, args[i], p.Funcs[g].Locals[i].Type, next.base + self.offs[g][i])?; }
+                for i in 0..<args.Len() {
+                    edit self.Pass(p, f, args[i], p.Funcs[g].Locals[i].Type, next.base + self.offs[g][i])?;
+                }
                 return edit self.Jump(p, edit f, next, edit stack);
             },
-            Inst.CallExt(d, n, args) => { edit self.Extern(p, f, n, args, self.Home(p, f, d))?; },
+            Inst.CallExt(d, n, args) => {
+                edit self.Extern(p, f, n, args, self.Home(p, f, d))?;
+            },
             Inst.Unique(x) => {
                 let y = self.Place(p, f, x)?;
                 let s = self.Get(y.at);
                 if self.segs[s][0] > 1 {
-                    let e = match p.Types[y.Type] { TyDef.Shared(e) => { value: e; }, _ => { value: 0; } };
+                    let e = match p.Types[y.Type] {
+                        TyDef.Shared(e) => {
+                            value: e;
+                        },
+                        _ => {
+                            value: 0;
+                        }
+                    };
                     edit self.Burn(self.Weight(p, e, s * page + 1))?;
                     let n = edit self.Fresh(1 + self.wide[e]);
                     self.segs[n][0] = 1;
@@ -1032,15 +2057,25 @@ extend Machine {
                     edit self.Set(y.at, n);
                 }
             },
-            Inst.Alone(d, x) => { let y = self.Place(p, f, x)?; edit self.Set(self.Home(p, f, d), Flag(self.segs[self.Get(y.at)][0] == 1)); },
-            Inst.Len(d, x) => { let y = self.Place(p, f, x)?; edit self.Set(self.Home(p, f, d), (self.Items(p, y.Type, y.at)).count); },
+            Inst.Alone(d, x) => {
+                let y = self.Place(p, f, x)?;
+                edit self.Set(self.Home(p, f, d), Flag(self.segs[self.Get(y.at)][0] == 1));
+            },
+            Inst.Len(d, x) => {
+                let y = self.Place(p, f, x)?;
+                edit self.Set(self.Home(p, f, d), (self.Items(p, y.Type, y.at)).count);
+            },
             Inst.Push(x, o) => {
                 let y = self.Place(p, f, x)?;
-                if not edit self.Room(p, y.Type, y.at, 1) { return Err(self.Full(y.at)); }
+                if not edit self.Room(p, y.Type, y.at, 1) {
+                    return Err(self.Full(y.at));
+                }
                 let s = edit self.Ready(y.at);
                 let e = (self.Items(p, y.Type, y.at)).Type;
                 let at = self.segs[s].Len();
-                for _ in 0..<self.wide[e] { edit self.segs[s].Push(0); }
+                for _ in 0..<self.wide[e] {
+                    edit self.segs[s].Push(0);
+                }
                 edit self.Give(p, f, o, e, s * page + at);
             },
             Inst.Extend(x, q) => {
@@ -1048,44 +2083,89 @@ extend Machine {
                 let z = self.Place(p, f, q)?;
                 let r = self.Items(p, z.Type, z.at);
                 edit self.Burn(r.count * self.wide[r.Type])?;
-                if not edit self.Room(p, y.Type, y.at, r.count) { return Err(self.Full(y.at)); }
+                if not edit self.Room(p, y.Type, y.at, r.count) {
+                    return Err(self.Full(y.at));
+                }
                 let s = edit self.Ready(y.at);
                 let at = self.segs[s].Len();
-                for _ in 0..<r.count * self.wide[r.Type] { edit self.segs[s].Push(0); }
-                for i in 0..<r.count { edit self.Clone(p, r.Type, r.at + i * self.wide[r.Type], s * page + at + i * self.wide[r.Type])?; }
+                for _ in 0..<r.count * self.wide[r.Type] {
+                    edit self.segs[s].Push(0);
+                }
+                for i in 0..<r.count {
+                    edit self.Clone(p, r.Type, r.at + i * self.wide[r.Type], s * page + at + i * self.wide[r.Type])?;
+                }
             },
             Inst.Pop(d, x) => {
                 let y = self.Place(p, f, x)?;
                 let r = self.Items(p, y.Type, y.at);
                 let to = self.Home(p, f, d);
-                if r.count == 0 { edit self.Set(to, 1); return Ok(false); }
+                if r.count == 0 {
+                    edit self.Set(to, 1);
+                    return Ok(false);
+                }
                 edit self.Set(to, 2);
                 edit self.Move(r.Type, r.at + (r.count - 1) * self.wide[r.Type], to + 1);
-                for _ in 0..<self.wide[r.Type] { Drop(edit self.segs[r.at / page].Pop()); }
+                for _ in 0..<self.wide[r.Type] {
+                    Drop(edit self.segs[r.at / page].Pop());
+                }
             },
             Inst.Print(_) or Inst.Runs(_, _, _) => {},
-            Inst.Jump(to) => { edit self.Burn(1)?; f.pc = to; },
-            Inst.Br(c, yes, no) => { f.pc = if edit self.Word(p, f, c, 0) != 0 then yes else no; },
+            Inst.Jump(to) => {
+                edit self.Burn(1)?;
+                f.pc = to;
+            },
+            Inst.Br(c, yes, no) => {
+                f.pc = if edit self.Word(p, f, c, 0) != 0 then yes else no;
+            },
             Inst.Ret(o) => {
-                if f.source < 0 { edit self.Give(p, f, o, p.Funcs[f.func].Ret, f.dest); } else { self.segs[f.source][1] = 1; edit self.Set(f.dest, 1); }
-                match edit stack.Pop() { Some(back) => { f = back; }, None => { return Ok(true); } }
+                if f.source < 0 {
+                    edit self.Give(p, f, o, p.Funcs[f.func].Ret, f.dest);
+                } else {
+                    self.segs[f.source][1] = 1;
+                    edit self.Set(f.dest, 1);
+                }
+                match edit stack.Pop() {
+                    Some(back) => {
+                        f = back;
+                    },
+                    None => {
+                        return Ok(true);
+                    }
+                }
             },
             Inst.Yield(o) => {
-                if f.source < 0 { return Err(Broken("`yield` fuera de un generador")); }
+                if f.source < 0 {
+                    return Err(Broken("`yield` fuera de un generador"));
+                }
                 self.segs[f.source][0] = f.pc;
                 edit self.Set(f.dest, 2);
                 edit self.Give(p, f, o, p.Funcs[f.func].Item, f.dest + 1);
-                match edit stack.Pop() { Some(back) => { f = back; }, None => { return Ok(true); } }
+                match edit stack.Pop() {
+                    Some(back) => {
+                        f = back;
+                    },
+                    None => {
+                        return Ok(true);
+                    }
+                }
             },
-            Inst.Fault(o) => { let w = edit self.Word(p, f, o, 0); return Err(Broken(self.strs[w])); },
+            Inst.Fault(o) => {
+                let w = edit self.Word(p, f, o, 0);
+                return Err(Broken(self.strs[w]));
+            },
             // Un trabajo `async` y una librería de C piden un programa en marcha.
-            _ => { return Err(Broken("esto solo se puede hacer al ejecutar")); }
+            _ => {
+                return Err(Broken("esto solo se puede hacer al ejecutar"));
+            }
         }
         return Ok(false);
     }
     // El trozo de una lista, que se hace si aún no lo tiene.
     fn Ready(self: edit, at: view I64) -> I64 {
-        if self.Get(at) == 0 { let s = edit self.Fresh(0); edit self.Set(at, s); }
+        if self.Get(at) == 0 {
+            let s = edit self.Fresh(0);
+            edit self.Set(at, s);
+        }
         return self.Get(at);
     }
     // ---- El resultado, como código que lo escribe ----
@@ -1093,26 +2173,53 @@ extend Machine {
     // Lo que da `t` en `at`. `None`: no se puede escribir, o es demasiado grande.
     pub fn Written(self: view, p: view Program, t: view I64, at: view I64, b: edit Script) -> Option<Opnd> with no_io {
         b.Left -= 1;
-        if b.Left < 0 { return None; }
+        if b.Left < 0 {
+            return None;
+        }
         let x = self.Get(at);
         match p.Types[t] {
-            TyDef.Unit => { return Some(Opnd.Const(Value.Unit)); },
-            TyDef.Bool => { return Some(Opnd.Const(Value.Bool(x != 0))); },
-            TyDef.Int(k) => { return Some(Opnd.Const(Value.Int(Exact(k, x)))); },
-            TyDef.F32 or TyDef.F64 => { return Some(Opnd.Const(Value.Float(Real(x)))); },
-            TyDef.String => { let s = self.strs[x]; b.Left -= s.ByteLen() / 16; return if b.Left < 0 then None else Some(Opnd.Const(Value.Str(s))); },
+            TyDef.Unit => {
+                return Some(Opnd.Const(Value.Unit));
+            },
+            TyDef.Bool => {
+                return Some(Opnd.Const(Value.Bool(x != 0)));
+            },
+            TyDef.Int(k) => {
+                return Some(Opnd.Const(Value.Int(Exact(k, x))));
+            },
+            TyDef.F32 or TyDef.F64 => {
+                return Some(Opnd.Const(Value.Float(Real(x))));
+            },
+            TyDef.String => {
+                let s = self.strs[x];
+                b.Left -= s.ByteLen() / 16;
+                return if b.Left < 0 then None else Some(Opnd.Const(Value.Str(s)));
+            },
             TyDef.List(e) => {
                 let r = self.Items(p, t, at);
                 let l = edit b.Local(t);
-                let plain = match p.Types[e] { TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.String => { value: true; }, _ => { value: false; } };
+                let plain = match p.Types[e] {
+                    TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.String => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
                 var ops: List<Opnd> = [];
                 if plain or r.count == 0 {
-                    for i in 0..<r.count { edit ops.Push(self.Written(p, e, r.at + i * self.wide[e], edit b)?); }
+                    for i in 0..<r.count {
+                        edit ops.Push(self.Written(p, e, r.at + i * self.wide[e], edit b)?);
+                    }
                     edit b.Code.Push(Inst.MakeList(l, ops));
                     return Some(Opnd.Local(l));
                 }
                 edit b.Code.Push(Inst.MakeList(l, []));
-                for i in 0..<r.count { let o = self.Written(p, e, r.at + i * self.wide[e], edit b)?; edit b.Free(o); edit b.Code.Push(Inst.Push(At(l), o)); }
+                for i in 0..<r.count {
+                    let o = self.Written(p, e, r.at + i * self.wide[e], edit b)?;
+                    edit b.Free(o);
+                    edit b.Code.Push(Inst.Push(At(l), o));
+                }
                 return Some(Opnd.Local(l));
             },
             _ => {}
@@ -1122,30 +2229,66 @@ extend Machine {
         var kinds: List<I64> = [];
         var k = -1;
         match p.Types[t] {
-            TyDef.Array(e, n) => { for _ in 0..<I64(n) { edit kinds.Push(e); } },
-            TyDef.Shared(e) => { kinds = [e]; a = x * page + 1; },
-            TyDef.Struct(_, _, _) => { kinds = self.PartsOf(p, t, 0); },
-            TyDef.Enum(_, _, _) => { k = self.TagOf(p, t, at); kinds = self.PartsOf(p, t, k); a = self.Skip(p, t, at); },
-            _ => { return None; }
+            TyDef.Array(e, n) => {
+                for _ in 0..<I64(n) {
+                    edit kinds.Push(e);
+                }
+            },
+            TyDef.Shared(e) => {
+                kinds = [e];
+                a = x * page + 1;
+            },
+            TyDef.Struct(_, _, _) => {
+                kinds = self.PartsOf(p, t, 0);
+            },
+            TyDef.Enum(_, _, _) => {
+                k = self.TagOf(p, t, at);
+                kinds = self.PartsOf(p, t, k);
+                a = self.Skip(p, t, at);
+            },
+            _ => {
+                return None;
+            }
         }
-        for e in kinds { edit ops.Push(self.Written(p, e, a, edit b)?); a += self.wide[e]; }
-        for o in ops { edit b.Free(o); }
+        for e in kinds {
+            edit ops.Push(self.Written(p, e, a, edit b)?);
+            a += self.wide[e];
+        }
+        for o in ops {
+            edit b.Free(o);
+        }
         let l = edit b.Local(t);
         edit b.Code.Push(if k >= 0 then Inst.MakeEnum(l, k, ops) else Inst.MakeStruct(l, ops));
         return Some(Opnd.Local(l));
     }
 }
+
 // Los elementos de una lista, un `Array` o una vista.
-struct Run { at: I64; count: I64; Type: I64; }
+struct Run {
+    at: I64;
+    count: I64;
+    Type: I64;
+}
 
 // El código que escribe un valor. `spare`: locales ya vacíos, para no gastar uno por elemento.
-pub struct Script { pub Locals: List<ir.Local>; pub Code: List<Inst>; spare: List<I64>; pub Left: I64; }
-pub fn NewScript() -> Script with no_io { return Script([], [], [], 200000); }
+pub struct Script {
+    pub Locals: List<ir.Local>;
+    pub Code: List<Inst>;
+    spare: List<I64>;
+    pub Left: I64;
+}
+
+pub fn NewScript() -> Script with no_io {
+    return Script([], [], [], 200000);
+}
+
 extend Script {
     fn Local(self: edit, t: view I64) -> I64 {
         for i in 0..<self.spare.Len() {
             let l = self.spare[i];
-            if self.Locals[l].Type != t { continue; }
+            if self.Locals[l].Type != t {
+                continue;
+            }
             // El último ocupa el sitio del que se va.
             let last = self.spare.Len() - 1;
             self.spare[i] = self.spare[last];
@@ -1155,107 +2298,233 @@ extend Script {
         edit self.Locals.Push(ir.Local(t, false, None));
         return self.Locals.Len() - 1;
     }
-    fn Free(self: edit, o: view Opnd) { match o { Opnd.Local(l) => { edit self.spare.Push(l); }, _ => {} } }
+    fn Free(self: edit, o: view Opnd) {
+        match o {
+            Opnd.Local(l) => {
+                edit self.spare.Push(l);
+            },
+            _ => {}
+        }
+    }
 }
 
 // Dónde se señala un fallo: el de una función de la biblioteca, donde se la llamó.
 fn Blamed(p: view Program, at: view Loc, stack: view List<Frame>) -> Loc {
-    if not Inside(p, at) { return at; }
+    if not Inside(p, at) {
+        return at;
+    }
     var i = stack.Len() - 1;
     while i >= 0 {
         let k = stack[i].pc - 1;
-        if k >= 0 and k < p.Funcs[stack[i].func].Locs.Len() and not Inside(p, p.Funcs[stack[i].func].Locs[k]) { return p.Funcs[stack[i].func].Locs[k]; }
+        if k >= 0 and k < p.Funcs[stack[i].func].Locs.Len() and not Inside(p, p.Funcs[stack[i].func].Locs[k]) {
+            return p.Funcs[stack[i].func].Locs[k];
+        }
         i -= 1;
     }
     return at;
 }
-fn Inside(p: view Program, at: view Loc) -> Bool { return I64(at.File) < p.Files.Len() and p.Files[I64(at.File)].Library; }
+
+fn Inside(p: view Program, at: view Loc) -> Bool {
+    return I64(at.File) < p.Files.Len() and p.Files[I64(at.File)].Library;
+}
 
 // ---- Cuentas ----
 
 fn Fitted(k: view IntKind, n: view Option<Num>, verb: view String) -> Result<I64, Stop> {
-    match n { Some(x) => { if k.Fits(x) { return Ok(Bits(x)); } }, None => {} }
+    match n {
+        Some(x) => {
+            if k.Fits(x) {
+                return Ok(Bits(x));
+            }
+        },
+        None => {}
+    }
     return Err(Broken("desbordamiento al {verb}"));
 }
+
 fn Count(op: view Bin, k: view IntKind, x: view I64, y: view I64) -> Result<I64, Stop> {
     let a = Exact(k, x);
     let b = Exact(k, y);
     let u = x.WrappingU64();
     let v = y.WrappingU64();
     return match op {
-        Bin.Add => { value: Fitted(k, a.Add(b), "sumar"); },
-        Bin.Sub => { value: Fitted(k, a.Add(b.Minus()), "restar"); },
-        Bin.Mul => { value: Fitted(k, a.Mul(b), "multiplicar"); },
-        Bin.Div => { value: if y == 0 then Err(Broken("división por cero")) else Fitted(k, a.Div(b), "dividir"); },
-        Bin.Rem => { value: if y == 0 then Err(Broken("división por cero")) else Fitted(k, a.Rem(b), "dividir"); },
-        Bin.Lt => { value: Ok(Flag(a.Less(b))); },
-        Bin.Le => { value: Ok(Flag(not b.Less(a))); },
-        Bin.Gt => { value: Ok(Flag(b.Less(a))); },
-        Bin.Ge => { value: Ok(Flag(not a.Less(b))); },
-        Bin.Eq => { value: Ok(Flag(x == y)); },
-        Bin.Ne => { value: Ok(Flag(x != y)); },
-        Bin.WrapAdd => { value: Ok(Low(k, u.WrappingAdd(v))); },
-        Bin.WrapSub => { value: Ok(Low(k, u.WrappingSub(v))); },
-        Bin.WrapMul => { value: Ok(Low(k, u.WrappingMul(v))); },
-        Bin.OverAdd => { value: Ok(Flag(Over(k, a.Add(b)))); },
-        Bin.OverSub => { value: Ok(Flag(Over(k, a.Add(b.Minus())))); },
-        Bin.OverMul => { value: Ok(Flag(Over(k, a.Mul(b)))); },
-        Bin.And => { value: Ok(u.BitAnd(v).WrappingI64()); },
-        Bin.Or => { value: Ok(u.BitOr(v).WrappingI64()); },
-        Bin.Xor => { value: Ok(u.BitXor(v).WrappingI64()); },
-        Bin.Shl => { value: Ok(Low(k, u.ShiftLeft(y))); },
-        Bin.Shr => { value: Ok(u.ShiftRight(y).WrappingI64()); }
+        Bin.Add => {
+            value: Fitted(k, a.Add(b), "sumar");
+        },
+        Bin.Sub => {
+            value: Fitted(k, a.Add(b.Minus()), "restar");
+        },
+        Bin.Mul => {
+            value: Fitted(k, a.Mul(b), "multiplicar");
+        },
+        Bin.Div => {
+            value: if y == 0 then Err(Broken("división por cero")) else Fitted(k, a.Div(b), "dividir");
+        },
+        Bin.Rem => {
+            value: if y == 0 then Err(Broken("división por cero")) else Fitted(k, a.Rem(b), "dividir");
+        },
+        Bin.Lt => {
+            value: Ok(Flag(a.Less(b)));
+        },
+        Bin.Le => {
+            value: Ok(Flag(not b.Less(a)));
+        },
+        Bin.Gt => {
+            value: Ok(Flag(b.Less(a)));
+        },
+        Bin.Ge => {
+            value: Ok(Flag(not a.Less(b)));
+        },
+        Bin.Eq => {
+            value: Ok(Flag(x == y));
+        },
+        Bin.Ne => {
+            value: Ok(Flag(x != y));
+        },
+        Bin.WrapAdd => {
+            value: Ok(Low(k, u.WrappingAdd(v)));
+        },
+        Bin.WrapSub => {
+            value: Ok(Low(k, u.WrappingSub(v)));
+        },
+        Bin.WrapMul => {
+            value: Ok(Low(k, u.WrappingMul(v)));
+        },
+        Bin.OverAdd => {
+            value: Ok(Flag(Over(k, a.Add(b))));
+        },
+        Bin.OverSub => {
+            value: Ok(Flag(Over(k, a.Add(b.Minus()))));
+        },
+        Bin.OverMul => {
+            value: Ok(Flag(Over(k, a.Mul(b))));
+        },
+        Bin.And => {
+            value: Ok(u.BitAnd(v).WrappingI64());
+        },
+        Bin.Or => {
+            value: Ok(u.BitOr(v).WrappingI64());
+        },
+        Bin.Xor => {
+            value: Ok(u.BitXor(v).WrappingI64());
+        },
+        Bin.Shl => {
+            value: Ok(Low(k, u.ShiftLeft(y)));
+        },
+        Bin.Shr => {
+            value: Ok(u.ShiftRight(y).WrappingI64());
+        }
     };
 }
-fn Over(k: view IntKind, n: view Option<Num>) -> Bool { return match n { Some(x) => { value: not k.Fits(x); }, None => { value: true; } }; }
+
+fn Over(k: view IntKind, n: view Option<Num>) -> Bool {
+    return match n {
+        Some(x) => {
+            value: not k.Fits(x);
+        },
+        None => {
+            value: true;
+        }
+    };
+}
+
 fn Measure(op: view Bin, a: view F64, b: view F64) -> I64 {
     return match op {
-        Bin.Add => { value: ToWord(a + b); },
-        Bin.Sub => { value: ToWord(a - b); },
-        Bin.Mul => { value: ToWord(a * b); },
-        Bin.Div => { value: ToWord(a / b); },
-        Bin.Lt => { value: Flag(a < b); },
-        Bin.Le => { value: Flag(a <= b); },
-        Bin.Gt => { value: Flag(a > b); },
-        Bin.Ge => { value: Flag(a >= b); },
-        Bin.Eq => { value: Flag(a == b); },
-        _ => { value: Flag(a != b); }
+        Bin.Add => {
+            value: ToWord(a + b);
+        },
+        Bin.Sub => {
+            value: ToWord(a - b);
+        },
+        Bin.Mul => {
+            value: ToWord(a * b);
+        },
+        Bin.Div => {
+            value: ToWord(a / b);
+        },
+        Bin.Lt => {
+            value: Flag(a < b);
+        },
+        Bin.Le => {
+            value: Flag(a <= b);
+        },
+        Bin.Gt => {
+            value: Flag(a > b);
+        },
+        Bin.Ge => {
+            value: Flag(a >= b);
+        },
+        Bin.Eq => {
+            value: Flag(a == b);
+        },
+        _ => {
+            value: Flag(a != b);
+        }
     };
 }
+
 fn Single(op: view Bin, a: view F32, b: view F32) -> I64 {
     return match op {
-        Bin.Add => { value: ToWord(F64(a + b)); },
-        Bin.Sub => { value: ToWord(F64(a - b)); },
-        Bin.Mul => { value: ToWord(F64(a * b)); },
-        Bin.Div => { value: ToWord(F64(a / b)); },
-        _ => { value: Measure(op, F64(a), F64(b)); }
+        Bin.Add => {
+            value: ToWord(F64(a + b));
+        },
+        Bin.Sub => {
+            value: ToWord(F64(a - b));
+        },
+        Bin.Mul => {
+            value: ToWord(F64(a * b));
+        },
+        Bin.Div => {
+            value: ToWord(F64(a / b));
+        },
+        _ => {
+            value: Measure(op, F64(a), F64(b));
+        }
     };
 }
+
 fn Converted(p: view Program, x: view I64, source: view I64, to: view I64) -> Result<I64, Stop> {
     match p.Types[source] {
         TyDef.Int(k) => {
             let n = Exact(k, x);
             match p.Types[to] {
-                TyDef.Int(j) => { return if j.Fits(n) then Ok(Bits(n)) else Err(Broken("{n.Text()} no cabe en {j.Name()}")); },
-                TyDef.F32 => { return Ok(ToWord(if n.Neg then -F64(F32(n.Abs)) else F64(F32(n.Abs)))); },
-                _ => { return Ok(ToWord(RealOf(n))); }
+                TyDef.Int(j) => {
+                    return if j.Fits(n) then Ok(Bits(n)) else Err(Broken("{n.Text()} no cabe en {j.Name()}"));
+                },
+                TyDef.F32 => {
+                    return Ok(ToWord(if n.Neg then -F64(F32(n.Abs)) else F64(F32(n.Abs))));
+                },
+                _ => {
+                    return Ok(ToWord(RealOf(n)));
+                }
             }
         },
         _ => {}
     }
     let r = Real(x);
     match p.Types[to] {
-        TyDef.F32 => { return Ok(ToWord(F64(F32(r)))); },
+        TyDef.F32 => {
+            return Ok(ToWord(F64(F32(r))));
+        },
         TyDef.Int(j) => {
             // Entre el más pequeño y uno más que el mayor.
             let top = if j.Signed() then RealOf(Num(false, U64(1).ShiftLeft(j.Bits() - 1))) else if j == IntKind.U64 then 18446744073709551616.0 else RealOf(Num(false, U64(1).ShiftLeft(j.Bits())));
             let whole = if r < 0.0 then math.Ceil(r) else math.Floor(r);
             if not (whole >= (if j.Signed() then -top else 0.0) and whole < top) {
-                let shown = match p.Types[source] { TyDef.F32 => { value: "{F32(r)}"; }, _ => { value: "{r}"; } };
+                let shown = match p.Types[source] {
+                    TyDef.F32 => {
+                        value: "{F32(r)}";
+                    },
+                    _ => {
+                        value: "{r}";
+                    }
+                };
                 return Err(Broken("{shown} no cabe en {j.Name()}"));
             }
             return Ok(if whole < 0.0 then I64(whole) else U64(whole).WrappingI64());
         },
-        _ => { return Ok(x); }
+        _ => {
+            return Ok(x);
+        }
     }
 }

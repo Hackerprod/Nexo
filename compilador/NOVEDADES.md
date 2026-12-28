@@ -22,6 +22,8 @@
 
 **Arreglado**
 
+- Con dos préstamos abiertos en un `await`, el error nombraba uno u otro según la vez; ahora, siempre el mismo.
+- Si el cálculo de una constante falla dentro de la biblioteca, el error dice en qué línea del programa.
 - El C de una función con un bucle que se desborda podía salir distinto de una vez a otra, y entonces se recompilaba sin haber cambiado.
 - En un ejecutable, si varios hilos llamaban a la vez a `console.ReadLine`, se perdían y se mezclaban líneas.
 - `nexo fmt` ya no pide quitar el `_` de un nombre como `type_`, que sin él sería una palabra reservada.

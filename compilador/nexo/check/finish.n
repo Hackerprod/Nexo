@@ -128,16 +128,25 @@ pub fn Whole(c: edit Checker) -> Result<Program, List<Diag>> with no_io {
         edit files.Push(ir.Text(f.Name, f.Text, f.Name.StartsWith("std/") and f.Name != "std/prelude.n"));
     }
     var funcs: List<Func> = [];
-    let all = Replace(edit c.Funcs, []);
-    for f in all {
-        edit funcs.Push(f[0]);
+    for i in 0..<c.Funcs.Len() {
+        match edit c.Funcs[i].Pop() {
+            Some(move f) => {
+                edit funcs.Push(move f);
+            },
+            None => {}
+        }
     }
-    return Ok(Program(move files, kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign));
+    return Ok(Program(move files, move kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign));
 }
+
 // Las constantes y los valores por defecto que hay que calcular.
 pub fn Constants(c: view Checker) -> List<Pending> with no_io {
     var out: List<Pending> = [];
-    for k in c.Consts { if k.Func >= 0 { edit out.Push(Pending(k.Func, k.Name, c.Modules[k.Module].File, k.At, k.Value.Value.Span)); } }
+    for k in c.Consts {
+        if k.Func >= 0 {
+            edit out.Push(Pending(k.Func, k.Name, c.Modules[k.Module].File, k.At, k.Value.Value.Span));
+        }
+    }
     return out;
 }
 
