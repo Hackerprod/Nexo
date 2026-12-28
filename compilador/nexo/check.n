@@ -918,20 +918,20 @@ extend Checker {
         edit self.queue.Push(Work(key, id));
         return id;
     }
-    // El número de una región, mayor que `from`, de la que cuelga un valor de tipo `t`. O 0.
+    // El número de una región, mayor que `from`, de la que cuelga un valor de tipo `t`. O -1.
     pub fn RegionIn(self: view, t: view I64, from: view I64) -> I64 with no_io {
-        if self.Regions.IsEmpty() { return 0; }
+        if self.Regions.IsEmpty() { return -1; }
         var inner: List<I64> = [];
         match self.Types.All[t] {
-            Ty.Region(k) => { return if k > from then k else 0; },
+            Ty.Region(k) => { return if k > from then k else -1; },
             Ty.List(e) or Ty.Gen(_, e) or Ty.Future(e, _, _) or Ty.Held(e) => { return self.RegionIn(e, from); },
             Ty.Adt(_, a) => { inner = a; },
             Ty.Dyn(bs) => { for b in bs { edit inner.Append(b.Types()); } },
             Ty.Closure(i) => { for x in self.Closures[i].Caps { edit inner.Push(x.Type); } for p in self.Closures[i].Params { edit inner.Push(p.Type); } edit inner.Push(self.Closures[i].Ret); },
             _ => {}
         }
-        for x in inner { let k = self.RegionIn(x, from); if k > 0 { return k; } }
-        return 0;
+        for x in inner { let k = self.RegionIn(x, from); if k >= 0 { return k; } }
+        return -1;
     }
     // ¿Lleva dentro la closure `k`, o la tiene prestada?
     pub fn Carries(self: view, t: view I64, k: view I64) -> Bool with no_io {
@@ -1756,18 +1756,11 @@ extend Checker {
         return t;
     }
     pub fn Closes(self: edit, t: view I64) -> Bool with no_io {
-        if self.Types.Adt(t) < 0 {
-            return false;
-        }
+        let a = self.Types.Adt(t);
+        if a < 0 { return false; }
+        if self.Adts[a].Storage.IsSome() { return true; }
         let r = self.Lang.Resource;
-        return match edit self.Conforms(t, r, []) {
-            Conf.Impl(_, _) => {
-                value: true;
-            },
-            _ => {
-                value: false;
-            }
-        };
+        return match edit self.Conforms(t, r, []) { Conf.Impl(_, _) => { value: true; }, _ => { value: false; } };
     }
     // ¿Puede llevar un valor de este tipo algo prestado? `open`: también un `T` que no dice que no.
     pub fn Lends(self: edit, t: view I64, open: view Bool) -> Bool with no_io {

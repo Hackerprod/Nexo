@@ -1,0 +1,351 @@
+// Funciones `async`: qué guarda un `Future`, `await`, y las tareas de una región. Es `src/lower/tasks.rs`.
+use package.ast.{AdtBody, Arg, Block, Expr, ExprKind, Ident, Mode, Span};
+use package.diag.Diag;
+use package.ir;
+use package.ir.{At, Inst, Opnd, Place, Proj, Value};
+use package.ir.Arg as IArg;
+use package.types;
+use package.types.Ty;
+use package.check.{Checker, Item};
+use package.check.effects;
+use package.check.effects.{Lent, Node, Promise, Where};
+use super;
+use super.{Borrow, Inside, IsPlace, Lower, NeverVal, PlaceType, TmpVal, Val, Var, VarKind, Vk};
+
+// Las tareas de una región abierta en una función `async`.
+pub struct Crew {
+    pub Region: I64;
+    // El local que las tiene (`task.Group`), y dónde se crea.
+    pub Local: I64;
+    pub First: I64;
+    pub Second: I64;
+    // Sus tareas las hacen otros hilos.
+    pub Far: Bool;
+    // Alguien lanza algo en ella.
+    pub Used: Bool;
+    // Cuántos ámbitos había al abrirla.
+    pub Depth: I64;
+}
+// La función que ejecuta un trabajo `async`, cuando se sabe. `At`: dónde se preparó, si fue en esta función.
+pub struct Known { pub Func: I64; pub Node: Node; pub At: Option<Span>; }
+struct Whose { func: I64; may: U64; }
+// Lo que hay en un tipo que no puede salir de su hilo, y por qué.
+struct Tied { Type: I64; why: String; }
+
+const hired: String = comptime "hace un trabajo recibido, y su tipo no lo promete: pídelo con `resume(…)` en `(Future<…> with {…})`";
+const ops: List<String> = comptime ["create", "resume", "cancel", "drop"];
+
+pub fn IsFuture(c: view Checker, t: view I64) -> Bool with no_io { return match c.Types.All[t] { Ty.Future(_, _, _) => { value: true; }, _ => { value: false; } }; }
+// ¿Lleva un trabajo que tiene prestado algo?
+fn Tying(c: view Checker, t: view I64) -> Bool {
+    match c.Types.All[t] {
+        Ty.Future(_, held, _) => { return held; },
+        Ty.List(e) => { return Tying(c, e); },
+        Ty.Adt(_, a) => { for x in a { if Tying(c, x) { return true; } } return false; },
+        _ => { return false; }
+    }
+}
+
+extend Lower {
+    pub fn IsHandle(self: view, c: view Checker, t: view I64) -> Bool with no_io { let a = c.Types.Adt(t); return a >= 0 and a == c.Special.Handle; }
+    // Una función de `std.task`.
+    fn TaskFn(self: view, c: view Checker, n: view String) -> I64 {
+        for m in c.Modules { if m.Name == "std.task" { match m.Items.Get(n) { Some(x) => { match x.Item { Item.Fn(f) => { return f; }, _ => {} } }, None => {} } } }
+        Fail("std.task.{n}");
+    }
+    // Lo que un futuro se queda prestado: sus argumentos por referencia, y las regiones de lo que se lleva. `mark`: lo prestado antes de
+    // evaluarlos.
+    pub fn KeepBorrows(self: edit, c: edit Checker, mark: view I64, args: view List<IArg>, modes: view List<Mode>, s: view Span) -> Result<(), Diag> with no_io {
+        // Lo que ya prestaban las closures y los futuros que se le dan sigue prestado.
+        var kept: List<Borrow> = [];
+        for i in mark..<self.borrows.Len() { if self.borrows[i].why == super.pending or self.borrows[i].why == super.lentTo { edit kept.Push(self.borrows[i]); } }
+        edit self.CutBorrows(mark);
+        for i in 0..<args.Len() {
+            var p = At(-1);
+            match args[i] {
+                IArg.Ref(q) => {
+                    if self.facts.Fixed.Contains(q.Base) { continue; }
+                    if q.Proj.IsEmpty() and self.IsMounted(q.Base) or self.RowAt(edit c, q) { return Err(self.Bad(s, "NX-E1205", "una fila de esta tabla no existe entera en memoria, y el trabajo la usaría después").With("dale una copia: `var fila = tabla.Row(i)`")); }
+                    p = q;
+                },
+                IArg.Val(o) => {
+                    let k = self.SeenAs(args[i]);
+                    if k >= 0 { p = self.sliced[k].of; } else {
+                        match o {
+                            Opnd.Local(l) => {
+                                let r = c.RegionIn(self.locals[l].Type, 0);
+                                if r >= 0 { let at = self.RegionLocal(c, r); if at >= 0 { edit kept.Push(Borrow(At(at), false, super.pending)); } }
+                            },
+                            _ => {}
+                        }
+                        continue;
+                    }
+                }
+            }
+            let base = self.Root(p.Base);
+            edit kept.Push(Borrow(if base == p.Base then p else At(base), modes[i] == Mode.Edit, super.pending));
+        }
+        for b in kept { edit self.borrows.Push(b); }
+        return Ok(());
+    }
+    // La variable de la región `r`, si está a la vista. O -1.
+    pub fn RegionLocal(self: view, c: view Checker, r: view I64) -> I64 with no_io {
+        var i = self.vars.Len() - 1;
+        while i >= 0 { match c.Types.All[self.vars[i].Type] { Ty.Region(x) => { if x == r { return self.vars[i].local; } }, _ => {} } i -= 1; }
+        return -1;
+    }
+    // ¿Se queda algo que no es suyo?
+    pub fn HoldsSomething(self: view, c: edit Checker, args: view List<IArg>, ts: view List<I64>) -> Bool with no_io {
+        for a in args {
+            match a {
+                IArg.Ref(_) => { return true; },
+                IArg.Val(o) => { match o { Opnd.Local(l) => { let t = self.locals[l].Type; if edit c.Lends(t, false) or c.RegionIn(t, -1) >= 0 { return true; } }, _ => {} } }
+            }
+        }
+        for t in ts { if edit c.Lends(t, false) or c.RegionIn(t, -1) >= 0 { return true; } }
+        return false;
+    }
+    // Un futuro que pasa a una variable no puede usar un valor sin nombre: acaba con la sentencia.
+    pub fn NoLoose(self: view, mark: view I64, s: view Span) -> Result<(), Diag> with no_io {
+        for i in mark..<self.borrows.Len() {
+            let b = self.borrows[i].place.Base;
+            if self.borrows[i].why != super.pending or self.locals[b].Name.IsSome() { continue; }
+            for w in self.wrapped { if w.local == b { return Err(self.Bad(s, "NX-E1205", "este trabajo usa un valor prestado como `dyn` solo en esta sentencia, que acaba antes que él").With("guárdalo antes como `dyn`: `let x: dyn Trait = …`; o espéralo aquí mismo con `await`")); } }
+            return Err(self.Bad(s, "NX-E1205", "este trabajo usa un valor que acaba con esta sentencia, antes que él").With("guárdalo antes en una variable: `let x = …`; o espéralo aquí mismo con `await`"));
+        }
+        return Ok(());
+    }
+    // Lo que presta no puede ir a donde dure más que lo prestado. `other`: qué se dice de una closure.
+    pub fn NoRefs(self: view, c: view Checker, t: view I64, s: view Span, other: view String) -> Diag with no_io {
+        if Tying(c, t) { return self.Bad(s, "NX-E1205", "este trabajo `async` usa variables de esta función, y podría durar más que ellas").With("espéralo aquí con `await`; o haz que su función reciba esos valores con `move`, y así son suyos; o, si son lo que recibe esta función y es lo que devuelve, dilo en su firma: `-> Future<T> from(x)`"); }
+        return self.Bad(s, "NX-E1104", other);
+    }
+
+    // `await f`: hace el trabajo aquí, dejando pasar a otros cada vez que se para.
+    pub fn Await(self: edit, c: edit Checker, x: view Expr, e: view Expr, want: view I64) -> Result<Val, Diag> with no_io {
+        if self.task < 0 { return Err(self.Bad(e.Span, "NX-E1201", "`await` solo se usa dentro de una función `async`").With("declárala `async fn`; desde una función normal, con `use std.task`: `task.Run(Trabajo())`")); }
+        let mark = self.borrows.Len();
+        let w = if want < 0 then -1 else edit c.Types.Add(Ty.Future(want, false, []));
+        var v = edit self.Expr(edit c, x, w)?;
+        if v.Type == types.Never { return Ok(v); }
+        if self.IsHandle(c, v.Type) {
+            let args = c.Types.Args(v.Type);
+            let o = edit self.Held(edit c, v, false, x.Span)?;
+            v = edit self.Invoke(edit c, self.TaskFn(c, "Join"), args, [IArg.Val(o)], e.Span)?;
+        }
+        let t = match c.Types.All[v.Type] { Ty.Future(t, _, _) => { value: t; }, _ => { value: -1; } };
+        if t < 0 {
+            let d = self.Bad(x.Span, "NX-E0102", "`await` espera un trabajo `async`, y esto es `{c.Name(v.Type)}`");
+            return Err(if c.Types.Adt(v.Type) >= 0 then d else d.With("quita `await`: el valor ya está"));
+        }
+        self.NoGuards(edit c, mark, e.Span, "a esperar")?;
+        let f = match edit self.Own(edit c, v, x.Span)? { Opnd.Local(l) => { value: l; }, _ => { Fail("futuro"); } };
+        let known = edit self.WhoseIs(c, f, e.Span);
+        self.at = e.Span;
+        // Si han pedido que esta tarea acabe, no sigue: quien la lleva suelta su marco.
+        let b = edit self.Tmp(edit c, types.Boolean);
+        edit self.Emit(edit c, Inst.CallExt(b, "task_stopping", []));
+        let go = edit self.BrFalse(Opnd.Local(b));
+        edit self.Put(Inst.Yield(Opnd.Const(Value.Unit)));
+        edit self.Patch(go);
+        let top = self.Here();
+        edit self.Put(Inst.Runs(known.func, false, known.may));
+        edit self.Put(Inst.Poll(b, At(f)));
+        let done = edit self.BrFalse(Opnd.Local(b));
+        edit self.Put(Inst.Yield(Opnd.Const(Value.Unit)));
+        edit self.Put(Inst.Jump(top));
+        edit self.Patch(done);
+        let r = edit self.OwnedTmp(edit c, t);
+        edit self.Put(Inst.Finish(r, At(f)));
+        // Lo que tenía prestado ya está libre.
+        edit self.CutBorrows(mark);
+        return Ok(TmpVal(t, r));
+    }
+    // La función cuyo cuerpo ejecuta el futuro de este local, si se sabe, y lo que puede hacer si no. Lo apunta como una llamada.
+    fn WhoseIs(self: edit, c: view Checker, l: view I64, s: view Span) -> Whose {
+        match self.futures.Get(l) { Some(k) => { edit self.draft.Calls.Push(effects.Called(k.Node, s)); return Whose(k.Func, 0); }, None => {} }
+        var may = effects.Any;
+        match c.Types.All[self.locals[l].Type] { Ty.Future(_, _, p) => { if not p.IsEmpty() { may = effects.Less(effects.Any, p[1]); } }, _ => {} }
+        edit self.draft.Unknown(may, s, hired);
+        return Whose(-1, may);
+    }
+    // Un trabajo de tipo `have` se da donde se espera uno que cumpla `want`: se mira al final, cuando se sepa qué hace cada función.
+    pub fn Pledged(self: view, c: edit Checker, have: view I64, known: view Option<Known>, want: view List<U64>, s: view Span) with no_io {
+        let old = match c.Types.All[have] { Ty.Future(_, _, p) => { value: p; }, _ => { return; } };
+        if old == want { return; }
+        let open = self.env.Value.open;
+        let inner = not open and not self.env.Value.args.IsEmpty();
+        for i in 0..<4 {
+            let mask = want[i];
+            if mask == 0 { continue; }
+            var who = Node.Bits(if i == 0 then effects.Alloc else effects.Any.BitOr(effects.Suspend));
+            var why: Option<String> = Some("de este no se sabe cuál es, porque su tipo no lleva contrato");
+            if not old.IsEmpty() {
+                let less = effects.Less(mask, old[i]);
+                who = Node.Bits(less);
+                why = Some("el suyo no promete `{effects.Words(less.BitNot())}`");
+            } else {
+                match known {
+                    None => {},
+                    Some(k) => {
+                        if i == 0 {
+                            // Sale de otra función, así que su marco ya se reservó.
+                            match k.At { None => { who = Node.Bits(effects.Alloc); why = Some("lo da una función, y su marco sale de ella"); }, Some(x) => { who = Node.Frame(package.check.Site(self.file, x.Start, x.End)); why = None; } }
+                        } else if i == 1 { who = k.Node; why = None; }
+                        else {
+                            let asked = match k.Node { Node.Asked(f) => { value: f; }, _ => { value: -1; } };
+                            if asked >= 0 {
+                                let d = c.Fns[asked].Decl;
+                                let said = (types.Ops(d.Value.With, [ops[i]]))[0];
+                                who = Node.Bits(effects.Less(mask, said));
+                                why = Some("viene de `{d.Value.Name.Name}`, y ese trait no lo promete de `{ops[i]}`: escríbelo en su firma con `with`");
+                            } else {
+                                // Lo que suelta su marco se sabe cuando está hecha.
+                                if open { continue; }
+                                why = None;
+                                let closer = if k.Func < c.Funcs.Len() and not c.Funcs[k.Func].IsEmpty() then c.Funcs[k.Func][0].Closer else -1;
+                                if closer < 0 { let late = Lent(mask, Where.Work(self.file, s, ops[i], why, inner)); edit c.Late.EditOr(k.Func, [], fn(v: edit List<Lent>) { edit v.Push(late); }); continue; }
+                                who = Node.Made(closer);
+                            }
+                        }
+                    }
+                }
+            }
+            edit c.Promises.Push(Promise(who, mask, Where.Work(self.file, s, ops[i], why, inner)));
+        }
+    }
+
+    // `with m.Lock() as v { … }`: nadie más lo abre hasta el final del bloque.
+    pub fn LockStmt(self: edit, c: edit Checker, v: view Val, s: view Span, args: view List<Arg>, name: view Ident, body: view Block) -> Result<(), Diag> with no_io {
+        if v.Type == types.Never { return Ok(()); }
+        if c.Special.Common < 0 or c.Types.Adt(v.Type) != c.Special.Common { return Err(self.NoGuard(s)); }
+        let t = (c.Types.Args(v.Type))[0];
+        if not args.IsEmpty() { return Err(self.Bad(s, "NX-E0111", "`Lock` no lleva argumentos")); }
+        let p = edit self.ToPlace(edit c, v);
+        let sc = edit self.PushScope();
+        edit self.borrows.Push(Borrow(p, true, "está abierto hasta el final de su `with`"));
+        self.at = s;
+        let ht = edit c.Types.Add(Ty.Held(t));
+        let h = edit self.OwnedTmp(edit c, ht);
+        edit self.Put(Inst.Lock(h, p));
+        let l = edit self.Local(edit c, t, true, Some(name.Name));
+        edit self.Emit(edit c, Inst.Ref(l, Place(h, [Proj.Field(0)])));
+        edit self.vars.Push(Var(name.Name, l, t, VarKind.Edit));
+        edit self.Block(edit c, body)?;
+        edit self.PopScope(sc);
+        return Ok(());
+    }
+
+    // ---- Regiones ----
+
+    pub fn OpenCrew(self: edit, c: edit Checker, region: view I64, far: view Bool) with no_io {
+        let g = c.Special.Group;
+        let ids = edit c.MkList(types.Signed);
+        let t = edit c.Types.Add(Ty.Adt(g, []));
+        let a = edit self.Tmp(edit c, ids);
+        let l = edit self.Tmp(edit c, t);
+        let first = edit self.Put(Inst.MakeList(a, []));
+        let second = edit self.Put(Inst.MakeStruct(l, [Opnd.Local(a)]));
+        edit self.cleanup.Push(l);
+        edit self.crews.Push(Crew(region, l, first, second, far, false, self.marks.Len()));
+    }
+    pub fn CloseCrew(self: edit, c: edit Checker) with no_io {
+        let k = self.crews[self.crews.Len() - 1];
+        edit self.crews.Pop();
+        self.spawned = SpawnedIn(self.spawned, k.Region, false);
+        // Sin tareas no hay grupo: ni se crea ni se suelta.
+        if k.Used { return; }
+        for i in [k.First, k.Second] { let u = edit self.Tmp(edit c, types.Boolean); self.code[i] = Inst.Const(u, Value.Bool(false)); }
+    }
+
+    // Lo que se lleva una tarea a otro hilo tiene que poder ir. `t`: lo que devuelve.
+    fn CanLeave(self: view, c: edit Checker, f: view I64, t: view I64, s: view Span) -> Result<(), Diag> {
+        var all = match self.carries.Get(f) { Some(v) => { value: v; }, None => { return Err(self.Bad(s, "NX-E1109", "no se sabe qué lleva este `Future`, y a otro hilo no puede ir cualquier cosa").With("llama a la función aquí mismo: `r.Spawn(Trabajo())`")); } };
+        edit all.Push(t);
+        for x in all {
+            var seen: List<I64> = [];
+            match StaysHome(edit c, x, edit seen) {
+                Some(y) => {
+                    let n = c.Name(x);
+                    return Err(self.Bad(s, "NX-E1109", if y.Type == x then "un `{n}` no puede ir a otro hilo: {y.why}" else "un `{n}` no puede ir a otro hilo: lleva dentro `{c.Name(y.Type)}`, y {y.why}").With("quita `executor: migrable`, o dale a la tarea otra cosa, como una copia de los datos"));
+                },
+                None => {}
+            }
+        }
+        return Ok(());
+    }
+
+    // `r.Spawn(F())` y `r.RequestCancel(h)`.
+    pub fn RegionCall(self: edit, c: edit Checker, v: view Val, n: view Ident, args: view List<Arg>, e: view Expr) -> Result<Option<Val>, Diag> with no_io {
+        let id = match c.Types.All[v.Type] { Ty.Region(k) => { value: k; }, _ => { value: -1; } };
+        if id < 0 or n.Name != "Spawn" and n.Name != "RequestCancel" { return Ok(None); }
+        if self.task < 0 { return Err(self.Bad(e.Span, "NX-E1201", "`{n.Name}` solo se usa dentro de una función `async`").With("declárala `async fn`: al salir de la región hay que esperar a sus tareas")); }
+        if args.Len() != 1 or args[0].Label.IsSome() { return Err(self.Bad(e.Span, "NX-E0111", "`{n.Name}` lleva un argumento")); }
+        let value = args[0].Value;
+        let place = edit self.ToPlace(edit c, v);
+        let name = self.Called(place.Base);
+        let mark = self.borrows.Len();
+        if n.Name == "RequestCancel" {
+            let x = match value.Kind { ExprKind.Access(m, y) => { value: if m == Mode.View then y[0] else value; }, _ => { value: value; } };
+            let h = edit self.PlaceExpr(edit c, x, false)?;
+            if h.Type == types.Never { return Ok(Some(h)); }
+            if not self.IsHandle(c, h.Type) { return Err(self.Bad(value.Span, "NX-E0102", "`RequestCancel` recibe un `TaskHandle` y hay `{c.Name(h.Type)}`")); }
+            let ts = c.Types.Args(h.Type);
+            if ts[1] != v.Type { let own = c.Name(ts[1]); return Err(self.Bad(value.Span, "NX-E1212", "esta tarea es de la región `{own}`, no de `{name}`").With("pídeselo a la suya: `{own}.RequestCancel(…)`")); }
+            let a = edit self.RefArg(edit c, h, h.Type);
+            return Ok(Some(edit self.Invoke(edit c, self.TaskFn(c, "Cancel"), ts, [a], e.Span)?));
+        }
+        let w = edit self.Expr(edit c, value, -1)?;
+        if w.Type == types.Never { return Ok(Some(w)); }
+        let t = match c.Types.All[w.Type] { Ty.Future(t, _, _) => { value: t; }, _ => { return Err(self.Bad(value.Span, "NX-E0102", "`Spawn` recibe un trabajo `async` y hay `{c.Name(w.Type)}`").With("llama a una función `async` sin esperarla: `{name}.Spawn(Trabajo())`")); } };
+        if edit c.Lends(t, false) { return Err(self.NoRefs(c, t, value.Span, "una tarea no puede dar una closure que presta variables")); }
+        var k = -1;
+        for i in 0..<self.crews.Len() { if k < 0 and self.crews[i].Region == id { k = i; } }
+        if k < 0 { return Err(self.Bad(e.Span, "NX-E1201", "`{name}` no se abrió en esta función `async`: sus tareas acabarían después").With("lanza la tarea donde se abre la región")); }
+        let f = match edit self.Held(edit c, w, false, value.Span)? { Opnd.Local(l) => { value: l; }, _ => { Fail("futuro"); } };
+        let crew = self.crews[k];
+        if crew.Far { c.Threads = true; self.CanLeave(edit c, f, t, value.Span)?; }
+        // Lo que usa tiene que durar más que la región, que espera a sus tareas al salir.
+        var used: List<Borrow> = [];
+        for i in mark..<self.borrows.Len() { if self.borrows[i].why == super.pending or self.borrows[i].why == super.lentTo { edit used.Push(self.borrows[i]); } }
+        let inner = if crew.Depth + 1 < self.marks.Len() then self.marks[crew.Depth + 1] else self.vars.Len() + 1;
+        for b in used {
+            let l = self.Root(b.place.Base);
+            var i = self.vars.Len() - 1;
+            while i >= 0 and self.vars[i].local != l { i -= 1; }
+            if i < 0 { return Err(self.Bad(value.Span, "NX-E1205", "la tarea usa un valor que acaba con esta sentencia, antes que la región `{name}`").With("guárdalo antes en una variable: `let x = …`; o haz que la función lo reciba con `move`")); }
+            if i >= inner { return Err(self.Bad(value.Span, "NX-E1205", "la tarea usa `{self.Called(l)}`, que acaba antes que la región `{name}`").With("declárala antes de la región, o directamente en su bloque; o entrégala con `move`")); }
+        }
+        edit self.CutBorrows(mark);
+        for b in used { edit self.spawned.Push(super.Spawned(id, Borrow(b.place, b.excl, "lo usa una tarea hasta el final de su región"))); }
+        self.crews[k].Used = true;
+        let known = edit self.WhoseIs(c, f, e.Span);
+        self.at = e.Span;
+        edit self.Put(Inst.Runs(known.func, true, known.may));
+        let launch = self.TaskFn(c, if crew.Far then "LaunchFar" else "Launch");
+        return Ok(Some(edit self.Invoke(edit c, launch, [t, v.Type], [IArg.Ref(At(crew.Local)), IArg.Ref(place), IArg.Val(Opnd.Local(f))], e.Span)?));
+    }
+}
+// Los de la región `r`, o los que no.
+pub fn SpawnedIn(all: view List<super.Spawned>, r: view I64, keep: view Bool) -> List<super.Spawned> with no_io { var out: List<super.Spawned> = []; for x in all { if (x.region == r) == keep { edit out.Push(x); } } return out; }
+fn StaysHome(c: edit Checker, t: view I64, seen: edit List<I64>) -> Option<Tied> {
+    if seen.Contains(t) { return None; }
+    edit seen.Push(t);
+    var inside: List<I64> = [];
+    let ty = c.Types.All[t];
+    match ty {
+        Ty.Adt(a, args) => {
+            match c.Adts[a].Decl.Value.Body { AdtBody.Handle(_) => { return Some(Tied(t, "es de una librería de C, que no dice si se puede")); }, _ => {} }
+            if a == c.Special.Handle { return Some(Tied(t, "es una tarea de este")); }
+            // Un `RawHandle` lleva a valores de su tipo.
+            if a == c.Special.Loose { inside = args; } else { for v in 0..<c.Adts[a].Parts.Len() { edit inside.Append(edit c.Parts(a, args, v)); } }
+        },
+        // Se mira otra vez en cada versión, con el tipo de verdad.
+        Ty.Dyn(_) or Ty.Future(_, _, _) => { return Some(Tied(t, "no se sabe qué lleva")); },
+        Ty.List(e) or Ty.Held(e) => { inside = [e]; },
+        Ty.Closure(i) => { for x in c.Closures[i].Caps { edit inside.Push(x.Type); } },
+        _ => {}
+    }
+    for x in inside { match StaysHome(edit c, x, edit seen) { Some(y) => { return Some(y); }, None => {} } }
+    return None;
+}

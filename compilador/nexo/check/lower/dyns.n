@@ -1,0 +1,77 @@
+// Convertir un valor a `dyn`, prestarlo como tal, y llamar a lo que lleva. Es `src/lower/dynamic.rs`.
+use package.ast.Span;
+use package.diag.Diag;
+use package.ir;
+use package.ir.{At, Inst, Loc, Opnd, Place};
+use package.types;
+use package.types.{RBound, Ty};
+use package.check.Checker;
+use package.check.dynamic;
+use package.check.dynamic.What;
+use super.{Brief, Expected, Given, Lower, TmpVal, Val};
+
+extend Lower {
+    // Un valor de otro tipo donde se espera un `dyn`: entra cualquiera que lo cumpla.
+    pub fn ToDyn(self: edit, c: edit Checker, v: view Val, t: view I64, s: view Span) -> Result<Val, Diag> with no_io {
+        self.Suits(edit c, v, t, s)?;
+        let ty = v.Type;
+        if edit c.Lends(ty, false) { return Err(self.Bad(s, "NX-E1104", "esto mira algo que es de otro, y un `{c.Name(t)}` puede durar más").With("en una closure, captura con `copy` o `move`; de una vista, guarda una copia; o préstalo a una función que reciba `view dyn …`")); }
+        if c.RegionIn(ty, -1) >= 0 { return Err(self.Bad(s, "NX-E1104", "`{c.Name(ty)}` vive en una región, y un `{c.Name(t)}` puede durar más que ella").With("saca una copia con `ToList()`")); }
+        let o = edit self.Own(edit c, v, s)?;
+        edit self.Release(o);
+        let k = self.VariantOf(edit c, t, ty, s);
+        self.at = s;
+        let l = edit self.OwnedTmp(edit c, t);
+        edit self.Put(Inst.MakeEnum(l, k, [o]));
+        return Ok(TmpVal(t, l));
+    }
+    // Un `view dyn …` sobre un valor que sigue donde estaba: ni se copia ni se reserva nada.
+    pub fn LendDyn(self: edit, c: edit Checker, given: view Place, ty: view I64, t: view I64, s: view Span) -> Place with no_io {
+        var p = given;
+        if self.RowAt(edit c, p) {
+            let l = edit self.Local(edit c, ty, true, None);
+            edit self.Put(Inst.Gather(l, [p]));
+            p = At(l);
+        }
+        let k = self.VariantOf(edit c, t, ty, s);
+        let l = edit self.Local(edit c, t, true, None);
+        self.at = s;
+        edit self.Put(Inst.Wrap(l, k, p));
+        edit self.wrapped.Push(super.Wrapped(l, ty));
+        edit self.brief.Push(Brief(l, self.nest));
+        return At(l);
+    }
+    // ¿Cumple `v` lo que pide el `dyn`?
+    pub fn Suits(self: view, c: edit Checker, v: view Val, t: view I64, s: view Span) -> Result<(), Diag> with no_io {
+        for b in edit c.BoundsOf(t) {
+            match self.Meets(edit c, v.Type, b, s) {
+                Ok(_) => {},
+                Err(d) => {
+                    if d.Help.IsSome() or d.Code != "NX-E1501" { return Err(d); }
+                    return Err(d.With(match b { RBound.Trait(tr, _, _) => { value: "aquí se espera un `{c.Name(t)}`: escribe `impl {c.Traits[tr].Name} for {c.Name(v.Type)}`, o entrega otro valor"; }, _ => { value: ""; } }));
+                }
+            }
+        }
+        return Ok(());
+    }
+    // Con los tipos sin resolver no se sabe cuál es: se contará al usar la función.
+    fn VariantOf(self: view, c: edit Checker, d: view I64, t: view I64, s: view Span) -> I64 { return if self.env.Value.open then 0 else dynamic.VariantOf(edit c, d, t, Loc(self.file, s.Start, s.End)); }
+    // La función que llama a `n` en lo que lleve un `t`, si es un `dyn` que lo promete. O -1.
+    pub fn DynMethod(self: view, c: edit Checker, f: view I64, ts: view List<I64>) -> I64 with no_io {
+        if ts.IsEmpty() or not c.IsDyn(ts[0]) { return -1; }
+        let tr = c.TraitFor(f);
+        let rest = ts[1..<ts.Len()];
+        if tr < 0 or not dynamic.Gives(c, ts[0], tr, rest) { return -1; }
+        let n = c.Fns[f].Decl.Value.Name.Name;
+        return if self.env.Value.open then 0 else dynamic.Dispatch(edit c, ts[0], What.Method(tr, rest, n));
+    }
+    pub fn DynCall(self: view, c: edit Checker, t: view I64) -> I64 with no_io { return if self.env.Value.open or not c.IsDyn(t) then 0 else dynamic.Dispatch(edit c, t, What.Call); }
+    // Un trait del programa que cumplen los dos: con él podrían ir en la misma lista.
+    pub fn CommonTrait(self: view, c: edit Checker, a: view I64, b: view I64) -> Option<String> with no_io {
+        for t in 0..<c.Traits.Len() {
+            if not c.Modules[c.Traits[t].Module].Name.StartsWith("package") or not c.Traits[t].Assoc.IsEmpty() or c.Owners[c.Traits[t].Owner].Names.Len() != 1 { continue; }
+            if not (edit c.Conforms(a, t, [])).IsNo() and not (edit c.Conforms(b, t, [])).IsNo() { return Some(c.Traits[t].Name); }
+        }
+        return None;
+    }
+}
