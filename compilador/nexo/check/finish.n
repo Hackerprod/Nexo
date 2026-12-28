@@ -2,6 +2,7 @@
 // `src/check.rs`.
 use package.ast.{AdtBody, Span};
 use std.core.FillList;
+use package.constants.Pending;
 use package.diag;
 use package.diag.Diag;
 use package.ir;
@@ -132,6 +133,12 @@ pub fn Whole(c: edit Checker) -> Result<Program, List<Diag>> with no_io {
         edit funcs.Push(f[0]);
     }
     return Ok(Program(move files, kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign));
+}
+// Las constantes y los valores por defecto que hay que calcular.
+pub fn Constants(c: view Checker) -> List<Pending> with no_io {
+    var out: List<Pending> = [];
+    for k in c.Consts { if k.Func >= 0 { edit out.Push(Pending(k.Func, k.Name, c.Modules[k.Module].File, k.At, k.Value.Value.Span)); } }
+    return out;
 }
 
 // Los contratos que faltan, y si lo demás está bien, lo que cada función cumple hoy.

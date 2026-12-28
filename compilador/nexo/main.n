@@ -8,9 +8,11 @@
 mod ast;
 mod cgen;
 mod check;
+mod constants;
 mod contracts;
 mod diag;
 mod dump;
+mod eval;
 mod fmt;
 mod ir;
 mod ir_read;
@@ -108,17 +110,21 @@ fn Checked(path: view String) -> String {
     }
     var out = dump.Out("");
     match check.finish.Whole(edit c) {
-        Ok(p) => {
-            return ir_write.Write(p);
+        Ok(move p) => {
+            var made = p;
+            let bad = constants.Evaluate(edit made, check.finish.Constants(c));
+            if bad.IsEmpty() { return ir_write.Write(made); }
+            Tell(c, bad, edit out);
         },
-        Err(bad) => {
-            for e in bad {
-                edit out.Text.Append("{c.Files[I64(e.File)].Name} ");
-                edit out.Diag(e);
-            }
-        }
+        Err(bad) => { Tell(c, bad, edit out); }
     }
     return out.Text;
+}
+fn Tell(c: view check.Checker, bad: view List<diag.Diag>, out: edit dump.Out) {
+    for e in bad {
+        edit out.Text.Append("{c.Files[I64(e.File)].Name} ");
+        edit out.Diag(e);
+    }
 }
 
 fn Runtime(name: view String) -> String {

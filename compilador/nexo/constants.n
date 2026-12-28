@@ -1,0 +1,97 @@
+// Constantes y valores por defecto: se calculan una vez, al compilar. Cada uno es una función sin parámetros; al terminar, su cuerpo pasa a ser el
+// resultado. Es `src/constants.rs`.
+use super.ast.Span;
+use super.diag;
+use super.diag.Diag;
+use super.eval;
+use super.eval.{Machine, NewMachine, NewScript};
+use super.ir.{Func, Inst, Loc, Opnd, Program, TyDef, Value};
+
+// Una constante ya bajada a IR.
+pub struct Pending { pub Func: I64; pub Name: String; pub File: U32; pub At: Span; pub Value: Span; }
+
+pub fn Evaluate(p: edit Program, list: view List<Pending>) -> List<Diag> with no_io {
+    var errors: List<Diag> = [];
+    if list.IsEmpty() { return errors; }
+    var m = NewMachine(p);
+    var state: List<I64> = [];
+    for _ in list { edit state.Push(0); }
+    var places: List<I64> = [];
+    for _ in p.Funcs { edit places.Push(-1); }
+    for i in 0..<list.Len() { places[list[i].Func] = i; }
+    for i in 0..<list.Len() { Visit(edit p, edit m, list, places, i, edit state, edit errors); }
+    if not errors.IsEmpty() { return errors; }
+    // Un número o un texto va directo donde se usa.
+    var small: List<List<Value>> = [];
+    for i in 0..<p.Funcs.Len() {
+        edit small.Push([]);
+        if places[i] >= 0 and p.Funcs[i].Code.Len() == 1 { match p.Funcs[i].Code[0] { Inst.Ret(Opnd.Const(v)) => { small[i] = [v]; }, _ => {} } }
+    }
+    for i in 0..<p.Funcs.Len() {
+        for k in 0..<p.Funcs[i].Code.Len() {
+            var g = -1;
+            var to = -1;
+            match p.Funcs[i].Code[k] { Inst.Call(l, h, a) => { if a.IsEmpty() and not small[h].IsEmpty() { g = h; to = l; } }, _ => {} }
+            if g >= 0 { p.Funcs[i].Code[k] = Inst.Const(to, small[g][0]); }
+        }
+    }
+    return errors;
+}
+
+fn Visit(p: edit Program, m: edit Machine, list: view List<Pending>, places: view List<I64>, i: view I64, state: edit List<I64>, errors: edit List<Diag>) {
+    if state[i] != 0 { return; }
+    state[i] = 1;
+    // Otras constantes que hacen falta, directamente o por medio de funciones.
+    var stack = [list[i].Func];
+    var seen: Map<I64, Bool> = NewMap();
+    var need: List<I64> = [];
+    while true {
+        let f = match edit stack.Pop() { Some(f) => { value: f; }, None => { break; } };
+        for x in p.Funcs[f].Code {
+            let g = match x {
+                Inst.Call(_, g, _) or Inst.Static(_, g) => { value: g; },
+                Inst.MakeGen(l, _) => { value: match p.Types[p.Funcs[f].Locals[l].Type] { TyDef.Gen(g, _) => { value: g; }, _ => { continue; } }; },
+                _ => { continue; }
+            };
+            if seen.Has(g) { continue; }
+            edit seen.Set(g, true);
+            if places[g] >= 0 { edit need.Push(places[g]); } else { edit stack.Push(g); }
+        }
+    }
+    let c = list[i];
+    for j in need {
+        if state[j] == 1 {
+            let o = list[j];
+            edit errors.Push(Diag(o.File, o.At.Start, o.At.End, "NX-E1323", if i == j then "`{o.Name}` se define con ella misma" else "`{o.Name}` se define con ella misma, a través de `{c.Name}`", None));
+            state[i] = 2;
+            return;
+        }
+        Visit(edit p, edit m, list, places, j, edit state, edit errors);
+    }
+    state[i] = 2;
+    if not errors.IsEmpty() { return; }
+    let t = p.Funcs[c.Func].Ret;
+    match edit m.Run(p, c.Func) {
+        Ok(at) => {
+            var b = NewScript();
+            match m.Written(p, t, at, edit b) {
+                Some(o) => {
+                    edit b.Code.Push(Inst.Ret(o));
+                    let old = p.Funcs[c.Func];
+                    let loc = if old.Locs.IsEmpty() then Loc(0, 0, 0) else old.Locs[0];
+                    var locs: List<Loc> = [];
+                    for _ in b.Code { edit locs.Push(loc); }
+                    p.Funcs[c.Func] = Func(old.Name, 0, t, b.Locals, b.Code, locs, -1, -1, -1);
+                },
+                None => { edit errors.Push(Costly(c, "el resultado es demasiado grande")); }
+            }
+        },
+        Err(e) => {
+            if e.Limit { edit errors.Push(Costly(c, e.Msg)); return; }
+            let file = p.Files[I64(m.At.File)];
+            let place = if m.At.End > 0 and not file.Name.StartsWith("std/") then " en {file.Name}:{diag.Row(file.Text, m.At.Start)}" else "";
+            edit errors.Push(Diag(c.File, c.Value.Start, c.Value.End, "NX-E1327", "este valor falla al calcularlo: {e.Msg}{place}", None));
+        }
+    }
+}
+fn Costly(c: view Pending, why: view String) -> Diag { return Diag(c.File, c.Value.Start, c.Value.End, "NX-E0003", "este valor cuesta demasiado de calcular al compilar: {why}", Some("calcúlalo al ejecutar, dentro de una función, o simplifícalo")); }
