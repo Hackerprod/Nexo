@@ -79,6 +79,9 @@ Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, 
 `ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`, `IsEmpty`, `Append`, `Graphemes`,
 `ToBytes`. Están todos en `std/prelude.n`.
 
+Un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista. Para guardar mucho tiempo un
+trozo pequeño de algo grande, `edit trozo.Compact()` se queda solo con lo suyo.
+
 **Letras.** `Graphemes()` da las letras de un texto, cada una como otro texto, y así se comparan con `==` y `<`. No hay
 `'a'`.
 
@@ -140,6 +143,33 @@ fn Main() -> Result<(), I64> {
 ```salida
 12.5 None
 -3.0 Some(-3)
+```
+
+`t.IndexOfByte(10, i)` busca un byte desde ahí, `text.ScalarAt(t, i)` da el carácter que empieza en un byte y dónde acaba, y `t.IsBoundary(i)` dice si ahí se
+puede cortar. Para escribir bytes, `edit datos.AppendText(t, i, j)` añade los de un trozo de texto sin nada en medio, y
+`edit datos.AppendScalar(241)`, los de un carácter.
+
+**Números escritos de otras maneras.** `parse.F64` y `parse.F32` admiten `12`, `-12.5` y `1.5e3`; `parse.LooseF64`, además, `+2.5`, `.25` y `1.`. `parse.F32`
+redondea una sola vez: leer un F64 y pasarlo a F32 a veces da el de al lado. `text.ReadF64` y `text.ReadF32` leen en medio de un texto y dicen todo
+lo que se sabe: dónde acaba, si lleva signo y si no cabe o se ha perdido algo por ser muy pequeño. Si se les pide, admiten también `0x1.8p+1`, `inf` y `nan`.
+Para escribirlos, `text.Fixed` fija los decimales, y `text.General`, las cifras que cuentan, como el `%.9g` de C.
+
+```nexo
+use std.parse;
+use std.text;
+
+fn Main() -> Result<(), I64> {
+    let ancho = text.ReadF64("ancho: .5em", 7, loose: true)?;
+    Print("{ancho.Value} {ancho.End} {ancho.Range}");
+    Print(text.ReadF32("1e-50")?);
+    Print("{parse.F32("0.1")?} {text.General(0.1, 17)} {text.General(1200000.0, 3)} {text.Fixed(2.5, 2)}");
+    return Ok(());
+}
+```
+```salida
+0.5 9 Range.Inside
+Reading(Value: 0.0, End: 5, Range: Range.Below, Negative: false)
+0.1 0.10000000000000001 1.2e+06 2.50
 ```
 
 **Datos que no son texto.** `Bytes` es una lista de números de 0 a 255, `List<U8>`, con todo lo de una lista: `datos[i]`,
@@ -236,6 +266,7 @@ Luis
 - `Map` y `Filter` dan una lista nueva y no tocan la original. Su función solo mira: para ir sumando o cambiar algo de fuera, un `for`.
 - `Sort` y `SortBy` ordenan la lista donde está, y los que empatan quedan como estaban. Para ordenar por dos cosas, la
   clave es una lista, `return [p.edad, p.altura];`, o se ordena dos veces, primero por la que menos manda.
+- `edit xs.EditTwo(i, j, fn(a: edit, b: edit) { … })` cambia dos elementos a la vez, donde están y sin copiarlos.
 - En una función escrita dentro de una llamada se puede dejar el tipo, `p: view`, pero no el modo.
 
 ## Funciones
@@ -565,6 +596,8 @@ Some([Ana, Alba])
 - `Get` da una copia. `Edit(clave, fn(v: edit) { … })` cambia el valor en su sitio, sin copiarlo, y dice si estaba la clave;
   `EditOr(clave, inicial, fn(v: edit) { … })` la añade antes si falta. `View` es como `Edit`, para mirar algo grande.
 - Mientras se cambia un valor nadie más usa el mapa: dentro de esa función no se puede leer.
+- `Visit(fn(clave: view, valor: view) { … })` los recorre sin copiar ninguno; `Entries()` hace una lista con una copia de cada uno.
+- `edit m.Reserve(n)` guarda sitio para `n` claves más de una vez. Quitar una clave suelta su memoria en ese momento.
 
 ## Genéricos y traits
 
@@ -844,7 +877,7 @@ Err(30) 44 255
   número, o más, para el programa; `TryShiftLeft` y `TryShiftRight` dan un error.
 - Una constante se calcula al compilar, y se dice siempre con `comptime`: `const tope: I64 = comptime 100;`. Por eso no
   puede leer archivos, escribir ni mirar la hora. Leer una lista constante de números o textos, `tabla[i]` o `for x in tabla`,
-  no reserva memoria.
+  no reserva memoria, y devolver `tabla[i]` tampoco.
 
 ## Tamaño fijo y vistas
 
@@ -1456,6 +1489,37 @@ hoy.txt: 4 bytes
 Al imprimirla, lo que no es una letra sale como `\xff`. Ese texto es para leerlo; para guardar la ruta, `ToText()` da
 `Some(texto)` si lo es, y `ToBytes()`, sus bytes, que `fs.Path.FromBytes` convierte otra vez. Si la ruta llega como argumento del
 programa, `args.Path("archivo")` la da así, y `cli.Paths()?` los da todos.
+
+**Por partes.** Un archivo grande, o uno que no se sabe cuánto mide, se lee a trozos: `fs.OpenRead` lo abre, y cada `Read` cambia lo que hubiera en
+el búfer por los bytes que siguen. El archivo se cierra solo al salir de la función, por donde sea. `console.ReadBytes(edit parte)?` hace lo mismo con la
+entrada del programa, tal como llega: sin quitar saltos de línea ni marcas. Se puede mezclar con `ReadLine`.
+
+```nexo
+use std.fs;
+
+fn Lineas(ruta: view String) -> Result<I64, I64> {
+    var archivo = fs.OpenRead(ruta)?;
+    var parte: Bytes = [];
+    var cuenta = 0;
+    while edit archivo.Read(edit parte, 4096)? > 0 {
+        for b in parte {
+            if b == 10 {
+                cuenta += 1;
+            }
+        }
+    }
+    return Ok(cuenta);
+}
+
+fn Main() -> Result<(), I64> {
+    fs.WriteText("por-partes.txt", "uno\ndos\n")?;
+    Print(Lineas("por-partes.txt")?);
+    return fs.Delete("por-partes.txt");
+}
+```
+```salida
+2
+```
 
 `fs.RealPath(ruta)` da la ruta entera de algo que existe, sin enlaces ni `..`; `fs.Modified(ruta)`, cuándo cambió, en nanosegundos; y
 `fs.CopyRights(de, a)` copia los permisos. `console.OutputIsTerminal()` dice si lo que se escribe lo ve una persona o va a un archivo.
@@ -2860,14 +2924,14 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 
 | Módulo | Para qué |
 |---|---|
-| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask`, `OutputIsTerminal` |
+| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `ReadBytes`, `Ask`, `OutputIsTerminal` |
 | `std.process` | Otros programas: `New`, `Arg`, `Run`, `Output`, `Start` |
 | `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
-| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
+| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `OpenRead`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
 | `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray`, `CopyArray`, `FillList`, `MakeList` y `Each` |
-| `std.parse` | De texto a número: `I64`, `F64` |
-| `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes`, `IsLetter` |
+| `std.parse` | De texto a número: `I64`, `U64`, `F64`, `F32`, `LooseF64`, `LooseF32` |
+| `std.text` | `Join`, `Fixed`, `General`, `ReadF64`, `ReadF32`, `NumberAt`, `ScalarAt`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes`, `IsLetter` |
 | `std.map` | `New`, para crear un `Map` |
 | `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
 | `std.memory` | Listas en una región: `NewList`, `CopyList`, `Free` |
@@ -2877,7 +2941,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 | `std.persistent` | Versiones que comparten memoria: `PersistentList`, `PersistentMap` e `History` |
 | `std.shared` | `Shared`: un valor que comparten varias copias hasta que una lo cambia |
 | `std.arena` | Nodos con identificadores que caducan: `New`, `Insert`, `Get`, `Edit`, `EditTwo`, `Remove` |
-| `std.math` | `Min`, `Max`, `Abs`, `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
+| `std.math` | `Min`, `Max`, `Abs`, `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`, `Fma`, `Fmod`, `Hypot`, `Log1p`, `Expm1`, `Frexp`, `Ldexp`, `NextAfter`, `IsFinite`, `Bits`, `Bits32`… |
 | `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
 | `std.log` | Registro con niveles y campos: `Console`, `File`, `Memory`, `Hide` para secretos |

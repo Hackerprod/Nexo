@@ -567,7 +567,7 @@ fn the_library_keeps_its_promises() {
             for i in w.items.iter().filter(|i| i.name != "unrestricted" && f.decl.external.is_some()) { assert!(has.contains(&i.name), "`{}` promete `{}` y cumple `{has}`", f.decl.name.name, i.name); }
         }
         // `unrestricted` en todas partes no diría nada: se queda para lo que ejecuta código de quien llama.
-        assert!(open < 70, "{open}");
+        assert!(open < 75, "{open}");
     });
 }
 
