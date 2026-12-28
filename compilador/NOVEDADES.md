@@ -53,6 +53,7 @@
 - Leer líneas de la consola tarda menos de la mitad en un ejecutable si son cortas, 35 ns en vez de 84, y casi la cuarta parte menos si son de cien letras. La salida
   se muestra al ir a esperar más entrada, y no antes de cada línea: un programa que lee y escribe líneas tarda la tercera parte. Con `nexo run`, lo mismo
   que antes.
+- `nexo run` contesta sin entrar en ella a una función que da siempre el mismo número o el mismo `Bool`, como la de un trait que no hace nada.
 - `nexo run` hace más deprisa las cuentas con enteros y las llamadas: un bucle que solo calcula tarda un 40 % menos.
 
 ## 0.9

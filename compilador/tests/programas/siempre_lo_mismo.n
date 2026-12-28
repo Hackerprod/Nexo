@@ -1,0 +1,98 @@
+// Una función que da siempre lo mismo no exime de evaluar sus argumentos ni de lo que haga además.
+use std.atomic;
+
+trait Puerta {
+    fn Pasa(self: edit) -> Bool;
+}
+
+struct Libre {}
+
+struct Cuenta {
+    queda: I64;
+}
+
+// Dice siempre que sí, y además apunta.
+struct Apunta {
+    veces: I64;
+}
+
+impl Puerta for Libre {
+    fn Pasa(self: edit) -> Bool {
+        return true;
+    }
+}
+
+impl Puerta for Cuenta {
+    fn Pasa(self: edit) -> Bool {
+        if self.queda == 0 {
+            return false;
+        }
+        self.queda -= 1;
+        return true;
+    }
+}
+
+impl Puerta for Apunta {
+    fn Pasa(self: edit) -> Bool {
+        self.veces += 1;
+        return true;
+    }
+}
+
+fn Recorre<P: Puerta>(s: view String, p: edit P) -> I64 {
+    var n = 0;
+    while n < s.ByteLen() and (edit p.Pasa()) and s.ByteAt(n) == 32 {
+        n += 1;
+    }
+    return n;
+}
+
+fn Siete(x: view I64, s: view String) -> I64 {
+    return 7;
+}
+
+fn Menor(x: view U8) -> I8 {
+    return -128;
+}
+
+fn Mucho() -> U64 {
+    return 18446744073709551615;
+}
+
+// Lo que se le entrega se suelta igual.
+struct Suelta {
+    cuenta: atomic.Atomic<I64>;
+}
+
+impl Resource for Suelta {
+    fn Close(self: edit) {
+        Drop(self.cuenta.FetchAdd(1));
+    }
+}
+
+fn Traga(x: move Suelta) -> Bool {
+    return true;
+}
+
+fn Efecto(n: edit I64) -> I64 {
+    n += 1;
+    return n;
+}
+
+fn Main() {
+    let s = " ".Repeat(20000).Concat("X");
+    var libre = Libre();
+    var tres = Cuenta(3);
+    var apunta = Apunta(0);
+    Print("{Recorre(s, edit libre)} {Recorre(s, edit tres)} {Recorre(s, edit apunta)} {apunta.veces}");
+    var n = 0;
+    Print("{Siete(Efecto(edit n), s)} {n} {Menor(3)} {Mucho()}");
+    let cuenta = atomic.New(0);
+    for i in 0..<3 {
+        Drop(Traga(Suelta(cuenta)));
+    }
+    Print(cuenta.Load());
+    // Un argumento que falla, falla.
+    var varios = [Libre()];
+    Print(edit varios[1].Pasa());
+}
