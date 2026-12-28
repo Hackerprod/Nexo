@@ -1,0 +1,388 @@
+// Closures: capturas y cuerpo. Es `src/lower/closures.rs`.
+use package.ast;
+use package.ast.{Calls, CapKind, Closure, Expr, ExprKind, Ident, Mode, Span, With};
+use package.diag.Diag;
+use package.ir.{At, Func, Inst, Opnd, Place, Proj};
+use package.ir.Arg as IArg;
+use package.types;
+use package.types.{Excess, Flow, Moded, NoFlow, Origin, Retained, Ty};
+use package.check.{CapMode, Captured, Checker, ClosureInfo, Makes, ModeName};
+use package.check.collect;
+use package.check.effects;
+use package.check.effects.{Node, Promise, Where};
+use package.check.loans;
+use package.check.loans.Said;
+use super;
+use super.{Borrow, ByRef, Expected, Free, HeldRow, Look, Lower, Moved, Mounted, NamesBlock, NewLower, Param, TmpVal, Val, Var, VarKind, lentTo};
+use super.tasks.IsFuture;
+
+// La función que hace el trabajo de una closure `async`.
+struct Job { func: I64; node: Node; ret: I64; flow: Flow; }
+fn Shifted(o: view Origin, k: view I64) -> Origin { return if o.Who < k then Origin(0, false) else Origin(o.Who - k + 1, o.Deep); }
+fn NameOf(params: view List<Param>, i: view I64) -> String { return if i == 0 then "self" else params[i - 1].name; }
+
+extend Lower {
+    pub fn ClosureOf(self: edit, c: edit Checker, x: view Closure, sig: view Expected, s: view Span) -> Result<Val, Diag> with no_io {
+        var bound: List<String> = [];
+        for p in x.Params {
+            edit bound.Push(p.Name.Name);
+        }
+        var seen = Free([], []);
+        NamesBlock(x.Body, edit bound, edit seen);
+        var free: List<Ident> = [];
+        for n in seen.free {
+            if self.Var(n.Name) >= 0 {
+                edit free.Push(n);
+            }
+        }
+        var list: List<ast.Capture> = [];
+        match x.Captures {
+            Some(l) => {
+                for n in free {
+                    var has = false;
+                    for y in l {
+                        has = has or y.Name.Name == n.Name;
+                    }
+                    if not has {
+                        return Err(self.Bad(n.Span, "NX-E1101", "la closure usa `{n.Name}` y no lo captura").With("añádelo a la lista: `fn [view {n.Name}]`"));
+                    }
+                }
+                list = l;
+            },
+            None => {
+                for n in free {
+                    edit list.Push(ast.Capture(CapKind.View, n));
+                }
+            }
+        }
+        var caps: List<Captured> = [];
+        var args: List<IArg> = [];
+        var kinds: List<VarKind> = [];
+        var modes: List<Mode> = [];
+        var calls = if x.IsAsync then Calls.Once else Calls.Many;
+        var heavy = false;
+        var back: List<Mounted> = [];
+        var looks: List<Look> = [];
+        for y in list {
+            let n = y.Name;
+            let i = self.Var(n.Name);
+            if i < 0 {
+                return Err(self.Bad(n.Span, "NX-E0101", "no existe la variable `{n.Name}`"));
+            }
+            let v = self.vars[i];
+            let p = At(v.local);
+            let scalar = c.Types.Scalar(v.Type);
+            self.at = n.Span;
+            var mode = CapMode.Own;
+            match y.Kind {
+                // Un escalar que no cambia se puede copiar sin que se note.
+                CapKind.View => {
+                    if not (scalar and v.kind == VarKind.Let) {
+                        self.CanRead(c, p, n.Span)?;
+                        mode = CapMode.Ref;
+                    }
+                },
+                CapKind.Edit => {
+                    edit self.CanEdit(edit c, p, n.Span)?;
+                    if calls == Calls.Many {
+                        calls = Calls.Edit;
+                    }
+                    mode = CapMode.Ref;
+                },
+                _ => {
+                    if not scalar and seen.gone.Contains(n.Name) {
+                        calls = Calls.Once;
+                    }
+                }
+            }
+            let row = mode == CapMode.Ref and self.RowAt(edit c, p);
+            if x.IsAsync and row { return Err(self.Bad(n.Span, "NX-E1205", "una fila de esta tabla no existe entera en memoria, y el trabajo la usaría después").With("dale una copia: `var fila = tabla.Row(i)`")); }
+            if mode == CapMode.Ref {
+                if y.Kind == CapKind.View {
+                    edit looks.Push(Look(-1, p, n.Span));
+                }
+                edit self.borrows.Push(Borrow(p, y.Kind == CapKind.Edit, lentTo));
+                // De una fila repartida en columnas captura una montada aparte.
+                if row {
+                    let l = edit self.Local(edit c, v.Type, true, None);
+                    edit self.Put(Inst.Gather(l, [p]));
+                    if y.Kind == CapKind.Edit { edit back.Push(Mounted(l, p)); }
+                    edit args.Push(IArg.Ref(At(l)));
+                } else { edit args.Push(IArg.Ref(p)); }
+            } else {
+                if y.Kind == CapKind.Copy and effects.Deep(edit c, v.Type) { heavy = true; }
+                let e = Expr(ExprKind.Name(n.Name), n.Span);
+                let w = edit self.Expr(edit c, if y.Kind == CapKind.Move and not scalar then Moved(e) else e, -1)?;
+                edit args.Push(IArg.Val(edit self.Held(edit c, w, true, n.Span)?));
+            }
+            edit caps.Push(Captured(n.Name, mode, v.Type));
+            edit kinds.Push(match y.Kind {
+                CapKind.Edit => {
+                    value: VarKind.Edit;
+                },
+                CapKind.View => {
+                    value: VarKind.View;
+                },
+                _ => {
+                    value: VarKind.Own;
+                }
+            });
+            edit modes.Push(if y.Kind == CapKind.Edit then Mode.Edit else Mode.View);
+        }
+        var params: List<Param> = [];
+        var given: List<Moded> = [];
+        for i in 0..<x.Params.Len() {
+            let p = x.Params[i];
+            var t = if i < sig.params.Len() then sig.params[i].Type else -1;
+            match p.Type {
+                Some(y) => {
+                    t = self.TypeOf(edit c, y)?;
+                },
+                None => {
+                    if t < 0 {
+                        return Err(self.Bad(p.Name.Span, "NX-E0113", "no sé de qué tipo es `{p.Name.Name}`").With("escríbelo: `{p.Name.Name}: {ModeName(p.Mode)} Tipo`"));
+                    }
+                }
+            }
+            edit params.Push(Param(p.Name.Name, p.Mode, t));
+            edit given.Push(Moded(p.Mode, t));
+        }
+        var ret = -1;
+        match x.Ret {
+            Some(t) => { ret = self.TypeOf(edit c, t)?; },
+            None => { if sig.ret >= 0 { ret = if x.IsAsync then (match c.Types.All[sig.ret] { Ty.Future(t, _, _) => { value: t; }, _ => { value: -1; } }) else sig.ret; } }
+        }
+        // En una `async`, su cuerpo es otra función: la que hace el trabajo.
+        var job: List<Job> = [];
+        if x.IsAsync {
+            let j = self.JobOf(edit c, x, caps, kinds, params, ret, s)?;
+            ret = j.ret;
+            edit job.Push(j);
+        }
+        let id = c.Closures.Len();
+        let func = c.Funcs.Len();
+        edit c.Funcs.Push([]);
+        edit c.Closures.Push(ClosureInfo(given, if ret < 0 then types.Unit else ret, caps, calls, heavy, func, None, if job.IsEmpty() then NoFlow() else job[0].flow));
+        let ct = edit c.Types.Add(Ty.Closure(id));
+        for y in looks { edit self.looks.Push(Look(id, y.place, y.at)); }
+        for y in back { edit self.held.Push(HeldRow(id, y.local, y.place)); }
+        if job.IsEmpty() { self.ClosureBody(edit c, x, id, ct, kinds, params, ret, s)?; } else { self.Starts(edit c, id, ct, job[0], s); }
+        for a in args {
+            edit self.ReleaseArg(a);
+        }
+        self.at = s;
+        let l = edit self.OwnedTmp(edit c, ct);
+        edit self.PutCall(edit c, Inst.MakeClosure(l, args), modes, NoFlow());
+        return Ok(TmpVal(ct, l));
+    }
+    fn ClosureBody(self: view, c: edit Checker, x: view Closure, id: view I64, ct: view I64, kinds: view List<VarKind>, params: view List<Param>, ret: view I64, s: view Span) -> Result<(), Diag> {
+        let caps = c.Closures[id].Caps;
+        let calls = c.Closures[id].Calls;
+        let func = c.Closures[id].Func;
+        let written = self.ClosureFlow(c, x, params, calls, ret >= 0 and IsFuture(c, ret))?;
+        var w = NewLower(c, self.module, self.env);
+        w.at = s;
+        w.ret = ret;
+        w.tainted = self.tainted;
+        edit w.Local(edit c, ct, true, None);
+        edit w.Params(edit c, params, false);
+        // Los nombres capturados quedan por debajo de los parámetros: estos ganan.
+        let own = w.vars;
+        w.vars = [];
+        for i in 0..<caps.Len() {
+            let n = caps[i].Name;
+            let t = caps[i].Type;
+            let kind = kinds[i];
+            let p = Place(0, [Proj.Field(i)]);
+            // La que se entrega al llamarla se lo lleva todo: es suyo, y lo suelta al acabar.
+            if calls == Calls.Once and kind == VarKind.Own {
+                let l = edit w.Local(edit c, t, false, Some(n));
+                edit w.Emit(edit c, if c.Types.Scalar(t) then Inst.Copy(l, p) else Inst.Take(l, p));
+                if w.NeedsDrop(edit c, t) {
+                    edit w.cleanup.Push(l);
+                }
+                edit w.vars.Push(Var(n, l, t, VarKind.Var));
+                continue;
+            }
+            let byValue = kind == VarKind.View and c.Types.Scalar(t);
+            let l = edit w.Local(edit c, t, not byValue, Some(n));
+            edit w.Emit(edit c, if byValue then Inst.Copy(l, p) else Inst.Ref(l, p));
+            if kind == VarKind.Edit and c.IsSlice(t) {
+                edit w.cutters.Push(l);
+            }
+            edit w.vars.Push(Var(n, l, t, if byValue then VarKind.Let else kind));
+        }
+        w.captured = w.vars.Len();
+        for v in own {
+            edit w.vars.Push(v);
+        }
+        for k in kinds {
+            edit w.facts.Looks.Push(k == VarKind.View);
+            edit w.facts.Edits.Push(k == VarKind.Edit);
+        }
+        match written {
+            Some(f) => {
+                var names = ["self"];
+                for p in params {
+                    edit names.Push(p.name);
+                }
+                w.facts.Said = Some(Said(f, f, names, false, s));
+            },
+            None => {}
+        }
+        let b = edit w.Body(edit c, x.Body, params.Len() + 1)?;
+        var f = b.func;
+        f.Name = "closure#{id}";
+        if self.env.Value.open { edit c.Drafts.Set(Node.Closure(id), b.draft); }
+        match x.With {
+            Some(y) => {
+                edit c.Promises.Push(Promise(Node.Closure(id), types.Mask(y.Items), Where.With(self.module, y)));
+                self.Keeps(edit c, y, id, ct);
+            },
+            None => {}
+        }
+        if w.changesOwn and calls == Calls.Many {
+            c.Closures[id].Calls = Calls.Edit;
+        }
+        c.Closures[id].Ret = f.Ret;
+        c.Closures[id].Flow = written.Or(b.flow);
+        c.Funcs[func] = [f];
+        return Ok(());
+    }
+    // Lo que dicen sus cláusulas, si tiene alguna. Sin ellas se sabe por su cuerpo.
+    fn ClosureFlow(self: view, c: view Checker, x: view Closure, params: view List<Param>, calls: view Calls, later: view Bool) -> Result<Option<Flow>, Diag> {
+        if x.Origins.From.IsNone() and x.Origins.Later.IsNone() and x.Origins.Retains.IsEmpty() { return Ok(None); }
+        var who = [collect.Who(Some("self"), if calls == Calls.Edit then Mode.Edit else Mode.View)];
+        for p in params { edit who.Push(collect.Who(Some(p.name), p.mode)); }
+        var f = collect.FlowFrom(c, x.Origins, who, later, self.module)?;
+        let nobody: List<Origin> = [];
+        if f.From.IsNone() { f.From = Some(nobody); }
+        if f.Later.IsNone() { f.Later = Some(nobody); }
+        return Ok(Some(f));
+    }
+    // Lo que el contrato de una closure promete de crearla, copiarla y soltarla.
+    fn Keeps(self: view, c: edit Checker, w: view With, id: view I64, ct: view I64) {
+        for o in w.Ops {
+            var to: List<Node> = [];
+            var bits: U64 = 0;
+            match o.Name.Name {
+                "create" => { if c.Closures[id].Heavy { bits = effects.Alloc; } },
+                "copy" => { if edit c.Copyable(ct) and effects.Deep(edit c, ct) { bits = effects.Alloc; } },
+                "drop" => { var seen: Map<I64, Bool> = NewMap(); bits = effects.Closing(edit c, ct, edit seen, edit to); },
+                _ => { continue; }
+            }
+            let y = With(o.Items, [], w.Span);
+            for n in to {
+                let made = match n { Node.Made(_) => { value: true; }, _ => { value: false; } };
+                if not (self.env.Value.open and made) { edit c.Promises.Push(Promise(n, types.Mask(o.Items), Where.With(self.module, y))); }
+            }
+            edit c.Promises.Push(Promise(Node.Bits(bits), types.Mask(o.Items), Where.With(self.module, y)));
+        }
+    }
+    // La función que hace el trabajo de una closure `async`: primero lo que capturó, y detrás sus parámetros. Su resultado va ya dentro de un
+    // `Future`.
+    fn JobOf(self: view, c: edit Checker, x: view Closure, caps: view List<Captured>, kinds: view List<VarKind>, params: view List<Param>, ret: view I64, s: view Span) -> Result<Job, Diag> {
+        let id = c.Closures.Len();
+        let func = c.Funcs.Len();
+        edit c.Funcs.Push([]);
+        // Se apunta como otra closure para poder preguntar qué hace.
+        edit c.Closures.Push(ClosureInfo([], types.Unit, [], Calls.Once, false, func, None, NoFlow()));
+        var w = NewLower(c, self.module, self.env);
+        w.at = s;
+        w.ret = ret;
+        w.tainted = self.tainted;
+        for i in 0..<caps.Len() {
+            let y = caps[i];
+            let l = edit w.Local(edit c, y.Type, y.Mode == CapMode.Ref, Some(y.Name));
+            let kind = if kinds[i] == VarKind.Own then VarKind.Var else if kinds[i] == VarKind.View and y.Mode == CapMode.Own then VarKind.Let else kinds[i];
+            if y.Mode == CapMode.Own and w.NeedsDrop(edit c, y.Type) { edit w.cleanup.Push(l); }
+            edit w.vars.Push(Var(y.Name, l, y.Type, kind));
+        }
+        w.captured = w.vars.Len();
+        edit w.Params(edit c, params, false);
+        let n = w.locals.Len();
+        w.task = edit w.Local(edit c, if ret < 0 then types.Unit else ret, false, None);
+        let b = edit w.Body(edit c, x.Body, n)?;
+        var f = b.func;
+        f.Name = "closure#{id}";
+        let t = f.Locals[n].Type;
+        c.Funcs[func] = [f];
+        let open = self.env.Value.open;
+        if open { edit c.Drafts.Set(Node.Closure(id), b.draft); }
+        match x.With { Some(y) => { super.Promised(edit c, y, Node.Closure(id), if open then -1 else func, self.module); }, None => {} }
+        var held = false;
+        var lends = false;
+        var given: List<Moded> = [];
+        for y in caps {
+            if y.Mode == CapMode.Ref or edit c.Lends(y.Type, false) or c.RegionIn(y.Type, -1) >= 0 { held = true; }
+            if y.Mode == CapMode.Ref or edit c.Lends(y.Type, open) { lends = true; }
+        }
+        for p in params {
+            if ByRef(c.Types, p.mode, p.Type) or edit c.Lends(p.Type, false) or c.RegionIn(p.Type, -1) >= 0 { held = true; }
+            edit given.Push(Moded(p.mode, p.Type));
+        }
+        // Lo que capturó pasa a ser de quien la llama: de la closure solo queda lo que tenía prestado.
+        let k = caps.Len();
+        var from: List<Origin> = if lends then [Origin(0, false)] else [];
+        for o in loans.Kept(edit c, given, open) { edit from.Push(Origin(o.Who + 1, o.Deep)); }
+        var later: List<Origin> = [];
+        for o in b.flow.Later.Or([]) { edit later.Push(Shifted(o, k)); }
+        var retains: List<Retained> = [];
+        for r in b.flow.Retains { edit retains.Push(Retained(Shifted(r.What, k), if r.In < k then 0 else r.In - k + 1)); }
+        var flow = Flow(Some(from), Some(later), retains);
+        match self.ClosureFlow(c, x, params, Calls.Many, true)? {
+            Some(said) => {
+                // `from` no hace falta decirlo; lo demás, si se escribe, tiene que estar entero.
+                match flow.Excess(Flow(flow.From, said.Later, said.Retains)) {
+                    Some(y) => {
+                        let what = match y {
+                            Excess.Retains(o, d) => { value: "retains({NameOf(params, o)}, in: {NameOf(params, d)})"; },
+                            Excess.Later(o) or Excess.From(o) => { value: "result_from({NameOf(params, o)})"; }
+                        };
+                        return Err(self.Bad(s, "NX-E1320", "falta algo en lo que dice esta closure: también hace `{what}`").With("escríbelo, o quita las cláusulas: en una closure se saben sin escribirlas"));
+                    },
+                    None => {}
+                }
+                flow.Later = said.Later;
+                flow.Retains = said.Retains;
+            },
+            None => {}
+        }
+        return Ok(Job(func, Node.Closure(id), edit c.Types.Add(Ty.Future(t, held, [])), flow));
+    }
+    // Lo que hace llamar a una closure `async`: pasar lo que tiene, y sus argumentos, al trabajo.
+    fn Starts(self: view, c: edit Checker, id: view I64, ct: view I64, job: view Job, s: view Span) {
+        let caps = c.Closures[id].Caps;
+        let params = c.Closures[id].Params;
+        let func = c.Closures[id].Func;
+        var w = NewLower(c, self.module, self.env);
+        w.at = s;
+        edit w.Local(edit c, ct, true, None);
+        var given: List<IArg> = [];
+        for p in params {
+            let r = ByRef(c.Types, p.Mode, p.Type);
+            let l = edit w.Local(edit c, p.Type, r, None);
+            edit given.Push(if r then IArg.Ref(At(l)) else IArg.Val(Opnd.Local(l)));
+        }
+        var args: List<IArg> = [];
+        var held: List<I64> = [];
+        for i in 0..<caps.Len() {
+            let p = Place(0, [Proj.Field(i)]);
+            let t = caps[i].Type;
+            edit held.Push(t);
+            if caps[i].Mode == CapMode.Ref { edit args.Push(IArg.Ref(p)); continue; }
+            let l = edit w.Tmp(edit c, t);
+            edit w.Put(if c.Types.Scalar(t) then Inst.Copy(l, p) else Inst.Take(l, p));
+            edit args.Push(IArg.Val(Opnd.Local(l)));
+        }
+        edit args.Append(given);
+        for p in params { edit held.Push(p.Type); }
+        let r = edit w.Tmp(edit c, job.ret);
+        edit w.Put(Inst.MakeFuture(r, job.func, args, -1));
+        edit w.Put(Inst.Ret(Opnd.Local(r)));
+        let f = Func("closure#{id}", params.Len() + 1, job.ret, w.locals, w.code, w.locs, -1, -1, -1);
+        if self.env.Value.open { var d = effects.NewDraft(); effects.OwnEffects(edit c, f, edit d); edit c.Drafts.Set(Node.Closure(id), d); }
+        c.Funcs[func] = [f];
+        c.Closures[id].Makes = Some(Makes(job.func, job.node, held));
+    }
+}

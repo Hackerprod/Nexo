@@ -32,7 +32,7 @@ struct Whose { func: I64; may: U64; }
 // Lo que hay en un tipo que no puede salir de su hilo, y por qué.
 struct Tied { Type: I64; why: String; }
 
-const hired: String = comptime "hace un trabajo recibido, y su tipo no lo promete: pídelo con `resume(…)` en `(Future<…> with {…})`";
+const hired: String = comptime "hace un trabajo recibido, y su tipo no lo promete: pídelo con `resume(…)` en `(Future<…> with {{…}})`";
 const ops: List<String> = comptime ["create", "resume", "cancel", "drop"];
 
 pub fn IsFuture(c: view Checker, t: view I64) -> Bool with no_io { return match c.Types.All[t] { Ty.Future(_, _, _) => { value: true; }, _ => { value: false; } }; }
@@ -238,7 +238,7 @@ extend Lower {
 
     // ---- Regiones ----
 
-    pub fn OpenCrew(self: edit, c: edit Checker, region: view I64, far: view Bool) with no_io {
+    pub fn OpenCrew(self: edit, c: edit Checker, reg: view I64, far: view Bool) with no_io {
         let g = c.Special.Group;
         let ids = edit c.MkList(types.Signed);
         let t = edit c.Types.Add(Ty.Adt(g, []));
@@ -247,7 +247,7 @@ extend Lower {
         let first = edit self.Put(Inst.MakeList(a, []));
         let second = edit self.Put(Inst.MakeStruct(l, [Opnd.Local(a)]));
         edit self.cleanup.Push(l);
-        edit self.crews.Push(Crew(region, l, first, second, far, false, self.marks.Len()));
+        edit self.crews.Push(Crew(reg, l, first, second, far, false, self.marks.Len()));
     }
     pub fn CloseCrew(self: edit, c: edit Checker) with no_io {
         let k = self.crews[self.crews.Len() - 1];
@@ -327,7 +327,7 @@ extend Lower {
     }
 }
 // Los de la región `r`, o los que no.
-pub fn SpawnedIn(all: view List<super.Spawned>, r: view I64, keep: view Bool) -> List<super.Spawned> with no_io { var out: List<super.Spawned> = []; for x in all { if (x.region == r) == keep { edit out.Push(x); } } return out; }
+pub fn SpawnedIn(all: view List<super.Spawned>, r: view I64, keep: view Bool) -> List<super.Spawned> with no_io { var out: List<super.Spawned> = []; for x in all { if (x.Region == r) == keep { edit out.Push(x); } } return out; }
 fn StaysHome(c: edit Checker, t: view I64, seen: edit List<I64>) -> Option<Tied> {
     if seen.Contains(t) { return None; }
     edit seen.Push(t);

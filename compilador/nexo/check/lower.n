@@ -21,7 +21,6 @@ use package.check.effects.{Lent as Owed, Node, Promise, Where};
 use package.check.foreign;
 use package.check.hooks.{Hook};
 use package.check.split;
-use self.closures.{Job};
 use self.raw.{IsLoose, IsTrusted, RawOf};
 use self.tasks.{Crew, IsFuture, Known, SpawnedIn};
 use extension self.closures.Lower;
@@ -36,7 +35,7 @@ pub mod raw;
 pub mod tasks;
 
 @derive(PartialEq)
-enum VarKind {
+pub enum VarKind {
     Let,
     Var,
     View,
@@ -47,21 +46,21 @@ enum VarKind {
     Region
 }
 
-struct Var {
+pub struct Var {
     name: String;
     local: I64;
     Type: I64;
     kind: VarKind;
 }
 
-struct Scope {
+pub struct Scope {
     marks: I64;
     vars: I64;
     cleanup: I64;
     borrows: I64;
 }
 
-struct Borrow {
+pub struct Borrow {
     place: Place;
     excl: Bool;
     why: String;
@@ -81,7 +80,7 @@ enum Absent {
 }
 
 // Destino de `value:`.
-struct Target {
+pub struct Target {
     Type: I64;
     want: I64;
     dst: I64;
@@ -92,7 +91,7 @@ struct Target {
 }
 
 // `Place`: un sitio que sigue siendo de otro. `Tmp`: un temporal propio, apuntado en `Cleanup`.
-enum Vk {
+pub enum Vk {
     Const(Value),
     Place(Place),
     Tmp(I64),
@@ -100,7 +99,7 @@ enum Vk {
 }
 
 // `Temp`: el sitio cuelga de un temporal, y se puede vaciar.
-struct Val {
+pub struct Val {
     Type: I64;
     k: Vk;
     temp: Bool;
@@ -122,7 +121,7 @@ struct Here {
     at: Span;
 }
 
-struct Before {
+pub struct Before {
     vars: I64;
     cleanup: I64;
     borrows: I64;
@@ -157,7 +156,7 @@ struct Sliced {
 }
 
 // Una vista recién hecha: dónde está (-1: lo que la da no termina), de qué lugar sale y si ese lugar acaba con la sentencia.
-struct Seen {
+pub struct Seen {
     at: I64;
     of: Place;
     temp: Bool;
@@ -185,13 +184,13 @@ struct Spot {
     Type: I64;
 }
 
-struct Expected {
+pub struct Expected {
     has: Bool;
     params: List<Moded>;
     ret: I64;
 }
 
-struct Param {
+pub struct Param {
     name: String;
     mode: Mode;
     Type: I64;
@@ -223,13 +222,13 @@ struct Bodied {
 }
 
 // Una fila entera prestada con `edit`: dónde se montó y su sitio, al que vuelve después de la llamada.
-struct Mounted {
+pub struct Mounted {
     local: I64;
     place: Place;
 }
 
 // Lo mismo, de la que capturó una closure.
-struct HeldRow {
+pub struct HeldRow {
     closure: I64;
     local: I64;
     place: Place;
@@ -242,8 +241,8 @@ struct Wrapped {
 }
 
 // Lo que una tarea tiene prestado hasta que acabe su región.
-struct Spawned {
-    region: I64;
+pub struct Spawned {
+    Region: I64;
     borrow: Borrow;
 }
 
@@ -338,7 +337,7 @@ fn NewLower(c: view Checker, module: view I64, env: view Shared<Generic>) -> Low
 fn NoEnv() -> Shared<Generic> {
     return Shared(Generic([], 0, [], false));
 }
-fn Math(a: view I64, b: view I64) -> I64 { return if a >= 0 then a else b; }
+fn Either(a: view I64, b: view I64) -> I64 { return if a >= 0 then a else b; }
 
 fn IntVal(n: view I64) -> Opnd {
     return Opnd.Const(Value.Int(ir.Whole(n)));
@@ -1072,7 +1071,7 @@ struct Slot {
     kind: VarKind;
 }
 
-struct Named2 {
+pub struct Named2 {
     name: Ident;
     mode: Mode;
 }
@@ -1382,90 +1381,6 @@ fn Put(ps: view List<Pt>, i: view I64, x: view Pt) -> List<Pt> {
     out[i] = x;
     return out;
 }
-    // Como `Put`, y además lleva la cuenta de las filas de las tablas y devuelve a su sitio las que se montaron para una llamada.
-    fn Emit(self: edit, c: edit Checker, i: view Inst) -> I64 {
-        if c.Special.Table < 0 { return edit self.Put(i); }
-        var back: List<Mounted> = [];
-        match i {
-            Inst.Ref(l, p) => { if self.RowAt(edit c, p) { edit self.rows.Push(l); } },
-            Inst.Peek(l, p) => { if (self.Naming(edit c, p)).all { edit self.allRows.Push(l); } },
-            Inst.Call(_, _, a) or Inst.CallExt(_, _, a) or Inst.CallC(_, _, a) => {
-                for x in a { match x { IArg.Ref(p) => { if p.Proj.IsEmpty() { for y in self.lent { if y.local == p.Base { edit back.Push(y); break; } } } }, _ => {} } }
-                if not self.held.IsEmpty() {
-                    let ts = self.ArgTypes(edit c, a);
-                    for h in self.held { for t in ts { if c.Carries(t, h.closure) { edit back.Push(Mounted(h.local, h.place)); break; } } }
-                }
-            },
-            _ => {}
-        }
-        let at = edit self.Put(i);
-        for y in back { edit self.Put(Inst.Scatter([y.place], y.local)); }
-        return at;
-    }
-    // De qué tipo es cada argumento, también el que se prestó como `dyn`.
-    fn ArgTypes(self: view, c: edit Checker, a: view List<IArg>) -> List<I64> {
-        var out: List<I64> = [];
-        for x in a {
-            match x {
-                IArg.Ref(p) => {
-                    var t = -1;
-                    for w in self.wrapped { if t < 0 and w.local == p.Base { t = w.Type; } }
-                    edit out.Push(if t >= 0 then t else PlaceType(edit c, self.locals, p));
-                },
-                IArg.Val(o) => { edit out.Push(match o { Opnd.Local(l) => { value: self.locals[l].Type; }, _ => { value: types.Unit; } }); }
-            }
-        }
-        return out;
-    }
-    fn Naming(self: view, c: edit Checker, p: view Place) -> Rows {
-        if c.Special.Table < 0 { return Rows(false, false); }
-        var r = Rows(self.allRows.Contains(p.Base), self.rows.Contains(p.Base));
-        var t = self.locals[p.Base].Type;
-        for x in p.Proj { r = Rows(not r.all and not r.one and not (split.Columns(edit c, t)).IsEmpty(), r.all); t = InsideType(edit c, t, x); }
-        return r;
-    }
-    fn RowAt(self: view, c: edit Checker, p: view Place) -> Bool { return (self.Naming(edit c, p)).one; }
-    fn IsMounted(self: view, l: view I64) -> Bool { for x in self.lent { if x.local == l { return true; } } return false; }
-    // ¿Es una lista de una región? El tipo de la lista que lleva dentro, o -1.
-    fn Regional(self: view, c: edit Checker, t: view I64) -> I64 { let a = c.Types.Adt(t); return if a >= 0 and a == c.Special.Regional then edit c.MkList((c.Types.Args(t))[0]) else -1; }
-    fn IsRows(self: view, c: view Checker, t: view I64) -> Bool { let a = c.Types.Adt(t); return a >= 0 and a == c.Special.Table; }
-    // La tabla, mientras una guarda la tiene entera.
-    fn IsWhole(self: view, c: view Checker, t: view I64) -> Bool { let a = c.Types.Adt(t); return a >= 0 and a == c.Special.View; }
-    // La lista que lleva dentro una tabla o una lista de región.
-    fn ListIn(self: edit, c: edit Checker, v: view Val) -> Val {
-        if not c.Special.Has(c.Types.Adt(v.Type)) { return v; }
-        let t = edit c.MkList((c.Types.Args(v.Type))[0]);
-        return Val(t, Vk.Place(Inside(self.ToPlace(edit c, v), Proj.Field(0))), v.temp);
-    }
-    // Un valor que cuelga de una región abierta aquí (desde la número `from`) no sale de ella.
-    fn Stays(self: view, c: view Checker, t: view I64, from: view I64, s: view Span) -> Result<(), Diag> {
-        if from >= self.regions.Len() { return Ok(()); }
-        let k = c.RegionIn(t, self.regions[from] - 1);
-        if k < 0 or not self.regions.Contains(k) { return Ok(()); }
-        return Err(self.Bad(s, "NX-E1104", "esto vive en la región `{c.Regions[k - 1]}`, que acaba antes").With("saca una copia con `ToList()`, o usa una región que dure más"));
-    }
-    fn NoLocked(self: view, c: edit Checker, t: view I64, s: view Span) -> Result<(), Diag> {
-        if not loans.LocksLoan(edit c, t) { return Ok(()); }
-        return Err(self.Bad(s, "NX-E1104", "lo que hay en un `Mutex` o en un canal puede durar más que esta función, y esto tiene algo prestado de ella").With("captura con `copy` o `move`"));
-    }
-    // Una fila de una tabla por columnas se monta para la llamada: nadie se la puede quedar.
-    fn NoRows(self: view, c: edit Checker, a: view List<IArg>, flow: view Flow, ret: view I64, s: view Span) -> Result<(), Diag> {
-        if c.Special.Table < 0 { return Ok(()); }
-        var kept: List<Origin> = [];
-        if edit c.Lends(ret, self.env.Value.open) { edit kept.Append(flow.From.Or([])); edit kept.Append(flow.Later.Or([])); }
-        for r in flow.Retains { edit kept.Push(r.What); }
-        for o in kept {
-            if not o.Deep or o.Who >= a.Len() { continue; }
-            match a[o.Who] { IArg.Ref(p) => { if self.RowAt(edit c, p) or p.Proj.IsEmpty() and self.IsMounted(p.Base) { return Err(self.Bad(s, "NX-E1318", "una fila de esta tabla no existe entera en memoria, y lo que da esta llamada la tendría prestada").With("dale una copia: `var fila = tabla.Row(i)`")); } }, _ => {} }
-        }
-        return Ok(());
-    }
-    // Las regiones de las que cuelga lo que se entrega. -1: una que no se abrió aquí.
-    fn RegionsOf(self: view, c: view Checker, a: view List<IArg>) -> List<I64> {
-        var out: List<I64> = [];
-        for x in a { match x { IArg.Val(o) => { match o { Opnd.Local(l) => { let k = c.RegionIn(self.locals[l].Type, -1); if k >= 0 { edit out.Push(if k > 0 then self.RegionLocal(c, k) else -1); } }, _ => {} } }, _ => {} } }
-        return out;
-    }
 
 // ---- Lugares, tipos y llamadas ----
 
@@ -1940,6 +1855,90 @@ extend Lower {
         edit self.locs.Push(Loc(self.file, self.at.Start, self.at.End));
         return self.code.Len() - 1;
     }
+    // Como `Put`, y además lleva la cuenta de las filas de las tablas y devuelve a su sitio las que se montaron para una llamada.
+    fn Emit(self: edit, c: edit Checker, i: view Inst) -> I64 {
+        if c.Special.Table < 0 { return edit self.Put(i); }
+        var back: List<Mounted> = [];
+        match i {
+            Inst.Ref(l, p) => { if self.RowAt(edit c, p) { edit self.rows.Push(l); } },
+            Inst.Peek(l, p) => { if (self.Naming(edit c, p)).all { edit self.allRows.Push(l); } },
+            Inst.Call(_, _, a) or Inst.CallExt(_, _, a) or Inst.CallC(_, _, a) => {
+                for x in a { match x { IArg.Ref(p) => { if p.Proj.IsEmpty() { for y in self.lent { if y.local == p.Base { edit back.Push(y); break; } } } }, _ => {} } }
+                if not self.held.IsEmpty() {
+                    let ts = self.ArgTypes(edit c, a);
+                    for h in self.held { for t in ts { if c.Carries(t, h.closure) { edit back.Push(Mounted(h.local, h.place)); break; } } }
+                }
+            },
+            _ => {}
+        }
+        let at = edit self.Put(i);
+        for y in back { edit self.Put(Inst.Scatter([y.place], y.local)); }
+        return at;
+    }
+    // De qué tipo es cada argumento, también el que se prestó como `dyn`.
+    fn ArgTypes(self: view, c: edit Checker, a: view List<IArg>) -> List<I64> {
+        var out: List<I64> = [];
+        for x in a {
+            match x {
+                IArg.Ref(p) => {
+                    var t = -1;
+                    for w in self.wrapped { if t < 0 and w.local == p.Base { t = w.Type; } }
+                    edit out.Push(if t >= 0 then t else PlaceType(edit c, self.locals, p));
+                },
+                IArg.Val(o) => { edit out.Push(match o { Opnd.Local(l) => { value: self.locals[l].Type; }, _ => { value: types.Unit; } }); }
+            }
+        }
+        return out;
+    }
+    fn Naming(self: view, c: edit Checker, p: view Place) -> Rows {
+        if c.Special.Table < 0 { return Rows(false, false); }
+        var r = Rows(self.allRows.Contains(p.Base), self.rows.Contains(p.Base));
+        var t = self.locals[p.Base].Type;
+        for x in p.Proj { r = Rows(not r.all and not r.one and not (split.Columns(edit c, t)).IsEmpty(), r.all); t = InsideType(edit c, t, x); }
+        return r;
+    }
+    fn RowAt(self: view, c: edit Checker, p: view Place) -> Bool { return (self.Naming(edit c, p)).one; }
+    fn IsMounted(self: view, l: view I64) -> Bool { for x in self.lent { if x.local == l { return true; } } return false; }
+    // ¿Es una lista de una región? El tipo de la lista que lleva dentro, o -1.
+    fn Regional(self: view, c: edit Checker, t: view I64) -> I64 { let a = c.Types.Adt(t); return if a >= 0 and a == c.Special.Regional then edit c.MkList((c.Types.Args(t))[0]) else -1; }
+    fn IsRows(self: view, c: view Checker, t: view I64) -> Bool { let a = c.Types.Adt(t); return a >= 0 and a == c.Special.Table; }
+    // La tabla, mientras una guarda la tiene entera.
+    fn IsWhole(self: view, c: view Checker, t: view I64) -> Bool { let a = c.Types.Adt(t); return a >= 0 and a == c.Special.View; }
+    // La lista que lleva dentro una tabla o una lista de región.
+    fn ListIn(self: edit, c: edit Checker, v: view Val) -> Val {
+        if not c.Special.Has(c.Types.Adt(v.Type)) { return v; }
+        let t = edit c.MkList((c.Types.Args(v.Type))[0]);
+        return Val(t, Vk.Place(Inside(edit self.ToPlace(edit c, v), Proj.Field(0))), v.temp);
+    }
+    // Un valor que cuelga de una región abierta aquí (desde la número `from`) no sale de ella.
+    fn Stays(self: view, c: view Checker, t: view I64, from: view I64, s: view Span) -> Result<(), Diag> {
+        if from >= self.regions.Len() { return Ok(()); }
+        let k = c.RegionIn(t, self.regions[from] - 1);
+        if k < 0 or not self.regions.Contains(k) { return Ok(()); }
+        return Err(self.Bad(s, "NX-E1104", "esto vive en la región `{c.Regions[k - 1]}`, que acaba antes").With("saca una copia con `ToList()`, o usa una región que dure más"));
+    }
+    fn NoLocked(self: view, c: edit Checker, t: view I64, s: view Span) -> Result<(), Diag> {
+        if not loans.LocksLoan(edit c, t) { return Ok(()); }
+        return Err(self.Bad(s, "NX-E1104", "lo que hay en un `Mutex` o en un canal puede durar más que esta función, y esto tiene algo prestado de ella").With("captura con `copy` o `move`"));
+    }
+    // Una fila de una tabla por columnas se monta para la llamada: nadie se la puede quedar.
+    fn NoRows(self: view, c: edit Checker, a: view List<IArg>, flow: view Flow, ret: view I64, s: view Span) -> Result<(), Diag> {
+        if c.Special.Table < 0 { return Ok(()); }
+        var kept: List<Origin> = [];
+        if edit c.Lends(ret, self.env.Value.open) { edit kept.Append(flow.From.Or([])); edit kept.Append(flow.Later.Or([])); }
+        for r in flow.Retains { edit kept.Push(r.What); }
+        for o in kept {
+            if not o.Deep or o.Who >= a.Len() { continue; }
+            match a[o.Who] { IArg.Ref(p) => { if self.RowAt(edit c, p) or p.Proj.IsEmpty() and self.IsMounted(p.Base) { return Err(self.Bad(s, "NX-E1318", "una fila de esta tabla no existe entera en memoria, y lo que da esta llamada la tendría prestada").With("dale una copia: `var fila = tabla.Row(i)`")); } }, _ => {} }
+        }
+        return Ok(());
+    }
+    // Las regiones de las que cuelga lo que se entrega. -1: una que no se abrió aquí.
+    fn RegionsOf(self: view, c: view Checker, a: view List<IArg>) -> List<I64> {
+        var out: List<I64> = [];
+        for x in a { match x { IArg.Val(o) => { match o { Opnd.Local(l) => { let k = c.RegionIn(self.locals[l].Type, -1); if k >= 0 { edit out.Push(if k > 0 then self.RegionLocal(c, k) else -1); } }, _ => {} } }, _ => {} } }
+        return out;
+    }
     // La variable a la que acaba llevando un puntero, si se sabe.
     fn Root(self: view, from: view I64) -> I64 {
         var l = from;
@@ -1959,7 +1958,7 @@ extend Lower {
         edit self.edited.Push(p.Base);
         if not self.RowAt(edit c, p) { return IArg.Ref(p); }
         let t = PlaceType(edit c, self.locals, p);
-        let l = self.Local(edit c, t, true, None);
+        let l = edit self.Local(edit c, t, true, None);
         edit self.Put(Inst.Gather(l, [p]));
         edit self.lent.Push(Mounted(l, p));
         return IArg.Ref(At(l));
@@ -1988,7 +1987,7 @@ extend Lower {
     // Emite una llamada, y apunta qué hace con lo que tienen prestado sus argumentos.
     fn PutCall(self: edit, c: edit Checker, i: view Inst, modes: view List<Mode>, flow: view Flow) -> I64 {
         let regions: List<I64> = match i { Inst.MakeFuture(_, _, a, _) => { value: self.RegionsOf(c, a); }, _ => { value: []; } };
-        let at = self.Emit(edit c, i);
+        let at = edit self.Emit(edit c, i);
         edit self.facts.Sent.Set(at, Sent(modes, flow, regions));
         return at;
     }
@@ -2400,14 +2399,14 @@ extend Lower {
                 Ok(_) => {},
                 Err(e) => {
                     edit self.Missed(edit c, e)?;
-                    self.Skip(edit c, s, before);
+                    edit self.Skip(edit c, s, before);
                     edit self.CutMarks(marks);
                     // Las regiones que abrió ya no están, ni sus tareas.
                     var crews: List<Crew> = [];
                     for x in self.crews { if self.regions.Contains(x.Region) { edit crews.Push(x); } }
                     self.crews = crews;
                     var spawned: List<Spawned> = [];
-                    for x in self.spawned { if self.regions.Contains(x.region) { edit spawned.Push(x); } }
+                    for x in self.spawned { if self.regions.Contains(x.Region) { edit spawned.Push(x); } }
                     self.spawned = spawned;
                 }
             }
@@ -2538,7 +2537,7 @@ extend Lower {
                             return Ok(());
                         }
                         self.Stays(c, y.Type, 0, x.Span)?;
-                        o = self.Own(edit c, y, x.Span)?;
+                        o = edit self.Own(edit c, y, x.Span)?;
                     }
                 }
                 self.at = s.Span;
@@ -2561,12 +2560,12 @@ extend Lower {
                 }
                 let had = self.targets[k].Type;
                 let want = if had >= 0 then had else self.targets[k].want;
-                var v = self.Expr(edit c, e, want)?;
+                var v = edit self.Expr(edit c, e, want)?;
                 if v.Type == types.Never {
                     edit self.EndTemps(cm);
                     return Ok(());
                 }
-                if want >= 0 and c.IsDyn(want) { v = self.Fit(edit c, v, want, e.Span)?; }
+                if want >= 0 and c.IsDyn(want) { v = edit self.Fit(edit c, v, want, e.Span)?; }
                 let t = if had >= 0 then had else v.Type;
                 if had >= 0 and v.Type != t {
                     return Err(self.Bad(e.Span, "NX-E1303", "esta rama entrega `{c.Name(v.Type)}` y la anterior `{c.Name(t)}`").With("las dos ramas entregan el mismo tipo"));
@@ -2691,7 +2690,7 @@ extend Lower {
                 Drop(edit self.Match(edit c, e, arms, s.Span, false, -1)?);
             },
             StmtKind.Region(name, capacity, executor, body) => {
-                self.RegionStmt(edit c, s.Span, name, capacity, match executor { Some(e) => { value: e.Name == "migrable"; }, None => { value: false; } }, body)?;
+                edit self.RegionStmt(edit c, s.Span, name, capacity, match executor { Some(e) => { value: e.Name == "migrable"; }, None => { value: false; } }, body)?;
             },
             StmtKind.Guard(v, name, body) => {
                 edit self.GuardStmt(edit c, v, name, body)?;
@@ -2849,16 +2848,16 @@ extend Lower {
             _ => {}
         }
         if what != "PrepareUnique" and what != "Lock" { return Err(self.NoGuard(v.Span)); }
-        let x = self.PlaceExpr(edit c, on[0], true)?;
-        if what == "Lock" { return self.LockStmt(edit c, x, v.Span, given, name, body); }
+        let x = edit self.PlaceExpr(edit c, on[0], true)?;
+        if what == "Lock" { return edit self.LockStmt(edit c, x, v.Span, given, name, body); }
         let a = c.Types.Adt(x.Type);
         let shared = a >= 0 and a == c.Shared;
         if not shared and not self.IsRows(c, x.Type) { return Err(self.NoGuard(v.Span)); }
         if not given.IsEmpty() { return Err(self.Bad(v.Span, "NX-E0111", "`PrepareUnique` no lleva argumentos")); }
         let args = c.Types.Args(x.Type);
         let temp = x.temp or not IsPlace(x);
-        var p = self.ToPlace(edit c, x);
-        if not temp { self.CanEdit(edit c, p, on[0].Span)?; }
+        var p = edit self.ToPlace(edit c, x);
+        if not temp { edit self.CanEdit(edit c, p, on[0].Span)?; }
         let sc = edit self.PushScope();
         edit self.borrows.Push(Borrow(p, true, "una vista exclusiva lo tiene entero hasta el final de su `with`"));
         self.at = v.Span;
@@ -2868,40 +2867,40 @@ extend Lower {
             edit self.Put(Inst.Unique(p));
             p = Inside(p, Proj.Field(0));
         }
-        let l = self.Local(edit c, t, true, Some(name.Name));
-        self.Emit(edit c, Inst.Ref(l, p));
+        let l = edit self.Local(edit c, t, true, Some(name.Name));
+        edit self.Emit(edit c, Inst.Ref(l, p));
         edit self.vars.Push(Var(name.Name, l, t, VarKind.Edit));
-        self.Block(edit c, body)?;
+        edit self.Block(edit c, body)?;
         edit self.PopScope(sc);
         return Ok(());
     }
     // `region r(capacidad) { … }`.
     fn RegionStmt(self: edit, c: edit Checker, s: view Span, name: view Ident, capacity: view Expr, far: view Bool, body: view Block) -> Result<(), Diag> {
         if self.item >= 0 { return Err(self.Bad(s, "NX-E0006", "un generador todavía no puede abrir una región").With("ábrela en quien lo recorre")); }
-        let v = self.Expr(edit c, capacity, types.Signed)?;
+        let v = edit self.Expr(edit c, capacity, types.Signed)?;
         self.Expect(edit c, v, types.Signed, capacity.Span)?;
-        let bytes = self.Scalar(edit c, v);
+        let bytes = edit self.Scalar(edit c, v);
         edit c.Regions.Push(name.Name);
         let id = c.Regions.Len();
         let t = edit c.Types.Add(Ty.Region(id));
         let sc = edit self.PushScope();
         self.at = capacity.Span;
-        let l = self.Local(edit c, t, false, Some(name.Name));
+        let l = edit self.Local(edit c, t, false, Some(name.Name));
         edit self.Put(Inst.OpenRegion(l, bytes));
         edit self.cleanup.Push(l);
         edit self.vars.Push(Var(name.Name, l, t, VarKind.Region));
         edit self.regions.Push(id);
         let isAsync = self.task >= 0;
-        if isAsync { self.OpenCrew(edit c, id, far); }
+        if isAsync { edit self.OpenCrew(edit c, id, far); }
         let inner = edit self.PushScope();
-        self.Stmts(edit c, body)?;
+        edit self.Stmts(edit c, body)?;
         self.at = Ending(body);
         // Sus tareas pueden estar usando lo que se declaró aquí dentro.
         if isAsync and not self.dead { let g = self.crews[self.crews.Len() - 1].Local; edit self.Put(Inst.Drop(At(g))); }
         edit self.PopScope(inner);
         edit self.regions.Pop();
         edit self.PopScope(sc);
-        if isAsync { self.CloseCrew(edit c); }
+        if isAsync { edit self.CloseCrew(edit c); }
         return Ok(());
     }
     // Lo que se presta para cambiarlo no se queda abierto mientras otros avanzan.
@@ -3058,9 +3057,9 @@ extend Lower {
             v = edit self.PlaceExpr(edit c, src, true)?;
         }
         if edits and self.IsRows(c, v.Type) { return Err(self.Bad(iter.Span, "NX-E0105", "para cambiar las filas de una tabla hace falta tenerla entera").With("`with tabla.PrepareUnique() as v {{ for edit fila in v {{ … }} }}`")); }
-        v = self.ListIn(edit c, v);
+        v = edit self.ListIn(edit c, v);
         let ty = v.Type;
-        var pl = self.ToPlace(edit c, v);
+        var pl = edit self.ToPlace(edit c, v);
         let e = c.Items(ty);
         if e >= 0 {
             if edits and not part {
@@ -3439,11 +3438,11 @@ extend Lower {
                 return Ok(Val(ty, Vk.Place(p), v.temp));
             },
             ExprKind.Index(b, i) => {
-                var v = self.PlaceExpr(edit c, b[0], snapshot or HasEffects(i[0]))?;
+                var v = edit self.PlaceExpr(edit c, b[0], snapshot or HasEffects(i[0]))?;
                 if v.Type == types.Never {
                     return Ok(v);
                 }
-                if self.Regional(edit c, v.Type) >= 0 { v = self.ListIn(edit c, v); }
+                if self.Regional(edit c, v.Type) >= 0 { v = edit self.ListIn(edit c, v); }
                 var el = c.Items(v.Type);
                 if el < 0 {
                     let tr = c.Lang.Index;
@@ -3472,7 +3471,7 @@ extend Lower {
                             if v.Type == types.Never {
                                 return Ok(v);
                             }
-                            return self.MethodOn(edit c, v, b[0], n, [], args, e, -1, Mode.View, None, snapshot);
+                            return edit self.MethodOn(edit c, v, b[0], n, [], args, e, -1, Mode.View, None, snapshot);
                         },
                         _ => {}
                     }
@@ -3503,9 +3502,9 @@ extend Lower {
     }
     // El elemento `i` de la lista `v`.
     fn Element(self: edit, c: edit Checker, v: view Val, i: view Expr, snapshot: view Bool) -> Result<Val, Diag> {
-        let el = Math(c.Items(v.Type), RawOf(c, v.Type));
-        let p = self.ToPlace(edit c, v);
-        let x = self.Expr(edit c, i, types.Signed)?;
+        let el = Either(c.Items(v.Type), RawOf(c, v.Type));
+        let p = edit self.ToPlace(edit c, v);
+        let x = edit self.Expr(edit c, i, types.Signed)?;
         edit self.Expect(edit c, x, types.Signed, i.Span)?;
         if x.Type == types.Never {
             return Ok(x);
@@ -3649,7 +3648,8 @@ extend Lower {
                     if self.IsWhole(c, v.Type) { return Err(self.Bad(s, "NX-E1104", "la vista exclusiva `{self.Called(p.Base)}` no sale de su `with`").With("pásala con `edit` a quien trabaje con ella")); }
                     // Quien lo escribió dijo cómo se copia: falta que se copie lo que guarda.
                     let own = c.Types.Adt(v.Type);
-                    let why = if own >= 0 and c.Adts[own].Storage.IsSome() then ": guarda valores de `{c.Name(edit c.Lacks(v.Type, Cap.Copy))}`, que no se copian" else "";
+                    let lacks = edit c.Lacks(v.Type, Cap.Copy);
+                    let why = if own >= 0 and c.Adts[own].Storage.IsSome() then ": guarda valores de `{c.Name(lacks)}`, que no se copian" else "";
                     var fields = true;
                     for x in p.Proj {
                         match x {
@@ -3682,9 +3682,11 @@ extend Lower {
         if v.Type == t or v.Type == types.Never or t == types.Never and self.tainted {
             return Ok(());
         }
-        match c.Types.All[v.Type] {
+        let have = c.Types.All[v.Type];
+        let wanted = c.Types.All[t];
+        match have {
             Ty.Future(x, lent, _) => {
-                match c.Types.All[t] {
+                match wanted {
                     Ty.Future(y, may, want) => {
                         if x == y {
                             // Uno que no depende de nadie vale donde se espera uno que podría. Al revés no, salvo en la biblioteca de tareas, que
@@ -3745,7 +3747,7 @@ extend Lower {
             if bound { match v.k { Vk.Tmp(l) => { self.locals[l].Type = t; Drop(edit self.futures.Remove(l)); return Ok(Val(t, v.k, v.temp)); }, _ => {} } }
             return Ok(v);
         }
-        return self.ToDyn(edit c, v, t, s);
+        return edit self.ToDyn(edit c, v, t, s);
     }
     fn Fitted(self: edit, c: edit Checker, e: view Expr, t: view I64) -> Result<Val, Diag> {
         let v = edit self.Expr(edit c, e, t)?;
@@ -3960,7 +3962,7 @@ extend Lower {
                 return edit self.TryOf(edit c, x[0], e, want);
             },
             ExprKind.Await(x) => {
-                return self.Await(edit c, x[0], e, want);
+                return edit self.Await(edit c, x[0], e, want);
             },
             ExprKind.Neg(x) => {
                 match x[0].Kind {
@@ -4022,7 +4024,8 @@ extend Lower {
                 return edit self.Match(edit c, x[0], arms, e.Span, true, want);
             },
             ExprKind.Closure(x) => {
-                return self.ClosureOf(edit c, x[0], self.DynSig(edit c, want), e.Span);
+                let sig = self.DynSig(edit c, want);
+                return edit self.ClosureOf(edit c, x[0], sig, e.Span);
             }
         }
     }
@@ -4107,7 +4110,7 @@ extend Lower {
                             let last = p.Proj[p.Proj.Len() - 1];
                             var q = p;
                             edit q.Proj.Pop();
-                            if (match last { Proj.Index(_) => { value: true; }, _ => { value: false; } }) and RawOf(c, PlaceType(edit c, self.locals, q)) >= 0 { return Err(self.Bad(s, "NX-E0006", "no se puede sacar así un valor de un bloque").With("usa `mem.Take(edit bloque, i)`, que deja el sitio vacío, o `Replace(edit bloque[i], nuevo)`")); }
+                            if (match last { Proj.Index(_) => { value: true; }, _ => { value: false; } }) and self.IsRaw(edit c, q) { return Err(self.Bad(s, "NX-E0006", "no se puede sacar así un valor de un bloque").With("usa `mem.Take(edit bloque, i)`, que deja el sitio vacío, o `Replace(edit bloque[i], nuevo)`")); }
                             return Err(self.Bad(s, "NX-E0006", "no se puede sacar así un elemento de una lista").With("usa `Pop`, `Replace(edit xs[i], nuevo)` o copia el elemento"));
                         }
                     }
@@ -4144,7 +4147,7 @@ extend Lower {
                         _ => {}
                     }
                 }
-                let l = self.OwnedTmp(edit c, v.Type);
+                let l = edit self.OwnedTmp(edit c, v.Type);
                 self.at = s;
                 if p.Proj.IsEmpty() {
                     match self.futures.Get(p.Base) { Some(k) => { edit self.futures.Set(l, k); match self.carries.Get(p.Base) { Some(x) => { edit self.carries.Set(l, x); }, None => {} } }, None => {} }
@@ -5894,233 +5897,7 @@ extend Lower {
     }
 
     // ---- Closures ----
-
-    fn ClosureOf(self: edit, c: edit Checker, x: view Closure, sig: view Expected, s: view Span) -> Result<Val, Diag> {
-        if x.IsAsync {
-            return Err(c.Outside(self.module, s, "closure `async`"));
-        }
-        var bound: List<String> = [];
-        for p in x.Params {
-            edit bound.Push(p.Name.Name);
-        }
-        var seen = Free([], []);
-        NamesBlock(x.Body, edit bound, edit seen);
-        var free: List<Ident> = [];
-        for n in seen.free {
-            if self.Var(n.Name) >= 0 {
-                edit free.Push(n);
-            }
-        }
-        var list: List<ast.Capture> = [];
-        match x.Captures {
-            Some(l) => {
-                for n in free {
-                    var has = false;
-                    for y in l {
-                        has = has or y.Name.Name == n.Name;
-                    }
-                    if not has {
-                        return Err(self.Bad(n.Span, "NX-E1101", "la closure usa `{n.Name}` y no lo captura").With("añádelo a la lista: `fn [view {n.Name}]`"));
-                    }
-                }
-                list = l;
-            },
-            None => {
-                for n in free {
-                    edit list.Push(ast.Capture(CapKind.View, n));
-                }
-            }
-        }
-        var caps: List<Captured> = [];
-        var args: List<IArg> = [];
-        var kinds: List<VarKind> = [];
-        var modes: List<Mode> = [];
-        var calls = Calls.Many;
-        var looks: List<Look> = [];
-        for y in list {
-            let n = y.Name;
-            let i = self.Var(n.Name);
-            if i < 0 {
-                return Err(self.Bad(n.Span, "NX-E0101", "no existe la variable `{n.Name}`"));
-            }
-            let v = self.vars[i];
-            let p = At(v.local);
-            let scalar = c.Types.Scalar(v.Type);
-            self.at = n.Span;
-            var mode = CapMode.Own;
-            match y.Kind {
-                // Un escalar que no cambia se puede copiar sin que se note.
-                CapKind.View => {
-                    if not (scalar and v.kind == VarKind.Let) {
-                        self.CanRead(c, p, n.Span)?;
-                        mode = CapMode.Ref;
-                    }
-                },
-                CapKind.Edit => {
-                    edit self.CanEdit(edit c, p, n.Span)?;
-                    if calls == Calls.Many {
-                        calls = Calls.Edit;
-                    }
-                    mode = CapMode.Ref;
-                },
-                _ => {
-                    if not scalar and seen.gone.Contains(n.Name) {
-                        calls = Calls.Once;
-                    }
-                }
-            }
-            if mode == CapMode.Ref {
-                if y.Kind == CapKind.View {
-                    edit looks.Push(Look(-1, p, n.Span));
-                }
-                edit self.borrows.Push(Borrow(p, y.Kind == CapKind.Edit, lentTo));
-                edit args.Push(IArg.Ref(p));
-            } else {
-                let e = Expr(ExprKind.Name(n.Name), n.Span);
-                let w = edit self.Expr(edit c, if y.Kind == CapKind.Move and not scalar then Moved(e) else e, -1)?;
-                edit args.Push(IArg.Val(edit self.Held(edit c, w, true, n.Span)?));
-            }
-            edit caps.Push(Captured(n.Name, mode, v.Type));
-            edit kinds.Push(match y.Kind {
-                CapKind.Edit => {
-                    value: VarKind.Edit;
-                },
-                CapKind.View => {
-                    value: VarKind.View;
-                },
-                _ => {
-                    value: VarKind.Own;
-                }
-            });
-            edit modes.Push(if y.Kind == CapKind.Edit then Mode.Edit else Mode.View);
-        }
-        var params: List<Param> = [];
-        var given: List<Moded> = [];
-        for i in 0..<x.Params.Len() {
-            let p = x.Params[i];
-            var t = if i < sig.params.Len() then sig.params[i].Type else -1;
-            match p.Type {
-                Some(y) => {
-                    t = self.TypeOf(edit c, y)?;
-                },
-                None => {
-                    if t < 0 {
-                        return Err(self.Bad(p.Name.Span, "NX-E0113", "no sé de qué tipo es `{p.Name.Name}`").With("escríbelo: `{p.Name.Name}: {ModeName(p.Mode)} Tipo`"));
-                    }
-                }
-            }
-            edit params.Push(Param(p.Name.Name, p.Mode, t));
-            edit given.Push(Moded(p.Mode, t));
-        }
-        let ret = match x.Ret {
-            Some(t) => {
-                value: self.TypeOf(edit c, t)?;
-            },
-            None => {
-                value: sig.ret;
-            }
-        };
-        let id = c.Closures.Len();
-        let func = c.Funcs.Len();
-        edit c.Funcs.Push([]);
-        edit c.Closures.Push(ClosureInfo(given, if ret < 0 then types.Unit else ret, caps, calls, false, func, NoFlow()));
-        let ct = edit c.Types.Add(Ty.Closure(id));
-        for y in looks {
-            edit self.looks.Push(Look(id, y.place, y.at));
-        }
-        self.ClosureBody(edit c, x, id, ct, kinds, params, ret, s)?;
-        for a in args {
-            edit self.ReleaseArg(a);
-        }
-        self.at = s;
-        let l = edit self.OwnedTmp(edit c, ct);
-        edit self.PutCall(edit c, Inst.MakeClosure(l, args), modes, NoFlow());
-        return Ok(TmpVal(ct, l));
-    }
     // El cuerpo de una closure: recibe lo que capturó y sus parámetros.
-    fn ClosureBody(self: view, c: edit Checker, x: view Closure, id: view I64, ct: view I64, kinds: view List<VarKind>, params: view List<Param>, ret: view I64, s: view Span) -> Result<(), Diag> {
-        let caps = c.Closures[id].Caps;
-        let calls = c.Closures[id].Calls;
-        let func = c.Closures[id].Func;
-        // Lo que dicen sus cláusulas, si tiene alguna. Sin ellas se sabe por su cuerpo.
-        var written: Option<Flow> = None;
-        if x.Origins.From.IsSome() or x.Origins.Later.IsSome() or not x.Origins.Retains.IsEmpty() {
-            var who = [collect.Who(Some("self"), if calls == Calls.Edit then Mode.Edit else Mode.View)];
-            for p in params {
-                edit who.Push(collect.Who(Some(p.name), p.mode));
-            }
-            var f = collect.FlowFrom(c, x.Origins, who, x.IsAsync, self.module)?;
-            let nobody: List<Origin> = [];
-            if f.From.IsNone() {
-                f.From = Some(nobody);
-            }
-            if f.Later.IsNone() {
-                f.Later = Some(nobody);
-            }
-            written = Some(f);
-        }
-        var w = NewLower(c, self.module, self.env);
-        w.at = s;
-        w.ret = ret;
-        w.tainted = self.tainted;
-        edit w.Local(edit c, ct, true, None);
-        edit w.Params(edit c, params, false);
-        // Los nombres capturados quedan por debajo de los parámetros: estos ganan.
-        let own = w.vars;
-        w.vars = [];
-        for i in 0..<caps.Len() {
-            let n = caps[i].Name;
-            let t = caps[i].Type;
-            let kind = kinds[i];
-            let p = Place(0, [Proj.Field(i)]);
-            // La que se entrega al llamarla se lo lleva todo: es suyo, y lo suelta al acabar.
-            if calls == Calls.Once and kind == VarKind.Own {
-                let l = edit w.Local(edit c, t, false, Some(n));
-                edit w.Put(if c.Types.Scalar(t) then Inst.Copy(l, p) else Inst.Take(l, p));
-                if w.NeedsDrop(edit c, t) {
-                    edit w.cleanup.Push(l);
-                }
-                edit w.vars.Push(Var(n, l, t, VarKind.Var));
-                continue;
-            }
-            let byValue = kind == VarKind.View and c.Types.Scalar(t);
-            let l = edit w.Local(edit c, t, not byValue, Some(n));
-            edit w.Emit(edit c, if byValue then Inst.Copy(l, p) else Inst.Ref(l, p));
-            if kind == VarKind.Edit and c.IsSlice(t) {
-                edit w.cutters.Push(l);
-            }
-            edit w.vars.Push(Var(n, l, t, if byValue then VarKind.Let else kind));
-        }
-        w.captured = w.vars.Len();
-        for v in own {
-            edit w.vars.Push(v);
-        }
-        for k in kinds {
-            edit w.facts.Looks.Push(k == VarKind.View);
-            edit w.facts.Edits.Push(k == VarKind.Edit);
-        }
-        match written {
-            Some(f) => {
-                var names = ["self"];
-                for p in params {
-                    edit names.Push(p.name);
-                }
-                w.facts.Said = Some(Said(f, f, names, s));
-            },
-            None => {}
-        }
-        let b = edit w.Body(edit c, x.Body, params.Len() + 1)?;
-        var f = b.func;
-        f.Name = "closure#{id}";
-        if w.changesOwn and calls == Calls.Many {
-            c.Closures[id].Calls = Calls.Edit;
-        }
-        c.Closures[id].Ret = f.Ret;
-        c.Closures[id].Flow = written.Or(b.flow);
-        c.Funcs[func] = [f];
-        return Ok(());
-    }
-
     // ---- `match`: pruebas, enlaces y exhaustividad ----
 
     // Sin tipo (`never`) si es una sentencia, o si no acaba.
@@ -6225,7 +6002,7 @@ extend Lower {
                         let inner = edit self.PushScope();
                         for b in binds {
                             let s = edit self.SlotFor(edit c, b, Own.View);
-                            edit self.Load(c, b, s);
+                            edit self.Load(edit c, b, s);
                             edit self.vars.Push(Var(b.name.Name, s.local, b.Type, s.kind));
                         }
                         self.GuardShape(g)?;
@@ -6253,7 +6030,7 @@ extend Lower {
                         return Err(self.Bad(b.name.Span, "NX-E1328", "`{b.name.Name}` es `{c.Name(b.Type)}` aquí y `{c.Name(slots[same].Type)}` en otra alternativa del mismo caso").With("todas dan los mismos nombres con el mismo tipo; si no, escribe un caso para cada una"));
                     }
                     let s = if same >= 0 then slots[same] else edit self.SlotFor(edit c, b, own);
-                    edit self.Load(c, b, s);
+                    edit self.Load(edit c, b, s);
                     if same < 0 {
                         edit slots.Push(s);
                     }
@@ -6772,7 +6549,7 @@ extend Lower {
         let kind = if b.mode == Mode.Edit and own != Own.View then VarKind.Edit else if c.Types.Scalar(b.Type) or b.mode == Mode.Move and own != Own.View then VarKind.Let else VarKind.View;
         return Slot(b.name.Name, b.Type, b.mode, edit self.Local(edit c, b.Type, kind != VarKind.Let, Some(b.name.Name)), kind);
     }
-    fn Load(self: edit, c: view Checker, b: view Bind, s: view Slot) {
+    fn Load(self: edit, c: edit Checker, b: view Bind, s: view Slot) {
         edit self.Emit(edit c, if s.kind != VarKind.Let then Inst.Ref(s.local, b.place) else if c.Types.Scalar(b.Type) then Inst.Copy(s.local, b.place) else Inst.Take(s.local, b.place));
     }
 
@@ -6901,7 +6678,7 @@ extend Lower {
             flow.Later = None;
             flow.From = None;
         }
-        edit c.Closures.Push(ClosureInfo(params, ret, [], Calls.Many, false, func, flow.Moved(1)));
+        edit c.Closures.Push(ClosureInfo(params, ret, [], Calls.Many, false, func, None, flow.Moved(1)));
         edit c.Funcs.Push([]);
         let ct = edit c.Types.Add(Ty.Closure(id));
         var w = NewLower(c, self.module, self.env);
@@ -6919,7 +6696,8 @@ extend Lower {
                 edit w.Emit(edit c, Inst.CallExt(r, x, args));
             },
             None => {
-                edit w.Emit(edit c, Inst.Call(r, edit c.Instance(f, targs), args));
+                let made = edit c.Instance(f, targs);
+                edit w.Emit(edit c, Inst.Call(r, made, args));
             }
         }
         edit w.Put(Inst.Ret(Opnd.Local(r)));
@@ -7233,6 +7011,7 @@ extend Lower {
     fn Before(self: view, c: view Checker, n: view Ident) -> Option<Chosen> {
         return if self.Resolved() then c.Chosen.Get(self.Site(n)) else None;
     }
+    fn ByTrait(self: view, c: view Checker, n: view Ident) -> Bool { return match self.Before(c, n) { Some(x) => { value: match x { Chosen.Trait(_, _) => { value: true; }, _ => { value: false; } }; }, None => { value: false; } }; }
     fn Choose(self: view, c: edit Checker, n: view Ident, x: view Chosen) {
         if self.env.Value.open {
             edit c.Chosen.Set(self.Site(n), x);
@@ -7474,18 +7253,30 @@ extend Lower {
                 return Ok(NeverVal());
             }
             self.part = Some(x);
-            return edit self.MethodOn(edit c, Val(self.locals[x.at].Type, Vk.Tmp(x.at), false), b, n, targs, args, e, want, recv, only);
+            return edit self.MethodOn(edit c, Val(self.locals[x.at].Type, Vk.Tmp(x.at), false), b, n, targs, args, e, want, recv, only, false);
         }
         let v = edit self.PlaceExpr(edit c, b, later)?;
         if v.Type == types.Never {
             return Ok(v);
         }
-        return edit self.MethodOn(edit c, v, b, n, targs, args, e, want, recv, only);
+        return edit self.MethodOn(edit c, v, b, n, targs, args, e, want, recv, only, false);
     }
-    fn MethodOn(self: edit, c: edit Checker, given: view Val, b: view Expr, n: view Ident, targs: view List<I64>, args: view List<Arg>, e: view Expr, want: view I64, recv: view Mode, only: view Option<OfTrait>) -> Result<Val, Diag> {
+    fn MethodOn(self: edit, c: edit Checker, given: view Val, b: view Expr, n: view Ident, targs: view List<I64>, args: view List<Arg>, e: view Expr, want: view I64, recv: view Mode, only: view Option<OfTrait>, snapshot: view Bool) -> Result<Val, Diag> {
+        match edit self.RegionCall(edit c, given, n, args, e)? { Some(r) => { return Ok(r); }, None => {} }
         var v = given;
-        if n.Name == "PrepareUnique" and c.Shared >= 0 and c.Types.Adt(v.Type) == c.Shared {
+        if n.Name == "Row" and (self.IsRows(c, v.Type) or self.IsWhole(c, v.Type)) {
+            if args.Len() != 1 or args[0].Label.IsSome() { return Err(self.Bad(e.Span, "NX-E0111", "`Row` lleva un argumento: el número de la fila")); }
+            let w = edit self.ListIn(edit c, v);
+            return edit self.Element(edit c, w, args[0].Value, snapshot);
+        }
+        if n.Name == "PrepareUnique" and (c.Shared >= 0 and c.Types.Adt(v.Type) == c.Shared or self.IsRows(c, v.Type)) {
             return Err(self.Bad(e.Span, "NX-E0102", "`PrepareUnique` abre una vista que dura un bloque").With("`with x.PrepareUnique() as v {{ … }}`"));
+        }
+        // Lo que solo lee una lista vale para una lista de una región.
+        let list = self.Regional(edit c, v.Type);
+        if list >= 0 and not self.ByTrait(c, n) and (c.OwnMethod(v.Type, n.Name)).Fn < 0 {
+            let g = (c.OwnMethod(list, n.Name)).Fn;
+            if g >= 0 and not c.Fns[g].Sig.Value.Params.IsEmpty() and c.Fns[g].Sig.Value.Params[0].Mode == Mode.View { v = edit self.ListIn(edit c, v); }
         }
         let just = match only {
             Some(x) => {
@@ -7507,8 +7298,10 @@ extend Lower {
             m = Found(-1, -1, []);
         }
         // Lo que un `Array` o una lista no tienen, lo hace una vista de todos sus elementos.
-        let el = c.Items(v.Type);
+        let held = self.Regional(edit c, v.Type);
+        let el = c.Items(if held >= 0 then held else v.Type);
         if m.Fn < 0 and not c.IsSlice(v.Type) and el >= 0 {
+            if held >= 0 { v = edit self.ListIn(edit c, v); }
             let t = edit c.MkSlice(el);
             m = self.FindMethod(edit c, t, n, None)?;
             if m.Fn >= 0 {

@@ -288,7 +288,7 @@ extend Pass {
         for l in 0..<f.Params {
             if self.Holds[l] < 0 or self.Alias[l] >= 0 { continue; }
             var has = [edit self.LoanOf(What.Of(l), false)];
-            if FutureIn(c, f.Locals[l].Type) { has.Push(edit self.LoanIn(What.Of(l), false, true)); }
+            if FutureIn(c, f.Locals[l].Type) { edit has.Push(edit self.LoanIn(What.Of(l), false, true)); }
             edit first.Push(Holder(l, has));
         }
         // Con qué se llega a cada trozo.
@@ -637,14 +637,14 @@ extend Pass {
                 var keeps: List<Holder> = [];
                 match x.Sent.Get(pc) {
                     Some(sent) => {
-                        for o in sent.Flow.From.Or([]) { if o.Who < a.Len() { let t = self.Taken(edit c, f, x, s, a[o.Who], ModeOf(x, pc, o.Who), o.Deep); Drop(Merge(edit all, t)); } }
+                        for o in sent.Flow.From.Or([]) { if o.Who < a.Len() { let t = edit self.Taken(edit c, f, x, s, a[o.Who], ModeOf(x, pc, o.Who), o.Deep); Drop(Merge(edit all, t)); } }
                         if (match f.Code[pc] { Inst.MakeFuture(_, _, _, _) => { value: true; }, _ => { value: false; } }) {
                             all = edit self.AsLater(all, false);
                             for r in sent.Regions { let n = edit self.LoanOf(if r < 0 then What.Region else What.Place(r, []), false); Drop(Insert(edit all, n)); }
                         }
                         if FutureIn(c, f.Locals[l].Type) {
                             var later: List<I64> = [];
-                            for o in sent.Flow.Later.Or([]) { if o.Who < a.Len() { let t = self.Taken(edit c, f, x, s, a[o.Who], ModeOf(x, pc, o.Who), o.Deep); Drop(Merge(edit later, t)); } }
+                            for o in sent.Flow.Later.Or([]) { if o.Who < a.Len() { let t = edit self.Taken(edit c, f, x, s, a[o.Who], ModeOf(x, pc, o.Who), o.Deep); Drop(Merge(edit later, t)); } }
                             later = edit self.AsLater(later, true);
                             Drop(Merge(edit all, later));
                         }
@@ -755,7 +755,7 @@ extend Pass {
         let from = if isAsync then f.Result else (match o { Opnd.Local(l) => { value: l; }, _ => { value: -1; } });
         let out: List<I64> = if from < 0 then [] else Holding(s, self.BaseOf(from));
         let at = x.SaidAt.GetOr(pc, SpanAt(f, pc));
-        let t = if from < 0 then types.unit else f.Locals[from].Type;
+        let t = if from < 0 then types.Unit else f.Locals[from].Type;
         for k in out { match self.OriginOf(f, k) { Some(y) => { if isAsync or self.Loans[k].Later { AddOrigin(edit self.Out.Later, y); } else { AddOrigin(edit self.Out.From, y); } }, None => {} } }
         for k in out {
             if match self.Loans[k].What { What.Through(_) => { value: true; }, _ => { value: false; } } { continue; }

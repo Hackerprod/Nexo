@@ -179,7 +179,15 @@ pub struct ClosureInfo {
     pub Calls: Calls;
     pub Heavy: Bool;
     pub Func: I64;
+    pub Makes: Option<Makes>;
     pub Flow: Flow;
+}
+
+// Qué trabajo `async` da llamar a una closure: su función, y los tipos de lo que se lleva.
+pub struct Makes {
+    pub Func: I64;
+    pub Node: Node;
+    pub Held: List<I64>;
 }
 
 pub enum Conf {
