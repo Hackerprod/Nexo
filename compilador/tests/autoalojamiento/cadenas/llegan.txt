@@ -1,0 +1,91 @@
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct U { n: String; k: I64; }
+fn Main() {
+    var xs: List<U> = []; for i in 0..<20000 { edit xs.Push(U("nombre {i}", i)); } var n = 0;
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { n += 1; var k = ""; for i in 0..<1 + n % 9 { k = "{k}{xs[n * 7 % 20000].n.StartsWith("nombre {n * 7 % 20000}")}"; } Print("{n} {line} {k == "true".Repeat(1 + n % 9)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct UV1 { n: String; k: I64; }
+struct U { n: String; k: String; }
+impl reload.Upgrade<UV1> for U { fn Upgrade(old: view UV1) -> Result<U, String> with no_block, no_suspend, no_io { return Ok(U("{old.n}.", "<{old.k}>")); } }
+
+fn Main() {
+    var xs: List<U> = []; for i in 0..<20000 { edit xs.Push(U("nombre {i}", "{i}")); } var n = 0;
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { n += 1; var k = ""; for i in 0..<1 + n % 9 { k = "{k}{xs[n * 7 % 20000].n.StartsWith("nombre {n * 7 % 20000}")}"; } Print("{n} {line} {k == "true".Repeat(1 + n % 9)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct UV2 { n: String; k: String; }
+struct U { n: String; k: I64; }
+impl reload.Upgrade<UV2> for U { fn Upgrade(old: view UV2) -> Result<U, String> with no_block, no_suspend, no_io { return Ok(U("{old.n}.", old.k.ByteLen())); } }
+
+fn Main() {
+    var xs: List<U> = []; for i in 0..<20000 { edit xs.Push(U("nombre {i}", i)); } var n = 0;
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { n += 1; var k = ""; for i in 0..<1 + n % 9 { k = "{k}{xs[n * 7 % 20000].n.StartsWith("nombre {n * 7 % 20000}")}"; } Print("{n} {line} {k == "true".Repeat(1 + n % 9)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct UV1 { n: String; k: I64; }
+struct U { n: String; k: String; }
+impl reload.Upgrade<UV1> for U { fn Upgrade(old: view UV1) -> Result<U, String> with no_block, no_suspend, no_io { return Ok(U("{old.n}.", "<{old.k}>")); } }
+
+fn Main() {
+    var xs: List<U> = []; for i in 0..<20000 { edit xs.Push(U("nombre {i}", "{i}")); } var n = 0;
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { n += 1; var k = ""; for i in 0..<1 + n % 9 { k = "{k}{xs[n * 7 % 20000].n.StartsWith("nombre {n * 7 % 20000}")}"; } Print("{n} {line} {k == "true".Repeat(1 + n % 9)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct UV2 { n: String; k: String; }
+struct U { n: String; k: I64; }
+impl reload.Upgrade<UV2> for U { fn Upgrade(old: view UV2) -> Result<U, String> with no_block, no_suspend, no_io { return Ok(U("{old.n}.", old.k.ByteLen())); } }
+
+fn Main() {
+    var xs: List<U> = []; for i in 0..<20000 { edit xs.Push(U("nombre {i}", i)); } var n = 0;
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { n += 1; var k = ""; for i in 0..<1 + n % 9 { k = "{k}{xs[n * 7 % 20000].n.StartsWith("nombre {n * 7 % 20000}")}"; } Print("{n} {line} {k == "true".Repeat(1 + n % 9)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}

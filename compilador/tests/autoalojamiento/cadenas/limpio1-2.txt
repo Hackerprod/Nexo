@@ -1,0 +1,91 @@
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(Format)
+struct T0 { f1: String; f2: I64; f3: Bool; }
+@derive(Format)
+struct T1 { f0: String; f1: String; f2: F64; f3: List<T0>; n20: Bool; }
+@derive(Format)
+struct T2 { f0: T0; f1: Option<T0>; f2: T1; f3: F64; }
+@derive(Format)
+struct T3 { f0: T1; }
+@derive(Format)
+struct T4 { f0: F64; f1: T1; f2: T3; }
+struct T0V1 { f0: I64; f1: String; f2: I64; f3: Bool; }
+impl reload.Upgrade<T0V1> for T0 { fn Upgrade(old: view T0V1) -> Result<T0, String> with no_block, no_suspend, no_io { return Ok(T0(old.f1, old.f2, old.f3)); } }
+struct T1V1 { f0: String; f1: String; f2: F64; f3: List<T0V1>; }
+impl reload.Upgrade<T1V1> for T1 { fn Upgrade(old: view T1V1) -> Result<T1, String> with no_block, no_suspend, no_io { var l3: List<T0> = []; for x in old.f3 { edit l3.Push(T0.Upgrade(x)?); } return Ok(T1(old.f0, old.f1, old.f2, move l3, true)); } }
+struct T2V1 { f0: T0V1; f1: Option<T0V1>; f2: T1V1; f3: I64; }
+impl reload.Upgrade<T2V1> for T2 { fn Upgrade(old: view T2V1) -> Result<T2, String> with no_block, no_suspend, no_io { var l1: Option<T0> = None; match old.f1 { Some(x) => { l1 = Some(T0.Upgrade(x)?); }, None => {} } return Ok(T2(T0.Upgrade(old.f0)?, move l1, T1.Upgrade(old.f2)?, F64(old.f3))); } }
+
+fn Main() {
+    var s: List<T4> = [T4(89.0, T1("s88", "s51", 89.0, [], true), T3(T1("s3", "s36", 11.0, [T0("s64", 8, false), T0("s10", 51, false)], true))), T4(39.0, T1("s62", "s80", 16.0, [], true), T3(T1("s94", "s29", 78.0, [T0("s66", 8, false), T0("s6", 21, false)], true))), T4(70.0, T1("s41", "s36", 51.0, [], true), T3(T1("s45", "s43", 94.0, [T0("s23", 37, false)], true)))];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { for x in s { Print("{x}"); } Print("."); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(Format)
+struct T0 { f2: I64; f3: Bool; }
+@derive(Format)
+struct T1 { f0: String; f1: String; f3: List<T0>; n20: Bool; }
+@derive(Format)
+struct T2 { f0: T0; n21: String; f1: Option<T0>; f2: T1; f3: F64; }
+@derive(Format)
+struct T3 { f0: T1; }
+@derive(Format)
+struct T4 { f0: F64; f1: T1; f2: T3; }
+struct T0V1 { f1: String; f2: I64; f3: Bool; }
+impl reload.Upgrade<T0V1> for T0 { fn Upgrade(old: view T0V1) -> Result<T0, String> with no_block, no_suspend, no_io { return Ok(T0(old.f2, old.f3)); } }
+struct T1V1 { f0: String; f1: String; f2: F64; f3: List<T0V1>; n20: Bool; }
+impl reload.Upgrade<T1V1> for T1 { fn Upgrade(old: view T1V1) -> Result<T1, String> with no_block, no_suspend, no_io { var l2: List<T0> = []; for x in old.f3 { edit l2.Push(T0.Upgrade(x)?); } return Ok(T1(old.f0, old.f1, move l2, old.n20)); } }
+struct T2V1 { f0: T0V1; f1: Option<T0V1>; f2: T1V1; f3: F64; }
+impl reload.Upgrade<T2V1> for T2 { fn Upgrade(old: view T2V1) -> Result<T2, String> with no_block, no_suspend, no_io { var l2: Option<T0> = None; match old.f1 { Some(x) => { l2 = Some(T0.Upgrade(x)?); }, None => {} } return Ok(T2(T0.Upgrade(old.f0)?, "nuevo", move l2, T1.Upgrade(old.f2)?, old.f3)); } }
+
+fn Main() {
+    var s: List<T4> = [T4(89.0, T1("s88", "s51", [], true), T3(T1("s3", "s36", [T0(8, false), T0(51, false)], true))), T4(39.0, T1("s62", "s80", [], true), T3(T1("s94", "s29", [T0(8, false), T0(21, false)], true))), T4(70.0, T1("s41", "s36", [], true), T3(T1("s45", "s43", [T0(37, false)], true)))];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { for x in s { Print("{x}"); } Print("."); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(Format)
+struct T0 { f2: I64; f3: Bool; }
+@derive(Format)
+struct T1 { f0: String; f1: String; f3: List<T0>; n20: Bool; }
+@derive(Format)
+struct T2 { f0: T0; n21: String; f1: Option<T0>; f2: T1; f3: F64; }
+@derive(Format)
+struct T3 { f0: T1; }
+@derive(Format)
+struct T4 { n22: String; f0: F64; f1: T1; f2: T3; }
+struct T4V1 { f0: F64; f1: T1; f2: T3; }
+impl reload.Upgrade<T4V1> for T4 { fn Upgrade(old: view T4V1) -> Result<T4, String> with no_block, no_suspend, no_io { return Ok(T4("nuevo", old.f0, old.f1, old.f2)); } }
+
+fn Main() {
+    var s: List<T4> = [T4("nuevo", 89.0, T1("s88", "s51", [], true), T3(T1("s3", "s36", [T0(8, false), T0(51, false)], true))), T4("nuevo", 39.0, T1("s62", "s80", [], true), T3(T1("s94", "s29", [T0(8, false), T0(21, false)], true))), T4("nuevo", 70.0, T1("s41", "s36", [], true), T3(T1("s45", "s43", [T0(37, false)], true)))];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { for x in s { Print("{x}"); } Print("."); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}

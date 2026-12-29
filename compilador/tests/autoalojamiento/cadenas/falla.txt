@@ -1,0 +1,92 @@
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct N { v: I64; }
+fn Suma(xs: view List<N>) -> I64 { var s = 0; for x in xs { s += x.v; } return s; }
+fn Main() {
+    var xs: List<N> = []; for i in 0..<1000 { edit xs.Push(N(i)); }
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { xs[0].v += 1; Print("{Suma(xs)} {Len(xs)} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct NV1 { v: I64; }
+struct N { v: I64; w: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { if old.v == 900 { return Err("no quiero el {old.v}"); } return Ok(N(old.v, 1)); } }
+fn Suma(xs: view List<N>) -> I64 { var s = 0; for x in xs { s += x.v + x.w; } return s; }
+fn Main() {
+    var xs: List<N> = []; for i in 0..<1000 { edit xs.Push(N(i, 0)); }
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { xs[0].v += 1; Print("{Suma(xs)} {Len(xs)} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct NV1 { v: I64; }
+struct N { v: I64; w: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v, 100 / (old.v - 998))); } }
+fn Suma(xs: view List<N>) -> I64 { var s = 0; for x in xs { s += x.v + x.w; } return s; }
+fn Main() {
+    var xs: List<N> = []; for i in 0..<1000 { edit xs.Push(N(i, 0)); }
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { xs[0].v += 1; Print("{Suma(xs)} {Len(xs)} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct NV1 { v: I64; }
+struct N { v: I64; w: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { let l: List<I64> = [1]; return Ok(N(old.v, l[old.v - old.v / 999 * 998])); } }
+fn Suma(xs: view List<N>) -> I64 { var s = 0; for x in xs { s += x.v + x.w; } return s; }
+fn Main() {
+    var xs: List<N> = []; for i in 0..<1000 { edit xs.Push(N(i, 0)); }
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { xs[0].v += 1; Print("{Suma(xs)} {Len(xs)} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct NV1 { v: I64; }
+struct N { v: I64; w: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v, 1)); } }
+fn Suma(xs: view List<N>) -> I64 { var s = 0; for x in xs { s += x.v + x.w; } return s; }
+fn Main() {
+    var xs: List<N> = []; for i in 0..<1000 { edit xs.Push(N(i, 0)); }
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { xs[0].v += 1; Print("{Suma(xs)} {Len(xs)} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}

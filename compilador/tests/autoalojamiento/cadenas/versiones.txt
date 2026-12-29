@@ -1,0 +1,85 @@
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct N { v: I64; }
+fn Main() {
+    var x = N(1);
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { x.v += 1; Print("{x.v}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct NV1 { v: I64; }
+struct N { v: I64; s: String; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v, "s{old.v}")); } }
+fn Main() {
+    var x = N(1, "");
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { x.v += 1; Print("{x.v} {x.s}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct N { v: I64; s: String; }
+fn Main() {
+    var x = N(1, "");
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { x.v += 1; Print("{x.v} {x.s}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct NV1 { v: I64; s: String; }
+struct N { s: String; v: F64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.s, F64(old.v) / 2.0)); } }
+fn Main() {
+    var x = N("", 1.0);
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { x.v += 1.0; Print("{x.v} {x.s}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct NV1 { s: String; v: F64; }
+struct N { v: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(I64(old.v * 10.0))); } }
+fn Main() {
+    var x = N(1);
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { x.v += 1; Print("{x.v}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}

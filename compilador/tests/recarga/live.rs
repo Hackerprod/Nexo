@@ -16,6 +16,16 @@ pub const LONG: Duration = Duration::from_secs(20);
 thread_local! { pub static NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 #[allow(unused_macros)]
 macro_rules! both { ($($name:ident)*) => { mod native { $(#[test] fn $name() { super::NATIVE.set(true); super::$name(); })* } } }
+/// Escribe el programa. Con `NEXO_CADENAS`, guarda allí cada versión, y con eso se hizo `autoalojamiento/cadenas`.
+pub fn save(dir: &std::path::Path, text: &str) {
+    if let Ok(all) = std::env::var("NEXO_CADENAS") {
+        let to = std::path::Path::new(&all).join(dir.file_name().unwrap());
+        std::fs::create_dir_all(&to).unwrap();
+        let n = std::fs::read_dir(&to).unwrap().count();
+        std::fs::write(to.join(format!("{n}.n")), text).unwrap();
+    }
+    std::fs::write(dir.join("p.n"), text).unwrap();
+}
 /// Cómo se ejecuta `p.n` en esa carpeta.
 pub fn start(dir: &std::path::Path) -> Command {
     let nexo = env!("CARGO_BIN_EXE_nexo");
@@ -36,7 +46,7 @@ impl Live {
         let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}-{}", NATIVE.get(), std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (n, t) in more { std::fs::write(dir.join(n), t).unwrap(); }
-        std::fs::write(dir.join("p.n"), src).unwrap();
+        save(&dir, src);
         let mut child = start(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (input, out, notes) = (child.stdin.take(), lines(child.stdout.take().unwrap()), lines(child.stderr.take().unwrap()));
         Live { child, input, out, notes, dir, src: src.into(), status: String::new() }
@@ -51,7 +61,7 @@ impl Live {
     pub fn edit(&mut self, from: &str, to: &str) -> String {
         assert!(self.src.contains(from), "no está: {from}");
         self.src = self.src.replace(from, to);
-        std::fs::write(self.dir.join("p.n"), &self.src).unwrap();
+        save(&self.dir, &self.src);
         self.status = self.notes.recv_timeout(LONG).unwrap_or_else(|_| panic!("sin aviso: {to}"));
         self.status.clone()
     }

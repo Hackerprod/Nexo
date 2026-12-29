@@ -1,0 +1,107 @@
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(Format)
+struct T0 { f0: F64; }
+@derive(Format)
+struct T1 { f0: Bool; f1: Bool; }
+@derive(Format)
+struct T2 { f0: T1; f1: F64; f2: T1; f3: T0; }
+@derive(Format)
+struct T3 { f0: Bool; f1: List<T2>; }
+@derive(Format)
+struct T4 { f0: T3; }
+
+fn Main() {
+    var s: List<T4> = [T4(T3(true, [])), T4(T3(false, [])), T4(T3(true, []))];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { for x in s { Print("{x}"); } Print("."); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(Format)
+struct T0 { f0: F64; }
+@derive(Format)
+struct T1 { f0: Bool; f1: Bool; n40: String; }
+@derive(Format)
+struct T2 { f0: T1; f1: F64; f2: T1; f3: T0; }
+@derive(Format)
+struct T3 { f0: Bool; f1: List<T2>; }
+@derive(Format)
+struct T4 { f0: T3; }
+struct T1V1 { f0: Bool; f1: Bool; }
+impl reload.Upgrade<T1V1> for T1 { fn Upgrade(old: view T1V1) -> Result<T1, String> with no_block, no_suspend, no_io { return Ok(T1(old.f0, old.f1, "nuevo")); } }
+
+fn Main() {
+    var s: List<T4> = [T4(T3(true, [])), T4(T3(false, [])), T4(T3(true, []))];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { for x in s { Print("{x}"); } Print("."); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(Format)
+struct T0 { f0: F64; }
+@derive(Format)
+struct T1 { f1: Bool; n40: String; }
+@derive(Format)
+struct T2 { f0: T1; f1: F64; f2: T1; f3: T0; }
+@derive(Format)
+struct T3 { f0: Bool; f1: List<T2>; }
+@derive(Format)
+struct T4 { f0: T3; }
+
+fn Main() {
+    var s: List<T4> = [T4(T3(true, [])), T4(T3(false, [])), T4(T3(true, []))];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { for x in s { Print("{x}"); } Print("."); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(Format)
+struct T0 { f0: F64; n42: String; }
+@derive(Format)
+struct T1 { f1: Bool; }
+@derive(Format)
+struct T2 { f0: T1; f1: F64; f2: T1; f3: T0; }
+@derive(Format)
+struct T3 { f0: Bool; f1: List<T2>; }
+@derive(Format)
+struct T4 { f0: T3; }
+struct T0V1 { f0: F64; }
+impl reload.Upgrade<T0V1> for T0 { fn Upgrade(old: view T0V1) -> Result<T0, String> with no_block, no_suspend, no_io { return Ok(T0(old.f0, "nuevo")); } }
+
+fn Main() {
+    var s: List<T4> = [T4(T3(true, [])), T4(T3(false, [])), T4(T3(true, []))];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { for x in s { Print("{x}"); } Print("."); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}

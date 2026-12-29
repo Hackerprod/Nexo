@@ -1,0 +1,81 @@
+use std.console;
+use std.task;
+struct Door { name: String; }
+impl Resource for Door { fn Close(self: edit) { Print("cierra {self.name}"); } }
+async fn Held(n: move I64) {
+    let first = "uno {n}";
+    let door = Door("puerta {n}");
+    await task.Sleep(1000000);
+    Print("{first} {door.name}");
+}
+async fn All() {
+    var turn = 0;
+    Print("listo");
+    while true {
+        match console.ReadLine() { Ok(Some(line)) => {
+            turn = turn + 1;
+            region r(capacity: 0) {
+                let h = r.Spawn(Held(turn));
+                await task.Sleep(1);
+                match console.ReadLine() { Ok(Some(x)) => { Print("dentro {x}"); }, _ => {} }
+                r.RequestCancel(h);
+            }
+            Print("fuera {line}");
+        }, _ => { break; } }
+    }
+}
+fn Main() { task.Run(All()); }
+//-----
+use std.console;
+use std.task;
+struct Door { name: String; }
+impl Resource for Door { fn Close(self: edit) { Print("cierra {self.name}"); } }
+async fn Held(n: move I64) {
+    let list = [n, n]; let more = 1.5; let door = Door("puerta {n}");
+    await task.Sleep(1000000);
+    Print("{first} {door.name}");
+}
+async fn All() {
+    var turn = 0;
+    Print("listo");
+    while true {
+        match console.ReadLine() { Ok(Some(line)) => {
+            turn = turn + 1;
+            region r(capacity: 0) {
+                let h = r.Spawn(Held(turn));
+                await task.Sleep(1);
+                match console.ReadLine() { Ok(Some(x)) => { Print("dentro {x}"); }, _ => {} }
+                r.RequestCancel(h);
+            }
+            Print("fuera {line}");
+        }, _ => { break; } }
+    }
+}
+fn Main() { task.Run(All()); }
+//-----
+use std.console;
+use std.task;
+struct Door { name: String; }
+impl Resource for Door { fn Close(self: edit) { Print("cierra {self.name}"); } }
+async fn Held(n: move I64) {
+    let list = [n, n]; let more = 1.5; let door = Door("puerta {n}");
+    await task.Sleep(1000000);
+    Print("{list} {more} {door.name}");
+}
+async fn All() {
+    var turn = 0;
+    Print("listo");
+    while true {
+        match console.ReadLine() { Ok(Some(line)) => {
+            turn = turn + 1;
+            region r(capacity: 0) {
+                let h = r.Spawn(Held(turn));
+                await task.Sleep(1);
+                match console.ReadLine() { Ok(Some(x)) => { Print("dentro {x}"); }, _ => {} }
+                r.RequestCancel(h);
+            }
+            Print("fuera {line}");
+        }, _ => { break; } }
+    }
+}
+fn Main() { task.Run(All()); }

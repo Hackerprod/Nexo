@@ -208,6 +208,8 @@ extend Plan {
     fn Find(self: view, old: view Program, new: view Program, t: view I64, files: view List<ir.Text>) -> How {
         let to = self.Now[t];
         var why = "es otra clase de tipo";
+        // Lo que pasa sin que nadie diga nada, si se puede.
+        var auto: Option<How> = None;
         match old.Types[t] {
             TyDef.Struct(name, a, _) => {
                 // La clave de un `Map` está donde dice su hash.
@@ -217,8 +219,11 @@ extend Plan {
                 match new.Types[to] {
                     TyDef.Struct(_, b, _) => {
                         match self.Fields(old, a, b) {
+                            Ok(How.Same) => {
+                                return How.Same;
+                            },
                             Ok(h) => {
-                                return h;
+                                auto = Some(h);
                             },
                             Err(e) => {
                                 why = e;
@@ -251,7 +256,7 @@ extend Plan {
                             return How.Same;
                         }
                         if first.IsEmpty() {
-                            return How.Tags(tags);
+                            auto = Some(How.Tags(tags));
                         }
                         why = first;
                     },
@@ -281,6 +286,12 @@ extend Plan {
                     why = "`{Short(new.Names[u.From])}` no es igual al `{Short(old.Names[t])}` que está en marcha: {e}";
                 }
             }
+        }
+        match auto {
+            Some(h) => {
+                return h;
+            },
+            None => {}
         }
         let ask = self.Ask(old, t, files);
         // Con una variante de menos, los valores de las demás sí pasan.

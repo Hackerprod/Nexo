@@ -1,0 +1,210 @@
+use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "a{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(1000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
+        await Serve();
+        r.RequestCancel(bell);
+    }
+}
+fn Main() { task.Run(Both()); }
+//-----
+use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "b{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(1000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
+        await Serve();
+        r.RequestCancel(bell);
+    }
+}
+fn Main() { task.Run(Both()); }
+//-----
+use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "b{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(1000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held}, {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
+        await Serve();
+        r.RequestCancel(bell);
+    }
+}
+fn Main() { task.Run(Both()); }
+//-----
+use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "b{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(1000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n + 1000; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held}, {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
+        await Serve();
+        r.RequestCancel(bell);
+    }
+}
+fn Main() { task.Run(Both()); }
+//-----
+use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "b{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(2000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n + 1000; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held}, {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
+        await Serve();
+        r.RequestCancel(bell);
+    }
+}
+fn Main() { task.Run(Both()); }
+//-----
+use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "c{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(2000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n + 1000; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held}, {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
+        await Serve();
+        r.RequestCancel(bell);
+    }
+}
+fn Main() { task.Run(Both()); }
+//-----
+use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "c{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(2000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n + 1000; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held}, {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
+        await Serve();
+        r.RequestCancel(bell);
+    }
+}
+// nada
+fn Main() { task.Run(Both()); }

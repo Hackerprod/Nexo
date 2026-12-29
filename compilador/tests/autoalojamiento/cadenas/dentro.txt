@@ -1,0 +1,63 @@
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct D { calle: String; }
+struct U { n: I64; ds: List<D>; }
+struct Par<A> { a: A; b: A; }
+fn Main() {
+    var us: List<U> = [U(1, [D("x"), D("y")])]; let q = Par(1, 2); let r = Par("s", "t");
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { us[0].n += 1; Print("{us[0].n} {us[0].ds[1].calle} {q.a}{q.b} {r.a}{r.b}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct DV1 { calle: String; }
+struct UV1 { n: I64; ds: List<DV1>; }
+struct D { calle: String; num: I64; }
+struct U { n: F64; ds: List<D>; }
+impl reload.Upgrade<DV1> for D { fn Upgrade(old: view DV1) -> Result<D, String> with no_block, no_suspend, no_io { return Ok(D("{old.calle}{old.calle}", 9)); } }
+impl reload.Upgrade<UV1> for U { fn Upgrade(old: view UV1) -> Result<U, String> with no_block, no_suspend, no_io { var ds: List<D> = []; for d in old.ds { edit ds.Push(D.Upgrade(d)?); } return Ok(U(F64(old.n), move ds)); } }
+struct Par<A> { a: A; b: A; }
+fn Main() {
+    var us: List<U> = [U(1.0, [D("x", 1), D("y", 2)])]; let q = Par(1, 2); let r = Par("s", "t");
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { us[0].n += 1.0; Print("{us[0].n} {us[0].ds[1].calle} {q.a}{q.b} {r.a}{r.b}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct DV1 { calle: String; }
+struct UV1 { n: I64; ds: List<DV1>; }
+struct D { calle: String; num: I64; }
+struct U { n: F64; ds: List<D>; }
+impl reload.Upgrade<DV1> for D { fn Upgrade(old: view DV1) -> Result<D, String> with no_block, no_suspend, no_io { return Ok(D("{old.calle}{old.calle}", 9)); } }
+impl reload.Upgrade<UV1> for U { fn Upgrade(old: view UV1) -> Result<U, String> with no_block, no_suspend, no_io { var ds: List<D> = []; for d in old.ds { edit ds.Push(D.Upgrade(d)?); } return Ok(U(F64(old.n), move ds)); } }
+struct ParV1<A> { a: A; b: A; }
+struct Par<A> { xs: List<A>; }
+impl<A: Copy> reload.Upgrade<ParV1<A>> for Par<A> { fn Upgrade(old: view ParV1<A>) -> Result<Par<A>, String> with no_block, no_suspend, no_io { return Ok(Par([old.a, old.b])); } }
+fn Main() {
+    var us: List<U> = [U(1.0, [D("x", 1), D("y", 2)])]; let q = Par([1, 2]); let r = Par(["s", "t"]);
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { us[0].n += 1.0; Print("{us[0].n} {us[0].ds[1].calle} {q.xs} {r.xs}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}

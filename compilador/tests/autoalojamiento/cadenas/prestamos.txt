@@ -1,0 +1,177 @@
+use std.console;
+use std.net;
+struct Log { text: String; n: I64; }
+fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
+fn Double(x: view I64) -> I64 { return x * 2; }
+gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+fn Loop(log: edit Log, items: edit List<I64>) -> Result<I64, I64> {
+    var s: Slice<I64> = edit items[0..<2];
+    let door = net.Listen("127.0.0.1:0")?;
+    let port = door.Port();
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                log.n = log.n + 1;
+                s[0] = s[0] + 1;
+                Print("{Shown(log)} {s[0]} {Double(s[1])} {door.Port() == port}");
+            }
+            _ => { break; }
+        }
+    }
+    return Ok(s[0]);
+}
+fn Main() -> Result<(), I64> {
+    var log = Log("n", 0);
+    var items = [10, 20, 30];
+    let r = Loop(edit log, edit items)?;
+    Print("fin {r - 10 == log.n} {items[0] == r}");
+    return Ok(());
+}
+//-----
+use std.console;
+use std.net;
+struct Log { text: String; n: I64; }
+fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
+fn Double(x: view I64) -> I64 { return x * 3; }
+gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+fn Loop(log: edit Log, items: edit List<I64>) -> Result<I64, I64> {
+    var s: Slice<I64> = edit items[0..<2];
+    let door = net.Listen("127.0.0.1:0")?;
+    let port = door.Port();
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                log.n = log.n + 1;
+                s[0] = s[0] + 1;
+                Print("{Shown(log)} {s[0]} {Double(s[1])} {door.Port() == port}");
+            }
+            _ => { break; }
+        }
+    }
+    return Ok(s[0]);
+}
+fn Main() -> Result<(), I64> {
+    var log = Log("n", 0);
+    var items = [10, 20, 30];
+    let r = Loop(edit log, edit items)?;
+    Print("fin {r - 10 == log.n} {items[0] == r}");
+    return Ok(());
+}
+//-----
+use std.console;
+use std.net;
+struct Log { text: String; n: I64; }
+fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
+fn Double(x: view I64) -> I64 { return x * 3; }
+gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+fn Loop(log: edit Log, items: edit List<I64>) -> Result<I64, I64> {
+    var s: Slice<I64> = edit items[0..<2];
+    let door = net.Listen("127.0.0.1:0")?;
+    let port = door.Port();
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                log.n = log.n + 1;
+                s[0] = s[0] + 1;
+                Print("{Shown(log)}, {s[0]} {Double(s[1])} {door.Port() == port}");
+            }
+            _ => { break; }
+        }
+    }
+    return Ok(s[0]);
+}
+fn Main() -> Result<(), I64> {
+    var log = Log("n", 0);
+    var items = [10, 20, 30];
+    let r = Loop(edit log, edit items)?;
+    Print("fin {r - 10 == log.n} {items[0] == r}");
+    return Ok(());
+}
+//-----
+use std.console;
+use std.net;
+struct Log { text: String; n: I64; }
+fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
+fn Double(x: view I64) -> I64 { return x * 3; }
+gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+fn Loop(log: edit Log, items: edit List<I64>) -> Result<I64, I64> {
+    var s: Slice<I64> = edit items[0..<2];
+    let door = net.Listen("127.0.0.1:0")?;
+    let port = door.Port();
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                log.n = log.n + 1;
+                let old = s[0]; s[0] = old + 1;
+                Print("{Shown(log)}, {s[0]} {Double(s[1])} {door.Port() == port}");
+            }
+            _ => { break; }
+        }
+    }
+    return Ok(s[0]);
+}
+fn Main() -> Result<(), I64> {
+    var log = Log("n", 0);
+    var items = [10, 20, 30];
+    let r = Loop(edit log, edit items)?;
+    Print("fin {r - 10 == log.n} {items[0] == r}");
+    return Ok(());
+}
+//-----
+use std.console;
+use std.net;
+struct Log { text: String; n: I64; }
+fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
+fn Double(x: view I64) -> I64 { return x * 3; }
+gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+fn Loop(log: edit Log, items: edit List<I64>) -> Result<I64, I64> {
+    var s: Slice<I64> = edit items[0..<2];
+    let door = net.Listen("127.0.0.1:0")?;
+    let port = door.Port();
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                log.n = log.n + 1;
+                let old = s[0]; s[0] = old + 1;
+                Print("{Shown(log)}, {s[0]} {Double(s[1])} true");
+            }
+            _ => { break; }
+        }
+    }
+    return Ok(s[0]);
+}
+fn Main() -> Result<(), I64> {
+    var log = Log("n", 0);
+    var items = [10, 20, 30];
+    let r = Loop(edit log, edit items)?;
+    Print("fin {r - 10 == log.n} {items[0] == r}");
+    return Ok(());
+}
+//-----
+use std.console;
+use std.net;
+struct Log { text: String; n: I64; }
+fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
+fn Double(x: view I64) -> I64 { return x * 3; }
+gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+fn Loop(log: edit Log, items: edit List<I64>) -> Result<I64, I64> {
+    var s: Slice<I64> = edit items[0..<2];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                log.n = log.n + 1;
+                let old = s[0]; s[0] = old + 1;
+                Print("{Shown(log)}, {s[0]} {Double(s[1])} true");
+            }
+            _ => { break; }
+        }
+    }
+    return Ok(s[0]);
+}
+fn Main() -> Result<(), I64> {
+    var log = Log("n", 0);
+    var items = [10, 20, 30];
+    let r = Loop(edit log, edit items)?;
+    Print("fin {r - 10 == log.n} {items[0] == r}");
+    return Ok(());
+}

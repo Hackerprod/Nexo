@@ -1,0 +1,71 @@
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct P { x: I64; y: I64; nombre: String; }
+enum Color { Rojo, Verde(I64), Azul }
+fn Dice(c: view Color) -> String { return match c { Color.Rojo => { value: "rojo"; }, Color.Verde(n) => { value: "verde{n}"; }, Color.Azul => { value: "azul"; } }; }
+fn Main() {
+    var ps: List<P> = [P(1, 2, "p"), P(3, 4, "q")]; let cs: List<Color> = [Color.Rojo, Color.Verde(5), Color.Azul];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { ps[0].x += 1; Print("{ps[0].x} {ps[1].y} {ps[1].nombre} {Dice(cs[0])} {Dice(cs[1])} {Dice(cs[2])}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct P { nombre: String; y: I64; x: I64; }
+enum Color { Rojo, Verde(I64), Azul }
+fn Dice(c: view Color) -> String { return match c { Color.Rojo => { value: "rojo"; }, Color.Verde(n) => { value: "verde{n}"; }, Color.Azul => { value: "azul"; } }; }
+fn Main() {
+    var ps: List<P> = [P("p", 2, 1), P("q", 4, 3)]; let cs: List<Color> = [Color.Rojo, Color.Verde(5), Color.Azul];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { ps[0].x += 1; Print("{ps[0].x} {ps[1].y} {ps[1].nombre} {Dice(cs[0])} {Dice(cs[1])} {Dice(cs[2])}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct P { nombre: String; x: I64; }
+enum Color { Rojo, Verde(I64), Azul }
+fn Dice(c: view Color) -> String { return match c { Color.Rojo => { value: "rojo"; }, Color.Verde(n) => { value: "verde{n}"; }, Color.Azul => { value: "azul"; } }; }
+fn Main() {
+    var ps: List<P> = [P("p", 1), P("q", 3)]; let cs: List<Color> = [Color.Rojo, Color.Verde(5), Color.Azul];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { ps[0].x += 1; Print("{ps[0].x} {ps[1].x} {ps[1].nombre} {Dice(cs[0])} {Dice(cs[1])} {Dice(cs[2])}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+//-----
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct P { nombre: String; x: I64; }
+enum Color { Gris, Verde(I64), Azul, Rojo }
+fn Dice(c: view Color) -> String { return match c { Color.Gris => { value: "gris"; }, Color.Rojo => { value: "rojo"; }, Color.Verde(n) => { value: "verde{n}"; }, Color.Azul => { value: "azul"; } }; }
+fn Main() {
+    var ps: List<P> = [P("p", 1), P("q", 3)]; let cs: List<Color> = [Color.Rojo, Color.Verde(5), Color.Azul];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { ps[0].x += 1; Print("{ps[0].x} {ps[1].x} {ps[1].nombre} {Dice(cs[0])} {Dice(cs[1])} {Dice(cs[2])}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}

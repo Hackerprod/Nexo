@@ -279,68 +279,97 @@ fn the_same_checks_of_random_programs() { same_ir("comprobar-azar", compiled, &r
 #[test]
 fn the_same_checks_of_damaged_programs() { same_ir("comprobar-estropeados", compiled, &damaged("estropeados-ir")); }
 
-/// Un programa que cambia en marcha varias veces: si cabe cada cambio y por qué no, el programa que queda, por dónde sigue cada función y cómo se
-/// convierte cada valor. Se prueba con los del repositorio y con otros al azar, y cambios pequeños al azar.
+/// Una cadena de cambios, con los dos: si algo es distinto, lo que pasa. Los textos y lo que da cada uno se quedan en `keep`.
+fn same_chain(dir: &Path, k: usize, path: &Path, texts: &[String], all: Vec<nexo::ir::Program>, past: bool, keep: &str) -> Option<String> {
+    let mut line = path.display().to_string();
+    for (j, t) in texts.iter().enumerate() { let to = dir.join(format!("{k}-{j}.n")); std::fs::write(&to, t).unwrap(); line += &format!("\t{}", to.display()); }
+    let (at, out) = (dir.join(format!("{k}.txt")), dir.join(format!("{k}.out")));
+    std::fs::write(&at, format!("{line}\t{}\n", out.display())).unwrap();
+    let _ = std::fs::remove_file(&out);
+    let mut c = compiled();
+    if past { c.env("NEXO_PASADO", "1"); }
+    let o = c.env("NEXO_STD", here().join("std")).env("NEXO_RT", here().join("rt")).arg("recarga").arg(&at).output().unwrap();
+    let want = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recarga::chain(all.into_iter(), past, &|c| bare(c, false)))).unwrap_or_else(|_| "el de Rust se cae".into());
+    let given = std::fs::read_to_string(&out).unwrap_or_default();
+    if want == given && o.status.success() { return None; }
+    let keep = dir.join(keep);
+    std::fs::create_dir_all(&keep).unwrap();
+    for (j, t) in texts.iter().enumerate() { std::fs::write(keep.join(format!("{j}.n")), t).unwrap(); }
+    std::fs::write(keep.join("rust.txt"), &want).unwrap();
+    std::fs::write(keep.join("nexo.txt"), &given).unwrap();
+    let line = want.lines().zip(given.lines()).position(|(a, b)| a != b).unwrap_or(0);
+    let cut = |s: &str| s.lines().nth(line).unwrap_or("").chars().take(200).collect::<String>();
+    Some(format!("{} ({}), línea {line}: {}\n  Rust: {}\n  Nexo: {}", path.display(), keep.display(), String::from_utf8_lossy(&o.stderr), cut(&want), cut(&given)))
+}
+fn compile_text(path: &Path, text: &str) -> Option<nexo::ir::Program> { nexo::check::compile(&path.display().to_string(), text, true).ok() }
+/// `each` con cada uno, entre cuatro hilos. Da cuántos cambios se han comparado; falla si alguno es distinto.
+fn chains<X: Sync>(name: &str, list: &[X], each: impl Fn(&Path, usize, usize, &X) -> Option<(usize, Option<String>)> + Sync) {
+    let dir = folder(name);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let found: Vec<(usize, Option<String>)> = std::thread::scope(|s| {
+        let (next, dir, each) = (&next, &dir, &each);
+        let all: Vec<_> = (0..4).map(|k| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, move || {
+            let mut out = vec![];
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(x) = list.get(i) else { return out };
+                out.extend(each(dir, k, i, x));
+            }
+        }).unwrap()).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    let bad: Vec<_> = found.iter().filter_map(|f| f.1.clone()).collect();
+    assert!(bad.is_empty(), "{} programas distintos\n{}", bad.len(), bad.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+    println!("{} cambios", found.iter().map(|f| f.0).sum::<usize>());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Un programa que cambia en marcha varias veces: si cabe cada cambio y por qué no, el programa que queda, por dónde sigue cada función, cómo se
+/// convierte cada valor y el C de la biblioteca de cada cambio. Con los programas del repositorio y con otros al azar, y cambios pequeños al azar.
 #[test]
 fn the_same_reloads() {
-    let dir = folder("recarga");
-    let compile = |p: &Path, text: &str| nexo::check::compile(&p.display().to_string(), text, true).ok();
     let mut files = runnable();
     files.extend(random("azar-recarga", |t| t));
+    if let Ok(n) = std::env::var("NEXO_SOLO") { files.retain(|p| p.to_string_lossy().contains(&n)); }
     let first = number("NEXO_SEMILLA", 1);
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let found: Vec<(usize, Vec<String>)> = std::thread::scope(|s| {
-        let (next, files, dir) = (&next, &files, &dir);
-        let all: Vec<_> = (0..4).map(|k| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, move || {
-            let (mut count, mut bad) = (0, vec![]);
-            while let Some(path) = { let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); files.get(i).map(|p| (i, p)) } {
-                let (i, path) = path;
-                if std::env::var("NEXO_SOLO").is_ok_and(|n| !path.to_string_lossy().contains(&n)) { continue; }
-                let mut text = std::fs::read_to_string(path).unwrap();
-                let mut r = tipos::Rng::new(first.wrapping_mul(7919) + i as u64);
-                let Some(p) = compile(path, &text) else { continue };
-                let (mut all, mut texts) = (vec![p], vec![text.clone()]);
-                for _ in 0..24 {
-                    if all.len() == 4 { break; }
-                    let mut new = recarga::edit(&mut r, &text);
-                    if r.chance(40) { new = recarga::edit(&mut r, &new); }
-                    if new == text { continue; }
-                    let Ok(Some(p)) = std::panic::catch_unwind(|| compile(path, &new)) else { continue };
-                    all.push(p);
-                    texts.push(new.clone());
-                    text = new;
-                }
-                if all.len() < 2 { continue; }
-                count += all.len() - 1;
-                let mut line = path.display().to_string();
-                for (j, t) in texts.iter().enumerate() { let to = dir.join(format!("{k}-{j}.n")); std::fs::write(&to, t).unwrap(); line += &format!("\t{}", to.display()); }
-                let (at, out) = (dir.join(format!("{k}.txt")), dir.join(format!("{k}.out")));
-                std::fs::write(&at, format!("{line}\t{}\n", out.display())).unwrap();
-                let past = i % 4 == 0;
-                let mut c = compiled();
-                if past { c.env("NEXO_PASADO", "1"); }
-                let o = c.env("NEXO_STD", here().join("std")).env("NEXO_RT", here().join("rt")).arg("recarga").arg(&at).output().unwrap();
-                let want = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recarga::chain(all.into_iter(), past, &|c| bare(c, false)))).unwrap_or_else(|_| "el de Rust se cae".into());
-                let (want, given) = (want, std::fs::read_to_string(&out).unwrap_or_default());
-                if want != given || !o.status.success() {
-                    let keep = dir.join(format!("malo{i}"));
-                    std::fs::create_dir_all(&keep).unwrap();
-                    for (j, t) in texts.iter().enumerate() { std::fs::write(keep.join(format!("{j}.n")), t).unwrap(); }
-                    std::fs::write(keep.join("rust.txt"), &want).unwrap();
-                    std::fs::write(keep.join("nexo.txt"), &given).unwrap();
-                    let line = want.lines().zip(given.lines()).position(|(a, b)| a != b).unwrap_or(0);
-                    let cut = |s: &str| s.lines().nth(line).unwrap_or("").chars().take(200).collect::<String>();
-                    bad.push(format!("{} ({}), línea {line}: {}\n  Rust: {}\n  Nexo: {}", path.display(), keep.display(), String::from_utf8_lossy(&o.stderr), cut(&want), cut(&given)));
-                }
-            }
-            (count, bad)
-        }).unwrap()).collect();
-        all.into_iter().map(|t| t.join().unwrap()).collect()
+    chains("recarga", &files, |dir, k, i, path| {
+        let mut text = std::fs::read_to_string(path).unwrap();
+        let mut r = tipos::Rng::new(first.wrapping_mul(7919) + i as u64);
+        let (mut all, mut texts) = (vec![compile_text(path, &text)?], vec![text.clone()]);
+        for _ in 0..24 {
+            if all.len() == 4 { break; }
+            let mut new = recarga::edit(&mut r, &text);
+            if r.chance(40) { new = recarga::edit(&mut r, &new); }
+            if new == text { continue; }
+            let Ok(Some(p)) = std::panic::catch_unwind(|| compile_text(path, &new)) else { continue };
+            all.push(p);
+            texts.push(new.clone());
+            text = new;
+        }
+        if all.len() < 2 { return None; }
+        Some((all.len() - 1, same_chain(dir, k, path, &texts, all, i % 4 == 0, &format!("malo{i}"))))
     });
-    let (count, bad) = (found.iter().map(|f| f.0).sum::<usize>(), found.into_iter().flat_map(|f| f.1).collect::<Vec<_>>());
-    assert!(bad.is_empty(), "{} programas distintos\n{}", bad.len(), bad.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
-    println!("{count} cambios");
-    std::fs::remove_dir_all(dir).unwrap();
+}
+/// Lo mismo con los cambios de las pruebas de recarga, donde cambian tipos con valores vivos. `cadenas` se hace con ellas (`recarga/live.rs`).
+#[test]
+fn the_same_reloads_of_living_types() {
+    let mut list = vec![];
+    if let Ok(dir) = std::env::var("NEXO_CADENAS") {
+        for d in std::fs::read_dir(dir).unwrap().flatten() {
+            let n = std::fs::read_dir(d.path()).unwrap().count();
+            list.push((d.file_name().into_string().unwrap(), (0..n).map(|i| std::fs::read_to_string(d.path().join(format!("{i}.n"))).unwrap()).collect::<Vec<_>>()));
+        }
+    } else {
+        for d in std::fs::read_dir(here().join("tests/autoalojamiento/cadenas")).unwrap().flatten() {
+            list.push((d.file_name().into_string().unwrap(), std::fs::read_to_string(d.path()).unwrap().split("//-----\n").map(str::to_owned).collect()));
+        }
+    }
+    let list: Vec<_> = list.into_iter().flat_map(|(n, t)| [(n.clone(), t.clone(), false), (n + "-pasado", t, true)]).collect();
+    chains("recarga-tipos", &list, |dir, k, _, (name, texts, past)| {
+        let path = Path::new("p.n");
+        let (all, texts): (Vec<_>, Vec<_>) = texts.iter().filter_map(|t| Some((compile_text(path, t)?, t.clone()))).unzip();
+        (all.len() > 1).then(|| (all.len() - 1, same_chain(dir, k, path, &texts, all, *past, name)))
+    });
 }
 
 /// El mismo programa con todo lo que hacía `Main` calculado al compilar: lo que iba a escribir queda en una lista constante.

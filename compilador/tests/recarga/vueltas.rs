@@ -1,5 +1,5 @@
 //! Programas a los que se les cambia un tipo una y otra vez, cada vez otro, mientras les siguen llegando líneas.
-use super::live::Live;
+use super::live::*;
 use std::time::Duration;
 
 /// Cuatro tareas entre hilos que cambian sus valores, y otra que lee las líneas.

@@ -1,0 +1,39 @@
+use std.console;
+use std.task;
+async fn Part(from: move I64) -> I64 {
+    var sum = 0;
+    for i in from..<from + 2000 { sum = sum + i % 7; }
+    return sum;
+}
+async fn All() -> I64 {
+    var sum = 0;
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<I64>> = [];
+        for i in 0..<8 { edit hands.Push(r.Spawn(Part(i * 2000))); }
+        for x in await task.All(move hands) { match x { Completed(n) => { sum = sum + n; }, Cancelled => {} } }
+    }
+    return sum;
+}
+fn Main() {
+    while true { match console.ReadLine() { Ok(Some(line)) => { Print("{task.Run(All())}"); }, _ => { return; } } }
+}
+//-----
+use std.console;
+use std.task;
+async fn Part(from: move I64) -> I64 {
+    var sum = 0;
+    for i in from..<from + 2000 { sum = sum + i % 5; }
+    return sum;
+}
+async fn All() -> I64 {
+    var sum = 0;
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<I64>> = [];
+        for i in 0..<8 { edit hands.Push(r.Spawn(Part(i * 2000))); }
+        for x in await task.All(move hands) { match x { Completed(n) => { sum = sum + n; }, Cancelled => {} } }
+    }
+    return sum;
+}
+fn Main() {
+    while true { match console.ReadLine() { Ok(Some(line)) => { Print("{task.Run(All())}"); }, _ => { return; } } }
+}

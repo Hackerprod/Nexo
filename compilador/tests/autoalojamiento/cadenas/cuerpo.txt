@@ -1,0 +1,41 @@
+use std.console;
+const greeting: String = comptime "hola";
+const steps: List<I64> = comptime [1, 2, 3];
+struct Point { x: I64; y: I64; }
+fn Step(n: view I64) -> I64 with no_io, no_block, no_suspend, no_alloc { return n + 1; }
+fn Main() {
+    var n = 0;
+    var seen: List<String> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                n = Step(n);
+                edit seen.Push(line);
+                Print("{greeting} {n} {seen.Len()} {steps[0]}");
+            }
+            _ => { break; }
+        }
+    }
+    Print("fin {n} {seen.Len()}");
+}
+//-----
+use std.console;
+const greeting: String = comptime "hola";
+const steps: List<I64> = comptime [1, 2, 3];
+struct Point { x: I64; y: I64; }
+fn Step(n: view I64) -> I64 with no_io, no_block, no_suspend, no_alloc { return n + 100; }
+fn Main() {
+    var n = 0;
+    var seen: List<String> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                n = Step(n);
+                edit seen.Push(line);
+                Print("{greeting} {n} {seen.Len()} {steps[0]}");
+            }
+            _ => { break; }
+        }
+    }
+    Print("fin {n} {seen.Len()}");
+}
