@@ -1,9 +1,11 @@
 // Lo que comparten las pruebas. Prueban el `nexo` que las está ejecutando, o el que diga `NEXO_PRUEBA`, como quien lo usa: por sus órdenes.
 //
 // Las carpetas parten de `pruebas/`, que es desde donde corre cada prueba.
+use std.app;
 use std.atomic;
 use std.env;
 use std.fs;
+use std.json;
 use std.parse;
 use std.process;
 use std.task;
@@ -131,6 +133,9 @@ pub fn Put(dir: view String, name: view String, content: view String) -> String 
 
 pub fn Remove(path: view String) with unrestricted {
     if fs.IsDir(path) {
+        for n in Listed(path) {
+            Remove("{path}/{n}");
+        }
         test.Value(fs.DeleteDir(path));
     } else if fs.Exists(path) {
         test.Value(fs.Delete(path));
@@ -144,24 +149,31 @@ pub fn Listed(dir: view String) -> List<String> with unrestricted {
     return out;
 }
 
-pub fn Copy(from: view String, to: view String) with unrestricted {
+pub fn CopyAll(from: view String, to: view String) with unrestricted {
     if fs.IsDir(from) {
         MakeDir(to);
         for n in Listed(from) {
-            Copy("{from}/{n}", "{to}/{n}");
+            CopyAll("{from}/{n}", "{to}/{n}");
         }
     } else {
         test.Value(fs.WriteBytes(to, test.Value(fs.ReadBytes(from))));
     }
 }
 
-// Los programas de `textos/GRUPO.txt`: cada uno empieza en `=== nombre`.
-pub fn Texts(group: view String) -> Map<String, String> with unrestricted {
-    var out: Map<String, String> = NewMap();
+// Un texto de `textos/GRUPO.txt`: cada uno empieza en `=== nombre`, y acaba en un salto de línea.
+pub struct Case {
+    pub Name: String;
+    pub Text: String;
+}
+
+pub fn Cases(group: view String) -> List<Case> with unrestricted {
+    var out: List<Case> = [];
     for part in "\n{Read("textos/{group}.txt")}".Split("\n=== ") {
         match part.IndexOf("\n") {
             Some(at) => {
-                edit out.Set((part.SliceBytes(0, at)).Or(""), "{((part.SliceBytes(at + 1, part.ByteLen())).Or("")).RemoveSuffix("\n")}\n");
+                if at > 0 {
+                    edit out.Push(Case((part.SliceBytes(0, at)).Or(""), "{((part.SliceBytes(at + 1, part.ByteLen())).Or("")).RemoveSuffix("\n")}\n"));
+                }
             },
             None => {}
         }
@@ -170,11 +182,31 @@ pub fn Texts(group: view String) -> Map<String, String> with unrestricted {
 }
 
 pub fn TextOf(group: view String, name: view String) -> String with unrestricted {
-    let all = Texts(group);
-    if not all.Has(name) {
-        Fail("no hay `{name}` en textos/{group}.txt");
+    for c in Cases(group) {
+        if c.Name == name {
+            return c.Text;
+        }
     }
-    return (all.Get(name)).Or("");
+    Fail("no hay `{name}` en textos/{group}.txt");
+    return "";
+}
+
+// Escribe en `dir` los archivos de un caso que lleva varios: cada uno empieza en `-- ruta`.
+pub fn Lay(dir: view String, files: view String) with unrestricted {
+    for part in "\n{files}".Split("\n-- ") {
+        match part.IndexOf("\n") {
+            Some(at) => {
+                if at > 0 {
+                    Drop(Put(dir, (part.SliceBytes(0, at)).Or(""), "{((part.SliceBytes(at + 1, part.ByteLen())).Or("")).RemoveSuffix("\n")}\n"));
+                }
+            },
+            None => {
+                if not part.IsEmpty() {
+                    Drop(Put(dir, part, ""));
+                }
+            }
+        }
+    }
 }
 
 // ---- Programas ----
@@ -183,7 +215,7 @@ pub fn Clean(bytes: view Bytes) -> String with no_block, no_suspend, no_io {
     return (bytes.ToText()).Or(Lossy(bytes)).Replace("\r", "");
 }
 
-// Lo que no es texto, con `\u{fffd}` en su sitio.
+// Lo que no es texto, con `�` en su sitio.
 fn Lossy(bytes: view Bytes) -> String {
     var out = "";
     var i = 0;
@@ -202,7 +234,7 @@ fn Lossy(bytes: view Bytes) -> String {
         }
         if n > 4 or i + n > bytes.Len() {
             // Cada carácter cortado cuenta una vez, con los bytes que lleve de verdad.
-            edit out.Append("\u{FFFD}");
+            edit out.Append("�");
             n = 1;
         }
         i += n;
@@ -242,12 +274,16 @@ pub fn Ran(c: view process.Command) -> Ended with unrestricted {
 pub fn Said(dir: view String, args: view List<String>) -> Ended with unrestricted {
     var c = Order(args);
     Within(edit c, dir);
-    return Ran(c);
+    let r = Ran(c);
+    // Las rutas, siempre con `/`.
+    return Ended(r.Code, r.Out.Replace("\\", "/"), r.Err.Replace("\\", "/"));
 }
 
-// Tiene que ir bien. Da lo que escribe.
+// Tiene que ir bien. Da lo que escribe, tal cual.
 pub fn Good(dir: view String, args: view List<String>) -> String with unrestricted {
-    let r = Said(dir, args);
+    var c = Order(args);
+    Within(edit c, dir);
+    let r = Ran(c);
     if r.Code != 0 {
         Fail("nexo {text.Join(args, " ")}: {r.Code}\n{r.Out}{Short(r.Err, 3000)}");
     }
@@ -293,7 +329,7 @@ pub fn Both(engines: view List<List<String>>, args: view List<String>) -> Ended 
 
 // ---- Varias cosas a la vez ----
 
-async fn Worker<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(next: move atomic.Atomic<I64>, count: move I64, work: move F) -> List<String> {
+async fn Worker<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)} and Copy>(next: move atomic.Atomic<I64>, count: move I64, work: move F) -> List<String> {
     var out: List<String> = [];
     while true {
         let k = next.FetchAdd(1);
@@ -310,11 +346,11 @@ async fn Worker<F: Call(view I64) -> String with {create(unrestricted), copy(unr
 }
 
 // `work` con cada número hasta `count`, en varios hilos. Lo que devuelva es lo que ha ido mal: nada, si va bien.
-pub fn Wrong<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(count: view I64, work: move F) -> List<String> with unrestricted {
+pub fn Wrong<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)} and Copy>(count: view I64, work: move F) -> List<String> with unrestricted {
     return task.Run(Spread(count, move work));
 }
 
-async fn Spread<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(count: move I64, work: move F) -> List<String> {
+async fn Spread<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)} and Copy>(count: move I64, work: move F) -> List<String> {
     let next = atomic.New(0);
     var out: List<String> = [];
     region r(capacity: 0, executor: migrable) {
@@ -334,10 +370,116 @@ async fn Spread<F: Call(view I64) -> String with {create(unrestricted), copy(unr
     return out;
 }
 
-pub fn None(wrong: view List<String>, count: view I64) with unrestricted {
+pub fn NoneWrong(wrong: view List<String>, count: view I64) with unrestricted {
     if not wrong.IsEmpty() {
         var shown = wrong;
         edit shown.Sort();
         Fail("{wrong.Len()} de {count} mal:\n{Short(text.Join(shown, "\n"), 12000)}");
     }
+}
+
+// ---- Errores ----
+
+// Un error de `nexo check --json`.
+@derive(Format, PartialEq)
+pub struct Told {
+    pub Code: String;
+    pub Text: String;
+    pub Help: String;
+    pub File: String;
+    pub Line: I64;
+    pub Column: I64;
+    pub Start: I64;
+    pub End: I64;
+}
+
+// Los errores que hay en lo que escribe `--json`.
+pub fn ToldIn(out: view String) -> List<Told> with unrestricted {
+    let all = match json.Parse(out) {
+        Ok(j) => {
+            value: j;
+        },
+        Err(e) => {
+            Fail("no es JSON: {app.Report(e)}\n{Short(out, 2000)}");
+            value: json.Json.Null;
+        }
+    };
+    return all.Items().Map(fn(e: view) {
+        let word = fn(name: view String) -> String {
+            return (e.Get(name).AsText()).Or("");
+        };
+        let number = fn(name: view String) -> I64 {
+            return (e.Get(name).AsInt()).Or(-1);
+        };
+        return Told(word("code"), word("message"), word("help"), word("file"), number("line"), number("column"), number("start"), number("end"));
+    });
+}
+
+// Los errores de un programa, sin construirlo. Si se cae, lo dice.
+pub fn Errors(path: view String) -> List<Told> with unrestricted {
+    let r = Ran(Order(["check", path, "--json"]));
+    if r.Code != 0 and r.Code != 1 {
+        Fail("`nexo check` acaba con {r.Code}:\n{Short(r.Err, 2000)}\n{Short(Read(path), 4000)}");
+    }
+    let out = ToldIn(r.Out);
+    if out.IsEmpty() != (r.Code == 0) {
+        Fail("`nexo check` acaba con {r.Code} y dice {r.Out}");
+    }
+    return out;
+}
+
+// Falla si a `text` le falta alguno de esos trozos.
+pub fn Has(content: view String, parts: view List<String>) with unrestricted {
+    for p in parts {
+        if not content.Contains(p) {
+            Fail("falta {p}\n{Short(content, 6000)}");
+        }
+    }
+}
+
+// Hace de solo lectura un archivo, o deja de serlo.
+pub fn Lock(path: view String, on: view Bool) with unrestricted {
+    let r = if env.IsWindows() then Ran(Program("attrib", [if on then "+R" else "-R", path.Replace("/", "\\")])) else Ran(Program("chmod", [if on then "a-w" else "u+w", path]));
+    AssertEq("{r.Code} {r.Err}", "0 ");
+}
+
+// `linux`, `macos` o `windows`.
+pub fn System() -> String with unrestricted {
+    if env.IsWindows() {
+        return "windows";
+    }
+    return if Ran(Program("uname", ["-s"])).Out.Trim() == "Darwin" then "macos" else "linux";
+}
+
+pub fn Env(c: edit process.Command, name: view String, value: view String) with unrestricted {
+    edit c.Env(name, value);
+}
+
+// Las líneas de `src` que empiezan por `mark`, sin ella ni el espacio de detrás.
+pub fn Marked(src: view String, mark: view String) -> String with no_block, no_suspend, no_io {
+    var out = "";
+    for l in src.Lines() {
+        if l.StartsWith(mark) {
+            edit out.Append("{l.RemovePrefix(mark).RemovePrefix(" ")}\n");
+        }
+    }
+    return out;
+}
+
+// Lo que va antes y después de la primera vez que sale `cut`.
+pub fn SplitAt(s: view String, cut: view String) -> List<String> with no_block, no_suspend, no_io {
+    return match s.IndexOf(cut) {
+        Some(at) => {
+            value: [(s.SliceBytes(0, at)).Or(""), (s.SliceBytes(at + cut.ByteLen(), s.ByteLen())).Or("")];
+        },
+        None => {
+            value: [s];
+        }
+    };
+}
+
+// El trozo que señala un error.
+pub fn Pointed(e: view Told) -> String with unrestricted {
+    // Las posiciones cuentan los bytes del archivo como está.
+    return (test.Value(fs.ReadText(e.File)).SliceBytes(e.Start, e.End)).Or("?");
 }

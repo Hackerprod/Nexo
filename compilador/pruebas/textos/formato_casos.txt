@@ -1,0 +1,335 @@
+=== ramas 1
+fn F(){let x=if a then{value:1;}else{value:2;};}
+-----
+fn F() {
+    let x = if a then 1 else 2;
+}
+=== ramas 2
+fn F(){let x=if a then{value:if b then 1 else 2;}else 3;}
+-----
+fn F() {
+    let x = if a then (if b then 1 else 2) else 3;
+}
+=== ramas 3
+fn F(){let x=if a then{value:(match b{_=>{value:1;}});}else 3;}
+-----
+fn F() {
+    let x = if a then (match b {
+        _ => {
+            value: 1;
+        }
+    }) else 3;
+}
+=== ramas 4
+fn F(){let x=if a then 1 else if b then 2 else 3;}
+-----
+fn F() {
+    let x = if a then 1 else if b then 2 else 3;
+}
+=== ramas 5
+fn F(){let x=if a then 1 else(if b then 2 else 3);}
+-----
+fn F() {
+    let x = if a then 1 else (if b then 2 else 3);
+}
+=== ramas 6
+fn F(){let x=if a then{value:1;//uno
+}else{value:(if b then 2 else 3);};}
+-----
+fn F() {
+    let x = if a then {
+        value: 1; //uno
+    } else {
+        value: (if b then 2 else 3);
+    };
+}
+=== ramas 7
+fn F(){let x=if a then{G();value:1;}else{return;};}
+-----
+fn F() {
+    let x = if a then {
+        G();
+        value: 1;
+    } else {
+        return;
+    };
+}
+=== comentarios 1
+// arriba
+fn F(){}// cola
+// abajo
+fn G(){}
+// final
+-----
+// arriba
+fn F() {} // cola
+
+// abajo
+fn G() {}
+// final
+=== comentarios 2
+fn F(){}
+// parte
+
+// de G
+fn G(){}
+-----
+fn F() {}
+// parte
+
+// de G
+fn G() {}
+=== comentarios 3
+fn F(){// abre
+A()// uno
+// dos
+;B();// tres
+// cierra
+}
+-----
+fn F() { // abre
+    A(); // uno
+    // dos
+    B(); // tres
+    // cierra
+}
+=== comentarios 4
+fn F(){
+// nada
+}
+-----
+fn F() {
+    // nada
+}
+=== comentarios 5
+fn F(){let t=[1,2,// a
+3,4 // b
+,5];}
+-----
+fn F() {
+    let t = [
+        1, 2, // a
+        3, 4, // b
+        5
+    ];
+}
+=== comentarios 6
+fn F(a:view I64,// uno
+b:view I64// dos
+){}
+-----
+fn F(
+    a: view I64, // uno
+    b: view I64 // dos
+) {}
+=== comentarios 7
+fn F(){xs
+// filtra
+.A(fn(x:view){B();})
+// suma
+.C();D();}
+-----
+fn F() {
+    xs
+        // filtra
+        .A(fn(x: view) {
+            B();
+        })
+        // suma
+        .C();
+    D();
+}
+=== comentarios 8
+fn F(){if a// k
+and b{A();}// si
+// no
+else{B();}}
+-----
+fn F() {
+    if a // k
+        and b {
+        A();
+    } // si
+    // no
+    else {
+        B();
+    }
+}
+=== espacios 1
+struct S{@json( name:"b", )a:I64,// uno
+@json(skip)pub C:Option<I64>}
+-----
+struct S {
+    @json(name: "b")
+    a: I64; // uno
+    @json(skip)
+    pub C: Option<I64>;
+}
+=== espacios 2
+// solo
+
+
+
+// notas  
+-----
+// solo
+
+// notas
+=== espacios 3
+use std.fs
+use std.table.{Table,Row as Fila}
+
+
+mod red
+
+-----
+use std.fs;
+use std.table.{Table, Row as Fila};
+
+mod red;
+=== espacios 4
+const a:I64=comptime - 5+3*2
+fn F(){}
+fn G(){}
+-----
+const a: I64 = comptime -5 + 3 * 2;
+
+fn F() {}
+
+fn G() {}
+=== espacios 5
+@derive(Format,Copy) pub struct P<T:Copy and Format,n:I64>{pub X:T,y:List<List<T>>}
+-----
+@derive(Format, Copy)
+pub struct P<T: Copy and Format, n: I64> {
+    pub X: T;
+    y: List<List<T>>;
+}
+=== espacios 6
+enum E{A,B(I64,Bool),}
+-----
+enum E {
+    A,
+    B(I64, Bool)
+}
+=== espacios 7
+trait T{type Item:Copy;fn F(self:view)->I64;}
+impl T for I64{type Item=I64;fn F(self:view)->I64{return self;}}
+-----
+trait T {
+    type Item: Copy;
+    fn F(self: view) -> I64;
+}
+
+impl T for I64 {
+    type Item = I64;
+    fn F(self: view) -> I64 {
+        return self;
+    }
+}
+=== espacios 8
+@link("m") unsafe mod c;
+@close("cerrar") struct Nodo;
+-----
+@link("m")
+unsafe mod c;
+@close("cerrar")
+struct Nodo;
+=== espacios 9
+fn F<T>(f:edit T,n:view I64=4)->Result<(),I64> with no_io,no_alloc where T:CallMut(x:view I64)->I64 with{call(no_io,no_block)}{}
+-----
+fn F<T>(f: edit T, n: view I64 = 4) -> Result<(), I64> with no_io, no_alloc where T: CallMut(x: view I64) -> I64 with {call(no_io, no_block)} {}
+=== espacios 10
+type R=B<I64,tamano:-4>
+fn F(){let a:List<I64>=[]
+let b=a[0]<b and c>d;let f=G<I64>(1);let c:B<List<I64>>=x;}
+
+-----
+type R = B<I64, tamano: -4>;
+
+fn F() {
+    let a: List<I64> = [];
+    let b = a[0] < b and c > d;
+    let f = G<I64>(1);
+    let c: B<List<I64>> = x;
+}
+=== sentencias 1
+fn F(){;;x+=1;;if a{G();}else if not b{}else{H();};while(a){break;}for edit p in 0..<-n{continue;}}
+-----
+fn F() {
+    x += 1;
+    if a {
+        G();
+    } else if not b {} else {
+        H();
+    }
+    while (a) {
+        break;
+    }
+    for edit p in 0..<-n {
+        continue;
+    }
+}
+=== sentencias 2
+fn F(){
+
+
+  A()
+
+
+
+  B()
+  C()
+
+}
+-----
+fn F() {
+    A();
+
+    B();
+    C();
+}
+=== sentencias 3
+fn F(){match x{Some(move n)if n>-3=>{return;}
+Otro.Mas(-1,"a")=>{},}}
+-----
+fn F() {
+    match x {
+        Some(move n) if n > -3 => {
+            return;
+        },
+        Otro.Mas(-1, "a") => {}
+    }
+}
+=== sentencias 4
+fn F(){xs.Map(fn[copy a,edit b](x:view I64)->I64{return a+x;}).Each(fn(x:view){P(x);},1);}
+-----
+fn F() {
+    xs.Map(fn [copy a, edit b](x: view I64) -> I64 {
+        return a + x;
+    }).Each(fn(x: view) {
+        P(x);
+    }, 1);
+}
+=== sentencias 5
+fn F(){((a))+(b.c)(1)?[007];"{ a+b }  {{x}}\t";(move)(x);move(x);edit x.M();1.50;}
+-----
+fn F() {
+    ((a)) + (b.c)(1)?[007];
+    "{ a+b }  {{x}}\t";
+    (move)(x);
+    move (x);
+    edit x.M();
+    1.50;
+}
+=== sentencias 6
+fn F(){let a=b
+.C()
++ d
+return
+}
+-----
+fn F() {
+    let a = b.C() + d;
+    return;
+}

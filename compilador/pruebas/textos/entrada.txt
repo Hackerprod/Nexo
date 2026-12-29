@@ -1,0 +1,73 @@
+=== partes
+use std.cli;
+use std.console;
+use std.fs;
+
+fn Copia(ruta: view String, most: view I64) -> Result<Bytes, I64> {
+    var file = fs.OpenRead(ruta)?;
+    var part: Bytes = [];
+    var all: Bytes = [];
+    while edit file.Read(edit part, most)? > 0 {
+        if part.Len() > most or part.Capacity() > most + 64 {
+            return Err(1);
+        }
+        for b in part {
+            edit all.Push(b);
+        }
+    }
+    // Después del final sigue siendo el final, y no queda nada de lo anterior.
+    if edit file.Read(edit part, most)? != 0 or part.Len() != 0 {
+        return Err(2);
+    }
+    return Ok(all);
+}
+
+// Sale a medias, con el archivo abierto.
+fn Primero(ruta: view String) -> Result<U8, I64> {
+    var file = fs.OpenRead(ruta)?;
+    var part: Bytes = [];
+    if edit file.Read(edit part, 1)? == 1 {
+        return Ok(part[0]);
+    }
+    return Err(3);
+}
+
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    var part: Bytes = [1, 2, 3];
+    if args[0] == "todo" {
+        let most = if args[1] == "1" then 1 else 7;
+        var all: Bytes = [];
+        while console.ReadBytes(edit part, most)? > 0 {
+            if part.Len() > most {
+                return Err(1);
+            }
+            for b in part {
+                edit all.Push(b);
+            }
+        }
+        Print("{all} {part} {console.ReadBytes(edit part, 0)}");
+    } else if args[0] == "mezcla" {
+        Print(console.ReadLine()?);
+        Print("{console.ReadBytes(edit part, 3)?} {part}");
+        Print(console.ReadLine()?);
+        Print("{console.ReadBytes(edit part)?} {part}");
+        Print(console.ReadLine()?);
+    } else {
+        for most in [1, 2, 5, 4096, 65536] {
+            Print(Copia(args[1], most)? == fs.ReadBytes(args[1])?);
+        }
+        Print(Copia(args[1], 0));
+        Print(Copia("{args[1]}.no", 1));
+        var bien = 0;
+        for i in 0..<9000 {
+            if Primero(args[1]) == Ok(U8(195)) {
+                bien += 1;
+            }
+        }
+        Print(bien);
+        // Ya cerrado, se puede borrar: Windows no deja si sigue abierto.
+        fs.Delete(args[1])?;
+    }
+    return Ok(());
+}

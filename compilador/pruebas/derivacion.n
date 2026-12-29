@@ -1,0 +1,33 @@
+// `nexo check --expand` enseña de verdad lo que se compila: el mismo programa, con ese código en lugar de los `@derive`, hace lo mismo.
+use package.ayuda;
+use std.test;
+use std.text;
+
+fn TestElCodigoQueSeEnsenaEsElQueSeCompila() {
+    let dir = test.TempDir();
+    for name in ["d03_json_leer", "d03_json_enum", "d03_json_generico", "d03_json_con_regla", "d03_json_nombres", "d03_json_fuera", "d03_json_fuera_generico"] {
+        let path = ayuda.Here("contrato/valido/{name}.n");
+        let shown = ayuda.Good(".", ["check", path, "--expand"]);
+        test.Check(shown.Contains("impl"), "{name}: {shown}");
+        let src = ayuda.Read(path).Replace("@derive(JsonEncode, JsonDecode)", "").Replace(", JsonEncode, JsonDecode", "").Replace("@derive(JsonDecode)", "").Replace("@derive(JsonEncode)", "");
+        // El `impl` pegado ya dice cómo se llama cada campo y cuáles no van.
+        let parts = src.Split("@json(");
+        var hand = parts[0];
+        for k in 1..<parts.Len() {
+            edit hand.Append(ayuda.SplitAt(parts[k], ")")[1]);
+        }
+        edit hand.Append(shown);
+        for l in hand.Lines() {
+            test.Check(not (l.StartsWith("@derive") and l.Contains("Json")), name);
+        }
+        AssertEq(ayuda.Good(".", ["run", ayuda.Put(dir, "{name}.n", hand)]), ayuda.Good(".", ["run", path]));
+    }
+}
+
+fn TestEnJsonDiceElTipoYElSitio() {
+    let path = ayuda.Put(test.TempDir(), "a.n", "use std.json;\n@derive(JsonDecode) struct S {{ x: () }}\nfn Main() {{ }}\n");
+    let r = ayuda.Ran(ayuda.Order(["check", path, "--expand", "--json"]));
+    // Aunque no compile, se ve el código que falla.
+    AssertEq(r.Code, 1);
+    ayuda.Has(r.Out, ["\"code\":\"NX-E1501\"", "\"line\":2,\"column\":9,\"derive\":\"JsonDecode\",\"type\":\"S\",\"code\":\"impl json.JsonDecode for S {{"]);
+}

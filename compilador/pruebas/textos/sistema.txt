@@ -1,0 +1,33 @@
+=== sale
+argumentos true 0 0
+entorno=(no está)
+NEXO_UNA=a=b c
+NEXO_OTRA=ñ
+NEXO_VACIA=
+NEXO_NO=(no está)
+
+dentro ñ
+
+mucho 248890 228890 true
+poco a poco 248890 228890 0
+callado true
+cerrado true
+código 7 me voy
+
+sin entrada fin
+
+antes
+<dice>
+<en medio>
+0
+en marcha true true true
+cortado true true true
+a la vez [0, 1, 2, 3, 4, 5, 6, 7]
+no existe -9221
+no existe -9221
+sin carpeta -9201
+variable mal -9206
+hora true
+real true true
+permisos hola
+temporal true true true true true

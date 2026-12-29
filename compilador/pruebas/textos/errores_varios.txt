@@ -1,0 +1,68 @@
+=== `Uno` | existe `c` | `Tres`
+fn Main() {
+ let a = 1.Uno();
+ let b: I64 = a.Dos();
+ Print(a + b);
+ Print(c);
+ b.Tres();
+ }
+=== `x` | `y` | `z` | `w` | `v`
+fn Main() {
+ if x { Print(y); }
+ for n in z { Print(n.A()); Print(w); }
+ while v { break; }
+ }
+=== `x` | `y` | `Nada`
+fn F() -> I64 {
+ return x;
+ }
+ fn Main() {
+ let r = match F() {
+ 1 => { value: y; },
+ _ => { value: 2; }
+ };
+ r.Nada();
+ }
+=== `z` | `w`
+fn Main() {
+ var xs = z;
+ edit xs.Push(1);
+ xs[0] = 2;
+ xs[0] += 2;
+ let f = fn(n: view I64) -> I64 { let q = w; return xs[0] + q; };
+ Print(f(1) + 1);
+ }
+=== `comptime` | `x` no puede | entre llaves | entre llaves | hay `;` | hay `1`
+const a: I64 = 5;
+struct S {
+ x: I64 = 0;
+}
+fn F(n: view I64) -> I64 {
+ return match n {
+ 1 => 2,
+ _ => 3
+ };
+}
+fn Main() {
+ let q = ;
+ Print(1 1);
+}
+=== `and` | `or` | comillas dobles
+fn Main() {
+ if a && b || c { }
+ let d = 'x';
+}
+=== sigue abierto
+fn A() {
+ if true {
+ Print(1);
+}
+fn B() {
+ Print(2 2);
+}
+fn Main() { }
+=== hay `}`
+fn A() {
+ } }
+fn Main() {
+}

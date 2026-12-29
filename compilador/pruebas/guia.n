@@ -1,0 +1,18 @@
+// Los ejemplos de GUIA.md se ejecutan con `nexo test --doc`, dan la salida que la guía enseña y tienen la forma de `nexo fmt`.
+use package.ayuda;
+use std.test;
+
+@test(timeout: 600)
+fn TestLosProgramasDeLaGuia() {
+    let dir = test.TempDir();
+    let parts = "\n{ayuda.Read("../GUIA.md")}".Split("\n```nexo");
+    test.Check(parts.Len() > 15);
+    var args = ["fmt", "--check"];
+    for k in 1..<parts.Len() {
+        let program = ayuda.SplitAt(ayuda.SplitAt(parts[k], "\n")[1], "\n```")[0];
+        edit args.Push(ayuda.Put(dir, "e{k}.n", "{program}\n"));
+    }
+    let shape = ayuda.Ran(ayuda.Order(args));
+    test.Check(shape.Out.Lines().Len() == 1, "{shape}");
+    Drop(ayuda.Good("..", ["test", "--doc", "GUIA.md"]));
+}

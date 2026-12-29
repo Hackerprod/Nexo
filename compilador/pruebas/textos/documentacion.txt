@@ -1,0 +1,131 @@
+=== formas
+-- formas/nexo.toml
+[package]
+name = "formas"
+version = "1.2.0"
+root = "formas.n"
+-- formas/formas.n
+// Formas planas.
+// Con sus áreas.
+
+pub mod color;
+mod oculto;
+
+pub use package.color.Color;
+pub use package.oculto.Medir as Medida;
+
+// Notas de quien lo programa: no salen.
+/// Un círculo.
+///
+/// Se dibuja desde su centro.
+@derive(Format, PartialEq)
+pub struct Circulo<T: Copy> { pub radio: F64; // en metros
+  /// El centro.
+  pub x: F64; secreto: T; }
+extend Circulo<T> {
+  // Su superficie.
+  pub fn Area(self: view,
+              precision: view I64 = 2) -> F64 with no_alloc, no_io { return self.radio; }
+  fn Interno(self: view) { }
+}
+
+// Algo que tiene tamaño.
+pub trait Medible { type Unidad; // Cuánto mide.
+  fn Tamano(self: view) -> F64; }
+impl Medible for Circulo<I64> { type Unidad = I64; fn Tamano(self: view) -> F64 { return 1.0; } }
+impl Medible for Bool { type Unidad = I64; fn Tamano(self: view) -> F64 { return 1.0; } }
+
+pub enum Forma { Punto, // Sin tamaño.
+ Caja(F64, F64), Texto(List<String>)  }
+pub const lados: I64 = comptime 4;
+pub type Radio = F64;
+extend String { /// En mayúsculas y con signo.
+  pub fn Gritar(self: view) -> String with unrestricted { return self; } }
+fn Ayuda() { }
+-- formas/color.n
+/// Un color.
+pub enum Color { Rojo, Verde }
+-- formas/oculto.n
+// Mide algo.
+pub fn Medir(x: view F64) -> F64 with unrestricted { return x; }
+-- app/nexo.toml
+[package]
+name = "app"
+version = "0.1.0"
+root = "main.n"
+
+[dependencies]
+f = { path = "../formas" }
+-- app/main.n
+fn Main() {
+    esto no compila
+}
+=== formas sale
+formas 1.2.0
+
+formas
+  Formas planas.
+  Con sus áreas.
+
+  pub use package.color.Color
+      Es formas.color.Color.
+      Un color.
+
+  pub fn Medida(x: view F64) -> F64 with unrestricted
+      Es formas.oculto.Medir.
+      Mide algo.
+
+  @derive(Format, PartialEq)
+  pub struct Circulo<T: Copy>
+      Un círculo.
+
+      Se dibuja desde su centro.
+      pub radio: F64
+          en metros
+      pub x: F64
+          El centro.
+      pub fn Area(self: view, precision: view I64 = 2) -> F64 with no_alloc, no_io
+          Su superficie.
+      impl Medible for Circulo<I64>
+      (lo demás es privado)
+
+  pub trait Medible
+      Algo que tiene tamaño.
+      type Unidad
+      fn Tamano(self: view) -> F64
+
+  impl Medible for Bool
+
+  pub enum Forma
+      Punto
+          Sin tamaño.
+      Caja(F64, F64)
+      Texto(List<String>)
+
+  pub const lados: I64 = comptime 4
+
+  pub type Radio = F64
+
+  extend String
+      Se activa con `use extension formas.String;`
+      pub fn Gritar(self: view) -> String with unrestricted
+          En mayúsculas y con signo.
+
+formas.color
+
+  pub enum Color
+      Un color.
+      Rojo
+      Verde
+=== campos
+use std.json;
+@derive(JsonEncode)
+pub struct Dato {
+    // Lo que mide.
+    @json(name: "a \"b\"") pub Ancho: I64;
+    @json(skip)
+    pub Cache: I64; // Se calcula.
+}
+fn Main() { }
+=== formas json
+{"name":"formas","version":"1.2.0","modules":[{"name":"formas","file":"formas/formas.n","doc":"","items":[{"kind":"struct","name":"Circulo","path":"formas.Circulo","signature":"pub struct Circulo<T: Copy>","doc":"","derives":["Format","PartialEq"],"private_fields":false,"file":"formas/formas.n","line":15,"members":[{"kind":"fn","name":"Area","path":"formas.Circulo.Area","signature":"pub fn Area(self: view, precision: view I64 = 2) -> F64 with no_alloc, no_io","doc":"Su superficie.","params":[{"name":"self","mode":"view","type":null,"default":null},{"name":"precision","mode":"view","type":"I64","default":"2"}],"returns":"F64","contract":["no_alloc","no_io"],"file":"formas/formas.n","line":20}]}]}]}

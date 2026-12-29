@@ -1,0 +1,202 @@
+=== `{{`
+fn Main(){Print("a { b");}
+=== `edit x.Set(i, valor)`
+use std.persistent.PersistentList; fn Main(){var a=PersistentList.FromList([1]);a[0]=2;}
+=== `x.Items()`
+use std.persistent.PersistentList; fn Main(){var a=PersistentList.FromList([1]);for x in a{}}
+=== `edit x.Push(…)`
+use std.persistent.PersistentList; fn Main(){var a=PersistentList.FromList([1]);Push(edit a,1);}
+=== `x.Entries()`
+use std.persistent.PersistentMap; fn Main(){var m=PersistentMap<String,I64>.New();for e in m{}}
+=== `x.Get(i)`
+use std.persistent.PersistentMap; fn Main(){var m=PersistentMap<String,I64>.New();Print(m["a"]);}
+=== `x.Len()`
+use std.persistent.PersistentMap; fn Main(){var m=PersistentMap<String,I64>.New();Print(Len(m));}
+=== `History.New(maxVersions)`
+use std.persistent.History; fn Main(){let h=History<I64>(maxVersions:3);}
+=== `x.Value`
+use std.shared.Shared; fn Main(){var a=Shared([1]);Print(a[0]);}
+=== `x.Value`
+use std.shared.Shared; fn Main(){var a=Shared([1]);for x in a{}}
+=== `x.Value`
+use std.shared.Shared; fn Main(){var a=Shared([1]);Print(Len(a));}
+=== PrepareUnique
+use std.shared.Shared; fn Main(){var a=Shared([1]);Push(edit a,1);}
+=== `x.Value`
+use std.shared.Shared; fn F(x:view List<I64>){} fn Main(){let a=Shared([1]);F(a);}
+=== `{{`
+fn Main(){Print("font: {b: 1}");}
+=== `{{}}`
+fn Main(){Print("{}");}
+=== text.Join
+fn Main(){Print("""a""");}
+=== operaciones de bits
+fn Main(){let a=1 | 2;}
+=== ShiftLeft
+fn Main(){let a=1 << 2;}
+=== ShiftLeft
+fn Main(){let a=1 >> 2;}
+=== BitXor
+fn Main(){let a=1 ^ 2;}
+=== `x.WrappingU64()`
+fn Main(){Print(5.BitAnd(3));}
+=== `BitXor`
+fn Main(){Print(U8(5).Xor(3));}
+=== `TryU8`
+fn Main(){Print(5.TryU9());}
+=== `x.TryU8()`
+fn Main(){Print(2.5.WrappingU8());}
+=== Graphemes
+fn Main(){let a='b';}
+=== Graphemes
+fn Main(){for l in "ab"{}}
+=== Graphemes
+fn Main(){Print("ab"[0]);}
+=== `ToBytes()`
+fn Main(){Print("ab".Bytes());}
+=== `ToText()`
+fn Main(){Print("ab".ToBytes().Decode());}
+=== recórrelo con `for
+fn Main(){Print([1].Fold());}
+=== `edit xs.SortBy(
+fn Main(){var a=[1];edit a.OrderBy();}
+=== recorre la lista
+fn Main(){var n=1;Print([1].Map(fn [edit n](x: view){n+=x;return n;}));}
+=== sin acento
+fn Main(){let año=1;}
+=== F: Call(view I64) -> I64
+fn F(f:view fn(I64)->I64){} fn Main(){}
+=== None => { break; }
+fn Main(){while let Some(x)=y{}}
+=== match valor
+fn Main(){if let Some(x)=y{}}
+=== `fn`
+def Main(){}
+=== `fn(x: view I64)
+fn Main(){let f=|x| x+1;}
+=== `fn(x: view I64)
+fn Main(){let f=||{};}
+=== se escribe con llaves
+fn Main(){let f=x=>x+1;}
+=== se escribe con llaves
+fn Main(){let f=fn(x: view I64)=>x;}
+=== `fn(x: view I64)
+fn Main(){let f=fn(x){};}
+=== `x: view Tipo`
+fn F(x:I64){} fn Main(){}
+=== por ejemplo `A(
+enum E{A(n:I64,I64)} fn Main(){}
+=== `extend Pila<T>
+struct P<T>{a:T;} extend<T> P<T>{} fn Main(){}
+=== `var f = fn
+fn F<P:CallMut() with{call(unrestricted)}>(p:edit P){} fn Main(){F(edit fn(){});}
+=== `var f = fn
+fn F<P:CallMut() with{call(unrestricted)}>(p:edit P){} fn Main(){F(fn(){});}
+=== una `var`
+fn F(x:edit I64){} fn Main(){F(1);}
+=== `F(edit x)`
+fn F(x:edit I64){} fn Main(){var a=1;edit F(edit a);}
+=== `Some(move x)
+fn Main(){var a=["b"];match edit a.Pop(){Some(x)=>{let y=move x;},None=>{}}}
+=== ya se entrega solo
+fn Main(){var a=[1];let b=move edit a.Pop();}
+=== se copian solos
+@derive(Clone) struct S{x:I64;} fn Main(){}
+=== se copian solos
+struct S{x:I64;} fn Main(){let b=S(1).Clone();}
+=== impl Resource for Tipo
+struct S{x:I64;} impl Drop for S{} fn Main(){}
+=== `IndexOf`
+fn Main(){Print("abc".Find("b"));}
+=== `x.Or(otro)`
+fn Main(){Print([1].First().Unwrap());}
+=== `edit m.Set(clave, valor)`
+use std.map; fn Main(){var m:Map<I64,I64>=map.New();edit m.Insert(1,2);}
+=== `List<T>`
+fn Main(){let v:Vec<I64>=[];}
+=== una lista vacía es `[]`
+fn Main(){let v=List.New();}
+=== `arena.Id`, con `use std.arena`
+struct S{a:Id<I64>;} fn Main(){}
+=== `xs: view Slice<T>`
+fn F(a:view Span<I64>){} fn Main(){}
+=== `core.FillArray(valor)`
+fn Main(){let a:Array<I64,length:2>=[1];}
+=== `List<I64>`
+fn Main(){var a:Array<I64,length:1>=[1];edit a.Push(2);}
+=== `from(a)`
+pub fn F(a:view Slice<I64>)->Slice<I64> with no_io{return a;} fn Main(){}
+=== `s.ToList()`
+fn F(a:view Slice<I64>)->List<I64>{return a;} fn Main(){}
+=== `a: edit Slice<I64>`
+fn F(a:view Slice<I64>){a[0]=1;} fn Main(){}
+=== recorre una copia
+fn Main(){var a=[1];for x in a{edit a.Push(x);}}
+=== `if a > b then a else b`
+fn Main(){let a=if true{1}else{2};}
+=== `while true
+fn Main(){loop{break;}}
+=== `while true
+fn Main(){do{}while true;}
+=== `for e in m.Entries()`
+fn Main(){for (k,v) in [1]{}}
+=== xs[i]
+fn Main(){for i,x in [1]{}}
+=== solo cifras
+fn Main(){let a=1_000;}
+=== solo cifras
+fn Main(){let a=0xFF;}
+=== `1e-6`
+fn Main(){let a=1e;}
+=== `1e-6`
+fn Main(){let a=1.5e+;}
+=== `1e-6`
+fn Main(){let a=1e5u8;}
+=== solo cifras
+fn Main(){let a=1.5e;}
+=== type Item: Order and Copy;
+trait A{type N;} fn F<T:A>(x:view T) where T.N:Copy{} fn Main(){}
+=== impl<X>
+struct C<X>{x:X;} impl Iterator for C<X>{} fn Main(){}
+=== no hace falta `use`
+use std.map.Map; fn Main(){}
+=== `Sqrt`
+use std.math; fn Main(){Print(math.sqrt(1.0));}
+=== Atan2, Bits, Bits32, Ceil
+use std.math; fn Main(){Print(math.Tangente(1.0));}
+=== Graphemes
+fn Main(){Print("a".Chars());}
+=== `ToUpper`
+fn Main(){Print("a".ToUper());}
+=== tiene: uno, dos
+struct S{uno:I64;dos:I64;} fn Main(){Print(S(1,2).tres);}
+=== `Uno`
+struct S{Uno:I64;} fn Main(){Print(S(1).uno);}
+=== (s.uno)(…)
+struct S{uno:I64;} fn Main(){let s=S(1); Print(s.uno(2));}
+=== recibe (a: view I64, b: view String = …)
+fn F(a:view I64,b:view String=""){} fn Main(){F();}
+=== recibe (a: view I64)
+fn F(a:view I64){} fn Main(){F(1,2);}
+=== recibe (uno: I64, dos: Bool)
+struct S{uno:I64;dos:Bool;} fn Main(){let s=S(1);}
+=== E.A, E.B(…)
+enum E{A,B(I64)} fn Main(){match E.A{"A"=>{},_=>{}}}
+=== fn [edit n]
+fn Main(){var n=1; let f=fn(){n+=1;};}
+=== fn [edit xs]
+fn Main(){var xs=[1]; let f=fn(){edit xs.Push(1);};}
+=== (edit xs.Pop(…))
+fn Main(){var xs=[1]; Print(edit xs.Pop().Or(1));}
+=== después
+fn Main(){var a=[1]; match a{b=>{a=[2];}}}
+=== Drop(f)
+fn Main(){var n=1; let f=fn [edit n](){n+=1;}; edit f(); Print(n);}
+=== Drop(f)
+fn Main(){var n=1; let f=fn()->I64{return n;}; n=2; Print(f());}
+=== math.Fmod(a, b)
+fn Main(){Print(2.0 % 1.5);}
+=== fn F(self: view, n: view I64) -> Bool
+trait A{fn F(self:view,n:view I64)->Bool;} struct S{x:I64;} impl A for S{fn F(self:view)->Bool{return true;}} fn Main(){}
+=== app.Error
+use std.parse; fn Main(){let a=parse.I64("1")?;}

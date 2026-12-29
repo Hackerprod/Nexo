@@ -1,0 +1,298 @@
+// `nexo fmt`: la forma de cada cosa, qué hace la orden con los archivos, y que `--fix-names` y `--add-contracts` no cambian lo que hace un programa.
+// Que no cambie ninguno del repositorio, ni descolocado al azar, lo miran las pruebas de `nexo/tests/format.n`.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.app;
+use std.env;
+use std.fs;
+use std.process;
+use std.test;
+use std.text;
+
+fn TestCadaForma() {
+    let dir = test.TempDir();
+    let all = ayuda.Cases("formato_casos");
+    AssertEq(all.Len(), 31);
+    var paths: List<String> = [];
+    for k in 0..<all.Len() {
+        let two = all[k].Text.Split("\n-----\n");
+        edit paths.Push(ayuda.Put(dir, "c{k}.n", two[0]));
+    }
+    var args = ["fmt"];
+    edit args.Append(paths);
+    Drop(ayuda.Good(dir, args));
+    for k in 0..<all.Len() {
+        AssertEq("{all[k].Name}\n{ayuda.Read(paths[k])}", "{all[k].Name}\n{all[k].Text.Split("\n-----\n")[1]}");
+    }
+    for empty in ["", "\n\n"] {
+        let p = ayuda.Put(dir, "nada.n", empty);
+        Drop(ayuda.Good(dir, ["fmt", p]));
+        AssertEq(ayuda.Read(p), "");
+    }
+}
+
+fn TestLaOrden() -> Result<(), app.Error> {
+    let dir = test.TempDir();
+    let mark = text.FromScalars([65279])?;
+    let get = fn [copy dir](n: view String) -> String {
+        return (fs.ReadText("{dir}/{n}")).Or("?");
+    };
+    // Windows: marca UTF-8 y saltos CRLF a la entrada; a la salida, ni una ni otros.
+    let win = ayuda.Put(dir, "win.n", "{mark}fn Main(){{\r\n  Print(\"ñ\") // eñe \r\n}}\r\n");
+    let bad = "fn Main() {{\n  let = 1\n}}\n";
+    ayuda.Put(dir, "mal.n", bad);
+    ayuda.Put(dir, "dentro/otro.n", "fn F() {{}}\n");
+    ayuda.Put(dir, ".oculta/no.n", "fn  F(){{}}");
+    ayuda.Put(dir, "nota.txt", "fn  F(){{}}");
+    // `--check` no escribe.
+    let was = fs.ReadBytes(win)?;
+    var r = ayuda.Said(dir, ["fmt", "--check", "."]);
+    AssertEq(r.Code, 1);
+    test.Check(r.Out.Contains("win.n") and not r.Out.Contains("otro.n"), r.Out);
+    AssertEq(fs.ReadBytes(win)?, was);
+    // Un archivo con errores no se toca, da el error de siempre y no impide formatear los demás.
+    r = ayuda.Said(dir, ["fmt", "win.n", "mal.n", "dentro"]);
+    AssertEq(r.Code, 1);
+    AssertEq(fs.ReadBytes(win)?, "fn Main() {{\n    Print(\"ñ\"); // eñe\n}}\n".ToBytes());
+    AssertEq(get("mal.n"), bad);
+    let usual = ayuda.Said(dir, ["check", "mal.n"]).Err;
+    AssertEq(r.Err.TrimEnd(), usual.TrimEnd().RemoveSuffix("1 error").TrimEnd());
+    AssertEq(get(".oculta/no.n"), "fn  F(){{}}");
+    // Ya con su forma no se vuelve a escribir.
+    let when = fs.Modified(win)?;
+    AssertEq(ayuda.Said(dir, ["fmt", "win.n"]), Ended(0, "1 archivo, 0 cambiados\n", ""));
+    AssertEq(fs.Modified(win)?, when);
+    AssertEq(ayuda.Said(dir, ["fmt", "--check", "win.n"]).Code, 0);
+    // De solo lectura: no se cambia, y no quedan restos.
+    let fixed = ayuda.Put(dir, "fijo.n", "fn  F(){{}}");
+    ayuda.Lock(fixed, true);
+    AssertEq(ayuda.Said(dir, ["fmt", "fijo.n"]).Code, 2);
+    AssertEq(get("fijo.n"), "fn  F(){{}}");
+    ayuda.Lock(fixed, false);
+    for n in ayuda.Listed(dir) {
+        test.Check(not n.Contains("nexo-fmt"), n);
+    }
+    // Lo que no es un programa.
+    let raw: Bytes = [255, 254, 0];
+    fs.WriteBytes("{dir}/binario.n", raw)?;
+    for args in [["fmt", "binario.n"], ["fmt", "falta.n"], ["fmt"], ["fmt", "--otra", "win.n"]] {
+        AssertEq("{args} {ayuda.Said(dir, args).Code}", "{args} 2");
+    }
+    return Ok(());
+}
+
+fn Shell(dir: view String, line: view String) -> String {
+    var c = ayuda.Program("sh", ["-c", line]);
+    ayuda.Within(edit c, dir);
+    let r = ayuda.Ran(c);
+    AssertEq("{line}: {r.Code} {r.Err}", "{line}: 0 ");
+    return r.Out;
+}
+
+fn TestSiNoSePuedeEscribirSeQuedaComoEstaba() {
+    if env.IsWindows() {
+        return;
+    }
+    let dir = test.TempDir();
+    ayuda.Put(dir, "real.n", "fn  F(){{}}");
+    Shell(dir, "chmod 640 real.n");
+    // El archivo temporal no se puede crear: su nombre no cabe.
+    let long = "{"x".Repeat(250)}.n";
+    ayuda.Put(dir, long, "fn  F(){{}}");
+    AssertEq(ayuda.Said(dir, ["fmt", long]).Code, 2);
+    AssertEq(ayuda.Read("{dir}/{long}"), "fn  F(){{}}");
+    // Un enlace sigue siendo un enlace, y los permisos no cambian.
+    Shell(dir, "ln -s real.n enlace.n");
+    Drop(ayuda.Good(dir, ["fmt", "enlace.n"]));
+    AssertEq(Shell(dir, "test -L enlace.n && cat real.n && ls -l real.n | cut -c1-10"), "fn F() {{}}\n-rw-r-----\n");
+}
+
+fn TestLosNombres() {
+    let dir = test.TempDir();
+    ayuda.Put(dir, "bien.n", ayuda.TextOf("formato", "nombres bien"));
+    Drop(ayuda.Good(dir, ["fmt", "--check", "bien.n"]));
+    let odd = ayuda.TextOf("formato", "nombres mal");
+    ayuda.Put(dir, "mal.n", odd);
+    let r = ayuda.Said(dir, ["fmt", "--check", "mal.n"]);
+    AssertEq(r.Code, 1);
+    var seen: List<String> = [];
+    for l in r.Err.Lines() {
+        let parts = l.Split("`");
+        edit seen.Push(parts[parts.Len() - 2]);
+    }
+    AssertEq(seen, ["Caja", "Valor", "dato", "Uno", "Hacer", "T", "miDato", "i", "aB", "y"]);
+    // Sin `--check` solo avisa: no renombra ni falla.
+    Drop(ayuda.Good(dir, ["fmt", "mal.n"]));
+    AssertEq(ayuda.Read("{dir}/mal.n"), odd);
+}
+
+// ---- `--fix-names` y `--add-contracts` ----
+
+fn TestLosNombresCambianEnTodoElPrograma() -> Result<(), app.Error> {
+    let d = test.TempDir();
+    let mark = text.FromScalars([65279])?;
+    ayuda.Lay(d, ayuda.TextOf("formato", "programa"));
+    // Con marca UTF-8 y saltos de Windows: se quedan.
+    ayuda.Put(d, "comun.n", "{mark}@derive(PartialEq)\r\npub struct punto {{ pub X: F64 }}\r\npub fn doble_de(x: view I64) -> I64 with unrestricted {{ return x * 2; }}\r\n");
+    let before = ayuda.Said(d, ["run", "prog.n"]);
+    AssertEq("{before.Code} {before.Err}", "0 ");
+    let old = ayuda.Read("{d}/prog.n");
+    AssertEq(ayuda.Said(d, ["fmt", "--fix-names", "--check", "prog.n"]).Code, 1);
+    AssertEq(ayuda.Read("{d}/prog.n"), old);
+    var r = ayuda.Said(d, ["fmt", "--fix-names", "prog.n"]);
+    AssertEq(r.Code, 0);
+    ayuda.Has(r.Out, ["prog.n:8:8: `caja` ahora es `Caja`, en 4 sitios\n", "comun.n:2:12: `punto` ahora es `Punto`, en 4 sitios\n"]);
+    AssertEq(r.Err, "prog.n:10:19: `Campo_a` se queda así y no `campoA`: sale al mostrar el valor, por su `@derive`\nprog.n:15:4: `test_uno` se queda así y no `TestUno`: `nexo test` la tomaría por una prueba\n");
+    AssertEq(ayuda.Said(d, ["run", "prog.n"]), before);
+    ayuda.Has(ayuda.Read("{d}/prog.n"), [
+        "use red.http.LeerTodo as leer;", "struct Caja<T, n: I64>", "Caja<I64, n: 4>", "fn Medir<T: ConArea>(cosa: view T) -> F64 where T: Copy", "type Salida = F64;", "cosa.AreaTotal(miFactor: 2.0)",
+        "fn [view i](otraX: view I64)", "Some(elValor)", "// Mi_caja"
+    ]);
+    AssertEq(fs.ReadBytes("{d}/comun.n")?, "{mark}@derive(PartialEq)\r\npub struct Punto {{ pub X: F64 }}\r\npub fn DobleDe(x: view I64) -> I64 with unrestricted {{ return x * 2; }}\r\n".ToBytes());
+    AssertEq(ayuda.Listed(d).Len(), 4);
+    // Ya no queda nada que cambiar.
+    r = ayuda.Said(d, ["fmt", "--fix-names", "prog.n"]);
+    AssertEq("{r.Code} {r.Out}", "0 1 archivo, 0 cambiados, 2 nombres fuera de la convención\n");
+    return Ok(());
+}
+
+fn TestSiDosChocanNoCambiaNada() {
+    let all = ayuda.Cases("formato_choques");
+    AssertEq(all.Len(), 6);
+    for k in 0..<all.Len() {
+        let d = "{test.TempDir()}/{k}";
+        // Además hay algo que sí podría cambiar, y no cambia.
+        let src = "{all[k].Text}fn otra_mas() {{}}\n";
+        ayuda.Put(d, "a.n", src);
+        Drop(ayuda.Good(d, ["check", "a.n"]));
+        let r = ayuda.Said(d, ["fmt", "--fix-names", "a.n"]);
+        test.Check(r.Code == 1 and r.Out.IsEmpty() and r.Err.Contains(all[k].Name) and r.Err.EndsWith("no se ha cambiado ningún archivo\n") and not r.Err.Contains("otra_mas"), "{src}{r}");
+        AssertEq(ayuda.Read("{d}/a.n"), src);
+    }
+}
+
+fn TestLoQueOtrosVenConservaSuNombre() {
+    let d = test.TempDir();
+    ayuda.Put(d, "a.n", ayuda.TextOf("formato", "se ve"));
+    var before = ayuda.Said(d, ["run", "a.n"]);
+    var r = ayuda.Said(d, ["fmt", "--fix-names", "a.n"]);
+    test.Check(r.Code == 0 and r.Out.StartsWith("a.n:3:8: `dato_uno` ahora es `DatoUno`, en 2 sitios\nformateado"), "{r}");
+    ayuda.Has(r.Err, [
+        "`mi_campo` se queda así y no `MiCampo`: sale en su JSON", "`otro_campo` se queda", "`color` se queda así y no `Color`: sale al mostrar el valor", "`rojo_claro` se queda",
+        "`main` se queda así y no `Main`: el programa empezaría por ella"
+    ]);
+    AssertEq(ayuda.Said(d, ["run", "a.n"]), before);
+    // Con su nombre en JSON puesto, o fuera de él, el de aquí ya se puede cambiar; si también se imprime, no.
+    ayuda.Put(d, "a.n", ayuda.TextOf("formato", "se ve con nombre"));
+    before = ayuda.Said(d, ["run", "a.n"]);
+    r = ayuda.Said(d, ["fmt", "--fix-names", "a.n"]);
+    ayuda.Has(r.Out, ["`mi_campo` ahora es `MiCampo`", "`otro_campo` ahora es `OtroCampo`"]);
+    ayuda.Has(r.Err, ["`mi_x` se queda así y no `MiX`: sale al mostrar el valor"]);
+    AssertEq(ayuda.Said(d, ["run", "a.n"]), before);
+}
+
+fn TestUnModuloDeVariosCambiaConTodosSusProgramas() {
+    let d = test.TempDir();
+    ayuda.Lay(d, ayuda.TextOf("formato", "compartido"));
+    let was = ["uno.n", "dos.n", "comun.n"].Map(fn [copy d](n: view) { return ayuda.Read("{d}/{n}"); });
+    for given in ["uno.n", "comun.n"] {
+        let r = ayuda.Said(d, ["fmt", "--fix-names", given]);
+        test.Check(r.Code == 1 and r.Err.Contains("`comun.n` es un módulo de `dos.n`"), "{r}");
+    }
+    AssertEq(["uno.n", "dos.n", "comun.n"].Map(fn [copy d](n: view) { return ayuda.Read("{d}/{n}"); }), was);
+    // Un programa con errores tampoco deja cambiar los demás.
+    let broken = ayuda.Put(d, "roto.n", "fn Main() {{ x; }}\n");
+    var r = ayuda.Said(d, ["fmt", "--fix-names", "."]);
+    test.Check(r.Code == 1 and r.Err.Contains("no existe `x`") and r.Err.Contains("no se ha cambiado ningún archivo"), "{r}");
+    ayuda.Remove(broken);
+    r = ayuda.Said(d, ["fmt", "--fix-names", "."]);
+    test.Check(r.Code == 0 and r.Out.Contains("`dar_uno` ahora es `DarUno`, en 3 sitios"), "{r}");
+    AssertEq(ayuda.Good(d, ["run", "uno.n"]), "1\n");
+    AssertEq(ayuda.Good(d, ["run", "dos.n"]), "2\n");
+}
+
+// Si uno de los archivos no se puede escribir, ninguno cambia.
+fn TestLosNombresCambianEnTodosLosArchivosOEnNinguno() {
+    let d = test.TempDir();
+    let a = "mod b;\nfn Main() {{ b.dar_uno(); }}\n";
+    let b = "pub fn dar_uno() with unrestricted {{}}\n";
+    ayuda.Put(d, "a.n", a);
+    let locked = ayuda.Put(d, "b.n", b);
+    ayuda.Lock(locked, true);
+    let r = ayuda.Said(d, ["fmt", "--fix-names", "a.n"]);
+    ayuda.Lock(locked, false);
+    test.Check(r.Code == 2 and r.Out.IsEmpty() and r.Err.Contains("es de solo lectura"), "{r}");
+    AssertEq([ayuda.Read("{d}/a.n"), ayuda.Read(locked)], [a, b]);
+    AssertEq(ayuda.Listed(d).Len(), 2);
+}
+
+const whole: String = comptime "Call() -> I64 with {{create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}}";
+const once: String = comptime "Call() -> I64 with {{call(unrestricted)}}";
+const job: String = comptime "(Future<I64> with {{create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}})";
+
+fn TestSeAnadenLosContratosQueFaltan() {
+    let d = test.TempDir();
+    ayuda.Put(d, "a.n", ayuda.TextOf("formato", "contratos"));
+    let r = ayuda.Said(d, ["fmt", "--check", "--add-contracts", "a.n"]);
+    test.Check(r.Code == 1 and r.Err.Contains("a.n:1:8: `A` es pública y no dice qué promete\n") and r.Err.Lines().Len() == 14, "{r}");
+    AssertEq(ayuda.Said(d, ["fmt", "--add-contracts", "a.n"]), Ended(0, "formateado: a.n, con 14 contratos más\n1 archivo, 1 cambiado\n", ""));
+    let resumed = "with {{create(unrestricted), resume(no_io), cancel(unrestricted), drop(unrestricted)}} {{";
+    ayuda.Has(ayuda.Read("{d}/a.n"), [
+        "pub fn A() with unrestricted {{}}", "with {{create(unrestricted), copy(unrestricted), call(no_io), drop(unrestricted)}}>(f: view T) -> I64 with unrestricted where T: Copy {{",
+        "pub fn C() -> I64 with no_io {{", "\nfn D<F: CallMut() with {{call(unrestricted)}}>(f: edit F) {{", "pub gen fn G() -> I64 with unrestricted {{", "pub F: dyn ({whole});", "    f: dyn ({once});",
+        "    pub fn M(self: view) -> I64 with unrestricted {{", "    fn F(self: view);", "    fn P(self: view, f: view dyn ({whole}));", "pub async fn H() -> I64 {resumed}", "pub async fn J() -> I64 {resumed}",
+        "pub async fn K() -> dyn ({whole}) with {{create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}} {{", "let f: dyn ({once}) = fn() {{"
+    ]);
+    Drop(ayuda.Good(d, ["check", "a.n"]));
+    Drop(ayuda.Good(d, ["fmt", "--check", "--add-contracts", "a.n"]));
+    // Dos contratos que acaban en el mismo sitio: el de dentro va antes.
+    ayuda.Put(d, "a.n", ayuda.TextOf("formato", "dos contratos"));
+    Drop(ayuda.Good(d, ["fmt", "--add-contracts", "a.n"]));
+    ayuda.Has(ayuda.Read("{d}/a.n"), ["pub fn A(f: view I64) -> {job} with unrestricted {{", "    a: Option<{job}>;", "fn C<F: CallOnce(view I64) -> {job} with {{call(unrestricted)}}>(f: move F) -> Future<I64> {{"]);
+    Drop(ayuda.Good(d, ["check", "a.n"]));
+    // Sin pedirlo, no se añade: dar forma no juzga el programa.
+    ayuda.Put(d, "a.n", "pub fn A() {{}}\n");
+    Drop(ayuda.Good(d, ["fmt", "--check", "a.n"]));
+}
+
+// Los programas del contrato, formateados, hacen lo mismo que los originales.
+fn TestConOtraFormaHacenLoMismo() {
+    let d = test.TempDir();
+    ayuda.CopyAll("../contrato/valido", "{d}/contrato/valido");
+    ayuda.CopyAll("../contrato/certificados", "{d}/contrato/certificados");
+    Drop(ayuda.Good(d, ["fmt", "."]));
+    var all: List<String> = [];
+    for n in ayuda.Listed("../contrato/valido") {
+        let p = if n.EndsWith(".n") then n else "{n}/raiz.n";
+        if fs.Exists("../contrato/valido/{p}") {
+            edit all.Push(p);
+        }
+    }
+    test.Check(all.Len() > 280, "{all.Len()}");
+    let here = ayuda.Here("contrato/valido");
+    let there = "{d}/contrato/valido";
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy here, copy there](k: view I64) -> String {
+        let run = fn(root: view String) -> String {
+            let path = "{root}/{all[k]}";
+            let r = ayuda.Said(ayuda.FolderOf(path), ["run", ayuda.NameOf(path)]);
+            return "{r.Code}\n{r.Out}";
+        };
+        // Lo que depende del reloj no repite ni consigo mismo.
+        let a = run(here);
+        let b = run(there);
+        return if a == b or run(here) != a then "" else "{all[k]}:\n{a}\n{b}";
+    });
+    ayuda.NoneWrong(wrong, all.Len());
+}
+
+// Todo lo que hay en el repositorio dice ya sus contratos y sigue la convención de nombres, también la biblioteca. No los que se rechazan por eso.
+fn TestLaBibliotecaDaEjemplo() {
+    let d = test.TempDir();
+    for from in ["std", "ejemplos", "contrato/valido", "nexo", "pruebas/programas", "pruebas/biblioteca"] {
+        ayuda.CopyAll("../{from}", "{d}/{from}");
+    }
+    let r = ayuda.Said(d, ["fmt", "--check", "--add-contracts", "std", "ejemplos", "contrato", "nexo", "pruebas"]);
+    for l in r.Err.Lines() {
+        test.Check(not l.Contains("no dice qué promete") and not (l.StartsWith("std/") and l.Contains("se escribiría")), l);
+    }
+}

@@ -175,7 +175,7 @@ pub fn Done(c: edit check.Checker, path: view String, text: view String, want: v
 }
 
 pub fn Began(c: edit check.Checker, path: view String, text: view String, want: view Want) -> Bool with unrestricted {
-    match edit c.Run(path, Unmarked(text), want) {
+    match edit c.Run(path, text, want) {
         Ok(_) => {
             return true;
         },

@@ -1,0 +1,156 @@
+// El contrato de la fase F1, regla por regla: cada programa de `contrato/` se ejecuta de verdad y el estado de cada fila de `CONTRATO.md` tiene que ser el
+// medido.
+//
+// Un programa válido lleva lo que debe escribir: `//> ` en la salida, `//~ ` en la de errores y `//x N` como código. Corre con `nexo run` y como
+// ejecutable. Uno inválido lleva `//! CÓDIGO ` y, entre comillas invertidas, el trozo que señala su único error. Un caso con varios archivos es una
+// carpeta, y empieza en `raiz.n`.
+//
+// `NEXO_CONTRATO=escribir` vuelve a escribir los estados, y el inventario de lo que no es Nexo.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.env;
+use std.fs;
+use std.parse;
+use std.process;
+use std.test;
+use std.text;
+
+struct Asked {
+    name: String;
+    path: String;
+    good: Bool;
+}
+
+fn Found(kind: view String, good: view Bool, out: edit List<Asked>) {
+    for n in ayuda.Listed("../contrato/{kind}") {
+        let path = ayuda.Here("contrato/{kind}/{n}");
+        edit out.Push(Asked(ayuda.StemOf(n), if n.EndsWith(".n") then path else "{path}/raiz.n", good));
+    }
+}
+
+fn From(c: view process.Command, path: view String) -> Ended {
+    var mine = c;
+    ayuda.Within(edit mine, ayuda.FolderOf(path));
+    return ayuda.Ran(mine);
+}
+
+// Lo que no sale bien de un programa válido, o nada. `mac`: allí ningún nombre de archivo deja de ser UTF-8.
+fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64) -> String {
+    let src = ayuda.Read(x.path);
+    let own = mac and x.name == "d10_rutas_del_sistema";
+    let code = (parse.I64(ayuda.Marked(src, "//x").Trim())).Or(0);
+    let want = if own then Ended(1, "es texto: false true\n", "error: la ruta no es válida: ruta-de-prueba/x���.t (-9206)\n") else Ended(code, ayuda.Marked(src, "//>"), ayuda.Marked(src, "//~"));
+    let file = ayuda.NameOf(x.path);
+    let exe = "{tmp}/{x.name}.exe";
+    var bytes = 0;
+    for b in x.name.ToBytes() {
+        bytes += I64(b);
+    }
+    for way in ["intérprete", "ejecutable", "por partes"] {
+        // Uno de cada doce, además, como un programa grande: sin optimizar y en muchos `.c`. `NEXO_CONTRATO_PARTES=1`, todos.
+        if way == "por partes" and bytes % every != 0 {
+            break;
+        }
+        if way != "intérprete" {
+            var c = ayuda.Order(if way == "ejecutable" then ["build", file, "-o", exe] else ["build", "--debug", file, "-o", exe]);
+            if way == "por partes" {
+                edit c.Env("NEXO_UNIT", "800");
+                edit c.Env("NEXO_CACHE", "no");
+            }
+            let made = From(c, x.path);
+            if made.Code != 0 {
+                return "{way}: no se construye: {ayuda.Short(made.Err, 1500)}";
+            }
+        }
+        let got = From(if way == "intérprete" then ayuda.Order(["run", file]) else ayuda.Program(exe, []), x.path);
+        if own {
+            ayuda.Remove("{ayuda.FolderOf(x.path)}/ruta-de-prueba");
+        }
+        if got != want {
+            return "{way}: {got}\nse esperaba: {want}";
+        }
+    }
+    ayuda.Remove(exe);
+    return "";
+}
+
+fn Invalid(x: view Asked) -> String {
+    let mark = ayuda.SplitAt(ayuda.Marked(ayuda.Read(x.path), "//!").Trim(), " `");
+    let place = mark[1].RemoveSuffix("`");
+    // Que falte `Main`, o no valga, solo importa al ejecutarlo.
+    let e = if mark[0] == "NX-E0112" then ayuda.ToldIn(From(ayuda.Order(["build", "--python", "--json", x.path]), x.path).Out) else ayuda.Errors(x.path);
+    if e.Len() == 1 and e[0].Code == mark[0] and ayuda.Pointed(e[0]) == place {
+        return "";
+    }
+    return "se esperaba {mark[0]} en `{place}` y hay {e.Map(fn(d: view) { return "{d.Code} `{ayuda.Pointed(d)}` {d.Text}"; })}";
+}
+
+@test(timeout: 1800, memory: 8000)
+fn TestLaTablaDiceLaVerdad() {
+    let tmp = test.TempDir();
+    var all: List<Asked> = [];
+    Found("valido", true, edit all);
+    Found("invalido", false, edit all);
+    let mac = ayuda.System() == "macos";
+    let every = ayuda.Number("NEXO_CONTRATO_PARTES", 12);
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy tmp, copy mac, copy every](k: view I64) -> String {
+        let why = if all[k].good then Valid(all[k], tmp, mac, every) else Invalid(all[k]);
+        return if why.IsEmpty() then "" else "{all[k].name}\n{why}";
+    });
+    // De cada programa, por qué no, o nada si va bien.
+    var results: Map<String, String> = NewMap();
+    for x in all {
+        test.Check(not results.Has(x.name), "dos casos se llaman {x.name}");
+        edit results.Set(x.name, "");
+    }
+    for w in wrong {
+        let two = ayuda.SplitAt(w, "\n");
+        edit results.Set(two[0], two[1]);
+    }
+    let table = "../CONTRATO.md";
+    var seen: Map<String, Bool> = NewMap();
+    var bad: List<String> = [];
+    var out = "";
+    var rows = [0, 0, 0];
+    let states = ["CUMPLE", "PARCIAL", "FALTA"];
+    for line in ayuda.Read(table).Lines() {
+        let cells = line.Split("|").Map(fn(c: view) { return c.Trim(); });
+        if cells.Len() != 6 or not states.Contains(cells[3].Split(" ")[0]) {
+            edit out.Append("{line}\n");
+            continue;
+        }
+        let names = cells[4].Split(" ").Map(fn(n: view) { return n.Replace("`", ""); }).Filter(fn(n: view) { return not n.IsEmpty(); });
+        test.Check(not names.IsEmpty(), "fila sin programas: {line}");
+        var why = "";
+        var failed = 0;
+        for n in names {
+            test.Check(results.Has(n), "CONTRATO.md nombra {n}, que no existe");
+            test.Check(not seen.Has(n), "{n} está en dos filas");
+            edit seen.Set(n, true);
+            let r = (results.Get(n)).Or("");
+            if not r.IsEmpty() {
+                failed += 1;
+                edit why.Append("\n    {n}: {r}");
+            }
+        }
+        let k = if failed == 0 then 0 else if failed < names.Len() then 1 else 2;
+        rows[k] += 1;
+        let state = if k == 1 then "PARCIAL {names.Len() - failed}/{names.Len()}" else states[k];
+        if state != cells[3] {
+            edit bad.Push("«{cells[2]}»: la tabla dice {cells[3]} y es {state}{why}");
+        }
+        edit out.Append("| {cells[1]} | {cells[2]} | {state} | {cells[4]} |\n");
+    }
+    for x in all {
+        test.Check(seen.Has(x.name), "{x.name} no está en CONTRATO.md");
+    }
+    Print("reglas: {rows[0]} cumplen, {rows[1]} a medias, {rows[2]} faltan; programas: {all.Len() - wrong.Len()} de {all.Len()}");
+    if env.Get("NEXO_CONTRATO") == Some("escribir") {
+        test.Value(fs.WriteText(table, out));
+        return;
+    }
+    if not bad.IsEmpty() {
+        Fail(text.Join(bad, "\n"));
+    }
+    ayuda.NoneWrong(wrong, all.Len());
+}

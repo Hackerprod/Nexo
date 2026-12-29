@@ -1,0 +1,121 @@
+=== nombres bien
+use std.fs;
+
+@extern("x")
+fn leer(a: view I64) -> I64;
+
+pub const Total: I64 = comptime 1;
+const limite: I64 = comptime 1;
+
+struct Caja<T, n: I64> {
+    pub Valor: T;
+    dato: T;
+}
+
+fn F(_x: view I64) {
+    let _ = 1;
+    match x {
+        None => {},
+        otro => {}
+    }
+}
+=== nombres mal
+struct caja {
+    pub valor: I64;
+    Dato: I64;
+}
+
+enum E {
+    uno
+}
+
+fn hacer<t>(Mi_dato: view I64) {
+    for I in x {
+        let a_b = fn(Y: view) {};
+    }
+}
+=== programa
+-- prog.n
+mod red;
+mod comun;
+use red.http.leer_todo;
+use red.http.leer_todo as leer;
+use comun.punto;
+
+trait con_area { type salida: Copy; fn area_total(self: view, mi_factor: view F64) -> F64; }
+struct caja<T, N: I64> { pub ancho_max: T; Alto: I64; }
+@derive(Format)
+struct Mostrado { Campo_a: I64; }
+extend caja<T, N> { fn sumar_n(self: view) -> I64 { return self.Alto + N; } }
+impl con_area for punto { type salida = F64; fn area_total(self: view, mi_factor: view F64) -> F64 { return self.X * mi_factor; } }
+fn medir<t: con_area>(Cosa: view t) -> F64 where t: Copy { return Cosa.area_total(mi_factor: 2.0); }
+const LIMITE: I64 = comptime 3;
+fn test_uno() { Print(1); }
+fn Main() {
+    let Mi_caja: caja<I64, N: 4> = caja(ancho_max: 1, Alto: 2);
+    Print("{Mi_caja.sumar_n()} {Mi_caja.ancho_max} {LIMITE}"); // Mi_caja
+    for I in 0..<2 { let F = fn [view I](Otra_x: view I64) { return Otra_x + I; }; Print(F(1)); }
+    Print(leer_todo(5)); Print(leer(6));
+    Print(medir(punto(X: 1.5)));
+    Print(Mostrado(Campo_a: 1));
+    match Some(3) { Some(El_valor) => { Print(El_valor); }, None => {} }
+    test_uno();
+}
+-- red.n
+pub mod http;
+-- red/http.n
+use package.comun;
+pub fn leer_todo(cuantas_veces: view I64) -> I64 with unrestricted { return cuantas_veces * comun.doble_de(1); }
+=== se ve
+use std.json;
+@derive(JsonEncode)
+struct dato_uno { pub mi_campo: I64; otro_campo: I64 }
+@derive(Format)
+enum color { rojo_claro, Azul }
+fn main() {}
+fn Main() {
+    Print(json.Encode(dato_uno(1, 2)).Or(""));
+    Print(color.rojo_claro);
+    main();
+}
+=== se ve con nombre
+use std.json;
+@derive(JsonEncode)
+struct Dato { @json(name: "mi_campo") pub mi_campo: I64; @json(skip) pub otro_campo: I64; }
+@derive(Format, JsonEncode)
+struct Visto { @json(name: "x") pub mi_x: I64; }
+fn Main() {
+    Print(json.Encode(Dato(1, 2)));
+    Print(Visto(3));
+}
+=== contratos
+pub fn A() {}
+pub fn B<T: Call(view I64) -> I64 with { call(no_io) }>(f: view T) -> I64 where T: Copy { return f(1); }
+pub fn C() -> I64 with no_io { return 1; }
+fn D<F: CallMut()>(f: edit F) { edit f(); }
+pub gen fn G() -> I64 { yield 1; }
+pub struct S { pub X: I64; pub F: dyn (Call() -> I64); f: dyn (Call() -> I64); }
+extend S {
+    pub fn M(self: view) -> I64 { return 1; } // nota
+    fn N(self: view) {}
+}
+pub trait R { fn F(self: view); fn P(self: view, f: view dyn (Call() -> I64)); }
+pub async fn H() -> I64 with no_io { return 1; }
+pub async fn J() -> I64 with { resume( no_io ) } { return 1; }
+pub async fn K() -> dyn (Call() -> I64) { let f: dyn (Call() -> I64) = fn() { return 1; }; return f; }
+fn Main() {}
+=== dos contratos
+pub fn A(f: view I64) -> Future<I64> { return H(f); }
+struct S { a: Option<Future<I64>>; }
+async fn H(n: view I64) -> I64 { return n; }
+fn C<F: CallOnce(view I64) -> Future<I64>>(f: move F) -> Future<I64> { return (move f)(1); }
+fn Main() {}
+=== compartido
+-- uno.n
+mod comun;
+fn Main() { Print(comun.dar_uno()); }
+-- dos.n
+mod comun;
+fn Main() { Print(comun.dar_uno() + 1); }
+-- comun.n
+pub fn dar_uno() -> I64 with unrestricted { return 1; }

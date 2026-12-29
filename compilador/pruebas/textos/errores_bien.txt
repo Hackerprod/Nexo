@@ -1,0 +1,44 @@
+=== bien
+fn Main(){let y=1;{let y=2;Print(y);}Print(y);let _=1;let _=2;}
+=== bien
+enum E{A,B} struct M{e:E} extend M{fn P(self:edit){match self.e{E.A=>{self.e=E.B;},E.B=>{self.e=E.A;}}}} fn Main(){}
+=== bien
+fn F(r:move MockResource){} fn Main(){let r=MockOpen(1);while true{F(move r);break;}}
+=== bien
+fn F(r:move MockResource){} fn Main(){var r=MockOpen(1);for i in 0..<3{F(move r);r=MockOpen(i);}}
+=== bien
+fn F(b:view Bool)->I64{if b{return 1;}else{return 2;}} fn Main(){Print(F(true));}
+=== bien
+fn F()->I64{while true{} } fn Main(){}
+=== bien
+fn Main(){var a=[1];Push(edit a,Len(a));a[0]+=a[1];a[Len(a)-1]=a[0]+Len(a);var x=1;x+=x;}
+=== bien
+struct S{a:List<I64>;b:List<I64>} fn F(a:edit List<I64>,b:view List<I64>){} fn Main(){var s=S([1],[2]);F(edit s.a,s.b);}
+=== bien
+fn Main(){var a=[1];{let f=fn(){Print(a);};f();}Push(edit a,1);}
+=== bien
+fn Main(){var a=[1];let f=fn(){Print(a);};f();Drop(f);Push(edit a,1);}
+=== bien
+fn F()->List<I64>{var a=[1];return a;} fn Main(){Print(F());}
+=== bien
+fn F()->MockResource{let r=MockOpen(1);return r;} fn Main(){Inspect(F());}
+=== bien
+fn F(n:view I64)->I64{return match n{0=>{return 5;},_=>{value:1;}};} fn Main(){Print(F(0));}
+=== bien
+@derive(PartialEq)struct S{x:I64} fn Main(){Print([S(1)].Contains(S(1)));}
+=== bien
+struct Nodo{hijos:List<Nodo>} fn Main(){let n=Nodo([Nodo([])]);Print(Len(n.hijos));}
+=== bien
+fn F() with no_alloc,no_io {var x=1;x+=1;} fn Main(){F();}
+=== bien
+enum E{A(I64)} struct P<T>{xs:List<I64>;x:T} extend P<T>{fn S(self:edit)->Result<I64,E> with no_io{return Pop(edit self.xs).OrErr(E.A(1));}} fn Main(){}
+=== bien
+struct P<T>{x:T} fn Uno<U>(x:move U)->I64{return 1;} extend P<T>{fn S(self:view)->I64 with no_io,no_alloc{return Uno(3);}} fn Main(){var p=P(true); Print(p.S());}
+=== bien
+fn F(a:view I64=3,b:view I64=4)->I64{return a*b;} fn Main(){Print(F(b:2));}
+=== bien
+fn Main()->Result<(),String>{return Err("x");}
+=== bien
+struct R{n:I64} impl Resource for R{fn Close(self:edit){Print(self.n);}} gen fn T(n:view I64)->I64{let r=R(n);let s="v{n}";yield n;Print(s);} fn A()->I64 with no_io{return 1;} fn Main(){for x in T(A()){Print(x);break;}}
+=== bien
+fn move_(){} fn Main(){let view=1;let edit=2;let value=view+edit;Print(value);}

@@ -1,0 +1,29 @@
+=== a.n:1:4: `suma` no puede llamarse `Suma`: `Suma` ya está declarado en este módulo (a.n:2)
+fn suma() -> I64 { return 1; }
+fn Suma() -> I64 { return 2; }
+fn Main() { Print(suma() + Suma()); }
+=== a.n:1:17: `mi_dato` no puede llamarse `miDato`: `miDato` ya está declarada en este bloque (a.n:1)
+fn Main() { let mi_dato = 1; let miDato = 2; Print(mi_dato + miDato); }
+=== a.n:2:9: `mi_dato` no puede llamarse `miDato`: en a.n:5 pasaría a nombrar lo de a.n:4
+fn Main() {
+    let mi_dato = 1;
+    if true {
+        let miDato = 2;
+        Print(mi_dato + miDato);
+    }
+}
+=== a.n:4:13: `mi_dato` no puede llamarse `miDato`: en a.n:5 pasaría a nombrar lo de a.n:4
+fn Main() {
+    let miDato = 1;
+    if true {
+        let mi_dato = 2;
+        Print(mi_dato + miDato);
+    }
+}
+=== a.n:1:4: `print` no puede llamarse `Print`: en a.n:1 pasaría a nombrar lo de a.n:1
+fn print(x: view I64) { Print(x); }
+fn Main() { print(1); }
+=== no puede llamarse `UnaCosa`: `UnaCosa` ya está declarado en este módulo (a.n:2)
+fn una_cosa() {}
+fn unaCosa() {}
+fn Main() { una_cosa(); unaCosa(); }

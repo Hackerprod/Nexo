@@ -1,0 +1,87 @@
+// `nexo doc`: qué enseña de un programa, de una dependencia y de la biblioteca.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.fs;
+use std.test;
+
+fn Shapes() -> String {
+    let dir = test.TempDir();
+    ayuda.Lay(dir, ayuda.TextOf("documentacion", "formas"));
+    return dir;
+}
+
+fn Doc(dir: view String, args: view List<String>) -> Ended {
+    var all = ["doc"];
+    edit all.Append(args);
+    return ayuda.Said(dir, all);
+}
+
+fn TestLoQuePublicaUnaLibreria() {
+    let dir = Shapes();
+    AssertEq(Doc(dir, ["formas"]), Ended(0, ayuda.TextOf("documentacion", "formas sale"), ""));
+    // Lo privado, solo si se pide. No se escribe ningún archivo.
+    ayuda.Has(Doc(dir, ["formas", "--all"]).Out, ["fn Ayuda()", "secreto: T", "fn Interno(self: view)", "formas.oculto\n"]);
+    test.Check(not fs.Exists("{dir}/app/nexo.lock"));
+}
+
+fn TestUnaDependenciaAunqueElProgramaEsteRoto() {
+    let dir = Shapes();
+    let app = "{dir}/app";
+    AssertEq(Doc(app, ["f.Circulo.Area"]), Ended(0, "f\n\n  @derive(Format, PartialEq)\n  pub struct Circulo<T: Copy>\n      pub fn Area(self: view, precision: view I64 = 2) -> F64 with no_alloc, no_io\n          Su superficie.\n", ""));
+    // Una cosa por su nombre, esté donde esté, y siguiendo lo que se vuelve a publicar.
+    AssertEq(Doc(app, ["f", "Verde"]).Out, "f.color\n\n  pub enum Color\n      Verde\n");
+    test.Check(Doc(app, ["f.Color"]).Out.StartsWith("f.color\n\n  pub enum Color\n      Un color.\n"));
+    AssertEq(Doc(app, ["f.color"]).Out, Doc(app, ["f", "color"]).Out);
+    var r = Doc(app, ["f.Ayuda"]);
+    test.Check(r.Code == 1 and r.Err.Contains("es privado; con `--all`"), "{r}");
+    r = Doc(app, ["f.circ"]);
+    test.Check(r.Code == 1 and r.Err.Contains("se parecen: `f.Circulo`"), "{r}");
+    r = Doc(app, ["g"]);
+    test.Check(r.Code == 2 and r.Err.Contains("hay `f`, `app`, `std`"), "{r}");
+    // El propio programa sí tiene que estar bien.
+    r = Doc(app, []);
+    test.Check(r.Code == 1 and r.Err.Contains("main.n:2"), "{r}");
+    test.Check(Doc(dir, []).Err.Contains("uso: nexo doc"));
+}
+
+fn TestParaOtrosProgramas() {
+    let dir = Shapes();
+    AssertEq(Doc(dir, ["formas", "Area", "--json"]).Out.Replace("//", "/"), ayuda.TextOf("documentacion", "formas json"));
+    let r = Doc("{dir}/app", ["--json"]);
+    test.Check(r.Code == 1 and r.Out.StartsWith("[{{\"code\":\"NX-"), "{r}");
+}
+
+fn TestUnCampoEnsenaSuNombreEnJson() {
+    let dir = test.TempDir();
+    ayuda.Put(dir, "a.n", ayuda.TextOf("documentacion", "campos"));
+    let c = ayuda.Order(["doc", "{dir}/a.n"]);
+    ayuda.Has(ayuda.Ran(c).Out, ["      @json(name: \"a \\\"b\\\"\")\n      pub Ancho: I64\n          Lo que mide.\n      @json(skip)\n      pub Cache: I64\n          Se calcula.\n"]);
+    let j = ayuda.Order(["doc", "{dir}/a.n", "--json"]);
+    ayuda.Has(ayuda.Ran(j).Out, ["\"signature\":\"pub Ancho: I64\"", "\"json_name\":\"a \\\"b\\\"\"", "\"json_skip\":true"]);
+}
+
+fn TestLaBibliotecaEsta() {
+    let dir = test.TempDir();
+    let out = Doc(dir, ["std"]).Out;
+    ayuda.Has(out, ["std.json\n  JSON: leer y escribir.\n  Json MaxDepth"]);
+    // Cada módulo dice para qué es, y están todos.
+    let lines = out.Lines();
+    for i in 0..<lines.Len() {
+        if lines[i].StartsWith("std.") {
+            let says = lines[i + 1];
+            test.Check(says.Contains(" ") and (says.EndsWith(".") or says.EndsWith(":")), "{lines[i]} no dice para qué es: {says}");
+        }
+    }
+    for n in ayuda.Listed("../std") {
+        let name = "std.{ayuda.StemOf(n)}";
+        // Lo que solo usa el compilador no se enseña.
+        if Doc(dir, [name]).Code == 0 {
+            test.Check(out.Contains("{name}\n  "), name);
+        } else {
+            test.Check(["std.raw", "std.list", "std.string"].Contains(name) or not out.Contains("{name}\n"), name);
+        }
+    }
+    ayuda.Has(Doc(dir, ["std.prelude.Push"]).Out, ["fn Push<T>(xs: edit List<T>, x: move T)\n      Añade al final."]);
+    ayuda.Has(Doc(dir, ["std.json.Parse", "--json"]).Out, ["\"returns\":\"Result<Json, I64>\",\"contract\":[\"no_block\",\"no_suspend\"]"]);
+    AssertEq(Doc(dir, ["std", "--json"]).Code, 0);
+}

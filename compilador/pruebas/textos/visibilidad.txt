@@ -1,0 +1,21 @@
+=== formato
+-- a.n
+pub ( package )struct Dato{pub( package) X:I64;y:I64;}
+pub(package)   mod b;
+pub (package) use package.b.F as G;
+extend Dato{ pub(package)fn Suma(self:view)->I64{return self.X+self.y;} }
+fn Main(){}
+-- b.n
+pub(package) fn F() {}
+=== doc
+-- a.n
+mod b;
+// La de todos.
+pub fn Una() with no_io {}
+// La de casa.
+pub(package) fn Dos() {}
+pub struct Dato { pub X: I64; pub(package) y: I64; }
+pub(package) use package.b.F as G;
+fn Main() {}
+-- b.n
+pub fn F() with no_io {}

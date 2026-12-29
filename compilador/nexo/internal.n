@@ -45,7 +45,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 Print(usage);
                 return 2;
             }
-            match load.CompileFor(rest[0], load.Unmarked((fs.ReadText(rest[0])).Or("")), package.check.Want.Main) {
+            match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
                 Ok(p) => {
                     console.Print(cgen.Generate(p, runtime.Core(), runtime.Rest())).Or(());
                     return 0;

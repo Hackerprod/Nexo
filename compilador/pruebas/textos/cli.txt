@@ -1,0 +1,90 @@
+=== total
+use std.app;
+use std.cli;
+use std.console;
+
+fn Main() -> Result<(), app.Error> {
+    var orden = cli.New("total", "Suma números.");
+    edit orden.Path("archivo", "lo que se suma", positional: true, default: Some("ventas.txt"));
+    edit orden.Int("veces", short: "n", default: Some(1), min: Some(1));
+    edit orden.Flag("detalle", short: "d");
+    let args = orden.Parse()?;
+    if args.Int("veces") == 7 {
+        return Err(cli.Exit(7, "siete"));
+    }
+    console.Println("{args.Text("archivo")} {args.Int("veces")} {args.Flag("detalle")} {args.Text("archivo").ByteLen()}")?;
+    return Ok(());
+}
+=== salidas
+use std.app;
+use std.cli;
+use std.parse;
+use std.task;
+
+async fn Falla(espera: view I64, codigo: view I64) -> Result<I64, I64> {
+    await task.Sleep(espera);
+    return Err(cli.Exit(codigo, "tarea {codigo}"));
+}
+async fn Tareas(cual: view I64) -> I64 {
+    var salen: List<I64> = [];
+    region r(capacity: 0, executor: migrable) {
+        let una = r.Spawn(Falla(60, 21));
+        let otra = r.Spawn(Falla(1, 22));
+        for x in await task.All([move una, move otra]) {
+            match x {
+                Completed(v) => {
+                    match v {
+                        Ok(_) => {},
+                        Err(e) => {
+                            edit salen.Push(e);
+                        }
+                    }
+                },
+                Cancelled => {}
+            }
+        }
+    }
+    return salen[cual];
+}
+fn Main() -> Result<(), I64> {
+    let que = cli.Get(0).Or("");
+    let todos = [cli.Exit(3, "uno"), cli.Exit(4, "dos ñ"), cli.Exit(0, "tres"), cli.Exit(5), cli.Exit(0), cli.Exit(255, "x".Repeat(100)), cli.Exit(3, "uno")];
+    Drop(app.Fail("otro fallo"));
+    let i = parse.I64(cli.Get(1).Or("0")).Or(0);
+    if que == "tarea" {
+        return Err(task.Run(Tareas(i)));
+    }
+    if que == "muchos" {
+        for k in 0..<1000 {
+            Drop(cli.Exit(6, "relleno {k}"));
+        }
+    }
+    if que == "ver" {
+        for e in todos {
+            Print("{cli.Status(e)} {app.Report(e)}");
+        }
+        for e in [0, -1, -9300, -93000030000000001, -93003000000000001, -93000032000000001, -9223372036854775807, 93000030000000001] {
+            Print(cli.Status(e));
+        }
+        return Ok(());
+    }
+    return Err(todos[i]);
+}
+=== rutas
+use std.cli;
+use std.fs;
+
+fn Main() -> Result<(), I64> {
+    for p in cli.Paths()? {
+        Print("{p.Exists()} {p.ToText().IsSome()}");
+    }
+    var orden = cli.New("copia");
+    edit orden.Path("origen", positional: true, exists: true);
+    edit orden.Path("destino", short: "o", required: true);
+    let args = orden.Parse()?;
+    let origen = args.Path("origen");
+    let destino = args.Path("destino");
+    destino.WriteBytes(origen.ReadBytes()?)?;
+    Print("{origen.Name() == destino.Name()} {destino.Size()?} {args.Text("origen").Contains("�")}");
+    return Ok(());
+}

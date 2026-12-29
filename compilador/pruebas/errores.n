@@ -1,0 +1,173 @@
+// Programas incorrectos: el código del error y un trozo de su mensaje. Y programas correctos que se parecen a ellos.
+use package.ayuda;
+use package.ayuda.{Case, Told};
+use std.app;
+use std.fs;
+use std.test;
+use std.text;
+
+// Los errores de cada caso, cada uno en su archivo, y lo que `good` diga de ellos.
+fn Each(cases: view List<Case>, good: view String) {
+    let dir = test.TempDir();
+    let wrong = ayuda.Wrong(cases.Len(), fn [copy cases, copy dir, copy good](k: view I64) -> String {
+        let c = cases[k];
+        let e = ayuda.Errors(ayuda.Put(dir, "p{k}.n", c.Text));
+        return if Fits(c.Name, e, good) then "" else "{c.Text}  se esperaba {c.Name}\n  y hay {e.Map(fn(d: view) { return Whole(d); })}";
+    });
+    ayuda.NoneWrong(wrong, cases.Len());
+}
+
+fn Whole(d: view Told) -> String {
+    return if d.Help.IsEmpty() then "{d.Code} {d.Text}" else "{d.Code} {d.Text} [{d.Help}]";
+}
+
+fn Fits(want: view String, e: view List<Told>, how: view String) -> Bool {
+    if how == "bien" {
+        return e.IsEmpty();
+    }
+    let parts = want.Split(" | ");
+    // Todos y solo esos, en orden.
+    if how == "todos" {
+        if e.Len() != parts.Len() {
+            return false;
+        }
+        for i in 0..<e.Len() {
+            if not Whole(e[i]).Contains(parts[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+    for d in e {
+        if how == "ayuda" {
+            if Whole(d).Contains(want) {
+                return true;
+            }
+        } else if d.Code == parts[0] {
+            for p in parts[1].Split("|") {
+                if d.Text.Contains(p) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn TestLosIncorrectosSeRechazan() {
+    Each(ayuda.Cases("errores"), "uno");
+}
+
+// Para ejecutarlo hace falta un `Main`; para mirarlo, no: puede ser una librería.
+fn TestSinMainNoSeEjecuta() {
+    let dir = test.TempDir();
+    for src in ["fn F(){{}}", "fn Main()->I64{{return 1;}}"] {
+        let path = ayuda.Put(dir, "a.n", src);
+        let r = ayuda.Ran(ayuda.Order(["run", path]));
+        test.Check(r.Code == 1 and r.Err.Contains("NX-E0112") and r.Err.Contains("Main"), "{r}");
+        test.Check(ayuda.Errors(path).IsEmpty());
+    }
+}
+
+fn TestLosCorrectosSeAceptan() {
+    Each(ayuda.Cases("errores_bien"), "bien");
+}
+
+// Un programa con varios errores los dice todos de una vez, y solo esos.
+fn TestTodosLosErroresDeUnaVez() {
+    Each(ayuda.Cases("errores_varios"), "todos");
+}
+
+// Lo que se intenta viniendo de otros lenguajes tiene una ayuda que dice cómo se escribe aquí.
+fn TestLaAyudaDiceComo() {
+    Each(ayuda.Cases("errores_ayuda"), "ayuda");
+}
+
+// `nested_resource.n` es del prototipo, que no sabía guardar recursos en una lista. Ahora cada uno se cierra una vez, del último al primero
+// (`programas/recursos_array.n`).
+fn TestLosDelPrototipoSeRechazan() {
+    let all = ayuda.Listed("no_pasan");
+    AssertEq(all.Len(), 10);
+    for n in all {
+        AssertEq("{n} {ayuda.Errors("no_pasan/{n}").IsEmpty()}", "{n} {n == "nested_resource.n"}");
+    }
+}
+
+// La marca de UTF-8 que añade Windows se salta al principio de cada archivo, y las posiciones no cambian.
+fn TestLaMarcaDeWindowsSeSalta() -> Result<(), app.Error> {
+    let dir = test.TempDir();
+    let place = fn [copy dir](main: view String, module: view String) -> List<Told> {
+        ayuda.Put(dir, "aparte.n", module);
+        return ayuda.Errors(ayuda.Put(dir, "programa.n", main));
+    };
+    let mark = text.FromScalars([65279])?;
+    let main = "mod aparte;\nfn Main(){{Print(aparte.Doble(4));}}";
+    let module = "pub fn Doble(x:view I64)->I64 with unrestricted{{return x*2;}}";
+    test.Check(place("{mark}{main}", "{mark}{module}").IsEmpty());
+    // Un error en la primera línea, en el programa y en el módulo.
+    for pair in [["fn Main(){{Print(y);}}", module], [main, "pub fn Doble(x:view I64)->I64 with unrestricted{{return y;}}"]] {
+        let plain = place(pair[0], pair[1]);
+        AssertEq(plain.Len(), 1);
+        AssertEq(place("{mark}{pair[0]}", "{mark}{pair[1]}"), plain);
+    }
+    // En otro sitio, o repetida, sigue siendo un carácter no válido.
+    AssertEq(place("fn Main(){{{mark}}}", module)[0].Code, "NX-E0001");
+    AssertEq(place("{mark}{mark}fn Main(){{}}", module)[0].Code, "NX-E0001");
+    return Ok(());
+}
+
+struct Dice {
+    seed: U64;
+}
+
+extend Dice {
+    fn Next(self: edit, n: view I64) -> I64 {
+        self.seed = self.seed.WrappingMul(6364136223846793005).WrappingAdd(1442695040888963407);
+        return I64(self.seed.ShiftRight(33)) % (if n > 1 then n else 1);
+    }
+}
+
+const bits: List<String> = comptime ["move ", "edit ", "(", ")", "{{", "}}", "?", ";", "[", "]", " x ", "1", "None", ".", ",", "match ", "if ", "return ", "\"", "<", "=", " self ", "value: ", "fn(){{}}"];
+
+// Ningún recorte ni cambio de un programa hace caer al compilador. `NEXO_FUZZ=N` cambia cuántos.
+fn TestUnTextoRotoNoLoTumba() {
+    var sources: List<String> = [];
+    for n in ayuda.Listed("programas") {
+        if n.EndsWith(".n") {
+            edit sources.Push(ayuda.Read("programas/{n}"));
+        }
+    }
+    for g in ["errores_bien", "errores"] {
+        for c in ayuda.Cases(g) {
+            edit sources.Push(c.Text);
+        }
+    }
+    var dice = Dice(7);
+    var all: List<Case> = [];
+    for i in 0..<ayuda.Number("NEXO_FUZZ", 3000) {
+        var s = sources[edit dice.Next(if i % 3 == 0 then 5 else sources.Len())];
+        for _ in 0..<1 + edit dice.Next(3) {
+            var at = edit dice.Next(s.ByteLen());
+            while not s.IsBoundary(at) {
+                at -= 1;
+            }
+            var to = at + edit dice.Next(12);
+            if to > s.ByteLen() {
+                to = s.ByteLen();
+            }
+            while not s.IsBoundary(to) {
+                to += 1;
+            }
+            let new = if edit dice.Next(3) == 0 then "" else bits[edit dice.Next(bits.Len())];
+            s = "{(s.SliceBytes(0, at)).Or("")}{new}{(s.SliceBytes(to, s.ByteLen())).Or("")}";
+        }
+        edit all.Push(Case("", s));
+    }
+    let dir = test.TempDir();
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy dir](k: view I64) -> String {
+        let path = ayuda.Put(dir, "roto{k}.n", all[k].Text);
+        let r = ayuda.Ran(ayuda.Order(["check", path]));
+        return if r.Code == 0 or r.Code == 1 then "" else "acaba con {r.Code}: {ayuda.Short(r.Err, 500)}\n{all[k].Text}";
+    });
+    ayuda.NoneWrong(wrong, all.Len());
+}

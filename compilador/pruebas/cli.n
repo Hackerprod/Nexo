@@ -1,0 +1,93 @@
+// `std.cli` con los argumentos de verdad: `nexo run` y el ejecutable reciben lo mismo, escriben la ayuda y los errores donde toca y terminan con el mismo
+// código.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.app;
+use std.env;
+use std.fs;
+use std.process;
+use std.test;
+
+fn Engines(name: view String) -> List<List<String>> {
+    let dir = test.TempDir();
+    return ayuda.Engines(ayuda.Put(dir, "total.n", ayuda.TextOf("cli", name)), dir).Map(fn(e: view) {
+        return if e.Len() == 1 then e else [e[0], e[1], e[2], "--"];
+    });
+}
+
+fn TestLosArgumentosDeVerdad() {
+    let e = Engines("total");
+    AssertEq(ayuda.Both(e, []), Ended(0, "ventas.txt 1 false 10\n", ""));
+    AssertEq(ayuda.Both(e, ["año.txt", "-dn", "3"]), Ended(0, "año.txt 3 true 8\n", ""));
+    let r = ayuda.Both(e, ["--help"]);
+    test.Check(r.Out.StartsWith("Suma números.\n\nuso: total [opciones] [archivo]\n") and r.Err.IsEmpty() and r.Code == 0, "{r}");
+    AssertEq(ayuda.Both(e, ["--vece", "2"]), Ended(2, "", "error: no existe la opción `--vece`; ¿querías decir `--veces`?\nuso: total [opciones] [archivo]\nMás ayuda: total --help\n"));
+    AssertEq(ayuda.Both(e, ["-n", "0"]).Code, 2);
+    AssertEq(ayuda.Both(e, ["-n", "7"]), Ended(7, "", "error: siete\n"));
+    // Lo que viene detrás de `--` es del programa, también otro `--`.
+    AssertEq(ayuda.Both(e, ["--", "-d"]).Out, "-d 1 false 2\n");
+}
+
+// Cada `cli.Exit` guarda lo suyo: se devuelva el que se devuelva, y venga de la tarea que venga (issue 63).
+fn TestCadaFinalGuardaLoSuyo() {
+    let e = Engines("salidas");
+    let long = "error: {"x".Repeat(100)}\n";
+    let want = [Ended(3, "", "error: uno\n"), Ended(4, "", "error: dos ñ\n"), Ended(0, "tres\n", ""), Ended(5, "", ""), Ended(0, "", ""), Ended(255, "", long), Ended(3, "", "error: uno\n")];
+    for i in 0..<want.Len() {
+        AssertEq(ayuda.Both(e, ["uno", "{i}"]), want[i]);
+    }
+    AssertEq(ayuda.Both(e, ["ver"]).Out, "3 error: uno\n4 error: dos ñ\n0 tres\n5 \n0 \n255 {long}3 error: uno\n1\n1\n1\n3\n1\n1\n1\n1\n");
+    // El código no se pierde nunca; el mensaje, solo si detrás se hacen cientos.
+    AssertEq(ayuda.Both(e, ["muchos", "1"]), Ended(4, "", "el programa termina con su propio código\n"));
+    AssertEq(ayuda.Both(e, ["tarea", "0"]), Ended(21, "", "error: tarea 21\n"));
+    AssertEq(ayuda.Both(e, ["tarea", "1"]), Ended(22, "", "error: tarea 22\n"));
+}
+
+fn TestArgumentosQueNoSonUtf8() -> Result<(), app.Error> {
+    if env.IsWindows() {
+        return Ok(());
+    }
+    let bad: Bytes = [97, 255, 240, 159, 98];
+    for e in Engines("total") {
+        var c = ayuda.Launch(e, []);
+        edit c.PathArg(fs.Path.FromBytes(bad)?);
+        AssertEq(ayuda.Ran(c), Ended(0, "a���b 1 false 11\n", ""));
+    }
+    return Ok(());
+}
+
+// Un nombre que el sistema admite y no es Unicode llega entero al programa, y sirve para abrir el archivo. En macOS todos lo son: va uno con una letra en dos
+// escalares, que tampoco se puede cambiar por la otra forma de escribirla.
+fn TestRutasQueNoSonTexto() -> Result<(), app.Error> {
+    let system = ayuda.System();
+    // En Windows, dos mitades de carácter sueltas, como las guarda `fs.Path`.
+    let bytes: Bytes = match system {
+        "linux" => {
+            value: [97, 255, 240, 159, 98, 46, 116, 120, 116];
+        },
+        "windows" => {
+            value: [97, 237, 160, 128, 98, 237, 176, 129, 46, 116];
+        },
+        _ => {
+            value: [97, 110, 204, 131, 111, 32, 240, 159, 153, 130, 46, 116, 120, 116];
+        }
+    };
+    let name = fs.Path.FromBytes(bytes)?;
+    let dir = fs.Path.New(test.TempDir())?;
+    let from = dir.Join(name);
+    let other = dir.Join(fs.Path.New("otra")?);
+    let to = other.Join(name);
+    from.WriteText("hola")?;
+    other.CreateDir()?;
+    var option = "--destino=".ToBytes();
+    edit option.Append(to.ToBytes());
+    for e in Engines("rutas") {
+        var c = ayuda.Launch(e, []);
+        edit c.PathArg(from);
+        edit c.PathArg(fs.Path.FromBytes(option)?);
+        AssertEq(ayuda.Ran(c), Ended(0, if system == "macos" then "true true\nfalse true\ntrue 4 false\n" else "true false\nfalse false\ntrue 4 true\n", ""));
+        AssertEq(to.ReadText()?, "hola");
+        to.Delete()?;
+    }
+    return Ok(());
+}

@@ -1,0 +1,20 @@
+=== clases
+use std.console;
+fn Main() {
+    var last = 0;
+    while last < 3 {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                let n = line.ByteLen();
+                Print(if n < 60 then "{n} [{line}]" else "{n} {line.StartsWith("ñx")} {line.EndsWith("ñ")}");
+            },
+            Ok(None) => { last += 1; Print("fin"); },
+            Err(e) => { Print("error {e}"); }
+        }
+    }
+}
+=== pregunta
+use std.console;
+fn Main() {
+    for k in 0..<3 { let a = console.Ask("{k}? ").Or("mal"); Print("<{a}>"); }
+}

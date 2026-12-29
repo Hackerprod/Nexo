@@ -1,0 +1,82 @@
+// Quién ve cada cosa: privado, `pub(package)` y `pub`. Los casos están en `visibilidad/casos.txt`.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.test;
+
+struct Asked {
+    name: String;
+    want: String;
+    files: String;
+}
+
+fn Manifest(name: view String, root: view String, deps: view String) -> String {
+    return "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nroot = \"{root}\"\n{deps}";
+}
+
+fn Try(c: view Asked, dir: view String) -> String {
+    ayuda.Lay(dir, c.files);
+    let other = "\n{c.files}".Contains("\n-- ui/");
+    ayuda.Put(dir, "nexo.toml", Manifest("programa", "raiz.n", if other then "\n[dependencies]\nui = {{ path = \"ui\" }}\n" else ""));
+    if other {
+        ayuda.Put(dir, "ui/nexo.toml", Manifest("ui", "ui.n", ""));
+        Drop(ayuda.Good(dir, ["lock"]));
+    }
+    if c.want.StartsWith("bien ") {
+        let want = Ended(0, "{c.want.RemovePrefix("bien ")}\n", "");
+        let ran = ayuda.Said(dir, ["run", "raiz.n"]);
+        let built = ayuda.Said(dir, ["build", "raiz.n", "-o", "x.exe"]);
+        let native = if built.Code == 0 then ayuda.Ran(ayuda.Program("{dir}/x.exe", [])) else built;
+        return if ran == want and native == want then "" else "{c.name}: {ran}\n{native}";
+    }
+    let two = ayuda.SplitAt(c.want, " `");
+    let rest = ayuda.SplitAt(two[1], "`");
+    let said = rest[1].Trim();
+    let e = ayuda.Errors("{dir}/raiz.n");
+    // Cuando el mensaje empieza por lo señalado, no se repite en lo esperado.
+    if e.Len() == 1 and e[0].Code == two[0] and ayuda.Pointed(e[0]) == rest[0] and (e[0].Text.Contains(said) or e[0].Text.Contains("`{rest[0]}` {said}")) {
+        return "";
+    }
+    return "{c.name}: se esperaba {c.want}\n  y hay {e}";
+}
+
+fn TestCadaCasoAcabaComoDice() {
+    let tmp = test.TempDir();
+    var all: List<Asked> = [];
+    let parts = ayuda.Read("visibilidad/casos.txt").Split("\n== ");
+    for k in 1..<parts.Len() {
+        let two = ayuda.SplitAt(parts[k], "\n-- ");
+        let head = ayuda.SplitAt(two[0], "\n");
+        edit all.Push(Asked(head[0], head[1].Trim(), "-- {two[1]}"));
+    }
+    test.Check(all.Len() > 20);
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy tmp](k: view I64) -> String {
+        return Try(all[k], "{tmp}/caso{k}");
+    });
+    ayuda.NoneWrong(wrong, all.Len());
+}
+
+fn TestSeEscribeDeUnaForma() {
+    let dir = test.TempDir();
+    ayuda.Lay(dir, ayuda.TextOf("visibilidad", "formato"));
+    Drop(ayuda.Good(dir, ["fmt", "a.n"]));
+    let text = ayuda.Read("{dir}/a.n");
+    ayuda.Has(text, ["pub(package) struct Dato {{\n", "    pub(package) X: I64;\n", "pub(package) mod b;\n", "pub(package) use package.b.F as G;\n", "    pub(package) fn Suma(self: view) -> I64 {{\n"]);
+    Drop(ayuda.Good(dir, ["fmt", "--check", "a.n"]));
+    // No tiene que decir qué promete, así que no se le añade nada.
+    Drop(ayuda.Good(dir, ["fmt", "--add-contracts", "a.n"]));
+    AssertEq(ayuda.Read("{dir}/a.n"), text);
+}
+
+fn TestLaDocumentacionSoloLoEnsenaSiSePide() {
+    let dir = test.TempDir();
+    ayuda.Lay(dir, ayuda.TextOf("visibilidad", "doc"));
+    let out = ayuda.Good(dir, ["doc", "a.n"]);
+    ayuda.Has(out, ["pub fn Una()", "pub X: I64", "(lo demás es privado)"]);
+    for x in ["Dos", "package", "use", "  y"] {
+        test.Check(not out.Contains(x), "{x}\n{out}");
+    }
+    let plain = ayuda.Good(dir, ["doc", "a.n", "--json"]);
+    test.Check(not plain.Contains("visibility") and not plain.Contains("Dos"), plain);
+    ayuda.Has(ayuda.Good(dir, ["doc", "a.n", "--all"]), ["pub(package) fn Dos()", "La de casa.", "pub(package) y: I64", "pub(package) use package.b.F as G"]);
+    AssertEq(ayuda.Good(dir, ["doc", "a.n", "--all", "--json"]).Split("\"visibility\":\"package\"").Len(), 4);
+}

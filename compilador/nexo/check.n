@@ -693,15 +693,12 @@ extend Checker {
     // ---- Carga ----
 
     pub fn NewModule(self: edit, name: view String, parent: view I64, path: view String, text: view String, decls: edit List<ModDecl>) -> I64 with no_io {
-        // La marca que ponen algunos editores de Windows al guardar en UTF-8 no es parte del texto.
         let before = times.In(times.Read);
-        let marked = project.Marked(text);
-        let src = if marked then (text.SliceBytes(3, text.ByteLen())).Or(text) else text;
         let file = U32(self.Files.Len());
-        edit self.Files.Push(Source(path, src));
+        edit self.Files.Push(Source(path, text));
         let id = self.Modules.Len();
         edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false, None, [], false, -1, []));
-        match lex.LexAll(file, src) {
+        match lex.LexAll(file, text) {
             Ok(move toks) => {
                 if Tasks(toks) {
                     self.tasks = true;

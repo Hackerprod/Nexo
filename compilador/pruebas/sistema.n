@@ -1,0 +1,23 @@
+// Lanzar otros programas, el entorno y lo que falta de los archivos: `std.process`, `std.env` y `std.fs`, con programas de verdad, con `nexo run` y como
+// ejecutable. El programa lanzado es otro de Nexo, y así vale en todos los sistemas.
+use package.ayuda;
+use std.test;
+
+fn TestUnProgramaLanzaOtros() {
+    let tmp = test.TempDir();
+    // Con un espacio en la ruta, que es donde se parte mal una orden.
+    let kid = "{tmp}/el hijo.exe";
+    Drop(ayuda.Good(".", ["build", "sistema/hijo.n", "-o", kid]));
+    Drop(ayuda.Good(".", ["build", "sistema/padre.n", "-o", "{tmp}/padre.exe"]));
+    Drop(ayuda.Good(".", ["build", "--debug", "sistema/padre.n", "-o", "{tmp}/lento.exe"]));
+    for engine in [[ayuda.Nexo(), "run", "sistema/padre.n"], ["{tmp}/padre.exe"], ["{tmp}/lento.exe"]] {
+        let folder = "{tmp}/con ñ";
+        ayuda.Remove(folder);
+        ayuda.MakeDir(folder);
+        let r = ayuda.Ran(ayuda.Launch(engine, [kid, folder]));
+        // Los ocho que se lanzan con `Start` escriben donde este.
+        AssertEq("{engine[0]} {r.Err}", "{engine[0]} {"me voy\n".Repeat(8)}");
+        AssertEq("{engine[0]} {r.Out}", "{engine[0]} {ayuda.TextOf("sistema", "sale")}");
+        AssertEq(r.Code, 0);
+    }
+}
