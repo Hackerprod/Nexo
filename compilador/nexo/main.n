@@ -6,6 +6,7 @@
 //   comprobar LISTA   de cada línea `programa<tabulador>destino`: el programa ya comprobado, o sus errores
 //   mirar PROGRAMA   solo sus errores
 //   compilar PROGRAMA   su C, entero
+//   ejecutar PROGRAMA   lo ejecuta
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
 mod cgen;
@@ -25,6 +26,7 @@ mod parse;
 mod project;
 mod toml;
 mod types;
+mod vm;
 mod wide;
 use std.cli;
 use std.env;
@@ -90,6 +92,22 @@ fn Main() {
         }
         return;
     }
+    if args[0] == "ejecutar" {
+        match Checked(args[1]) {
+            Ok(p) => {
+                match vm.Start(p) {
+                    Ok(_) => {},
+                    Err(e) => {
+                        Print(e);
+                    }
+                }
+            },
+            Err(e) => {
+                Print(e);
+            }
+        }
+        return;
+    }
     if args[0] == "fmt" {
         match fmt.Format(0, Unmarked((fs.ReadText(args[1])).Or(""))) {
             Ok(t) => {
@@ -112,7 +130,7 @@ fn Main() {
     }
 }
 
-const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "atomic", "cli", "console", "core", "env", "fs", "http", "json", "log", "map", "math", "mem", "memory", "net", "parse", "persistent", "process", "random", "reload", "shared", "table", "task", "test", "text", "time", "tls"];
+const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "atomic", "cli", "console", "core", "env", "fs", "http", "json", "log", "map", "math", "mem", "memory", "net", "parse", "persistent", "process", "random", "raw", "reload", "shared", "table", "task", "test", "text", "time", "tls"];
 
 // La IR del programa, con sus constantes calculadas, o sus errores.
 fn Checked(path: view String) -> Result<ir.Program, String> {
