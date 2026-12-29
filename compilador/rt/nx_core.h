@@ -817,6 +817,16 @@ static nx_bool nx_array_ahead(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_
   *p = q; *c = to; return 1;
 }
 
+/* `List.TryReserve`: con el crecimiento de siempre o, si no lo hay, lo justo. Si no se puede, la lista queda como estaba. */
+static nx_bool nx_array_try(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
+  void* q;
+  if (extra > INT64_MAX / 4) return 0;
+  if (nx_array_ahead(p, c, n, extra, each)) return 1;
+  if (n > INT64_MAX / 4 || (nx_u64)(n + extra) > (nx_u64)PTRDIFF_MAX / each) return 0;
+  q = nx_get_more(*p, (size_t)(n + extra) * each); NX_COUNT(); if (!q) return 0;
+  *p = q; *c = n + extra; return 1;
+}
+
 /* Añade `extra` elementos con todos los bits a cero. Una lista sin estrenar los pide así: de mucha memoria, el sistema la da ya a cero. */
 static nx_bool nx_array_zeros(void** p, nx_i64* c, nx_i64* n, nx_i64 extra, size_t each) {
   if (!*c && extra > 0 && (nx_u64)extra <= (nx_u64)PTRDIFF_MAX / each) {

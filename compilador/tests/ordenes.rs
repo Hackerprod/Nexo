@@ -266,3 +266,28 @@ fn it_starts_with_little_room() {
     let (code, out, err) = tight(60_000, "lock --check");
     assert!(code == 2 && out.is_empty() && err.starts_with("error: no queda memoria para empezar") && !err.contains("panicked"), "{code} {out}{err}");
 }
+
+/// `TryReserve` con un límite de verdad: da el error, no pierde nada, y el programa sigue (issue 70).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_list_that_does_not_fit_is_an_error() {
+    let dir = folder("sin_sitio", &[("main.n", r#"struct Pieza {
+    nombre: String;
+    lado: F64;
+}
+
+fn Main() {
+    var datos: Bytes = [1, 2, 3];
+    Print("{edit datos.TryReserve(67108864)} {datos} {datos.Capacity() < 1000}");
+    var piezas: List<Pieza> = [Pieza("una pieza con un nombre largo", 1.5)];
+    Print("{edit piezas.TryReserve(4000000)} {piezas[0].nombre}");
+    Print("{edit datos.TryReserve(1048576)} {datos.Capacity() >= 1048579}");
+    edit datos.Push(4);
+    Print(datos);
+}
+"#)]);
+    assert_eq!(nexo(&dir, &["build", "--no-hot", "main.n", "-o", "x", "--stack", "8"]).0, 0);
+    let out = "Err(-9901) [1, 2, 3] true\nErr(-9901) una pieza con un nombre largo\nOk(()) true\n[1, 2, 3, 4]\n";
+    assert_eq!(said(Command::new("sh").current_dir(&dir).args(["-c", "ulimit -v 49152; ./x"])), (0, out.into(), String::new()));
+    assert!(nexo(&dir, &["run", "main.n"]).1.starts_with("Ok(()) [1, 2, 3] false\n"));
+}

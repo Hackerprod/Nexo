@@ -87,6 +87,7 @@ macro_rules! externs {
 
 externs! {
     // Texto. Los índices son bytes; std/text.n comprueba rangos y fronteras.
+    "text_is_utf8" => |a, _| { let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") }; Ext::Bool(std::str::from_utf8(bytes).is_ok()) };
     "text_byte_len" => |a, _| Ext::Int(s(a, 0).len() as i64);
     "text_byte_at" => |a, _| {
         let at = usize::try_from(i(a, 1)).ok();
@@ -172,6 +173,8 @@ externs! {
     "app_exit_text" => |a, h| string(&hold(&h.world.exits).text(i(a, 0)));
     // Consola, argumentos y reloj.
     "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
+    "console_write_bytes" => |a, h| { let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") }; status(h.world.write(bytes, false)) };
+    "console_flush" => |_, h| Ext::Int(if h.flush() { 0 } else { code::CONSOLE_WRITE });
     "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
     // La entrada: `rt/nx_std.h`, «Lo que se ha leído y aún no se ha pedido».
     "console_find" => |a, h| {
@@ -228,6 +231,7 @@ externs! {
     "task_alarm" => |a, h| { h.tasks.alarm(i(a, 0)); Ext::Unit };
     "task_clock" => |_, h| Ext::Int(h.tasks.clock());
     "time_ticks" => |_, h| Ext::Int(h.world.started.elapsed().as_nanos() as i64);
+    "time_cpu_ticks" => |_, _| Ext::Int(cpu());
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_kind" => |a, _| Ext::Int(match path(a, 0).and_then(|p| fs::metadata(p).map_err(|e| failure(&e))) {
         Ok(data) => { a[1] = Ext::Int(data.len() as i64); if data.is_dir() { 2 } else { 1 } }
@@ -259,6 +263,11 @@ externs! {
         }
     };
     "file_write" => |a, h| { let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") }; h.put(res(a, 0), bytes, 0) };
+    "file_finish" => |a, h| {
+        let Some(open) = h.world.open.get(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        let Open::File(f) = &mut *hold(&open) else { return Ext::Int(code::CLOSED) };
+        Ext::Int(finish(f).map_or_else(|e| failure(&e), |()| 0))
+    };
     "file_write_text" => |a, h| h.put(res(a, 0), s(a, 1).as_bytes(), i(a, 2));
     "dir_open" => |a, h| {
         let r = path(a, 0).and_then(|p| fs::read_dir(p).map_err(|e| failure(&e)));
@@ -601,10 +610,11 @@ impl<X> Table<X> {
 }
 
 impl World {
-    fn print(&self, text: &str, line: bool) -> Result<(), i64> {
+    fn print(&self, text: &str, line: bool) -> Result<(), i64> { self.write(text.as_bytes(), line) }
+    fn write(&self, bytes: &[u8], line: bool) -> Result<(), i64> {
         let out = &mut hold(&self.output).normal;
         let mut write = || {
-            out.write_all(text.as_bytes())?;
+            out.write_all(bytes)?;
             if line { out.write_all(b"\n")?; }
             if self.interactive { out.flush()?; }
             io::Result::Ok(())
@@ -817,6 +827,39 @@ fn failure(error: &io::Error) -> i64 {
         _ => code::OTHER_FILE,
     }
 }
+
+/// Nanosegundos de procesador gastados por este proceso, con lo del sistema y con todos sus hilos.
+#[cfg(unix)]
+fn cpu() -> i64 {
+    #[repr(C)]
+    struct Time { s: i64, ns: std::ffi::c_long }
+    unsafe extern "C" { fn clock_gettime(which: i32, out: *mut Time) -> i32; }
+    let mut t = Time { s: 0, ns: 0 };
+    // SAFETY: escribe un `timespec`, que en los sistemas de 64 bits son esos dos números.
+    if unsafe { clock_gettime(if cfg!(target_os = "macos") { 12 } else { 2 }, &mut t) } != 0 { return 0; }
+    t.s * 1_000_000_000 + t.ns as i64
+}
+#[cfg(windows)]
+fn cpu() -> i64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn GetCurrentProcess() -> isize; fn GetProcessTimes(p: isize, made: *mut u64, gone: *mut u64, os: *mut u64, own: *mut u64) -> i32; }
+    let mut t = [0u64; 4];
+    let [made, gone, os, own] = &mut t;
+    // SAFETY: escribe cuatro `FILETIME`: dos números de 32 bits, con el bajo delante.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), made, gone, os, own) } == 0 { return 0; }
+    (t[2] + t[3]) as i64 * 100
+}
+/// Lo que algunos sistemas de archivos solo dicen al cerrar: se cierra una copia.
+#[cfg(unix)]
+fn finish(f: &fs::File) -> io::Result<()> {
+    use std::os::fd::IntoRawFd;
+    unsafe extern "C" { fn close(f: i32) -> i32; }
+    // SAFETY: la copia es de aquí y nadie más la tiene.
+    if unsafe { close(f.try_clone()?.into_raw_fd()) } != 0 { let e = io::Error::last_os_error(); if e.kind() != io::ErrorKind::Interrupted { return Err(e); } }
+    Ok(())
+}
+#[cfg(windows)]
+fn finish(_: &fs::File) -> io::Result<()> { Ok(()) }
 
 static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(unix)]

@@ -145,7 +145,7 @@ pub fn Of(c: edit Checker, locals: view List<Local>, i: view Inst, to: edit List
             return if IsAdt(c, t, c.Shared) or IsAdt(c, t, c.Special.Common) then Alloc else 0;
         },
         Inst.Raw(_, op, _, _) => {
-            return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.Disown then Alloc else 0;
+            return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.TryRoom or op == RawOp.Disown then Alloc else 0;
         },
         // El texto de un String es él mismo.
         Inst.Format(_, p) => {
@@ -258,7 +258,7 @@ fn Begins(n: view String, starts: view List<String>) -> Bool {
 pub fn Outside(c: view Checker, n: view String, ret: view I64) -> U64 with no_io {
     match RawOf(n) {
         Some(op) => {
-            return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.Disown then Alloc else 0;
+            return if op == RawOp.Reserve or op == RawOp.Resize or op == RawOp.TryRoom or op == RawOp.Disown then Alloc else 0;
         },
         None => {}
     }
@@ -305,6 +305,9 @@ pub fn RawOf(n: view String) -> Option<RawOp> with no_io {
         },
         "mem_capacity" => {
             value: Some(RawOp.Capacity);
+        },
+        "mem_try_room" => {
+            value: Some(RawOp.TryRoom);
         },
         "mem_is_live" => {
             value: Some(RawOp.IsLive);

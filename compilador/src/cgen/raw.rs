@@ -20,7 +20,7 @@ impl Gen<'_> {
     pub(super) fn raw(&mut self, l: L, op: RawOp, p: Option<&Place>, v: &[Opnd], at: &str) -> String {
         let (d, dt) = (self.base(l), self.local(l).ty);
         let (p, t) = match p { Some(p) if op.of_type() => (String::new(), self.local(p.base).ty), Some(p) => self.place(p, at), None => (String::new(), dt) };
-        let e = match self.def(t) { TyDef::Raw(e) => *e, _ => t };
+        let e = match self.def(t) { TyDef::Raw(e) => *e, TyDef::List(e) if matches!(op, RawOp::TryRoom) => *e, _ => t };
         let (c, n) = (self.c(e).to_owned(), |g: &mut Self, i: usize| { let t = g.opnd_type(&v[i]); g.val(&v[i], t).text });
         match op {
             RawOp::Empty => format!("{d}.p=0;{d}.n={d}.c=0;"),
@@ -28,6 +28,7 @@ impl Gen<'_> {
             RawOp::Resize => { let k = n(self, 0); format!("{{void* q={p}.p;{d}=nx_raw_resize({at},&q,&{p}.n,&{p}.c,sizeof({c}),{k});{p}.p=({c}*)q;}}") }
             RawOp::Release => format!("nx_raw_free({at},{p}.p,{p}.n);{}{d}=0;", self.clear(t, &p)),
             RawOp::Capacity => format!("{d}={p}.c;"),
+            RawOp::TryRoom => { let k = n(self, 0); format!("{{nx_i64 k={k};{d}=k<={p}.c-{p}.n||nx_array_try((void**)&{p}.p,&{p}.c,{p}.n,k,sizeof({c}));}}") }
             RawOp::IsLive => { let i = n(self, 0); format!("{d}=(nx_u64)({i})<(nx_u64){p}.n||nx_raw_has({p}.p,{p}.c,{i});") }
             RawOp::Filled => format!("{d}={p}.n;"),
             RawOp::Init => {

@@ -1,6 +1,48 @@
 // Funciones que crean texto. Las que parten de un texto son métodos de String.
 use std.math;
 
+@extern("text_is_utf8") fn RawIsUtf8(bytes: view Slice<U8>) -> Bool;
+
+// Por qué unos bytes no son texto. `At` es dónde empieza el primer carácter que no vale: lo de delante sí es UTF-8. `Unfinished` dice que ese
+// carácter está bien hasta donde llega, y que se acaba antes que él: con más bytes detrás puede valer.
+@derive(PartialEq, Eq)
+pub struct NotUtf8 {
+    pub At: I64;
+    pub Unfinished: Bool;
+}
+
+// Mira si esos bytes son un texto en UTF-8, sin hacerlo ni copiar nada: `text.CheckUtf8(part)`, `text.CheckUtf8(list[a..<b])`.
+// Con `bytes.ToText()` se hace.
+pub fn CheckUtf8(bytes: view Slice<U8>) -> Result<(), NotUtf8> with no_alloc, no_block, no_suspend, no_io {
+    if RawIsUtf8(bytes) { return Ok(()); }
+    // Lo normal al leer por partes es que solo falle el final.
+    let size = Len(bytes);
+    let whole = WholeChars(bytes);
+    var at = if whole < size and RawIsUtf8(bytes[0..<whole]) then whole else 0;
+    while at < size {
+        let step = CharAt(bytes, at);
+        if step <= 0 { return Err(NotUtf8(at, step == 0)); }
+        at += step;
+    }
+    return Ok(());
+}
+// Lo que ocupa el carácter que empieza en `at`: 0 si le faltan bytes, y -1 si no vale.
+fn CharAt(bytes: view Slice<U8>, at: view I64) -> I64 {
+    let first = bytes[at];
+    if first < 128 { return 1; }
+    if first < 194 or first > 244 { return -1; }
+    let size = if first < 224 then 2 else if first < 240 then 3 else 4;
+    for k in 1..<size {
+        if at + k >= Len(bytes) { return 0; }
+        let byte = bytes[at + k];
+        // Ni escrito con más bytes de los que necesita, ni media pareja de UTF-16, ni pasado U+10FFFF.
+        let low: U8 = if k > 1 then 128 else if first == 224 then 160 else if first == 240 then 144 else 128;
+        let high: U8 = if k > 1 then 191 else if first == 237 then 159 else if first == 244 then 143 else 191;
+        if byte < low or byte > high { return -1; }
+    }
+    return size;
+}
+
 pub fn FromI64(n: view I64) -> String with no_block, no_suspend, no_io { return "{n}"; }
 pub fn FromF64(x: view F64) -> String with no_block, no_suspend, no_io { return "{x}"; }
 // Con un número fijo de decimales, de 0 a 17: `text.Fixed(2.5, 2)` es "2.50".

@@ -5,6 +5,11 @@
 // Nanosegundos para medir duraciones: solo vale la diferencia entre dos lecturas.
 @extern("time_ticks") pub fn Ticks() -> I64 with no_alloc, no_block, no_suspend;
 
+// Nanosegundos de procesador que lleva gastados el programa: los suyos y los que el sistema ha trabajado para él, sumando todos sus hilos.
+// Esperar no cuenta, y con varios hilos puede correr más que `Ticks`. Solo vale la diferencia entre dos lecturas. En Windows cambia a saltos
+// de varios milisegundos.
+@extern("time_cpu_ticks") pub fn CpuTicks() -> I64 with no_alloc, no_block, no_suspend;
+
 pub struct Date {
     pub Year: I64;
     pub Month: I64;

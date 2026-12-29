@@ -197,8 +197,11 @@ fn RawAt(op: view RawOp) -> I64 {
         RawOp.AtomSub => {
             value: 24;
         },
-        RawOp.Fence => {
+        RawOp.TryRoom => {
             value: 25;
+        },
+        RawOp.Fence => {
+            value: 26;
         }
     };
 }
