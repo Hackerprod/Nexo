@@ -1169,6 +1169,9 @@ extend Map<K, V> {
 @extern("app_note") fn Note(detail: view String, code: view I64) -> I64;
 @extern("app_last") fn LastCode() -> I64;
 @extern("app_detail") fn LastDetail() -> String;
+// De un error de `cli.Exit`, el código con que termina el programa, o -1 si no es de esos; y su mensaje.
+@extern("app_exit_status") fn ExitStatus(code: view I64) -> I64;
+@extern("app_exit_text") fn ExitText(code: view I64) -> String;
 @extern("console_write_error") fn RawWriteError(text: view String) -> I64;
 
 // Qué significa un código de la biblioteca, o un texto vacío.
@@ -1197,7 +1200,6 @@ fn Explain(code: view I64) -> String {
         -9211 => { return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos"; },
         -9212 => { return "hay que pedir al menos un byte"; },
         -9299 => { return "falló la operación de archivo"; },
-        -9300 => { return "el programa termina con su propio código"; },
         -9301 => { return "falta un argumento"; },
         -9401 => { return "JSON mal escrito"; },
         -9402 => { return "JSON no admite números infinitos ni NaN"; },
@@ -1238,7 +1240,8 @@ fn Explain(code: view I64) -> String {
 fn ReportOf(code: view I64) -> String {
     let last = code != 0 and LastCode() == code;
     // El de `app.Fail` y el de `cli.Exit` ya lo dicen todo.
-    if last and (code == -1 or code == -9300) { return LastDetail(); }
+    if last and code == -1 { return LastDetail(); }
+    if ExitStatus(code) >= 0 { return ExitText(code); }
     let text = Explain(code);
     if text.IsEmpty() { return "{code}"; }
     return if last then "{text}: {Shown(LastDetail(), false)} ({code})" else "{text} ({code})";

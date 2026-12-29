@@ -217,6 +217,10 @@ fn Main() {
         let todo = "{clave}{cola}";
         edit hay.Push(todo.Replace(cola, ""));
         edit hay.Push(todo.SliceBytes(0, clave.ByteLen()).Or("").Compact());
+        edit bien.Push(clave);
+        var trozo = todo.SliceBytes(0, clave.ByteLen()).Or("");
+        trozo = trozo.Compact();
+        edit hay.Push(trozo);
         var poco = "";
         edit poco.Append(todo.RemoveSuffix(cola).Compact());
         edit hay.Push(poco);

@@ -8354,6 +8354,18 @@ extend Lower {
                 edit self.draft.Calls.Push(effects.Called(node, s));
             }
         }
+        // Un tipo puede traer su propio método en lugar del que da el trait: vale lo que promete el trait, no lo que hace el suyo.
+        let asked = not has or self.env.Value.open and tr >= 0 and (match c.Types.All[ts[0]] {
+            Ty.Param(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        });
+        if has and asked and not isAsync {
+            edit self.draft.Unknown(bits, s, Asks(c, tr, d.Value.Name.Name));
+        }
         if not has and not isAsync and tr >= 0 {
             // Lo que cumple el lenguaje: aritmética de números y generadores. De lo demás, un método sobre un parámetro de tipo, solo se comprueba.
             let l = edit self.OwnedTmp(edit c, ret);
@@ -8396,7 +8408,7 @@ extend Lower {
         }
         let l = edit self.OwnedTmp(edit c, ret);
         if isAsync {
-            edit self.futures.Set(l, Known(id, if has then node else Node.Asked(f), Some(s)));
+            edit self.futures.Set(l, Known(id, if asked then Node.Asked(f) else node, Some(s)));
             if has {
                 var given: List<I64> = [];
                 for p in sig.Value.Params {

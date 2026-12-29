@@ -2570,6 +2570,12 @@ impl<'c> Lower<'c> {
             // Preparar el trabajo no lo hace: cuenta donde se espere o se lance.
             if !d.is_async { self.draft.calls.push((node, s)); }
         }
+        // Un tipo puede traer su propio método en lugar del que da el trait: vale lo que promete el trait, no lo que hace el suyo.
+        let asked = d.body.is_some() && self.env.open && self.c.trait_of(f).is_some() && matches!(self.c.types.get(ts[0]), Ty::Param(..));
+        if asked && !d.is_async {
+            let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[self.c.trait_of(f).unwrap()].name, d.name.name);
+            self.draft.unknown(!crate::own::mask(d.with.as_ref()), s, n);
+        }
         if d.body.is_none() && !d.is_async && let Some(tr) = self.c.trait_of(f) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
             let l = self.owned_tmp(ret);
@@ -2595,7 +2601,7 @@ impl<'c> Lower<'c> {
             return Ok(self.val(gt, l));
         }
         let l = self.owned_tmp(ret);
-        if d.is_async { if d.body.is_some() { self.futures.insert(l, tasks::Known { f: id, node, at: Some(s) }); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } else { self.futures.insert(l, tasks::Known { f: 0, node: Node::Asked(f), at: Some(s) }); } self.emit_call(Inst::MakeFuture(l, id, out, None), modes, flow); return Ok(self.val(ret, l)); }
+        if d.is_async { if d.body.is_some() { self.futures.insert(l, tasks::Known { f: id, node: if asked { Node::Asked(f) } else { node }, at: Some(s) }); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } else { self.futures.insert(l, tasks::Known { f: 0, node: Node::Asked(f), at: Some(s) }); } self.emit_call(Inst::MakeFuture(l, id, out, None), modes, flow); return Ok(self.val(ret, l)); }
         self.emit_call(Inst::Call(l, id, out), modes, flow);
         Ok(self.val(ret, l))
     }

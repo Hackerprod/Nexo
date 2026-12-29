@@ -107,7 +107,7 @@ static const nx_hot_host* nx_host;
 #define nx_keeps NX_OF(13, nx_kept*)
 #define nx_raw_spare NX_OF(14, nx_raw_entry*)
 #define nx_last NX_OF(15, nx_note_s)
-#define nx_exit NX_OF(16, nx_exit_s)
+#define nx_exits NX_OF(16, nx_exits_s)
 #define nx_mock_count NX_OF(17, int64_t)
 #define nx_asked NX_OF(18, volatile sig_atomic_t)
 #define nx_hot_calls NX_OF(20, nx_hot_call*)

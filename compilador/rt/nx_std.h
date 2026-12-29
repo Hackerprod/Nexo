@@ -33,7 +33,6 @@
 
 enum {
     NX_GONE = 1,
-    NX_EXIT = -9300,
     NX_CONSOLE_READ = -9001,
     NX_CONSOLE_WRITE = -9002,
     NX_NOT_UTF8 = -9120,
@@ -146,9 +145,11 @@ static inline bool nx_system_windows(void) { return true; }
 static inline bool nx_system_windows(void) { return false; }
 #endif
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
-/* `cli.Exit`: el código de salida y si el mensaje va a la salida normal. */
-typedef struct { int64_t status; bool out; } nx_exit_s;
-NX_OWN(static NX_LOCAL nx_exit_s nx_exit = {1, false};)
+/* `cli.Exit`: cada uno es un error distinto, de los que se escriben `-9300 SSS O NNNNNNNNN`: con qué código sale, si el mensaje va a la salida
+   normal y el número del mensaje, o 0 si no lleva. Así vale el que se devuelva, venga del hilo que venga. Se guardan los últimos mensajes. */
+#define NX_EXITS 256
+typedef struct { int64_t made; struct { int64_t id, n; char *p; } kept[NX_EXITS]; } nx_exits_s;
+NX_OWN(static nx_exits_s nx_exits;)
 /* Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
  * La segunda vez cierra sin esperar. */
 #ifdef NX_USE_app_interrupt
@@ -172,12 +173,37 @@ static inline bool nx_app_interrupt(int64_t what) {
 }
 #endif
 static inline int64_t nx_app_exit(const nx_str *text, int64_t status, bool out) {
-    nx_exit.status = status;
-    nx_exit.out = out;
-    return nx_note(text, NX_EXIT);
+    int64_t id = 0, n = nx_str_n(text);
+    if (n) {
+        char *p = (char *)malloc((size_t)n), *old;
+        if (!p) nx_oom();
+        memcpy(p, nx_str_p(text), (size_t)n);
+        nx_gate_close();
+        id = nx_exits.made++ % 999999999 + 1;
+        old = nx_exits.kept[id % NX_EXITS].p;
+        nx_exits.kept[id % NX_EXITS].id = id;
+        nx_exits.kept[id % NX_EXITS].n = n;
+        nx_exits.kept[id % NX_EXITS].p = p;
+        nx_gate_open();
+        free(old);
+    }
+    return -((93000000 + status * 10 + out) * 1000000000 + id);
 }
-static inline int64_t nx_app_exit_status(int64_t code) {
-    return code == NX_EXIT && nx_last.code == code ? nx_exit.status : 1;
+/* Los nueve últimos son el mensaje; delante, `SSSO`, o -1 si no es de `cli.Exit`. */
+static inline int64_t nx_exit_of(int64_t code) {
+    int64_t what = code < 0 && code > INT64_MIN ? -code / 1000000000 - 93000000 : -1;
+    return what >= 0 && what < 2560 && what % 10 < 2 ? what : -1;
+}
+static inline int64_t nx_app_exit_status(int64_t code) { int64_t what = nx_exit_of(code); return what < 0 ? -1 : what / 10; }
+static inline nx_str nx_app_exit_text(int64_t code) {
+    int64_t id = -(code % 1000000000);
+    nx_str s = nx_str_lit("");
+    if (nx_exit_of(code) < 0 || !id) return s;
+    nx_gate_close();
+    if (nx_exits.kept[id % NX_EXITS].id == id) s = nx_str_new(nx_exits.kept[id % NX_EXITS].p, nx_exits.kept[id % NX_EXITS].n);
+    else s = nx_str_lit("el programa termina con su propio código");
+    nx_gate_open();
+    return s;
 }
 
 /* ---- Texto ---- */
@@ -692,12 +718,16 @@ static inline int64_t nx_console_write_error(const nx_str *s) {
 }
 /* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
 static inline int nx_app_finish(int64_t code) {
-    if (code != NX_EXIT || nx_last.code != code) return -1;
-    if (nx_str_n(&nx_last.detail)) {
-        if (nx_exit.out) nx_console_write(&nx_last.detail, true);
-        else nx_console_write_error(&nx_last.detail);
+    int64_t what = nx_exit_of(code);
+    nx_str text;
+    if (what < 0) return -1;
+    text = nx_app_exit_text(code);
+    if (nx_str_n(&text)) {
+        if (what % 10) nx_console_write(&text, true);
+        else nx_console_write_error(&text);
     }
-    return (int)nx_exit.status;
+    nx_str_drop(&text);
+    return (int)(what / 10);
 }
 /* Lo que se ha leído y aún no se ha pedido: `p[at..n]`. En una recarga sigue siendo lo mismo. Cada byte se nombra por su sitio en toda la
    entrada, y así quien vuelve sabe si otro hilo se lo ha llevado. `turn` lo tiene quien lee del sistema, y solo él mueve `p`. */

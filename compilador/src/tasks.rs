@@ -53,7 +53,6 @@ pub struct Tasks {
     shaker: Option<Arc<UdpSocket>>,
     /// El último fallo con su ruta o mensaje, y cómo pidió salir. Es de este hilo, y viaja con el resultado de cada tarea.
     pub last: (i64, String),
-    pub exit: (i64, bool),
     /// Quien puede parar a este hilo mientras espera, y qué sitio tiene (`interp/alive.rs`).
     pub(crate) gate: Option<(Arc<crate::hot::Hot>, usize)>,
 }
@@ -65,7 +64,7 @@ impl Default for Tasks { fn default() -> Self { Self::on(0, Arc::default(), Inst
 
 /// Una tarea que hace otro hilo. `id`: el que tiene allí.
 struct Away { from: i64, receipt: i64, to: i64, id: AtomicI64 }
-enum Post { Wake(i64), Do(Arc<Away>, V), Stop(Arc<Away>), Done(Arc<Away>, Option<V>, i64, (i64, String), (i64, bool)), Leave }
+enum Post { Wake(i64), Do(Arc<Away>, V), Stop(Arc<Away>), Done(Arc<Away>, Option<V>, i64, (i64, String)), Leave }
 // SAFETY: el trabajo de una tarea solo lo toca el hilo que lo tiene; lo que puede ir a otro lo decide `Lower::can_leave`.
 unsafe impl Send for Post {}
 
@@ -107,7 +106,7 @@ impl Homes {
 
 impl Tasks {
     pub fn on(home: i64, homes: Arc<Homes>, start: Instant) -> Self {
-        Self { slots: vec![], free: vec![], levels: vec![], quits: VecDeque::new(), start, home, homes, shaker: None, last: (0, String::new()), exit: (1, false), gate: None }
+        Self { slots: vec![], free: vec![], levels: vec![], quits: VecDeque::new(), start, home, homes, shaker: None, last: (0, String::new()), gate: None }
     }
     /// Hace algo que espera, y que no toca nada del reparto.
     fn aside<X>(&self, wait: impl FnOnce() -> X) -> X {
@@ -179,8 +178,8 @@ impl Tasks {
         self.wake(watcher);
         if let Some((f, work)) = back {
             self.homes.lock().homes[self.home as usize].load -= 1;
-            let (from, last, exit) = (f.from, std::mem::take(&mut self.last), self.exit);
-            self.homes.post(from, Post::Done(f, work, state, last, exit));
+            let (from, last) = (f.from, std::mem::take(&mut self.last));
+            self.homes.post(from, Post::Done(f, work, state, last));
             self.free(id);
         }
     }
@@ -271,9 +270,9 @@ impl Tasks {
             }
             // Quieta, se suelta en cuanto se pueda; si está en marcha, lo verá al esperar.
             Post::Stop(f) => { let id = f.id.load(SeqCst); if let Some(s) = self.slot(id) && s.state == 1 { s.stop = true; self.quits.push_back(id); } }
-            Post::Done(f, work, state, last, exit) => {
+            Post::Done(f, work, state, last) => {
                 if let Some(s) = self.slot(f.receipt) { s.work = work; } else { std::mem::forget(work); }
-                if last.0 != 0 { (self.last, self.exit) = (last, exit); }
+                if last.0 != 0 { self.last = last; }
                 self.end(f.receipt, state);
             }
             Post::Leave => self.homes.lock().homes[self.home as usize].leave = true,

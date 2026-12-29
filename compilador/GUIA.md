@@ -81,7 +81,7 @@ Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, 
 `ToBytes`. Están todos en `std/prelude.n`.
 
 Un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista. Para guardar mucho tiempo un
-trozo pequeño de algo grande, `edit trozo.Compact()` se queda solo con lo suyo.
+trozo pequeño de algo grande, guarda lo que devuelve `Compact()`, que se queda solo con lo suyo: `trozo = trozo.Compact();`.
 
 **Letras.** `Graphemes()` da las letras de un texto, cada una como otro texto, y así se comparan con `==` y `<`. No hay
 `'a'`.

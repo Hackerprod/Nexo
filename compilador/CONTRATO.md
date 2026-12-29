@@ -38,7 +38,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D07 | Enteros que avisan, dan la vuelta o se quedan en el límite | CUMPLE | `d07_enteros_try` `d07_enteros_modulares` `d07_enteros_saturados` `d07_try_en_cadena` `d07_modular_sin_signo` `d07_saturado_en_los_limites` `d07_decimal_enorme` `t07_repetir_sin_memoria` |
 | D07 | Convertir un entero a otro tipo: con error si no cabe, dando la vuelta o en el límite. Un decimal, con error | CUMPLE | `d07_convertir_si_cabe` `d07_conversion_sin_mirar` |
 | D07 | Bits de los enteros sin signo; desplazar de más es un fallo, o un error con `Try` | CUMPLE | `d07_bits` `d07_desplazar_de_mas` `d07_bits_con_signo` `d07_bits_de_otro_tipo` |
-| D08 y T17 | Traits con `impl` explícito, métodos por defecto y cotas | CUMPLE | `d08_trait_nominal` `d08_metodo_por_defecto` `d08_where` `d08_impl_condicional` `d08_instancias_por_tipo` `d08_sin_conformidad` `d08_falta_metodo` `d08_metodo_de_mas` `d08_firma_distinta` `d08_requisito_no_pedido` `d08_comparar_sin_cota` `d08_metodo_por_defecto_llama_a_otro` `d08_generico_con_tres_cotas` `d08_trait_generico` |
+| D08 y T17 | Traits con `impl` explícito, métodos por defecto y cotas | CUMPLE | `d08_trait_nominal` `d08_metodo_por_defecto` `d08_defecto_prometido` `d08_defecto_no_prometido` `d08_defecto_async_no_prometido` `d08_where` `d08_impl_condicional` `d08_instancias_por_tipo` `d08_sin_conformidad` `d08_falta_metodo` `d08_metodo_de_mas` `d08_firma_distinta` `d08_requisito_no_pedido` `d08_comparar_sin_cota` `d08_metodo_por_defecto_llama_a_otro` `d08_generico_con_tres_cotas` `d08_trait_generico` |
 | D08 | Funciones de un trait que se llaman por el tipo: `T.Nuevo()` | CUMPLE | `d08_funcion_de_trait` `d08_funcion_de_trait_sin_cota` `d08_metodo_sin_valor` `d08_self_fuera_de_trait` |
 | D08 | Una función genérica recursiva deduce sus tipos | CUMPLE | `d08_generico_recursivo` |
 | D08 | Tipos asociados | CUMPLE | `d08_tipo_asociado` `d08_tipo_asociado_fijado` `d08_tipo_asociado_con_cota` `d08_falta_tipo_asociado` `d08_tipo_asociado_distinto` `d08_tipo_asociado_sin_cota` `d08_asociado_en_struct_generico` `d08_resultado_de_otro_tipo` `d08_asociado_desconocido` `d08_asociado_repetido` |
@@ -407,12 +407,12 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 146 funciones externas distintas, en 163 declaraciones.
+Hay 147 funciones externas distintas, en 165 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
 | Memoria | 60 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 14 | Guardan algo que dura más que quien lo apunta |
+| Estado | 15 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 49 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
@@ -473,15 +473,16 @@ Hay 146 funciones externas distintas, en 163 declaraciones.
 | `text_find_byte` | prelude | Memoria | nada más | Buscar un byte. En Nexo se puede, pero byte a byte es bastante más lento que `memchr`, y todo lo que busca texto pasa por aquí |
 | `text_held` | prelude | Memoria | nada más | Lee cuánta memoria mantiene ocupada un texto |
 | `text_room` | prelude | Memoria | reserva memoria | Amplía el sitio que le sobra a un texto |
-| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. En un ejecutable, uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` la suelta); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
+| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. En un ejecutable, uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
 | `text_to_bytes` | prelude | Memoria | reserva memoria | Copia de un texto a una lista |
 | `text_word_at` | prelude | Memoria | nada más | Lee ocho bytes del texto de una vez: con ella se buscan y se leen números y JSON en Nexo |
 | `u64_high` | math, prelude | Memoria | nada más | La mitad alta de un producto de 64 bits por 64: una instrucción del procesador |
 | `u64_leading` | math, prelude | Memoria | nada más | Cuántos ceros tiene delante: una instrucción del procesador |
 | `u64_trailing` | math, prelude | Memoria | nada más | Cuántos tiene detrás: una instrucción del procesador |
 | `app_detail` | prelude | Estado | reserva memoria, entra o sale del programa | Lee el mensaje del último fallo de este hilo |
-| `app_exit` | cli | Estado | entra o sale del programa | Apunta el código con que acaba el programa |
-| `app_exit_status` | cli | Estado | entra o sale del programa | Lee el código con que acaba el programa |
+| `app_exit` | cli | Estado | entra o sale del programa | Hace el error que lleva el código con que acaba el programa, y guarda su mensaje |
+| `app_exit_status` | cli, prelude | Estado | entra o sale del programa | Lee ese código de un error, o -1 si no es de esos |
+| `app_exit_text` | prelude | Estado | reserva memoria, entra o sale del programa | Lee el mensaje de ese error |
 | `app_last` | prelude | Estado | entra o sale del programa | Lee el código del último fallo de este hilo |
 | `app_note` | prelude | Estado | entra o sale del programa | Apunta el último fallo de este hilo: `Main` lo devuelve cuando el que lo apuntó ya acabó |
 | `console_find` | console | Estado | entra o sale del programa | Busca un byte en lo que se ha leído de la consola y nadie ha pedido todavía |

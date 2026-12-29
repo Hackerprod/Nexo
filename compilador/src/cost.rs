@@ -277,6 +277,22 @@ impl Model<'_> {
         }
         None
     }
+    /// La función ya hecha que llama un cuerpo genérico, si no depende de sus tipos.
+    fn concrete(&self, n: &Node) -> Option<F> {
+        match n {
+            Node::Made(g) => Some(*g),
+            Node::Fn(g) if !self.c.drafts.contains_key(n) => self.c.instances.get(&(*g, vec![])).copied(),
+            Node::Closure(i) if (self.c.closures[*i].func as usize) < self.all.len() => Some(self.c.closures[*i].func),
+            _ => None,
+        }
+    }
+    /// Lo que podría reservar un método de un trait del que no se sabe el tipo.
+    fn asked(&self, n: &Node) -> Option<Cause> {
+        let Node::Asked(f) = n else { return None };
+        let (tr, d) = (self.c.trait_of(*f)?, &self.c.fns[*f].decl);
+        if own::mask(d.with.as_ref()) & ALLOC != 0 { return None; }
+        Some(Cause { kind: "depends_on_type", says: format!("espera a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name), may: String::new(), sure: Sure::Unknown, most: None })
+    }
     fn name(&self, k: F) -> String {
         let n = self.c.funcs[k as usize].as_ref().map_or("", |f| f.name.as_str());
         pretty(n)
@@ -387,19 +403,15 @@ fn generic_points(m: &Model, d: &Draft, drafted: &HashMap<Node, u8>, file: u32) 
     let open = |w: &str| Cause { kind: "depends_on_type", says: w.to_owned(), may: String::new(), sure: Sure::Unknown, most: None };
     for (b, w, at) in &d.why { if b & ALLOC != 0 { add(&mut out, Point { at: loc(at), calls: vec![], sure: Sure::Unknown, cause: open(w), origin: None, repeats: again(at) }); } }
     for (n, at) in &d.calls {
-        let concrete = match n {
-            Node::Made(g) => Some(*g),
-            Node::Fn(g) if !m.c.drafts.contains_key(n) => m.c.instances.get(&(*g, vec![])).copied(),
-            Node::Closure(i) if (m.c.closures[*i].func as usize) < m.all.len() => Some(m.c.closures[*i].func),
-            _ => None,
-        };
-        if let Some(g) = concrete {
+        if let Some(cause) = m.asked(n) {
+            add(&mut out, Point { at: loc(at), calls: vec![], sure: Sure::Unknown, cause, origin: None, repeats: again(at) });
+        } else if let Some(g) = m.concrete(n) {
             if m.all[g as usize] & (ALLOC | REGION) == 0 { continue; }
             let Some((calls, cause, origin, more)) = m.trace(g, m.all[g as usize] & ALLOC == 0) else { continue };
             let sure = if cause.sure == Sure::Unknown { Sure::Unknown } else { Sure::Estimated };
             add(&mut out, Point { at: loc(at), calls, sure, cause, origin: (!m.in_std(origin)).then_some(origin), repeats: again(at) || more });
-        } else if drafted.get(n).is_some_and(|e| e & (ALLOC | REGION) != 0) {
-            let Some((calls, cause, origin, more)) = trace_generic(m, *n, drafted) else { continue };
+        } else if let Some(e) = drafted.get(n).filter(|e| **e & (ALLOC | REGION) != 0) {
+            let Some((calls, cause, origin, more)) = trace_generic(m, *n, drafted, e & ALLOC == 0) else { continue };
             let sure = if cause.sure == Sure::Unknown { Sure::Unknown } else { Sure::Estimated };
             add(&mut out, Point { at: loc(at), calls, sure, cause, origin: origin.filter(|o| !m.in_std(*o)), repeats: again(at) || more });
         }
@@ -408,30 +420,31 @@ fn generic_points(m: &Model, d: &Draft, drafted: &HashMap<Node, u8>, file: u32) 
     out
 }
 /// Como `trace`, por definiciones genéricas.
-fn trace_generic(m: &Model, from: Node, drafted: &HashMap<Node, u8>) -> Option<(Vec<String>, Cause, Option<Loc>, bool)> {
+fn trace_generic(m: &Model, from: Node, drafted: &HashMap<Node, u8>, region_only: bool) -> Option<(Vec<String>, Cause, Option<Loc>, bool)> {
+    let want = if region_only { REGION } else { ALLOC };
     let mut queue = VecDeque::from([(from, vec![], false)]);
     let mut seen = HashSet::from([from]);
     while let Some((n, calls, again)) = queue.pop_front() {
+        if let Some(k) = m.concrete(&n) {
+            let Some((more, cause, at, loops)) = m.trace(k, region_only) else { continue };
+            return Some((calls.into_iter().chain(more).collect(), cause, Some(at), again || loops));
+        }
         let (file, name) = match n {
             Node::Fn(f) => (Some(m.c.modules[m.c.fns[f].module].file), format!("`{}{}`", m.c.fns[f].prefix, m.c.fns[f].decl.name.name)),
             _ => (None, "una closure".to_owned()),
         };
-        if let Node::Fn(f) = n && !m.c.drafts.contains_key(&n) {
-            let Some(k) = m.c.instances.get(&(f, vec![])) else { continue };
-            let Some((more, cause, at, loops)) = m.trace(*k, m.all[*k as usize] & ALLOC == 0) else { continue };
-            return Some((calls.into_iter().chain(more).collect(), cause, Some(at), again || loops));
-        }
         let Some(d) = m.c.drafts.get(&n) else { continue };
         let calls: Vec<String> = calls.into_iter().chain([name]).collect();
         let place = |s: &Span| file.map(|f| Loc { file: f, start: s.start, end: s.end });
         let more = |s: &Span| again || d.again.contains(&(s.start, s.end));
-        if let Some((at, c)) = d.points.iter().min_by_key(|p| p.1.sure) { return Some((calls, c.clone(), place(at), more(at))); }
-        if let Some((_, w, at)) = d.why.iter().find(|w| w.0 & ALLOC != 0) {
+        if let Some((at, c)) = d.points.iter().filter(|p| p.1.kind.starts_with("region_") == region_only).min_by_key(|p| p.1.sure) { return Some((calls, c.clone(), place(at), more(at))); }
+        if let Some((_, w, at)) = d.why.iter().find(|w| w.0 & want != 0) {
             return Some((calls, Cause { kind: "depends_on_type", says: w.clone(), may: String::new(), sure: Sure::Unknown, most: None }, place(at), more(at)));
         }
+        if let Some((cause, at)) = d.calls.iter().find_map(|(g, at)| Some((m.asked(g)?, at))) { return Some((calls, cause, place(at), more(at))); }
         for (g, at) in &d.calls {
-            let e = match g { Node::Made(k) => m.all.get(*k as usize).copied().unwrap_or(0), Node::Fn(f) if !m.c.drafts.contains_key(g) => m.c.instances.get(&(*f, vec![])).map_or(0, |k| m.all[*k as usize]), _ => drafted.get(g).copied().unwrap_or(0) };
-            if e & (ALLOC | REGION) != 0 && seen.insert(*g) { queue.push_back((*g, calls.clone(), more(at))); }
+            let e = m.concrete(g).map_or_else(|| drafted.get(g).copied().unwrap_or(0), |k| m.all[k as usize]);
+            if e & want != 0 && seen.insert(*g) { queue.push_back((*g, calls.clone(), more(at))); }
         }
     }
     None

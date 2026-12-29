@@ -35,7 +35,6 @@ pub mod code {
     /// `app.Fail(mensaje)`.
     pub const APP: i64 = -1;
     /// `cli.Exit` y lo que escribe `cli`: el programa acaba con su propio código.
-    pub const EXIT: i64 = -9300;
     pub const CONSOLE_READ: i64 = -9001;
     pub const CONSOLE_WRITE: i64 = -9002;
     pub const PARSE_SYNTAX: i64 = -9101;
@@ -168,8 +167,9 @@ externs! {
     "app_note" => |a, h| h.note(s(a, 0), i(a, 1));
     // Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
     "app_interrupt" => |a, _| Ext::Bool(interrupt(i(a, 0)));
-    "app_exit" => |a, h| { h.tasks.exit = (i(a, 1), b(a, 2)); h.note(s(a, 0), code::EXIT) };
-    "app_exit_status" => |a, h| Ext::Int(h.status(i(a, 0)));
+    "app_exit" => |a, h| Ext::Int(hold(&h.world.exits).put(s(a, 0), i(a, 1), b(a, 2)));
+    "app_exit_status" => |a, _| Ext::Int(Exits::what(i(a, 0)).map_or(-1, |w| w.0));
+    "app_exit_text" => |a, h| string(&hold(&h.world.exits).text(i(a, 0)));
     // Consola, argumentos y reloj.
     "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
     "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
@@ -519,8 +519,35 @@ struct World {
     open: Table<Open>,
     sockets: Table<net::Socket>,
     mocks: Mutex<Mocks>,
+    exits: Mutex<Exits>,
     started: Instant,
     arenas: AtomicI64,
+}
+/// Los errores de `cli.Exit`: cada uno es distinto y lleva dentro con qué código sale. Como `nx_app_exit` en rt/nx_std.h.
+#[derive(Default)]
+struct Exits { made: i64, kept: std::collections::HashMap<i64, (i64, String)> }
+impl Exits {
+    const ID: i64 = 1_000_000_000;
+    const KEPT: i64 = 256;
+    fn put(&mut self, text: &str, status: i64, out: bool) -> i64 {
+        let mut id = 0;
+        if !text.is_empty() {
+            id = self.made % (Self::ID - 1) + 1;
+            self.made += 1;
+            self.kept.insert(id % Self::KEPT, (id, text.to_owned()));
+        }
+        -((93_000_000 + status * 10 + out as i64) * Self::ID + id)
+    }
+    /// Con qué código sale y si el mensaje va a la salida normal.
+    fn what(code: i64) -> Option<(i64, bool)> {
+        let what = code.checked_neg().filter(|c| *c > 0)? / Self::ID - 93_000_000;
+        ((0..2560).contains(&what) && what % 10 < 2).then_some((what / 10, what % 10 == 1))
+    }
+    fn text(&self, code: i64) -> String {
+        let id = -(code % Self::ID);
+        if Self::what(code).is_none() || id == 0 { return String::new(); }
+        self.kept.get(&(id % Self::KEPT)).filter(|k| k.0 == id).map_or("el programa termina con su propio código".into(), |k| k.1.clone())
+    }
 }
 /// Dónde está el primer `byte`: con lo que tiene la biblioteca de Rust para saltárselo, que mira muchos a la vez.
 fn seek(mut rest: &[u8], byte: u8) -> Option<usize> {
@@ -640,6 +667,7 @@ impl Host {
             open: Table(Mutex::default()),
             sockets: Table(Mutex::default()),
             mocks: Mutex::default(),
+            exits: Mutex::default(),
             started: Instant::now(),
             arenas: AtomicI64::new(0),
         };
@@ -714,20 +742,17 @@ impl Host {
         Ext::Int(failed)
     }
 
-    /// Si `failed` es el error de `cli.Exit` y no otro anterior con el mismo código.
-    pub fn exits(&self, failed: i64) -> bool { failed == code::EXIT && self.tasks.last.0 == failed }
-
-    /// El código con que acaba el programa si `Main` devuelve `Err(failed)`.
-    pub fn status(&self, failed: i64) -> i64 { if self.exits(failed) { self.tasks.exit.0 } else { 1 } }
+    /// Si `failed` es un error de `cli.Exit`.
+    pub fn exits(&self, failed: i64) -> bool { Exits::what(failed).is_some() }
 
     /// `Main` devolvió `Err(failed)`: si es de `cli.Exit`, escribe su mensaje tal cual y da su código.
     pub fn finish(&mut self, failed: i64) -> Option<i32> {
-        if !self.exits(failed) { return None; }
-        let text = std::mem::take(&mut self.tasks.last.1);
+        let (status, out) = Exits::what(failed)?;
+        let text = hold(&self.world.exits).text(failed);
         if !text.is_empty() {
-            let _ = if self.tasks.exit.1 { self.print(&text, true) } else { self.print_error(&text) };
+            let _ = if out { self.print(&text, true) } else { self.print_error(&text) };
         }
-        Some(self.tasks.exit.0 as i32)
+        Some(status as i32)
     }
 
     /// Como en el ejecutable: el programa acaba aquí.

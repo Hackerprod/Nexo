@@ -58,6 +58,8 @@ pub fn Require(index: view I64) -> Result<String, I64> with no_block, no_suspend
 
 // Un error que termina el programa con ese código si `Main` lo devuelve. Con 0 el mensaje sale tal cual por la
 // salida normal; con otro número, por la de errores y detrás de `error: `. Sin mensaje no se escribe nada.
+// Cada `Exit` es un error distinto: se pueden hacer varios, también en varias tareas, y devolver el que toque. De los
+// mensajes se guardan los 256 últimos.
 //
 //     return Err(cli.Exit(3, "no hay datos"));
 pub fn Exit(status: view I64, message: view String = "") -> I64 with no_block, no_suspend {
@@ -72,7 +74,10 @@ pub fn Exit(status: view I64, message: view String = "") -> I64 with no_block, n
 
 // El código con que termina el programa si `Main` devuelve este error: 0 tras `--help`, 2 si un argumento no
 // vale, el de `Exit` y 1 para los demás.
-pub fn Status(error: view I64) -> I64 with no_block, no_suspend { return RawStatus(error); }
+pub fn Status(error: view I64) -> I64 with no_block, no_suspend {
+    let status = RawStatus(error);
+    return if status < 0 then 1 else status;
+}
 
 @derive(PartialEq)
 enum Kind { Text, Int, Float, Path, Flag, Choice }
