@@ -591,7 +591,7 @@ struct Stop {
 
 // Sigue por `from`, y dice con qué acabó.
 fn Goes(st: edit run.State, whole: view Shared<Whole>, main: view I64, there: view List<I64>, from: view I64) -> Option<Stop> {
-    let base = run.Ground(st);
+    let base = run.Ground(edit st, whole.Value.Code.Funcs[main].Size);
     raw.PutI64(base, there[0], quiet);
     raw.PutText(raw.At(base, there[1]), silent);
     match run.Resume(edit st, whole, main, from) {
@@ -682,7 +682,7 @@ extend Session {
                 if fresh {
                     run.Anew(edit st);
                 }
-                let base = run.Ground(st);
+                let base = run.Ground(edit st, whole.Value.Code.Funcs[ready.main].Size);
                 let all = whole.Value.Shapes.All;
                 // Lo que había, por si falla; y las variables nuevas, vacías.
                 let from = if ready.vars.IsEmpty() then 0 else there[2];

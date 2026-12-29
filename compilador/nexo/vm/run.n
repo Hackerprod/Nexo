@@ -516,9 +516,13 @@ pub fn Convert(st: edit State, whole: view Shared<Whole>, m: view I64, at: view 
 
 // ---- La consola ----
 
-// Dónde vive lo que declara la sesión: el trozo de `Main`, que es siempre el mismo.
-pub fn Ground(st: view State) -> I64 with no_io {
-    return st.base;
+// Dónde vive lo que declara la sesión: el trozo de `Main`, que es siempre el mismo. `size`: cuánto se va a tocar.
+pub fn Ground(st: edit State, size: view I64) -> I64 with no_io {
+    let base = st.base;
+    if not Fits(edit st, base + size) {
+        raw.Quit("fallo: no queda memoria", 101);
+    }
+    return base;
 }
 
 // El código que viene es otro: las constantes que ya había calculado no son las suyas. No se sueltan, porque alguna variable puede mirarlas.
