@@ -1339,5 +1339,6 @@ fn WayOf(c: view Plan, id: view I64, f: view Func, pc: view I64, stop: view Stop
             }
         }
     }
-    return Err("está en mitad de algo que no se puede seguir en la nueva");
+    // Antes de una llamada, vuelve a hacerla en la nueva.
+    return c.Look(id, pc, Stop.Here);
 }
