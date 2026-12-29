@@ -1048,8 +1048,12 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 /* Lo cambia `nexo build --stack`. El margen es para la biblioteca de C, que no mira cuánta queda: con una pila pequeña, la cuarta parte. */
 #ifndef NX_STACK_BYTES
 #define NX_STACK_BYTES ((size_t)256 << 20)
+#define NX_STACK_LEAST ((size_t)16 << 20) /* sin pedir una, el programa se conforma con menos si no queda sitio */
+#else
+#define NX_STACK_LEAST NX_STACK_BYTES
 #endif
-#define NX_STACK_MARGIN (NX_STACK_BYTES / 4 < ((size_t)8 << 20) ? NX_STACK_BYTES / 4 : (size_t)8 << 20)
+#define NX_MARGIN_OF(n) ((n) / 4 < ((size_t)8 << 20) ? (n) / 4 : (size_t)8 << 20)
+#define NX_STACK_MARGIN NX_MARGIN_OF(NX_STACK_BYTES)
 NX_OWN(NX_STATE NX_LOCAL char* nx_stack_limit;)
 #ifndef NX_PYTHON
 #define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)
@@ -1146,8 +1150,9 @@ static nx_bool nx_cpu_bad(void) {
 #define NX_START() ((void)0)
 #define NX_END() ((void)0)
 #endif
+static size_t nx_stack_got = NX_STACK_BYTES;
 #ifdef _WIN32
-static DWORD WINAPI nx_thread(LPVOID x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); NX_END(); return 0; }
+static DWORD WINAPI nx_thread(LPVOID x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - nx_stack_got + NX_MARGIN_OF(nx_stack_got); nx_status = nx_program(); NX_END(); return 0; }
 int main(int argc, char** argv) {
   HANDLE h; UINT cp;
   if (nx_cpu_bad()) return 2;
@@ -1155,7 +1160,7 @@ int main(int argc, char** argv) {
   nx_tty = _isatty(_fileno(stdout)) != 0; nx_no_out = _fileno(stdout) < 0;
   _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stderr), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
   cp = GetConsoleOutputCP(); SetConsoleOutputCP(CP_UTF8);
-  h = CreateThread(NULL, NX_STACK_BYTES, nx_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+  while (!(h = CreateThread(NULL, nx_stack_got, nx_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL)) && nx_stack_got / 4 >= NX_STACK_LEAST) nx_stack_got /= 4;
   if (!h) { fputs("error: no se pudo crear la pila del programa\n", stderr); return 2; }
   WaitForSingleObject(h, INFINITE);
   argc = nx_finish(nx_status);
@@ -1170,13 +1175,22 @@ static void nx_cut_begin(void) {
   memset(&now, 0, sizeof now); now.sa_handler = nx_cut_seen; now.sa_flags = SA_RESTART;
   nx_cut.mine = !sigaction(SIGPIPE, &now, 0);
 }
-static void* nx_thread(void* x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); NX_END(); return 0; }
+static void* nx_thread(void* x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - nx_stack_got + NX_MARGIN_OF(nx_stack_got); nx_status = nx_program(); NX_END(); return 0; }
 int main(int argc, char** argv) {
   pthread_attr_t a; pthread_t t;
   if (nx_cpu_bad()) return 2;
   nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0; nx_no_out = fcntl(1, F_GETFD) < 0;
   nx_cut_begin();
-  if (pthread_attr_init(&a) || pthread_attr_setstacksize(&a, NX_STACK_BYTES) || pthread_create(&t, &a, nx_thread, 0)) {
+  if (pthread_attr_init(&a)) return 2;
+  /* Con un límite de memoria (`ulimit -v`), una pila que se lo lleva todo no sirve: tiene que quedar otra mitad para lo demás. Solo se reserva. */
+  for (;; nx_stack_got /= 4) {
+    size_t all = nx_stack_got + nx_stack_got / 2;
+    void* room = mmap(0, all, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    nx_bool last = nx_stack_got / 4 < NX_STACK_LEAST, good = room != MAP_FAILED || last;
+    if (room != MAP_FAILED) munmap(room, all);
+    good = good && !pthread_attr_setstacksize(&a, nx_stack_got) && !pthread_create(&t, &a, nx_thread, 0);
+    if (good) break;
+    if (!last) continue;
     fputs("error: no se pudo crear la pila del programa\n", stderr); return 2;
   }
   pthread_join(t, 0);
