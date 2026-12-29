@@ -13,6 +13,8 @@ use std::process::Command;
 mod volcado;
 #[path = "autoalojamiento/ir.rs"]
 mod ir;
+#[path = "autoalojamiento/fuera.rs"]
+mod fuera;
 #[allow(dead_code)]
 #[path = "escala/corpus.rs"]
 mod escala;
@@ -317,6 +319,52 @@ fn damaged(name: &str) -> Vec<PathBuf> {
     }).collect()
 }
 /// Los números del código, con exponente y sin él, bien y mal escritos: los mismos tokens, el mismo valor y los mismos errores.
+#[test]
+fn what_is_outside_is_up_to_date() { fuera::check(here()); }
+
+/// Lo que da un programa: lo que escribe y cómo acaba. Cada vez en una carpeta vacía.
+fn ran(mut c: Command, file: &Path, place: &Path) -> (Option<i32>, String, String) {
+    std::fs::create_dir_all(place).unwrap();
+    let input = std::fs::read(file.with_extension("in")).unwrap_or_default();
+    let mut child = c.arg(file).current_dir(place).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut to = child.stdin.take().unwrap();
+    // Uno que no lee nada puede haber acabado ya.
+    std::thread::spawn(move || { let _ = std::io::Write::write_all(&mut to, &input); });
+    let o = child.wait_with_output().unwrap();
+    let _ = std::fs::remove_dir_all(place);
+    (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+/// El intérprete en Nexo y el de Rust, con cada programa.
+fn same_runs(name: &str, files: &[PathBuf]) {
+    let dir = folder(name);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let bad = std::sync::Mutex::new(vec![]);
+    std::thread::scope(|s| for k in 0..4 {
+        let (dir, next, bad) = (&dir, &next, &bad);
+        s.spawn(move || while let Some(f) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            let rust = || { let mut c = Command::new(env!("CARGO_BIN_EXE_nexo")); c.args(["run", "--no-hot"]); ran(c, f, &dir.join(k.to_string())) };
+            let nexo = || { let mut c = compiled(); c.env("NEXO_STD", here().join("std")).arg("ejecutar"); ran(c, f, &dir.join(k.to_string())) };
+            let (a, b) = (rust(), nexo());
+            // Lo que depende del reloj o del azar tampoco lo repite el de Rust.
+            if a != b && (0..3).all(|_| rust() == a && nexo() != a) { bad.lock().unwrap().push(format!("{}:\n  Rust: {a:?}\n  Nexo: {b:?}", f.display())); }
+        });
+    });
+    let bad = bad.into_inner().unwrap();
+    assert!(bad.is_empty(), "{} de {} distintos\n{}", bad.len(), files.len(), bad.iter().take(12).cloned().collect::<Vec<_>>().join("\n"));
+}
+/// Sin los que no compilan, que son cosa del comprobador, ni los que esperan a otro equipo o a una persona.
+fn runnable() -> Vec<PathBuf> {
+    let mut out = vec![];
+    for d in ["contrato/valido", "ejemplos", "tests/programas", "tests/biblioteca"] { walk(&here().join(d), &mut out); }
+    out.retain(|p| p.parent().is_some_and(|d| ["valido", "ejemplos", "programas", "biblioteca"].iter().any(|x| d.ends_with(x))) && !["servidor.n", "partes.n"].iter().any(|x| p.ends_with(x)));
+    out.sort();
+    out
+}
+#[test]
+fn every_program_runs_the_same() { same_runs("ejecutar", &runnable()); }
+#[test]
+fn random_programs_run_the_same() { same_runs("ejecutar-azar", &random("azar-ejecutar", |t| t)); }
+
 #[test]
 fn numbers_are_written_the_same_way() {
     let dir = folder("numeros");

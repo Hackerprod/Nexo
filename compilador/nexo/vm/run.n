@@ -182,6 +182,12 @@ fn Whence(p: view Program, code: view Code, now: view I64, frame: view I64) -> S
     return "{file.Name}:{line}:{column}";
 }
 
+// La pila se acaba al entrar en `g`: el fallo es de su primera instrucción, o de quien la llama si es de la biblioteca.
+fn Entered(p: view Program, code: view Code, g: view I64, pc: view I64) -> I64 {
+    let at = code.Funcs[g].Entry;
+    return if p.Files[I64(code.Locs[at].File)].Library then pc else at + 1;
+}
+
 // Dónde está libre la pila mientras se ejecuta esa llamada.
 fn Top(code: view Code, fp: view I64) -> I64 {
     let made = code.Funcs[raw.GetI64(fp, 24)];
@@ -512,7 +518,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 let next = raw.At(fp, from);
                 let made = code.Funcs[I64(g)];
                 if next + made.Size + 65536 > st.end {
-                    where_ = pc;
+                    where_ = Entered(p, code, I64(g), pc);
                     frame = fp;
                     return Err("se agotó la pila de llamadas");
                 }
@@ -625,7 +631,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 let next = raw.GetI64(fp, 32);
                 let made = code.Funcs[I64(g)];
                 if next + made.Size + 65536 > st.end {
-                    where_ = pc;
+                    where_ = Entered(p, code, I64(g), pc);
                     frame = fp;
                     return Err("se agotó la pila de llamadas");
                 }
@@ -651,7 +657,14 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     raw.PutI64(s, 0, pc);
                     raw.PutI64(s, 8, fp);
                     raw.PutI64(s, 16, to);
-                    raw.PutI64(s, 32, Top(code, fp));
+                    // Quien da valores a otro que da valores también se acaba la pila.
+                    let top = Top(code, fp) + 256;
+                    if top + 65536 > st.end {
+                        where_ = Entered(p, code, raw.GetI64(s, 24), pc);
+                        frame = fp;
+                        return Err("se agotó la pila de llamadas");
+                    }
+                    raw.PutI64(s, 32, top);
                     pc = raw.GetI64(s, 40);
                     fp = s;
                 }
