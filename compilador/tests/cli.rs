@@ -45,6 +45,78 @@ fn both(src: &Path, exe: &Path, args: &[&std::ffi::OsStr]) -> (String, String, i
     a
 }
 
+/// Cada `cli.Exit` guarda lo suyo: se devuelva el que se devuelva, y venga de la tarea que venga (issue 63).
+#[test]
+fn every_exit_keeps_its_own() {
+    let (src, exe) = setup_with("salidas", r#"use std.app;
+use std.cli;
+use std.parse;
+use std.task;
+
+async fn Falla(espera: view I64, codigo: view I64) -> Result<I64, I64> {
+    await task.Sleep(espera);
+    return Err(cli.Exit(codigo, "tarea {codigo}"));
+}
+async fn Tareas(cual: view I64) -> I64 {
+    var salen: List<I64> = [];
+    region r(capacity: 0, executor: migrable) {
+        let una = r.Spawn(Falla(60, 21));
+        let otra = r.Spawn(Falla(1, 22));
+        for x in await task.All([move una, move otra]) {
+            match x {
+                Completed(v) => {
+                    match v {
+                        Ok(_) => {},
+                        Err(e) => {
+                            edit salen.Push(e);
+                        }
+                    }
+                },
+                Cancelled => {}
+            }
+        }
+    }
+    return salen[cual];
+}
+fn Main() -> Result<(), I64> {
+    let que = cli.Get(0).Or("");
+    let todos = [cli.Exit(3, "uno"), cli.Exit(4, "dos ñ"), cli.Exit(0, "tres"), cli.Exit(5), cli.Exit(0), cli.Exit(255, "x".Repeat(100)), cli.Exit(3, "uno")];
+    Drop(app.Fail("otro fallo"));
+    let i = parse.I64(cli.Get(1).Or("0")).Or(0);
+    if que == "tarea" {
+        return Err(task.Run(Tareas(i)));
+    }
+    if que == "muchos" {
+        for k in 0..<1000 {
+            Drop(cli.Exit(6, "relleno {k}"));
+        }
+    }
+    if que == "ver" {
+        for e in todos {
+            Print("{cli.Status(e)} {app.Report(e)}");
+        }
+        for e in [0, -1, -9300, -93000030000000001, -93003000000000001, -93000032000000001, -9223372036854775807, 93000030000000001] {
+            Print(cli.Status(e));
+        }
+        return Ok(());
+    }
+    return Err(todos[i]);
+}
+"#);
+    let run = |args: &[&str]| both(&src, &exe, &args.iter().map(std::ffi::OsStr::new).collect::<Vec<_>>());
+    let long = format!("error: {}", "x".repeat(100));
+    let want = [(3, "", "error: uno"), (4, "", "error: dos ñ"), (0, "tres", ""), (5, "", ""), (0, "", ""), (255, "", long.as_str()), (3, "", "error: uno")];
+    let line = |s: &str| if s.is_empty() { String::new() } else { format!("{s}\n") };
+    for (i, (code, out, err)) in want.iter().enumerate() {
+        assert_eq!(run(&["uno", &i.to_string()]), (line(out), line(err), *code), "el {i}");
+    }
+    assert_eq!(run(&["ver"]).0, format!("3 error: uno\n4 error: dos ñ\n0 tres\n5 \n0 \n255 {long}\n3 error: uno\n1\n1\n1\n3\n1\n1\n1\n1\n"));
+    // El código no se pierde nunca; el mensaje, solo si detrás se hacen cientos.
+    assert_eq!(run(&["muchos", "1"]), (String::new(), "el programa termina con su propio código\n".into(), 4));
+    assert_eq!(run(&["tarea", "0"]), (String::new(), "error: tarea 21\n".into(), 21));
+    assert_eq!(run(&["tarea", "1"]), (String::new(), "error: tarea 22\n".into(), 22));
+}
+
 #[test]
 fn real_arguments() {
     let (src, exe) = setup("de_verdad");

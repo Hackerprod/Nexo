@@ -197,6 +197,8 @@ pub enum RawOp {
     /// Devuelve la memoria y lo deja vacío. Fallo si queda algún valor.
     Release,
     Capacity,
+    /// De una lista: sitio para tantos valores más. Bool: lo había o se ha podido pedir; si no, queda como estaba.
+    TryRoom,
     /// ¿Tiene valor el sitio? Falso si no existe.
     IsLive,
     /// Cuántos con valor hay seguidos desde el primero.

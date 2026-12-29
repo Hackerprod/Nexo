@@ -1,0 +1,6 @@
+// D11. Y esta escribe.
+//! NX-E0415 `no_io`
+fn Convert<T>(x: view T, r: move Result<(), I64>) -> Result<(), I64> with no_io {
+    return move r.MapErr(fn(e: move I64) -> I64 { Print("uy"); return e; });
+}
+fn Main() { Print(Convert(1, Err(2)).IsErr()); }

@@ -183,7 +183,7 @@ static nx_future* nx_task_fetch(nx_i64 id) { nx_task* t = nx_task_slot(id); nx_f
 #ifdef NX_THREADS
 typedef struct nx_far { nx_i64 refs, from, receipt, to, id; } nx_far; /* `id`: el de la tarea en quien la hace */
 enum { NX_WAKE, NX_DO, NX_STOP, NX_DONE, NX_LEAVE_NOW, NX_SAY };
-typedef struct nx_post { struct nx_post* next; int what; nx_i64 id, state; nx_far* away; nx_future* work; nx_note_s last; nx_exit_s exit; char* text; size_t size; } nx_post;
+typedef struct nx_post { struct nx_post* next; int what; nx_i64 id, state; nx_far* away; nx_future* work; nx_note_s last; char* text; size_t size; } nx_post;
 #define NX_HOMES 65
 #ifdef _WIN32
 typedef HANDLE nx_hand;
@@ -210,7 +210,7 @@ static void nx_far_put(nx_i64 home, nx_post* p) {
 static void nx_far_post(nx_i64 home, int what, nx_i64 id, nx_far* away, nx_future* work, nx_i64 state) {
   nx_post* p = (nx_post*)nx_zalloc(sizeof *p);
   p->what = what; p->id = id; p->away = away; p->work = work; p->state = state;
-  if (what == NX_DONE) { p->last = nx_last; memset(&nx_last, 0, sizeof nx_last); p->exit = nx_exit; }
+  if (what == NX_DONE) { p->last = nx_last; memset(&nx_last, 0, sizeof nx_last); }
   if (away) NX_ADD(&away->refs, 1);
   nx_far_put(home < 0 ? away->to : home, p);
 }
@@ -241,7 +241,7 @@ static void nx_far_read(void) {
       break;
     case NX_DONE:
       if ((t = nx_task_slot(f->receipt)) != 0) t->work = p->work; else if (p->work) p->work->drop(p->work);
-      if (p->last.code) { nx_str_drop(&nx_last.detail); nx_last = p->last; nx_exit = p->exit; }
+      if (p->last.code) { nx_str_drop(&nx_last.detail); nx_last = p->last; }
       nx_task_end(f->receipt, p->state); break;
 #ifdef NX_PYTHON
     case NX_SAY:

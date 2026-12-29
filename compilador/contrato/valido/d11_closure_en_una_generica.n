@@ -1,0 +1,29 @@
+// D11. Una genérica que llama a otra con una closure escrita ahí promete con lo que hace esa closure, aunque no sepa sus tipos.
+//> true
+//> true
+//> 6
+//> 3
+//> 21
+enum Code { Bad(I64) }
+fn Convert<T: Copy and SuspendSafe>(r: move Result<T, I64>) -> Result<T, Code> with no_alloc, no_io, no_block, no_suspend {
+    return move r.MapErr(fn(e: move I64) -> Code { return Code.Bad(e); });
+}
+fn Otra<T>(x: view T, r: move Result<(), I64>) -> Result<(), Code> with no_alloc, no_block, no_io, no_suspend {
+    return move r.MapErr(fn(e: move I64) -> Code { return Code.Bad(e); });
+}
+// Con una captura que no hace nada al copiarla ni al soltarla.
+fn Suma<T>(x: view T, r: move Result<I64, I64>, mas: view I64) -> Result<I64, I64> with no_alloc, no_io {
+    return move r.MapErr(fn [copy mas](e: move I64) -> I64 { return e + mas; });
+}
+fn Dos<T, F: Call() -> I64 with {call(unrestricted)}, G: Call(view I64) -> I64 with {call(unrestricted)}>(x: view T, f: view F, g: view G) -> I64 { return f() + g(1); }
+fn Junta<T>(x: view T) -> I64 with no_alloc, no_io, no_block, no_suspend { return Dos(x, fn() -> I64 { return 1; }, fn(n: view I64) -> I64 { return n + 1; }); }
+fn Repite<T, F: Call(view I64) -> I64 with {call(unrestricted)}>(x: view T, f: view F, n: view I64) -> I64 { return if n == 0 then 0 else f(n) + Repite(x, f, n - 1); }
+fn Todo<T>(x: view T) -> I64 { return Repite(x, fn(n: view I64) -> I64 { return n; }, 6); }
+fn Main() {
+    let a: Result<U8, I64> = Err(2);
+    Print(Convert(move a).IsErr());
+    Print(Otra("x", Err(2)).IsErr());
+    match Suma("x", Err(2), 4) { Ok(_) => {}, Err(e) => { Print(e); } }
+    Print(Junta("x"));
+    Print(Todo("x"));
+}

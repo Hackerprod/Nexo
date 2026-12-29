@@ -1,0 +1,6 @@
+// D08 y D11. Un método por defecto se puede sustituir: quien no sabe el tipo solo cuenta con lo que promete el trait, no con lo que hace el suyo.
+//! NX-E0412 `no_alloc`
+trait Vacio { fn Nombre(self: view) -> String { return "nada"; } }
+impl Vacio for I64 { }
+fn Llamar<T: Vacio>(x: view T) -> String with no_alloc { return x.Nombre(); }
+fn Main() { Print(Llamar(3)); }

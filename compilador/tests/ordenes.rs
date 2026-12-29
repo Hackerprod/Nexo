@@ -217,6 +217,10 @@ fn Main() {
         let todo = "{clave}{cola}";
         edit hay.Push(todo.Replace(cola, ""));
         edit hay.Push(todo.SliceBytes(0, clave.ByteLen()).Or("").Compact());
+        edit bien.Push(clave);
+        var trozo = todo.SliceBytes(0, clave.ByteLen()).Or("");
+        trozo = trozo.Compact();
+        edit hay.Push(trozo);
         var poco = "";
         edit poco.Append(todo.RemoveSuffix(cola).Compact());
         edit hay.Push(poco);
@@ -237,4 +241,100 @@ fn Main() {
     assert_eq!(code, 0, "{err}");
     let tight = |what: &str| said(Command::new("sh").current_dir(&dir).args(["-c", &format!("ulimit -v {what}")]));
     assert_eq!(tight("1000000; ./x"), (0, "bien\n".into(), String::new()));
+}
+
+/// Con un límite de memoria `nexo` pide menos pila, y si ni así puede empezar lo dice, sin que se note en lo que no compila nada (issue 67).
+#[cfg(target_os = "linux")]
+#[test]
+fn it_starts_with_little_room() {
+    let dir = folder("poco_sitio", &[("nexo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nroot = \"main.n\"\n\n[dependencies]\nui = { path = \"ui\" }\n"),
+        ("main.n", "use ui;\n\nfn Main() {\n    Print(ui.Uno());\n}\n"),
+        ("ui/nexo.toml", "[package]\nname = \"ui\"\nversion = \"0.1.0\"\nroot = \"ui.n\"\n"),
+        ("ui/ui.n", "pub fn Uno() -> I64 with no_alloc, no_io, no_block, no_suspend {\n    return 1;\n}\n")]);
+    let tight = |limit: u32, args: &str| said(Command::new("sh").current_dir(&dir).args(["-c", &format!("ulimit -v {limit}; exec \"$0\" {args}"), env!("CARGO_BIN_EXE_nexo")]));
+    for limit in [600_000, 1 << 20, 3 << 19] {
+        let _ = std::fs::remove_file(dir.join("nexo.lock"));
+        let (code, out, err) = tight(limit, "lock --check");
+        assert_eq!((code, err.as_str()), (1, ""), "{limit}: {out}");
+        assert_eq!(tight(limit, "lock").0, 0);
+        assert_eq!(tight(limit, "lock --check"), (0, "todo está como en nexo.lock\n".into(), String::new()), "{limit}");
+        assert_eq!(tight(limit, "run"), (0, "1\n".into(), String::new()), "{limit}");
+        assert_eq!(tight(limit, "run --no-hot"), (0, "1\n".into(), String::new()), "{limit}");
+    }
+    assert_eq!(tight(60_000, "--version"), (0, format!("nexo {}\n", env!("CARGO_PKG_VERSION")), String::new()));
+    assert_eq!(tight(60_000, "help check").0, 0);
+    let (code, out, err) = tight(60_000, "lock --check");
+    assert!(code == 2 && out.is_empty() && err.starts_with("error: no queda memoria para empezar") && !err.contains("panicked"), "{code} {out}{err}");
+}
+
+/// `TryReserve` con un límite de verdad: da el error, no pierde nada, y el programa sigue (issue 70).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_list_that_does_not_fit_is_an_error() {
+    let dir = folder("sin_sitio", &[("main.n", r#"struct Pieza {
+    nombre: String;
+    lado: F64;
+}
+
+fn Main() {
+    var datos: Bytes = [1, 2, 3];
+    Print("{edit datos.TryReserve(67108864)} {datos} {datos.Capacity() < 1000}");
+    var piezas: List<Pieza> = [Pieza("una pieza con un nombre largo", 1.5)];
+    Print("{edit piezas.TryReserve(4000000)} {piezas[0].nombre}");
+    Print("{edit datos.TryReserve(1048576)} {datos.Capacity() >= 1048579}");
+    edit datos.Push(4);
+    Print(datos);
+}
+"#)]);
+    assert_eq!(nexo(&dir, &["build", "--no-hot", "main.n", "-o", "x", "--stack", "8"]).0, 0);
+    let out = "Err(-9901) [1, 2, 3] true\nErr(-9901) una pieza con un nombre largo\nOk(()) true\n[1, 2, 3, 4]\n";
+    assert_eq!(said(Command::new("sh").current_dir(&dir).args(["-c", "ulimit -v 49152; ./x"])), (0, out.into(), String::new()));
+    assert!(nexo(&dir, &["run", "main.n"]).1.starts_with("Ok(()) [1, 2, 3] false\n"));
+}
+
+/// De qué código salió, sin que importe desde dónde se pregunta (issue 72).
+#[test]
+fn the_revision_goes_inside() {
+    let dir = folder("revision", &[]);
+    let short = (0, format!("nexo {}\n", env!("CARGO_PKG_VERSION")), String::new());
+    assert_eq!(nexo(&dir, &["version"]), short);
+    assert_eq!(nexo(&dir, &["--version"]), short);
+    let (code, out, _) = nexo(&dir, &["version", "--verbose"]);
+    let lines: Vec<_> = out.lines().collect();
+    assert!(code == 0 && lines.len() == 3 && format!("{}\n", lines[0]) == short.1, "{out}");
+    let revision = lines[1].strip_prefix("revisión: ").unwrap();
+    assert!(revision == "desconocida" || std::env::var("NEXO_REVISION").is_ok() || revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()), "{out}");
+    assert!(["no", "sí", "no se sabe"].map(|x| format!("cambios sin guardar: {x}")).contains(&lines[2].to_owned()), "{out}");
+    let (code, json, _) = nexo(&dir, &["version", "--json"]);
+    assert!(code == 0 && json.contains(&if revision == "desconocida" { "\"revision\":null".into() } else { format!("\"revision\":\"{revision}\"") }), "{json}");
+    assert_eq!(nexo(&dir, &["version", "--otra"]).0, 2);
+}
+
+/// El mismo código en dos carpetas da el mismo C y el mismo ejecutable, aunque se pida con la ruta entera, y un fallo dice su sitio (issue 64).
+#[test]
+fn it_builds_the_same_anywhere() {
+    let files = [("app/nexo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nroot = \"main.n\"\n\n[dependencies]\nui = { path = \"../ui\" }\n"),
+        ("app/main.n", "use std.cli;\nuse ui;\n\nfn Main() {\n    Print(ui.Parte(cli.Get(0).Or(\"xx\").ByteLen() - 2));\n}\n"),
+        ("ui/nexo.toml", "[package]\nname = \"ui\"\nversion = \"0.1.0\"\nroot = \"ui.n\"\n"),
+        ("ui/ui.n", "pub fn Parte(n: view I64) -> I64 with unrestricted {\n    return 12 / n;\n}\n")];
+    let mut made = vec![];
+    for name in ["raiz_uno", "raiz ñ dos"] {
+        let dir = folder(name, &files);
+        let main = dir.join("app/main.n");
+        let map = format!("{}=codigo", dir.display());
+        let build = |more: &[&str]| { let r = nexo(&dir, &[&["build", main.to_str().unwrap(), "--map-path", &map], more].concat()); assert_eq!(r.0, 0, "{}", r.2); };
+        build(&["--emit-c", "-o", "x.c"]);
+        build(&["--no-hot", "-o", "x.exe"]);
+        let (code, exe) = (std::fs::read_to_string(dir.join("x.c")).unwrap(), std::fs::read(dir.join("x.exe")).unwrap());
+        assert!(code.contains("\"codigo/app/main.n\"") && code.contains("\"codigo/ui/ui.n\"") && !code.contains(name), "{}", &code[code.find("nx_files[]").unwrap()..][..300]);
+        assert!(!exe.windows(name.len()).any(|w| w == name.as_bytes()), "{name}");
+        let (status, _, err) = said(&mut Command::new(dir.join("x.exe")));
+        assert!(status == 101 && err.contains("codigo/ui/ui.n:2:"), "{err}");
+        made.push((code, exe));
+        let (status, _, err) = nexo(&dir, &["build", "app/main.n", "--map-path", &map]);
+        assert!(status == 2 && err.contains("--no-hot"), "{err}");
+    }
+    assert!(made[0].0 == made[1].0);
+    // Los enlazadores de Windows y de macOS apuntan la hora o la carpeta por su cuenta.
+    if cfg!(target_os = "linux") { assert!(made[0].1 == made[1].1); }
 }

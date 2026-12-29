@@ -625,8 +625,16 @@ impl<'p, 'h> Machine<'p, 'h> {
                     if *op == RawOp::Fence { fence(SeqCst); }
                     let Some(p) = p else { set!(d, if *op == RawOp::Empty { V::M(Box::default()) } else { V::I(0) }); continue };
                     let (place, t) = self.place(&f, func, p)?;
-                    // `List.Capacity`.
+                    // `List.Capacity` y `List.TryReserve`.
                     if let TyDef::List(_) = self.def(t) {
+                        if *op == RawOp::TryRoom {
+                            let nt = self.opnd_type(func, &v[0]);
+                            let n = int(&self.val(&f, func, &v[0], nt)).max(0);
+                            if limited { self.burn(n as u64 / 16)?; }
+                            let V::A(items) = (unsafe { &mut *place }) else { unreachable!("lista") };
+                            set!(d, truth(usize::try_from(n).is_ok_and(|n| items.try_reserve(n).is_ok())));
+                            continue;
+                        }
                         set!(d, V::I(if let V::A(items) = unsafe { &*place } { items.capacity() as i64 } else { 0 }));
                         continue;
                     }
@@ -847,6 +855,8 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
                 Inst::Call(d, callee, args) => {
                     if let Some(q) = self.quick.get(*callee as usize).copied().flatten() {
+                        // Si ningún argumento puede fallar, ni se miran.
+                        if let quick::Quick::Same(x) = q && args.iter().all(|a| !matches!(a, Arg::Ref(p) if !p.proj.is_empty())) { set!(d, V::I(x)); continue; }
                         // El primero es siempre el texto; los demás, según cuál.
                         let number = Cell::new(V::Nil);
                         let v = |i: usize| match args.get(i) {

@@ -1,0 +1,16 @@
+// D08 y D11. Si el trait lo promete, quien no sabe el tipo puede prometerlo con él, y quien lo sustituye tiene que cumplirlo.
+//> 0
+//> 7
+//> 1
+use std.task
+trait Vacio { fn Largo(self: view) -> I64 with no_alloc, no_io { return 0; } async fn Dame(self: view) -> I64 with no_io { return 1; } }
+impl Vacio for I64 { }
+struct Siete { n: I64 }
+impl Vacio for Siete { fn Largo(self: view) -> I64 with no_alloc, no_io { return self.n; } }
+fn Llamar<T: Vacio>(x: view T) -> I64 with no_alloc, no_io { return x.Largo(); }
+async fn Esperar<T: Vacio>(x: view T) -> I64 with no_io { return await x.Dame(); }
+// Con el tipo sabido vale lo que hace de verdad.
+trait Otro { fn Nombre(self: view) -> I64 { return 1; } }
+impl Otro for I64 { }
+fn Sabido(x: view I64) -> I64 with no_alloc, no_io, no_block, no_suspend { return x.Nombre(); }
+fn Main() { Print(Llamar(3)); Print(Llamar(Siete(7))); Print(task.Run(Esperar(Siete(Sabido(3))))); }

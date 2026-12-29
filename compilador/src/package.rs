@@ -258,7 +258,12 @@ fn read_lock(src: &str) -> R<Vec<Locked>> {
     let odd = |s: Span| bad(s, "este archivo no lo escribió Nexo, o alguien lo ha cambiado").help("ejecuta `nexo lock` para volver a hacerlo");
     let tables = toml::parse(src).map_err(|e| odd(Span { start: e.start, end: e.end }))?;
     if !tables[0].entries.iter().any(|(k, v)| k.name == "format" && v.kind == Kind::Int(1)) { return Err(odd(Span::default())); }
+    if let Some((k, _)) = tables[0].entries.iter().find(|(k, _)| k.name != "format") { return Err(odd(k.span)); }
+    let mut seen = std::collections::HashSet::new();
     tables[1..].iter().map(|t| {
+        // Otro nombre, o una tabla suelta, no es un paquete para quien lea esto como TOML.
+        if !t.many || t.name.len() != 1 || t.name[0].name != "package" { return Err(odd(t.span)); }
+        if let Some((k, _)) = t.entries.iter().find(|(k, _)| !["name", "version", "path", "checksum", "dependencies"].contains(&k.name.as_str())) { return Err(odd(k.span)); }
         let get = |n: &str| t.entries.iter().find(|e| e.0.name == n).map(|e| &e.1);
         let said = |n: &str| match get(n) { Some(Value { kind: Kind::Text(s), span }) => Ok((s.clone(), *span)), _ => Err(odd(t.span)) };
         let deps = match get("dependencies").map(|v| &v.kind) {
@@ -266,7 +271,9 @@ fn read_lock(src: &str) -> R<Vec<Locked>> {
             Some(Kind::List(l)) => l.iter().map(|v| match &v.kind { Kind::Text(s) => Ok(s.clone()), _ => Err(odd(v.span)) }).collect::<R<_>>()?,
             _ => return Err(odd(t.span)),
         };
-        Ok(Locked { name: said("name")?.0, version: said("version")?, path: said("path")?.0, checksum: said("checksum")?.0, deps })
+        let name = said("name")?;
+        if !seen.insert(name.0.clone()) { return Err(odd(name.1)); }
+        Ok(Locked { name: name.0, version: said("version")?, path: said("path")?.0, checksum: said("checksum")?.0, deps })
     }).collect()
 }
 fn write_lock(all: &[Locked]) -> String {

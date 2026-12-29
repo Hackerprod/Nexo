@@ -7644,7 +7644,7 @@ extend Lower {
                 }
                 match edit c.CallMask(ct) {
                     Some(m) => {
-                        edit self.draft.Unknown(m.BitNot(), e.Span, "llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`");
+                        edit self.draft.By(ct, true, m.BitNot(), e.Span, "llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`");
                     },
                     None => {}
                 }
@@ -8351,11 +8351,33 @@ extend Lower {
             if known {
                 edit c.Needs.Push(check.Instance(f, ts));
                 node = Node.Needs(c.Needs.Len() - 1);
+            } else if self.env.Value.open and not isAsync {
+                // Con una closure escrita aquí se sabe lo que hará, aunque falte por saber lo demás.
+                var some = false;
+                for t in ts {
+                    some = some or c.Types.Closure(t) >= 0;
+                }
+                if some {
+                    edit c.Given.Push(check.Instance(f, ts));
+                    node = Node.Given(c.Given.Len() - 1);
+                }
             }
             // Preparar el trabajo no lo hace: cuenta donde se espere o se lance.
             if not isAsync {
                 edit self.draft.Calls.Push(effects.Called(node, s));
             }
+        }
+        // Un tipo puede traer su propio método en lugar del que da el trait: vale lo que promete el trait, no lo que hace el suyo.
+        let asked = not has or self.env.Value.open and tr >= 0 and (match c.Types.All[ts[0]] {
+            Ty.Param(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        });
+        if has and asked and not isAsync {
+            edit self.draft.Unknown(bits, s, Asks(c, tr, d.Value.Name.Name));
         }
         if not has and not isAsync and tr >= 0 {
             // Lo que cumple el lenguaje: aritmética de números y generadores. De lo demás, un método sobre un parámetro de tipo, solo se comprueba.
@@ -8399,7 +8421,7 @@ extend Lower {
         }
         let l = edit self.OwnedTmp(edit c, ret);
         if isAsync {
-            edit self.futures.Set(l, Known(id, if has then node else Node.Asked(f), Some(s)));
+            edit self.futures.Set(l, Known(id, if asked then Node.Asked(f) else node, Some(s)));
             if has {
                 var given: List<I64> = [];
                 for p in sig.Value.Params {

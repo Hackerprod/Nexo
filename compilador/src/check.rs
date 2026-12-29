@@ -263,6 +263,7 @@ pub struct Checker {
     /// La función con cuyos nombres se escribió cada llamada a un método dentro de un genérico.
     pub spoken: HashMap<(u32, u32, u32), usize>,
     pub needs: Vec<(usize, Vec<T>)>,
+    pub given: Vec<(usize, Vec<T>)>,
     /// Con qué puede operar cada operador escrito en código genérico, según sus cotas.
     pub operands: HashMap<(u32, u32, u32), Vec<Vec<T>>>,
     /// Preguntas «¿cumple este trait?» en curso, para no repetirlas sin fin.
@@ -440,7 +441,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), trust: None, foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, upgrades: vec![], derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None, gaps: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], given: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, upgrades: vec![], derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None, gaps: vec![],
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {

@@ -107,7 +107,7 @@ static const nx_hot_host* nx_host;
 #define nx_keeps NX_OF(13, nx_kept*)
 #define nx_raw_spare NX_OF(14, nx_raw_entry*)
 #define nx_last NX_OF(15, nx_note_s)
-#define nx_exit NX_OF(16, nx_exit_s)
+#define nx_exits NX_OF(16, nx_exits_s)
 #define nx_mock_count NX_OF(17, int64_t)
 #define nx_asked NX_OF(18, volatile sig_atomic_t)
 #define nx_hot_calls NX_OF(20, nx_hot_call*)
@@ -813,15 +813,26 @@ static void* nx_array_room(void* p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t ea
 static nx_bool nx_array_ahead(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
   nx_i64 to = n + extra > *c * 2 ? n + extra : *c * 2; void* q;
   if (n > INT64_MAX / 4 || (nx_u64)to > (nx_u64)PTRDIFF_MAX / each) return 0;
-  q = nx_get_more(*p, (size_t)to * each); NX_COUNT(); if (!q) return 0;
-  *p = q; *c = to; return 1;
+  q = nx_get_more(*p, (size_t)to * each); if (!q) return 0;
+  NX_COUNT(); *p = q; *c = to; return 1;
+}
+
+/* `List.TryReserve`: con el crecimiento de siempre o, si no lo hay, lo justo. Si no se puede, la lista queda como estaba. Lo que el
+   sistema no da no cuenta como reserva: no ha dado nada. */
+static nx_bool nx_array_try(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
+  void* q;
+  if (extra > INT64_MAX / 4) return 0;
+  if (nx_array_ahead(p, c, n, extra, each)) return 1;
+  if (n > INT64_MAX / 4 || (nx_u64)(n + extra) > (nx_u64)PTRDIFF_MAX / each) return 0;
+  q = nx_get_more(*p, (size_t)(n + extra) * each); if (!q) return 0;
+  NX_COUNT(); *p = q; *c = n + extra; return 1;
 }
 
 /* Añade `extra` elementos con todos los bits a cero. Una lista sin estrenar los pide así: de mucha memoria, el sistema la da ya a cero. */
 static nx_bool nx_array_zeros(void** p, nx_i64* c, nx_i64* n, nx_i64 extra, size_t each) {
   if (!*c && extra > 0 && (nx_u64)extra <= (nx_u64)PTRDIFF_MAX / each) {
-    void* q = nx_get_zero((size_t)extra * each); NX_COUNT(); if (!q) return 0;
-    *p = q; *c = *n = extra; return 1;
+    void* q = nx_get_zero((size_t)extra * each); if (!q) return 0;
+    NX_COUNT(); *p = q; *c = *n = extra; return 1;
   }
   if (extra > *c - *n && !nx_array_ahead(p, c, *n, extra, each)) return 0;
   memset((char*)*p + (size_t)*n * each, 0, (size_t)extra * each); *n += extra; return 1;

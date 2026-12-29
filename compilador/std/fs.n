@@ -1,4 +1,4 @@
-// Archivos y carpetas. Cada función abre y cierra dentro de la llamada, también si falla. `OpenRead` lo deja abierto, para leerlo por partes.
+// Archivos y carpetas. Cada función abre y cierra dentro de la llamada, también si falla. `OpenRead` y `OpenWrite` lo dejan abierto, para ir por partes.
 //
 // Una ruta se escribe como un texto. Pero el sistema deja nombres que no son Unicode: para esos está `Path`, que lleva
 // cualquiera, con las mismas funciones como métodos.
@@ -21,6 +21,8 @@
 @extern("file_read") fn RawRead(file: view RawFile, most: view I64, out: edit Bytes) -> I64;
 // Escriben lo que el sistema admita de una vez, y dicen cuántos bytes. Del texto, desde `from`.
 @extern("file_write") fn RawWrite(file: view RawFile, bytes: view Slice<U8>) -> I64;
+// El fallo de algo escrito antes, si el sistema se lo ha callado hasta ahora.
+@extern("file_finish") fn RawFinish(file: view RawFile) -> I64;
 @extern("file_write_text") fn RawWriteText(file: view RawFile, text: view String, from: view I64) -> I64;
 @extern("dir_open") fn RawOpenDir(path: view Bytes, code: edit I64) -> RawDir;
 // 1 si deja un nombre en `out`, 0 al final. También da `.` y `..`.
@@ -89,8 +91,8 @@ fn LoadBytes(path: view String) -> Result<Bytes, I64> {
         most = piece;
     }
 }
-fn SaveText(path: view String, text: view String, mode: view I64) -> Result<(), I64> {
-    let file = Open(path, mode)?;
+fn SaveText(path: view String, text: view String, mode: view I64) -> Result<(), I64> { return PutText(Open(path, mode)?, path, text); }
+fn PutText(file: view RawFile, path: view String, text: view String) -> Result<(), I64> {
     var at = 0;
     while at < text.ByteLen() {
         let put = RawWriteText(file, text, at);
@@ -99,8 +101,8 @@ fn SaveText(path: view String, text: view String, mode: view I64) -> Result<(), 
     }
     return Ok(());
 }
-fn SaveBytes(path: view String, bytes: view Bytes, mode: view I64) -> Result<(), I64> {
-    let file = Open(path, mode)?;
+fn SaveBytes(path: view String, bytes: view Slice<U8>, mode: view I64) -> Result<(), I64> { return PutBytes(Open(path, mode)?, path, bytes); }
+fn PutBytes(file: view RawFile, path: view String, bytes: view Slice<U8>) -> Result<(), I64> {
     var at = 0;
     while at < Len(bytes) {
         let put = RawWrite(file, bytes[at..<Len(bytes)]);
@@ -185,10 +187,10 @@ pub fn WriteLines(path: view String, lines: view List<String>) -> Result<(), I64
 // Añade al final; crea el archivo si no existe.
 pub fn AppendText(path: view String, text: view String) -> Result<(), I64> with no_suspend { return SaveText(Checked(path), text, 2); }
 
-// Lo mismo con datos que no son texto, byte a byte.
+// Lo mismo con datos que no son texto, byte a byte. Al escribir vale también un trozo, `list[a..<b]`, sin copiarlo.
 pub fn ReadBytes(path: view String) -> Result<Bytes, I64> with no_suspend { return LoadBytes(Checked(path)); }
-pub fn WriteBytes(path: view String, bytes: view Bytes) -> Result<(), I64> with no_suspend { return SaveBytes(Checked(path), bytes, 1); }
-pub fn AppendBytes(path: view String, bytes: view Bytes) -> Result<(), I64> with no_suspend { return SaveBytes(Checked(path), bytes, 2); }
+pub fn WriteBytes(path: view String, bytes: view Slice<U8>) -> Result<(), I64> with no_suspend { return SaveBytes(Checked(path), bytes, 1); }
+pub fn AppendBytes(path: view String, bytes: view Slice<U8>) -> Result<(), I64> with no_suspend { return SaveBytes(Checked(path), bytes, 2); }
 
 // Un archivo abierto para leerlo por partes, con la memoria de una sola. Se cierra solo al dejar de usarse, también si la función acaba
 // antes, por `return` o por `?`:
@@ -208,6 +210,24 @@ extend Reader {
         if got < 0 { return Err(Note(self.path, got)); }
         return Ok(got);
     }
+}
+
+// Un archivo abierto para escribirlo por partes. Crea el archivo o empieza de cero; con `append: true`, sigue al final de lo que hubiera.
+// Cada parte se le da al sistema entera antes de volver, sin guardar nada. Se cierra solo al dejar de usarse, como un `Reader`:
+// `var file = fs.OpenWrite("copia.bin")?; edit file.Write(part)?; move file.Finish()?;`
+pub struct Writer { file: RawFile; path: String; }
+pub fn OpenWrite(path: view String, append: view Bool = false) -> Result<Writer, I64> with no_suspend { return StartWrite(Checked(path), append); }
+fn StartWrite(path: view String, append: view Bool) -> Result<Writer, I64> {
+    let file = Open(path, if append then 2 else 1)?;
+    return Ok(Writer(move file, path));
+}
+extend Writer {
+    // Todos esos bytes; vale un trozo, `list[a..<b]`. Si da error, puede haber escrito una parte.
+    pub fn Write(self: edit, bytes: view Slice<U8>) -> Result<(), I64> with no_suspend { return PutBytes(self.file, self.path, bytes); }
+    pub fn WriteText(self: edit, text: view String) -> Result<(), I64> with no_suspend { return PutText(self.file, self.path, text); }
+    // Cierra, y dice si algo de lo escrito no ha llegado: hay discos, sobre todo de red, que no lo dicen hasta entonces. Sin ella también
+    // se cierra, y ese fallo no lo ve nadie. No espera a que el disco lo tenga grabado.
+    pub fn Finish(self: move) -> Result<(), I64> with no_suspend { return Done(self.path, RawFinish(self.file)); }
 }
 
 pub fn Exists(path: view String) -> Bool with no_suspend { return Kind(Checked(path)) > 0; }
@@ -287,8 +307,9 @@ extend Path {
     pub fn AppendText(self: view, text: view String) -> Result<(), I64> with no_suspend { return SaveText(self.marked, text, 2); }
     pub fn ReadBytes(self: view) -> Result<Bytes, I64> with no_suspend { return LoadBytes(self.marked); }
     pub fn OpenRead(self: view) -> Result<Reader, I64> with no_suspend { return StartRead(self.marked); }
-    pub fn WriteBytes(self: view, bytes: view Bytes) -> Result<(), I64> with no_suspend { return SaveBytes(self.marked, bytes, 1); }
-    pub fn AppendBytes(self: view, bytes: view Bytes) -> Result<(), I64> with no_suspend { return SaveBytes(self.marked, bytes, 2); }
+    pub fn OpenWrite(self: view, append: view Bool = false) -> Result<Writer, I64> with no_suspend { return StartWrite(self.marked, append); }
+    pub fn WriteBytes(self: view, bytes: view Slice<U8>) -> Result<(), I64> with no_suspend { return SaveBytes(self.marked, bytes, 1); }
+    pub fn AppendBytes(self: view, bytes: view Slice<U8>) -> Result<(), I64> with no_suspend { return SaveBytes(self.marked, bytes, 2); }
 
     // Los nombres de lo que hay dentro, ordenados. Con `carpeta.Join(nombre)` se llega a cada uno.
     pub fn ListDir(self: view) -> Result<List<Path>, I64> with no_suspend {

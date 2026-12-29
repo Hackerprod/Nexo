@@ -38,6 +38,9 @@ Cada hilo de un ejecutable reserva 256 MB de direcciones para su pila, aunque so
 `nexo build --cpu x86-64-v3` aprovecha las instrucciones de ese procesador (AVX2, en este caso), y las cuentas dan lo mismo. Los nombres son los del
 compilador de C; `native` es el de este equipo. El ejecutable no vale en un procesador anterior: si le falta SSE4.2, AVX2 o AVX-512, lo dice al empezar.
 
+El mismo código da el mismo ejecutable con `--no-hot` si se compila desde la misma carpeta o con rutas relativas. Un ejecutable lleva dentro los nombres de sus
+archivos, para decir dónde falla: si se piden con la ruta entera, `--map-path /home/yo/juego=juego` los guarda como `juego/…`, también los de sus dependencias.
+
 `nexo build --debug` parte un programa grande, compila las partes a la vez y las guarda para la próxima en la carpeta de caché
 de tu usuario (`~/.cache/nexo`, o `%LOCALAPPDATA%\nexo\cache` en Windows). Ocupa hasta 1 GB y puedes borrarla cuando quieras.
 `NEXO_CACHE` dice otra carpeta, o `no` para no guardar nada. Sin `--debug` se compila entero cada vez, porque así el ejecutable
@@ -68,7 +71,8 @@ Compras: 0
 Envío gratis
 ```
 
-- Los enteros son `I64` y los decimales `F64`. No se mezclan solos: se convierte con `F64(n)` o `I64(x)`.
+- Los enteros son `I64` y los decimales `F64`. No se mezclan solos: se convierte con `F64(n)` o `I64(x)`. Un decimal lleva punto, exponente o
+  los dos: `0.5`, `1e-6`, `6.02e23`. `1e3` es `1000.0`, no un entero.
 - Un entero que se desborda, un índice fuera de rango o dividir por cero paran el programa y dicen la línea.
 - Dentro de un texto, `{...}` admite cualquier expresión, también otra llamada con sus comillas. Las llaves normales se
   escriben dobles: `{{` y `}}`.
@@ -80,7 +84,7 @@ Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, 
 `ToBytes`. Están todos en `std/prelude.n`.
 
 Un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista. Para guardar mucho tiempo un
-trozo pequeño de algo grande, `edit trozo.Compact()` se queda solo con lo suyo.
+trozo pequeño de algo grande, guarda lo que devuelve `Compact()`, que se queda solo con lo suyo: `trozo = trozo.Compact();`.
 
 **Letras.** `Graphemes()` da las letras de un texto, cada una como otro texto, y así se comparan con `==` y `<`. No hay
 `'a'`.
@@ -226,7 +230,7 @@ Asignar copia el valor: `copia` no cambia aunque `numeros` se vacíe. `0..<3` va
 
 - `edit` vale para una llamada. Si detrás viene otra, va entre paréntesis: `(edit xs.Pop()).Or(0)`.
 - Lo que se pasa con `edit` no puede ir otra vez en la misma llamada: guarda antes una copia, `let id = arbol.raiz;`.
-- Si ya sabes cuántos elementos vas a añadir, `edit xs.Reserve(n)` pide el sitio de una vez. `core.FillList(0, n)` da una lista con `n` ceros y
+- Si ya sabes cuántos elementos vas a añadir, `edit xs.Reserve(n)` pide el sitio de una vez, y `edit xs.TryReserve(n)?`, igual, pero sin memoria da un error en vez de parar el programa. `core.FillList(0, n)` da una lista con `n` ceros y
   `core.MakeList(n, f)`, con lo que dé `f` para cada posición.
 - `Swap(edit xs, i, j)` cambia dos elementos de sitio y `Replace(edit x, nuevo)` deja uno nuevo y te da el que había.
 - Copiar cuesta lo que ocupa el valor. Recibir con `view` no copia nada; `let rama = arbol.hijos[0];` copia la rama entera.
@@ -1521,6 +1525,38 @@ fn Main() -> Result<(), I64> {
 ```salida
 2
 ```
+
+`fs.OpenWrite` hace lo mismo al escribir: empieza de cero, o sigue al final con `append: true`. `Write` toma bytes, también un trozo sin copiarlo, y
+`WriteText`, texto. Al terminar, `Finish` cierra y dice si algo no ha llegado; si se sale antes, se cierra igual:
+
+```nexo
+use std.fs;
+
+fn Copiar(de: view String, a: view String) -> Result<(), I64> {
+    var origen = fs.OpenRead(de)?;
+    var copia = fs.OpenWrite(a)?;
+    var parte: Bytes = [];
+    while edit origen.Read(edit parte)? > 0 {
+        edit copia.Write(parte)?;
+    }
+    return move copia.Finish();
+}
+
+fn Main() -> Result<(), I64> {
+    fs.WriteText("original.txt", "tal cual")?;
+    Copiar("original.txt", "copia.txt")?;
+    Print(fs.ReadText("copia.txt")?);
+    fs.Delete("original.txt")?;
+    return fs.Delete("copia.txt");
+}
+```
+```salida
+tal cual
+```
+
+`console.WriteBytes(bytes)` escribe bytes en la salida tal como son. Lo que se escribe en ella se junta y sale de vez en cuando: si otro programa espera una
+línea para seguir, `console.Flush()?` la saca ya. `text.CheckUtf8(bytes)` dice si unos bytes son texto, sin copiarlos, y si no, dónde dejan de serlo
+(`At`) y si es solo que falta el final (`Unfinished`), como pasa al leer por partes.
 
 `fs.RealPath(ruta)` da la ruta entera de algo que existe, sin enlaces ni `..`; `fs.Modified(ruta)`, cuándo cambió, en nanosegundos; y
 `fs.CopyRights(de, a)` copia los permisos. `console.OutputIsTerminal()` dice si lo que se escribe lo ve una persona o va a un archivo.
@@ -2925,14 +2961,14 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 
 | Módulo | Para qué |
 |---|---|
-| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `ReadBytes`, `Ask`, `OutputIsTerminal` |
+| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `ReadBytes`, `WriteBytes`, `Flush`, `Ask`, `OutputIsTerminal` |
 | `std.process` | Otros programas: `New`, `Arg`, `Run`, `Output`, `Start` |
 | `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
-| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `OpenRead`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
+| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `OpenRead`, `OpenWrite`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
 | `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray`, `CopyArray`, `FillList`, `MakeList` y `Each` |
 | `std.parse` | De texto a número: `I64`, `U64`, `F64`, `F32`, `LooseF64`, `LooseF32` |
-| `std.text` | `Join`, `Fixed`, `General`, `ReadF64`, `ReadF32`, `NumberAt`, `ScalarAt`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes`, `IsLetter` |
+| `std.text` | `Join`, `Fixed`, `General`, `ReadF64`, `ReadF32`, `NumberAt`, `ScalarAt`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes`, `CheckUtf8`, `IsLetter` |
 | `std.map` | `New`, para crear un `Map` |
 | `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
 | `std.memory` | Listas en una región: `NewList`, `CopyList`, `Free` |
@@ -2943,7 +2979,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 | `std.shared` | `Shared`: un valor que comparten varias copias hasta que una lo cambia |
 | `std.arena` | Nodos con identificadores que caducan: `New`, `Insert`, `Get`, `Edit`, `EditTwo`, `Remove` |
 | `std.math` | `Min`, `Max`, `Abs`, `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`, `Fma`, `Fmod`, `Hypot`, `Log1p`, `Expm1`, `Frexp`, `Ldexp`, `NextAfter`, `IsFinite`, `Bits`, `Bits32`… |
-| `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |
+| `std.time` | `UnixMillis`, `Ticks`, `CpuTicks`, `FromUnixMillis` |
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
 | `std.log` | Registro con niveles y campos: `Console`, `File`, `Memory`, `Hide` para secretos |
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |

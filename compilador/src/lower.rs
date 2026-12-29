@@ -2160,7 +2160,7 @@ impl<'c> Lower<'c> {
         let l = self.owned_tmp(ret);
         self.at = e.span;
         let func = match *self.c.types.get(ct) { Ty::Closure(i) => { self.draft.calls.push((Node::Closure(i), e.span)); self.c.closures[i].func } _ => self.dyn_call(ct) };
-        if let Some(m) = self.c.call_mask(ct) { self.draft.unknown(!m, e.span, format!("llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`")); }
+        if let Some(m) = self.c.call_mask(ct) { self.draft.by(ct, true, !m, e.span, format!("llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`")); }
         let mut flow = self.c.call_flow(ct);
         // La que se entrega al llamarla ya no está: solo queda lo que ella tenía prestado.
         if calls == Calls::Once { for o in flow.from.iter_mut().chain(&mut flow.later).flatten().chain(flow.retains.iter_mut().map(|r| &mut r.0)) { o.deep &= o.who > 0; } }
@@ -2569,9 +2569,18 @@ impl<'c> Lower<'c> {
         let mut node = Node::Fn(f);
         if d.body.is_some() {
             let known = self.env.open && !ts.is_empty() && ts.iter().all(|t| !self.c.types.has_param(*t) && self.c.portable(*t));
-            node = if known { self.c.needs.push((f, ts.clone())); Node::Needs(self.c.needs.len() - 1) } else { Node::Fn(f) };
+            node = if known { self.c.needs.push((f, ts.clone())); Node::Needs(self.c.needs.len() - 1) }
+                // Con una closure escrita aquí se sabe lo que hará, aunque falte por saber lo demás.
+                else if self.env.open && !d.is_async && ts.iter().any(|t| matches!(self.c.types.get(*t), Ty::Closure(_))) { self.c.given.push((f, ts.clone())); Node::Given(self.c.given.len() - 1) }
+                else { Node::Fn(f) };
             // Preparar el trabajo no lo hace: cuenta donde se espere o se lance.
             if !d.is_async { self.draft.calls.push((node, s)); }
+        }
+        // Un tipo puede traer su propio método en lugar del que da el trait: vale lo que promete el trait, no lo que hace el suyo.
+        let asked = d.body.is_some() && self.env.open && self.c.trait_of(f).is_some() && matches!(self.c.types.get(ts[0]), Ty::Param(..));
+        if asked && !d.is_async {
+            let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[self.c.trait_of(f).unwrap()].name, d.name.name);
+            self.draft.unknown(!crate::own::mask(d.with.as_ref()), s, n);
         }
         if d.body.is_none() && !d.is_async && let Some(tr) = self.c.trait_of(f) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
@@ -2598,7 +2607,7 @@ impl<'c> Lower<'c> {
             return Ok(self.val(gt, l));
         }
         let l = self.owned_tmp(ret);
-        if d.is_async { if d.body.is_some() { self.futures.insert(l, tasks::Known { f: id, node, at: Some(s) }); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } else { self.futures.insert(l, tasks::Known { f: 0, node: Node::Asked(f), at: Some(s) }); } self.emit_call(Inst::MakeFuture(l, id, out, None), modes, flow); return Ok(self.val(ret, l)); }
+        if d.is_async { if d.body.is_some() { self.futures.insert(l, tasks::Known { f: id, node: if asked { Node::Asked(f) } else { node }, at: Some(s) }); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } else { self.futures.insert(l, tasks::Known { f: 0, node: Node::Asked(f), at: Some(s) }); } self.emit_call(Inst::MakeFuture(l, id, out, None), modes, flow); return Ok(self.val(ret, l)); }
         self.emit_call(Inst::Call(l, id, out), modes, flow);
         Ok(self.val(ret, l))
     }

@@ -125,5 +125,5 @@ pub fn help(dir: &str) -> u8 {
         0
     };
     // El compilador necesita una pila grande.
-    std::thread::Builder::new().stack_size(1 << 30).spawn(work).map_or(2, |t| t.join().unwrap_or(2))
+    crate::stack::deep(work).map_or(2, |t| t.join().unwrap_or(2))
 }

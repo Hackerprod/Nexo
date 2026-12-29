@@ -38,7 +38,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D07 | Enteros que avisan, dan la vuelta o se quedan en el límite | CUMPLE | `d07_enteros_try` `d07_enteros_modulares` `d07_enteros_saturados` `d07_try_en_cadena` `d07_modular_sin_signo` `d07_saturado_en_los_limites` `d07_decimal_enorme` `t07_repetir_sin_memoria` |
 | D07 | Convertir un entero a otro tipo: con error si no cabe, dando la vuelta o en el límite. Un decimal, con error | CUMPLE | `d07_convertir_si_cabe` `d07_conversion_sin_mirar` |
 | D07 | Bits de los enteros sin signo; desplazar de más es un fallo, o un error con `Try` | CUMPLE | `d07_bits` `d07_desplazar_de_mas` `d07_bits_con_signo` `d07_bits_de_otro_tipo` |
-| D08 y T17 | Traits con `impl` explícito, métodos por defecto y cotas | CUMPLE | `d08_trait_nominal` `d08_metodo_por_defecto` `d08_where` `d08_impl_condicional` `d08_instancias_por_tipo` `d08_sin_conformidad` `d08_falta_metodo` `d08_metodo_de_mas` `d08_firma_distinta` `d08_requisito_no_pedido` `d08_comparar_sin_cota` `d08_metodo_por_defecto_llama_a_otro` `d08_generico_con_tres_cotas` `d08_trait_generico` |
+| D08 y T17 | Traits con `impl` explícito, métodos por defecto y cotas | CUMPLE | `d08_trait_nominal` `d08_metodo_por_defecto` `d08_defecto_prometido` `d08_defecto_no_prometido` `d08_defecto_async_no_prometido` `d08_where` `d08_impl_condicional` `d08_instancias_por_tipo` `d08_sin_conformidad` `d08_falta_metodo` `d08_metodo_de_mas` `d08_firma_distinta` `d08_requisito_no_pedido` `d08_comparar_sin_cota` `d08_metodo_por_defecto_llama_a_otro` `d08_generico_con_tres_cotas` `d08_trait_generico` |
 | D08 | Funciones de un trait que se llaman por el tipo: `T.Nuevo()` | CUMPLE | `d08_funcion_de_trait` `d08_funcion_de_trait_sin_cota` `d08_metodo_sin_valor` `d08_self_fuera_de_trait` |
 | D08 | Una función genérica recursiva deduce sus tipos | CUMPLE | `d08_generico_recursivo` |
 | D08 | Tipos asociados | CUMPLE | `d08_tipo_asociado` `d08_tipo_asociado_fijado` `d08_tipo_asociado_con_cota` `d08_falta_tipo_asociado` `d08_tipo_asociado_distinto` `d08_tipo_asociado_sin_cota` `d08_asociado_en_struct_generico` `d08_resultado_de_otro_tipo` `d08_asociado_desconocido` `d08_asociado_repetido` |
@@ -303,6 +303,7 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | D12 | Una función `async` se prepara sin empezar, se espera una vez y conserva sus variables al parar | CUMPLE | `d12_sin_empezar` `d12_await_en_cadena` `d12_copiar_futuro` `d12_esperar_dos_veces` `d12_esperar_sin_entregar` `d12_trabajo_olvidado` |
 | D11 y D12 | Una closure `async` se entrega al llamarla y lo que capturó pasa a su trabajo: sin llamar, sin empezar, con error o cancelada, se cierra una vez | CUMPLE | `d11_closure_async` `d11_closure_async_en_tareas` `d11_llamar_dos_veces` `d11_llamar_sin_move` `d12_closure_async_contrato` |
 | D11 | `CallOnce`: una closure que entrega lo suyo vale para una llamada, y no donde se piden más | CUMPLE | `d11_closure_de_un_uso` `d11_una_sola_vez_en_generico` `d11_un_uso_donde_se_pide_mas` `d11_async_donde_se_pide_mas` |
+| D11 | De una función recibida cuenta lo que promete su cota; de una closure escrita al llamar a otra genérica, lo que hace | CUMPLE | `d11_closure_en_una_generica` `d11_closure_que_reserva` `d11_closure_que_escribe` `d11_una_de_dos_closures` `d11_closure_y_una_recibida` `d11_copiar_lo_que_lleva` |
 | D11 | Una función recibida también dice de quién es lo que da o guarda | CUMPLE | `d11_closure_dice_menos` `d11_cota_no_lo_dice` `d11_cota_que_guarda` `d11_from_en_cota` `d11_retains_en_cota` `d11_retains_no_se_publica` |
 | D12 y P03 | Lo que un trabajo tiene prestado sigue prestado aunque cambie de variable, venga de una closure o de una función guardada | CUMPLE | `d12_closure_async_presta` `d12_closure_async_escapa` `d12_closure_async_en_region` `d12_trabajo_de_otro_nombre` `d12_closure_entregada_a_tarea` `d12_async_como_valor` |
 | D08 y D12 | Métodos `async` en un `dyn`: hacen lo que promete su trait, y el trabajo lo tiene prestado | CUMPLE | `d12_dyn_async` `d12_dyn_async_sin_promesa` `d12_dyn_async_presta` `d12_dyn_async_de_paso` |
@@ -407,13 +408,13 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 146 funciones externas distintas, en 163 declaraciones.
+Hay 153 funciones externas distintas, en 171 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 60 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 14 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 49 | Una llamada al sistema, y se quedan |
+| Memoria | 62 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Estado | 15 | Guardan algo que dura más que quien lo apunta |
+| Sistema | 53 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
 
@@ -457,6 +458,7 @@ Hay 146 funciones externas distintas, en 163 declaraciones.
 | `mem_source` | mem | Memoria | nada más | Lee quién dio el bloque |
 | `mem_span` | prelude | Memoria | nada más | Mira que unos sitios seguidos de un bloque tengan valor, antes de prestarlos como un `Slice` |
 | `mem_take` | mem | Memoria | nada más | Saca el valor de un sitio: hoja C05 |
+| `mem_try_room` | prelude | Memoria | reserva memoria | Amplía el sitio de una lista, o la deja como estaba y lo dice si no queda memoria |
 | `region_array` | memory | Memoria | ocupa sitio en una región | Una lista dentro de una región |
 | `region_left` | memory | Memoria | nada más | Lee los bytes libres de la región |
 | `region_room` | memory | Memoria | ocupa sitio en una región | Reserva dentro de la región |
@@ -472,16 +474,18 @@ Hay 146 funciones externas distintas, en 163 declaraciones.
 | `text_byte_len` | prelude | Memoria | nada más | Lee un campo del valor |
 | `text_find_byte` | prelude | Memoria | nada más | Buscar un byte. En Nexo se puede, pero byte a byte es bastante más lento que `memchr`, y todo lo que busca texto pasa por aquí |
 | `text_held` | prelude | Memoria | nada más | Lee cuánta memoria mantiene ocupada un texto |
+| `text_is_utf8` | text | Memoria | nada más | Mira si unos bytes son UTF-8, de 32 en 32 mientras son ASCII |
 | `text_room` | prelude | Memoria | reserva memoria | Amplía el sitio que le sobra a un texto |
-| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. En un ejecutable, uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` la suelta); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
+| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. En un ejecutable, uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
 | `text_to_bytes` | prelude | Memoria | reserva memoria | Copia de un texto a una lista |
 | `text_word_at` | prelude | Memoria | nada más | Lee ocho bytes del texto de una vez: con ella se buscan y se leen números y JSON en Nexo |
 | `u64_high` | math, prelude | Memoria | nada más | La mitad alta de un producto de 64 bits por 64: una instrucción del procesador |
 | `u64_leading` | math, prelude | Memoria | nada más | Cuántos ceros tiene delante: una instrucción del procesador |
 | `u64_trailing` | math, prelude | Memoria | nada más | Cuántos tiene detrás: una instrucción del procesador |
 | `app_detail` | prelude | Estado | reserva memoria, entra o sale del programa | Lee el mensaje del último fallo de este hilo |
-| `app_exit` | cli | Estado | entra o sale del programa | Apunta el código con que acaba el programa |
-| `app_exit_status` | cli | Estado | entra o sale del programa | Lee el código con que acaba el programa |
+| `app_exit` | cli | Estado | entra o sale del programa | Hace el error que lleva el código con que acaba el programa, y guarda su mensaje |
+| `app_exit_status` | cli, prelude | Estado | entra o sale del programa | Lee ese código de un error, o -1 si no es de esos |
+| `app_exit_text` | prelude | Estado | reserva memoria, entra o sale del programa | Lee el mensaje de ese error |
 | `app_last` | prelude | Estado | entra o sale del programa | Lee el código del último fallo de este hilo |
 | `app_note` | prelude | Estado | entra o sale del programa | Apunta el último fallo de este hilo: `Main` lo devuelve cuando el que lo apuntó ya acabó |
 | `console_find` | console | Estado | entra o sale del programa | Busca un byte en lo que se ha leído de la consola y nadie ha pedido todavía |
@@ -496,14 +500,17 @@ Hay 146 funciones externas distintas, en 163 declaraciones.
 | `app_interrupt` | http | Sistema | entra o sale del programa | Ctrl+C y la señal de terminar |
 | `cli_arg` | cli | Sistema | reserva memoria, entra o sale del programa | Un argumento de los que se dieron al programa, en bytes |
 | `console_fill` | console | Sistema | entra o sale del programa, puede esperar | Lee un trozo de la consola |
+| `console_flush` | console | Sistema | entra o sale del programa | Vaciar ese búfer |
 | `console_terminal` | console | Sistema | entra o sale del programa | Si lo que se escribe o se lee es una terminal |
 | `console_write` | console | Sistema | entra o sale del programa | Escribir, con el mismo búfer que `Print` |
+| `console_write_bytes` | console | Sistema | entra o sale del programa | Escribir bytes, con el mismo búfer |
 | `console_write_error` | prelude | Sistema | entra o sale del programa | Escribir en la salida de errores |
 | `dir_next` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | El siguiente nombre de una carpeta abierta |
 | `dir_open` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Abre una carpeta para leer sus nombres |
 | `env_folder` | env | Sistema | reserva memoria, entra o sale del programa | La carpeta en que corre el programa |
 | `env_get` | env | Sistema | reserva memoria, entra o sale del programa | Una variable del entorno, en bytes |
 | `env_program` | env | Sistema | reserva memoria, entra o sale del programa | El archivo de este programa |
+| `file_finish` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Pregunta por el fallo de lo que se escribió antes |
 | `file_open` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Abre un archivo |
 | `file_read` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Lee un trozo |
 | `file_write` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Escribe un trozo de una lista |
@@ -540,6 +547,7 @@ Hay 146 funciones externas distintas, en 163 declaraciones.
 | `system_windows` | prelude | Sistema | nada más | En qué sistema está. Lo usan las rutas |
 | `task_clock` | http, task | Sistema | nada más | El mismo reloj que usa la espera de tareas |
 | `test_dir` | test | Sistema | reserva memoria | La carpeta que `nexo test` da a cada prueba |
+| `time_cpu_ticks` | time | Sistema | entra o sale del programa | Cuánto procesador ha gastado el programa |
 | `time_ticks` | net, time | Sistema | entra o sale del programa | El reloj que no retrocede |
 | `time_unix_millis` | time | Sistema | entra o sale del programa | La hora |
 | `net_watch` | net | Se puede partir | reserva memoria, entra o sale del programa, puede esperar | Apunta en el planificador qué conexión espera una tarea. Va con `task_open` |

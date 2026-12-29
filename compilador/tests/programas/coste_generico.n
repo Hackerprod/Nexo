@@ -1,0 +1,39 @@
+use std.core;
+
+struct Box<P> {
+    size: I64;
+}
+
+extend Box<P> {
+    fn CopyBytes(self: view) -> Bytes with no_io, no_block, no_suspend {
+        return core.FillList(U8(23), self.size);
+    }
+    fn Read(self: view) -> Bytes with no_io, no_block, no_suspend {
+        return self.CopyBytes();
+    }
+    fn Nada(self: view) -> Bytes {
+        return [];
+    }
+    fn Leer(self: view) -> Bytes {
+        return self.Nada();
+    }
+    fn Tres(self: view) -> Bytes {
+        return self.Read();
+    }
+    fn Con(self: view) -> Bytes {
+        let hacer = fn(n: view I64) -> Bytes {
+            return core.FillList(U8(1), n);
+        };
+        return hacer(self.size);
+    }
+    fn Cuatro(self: view) -> Bytes {
+        return self.Con();
+    }
+}
+
+fn Main() {
+    Print(Box<U8>(3).Read());
+    Print(Box<U8>(3).Leer());
+    Print(Box<U8>(3).Tres());
+    Print(Box<U8>(3).Cuatro());
+}

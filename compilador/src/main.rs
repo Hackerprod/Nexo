@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, migrate, naming, package, python, rename, repl, rt, testing, times, trust, toolchain, vivo};
+use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, migrate, naming, package, python, rename, repl, rt, stack, testing, times, trust, toolchain, vivo};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -34,6 +34,8 @@ Nexo
         --stack MB     pila de cada hilo, en megas o como 512K; sin decirlo, 256
         --cpu NOMBRE   aprovecha las instrucciones de ese procesador, como x86-64-v3
                        o native; el ejecutable ya no vale en uno anterior
+        --map-path CARPETA=NOMBRE  con `--no-hot`, `--emit-c` o `--python`: las rutas que empiezan por esa
+                       carpeta salen en el ejecutable con ese nombre, y así sale igual en cualquier equipo
         -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo
         --times        cuánto tarda cada parte, y la memoria que usa
@@ -43,7 +45,9 @@ Nexo
         --all          también lo privado
         --json         para otro programa
   nexo lock [--check]                   fija las versiones de las dependencias, o mira si han cambiado
-  nexo version
+  nexo version                          la versión
+        --verbose      además, de qué revisión del código se compiló, y si llevaba cambios
+        --json         lo mismo, para otro programa
 
   nexo help build                       la ayuda de una sola orden; también `nexo build --help`
 
@@ -67,7 +71,7 @@ fn asks_help(order: &str, args: &[String]) -> bool {
         match a.as_str() {
             "--help" | "-h" => return true,
             "--" => return false,
-            "-o" | "--cc" | "-L" | "--filter" | "--timeout" | "--memory" | "--stack" | "--cpu" => { it.next(); }
+            "-o" | "--cc" | "-L" | "--filter" | "--timeout" | "--memory" | "--stack" | "--cpu" | "--map-path" => { it.next(); }
             x if order == "run" && !x.starts_with('-') => return false,
             _ => {}
         }
@@ -76,9 +80,12 @@ fn asks_help(order: &str, args: &[String]) -> bool {
 }
 
 fn main() -> ExitCode {
-    // El comprobador es recursivo: le damos pila de sobra.
-    let t = std::thread::Builder::new().stack_size(1 << 30).spawn(real_main).expect("no se pudo crear el hilo principal");
-    ExitCode::from(t.join().unwrap_or(70))
+    // Lo que no compila nada no necesita más pila que la suya.
+    if std::env::args_os().nth(1).is_none_or(|a| ["version", "--version", "help", "--help", "-h"].iter().any(|x| a == *x)) { return ExitCode::from(order()); }
+    match stack::deep(real_main) {
+        Ok(t) => ExitCode::from(t.join().unwrap_or(70)),
+        Err(e) => { eprintln!("error: no queda memoria para empezar: hacen falta 128 MiB de direcciones libres ({e})\n  = ayuda: si hay un límite de memoria, súbelo: con `ulimit -v` cuenta lo que se reserva, no lo que se gasta"); ExitCode::from(2) }
+    }
 }
 
 fn read(path: &str) -> Result<String, u8> {
@@ -106,6 +113,22 @@ fn program(arg: Option<&str>, order: &str, json: bool) -> Result<(String, Option
     };
     let (root, name) = package::main_file(&dir).map_err(|e| diag::report(&e, json))?;
     Ok((root.to_string_lossy().into_owned(), Some((dir, name))))
+}
+
+/// `nexo version`. La revisión la apunta `build.rs` al compilar.
+fn version(args: &[String]) -> u8 {
+    let (number, revision, dirty) = (env!("CARGO_PKG_VERSION"), env!("NEXO_BUILT_FROM"), env!("NEXO_BUILT_DIRTY"));
+    let known = revision != "unknown";
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => println!("nexo {number}"),
+        ["--verbose"] => {
+            println!("nexo {number}\nrevisión: {}", if known { revision } else { "desconocida" });
+            println!("cambios sin guardar: {}", match dirty { "no" => "no", "yes" => "sí", _ => "no se sabe" });
+        }
+        ["--json"] => println!("{{\"version\":{},\"revision\":{},\"dirty\":{}}}", diag::quote(number), if known { diag::quote(revision) } else { "null".into() }, match dirty { "no" => "false", "yes" => "true", _ => "null" }),
+        _ => { eprintln!("uso: nexo version [--verbose | --json]"); return 2; }
+    }
+    0
 }
 
 /// `nexo lock`: vuelve a fijar las dependencias, o mira si han cambiado.
@@ -337,7 +360,8 @@ fn build_python(path: &str, project: Option<(PathBuf, String)>, mut o: toolchain
     let name = [".abi3.so", ".so", ".pyd", ".c"].iter().find_map(|e| file.strip_suffix(e)).unwrap_or(&file);
     if let Some(why) = python::bad_module(name) { return fail(why); }
     let src = match read(path) { Ok(s) => s, Err(c) => return c };
-    let (p, m) = match package::settled(Path::new(path)).and_then(|()| python::compile(path, &src, name)) { Ok(x) => x, Err(e) => return diag::report(&e, json) };
+    let (mut p, m) = match package::settled(Path::new(path)).and_then(|()| python::compile(path, &src, name)) { Ok(x) => x, Err(e) => return diag::report(&e, json) };
+    toolchain::rename(&mut p.files, &o.names);
     let code = cgen::generate_python(&p, &m);
     if emit {
         if o.output.as_os_str().is_empty() { print!("{code}"); return 0; }
@@ -367,7 +391,7 @@ fn order() -> u8 {
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
     if asks_help(cmd, &args[1..]) { print!("{}", help(cmd)); return 0; }
     match cmd.as_str() {
-        "version" | "--version" => { println!("nexo {}", env!("CARGO_PKG_VERSION")); 0 }
+        "version" | "--version" => version(&args[1..]),
         "help" | "--help" | "-h" => match args.get(1) {
             Some(x) if help(x).is_empty() => { eprintln!("no hay ninguna orden `{x}`\n\n{HELP}"); 2 }
             x => { print!("{}", x.map_or(HELP.to_owned(), |x| help(x))); 0 }
@@ -483,6 +507,7 @@ fn order() -> u8 {
                     "-L" => match it.next() { Some(x) => o.folders.push(x.into()), None => { eprintln!("falta la carpeta después de -L"); return 2; } },
                     "--stack" => match it.next().ok_or("falta el tamaño después de --stack".to_owned()).and_then(|x| toolchain::stack_size(x)) { Ok(n) => o.stack = Some(n), Err(e) => { eprintln!("{e}"); return 2; } },
                     "--cpu" => match it.next().ok_or("falta el nombre después de --cpu".to_owned()).and_then(|x| toolchain::cpu_name(x)) { Ok(n) => o.cpu = Some(n), Err(e) => { eprintln!("{e}"); return 2; } },
+                    "--map-path" => match it.next().ok_or("falta `CARPETA=NOMBRE` después de --map-path".to_owned()).and_then(|x| toolchain::renamed(x)) { Ok(n) => o.names.push(n), Err(e) => { eprintln!("{e}"); return 2; } },
                     "--debug" => o.debug = true,
                     "--emit-c" => emit = true,
                     "--no-hot" => hot = false,
@@ -493,11 +518,13 @@ fn order() -> u8 {
                     x => path = Some(x.to_owned()),
                 }
             }
+            if !o.names.is_empty() && hot && !o.shared && !emit { eprintln!("`--map-path` va con `--no-hot`: un ejecutable que se puede cambiar en marcha guarda dónde está su código"); return 2; }
             if json && !o.shared { eprintln!("`--json` va con `--python`; para ver los errores de un programa en JSON, `nexo check --json`"); return 2; }
             if o.shared && o.stack.is_some() { eprintln!("`--stack` es de un ejecutable: un módulo de Python usa la pila de quien lo llama"); return 2; }
             let (path, project) = match program(path.as_deref(), "build programa.n [-o salida]", json) { Ok(p) => p, Err(c) => return c };
             if o.shared { return build_python(&path, project, o, emit, json); }
-            let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
+            let mut p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
+            toolchain::rename(&mut p.files, &o.names);
             o.links = p.links.clone();
             if emit {
                 if o.cpu.is_some() { eprintln!("`--cpu` es del compilador de C, y con `--emit-c` no se usa ninguno"); return 2; }

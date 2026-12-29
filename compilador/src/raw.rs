@@ -16,6 +16,7 @@ pub fn op(name: &str) -> Option<RawOp> {
         "mem_resize" => RawOp::Resize,
         "mem_free" => RawOp::Release,
         "mem_capacity" => RawOp::Capacity,
+        "mem_try_room" => RawOp::TryRoom,
         "mem_is_live" => RawOp::IsLive,
         "mem_filled" => RawOp::Filled,
         "mem_init" => RawOp::Init,

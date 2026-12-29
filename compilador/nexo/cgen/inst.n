@@ -1034,6 +1034,9 @@ extend Gen {
             TyDef.Raw(x) => {
                 value: x;
             },
+            TyDef.List(x) => {
+                value: if op == RawOp.TryRoom then x else t;
+            },
             _ => {
                 value: t;
             }
@@ -1104,6 +1107,9 @@ extend Gen {
         match op {
             RawOp.Resize => {
                 return "{{void* q={b}.p;{d}=nx_raw_resize({at},&q,&{b}.n,&{b}.c,sizeof({c}),{i});{b}.p=({c}*)q;}}";
+            },
+            RawOp.TryRoom => {
+                return "{{nx_i64 k={i};{d}=k<={b}.c-{b}.n||nx_array_try((void**)&{b}.p,&{b}.c,{b}.n,k,sizeof({c}));}}";
             },
             RawOp.IsLive => {
                 return "{d}=(nx_u64)({i})<(nx_u64){b}.n||nx_raw_has({b}.p,{b}.c,{i});";

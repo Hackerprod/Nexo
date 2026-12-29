@@ -136,6 +136,6 @@ fn raw(op: RawOp) -> (u8, u32) {
     match op {
         Empty => (0, 0), Reserve => (1, 0), Resize => (2, 0), Release => (3, 0), Capacity => (4, 0), IsLive => (5, 0), Filled => (6, 0), Init => (7, 0), Take => (8, 0), Span => (9, 0), Source => (10, 0), Mark => (11, 0),
         Size => (12, 0), Align => (13, 0), Offset(i) => (14, i), Disown => (15, 0), Age => (16, 0), Adopt => (17, 0), Lend(e) => (18, e.into()), Return(e) => (19, e.into()),
-        AtomLoad => (20, 0), AtomStore => (21, 0), AtomCas => (22, 0), AtomAdd => (23, 0), AtomSub => (24, 0), Fence => (25, 0),
+        AtomLoad => (20, 0), AtomStore => (21, 0), AtomCas => (22, 0), AtomAdd => (23, 0), AtomSub => (24, 0), TryRoom => (25, 0), Fence => (26, 0),
     }
 }
