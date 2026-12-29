@@ -1,0 +1,356 @@
+// `nexo repl`: lee entradas, las pasa a la sesión (`session.n`) y enseña lo que sale.
+//
+// Lo que un programa lee de la consola y lo que escribe la persona vienen de la misma entrada, así que una línea nunca se pierde entre los dos. Sin
+// una terminal delante no hay indicadores: se puede probar con un archivo, `nexo repl < guion.txt`.
+use package.check;
+use package.check.effects;
+use package.diag;
+use package.load;
+use package.load.Bad;
+use package.lock;
+use package.orders;
+use package.orders.Say;
+use package.project;
+use package.project.Package;
+use package.session;
+use package.session.{NewSession, Reading, Session};
+use package.toolchain;
+use std.console;
+use std.raw;
+
+const help: List<String> = comptime ["Escribe Nexo y verás el resultado. Una expresión sin `;` al final enseña su valor y su tipo.", "Si algo queda abierto, sigue en la línea siguiente.", "", "  :type expresión      su tipo, sin ejecutarla; de una función, su firma", "  :effects expresión   si reserva memoria, escribe, lee o espera, y por qué", "  :cost expresión      en qué sitios del código puede reservar memoria", "  :load archivo.n      carga sus declaraciones; luego puedes llamar a `Main()`", "  :reset               cierra lo abierto y empieza de cero", "  :cancel              olvida lo que llevas escrito de una entrada", "  :quit                sale"];
+
+struct Repl {
+    session: Session;
+    count: I64;
+}
+
+// Los paquetes del proyecto en que está `path`, el suyo el primero; ninguno, si no está en uno.
+fn Around(path: view String) -> Result<List<Package>, Bad> {
+    match lock.Settled(path) {
+        Ok(_) => {},
+        Err(e) => {
+            return Err(load.Alone(e));
+        }
+    }
+    return match project.Find(path) {
+        Some(dir) => {
+            value: match project.Graph(dir) {
+                Ok(g) => {
+                    value: Ok(g);
+                },
+                Err(e) => {
+                    value: Err(load.Alone(e));
+                }
+            };
+        },
+        None => {
+            value: Ok([]);
+        }
+    };
+}
+
+// `given`: cuántos argumentos son de `nexo`, y el programa no los ve.
+pub fn Start(args: view List<String>, given: view I64) -> I64 with unrestricted {
+    if not args.IsEmpty() {
+        Say("`nexo repl` no lleva argumentos y hay `{args[0]}`; un archivo se carga dentro, con `:load`");
+        return 2;
+    }
+    let person = console.InputIsTerminal();
+    if person {
+        Drop(raw.Cut(0));
+    }
+    let graph = match Around("") {
+        Ok(g) => {
+            value: g;
+        },
+        Err(bad) => {
+            return orders.Report(bad, false);
+        }
+    };
+    raw.Args(given);
+    return Talk(person, graph);
+}
+
+// Lee hasta el final de la entrada o `:quit`. `person`: hay alguien delante.
+fn Talk(person: view Bool, graph: view List<Package>) -> I64 {
+    var r = Repl(NewSession(graph), 0);
+    if person {
+        Print("Nexo {toolchain.Version}. Escribe `:help` para ver las órdenes y `:quit` para salir.");
+        if not graph.IsEmpty() {
+            var deps: List<String> = [];
+            for d in graph[0].Deps {
+                edit deps.Push("`{d.Name}`");
+            }
+            Print("Proyecto `{graph[0].Name}` {graph[0].Version}{if deps.IsEmpty() then "" else ", con {check.Joined(deps, ", ")}"}");
+        }
+    }
+    var text = "";
+    while true {
+        if person {
+            console.Print(if text.IsEmpty() then "nexo> " else "  ... ").Or(());
+            console.Flush().Or(());
+        }
+        let line = match console.ReadLine() {
+            Ok(Some(l)) => {
+                value: l;
+            },
+            Ok(None) => {
+                if person {
+                    Print("");
+                }
+                break;
+            },
+            Err(-9120) => {
+                Say("error: esa línea no es texto UTF-8");
+                continue;
+            },
+            Err(_) => {
+                break;
+            }
+        };
+        if raw.Cut(3) != 0 {
+            text = "";
+        }
+        let order = line.Trim();
+        if order == ":cancel" {
+            text = "";
+            continue;
+        }
+        if text.IsEmpty() and order.StartsWith(":") {
+            if not edit r.Order(order.RemovePrefix(":")) {
+                break;
+            }
+            continue;
+        }
+        // Una línea vacía da por acabado algo como `let x =`, que si no esperaría más.
+        let enough = order.IsEmpty() and not text.IsEmpty();
+        edit text.Append("{line}\n");
+        match session.Read(text, enough) {
+            Reading.More => {
+                continue;
+            },
+            Reading.Empty => {},
+            Reading.Ready => {
+                edit r.Entry(text.TrimEnd());
+            }
+        }
+        text = "";
+    }
+    if not text.Trim().IsEmpty() {
+        edit r.Entry(text.TrimEnd());
+    }
+    edit r.Close();
+    return if console.Flush().IsOk() then 0 else 1;
+}
+
+fn Errors(name: view String, bad: view Bad) {
+    var here = false;
+    for d in bad.Errors {
+        let file = bad.Files[I64(d.File)].Name;
+        here = here or file == name or file.StartsWith("std/");
+    }
+    if not here {
+        Say("esta entrada no encaja con lo que ya estaba escrito:");
+    }
+    for d in bad.Errors {
+        Say(diag.Render(bad.Files, d).TrimEnd());
+    }
+}
+
+extend Repl {
+    fn Close(self: edit) {
+        let text = edit self.session.Close();
+        if not text.IsEmpty() {
+            Say(text);
+        }
+    }
+    fn Entry(self: edit, text: view String) {
+        self.count += 1;
+        let graph = self.session.Graph;
+        if edit self.Execute(graph, "entrada {self.count}", text, true) {
+            return;
+        }
+        if ["exit", "quit", "salir", "exit()", "quit()", "salir()"].Contains(text.Trim()) {
+            Say("para salir: `:quit`");
+        }
+    }
+    fn Execute(self: edit, graph: view List<Package>, name: view String, text: view String, tell: view Bool) -> Bool {
+        Drop(raw.Cut(1));
+        let done = edit self.session.Run(graph, name, text);
+        Drop(raw.Cut(2));
+        match done {
+            Ok(r) => {
+                if tell {
+                    for n in r.Again {
+                        Print("`{n}` tiene una versión nueva; lo que ya estaba definido sigue con la anterior");
+                    }
+                    for v in r.Vars {
+                        Print("{v.Name} : {v.Type}");
+                    }
+                }
+                if not r.Failed {
+                    return true;
+                }
+                if not r.Text.IsEmpty() {
+                    Say(r.Text);
+                }
+                for n in r.Lost {
+                    Say("`{n}` se pierde: la entrada la dejó a medias");
+                }
+            },
+            Err(bad) => {
+                Errors(name, bad);
+            }
+        }
+        return false;
+    }
+
+    // Una orden, ya sin los dos puntos. Falso: salir.
+    fn Order(self: edit, text: view String) -> Bool {
+        let words = text.Words();
+        let name = if text.StartsWith(" ") or words.IsEmpty() then "" else words[0];
+        let rest = text.RemovePrefix(name).Trim();
+        let what = match name {
+            "load" => {
+                value: "archivo.n";
+            },
+            "type" or "effects" or "cost" => {
+                value: "expresión";
+            },
+            _ => {
+                value: "";
+            }
+        };
+        if not what.IsEmpty() and rest.IsEmpty() {
+            Say("uso: `:{name} {what}`");
+            return true;
+        }
+        match name {
+            "quit" or "exit" or "q" => {
+                return false;
+            },
+            "help" or "h" or "?" => {
+                Print(check.Joined(help, "\n"));
+            },
+            "reset" => {
+                edit self.Close();
+                self.count = 0;
+                Print("sesión nueva");
+            },
+            "load" => {
+                edit self.Load(rest);
+            },
+            "type" => {
+                match self.session.TypeOf(":type", rest) {
+                    Ok(t) => {
+                        Print(t);
+                    },
+                    Err(bad) => {
+                        Errors(":type", bad);
+                    }
+                }
+            },
+            "effects" => {
+                match self.session.Effects(":effects", rest) {
+                    Ok(list) => {
+                        Effects(list);
+                    },
+                    Err(bad) => {
+                        Errors(":effects", bad);
+                    }
+                }
+            },
+            "cost" => {
+                match self.session.Cost(":cost", rest) {
+                    Ok(list) => {
+                        Cost(list);
+                    },
+                    Err(bad) => {
+                        Errors(":cost", bad);
+                    }
+                }
+            },
+            _ => {
+                Say("no existe la orden `:{name}`; `:help` enseña las que hay");
+            }
+        }
+        return true;
+    }
+    fn Load(self: edit, given: view String) {
+        let whole = given.ByteLen() > 1 and given.StartsWith("\"") and given.EndsWith("\"");
+        let path = if whole then given.RemovePrefix("\"").RemoveSuffix("\"") else given;
+        let text = match orders.ReadAll(path) {
+            Ok(t) => {
+                value: t;
+            },
+            Err(why) => {
+                Say(why);
+                return;
+            }
+        };
+        // Con las dependencias de su proyecto, que puede no ser el de la consola.
+        match Around(path) {
+            Ok(g) => {
+                if edit self.Execute(g, path, text, false) {
+                    Print("cargado: {path}");
+                }
+            },
+            Err(bad) => {
+                Errors(path, bad);
+            }
+        }
+    }
+}
+
+fn Effects(list: view List<session.Effect>) {
+    var seen: List<String> = [];
+    var bits: U64 = 0;
+    for e in list {
+        bits = bits.BitOr(e.Bits);
+        if not seen.Contains(e.Why) {
+            edit seen.Push(e.Why);
+            Print(e.Why.Replace(" en :effects:1", ""));
+        }
+    }
+    var free: List<String> = [];
+    if not effects.Has(bits, effects.Alloc) and not effects.Has(bits, effects.Region) {
+        edit free.Push("no_alloc");
+    }
+    if not effects.Has(bits, effects.Io) {
+        edit free.Push("no_io");
+    }
+    if not effects.Has(bits, effects.Block) {
+        edit free.Push("no_block");
+    }
+    if not effects.Has(bits, effects.Suspend) {
+        edit free.Push("no_suspend");
+    }
+    Print(if free.IsEmpty() then "no puede prometer nada con `with`" else "puede prometer: `with {check.Joined(free, ", ")}`");
+}
+
+fn Cost(given: view Option<List<session.Site>>) {
+    let list = match given {
+        Some(l) => {
+            value: l;
+        },
+        None => {
+            Print("depende de los tipos: pregunta por una llamada concreta, como `:cost F(1)`");
+            return;
+        }
+    };
+    if list.IsEmpty() {
+        Print("no reserva memoria; comprobado en todo lo que llama");
+        return;
+    }
+    Print("puede reservar memoria en {if list.Len() == 1 then "1 sitio" else "{list.Len()} sitios"}:");
+    for i in 0..<list.Len() {
+        if i < 12 {
+            Print("  {list[i].What} {list[i].Place.Replace("en :cost:1", "aquí mismo")}{if list[i].Again then ", y puede repetirse" else ""}");
+        }
+    }
+    if list.Len() > 12 {
+        Print("  y {list.Len() - 12} más");
+    }
+    Print("cuánta y cuántas veces depende de los datos, y aquí no se mide");
+}

@@ -260,6 +260,100 @@ pub fn ParseAll(file: view U32, toks: move List<Token>) -> Parsed with no_io {
     return Parsed(move out, p.bad, p.marks, p.gaps);
 }
 
+// Lo que se escribe de una vez en la consola: declaraciones y sentencias, en cualquier orden. `Shows`: acaba en una expresión sin `;`, y se enseña
+// su valor. `Open`: puede seguir en la línea siguiente, porque a la última declaración le falta su `{`.
+pub struct Entry {
+    pub Decls: List<Decl>;
+    pub Stmts: List<Stmt>;
+    pub Shows: Bool;
+    pub Open: Bool;
+    pub Gaps: List<Gap>;
+}
+
+pub fn ParseEntry(file: view U32, toks: move List<Token>) -> Result<Entry, Diag> with no_io {
+    var p = Parser(file, move toks, 0, 0, true, [], [], [], false, false);
+    var out = Entry([], [], false, false, []);
+    while true {
+        if not p.bad.IsEmpty() {
+            return Err(p.bad[0]);
+        }
+        while edit p.Eat(";") {
+            out.Open = false;
+        }
+        if p.AtEof() {
+            out.Gaps = p.gaps;
+            return Ok(out);
+        }
+        out.Shows = false;
+        out.Open = false;
+        let next = p.toks[p.Ahead(1)].Tok;
+        let decl = match p.toks[p.i].Tok {
+            Tok.Sym(s) => {
+                value: s == "@";
+            },
+            Tok.Kw(k) => {
+                value: k == "fn" and IsName(next) or ["gen", "async", "struct", "enum", "const", "type", "trait", "impl", "extend", "mod", "use", "pub", "unsafe"].Contains(k);
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if decl {
+            let d = edit p.Decl()?;
+            let bare = match d {
+                Decl.Fn(f) => {
+                    value: f.Body.IsNone() and f.External.IsNone();
+                },
+                Decl.Adt(a) => {
+                    value: match a.Body {
+                        AdtBody.Handle(close) => {
+                            value: close.IsNone();
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            out.Open = bare and p.toks[p.i - 1].Tok != Tok.Sym(";");
+            edit out.Decls.Push(d);
+            continue;
+        }
+        // `if … then …` es una expresión, y aquí puede ir sola.
+        let from = p.i;
+        let start = p.Start();
+        if edit p.EatKw("if") {
+            let toks = p.toks;
+            let value = (edit p.Expr()).IsOk() and p.Kw("then");
+            p.toks = toks;
+            p.i = from;
+            p.depth = 0;
+            p.bad = [];
+            if value {
+                let e = edit p.Expr()?;
+                edit p.Terminator()?;
+                edit out.Stmts.Push(Stmt(StmtKind.Expr(e), p.Span(start)));
+                out.Shows = p.toks[p.i - 1].Tok != Tok.Sym(";");
+                continue;
+            }
+        }
+        let s = edit p.Stmt()?;
+        out.Shows = match s.Kind {
+            StmtKind.Expr(_) => {
+                value: p.toks[p.i - 1].Tok != Tok.Sym(";");
+            },
+            _ => {
+                value: false;
+            }
+        };
+        edit out.Stmts.Push(s);
+    }
+    return Ok(out);
+}
+
 fn Show(t: view Tok) -> String {
     return match t {
         Tok.Name(n) => {

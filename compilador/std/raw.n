@@ -144,6 +144,14 @@ pub fn Part(to: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 // Los nanosegundos que ha contado una parte.
 @extern("spot_spent")
 pub fn Spent(part: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Para la consola. `how`: 0, atender a Ctrl+C; 1 y 2, empieza y acaba una entrada; 3, ¿hay que olvidar lo escrito?; 4, dónde se ve si hay que dejarla.
+@extern("spot_cut")
+pub fn Cut(how: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// El recurso de `at` se queda abierto en el próximo `Shut`, que cierra los demás y olvida las tareas a medias. Falso: hay otros hilos en ello.
+@extern("spot_spare")
+pub fn Spare(kind: view String, at: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_shut")
+pub fn Shut() -> Bool with no_alloc, no_block, no_suspend, no_io;
 @extern("task_open")
 fn OpenTasks();
 @extern("task_new")

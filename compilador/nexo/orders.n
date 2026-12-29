@@ -17,6 +17,7 @@ use package.load.Bad;
 use package.lock;
 use package.project;
 use package.project.JoinPath;
+use package.repl;
 use package.runtime;
 use package.times;
 use package.toolchain;
@@ -250,6 +251,9 @@ fn Given(args: view List<String>) -> I64 {
         },
         "doc" => {
             value: docs.Doc(rest);
+        },
+        "repl" => {
+            value: repl.Start(rest, args.Len());
         },
         "test" => {
             value: tests.Test(rest);

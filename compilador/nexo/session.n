@@ -1,0 +1,1094 @@
+// Una sesión de consola: lo escrito hasta ahora y los valores que siguen vivos.
+//
+// Cada entrada se comprueba junto con todas las anteriores, como un programa que crece, y se ejecuta una sola vez. Si no pasa la comprobación no se
+// ejecuta nada. Si falla a mitad, lo que ya hizo queda hecho, sus variables desaparecen y se pierden las que dejó a medias.
+//
+// Lo que se ejecuta también crece: el programa de cada entrada va detrás de los de antes, con otros números. Así un generador o una closure que
+// siguen vivos tienen su código donde estaba.
+use package.check;
+use package.check.{Checker, ModDecl, Want};
+use package.check.dynamic;
+use package.check.effects;
+use package.check.effects.Node;
+use package.check.lower.cells;
+use package.check.lower.cells.{Ask, Body, Said, Subject};
+use package.diag;
+use package.diag.Diag;
+use package.hot;
+use package.ir;
+use package.ir.{At, Func, Inst, IntKind, Loc, Local, Opnd, Program, TyDef, Upgrade, Value};
+use package.lex;
+use package.load;
+use package.load.Bad;
+use package.parse;
+use package.project.Package;
+use package.types;
+use package.types.Ty;
+use package.vm;
+use package.vm.{Code};
+use package.vm.flat;
+use package.vm.keep;
+use package.vm.run;
+use package.vm.shape;
+use package.vm.turn.Whole;
+use std.raw;
+use std.shared.Shared;
+use extension package.vm.flat.Program;
+
+// Una entrada, o un archivo que se cargó. `Failed`: falló al ejecutarse; valen sus declaraciones, y sus sentencias ya no.
+struct Cell {
+    name: String;
+    text: String;
+    failed: Bool;
+    lost: List<I64>;
+    // Los paquetes que ve.
+    graph: List<Package>;
+}
+
+pub struct Shown {
+    pub Name: String;
+    pub Type: String;
+}
+
+// La última entrada que se ejecutó: `main` es su función en `Code.Funcs`, `end` por dónde se sigue para soltarlo todo, y `rows` sus `dyn`, con los
+// tipos ya numerados como en `Session.program`.
+struct Ready {
+    main: I64;
+    from: I64;
+    end: I64;
+    before: I64;
+    vars: List<I64>;
+    names: List<Shown>;
+    rows: List<dynamic.Row>;
+}
+
+pub struct Session {
+    cells: List<Cell>;
+    whole: Option<Shared<Whole>>;
+    state: Option<run.State>;
+    last: Option<Ready>;
+    // La forma de cada variable, para no tocar nunca un valor vivo con otro tipo.
+    shapes: List<String>;
+    // Qué número tiene cada tipo guardado en un `dyn`.
+    order: Map<String, List<String>>;
+    // El proyecto en que se abrió la consola.
+    pub Graph: List<Package>;
+}
+
+// Lo que hay que contar de una entrada que se ejecutó: las variables nuevas, lo que tapa a otra declaración anterior y, si falló, por qué y qué
+// variables se perdieron.
+pub struct Report {
+    pub Vars: List<Shown>;
+    pub Again: List<String>;
+    pub Failed: Bool;
+    pub Text: String;
+    pub Lost: List<String>;
+}
+
+pub fn NewSession(graph: view List<Package>) -> Session with no_io {
+    return Session([], None, None, None, [], NewMap(), graph);
+}
+
+// ---- ¿Está completa la entrada? ----
+
+@derive(PartialEq)
+pub enum Reading {
+    Empty,
+    More,
+    Ready
+}
+
+// Sin llegar a analizarla: ¿quedan llaves, paréntesis o corchetes abiertos? Así un error a mitad de una función no deja sus demás líneas sueltas,
+// listas para ejecutarse. Un texto puede llevar huecos con código, y ese código, textos: `q` es un texto y `h` un hueco.
+fn Unclosed(s: view String) -> Bool {
+    var stack: List<String> = [];
+    var i = 0;
+    let n = s.ByteLen();
+    while i < n {
+        let c = s.ByteAt(i);
+        let next = if i + 1 < n then s.ByteAt(i + 1) else 0;
+        i += 1;
+        if not stack.IsEmpty() and stack[stack.Len() - 1] == "q" {
+            if c == 92 {
+                i += 1;
+            } else if c == 34 {
+                edit stack.Pop();
+            } else if c == 123 and next == 123 {
+                i += 1;
+            } else if c == 123 {
+                edit stack.Push("h");
+            } else if c == 10 {
+                // Un texto no pasa de línea: lo que sigue ya es código.
+                while not stack.IsEmpty() and (stack[stack.Len() - 1] == "q" or stack[stack.Len() - 1] == "h") {
+                    edit stack.Pop();
+                }
+            }
+            continue;
+        }
+        if c == 34 {
+            edit stack.Push("q");
+        } else if c == 10 and stack.Contains("h") {
+            while stack.Contains("q") {
+                edit stack.Pop();
+            }
+        } else if c == 47 and next == 47 {
+            while i < n and s.ByteAt(i) != 10 {
+                i += 1;
+            }
+        } else if c == 123 or c == 40 or c == 91 {
+            edit stack.Push("(");
+        } else if c == 125 or c == 41 or c == 93 {
+            edit stack.Pop();
+        }
+    }
+    return not stack.IsEmpty();
+}
+
+// `enough`: quien escribe da por acabado lo que solo está a medias, como `let x =`.
+pub fn Read(s: view String, enough: view Bool) -> Reading with no_io {
+    let open = Unclosed(s);
+    match lex.LexAll(0, s) {
+        Err(_) => {
+            return if open then Reading.More else Reading.Ready;
+        },
+        Ok(move toks) => {
+            if toks.Len() == 1 {
+                return Reading.Empty;
+            }
+            if open {
+                return Reading.More;
+            }
+            if enough {
+                return Reading.Ready;
+            }
+            let end = toks[toks.Len() - 1].Start;
+            return match parse.ParseEntry(0, move toks) {
+                Ok(e) => {
+                    value: if e.Open then Reading.More else Reading.Ready;
+                },
+                Err(e) => {
+                    value: if e.Start >= end then Reading.More else Reading.Ready;
+                }
+            };
+        }
+    }
+}
+
+// ---- Comprobar ----
+
+struct Checked {
+    checker: Checker;
+    body: Body;
+    again: List<String>;
+}
+
+struct Loaded {
+    body: Body;
+    again: List<String>;
+}
+
+struct Built {
+    program: Program;
+    main: I64;
+    ready: Ready;
+    again: List<String>;
+}
+
+fn Whole_(name: view String, text: view String, end: view I64, code: view String, msg: view String, help: view String) -> Bad {
+    let d = Diag(0, 0, U32(end), code, msg, None);
+    return Bad([ir.Text(name, text, false)], [if help.IsEmpty() then d else d.With(help)]);
+}
+
+// Carga y comprueba todo lo escrito, y además `new`, si lo hay.
+fn Checks(s: view Session, new: view List<Cell>, ask: view Ask) -> Result<Checked, Bad> {
+    var c = load.New();
+    c.Dyns.Order = s.order;
+    match Loads(edit c, s, new, ask) {
+        Ok(x) => {
+            if c.Errors.IsEmpty() {
+                return Ok(Checked(move c, x.body, x.again));
+            }
+        },
+        Err(e) => {
+            edit c.Fail(e);
+        }
+    }
+    return match load.Ended(edit c) {
+        Ok(_) => {
+            value: Err(Bad([], []));
+        },
+        Err(bad) => {
+            value: Err(bad);
+        }
+    };
+}
+
+fn Loads(c: edit Checker, s: view Session, new: view List<Cell>, ask: view Ask) -> Result<Loaded, Diag> {
+    var decls: List<ModDecl> = [];
+    var said: List<Said> = [];
+    var again: List<String> = [];
+    Drop(edit c.LoadStd("prelude", edit decls));
+    let count = s.cells.Len() + new.Len();
+    for i in 0..<count {
+        let cell = if i < s.cells.Len() then s.cells[i] else new[i - s.cells.Len()];
+        let before = if i == 0 then -1 else said[i - 1].Module;
+        let x = edit c.NewCell(cell.name, before, cell.text)?;
+        let m = x.Module;
+        for d in x.Entry.Decls {
+            if i >= s.cells.Len() and before >= 0 {
+                for n in check.Declares(d) {
+                    if c.Wrote(before, n) {
+                        edit again.Push(n);
+                    }
+                }
+            }
+            edit decls.Push(ModDecl(m, d));
+        }
+        if not cell.graph.IsEmpty() {
+            edit c.LoadPackages(m, cell.name, cell.graph, edit decls)?;
+        }
+        edit c.LoadChildren(m, cell.name, edit decls)?;
+        var stmts = x.Entry.Stmts;
+        if cell.failed {
+            stmts = [];
+        }
+        edit said.Push(Said(m, stmts, x.Entry.Shows and not cell.failed, cell.lost));
+    }
+    if said.IsEmpty() {
+        let x = edit c.NewCell("package", -1, "")?;
+        edit said.Push(Said(x.Module, [], false, []));
+    }
+    match edit c.Errors.Pop() {
+        Some(move e) => {
+            return Err(move e);
+        },
+        None => {}
+    }
+    edit c.Define(move decls)?;
+    let id = c.Funcs.Len();
+    edit c.Funcs.Push([]);
+    let body = cells.LowerSession(edit c, said, ask)?;
+    c.Funcs[id] = [body.Func];
+    c.Entry = id;
+    check.finish.Finish(edit c, Want.Check)?;
+    return Ok(Loaded(body, again));
+}
+
+fn IsPause(i: view Inst) -> Bool {
+    return match i {
+        Inst.Yield(o) => {
+            value: match o {
+                Opnd.Const(v) => {
+                    value: v == Value.Unit;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// El programa con la entrada `new`, y dónde empieza y acaba lo suyo.
+fn Builds(s: view Session, new: view List<Cell>) -> Result<Built, Bad> {
+    var x = Checks(s, new, Ask.Run)?;
+    var names: List<Shown> = [];
+    for v in x.body.Vars {
+        edit names.Push(Shown(v.Name, x.checker.Name(v.Type)));
+    }
+    let rows = dynamic.Rows(x.checker);
+    var p = load.Ended(edit x.checker)?;
+    let m = p.Main;
+    var before = -1;
+    var last = -1;
+    for i in 0..<p.Funcs[m].Code.Len() {
+        if IsPause(p.Funcs[m].Code[i]) {
+            before = last;
+            last = i;
+        }
+    }
+    let vars = Settled(edit p, m, x.body);
+    Roomy(edit p);
+    return Ok(Built(move p, m, Ready(-1, before + 1, last + 1, x.body.Before, vars, move names, rows), x.again));
+}
+
+// Deja `Main` como lo quiere `run.Resume`: delante de todo, dónde se dice con qué acaba, un código de la biblioteca o un texto, y detrás las
+// variables, que así están siempre en el mismo sitio. Una pausa es un `return`.
+fn Settled(p: edit Program, m: view I64, body: view Body) -> List<I64> {
+    var number = -1;
+    var text = -1;
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.Int(IntKind.I64) => {
+                number = t;
+            },
+            TyDef.String => {
+                text = t;
+            },
+            _ => {}
+        }
+    }
+    let f = p.Funcs[m];
+    var to: List<I64> = [];
+    for _ in f.Locals {
+        edit to.Push(-1);
+    }
+    var locals = [Local(number, false, None), Local(text, false, None)];
+    var vars: List<I64> = [];
+    for v in body.Vars {
+        to[v.Local] = locals.Len();
+        edit locals.Push(f.Locals[v.Local]);
+        edit vars.Push(f.Locals[v.Local].Type);
+    }
+    for l in 0..<to.Len() {
+        if to[l] < 0 {
+            to[l] = locals.Len();
+            edit locals.Push(f.Locals[l]);
+        }
+    }
+    var r = hot.NewShift([], [], to);
+    var code: List<Inst> = [];
+    for i in f.Code {
+        let x = edit r.Inst(i);
+        let now = match x {
+            Inst.Yield(o) => {
+                value: if IsPause(x) then Inst.Ret(Opnd.Const(Value.Unit)) else Inst.Store(At(if Numbered(locals, number, o) then 0 else 1), o);
+            },
+            _ => {
+                value: x;
+            }
+        };
+        edit code.Push(now);
+    }
+    p.Funcs[m] = Func(f.Name, 2 + vars.Len(), f.Ret, move locals, move code, f.Locs, -1, -1, -1);
+    return vars;
+}
+
+// Un `dyn` lleva dentro cualquiera de sus tipos, y en la consola pueden llegar más: se le da sitio de sobra, para que los valores que ya hay no
+// tengan que cambiar de forma.
+fn Roomy(p: edit Program) {
+    var room = -1;
+    for t in 0..<p.Types.Len() {
+        let d = p.Types[t];
+        match d {
+            TyDef.Enum(name, cases, close) => {
+                if not name.StartsWith("dyn ") {
+                    continue;
+                }
+                if room < 0 {
+                    room = p.Types.Len();
+                    edit p.Types.Push(TyDef.Array(room + 1, 32));
+                    edit p.Types.Push(TyDef.Int(IntKind.I64));
+                    edit p.Names.Push("sitio");
+                    edit p.Names.Push("I64");
+                }
+                var all = cases;
+                edit all.Push(ir.Case("sitio", [room], []));
+                p.Types[t] = TyDef.Enum(name, move all, close);
+            },
+            _ => {}
+        }
+    }
+}
+
+fn Numbered(locals: view List<Local>, number: view I64, o: view Opnd) -> Bool {
+    return match o {
+        Opnd.Local(l) => {
+            value: locals[l].Type == number;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// ---- Un programa detrás de otro ----
+
+fn From(at: view I64, n: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    for i in 0..<n {
+        edit out.Push(at + i);
+    }
+    return out;
+}
+
+fn Joins(old: view Program, new: view Program) -> Program {
+    var p = old;
+    let files = U32(p.Files.Len());
+    let funcs = p.Funcs.Len();
+    let ty = From(p.Types.Len(), new.Types.Len());
+    let to = From(funcs, new.Funcs.Len());
+    for f in new.Files {
+        edit p.Files.Push(f);
+    }
+    for d in new.Types {
+        edit p.Types.Push(match hot.Moved(d, ty) {
+            TyDef.Gen(f, t) => {
+                value: TyDef.Gen(f + funcs, t);
+            },
+            TyDef.Closure(f, caps) => {
+                value: TyDef.Closure(f + funcs, caps);
+            },
+            x => {
+                value: x;
+            }
+        });
+    }
+    for f in new.Funcs {
+        var locals: List<Local> = [];
+        for l in f.Locals {
+            edit locals.Push(Local(ty[l.Type], l.IsRef, l.Name));
+        }
+        var r = hot.NewShift(ty, to, From(0, f.Locals.Len()));
+        var code: List<Inst> = [];
+        for i in f.Code {
+            edit code.Push(edit r.Inst(i));
+        }
+        var locs: List<Loc> = [];
+        for l in f.Locs {
+            edit locs.Push(Loc(l.File + files, l.Start, l.End));
+        }
+        edit p.Funcs.Push(Func(f.Name, f.Params, ty[f.Ret], move locals, move code, move locs, if f.Item < 0 then -1 else ty[f.Item], f.Result, if f.Closer < 0 then -1 else to[f.Closer]));
+    }
+    for n in new.Names {
+        edit p.Names.Push(n);
+    }
+    for u in new.Upgrades {
+        edit p.Upgrades.Push(Upgrade(ty[u.From], ty[u.To], to[u.Func]));
+    }
+    p.Main = to[new.Main];
+    p.Report = if new.Report < 0 then -1 else to[new.Report];
+    return p;
+}
+
+fn Within(p: view Program, t: view I64, which: view List<I64>) -> Bool {
+    var seen: List<I64> = [];
+    return Holds(p, t, which, edit seen);
+}
+
+// ¿Puede llevar dentro un valor de alguno de esos tipos?
+fn Holds(p: view Program, t: view I64, which: view List<I64>, seen: edit List<I64>) -> Bool {
+    if which.IsEmpty() or seen.Contains(t) {
+        return false;
+    }
+    if which.Contains(t) {
+        return true;
+    }
+    edit seen.Push(t);
+    match p.Types[t] {
+        TyDef.Gen(f, _) => {
+            for l in p.Funcs[f].Locals {
+                if Holds(p, l.Type, which, edit seen) {
+                    return true;
+                }
+            }
+        },
+        TyDef.Shared(_) or TyDef.Common(_) => {},
+        d => {
+            for x in hot.Parts(d) {
+                if Holds(p, x, which, edit seen) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn KindOf(p: view Program, t: view I64) -> String {
+    return match p.Types[t] {
+        TyDef.List(_) => {
+            value: "list";
+        },
+        TyDef.Array(_, n) => {
+            value: "array {n}";
+        },
+        TyDef.Slice(_) => {
+            value: "slice";
+        },
+        TyDef.Raw(_) => {
+            value: "raw";
+        },
+        TyDef.Shared(_) or TyDef.Common(_) => {
+            value: "shared";
+        },
+        TyDef.Future(_) or TyDef.Held(_) or TyDef.Regional(_) => {
+            value: "work";
+        },
+        _ => {
+            value: p.Names[t];
+        }
+    };
+}
+
+// La forma de un valor por dentro. Dos programas que dan la misma la guardan igual.
+fn ShapeOf(p: view Program, t: view I64, seen: edit List<I64>) -> String {
+    for i in 0..<seen.Len() {
+        if seen[i] == t {
+            return "^{i}";
+        }
+    }
+    edit seen.Push(t);
+    let out = match p.Types[t] {
+        TyDef.Struct(name, fields, close) => {
+            var parts: List<String> = [];
+            for f in fields {
+                edit parts.Push("{f.Name}:{ShapeOf(p, f.Type, edit seen)}");
+            }
+            value: "{name}{close}({check.Joined(parts, ",")})";
+        },
+        TyDef.Enum(name, cases, close) => {
+            var parts: List<String> = [];
+            // Los tipos de un `dyn` solo crecen, y cada uno conserva su número.
+            if name.StartsWith("dyn ") {
+                edit parts.Push("{p.Layout(t).Size}");
+            } else {
+                for c in cases {
+                    var own: List<String> = [];
+                    for x in c.Parts {
+                        edit own.Push(ShapeOf(p, x, edit seen));
+                    }
+                    edit parts.Push("{c.Name}:{check.Joined(own, ",")}");
+                }
+            }
+            value: "{name}{close}<{check.Joined(parts, ";")}>";
+        },
+        TyDef.Closure(_, caps) => {
+            var parts: List<String> = [];
+            for c in caps {
+                edit parts.Push("{c.Ref} {ShapeOf(p, c.Type, edit seen)}");
+            }
+            value: "fn({check.Joined(parts, ",")})";
+        },
+        TyDef.Gen(_, e) => {
+            value: "gen {ShapeOf(p, e, edit seen)}";
+        },
+        d => {
+            var parts: List<String> = [];
+            for x in hot.Parts(d) {
+                edit parts.Push(ShapeOf(p, x, edit seen));
+            }
+            value: "{KindOf(p, t)}[{check.Joined(parts, ",")}]";
+        }
+    };
+    // Un tipo que se repite al lado, y no dentro, se vuelve a escribir entero.
+    edit seen.Pop();
+    return out;
+}
+
+// ---- Ejecutar ----
+
+const silent: String = comptime "\t\r\t";
+const quiet: I64 = comptime -9223372036854775807;
+
+// Por qué paró: `None`, llegó al final.
+struct Stop {
+    text: String;
+    wreck: Option<run.Wreck>;
+}
+
+// Sigue por `from`, y dice con qué acabó.
+fn Goes(st: edit run.State, whole: view Shared<Whole>, main: view I64, there: view List<I64>, from: view I64) -> Option<Stop> {
+    let base = run.Ground(st);
+    raw.PutI64(base, there[0], quiet);
+    raw.PutText(raw.At(base, there[1]), silent);
+    match run.Resume(edit st, whole, main, from) {
+        Err(e) => {
+            return Some(Stop(e, Some(run.Clear(edit st))));
+        },
+        Ok(_) => {}
+    }
+    let code = raw.GetI64(base, there[0]);
+    if code != quiet {
+        return Some(Stop(run.Explained(edit st, code), None));
+    }
+    let text = raw.Text(raw.At(base, there[1]));
+    return if text == silent then None else Some(Stop("error: {text}", None));
+}
+
+extend Session {
+    // Comprueba `text` y, si está bien, lo ejecuta. `graph`: los paquetes que ve.
+    pub fn Run(self: edit, graph: view List<Package>, name: view String, text: view String) -> Result<Report, Bad> with unrestricted {
+        var cell = Cell(name, load.Unmarked(text), false, [], graph);
+        let built = match Builds(self, [cell]) {
+            Ok(move b) => {
+                value: move b;
+            },
+            Err(bad) => {
+                return Err(self.Explain(bad));
+            }
+        };
+        if not built.program.Foreign.IsEmpty() {
+            return Err(Whole_(name, text, 0, "NX-E0006", "la consola no llama a librerías de C", "ponlo en un archivo y ejecútalo con `nexo run`"));
+        }
+        var ready = built.ready;
+        var none: List<I64> = [];
+        var shapes: List<String> = [];
+        for t in ready.vars {
+            edit shapes.Push(ShapeOf(built.program, t, edit none));
+        }
+        for i in 0..<self.shapes.Len() {
+            if self.shapes[i] != shapes[i] {
+                return Err(Whole_(name, text, 0, "NX-E0006", "esto cambiaría `{ready.names[i].Name}`, que ya tiene un valor", "declara otra vez el tipo, con otro nombre o con el mismo, y crea valores nuevos"));
+            }
+        }
+        // Si la entrada falla, sus sentencias se olvidan, y con ellas los tipos que solo aparecen ahí.
+        let old = match self.whole {
+            Some(w) => {
+                value: w.Value.Program.Value;
+            },
+            None => {
+                value: Program([], [], [], 0, -1, [], [], [], []);
+            }
+        };
+        let types = old.Types.Len();
+        let funcs = old.Funcs.Len();
+        let program = Shared(Value: Joins(old, built.program));
+        let code = match self.whole {
+            Some(w) => {
+                value: flat.Grow(w.Value.Code, program.Value, []);
+            },
+            None => {
+                value: flat.Grow(flat.Blank(), program.Value, []);
+            }
+        };
+        ready.main = code.Of[program.Value.Main];
+        for i in 0..<ready.vars.Len() {
+            ready.vars[i] += types;
+        }
+        var risky: List<I64> = [];
+        for r in ready.rows {
+            if self.order.GetOr(r.Key, []).Len() < r.All.Len() {
+                edit risky.Push(r.Type + types);
+            }
+        }
+        for t in types..<program.Value.Types.Len() {
+            match program.Value.Types[t] {
+                // Una vista se pierde si la entrada falla: lo que mira pudo quedar a medias.
+                TyDef.Slice(_) => {
+                    edit risky.Push(t);
+                },
+                _ => {}
+            }
+        }
+        let whole = Shared(Value: Whole(program, code, shape.Of(program.Value)));
+        self.whole = Some(whole);
+        if self.state.IsNone() {
+            self.state = Some(run.NewState(whole, None));
+        }
+        let there = program.Value.Laid(program.Value.Main);
+        var report = Report([], built.again, false, "", []);
+        match edit self.state {
+            Some(edit st) => {
+                let base = run.Ground(st);
+                let all = whole.Value.Shapes.All;
+                // Lo que había, por si falla; y las variables nuevas, vacías.
+                let from = if ready.vars.IsEmpty() then 0 else there[2];
+                let last = ready.vars.Len() - 1;
+                let end = if last < 0 then 0 else there[last + 2] + all[ready.vars[last]].Size;
+                let mid = if ready.before == 0 then from else there[ready.before + 1] + all[ready.vars[ready.before - 1]].Size;
+                let was = raw.New(end + 8);
+                if end > 0 {
+                    raw.Copy(was, base, end);
+                    raw.Zero(raw.At(base, mid), end - mid);
+                }
+                match Goes(edit st, whole, ready.main, there, ready.from) {
+                    None => {
+                        for i in ready.before..<ready.names.Len() {
+                            if ready.names[i].Name != "_" {
+                                edit report.Vars.Push(ready.names[i]);
+                            }
+                        }
+                        self.shapes = shapes;
+                        for r in ready.rows {
+                            edit self.order.Set(r.Key, r.All);
+                        }
+                        self.last = Some(ready);
+                    },
+                    Some(stop) => {
+                        report.Failed = true;
+                        report.Text = stop.text;
+                        let main = program.Value.Funcs[program.Value.Main];
+                        let touched = match stop.wreck {
+                            Some(w) => {
+                                value: if w.Torn then Touched(main.Code, main.Locals.Len(), ready.from, w.At) else [];
+                            },
+                            None => {
+                                value: [];
+                            }
+                        };
+                        for i in 0..<ready.before {
+                            let t = ready.vars[i];
+                            let at = there[i + 2];
+                            let lost = Within(program.Value, t, risky) or all[t].Drop and (touched.Contains(i + 2) or keep.Moved(program.Value, whole.Value.Shapes, t, raw.At(base, at), raw.At(was, at)));
+                            if lost {
+                                edit cell.lost.Push(i);
+                                raw.Zero(raw.At(base, at), all[t].Size);
+                            } else {
+                                keep.Spare(program.Value, whole.Value.Code, whole.Value.Shapes, t, raw.At(base, at));
+                            }
+                        }
+                        if not raw.Shut() {
+                            // Otros hilos siguen con lo que esta entrada les prestó.
+                            raw.Quit(stop.text, 101);
+                        }
+                        cell.failed = true;
+                        for i in cell.lost {
+                            if ready.names[i].Name != "_" and not Hides(ready.names, i, ready.before) {
+                                edit report.Lost.Push(ready.names[i].Name);
+                            }
+                        }
+                    }
+                }
+                raw.Free(was);
+            },
+            None => {}
+        }
+        edit self.cells.Push(cell);
+        return Ok(report);
+    }
+
+    // Lo primero que se intenta en una consola y Nexo no hace: usar una variable dentro de una función.
+    fn Explain(self: view, bad: view Bad) -> Bad {
+        var out = bad;
+        for i in 0..<out.Errors.Len() {
+            let d = out.Errors[i];
+            if d.Code != "NX-E0101" or d.Help.IsSome() {
+                continue;
+            }
+            let word = (out.Files[I64(d.File)].Text.SliceBytes(I64(d.Start), I64(d.End))).Or("");
+            match self.last {
+                Some(r) => {
+                    for n in r.names {
+                        if n.Name == word {
+                            out.Errors[i].Help = Some("una función no ve las variables de la sesión: pásala como parámetro");
+                        }
+                    }
+                },
+                None => {}
+            }
+        }
+        return out;
+    }
+
+    // Suelta todo, de lo último a lo primero, como al acabar un programa. Da el fallo, si lo hay.
+    pub fn Close(self: edit) -> String with unrestricted {
+        var out = "";
+        let whole = self.whole;
+        let last = self.last;
+        match edit self.state {
+            Some(edit st) => {
+                match last {
+                    Some(r) => {
+                        match whole {
+                            Some(w) => {
+                                let there = w.Value.Program.Value.Laid(w.Value.Code.Funcs[r.main].Func);
+                                match Goes(edit st, w, r.main, there, r.end) {
+                                    Some(stop) => {
+                                        out = stop.text;
+                                    },
+                                    None => {}
+                                }
+                            },
+                            None => {}
+                        }
+                    },
+                    None => {}
+                }
+                run.Close(st);
+            },
+            None => {}
+        }
+        Drop(raw.Shut());
+        self.cells = [];
+        self.whole = None;
+        self.state = None;
+        self.last = None;
+        self.shapes = [];
+        self.order = NewMap();
+        return out;
+    }
+
+    // ---- Preguntar sin ejecutar ----
+
+    fn Asks(self: view, name: view String, text: view String, ask: view Ask) -> Result<Checked, Bad> {
+        let x = Checks(self, [Cell(name, text, false, [], self.Graph)], ask)?;
+        return match x.body.Subject {
+            Subject.Nothing => {
+                value: Err(Whole_(name, text, text.ByteLen(), "NX-E0002", "aquí va una expresión, sin `;` al final", ""));
+            },
+            _ => {
+                value: Ok(x);
+            }
+        };
+    }
+    // El tipo de una expresión, o la firma de una función, sin ejecutar nada.
+    pub fn TypeOf(self: view, name: view String, text: view String) -> Result<String, Bad> with unrestricted {
+        let x = self.Asks(name, text, Ask.Type)?;
+        return match x.body.Subject {
+            Subject.Fn(f) => {
+                let i = x.checker.Fns[f];
+                let t = x.checker.Files[I64(x.checker.Modules[i.Module].File)].Text;
+                let s = i.Decl.Value.Span;
+                value: Ok(check.Joined((t.SliceBytes(I64(s.Start), I64(s.End))).Or("").Words(), " "));
+            },
+            Subject.Value(t) => {
+                value: Ok(x.checker.Name(t));
+            },
+            _ => {
+                value: Ok("");
+            }
+        };
+    }
+    // Qué hace, según el código al que llama: cada efecto, con su camino.
+    pub fn Effects(self: view, name: view String, text: view String) -> Result<List<Effect>, Bad> with unrestricted {
+        var x = self.Asks(name, text, Ask.Effects)?;
+        let who = Who(edit x.checker, x.body.Subject);
+        let fx = effects.Measure(edit x.checker);
+        var out: List<Effect> = [];
+        let bits = fx.Of(x.checker, who);
+        for b in [effects.Alloc, effects.Io, effects.Block, effects.Suspend, effects.Region] {
+            if effects.Has(bits, b) {
+                edit out.Push(Effect(b, fx.Why(x.checker, who, b)));
+            }
+        }
+        return Ok(out);
+    }
+    // Dónde puede reservar memoria. `None`: depende de los tipos con que se llame.
+    pub fn Cost(self: view, name: view String, text: view String) -> Result<Option<List<Site>>, Bad> with unrestricted {
+        var x = self.Asks(name, text, Ask.Effects)?;
+        let f = match Who(edit x.checker, x.body.Subject) {
+            Node.Made(f) => {
+                value: f;
+            },
+            Node.Fn(f) => {
+                value: x.checker.Instances.GetOr(check.Instance(f, []), -1);
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        return Ok(if f < 0 then None else Some(Reserves(edit x.checker, f)));
+    }
+}
+
+// ¿Tapa a la variable `i` otra posterior con su nombre?
+fn Hides(names: view List<Shown>, i: view I64, before: view I64) -> Bool {
+    for k in i + 1..<before {
+        if names[k].Name == names[i].Name {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Los locales que pudo tocar la instrucción `at` de una entrada que empieza en `from`: los que nombra, y de los que salieron esos.
+fn Touched(code: view List<Inst>, count: view I64, from: view I64, at: view I64) -> List<I64> {
+    var out = hot.Named(code[at], count);
+    var i = at - 1;
+    while i >= from {
+        let all = hot.Named(code[i], count);
+        let d = code[i].Dst();
+        if d >= 0 and out.Contains(d) {
+            for l in all {
+                if not out.Contains(l) {
+                    edit out.Push(l);
+                }
+            }
+        }
+        i -= 1;
+    }
+    return out;
+}
+
+pub struct Effect {
+    pub Bits: U64;
+    pub Why: String;
+}
+
+// Un sitio del código que reserva memoria.
+pub struct Site {
+    pub What: String;
+    pub Place: String;
+    pub Again: Bool;
+}
+
+// A quién se pregunta: la función, la closure, o lo que ejecuta la última entrada.
+fn Who(c: edit Checker, s: view Subject) -> Node {
+    let t = match s {
+        Subject.Fn(f) => {
+            return Node.Fn(f);
+        },
+        Subject.Value(t) => {
+            value: t;
+        },
+        _ => {
+            value: types.Unit;
+        }
+    };
+    match c.Types.All[t] {
+        Ty.Closure(i) => {
+            return Node.Made(c.Closures[i].Func);
+        },
+        _ => {}
+    }
+    let id = c.Entry;
+    var f = c.Funcs[id][0];
+    var from = 0;
+    var end = -1;
+    for n in 0..<f.Code.Len() {
+        if IsPause(f.Code[n]) {
+            from = end + 1;
+            end = n;
+        }
+    }
+    for n in 0..<f.Code.Len() {
+        let pauses = match f.Code[n] {
+            Inst.Yield(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if n < from or n >= end or pauses {
+            f.Code[n] = Inst.Jump(n + 1);
+        }
+    }
+    f.Name = "la expresión";
+    c.Funcs[id] = [f];
+    return Node.Made(id);
+}
+
+struct Loop {
+    from: I64;
+    to: I64;
+}
+
+struct Step {
+    func: I64;
+    again: Bool;
+}
+
+// Los sitios que pueden reservar al ejecutar `start`, en el orden en que se encuentran.
+fn Reserves(c: edit Checker, start: view I64) -> List<Site> {
+    var out: List<Site> = [];
+    var work = [Step(start, false)];
+    var seen: Map<I64, Bool> = NewMap();
+    var k = 0;
+    while k < work.Len() {
+        let g = work[k].func;
+        var again = work[k].again;
+        k += 1;
+        match seen.Get(g) {
+            Some(had) => {
+                if had or not again {
+                    continue;
+                }
+            },
+            None => {}
+        }
+        edit seen.Set(g, again);
+        if c.Funcs[g].IsEmpty() {
+            continue;
+        }
+        let f = c.Funcs[g][0];
+        let dead = effects.Doomed(edit c, f);
+        var loops: List<Loop> = [];
+        for n in 0..<f.Code.Len() {
+            match f.Code[n] {
+                Inst.Call(_, x, _) => {
+                    again = again or x == g;
+                },
+                Inst.Jump(t) => {
+                    if t <= n {
+                        edit loops.Push(Loop(t, n));
+                    }
+                },
+                _ => {}
+            }
+        }
+        for n in 0..<f.Code.Len() {
+            if dead[n] {
+                continue;
+            }
+            var often = again;
+            for l in loops {
+                often = often or n >= l.from and n <= l.to;
+            }
+            var to: List<Node> = [];
+            if effects.Has(effects.Of(edit c, f.Locals, f.Code[n], edit to), effects.Alloc) {
+                let what = Making(f.Code[n]);
+                let at = f.Locs[n];
+                let file = c.Files[I64(at.File)];
+                let place = if file.Name.StartsWith("std/") or at.End == 0 then "dentro de `{f.Name}`" else "en {file.Name}:{diag.Line(file.Text, at.Start)}";
+                var known = false;
+                for i in 0..<out.Len() {
+                    if out[i].What == what and out[i].Place == place {
+                        out[i].Again = out[i].Again or often;
+                        known = true;
+                    }
+                }
+                if not known {
+                    edit out.Push(Site(what, place, often));
+                }
+            }
+            for x in to {
+                match x {
+                    Node.Made(y) => {
+                        edit work.Push(Step(y, often));
+                    },
+                    Node.Fn(y) => {
+                        let i = c.Instances.GetOr(check.Instance(y, []), -1);
+                        if i >= 0 {
+                            edit work.Push(Step(i, often));
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        }
+    }
+    return out;
+}
+
+fn Making(i: view Inst) -> String {
+    return match i {
+        Inst.Concat(_, _) => {
+            value: "une textos";
+        },
+        Inst.Format(_, _) => {
+            value: "pasa un valor a texto";
+        },
+        Inst.OpenRegion(_, _) => {
+            value: "abre una región";
+        },
+        Inst.Push(_, _) or Inst.Extend(_, _) or Inst.Room(_, _, _) => {
+            value: "amplía una lista";
+        },
+        Inst.MakeList(_, _) => {
+            value: "crea una lista";
+        },
+        Inst.Copy(_, _) => {
+            value: "copia una lista";
+        },
+        Inst.MakeGen(_, _) => {
+            value: "crea un generador";
+        },
+        Inst.MakeFuture(_, _, _, _) => {
+            value: "guarda una llamada `async`";
+        },
+        Inst.MakeStruct(_, _) => {
+            value: "pone un valor en memoria compartida";
+        },
+        Inst.Unique(_) => {
+            value: "copia lo compartido para cambiarlo";
+        },
+        _ => {
+            value: "crea un texto o una lista";
+        }
+    };
+}

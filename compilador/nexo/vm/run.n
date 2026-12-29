@@ -42,6 +42,10 @@ pub struct State {
     laps: List<I64>;
     // Cuántas veces se le ha llamado sin parar.
     skips: I64;
+    // Dónde y en qué trozo falló, para la consola; y dónde se ve si hay que dejar lo que se está haciendo.
+    failed: I64;
+    broken: I64;
+    heard: I64;
 }
 
 @derive(PartialEq)
@@ -147,6 +151,8 @@ fn Drive(st: edit State, at: view I64, fp: view I64) -> Result<(), String> {
             Ok(_) => {},
             Err(msg) => {
                 st.depth -= 1;
+                st.failed = at;
+                st.broken = fp;
                 raw.PutI64(st.word, 40, st.depth);
                 return Err(Said(whole.Value.Program.Value, whole.Value.Code, msg, at, fp));
             }
@@ -161,6 +167,8 @@ fn Drive(st: edit State, at: view I64, fp: view I64) -> Result<(), String> {
                 Ok(_) => {},
                 Err(msg) => {
                     st.depth -= 1;
+                    st.failed = at;
+                    st.broken = fp;
                     raw.PutI64(st.word, 40, st.depth);
                     return Err(Said(whole.Value.Program.Value, whole.Value.Code, msg, at, fp));
                 }
@@ -506,6 +514,97 @@ pub fn Convert(st: edit State, whole: view Shared<Whole>, m: view I64, at: view 
     return Err(said);
 }
 
+// ---- La consola ----
+
+// Dónde vive lo que declara la sesión: el trozo de `Main`, que es siempre el mismo.
+pub fn Ground(st: view State) -> I64 with no_io {
+    return st.base;
+}
+
+// Sigue por la instrucción `from` de la IR en la función `m` de `Code.Funcs`, que es el `Main` de la sesión, hasta su próximo `return`.
+pub fn Resume(st: edit State, whole: view Shared<Whole>, m: view I64, from: view I64) -> Result<(), String> with unrestricted {
+    st.whole = whole;
+    while st.fixed.Len() < whole.Value.Code.Funcs.Len() {
+        edit st.fixed.Push(0);
+    }
+    let made = whole.Value.Code.Funcs[m];
+    let base = st.base;
+    if not Fits(edit st, base + made.Size) {
+        return Err("fallo: no queda memoria");
+    }
+    raw.PutI64(base, 0, -1);
+    raw.PutI64(base, 16, base);
+    raw.PutI64(base, 24, m);
+    raw.Zero(base + made.ZeroAt, made.ZeroLen);
+    return Drive(edit st, turn.Start(whole.Value.Code, m, from), base);
+}
+
+// Lo que dice un código de error de la biblioteca. Vacío: es de `cli.Exit`, y ya se ha escrito.
+pub fn Explained(st: edit State, code: view I64) -> String with unrestricted {
+    let at = raw.New(48);
+    raw.PutI64(at, 0, code);
+    raw.Call(raw.Find("finish"), at + 8, at);
+    var out = "";
+    if raw.GetI64(at, 8) < 0 {
+        let whole = st.whole;
+        let top = st.base + whole.Value.Code.Funcs[raw.GetI64(st.base, 24)].Size;
+        out = match Nested(whole, edit st, whole.Value.Code.Of[whole.Value.Program.Value.Report], [code], at + 16, top) {
+            Ok(_) => {
+                value: "error: {raw.Text(at + 16)}";
+            },
+            Err(e) => {
+                value: e;
+            }
+        };
+    }
+    raw.Free(at);
+    return out;
+}
+
+// Cómo estaba la pila al fallar. `At`: en qué instrucción de la IR iba la sesión. `Torn`: la biblioteca había llamado a código de la sesión, o hay un
+// generador a medias, y lo que se les prestó puede no estar entero.
+pub struct Wreck {
+    pub At: I64;
+    pub Torn: Bool;
+}
+
+// Suelta lo que nadie más puede soltar de lo que se quedó a medias: los `Mutex` abiertos.
+pub fn Clear(st: edit State) -> Wreck with unrestricted {
+    let whole = st.whole;
+    var pc = st.failed - 1;
+    var fp = st.broken;
+    var torn = false;
+    var user = false;
+    let top = Top(whole.Value.Code, fp);
+    while true {
+        let m = raw.GetI64(fp, 24);
+        let f = whole.Value.Code.Funcs[m].Func;
+        let library = whole.Value.Program.Value.Files[I64(whole.Value.Code.Locs[pc].File)].Library;
+        if library and user or fp < st.base or fp >= st.limit {
+            torn = true;
+        }
+        user = user or not library;
+        let there = whole.Value.Program.Value.Laid(f);
+        for l in 0..<there.Len() {
+            let x = whole.Value.Program.Value.Funcs[f].Locals[l];
+            match whole.Value.Program.Value.Types[x.Type] {
+                TyDef.Held(_) => {
+                    if not x.IsRef and raw.GetI64(fp, there[l]) != 0 {
+                        Loosen(edit st, whole, x.Type, fp + there[l], top);
+                    }
+                },
+                _ => {}
+            }
+        }
+        if raw.GetI64(fp, 0) < 0 {
+            return Wreck(turn.Which(whole.Value, m, pc), torn);
+        }
+        pc = raw.GetI64(fp, 0) - 1;
+        fp = raw.GetI64(fp, 8);
+    }
+    return Wreck(0, torn);
+}
+
 // Deja lo que tenía `st`, que no es de un hilo del programa.
 pub fn Close(st: view State) with unrestricted {
     raw.Free(st.word);
@@ -517,7 +616,7 @@ pub fn NewState(whole: view Shared<Whole>, hot: view Option<Hot>) -> State with 
     let base = raw.Reserve(edit size);
     let word = raw.New(80);
     raw.Zero(word, 80);
-    var st = State([], base, base, base + size, whole, word, hot, 0, [], 0, Why.Done, 0, [], [], 0);
+    var st = State([], base, base, base + size, whole, word, hot, 0, [], 0, Why.Done, 0, [], [], 0, 0, 0, raw.Cut(4));
     match hot {
         Some(h) => {
             let turns = h.Turn;
@@ -1237,6 +1336,14 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 }
             },
             Op.Look(i) => {
+                if i < 0 {
+                    if raw.See(st.heard) != 0 {
+                        where_ = pc;
+                        frame = fp;
+                        return Err("interrumpido");
+                    }
+                    continue;
+                }
                 if st.depth == 1 and st.stuck[I64(i)] != st.turn {
                     where_ = now;
                     frame = fp;

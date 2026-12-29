@@ -1,0 +1,159 @@
+// Los valores de una sesión de consola entre una entrada y la siguiente. Viven en el trozo de `Main`: cada variable, siempre en el mismo sitio.
+use package.ir.{Program, TyDef};
+use package.vm;
+use package.vm.{Code};
+use package.vm.shape;
+use package.vm.turn;
+use std.raw;
+use extension package.vm.flat.Program;
+use extension package.vm.shape.Shapes;
+
+// ¿Se movió algo del valor de `now` desde que era como `old`? Lo que se mueve queda a cero.
+pub fn Moved(p: view Program, shapes: view shape.Shapes, t: view I64, now: view I64, old: view I64) -> Bool with no_io {
+    if not shapes.All[t].Drop {
+        return false;
+    }
+    if shapes.All[t].Close and raw.GetU8(now, 0) == 0 {
+        return raw.GetU8(old, 0) != 0;
+    }
+    match p.Types[t] {
+        TyDef.String => {
+            return AllZero(now, 24) and not AllZero(old, 24);
+        },
+        TyDef.Array(e, n) => {
+            for i in 0..<I64(n) {
+                if Moved(p, shapes, e, now + i * shapes.All[e].Size, old + i * shapes.All[e].Size) {
+                    return true;
+                }
+            }
+        },
+        TyDef.Struct(_, fields, _) => {
+            for i in 0..<fields.Len() {
+                if Moved(p, shapes, fields[i].Type, now + shapes.All[t].Offs[0][i], old + shapes.All[t].Offs[0][i]) {
+                    return true;
+                }
+            }
+        },
+        TyDef.Closure(_, caps) => {
+            for i in 0..<caps.Len() {
+                if not caps[i].Ref and Moved(p, shapes, caps[i].Type, now + shapes.All[t].Offs[0][i], old + shapes.All[t].Offs[0][i]) {
+                    return true;
+                }
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            let v = shapes.TagOf(t, now);
+            for i in 0..<cases[v].Parts.Len() {
+                if Moved(p, shapes, cases[v].Parts[i], now + shapes.All[t].Offs[v][i], old + shapes.All[t].Offs[v][i]) {
+                    return true;
+                }
+            }
+        },
+        _ => {
+            return raw.GetI64(now, 0) == 0 and raw.GetI64(old, 0) != 0;
+        }
+    }
+    return false;
+}
+
+fn AllZero(at: view I64, n: view I64) -> Bool {
+    for i in 0..<n / 8 {
+        if raw.GetI64(at, i * 8) != 0 {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Deja abiertos los recursos que lleva dentro el valor de `at` cuando se cierre lo demás.
+pub fn Spare(p: view Program, code: view Code, shapes: view shape.Shapes, t: view I64, at: view I64) with no_io {
+    if not shapes.All[t].Drop {
+        return;
+    }
+    match p.Types[t] {
+        TyDef.Resource(name) => {
+            if raw.GetI64(at, 0) != 0 {
+                raw.Spare(name, at);
+            }
+        },
+        TyDef.List(e) => {
+            Each(p, code, shapes, e, raw.GetI64(at, 0), raw.GetI64(at, 8));
+        },
+        TyDef.Array(e, n) => {
+            Each(p, code, shapes, e, at, I64(n));
+        },
+        TyDef.Raw(e) => {
+            let from = raw.GetI64(at, 0);
+            if from == 0 or not shapes.All[e].Drop {
+                return;
+            }
+            let n = raw.GetI64(at, 8);
+            Each(p, code, shapes, e, from, n);
+            let args = raw.New(32);
+            raw.PutI64(args, 0, at);
+            raw.Call(raw.Find("raw_loose"), args + 24, args);
+            if raw.GetU8(args, 24) != 0 {
+                for i in n..<raw.GetI64(at, 16) {
+                    raw.PutI64(args, 0, at);
+                    raw.PutI64(args, 16, i);
+                    raw.Call(raw.Find("raw_has"), args + 24, args);
+                    if raw.GetU8(args, 24) != 0 {
+                        Spare(p, code, shapes, e, from + i * shapes.All[e].Size);
+                    }
+                }
+            }
+            raw.Free(args);
+        },
+        TyDef.Struct(_, fields, _) => {
+            for i in 0..<fields.Len() {
+                Spare(p, code, shapes, fields[i].Type, at + shapes.All[t].Offs[0][i]);
+            }
+        },
+        TyDef.Closure(_, caps) => {
+            for i in 0..<caps.Len() {
+                if not caps[i].Ref {
+                    Spare(p, code, shapes, caps[i].Type, at + shapes.All[t].Offs[0][i]);
+                }
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            let v = shapes.TagOf(t, at);
+            for i in 0..<cases[v].Parts.Len() {
+                Spare(p, code, shapes, cases[v].Parts[i], at + shapes.All[t].Offs[v][i]);
+            }
+        },
+        TyDef.Shared(e) => {
+            if raw.GetI64(at, 0) != 0 {
+                Spare(p, code, shapes, e, raw.GetI64(at, 0) + 8);
+            }
+        },
+        TyDef.Common(e) => {
+            if raw.GetI64(at, 0) != 0 {
+                Spare(p, code, shapes, e, raw.GetI64(at, 0) + 16);
+            }
+        },
+        TyDef.Gen(_, _) => {
+            let s = raw.GetI64(at, 0);
+            if s == 0 {
+                return;
+            }
+            let made = code.Funcs[raw.GetI64(s, vm.Lead + 24)];
+            let there = p.LaidAs(made.Func, made.Kept);
+            for i in 0..<there.Len() {
+                let l = p.Funcs[made.Func].Locals[i];
+                if not l.IsRef {
+                    Spare(p, code, shapes, l.Type, turn.Spot(p, made, there, s + vm.Lead, i));
+                }
+            }
+        },
+        _ => {}
+    }
+}
+
+fn Each(p: view Program, code: view Code, shapes: view shape.Shapes, e: view I64, from: view I64, n: view I64) {
+    if shapes.All[e].Drop {
+        for i in 0..<n {
+            Spare(p, code, shapes, e, from + i * shapes.All[e].Size);
+        }
+    }
+}

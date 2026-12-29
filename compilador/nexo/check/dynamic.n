@@ -37,9 +37,11 @@ pub struct Maker {
     pub Why: String;
 }
 
+// `Key`: en la consola, un nombre que vale de un programa de la sesión al siguiente. Con el tipo a -1 no está en este.
 pub struct Variant {
     pub Type: I64;
     pub At: Loc;
+    pub Key: String;
 }
 
 pub struct Pending {
@@ -54,10 +56,12 @@ pub struct Dyns {
     pub Made: List<Maker>;
     pub Pending: List<Pending>;
     pub Ready: Bool;
+    // En la consola: qué número tenía ya cada tipo guardado en un `dyn`, por sus nombres.
+    pub Order: Map<String, List<String>>;
 }
 
 pub fn NewDyns() -> Dyns with no_io {
-    return Dyns(NewMap(), [], [], false);
+    return Dyns(NewMap(), [], [], false, NewMap());
 }
 
 fn Rank(b: view RBound) -> I64 {
@@ -339,16 +343,148 @@ pub fn VariantOf(c: edit Checker, d: view I64, given: view I64, at: view Loc) ->
             return i;
         }
     }
+    if c.Cells {
+        return OldVariant(edit c, d, t, at);
+    }
     edit c.Dyns.Variants.EditOr(d, [], fn(v: edit List<Variant>) {
-        edit v.Push(Variant(t, at));
+        edit v.Push(Variant(t, at, ""));
     });
     return all.Len();
+}
+
+// Lo mismo en la consola: puede haber valores vivos con los números de antes.
+fn OldVariant(c: edit Checker, d: view I64, t: view I64, at: view Loc) -> I64 {
+    let key = KeyOf(c, t);
+    if not c.Dyns.Variants.Has(d) {
+        var all: List<Variant> = [];
+        for k in c.Dyns.Order.GetOr(KeyOf(c, d), []) {
+            edit all.Push(Variant(-1, at, k));
+        }
+        edit c.Dyns.Variants.Set(d, all);
+    }
+    var all = c.Dyns.Variants.GetOr(d, []);
+    var i = 0;
+    while i < all.Len() and (all[i].Type >= 0 or all[i].Key != key) {
+        i += 1;
+    }
+    if i < all.Len() {
+        all[i] = Variant(t, at, key);
+    } else {
+        edit all.Push(Variant(t, at, key));
+    }
+    edit c.Dyns.Variants.Set(d, all);
+    return i;
+}
+
+// Los `dyn` de una sesión, cada uno con su nombre y los de sus tipos, por orden.
+pub struct Row {
+    pub Type: I64;
+    pub Key: String;
+    pub All: List<String>;
+}
+
+pub fn Rows(c: view Checker) -> List<Row> with no_io {
+    var out: List<Row> = [];
+    for e in c.Dyns.Variants.Entries() {
+        var all: List<String> = [];
+        for v in e.Value {
+            edit all.Push(v.Key);
+        }
+        edit out.Push(Row(e.Key, KeyOf(c, e.Key), move all));
+    }
+    return out;
+}
+
+// El módulo `m`, de forma que no cambie al escribir más.
+fn Home(c: view Checker, m: view I64) -> String {
+    var n = 0;
+    var k = m;
+    while c.Modules[k].Parent >= 0 {
+        k = c.Modules[k].Parent;
+    }
+    while k >= 0 and c.Modules[k].Cell {
+        n += 1;
+        k = c.Modules[k].Before;
+    }
+    return "{n}:{c.Modules[m].Name}";
+}
+
+fn Keys(c: view Checker, ts: view List<I64>) -> String {
+    var out: List<String> = [];
+    for t in ts {
+        edit out.Push(KeyOf(c, t));
+    }
+    return Joined(out, ",");
+}
+
+fn KeyOf(c: view Checker, t: view I64) -> String {
+    match c.Types.All[t] {
+        Ty.List(e) => {
+            return "[{KeyOf(c, e)}]";
+        },
+        Ty.Adt(a, args) => {
+            return "{c.Adts[a].Decl.Value.Name.Name}#{Home(c, c.Adts[a].Module)}<{Keys(c, args)}>";
+        },
+        Ty.Closure(i) => {
+            let f = c.Closures[i].Func;
+            var at = Loc(0, 0, 0);
+            if f >= 0 and not c.Funcs[f].IsEmpty() and not c.Funcs[f][0].Locs.IsEmpty() {
+                at = c.Funcs[f][0].Locs[0];
+            }
+            var home = "";
+            for m in 0..<c.Modules.Len() {
+                if c.Modules[m].File == at.File {
+                    home = Home(c, m);
+                }
+            }
+            var caps: List<I64> = [];
+            for x in c.Closures[i].Caps {
+                edit caps.Push(x.Type);
+            }
+            return "fn@{home}:{at.Start}({Keys(c, caps)})";
+        },
+        Ty.Gen(f, _) => {
+            for e in c.Instances.Entries() {
+                if e.Value == f {
+                    let d = c.Fns[e.Key.Fn];
+                    return "gen {Home(c, d.Module)}:{d.Decl.Value.Name.Span.Start}<{Keys(c, e.Key.Args)}>";
+                }
+            }
+            return "gen";
+        },
+        Ty.Dyn(bs) => {
+            var parts: List<String> = [];
+            for b in bs {
+                match b {
+                    RBound.Trait(tr, args, fixed) => {
+                        var all = args;
+                        for x in fixed {
+                            edit all.Push(x.Type);
+                        }
+                        edit parts.Push("{c.Traits[tr].Name}#{Home(c, c.Traits[tr].Module)}<{Keys(c, all)}>");
+                    },
+                    RBound.Call(r) => {
+                        var all = [r.Ret];
+                        for x in r.Params {
+                            edit all.Push(x.Type);
+                        }
+                        edit parts.Push("fn({Keys(c, all)})");
+                    },
+                    _ => {}
+                }
+            }
+            return "{c.Name(t)}({Joined(parts, ";")})";
+        },
+        _ => {
+            return c.Name(t);
+        }
+    }
 }
 
 pub fn Variants(c: view Checker, d: view I64) -> List<I64> with no_io {
     var out: List<I64> = [];
     for v in c.Dyns.Variants.GetOr(d, []) {
-        edit out.Push(v.Type);
+        edit out.Push(if v.Type < 0 then types.Unit else v.Type);
     }
     return out;
 }
@@ -390,7 +526,9 @@ pub fn CheckSize(c: edit Checker) with no_io {
     var all: List<Into> = [];
     for e in c.Dyns.Variants.Entries() {
         for v in e.Value {
-            edit all.Push(Into(e.Key, v.Type, v.At));
+            if v.Type >= 0 {
+                edit all.Push(Into(e.Key, v.Type, v.At));
+            }
         }
     }
     edit all.SortBy(fn(x: view Into) -> List<I64> {

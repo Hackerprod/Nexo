@@ -1,0 +1,274 @@
+// El cuerpo de una sesión de consola: todas sus entradas, una detrás de otra, como si fueran el cuerpo de una sola función. Así lo que se movió, se
+// prestó o se tapó en una entrada cuenta en las siguientes sin reglas nuevas. Cada entrada acaba en una pausa, `Yield(())`: `session.n` ejecuta solo
+// lo que hay detrás de la última.
+use package.ast.{Calls, Expr, ExprKind, Span, Stmt, StmtKind};
+use package.check;
+use package.check.{Checker, Item};
+use package.check.loans;
+use package.check.lower;
+use package.check.lower.Lower;
+use package.check.own;
+use package.diag.Diag;
+use package.ir;
+use package.ir.{At, Bin, Func, Inst, Loc, Opnd, Place, Proj, Value};
+use package.types;
+use package.types.Cap;
+use extension package.check.lower.Lower;
+
+// Las sentencias de una entrada. `Shows`: la última es una expresión cuyo valor se enseña. `Lost`: las variables, por su orden en la sesión, que
+// quedaron a medias al fallar.
+pub struct Said {
+    pub Module: I64;
+    pub Stmts: List<Stmt>;
+    pub Shows: Bool;
+    pub Lost: List<I64>;
+}
+
+// Qué se quiere saber de la última entrada.
+@derive(PartialEq)
+pub enum Ask {
+    Run,
+    Type,
+    Effects
+}
+
+// De qué se habla en `:type`, `:effects` y `:cost`.
+pub enum Subject {
+    Nothing,
+    Value(I64),
+    Fn(I64)
+}
+
+pub struct Kept {
+    pub Name: String;
+    pub Local: I64;
+    pub Type: I64;
+}
+
+// `Vars`: todas las variables, en orden, también las tapadas por otra. `Before`: cuántas había antes de la última entrada.
+pub struct Body {
+    pub Func: Func;
+    pub Vars: List<Kept>;
+    pub Before: I64;
+    pub Subject: Subject;
+}
+
+pub fn LowerSession(c: edit Checker, said: view List<Said>, ask: view Ask) -> Result<Body, Diag> with no_io {
+    var l = lower.Empty(c, said[0].Module);
+    l.ret = types.Unit;
+    var before = 0;
+    var subject = Subject.Nothing;
+    for i in 0..<said.Len() {
+        let last = i + 1 == said.Len();
+        l.module = said[i].Module;
+        l.file = c.Modules[l.module].File;
+        l.session = l.cleanup.Len();
+        l.blockVars = l.vars.Len();
+        // Una entrada que falló y las anteriores no se vuelven a ejecutar, así que nada queda muerto detrás.
+        l.dead = false;
+        subject = Subject.Nothing;
+        if last {
+            before = l.vars.Len();
+            // Lo que se dijo de los nombres de antes ya no hace falta.
+            l.facts.Names = [];
+        }
+        let n = said[i].Stmts.Len() - (if said[i].Shows then 1 else 0);
+        for k in 0..<n {
+            edit l.Stmt(edit c, said[i].Stmts[k])?;
+        }
+        if said[i].Shows {
+            match said[i].Stmts[n].Kind {
+                StmtKind.Expr(x) => {
+                    l.at = said[i].Stmts[n].Span;
+                    subject = edit l.Show(edit c, x, if last then ask else Ask.Run)?;
+                },
+                _ => {}
+            }
+        }
+        edit l.Lose(said[i].Lost);
+        let end = U32(c.Files[I64(l.file)].Text.ByteLen());
+        l.at = Span(end, end);
+        edit l.Put(Inst.Yield(Opnd.Const(Value.Unit)));
+    }
+    edit l.DropsTo(0);
+    edit l.Put(Inst.Ret(Opnd.Const(Value.Unit)));
+    var vars: List<Kept> = [];
+    for v in l.vars {
+        edit vars.Push(Kept(v.name, v.local, v.Type));
+    }
+    let f = Func("la sesión", 0, types.Unit, l.locals, l.code, l.locs, -1, -1, -1);
+    match l.huge {
+        Some(at) => {
+            return Err(c.Diag(l.module, at, "NX-E0003", "el tipo de este valor es demasiado grande"));
+        },
+        None => {}
+    }
+    own.Check(f, l.facts.Names)?;
+    Drop(loans.Check(edit c, f, l.facts)?);
+    return Ok(Body(f, vars, before, subject));
+}
+
+extend Lower {
+    // Enseña el valor y su tipo. Los que no dicen nada, `()` y `Ok(())`, no se enseñan, y el error de algo que no da nada más se cuenta como si
+    // llevara `?`: así, `Main()` acaba igual que con `nexo run`.
+    fn Show(self: edit, c: edit Checker, e: view Expr, ask: view Ask) -> Result<Subject, Diag> {
+        if ask != Ask.Run {
+            // De una función se dice lo suyo, sin elegir sus tipos.
+            let f = match e.Kind {
+                ExprKind.Generic(f, _) => {
+                    value: f[0];
+                },
+                _ => {
+                    value: e;
+                }
+            };
+            match self.PathItem(edit c, f)? {
+                Item.Fn(k) => {
+                    if ask == Ask.Type or c.Fns[k].Decl.Value.Body.IsSome() {
+                        return Ok(Subject.Fn(k));
+                    }
+                },
+                _ => {}
+            }
+        }
+        let cm = self.cleanup.Len();
+        let bm = self.borrows.Len();
+        let v = edit self.Expr(edit c, e, -1)?;
+        edit self.Dropped(c, e);
+        let t = v.Type;
+        if ask == Ask.Run and lower.tasks.IsFuture(c, t) {
+            return Err(self.Bad(e.Span, "NX-E0114", "esto prepara un trabajo `async` y nadie lo hace").With("con `use std.task`: `task.Run(F())`"));
+        }
+        if ask == Ask.Run and t != types.Never and t != types.Unit {
+            let args = c.Types.Args(t);
+            let quiet = c.Types.Adt(t) == c.Result and args[0] == types.Unit;
+            let from = match v.k {
+                lower.Vk.Tmp(l) => {
+                    value: l;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            let fails = quiet and from >= 0 and edit c.HasCap(args[1], Cap.Format);
+            let p = edit self.ToPlace(edit c, v);
+            self.at = e.Span;
+            var skip = -1;
+            if quiet {
+                let tag = edit self.Tmp(edit c, types.Signed);
+                let q = edit self.Tmp(edit c, types.Boolean);
+                edit self.Put(Inst.Tag(tag, p));
+                edit self.Put(Inst.Bin(q, Bin.Eq, Opnd.Local(tag), lower.IntVal(1), types.Signed));
+                skip = edit self.BrFalse(Opnd.Local(q));
+            }
+            if fails {
+                let mark = self.session;
+                edit self.StopEntry(edit c, from, 1, args[1], e.Span, mark)?;
+                edit self.Patch(skip);
+                edit self.EndTemps(cm);
+                edit self.CutBorrows(bm);
+                return Ok(Subject.Value(t));
+            }
+            let name = c.Name(t);
+            let kind = edit self.OwnedTmp(edit c, types.Text);
+            let line = edit self.OwnedTmp(edit c, types.Text);
+            if c.Types.Closure(t) >= 0 {
+                edit self.Put(Inst.Const(line, Value.Str(name)));
+            } else {
+                let text = edit self.OwnedTmp(edit c, types.Text);
+                edit self.Put(Inst.Format(text, p));
+                edit self.Put(Inst.Const(kind, Value.Str(" : {name}")));
+                edit self.Put(Inst.Concat(line, [At(text), At(kind)]));
+            }
+            edit self.Put(Inst.Print(At(line)));
+            if skip >= 0 {
+                edit self.Patch(skip);
+            }
+        }
+        edit self.EndTemps(cm);
+        edit self.CutBorrows(bm);
+        return Ok(Subject.Value(t));
+    }
+    // Lo que quedó a medias no se puede volver a nombrar, ni la closure que lo tenía prestado.
+    fn Lose(self: edit, which: view List<I64>) {
+        for k in which {
+            edit self.lost.Push(self.vars[k].local);
+        }
+        var more = true;
+        while more {
+            more = false;
+            for x in self.owned {
+                if self.lost.Contains(x.borrow.place.Base) and not self.lost.Contains(x.owner) {
+                    edit self.lost.Push(x.owner);
+                    more = true;
+                }
+            }
+        }
+        edit self.released.Append(self.lost);
+    }
+    // `?` fuera de una función: el fallo se enseña y la entrada acaba ahí, como acabaría `Main`. `t`: el tipo del error, o -1 si es un `None`.
+    pub fn StopEntry(self: edit, c: edit Checker, l: view I64, bad: view I64, t: view I64, s: view Span, mark: view I64) -> Result<(), Diag> with no_io {
+        var out = Opnd.Const(Value.Str("no hay ningún valor: es `None`"));
+        if t >= 0 {
+            self.NeedCap(edit c, t, Cap.Format, s)?;
+            let x = edit self.Tmp(edit c, t);
+            edit self.Put(Inst.Take(x, Place(l, [Proj.Payload(bad, 0)])));
+            // Un código de la biblioteca se explica al mostrarlo.
+            out = Opnd.Local(x);
+            if t != types.Signed and t != types.Text {
+                let text = edit self.Tmp(edit c, types.Text);
+                edit self.Put(Inst.Format(text, At(x)));
+                if self.NeedsDrop(edit c, t) {
+                    edit self.Put(Inst.Drop(At(x)));
+                }
+                out = Opnd.Local(text);
+            }
+        }
+        edit self.DropsTo(mark);
+        edit self.Put(Inst.Yield(out));
+        edit self.Put(Inst.Ret(Opnd.Const(Value.Unit)));
+        return Ok(());
+    }
+    // Al soltar una closure con `Drop(f)` termina lo que tenía prestado, hasta el final de este bloque.
+    pub fn Dropped(self: edit, c: view Checker, e: view Expr) with no_io {
+        if self.owned.IsEmpty() {
+            return;
+        }
+        match e.Kind {
+            ExprKind.Call(f, args) => {
+                if lower.NameIn(f[0]) != "Drop" or args.Len() != 1 or c.Head(self.module, "Drop") != Item.Nothing {
+                    return;
+                }
+                let n = match args[0].Value.Kind {
+                    ExprKind.Access(_, x) => {
+                        value: lower.NameIn(x[0]);
+                    },
+                    _ => {
+                        value: lower.NameIn(args[0].Value);
+                    }
+                };
+                let k = self.Var(n);
+                if k >= 0 {
+                    edit self.released.Push(self.vars[k].local);
+                }
+            },
+            _ => {}
+        }
+    }
+    // La variable `l` se entrega: lo que tenía prestado sigue prestado, ahora por el valor que sale de aquí.
+    pub fn Handed(self: edit, l: view I64) with no_io {
+        if self.released.Contains(l) {
+            return;
+        }
+        var any = false;
+        for x in self.owned {
+            if x.owner == l {
+                edit self.borrows.Push(x.borrow);
+                any = true;
+            }
+        }
+        if any {
+            edit self.released.Push(l);
+        }
+    }
+}

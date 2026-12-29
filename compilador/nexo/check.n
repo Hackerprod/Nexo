@@ -79,11 +79,21 @@ pub struct Module {
     pub Said: Option<Said>;
     // De la raíz de un paquete: con qué nombre ve a los otros, y el módulo de cada uno.
     pub Deps: List<project.Link>;
+    // Una entrada de la consola: la anterior, o -1, y lo que declara. Todas son un mismo módulo repartido en el tiempo.
+    pub Cell: Bool;
+    pub Before: I64;
+    pub Wrote: List<String>;
 }
 
 pub struct Said {
     pub At: ir.Loc;
     pub Links: List<String>;
+}
+
+// Una entrada de la consola: su módulo y lo que dice.
+pub struct Cell {
+    pub Module: I64;
+    pub Entry: parse.Entry;
 }
 
 // La raíz de un paquete y lo que dice su `nexo.toml`.
@@ -467,6 +477,8 @@ pub struct Checker {
     pub Expanding: Bool;
     pub Expanded: List<derive.Expansion>;
     pub Notes: notes.Notes;
+    // Es una sesión de la consola: hay módulos que son una entrada.
+    pub Cells: Bool;
 }
 
 // Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
@@ -507,7 +519,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked(), false, [], notes.NoNotes());
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked(), false, [], notes.NoNotes(), false);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -638,6 +650,34 @@ pub fn IsLiteral(e: view Expr) -> Bool with no_io {
     }
 }
 
+// El nombre que declara, si declara uno.
+pub fn Declares(d: view Decl) -> List<String> with no_io {
+    return match d {
+        Decl.Fn(f) => {
+            value: [f.Name.Name];
+        },
+        Decl.Adt(a) => {
+            value: [a.Name.Name];
+        },
+        Decl.Const(n, _, _, _) or Decl.Alias(n, _, _) or Decl.Trait(n, _, _, _) => {
+            value: [n.Name];
+        },
+        _ => {
+            value: [];
+        }
+    };
+}
+
+// ¿Hace falta `std.task` para lo que dice este archivo?
+fn Tasks(toks: view List<lex.Token>) -> Bool {
+    for t in toks {
+        if t.Tok == lex.Tok.Kw("async") or t.Tok == lex.Tok.Name("TaskHandle") or t.Tok == lex.Tok.Name("TaskOutcome") {
+            return true;
+        }
+    }
+    return false;
+}
+
 extend Checker {
     pub fn Diag(self: view, m: view I64, s: view Span, code: view String, msg: view String) -> Diag with no_io {
         return Diag(self.Modules[m].File, s.Start, s.End, code, msg, None);
@@ -656,13 +696,11 @@ extend Checker {
         let file = U32(self.Files.Len());
         edit self.Files.Push(Source(path, src));
         let id = self.Modules.Len();
-        edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false, None, []));
+        edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false, None, [], false, -1, []));
         match lex.LexAll(file, src) {
             Ok(move toks) => {
-                for t in toks {
-                    if t.Tok == lex.Tok.Kw("async") or t.Tok == lex.Tok.Name("TaskHandle") or t.Tok == lex.Tok.Name("TaskOutcome") {
-                        self.tasks = true;
-                    }
+                if Tasks(toks) {
+                    self.tasks = true;
                 }
                 let p = parse.ParseAll(file, move toks);
                 edit self.Errors.Append(p.Bad);
@@ -679,6 +717,37 @@ extend Checker {
         }
         times.Back(before);
         return id;
+    }
+    // Una entrada de la consola, que ve lo de `before`.
+    pub fn NewCell(self: edit, name: view String, before: view I64, text: view String) -> Result<Cell, Diag> with no_io {
+        self.Cells = true;
+        var none: List<ModDecl> = [];
+        let id = edit self.NewModule(name, -1, name, "", edit none);
+        self.Modules[id].Cell = true;
+        self.Modules[id].Before = before;
+        let file = self.Modules[id].File;
+        self.Files[I64(file)].Text = text;
+        let toks = match lex.LexAll(file, text) {
+            Ok(move toks) => {
+                value: move toks;
+            },
+            Err(bad) => {
+                return Err(bad[0]);
+            }
+        };
+        if Tasks(toks) {
+            self.tasks = true;
+        }
+        let e = parse.ParseEntry(file, move toks)?;
+        for g in e.Gaps {
+            edit self.Gaps.Push(MissingContract(id, g));
+        }
+        for d in e.Decls {
+            for n in Declares(d) {
+                edit self.Modules[id].Wrote.Push(n);
+            }
+        }
+        return Ok(Cell(id, move e));
     }
     pub fn StdModule(self: view, name: view String) -> I64 with no_io {
         let full = "std.{name}";
@@ -778,7 +847,7 @@ extend Checker {
         return edit self.Define(move decls);
     }
     // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
-    fn LoadChildren(self: edit, m: view I64, path: view String, decls: edit List<ModDecl>) -> Result<(), Diag> {
+    pub fn LoadChildren(self: edit, m: view I64, path: view String, decls: edit List<ModDecl>) -> Result<(), Diag> with unrestricted {
         let dir = if self.Modules[m].Parent < 0 then project.Folder(path) else (path.SliceBytes(0, path.ByteLen() - 2)).Or(path);
         var mods: List<Decl> = [];
         for d in decls {
@@ -854,7 +923,7 @@ extend Checker {
         return d;
     }
     // Carga las dependencias del paquete en que está el módulo raíz `m`. Van todas, se usen o no: un `impl` cuenta aunque nadie importe su módulo.
-    fn LoadPackages(self: edit, m: view I64, path: view String, g: view List<Package>, decls: edit List<ModDecl>) -> Result<(), Diag> {
+    pub fn LoadPackages(self: edit, m: view I64, path: view String, g: view List<Package>, decls: edit List<ModDecl>) -> Result<(), Diag> with unrestricted {
         var roots = Nones(g.Len());
         // Primero lo que no depende de nadie: un choque se señala en quien llega después.
         var left = g.Len() - 1;
@@ -905,6 +974,19 @@ extend Checker {
         return Ok(());
     }
     fn LoadPackage(self: edit, p: view Package, decls: edit List<ModDecl>) -> Result<I64, Diag> {
+        // En la consola lo pudo cargar una entrada anterior.
+        let homes = if self.Cells then self.Homes else [];
+        for h in homes {
+            if self.Modules[h.Module].Cell {
+                continue;
+            }
+            if h.Package.Id == p.Id {
+                return Ok(h.Module);
+            }
+            if h.Package.Name == p.Name {
+                return Err(edit self.Adopt(project.Rejected(p.Root, "", Diag(0, 0, 0, "NX-E1311", "ya hay otro paquete `{p.Name}`, el de {h.Package.Dir}", None))));
+            }
+        }
         let text = match self.Read(p.Root) {
             Ok(t) => {
                 value: t;
@@ -973,7 +1055,7 @@ extend Checker {
         }
         return Ok(());
     }
-    fn Define(self: edit, given: move List<ModDecl>) -> Result<(), Diag> {
+    pub fn Define(self: edit, given: move List<ModDecl>) -> Result<(), Diag> with no_io {
         var decls = move given;
         self.Physical = false;
         self.Dyns.Ready = false;
@@ -1535,7 +1617,10 @@ extend Checker {
 
     // Paquete de un módulo: su raíz. Toda la biblioteca es uno solo.
     pub fn Package(self: view, m: view I64) -> I64 with no_io {
-        let top = self.Top(m);
+        var top = self.Top(m);
+        while self.Modules[top].Before >= 0 {
+            top = self.Modules[top].Before;
+        }
         return if self.Modules[top].Name.StartsWith("std.") then Prelude else top;
     }
     fn Top(self: view, from: view I64) -> I64 {
@@ -1550,12 +1635,52 @@ extend Checker {
     }
     // Lo que `m` llama `n`, sin contar lo que todo programa ve.
     pub fn ItemOf(self: view, m: view I64, n: view String) -> Named with no_io {
-        return match self.Modules[m].Items.Get(n) {
-            Some(x) => {
-                value: x;
+        var k = m;
+        while k >= 0 {
+            match self.Modules[k].Items.Get(n) {
+                Some(x) => {
+                    return x;
+                },
+                None => {}
+            }
+            k = self.Modules[k].Before;
+        }
+        return Named(Item.Nothing, Vis.All);
+    }
+    // ¿Declaró ya `n` la entrada `m` de la consola, o una anterior?
+    pub fn Wrote(self: view, m: view I64, n: view String) -> Bool with no_io {
+        var k = m;
+        while k >= 0 {
+            if self.Modules[k].Wrote.Contains(n) {
+                return true;
+            }
+            k = self.Modules[k].Before;
+        }
+        return false;
+    }
+    fn SameModule(self: view, a: view I64, b: view I64) -> Bool {
+        return a == b or self.Modules[a].Cell and self.Modules[b].Cell;
+    }
+    // ¿Se escribió `k` en la consola después que `m`? Entonces `m` sigue como estaba y no lo ve.
+    fn Later(self: view, m: view I64, k: view I64) -> Bool {
+        if not self.Cells {
+            return false;
+        }
+        let a = self.Top(m);
+        let b = self.Top(k);
+        return b > a and self.Modules[a].Cell and self.Modules[b].Cell;
+    }
+    // En la consola, un trait que otro posterior con su nombre ha tapado.
+    fn Hidden(self: view, m: view I64, tr: view I64) -> Bool {
+        if not self.Modules[m].Cell or not self.Modules[self.Traits[tr].Module].Cell {
+            return false;
+        }
+        return match self.ItemOf(m, self.Traits[tr].Name).Item {
+            Item.Trait(x) => {
+                value: x > tr;
             },
-            None => {
-                value: Named(Item.Nothing, Vis.All);
+            _ => {
+                value: false;
             }
         };
     }
@@ -1575,7 +1700,7 @@ extend Checker {
             if m == outer {
                 return true;
             }
-            m = self.Modules[m].Parent;
+            m = if self.Modules[m].Cell then self.Modules[m].Before else self.Modules[m].Parent;
         }
         return false;
     }
@@ -1606,6 +1731,9 @@ extend Checker {
         let to = self.Top(k);
         let from = self.Top(m);
         let rest = self.Modules[k].Name.RemovePrefix(self.Modules[to].Name);
+        if self.Modules[to].Cell {
+            return self.Modules[k].Name;
+        }
         if from == to {
             return "package{rest}";
         }
@@ -1822,10 +1950,14 @@ extend Checker {
             _ => {}
         }
         let low = n.Name.ToLower();
-        for k in self.Modules[m].Items.Keys() {
-            if k.ToLower() == low {
-                return d.With("¿querías decir `{k}`?");
+        var near = m;
+        while near >= 0 {
+            for k in self.Modules[near].Items.Keys() {
+                if k.ToLower() == low {
+                    return d.With("¿querías decir `{k}`?");
+                }
             }
+            near = self.Modules[near].Before;
         }
         for e in self.Modules[Prelude].Items.Entries() {
             if e.Value.Public.IsAll() and e.Key.ToLower() == low {
@@ -1855,7 +1987,7 @@ extend Checker {
                 continue;
             }
             for n in x.Fns.Keys() {
-                let f = self.StaticMethod(a, n);
+                let f = self.StaticMethod(m, a, n);
                 if f.Fn >= 0 and self.OpenTo(self.Fns[f.Fn].Decl.Value.Public, m, self.Adts[a].Module) {
                     edit out.Push(n);
                 }
@@ -1872,7 +2004,7 @@ extend Checker {
         var out: List<String> = [];
         for i in 0..<self.Methods.Len() {
             let k = self.Methods[i].Module;
-            if self.Methods[i].Trait >= 0 or not self.Inherent(i) and k != m and not self.Activates(m, i) {
+            if self.Methods[i].Trait >= 0 or self.Later(m, k) or not self.Inherent(i) and not self.SameModule(k, m) and not self.Activates(m, i) {
                 continue;
             }
             for e in self.Methods[i].Fns.Entries() {
@@ -1894,7 +2026,7 @@ extend Checker {
     pub fn Makers(self: view, m: view I64, a: view I64) -> List<String> with no_io {
         var out: List<String> = [];
         for x in self.Methods {
-            if x.Trait >= 0 or self.Types.Adt(x.Type) != a {
+            if x.Trait >= 0 or self.Types.Adt(x.Type) != a or self.Later(m, x.Module) {
                 continue;
             }
             for e in x.Fns.Entries() {
@@ -1924,12 +2056,12 @@ extend Checker {
         }
         return Joined(out, ", ");
     }
-    // Función sin `self` declarada en un `extend` del tipo `a`: `Tipo.Crear()`.
-    pub fn StaticMethod(self: view, a: view I64, n: view String) -> Static with no_io {
+    // Función sin `self` declarada en un `extend` del tipo `a`, vista desde `from`: `Tipo.Crear()`.
+    pub fn StaticMethod(self: view, from: view I64, a: view I64, n: view String) -> Static with no_io {
         var best = -1;
         var out = Static(-1, -1, -1);
         for x in self.Methods {
-            if self.Types.Adt(x.Type) != a or x.Module <= best {
+            if self.Types.Adt(x.Type) != a or x.Module <= best or self.Later(from, x.Module) {
                 continue;
             }
             match x.Fns.Get(n) {
@@ -2686,13 +2818,17 @@ extend Checker {
     // ¿Está el `extend` junto a su tipo? Entonces vale en todas partes.
     fn Inherent(self: view, i: view I64) -> Bool {
         let a = self.Types.Adt(self.Methods[i].Type);
-        return self.Methods[i].Trait < 0 and self.Methods[i].Module == (if a >= 0 then self.Adts[a].Module else Prelude);
+        return self.Methods[i].Trait < 0 and self.SameModule(self.Methods[i].Module, if a >= 0 then self.Adts[a].Module else Prelude);
     }
     fn Activates(self: view, m: view I64, i: view I64) -> Bool {
-        for x in self.active[m] {
-            if x.module == self.Methods[i].Module and self.SameHead(x.Type, self.Methods[i].Type) {
-                return true;
+        var k = m;
+        while k >= 0 {
+            for x in self.active[k] {
+                if x.module == self.Methods[i].Module and self.SameHead(x.Type, self.Methods[i].Type) {
+                    return true;
+                }
             }
+            k = self.Modules[k].Before;
         }
         return false;
     }
@@ -2700,12 +2836,12 @@ extend Checker {
         let x = self.Types.Adt(a);
         return a == b or x >= 0 and x == self.Types.Adt(b) or self.Types.IsList(a) and self.Types.IsList(b);
     }
-    // Un método de `extend`, con los argumentos genéricos ya fijados.
-    pub fn OwnMethod(self: view, t: view I64, n: view String) -> Found with no_io {
+    // Un método de `extend` visto desde `m`, con los argumentos genéricos ya fijados.
+    pub fn OwnMethod(self: view, m: view I64, t: view I64, n: view String) -> Found with no_io {
         var best = -1;
         var out = Found(-1, -1, []);
         for i in self.BlocksFor(-1, t) {
-            if not self.Inherent(i) or self.Methods[i].Module <= best {
+            if not self.Inherent(i) or self.Methods[i].Module <= best or self.Later(m, self.Methods[i].Module) {
                 continue;
             }
             let x = self.MethodIn(i, t, n);
@@ -2720,14 +2856,24 @@ extend Checker {
     pub fn Extensions(self: view, m: view I64, t: view I64, n: view String) -> Extended with no_io {
         var out = Extended([], []);
         for i in self.BlocksFor(-1, t) {
-            if self.Inherent(i) {
+            if self.Inherent(i) or self.Later(m, self.Methods[i].Module) {
                 continue;
             }
             let x = self.MethodIn(i, t, n);
             if x.Fn < 0 {
                 continue;
             }
-            if self.Methods[i].Module == m or self.Activates(m, i) {
+            if self.Modules[self.Methods[i].Module].Cell and self.Modules[m].Cell {
+                // En la consola, escribir otra vez el mismo método lo sustituye.
+                var on: List<Found> = [];
+                for y in out.On {
+                    if not self.Modules[self.Methods[y.Block].Module].Cell {
+                        edit on.Push(y);
+                    }
+                }
+                out.On = on;
+            }
+            if self.SameModule(self.Methods[i].Module, m) or self.Activates(m, i) {
                 edit out.On.Push(x);
             } else {
                 edit out.Off.Push(i);
@@ -2761,6 +2907,9 @@ extend Checker {
             return out;
         }
         for tr in self.namedIn.GetOr(n, []) {
+            if self.Cells and (self.Later(m, self.Traits[tr].Module) or self.Hidden(m, tr)) {
+                continue;
+            }
             if self.OpenTo(self.Traits[tr].Public, m, self.Traits[tr].Module) and not (edit self.TraitArgs(t, tr)).IsEmpty() {
                 edit out.Push(tr);
             }

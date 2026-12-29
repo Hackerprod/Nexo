@@ -27,12 +27,14 @@ use package.check.hooks.{Hook};
 use package.check.split;
 use self.raw.{IsLoose, IsTrusted, RawOf};
 use self.tasks.{Crew, IsFuture, Known, SpawnedIn};
+use extension self.cells.Lower;
 use extension self.closures.Lower;
 use extension self.dyns.Lower;
 use extension self.raw.Lower;
 use extension self.tasks.Lower;
 use std.shared.{Shared};
 
+pub mod cells;
 pub mod closures;
 pub mod dyns;
 pub mod raw;
@@ -62,12 +64,18 @@ pub struct Scope {
     vars: I64;
     cleanup: I64;
     borrows: I64;
+    released: I64;
 }
 
 pub struct Borrow {
     place: Place;
     excl: Bool;
     why: String;
+}
+
+pub struct Owned {
+    borrow: Borrow;
+    owner: I64;
 }
 
 struct Loop {
@@ -134,6 +142,7 @@ pub struct Before {
     blockVars: I64;
     depth: I64;
     regions: I64;
+    released: I64;
 }
 
 struct Brief {
@@ -327,6 +336,12 @@ struct Lower {
     marks: List<I64>;
     // El campo por el que pregunta `mem.OffsetOf`.
     wantedField: Option<String>;
+    // En la consola (`cells.n`): qué hay que soltar ya al empezar esta entrada, o -1 fuera de ella. Lo que prestan sus variables y a cuál, las que
+    // ya no lo prestan, y las que se perdieron al fallar una entrada.
+    session: I64;
+    owned: List<Owned>;
+    released: List<I64>;
+    lost: List<I64>;
 }
 
 const lentTo: String = comptime "una closure lo tiene prestado";
@@ -336,8 +351,12 @@ const byMatch: String = comptime "lo está examinando un `match`";
 const unshares: String = comptime "abre con `PrepareUnique` algo compartido, que copia si lo tiene alguien más";
 const intrinsics: List<String> = comptime ["Print", "AssertEq", "Drop", "Fail", "Len", "Push", "Pop", "Next", "HashOf", "Replace", "Swap", "MockOpen", "MockBlockingOpen", "Inspect"];
 
+fn Empty(c: view Checker, module: view I64) -> Lower {
+    return NewLower(c, module, NoEnv());
+}
+
 fn NewLower(c: view Checker, module: view I64, env: view Shared<Generic>) -> Lower {
-    return Lower(module, c.Modules[module].File, env, [], [], [], Span(0, 0), [], 0, [], [], [], [], -1, -1, false, None, false, 0, false, 0, 0, 0, false, [], 0, None, [], [], NewMap(), [], loans.NewFacts(), [], [], None, effects.NewDraft(), [], [], [], [], [], [], -1, false, false, [], [], NewMap(), NewMap(), [], None);
+    return Lower(module, c.Modules[module].File, env, [], [], [], Span(0, 0), [], 0, [], [], [], [], -1, -1, false, None, false, 0, false, 0, 0, 0, false, [], 0, None, [], [], NewMap(), [], loans.NewFacts(), [], [], None, effects.NewDraft(), [], [], [], [], [], [], -1, false, false, [], [], NewMap(), NewMap(), [], None, -1, [], [], []);
 }
 
 fn NoEnv() -> Shared<Generic> {
@@ -2453,7 +2472,7 @@ extend Lower {
     }
     fn PushScope(self: edit) -> Scope {
         edit self.marks.Push(self.vars.Len());
-        return Scope(self.marks.Len() - 1, self.vars.Len(), self.cleanup.Len(), self.borrows.Len());
+        return Scope(self.marks.Len() - 1, self.vars.Len(), self.cleanup.Len(), self.borrows.Len(), self.released.Len());
     }
     fn PopScope(self: edit, s: view Scope) {
         edit self.EndTemps(s.cleanup);
@@ -2464,6 +2483,12 @@ extend Lower {
         }
         edit self.CutVars(s.vars);
         edit self.CutBorrows(s.borrows);
+        edit self.CutReleased(s.released);
+    }
+    fn CutReleased(self: edit, n: view I64) {
+        while self.released.Len() > n {
+            edit self.released.Pop();
+        }
     }
     fn CutMarks(self: edit, n: view I64) {
         while self.marks.Len() > n {
@@ -2750,7 +2775,7 @@ extend Lower {
         let outer = self.blockVars;
         self.blockVars = self.vars.Len();
         for s in b.Stmts {
-            let before = Before(self.vars.Len(), self.cleanup.Len(), self.borrows.Len(), self.loops.Len(), self.targets.Len(), self.blockVars, self.depth, self.regions.Len());
+            let before = Before(self.vars.Len(), self.cleanup.Len(), self.borrows.Len(), self.loops.Len(), self.targets.Len(), self.blockVars, self.depth, self.regions.Len(), self.released.Len());
             let marks = self.marks.Len();
             match edit self.Stmt(edit c, s) {
                 Ok(_) => {},
@@ -2784,6 +2809,9 @@ extend Lower {
     // Un error no impide mirar las sentencias siguientes: así salen todos de una vez. El primero se guarda para devolverlo al final; el
     // código de esta función ya no se usa.
     fn Missed(self: edit, c: edit Checker, e: view Diag) -> Result<(), Diag> {
+        if self.session >= 0 {
+            return Err(e);
+        }
         // Lo que tropieza con algo que ya falló no es otro error.
         let echo = self.tainted and e.Code != "NX-E0101" and (e.Msg.Contains("nada`") or e.Msg.Contains("nada>") or e.Msg.Contains("nada,"));
         self.tainted = true;
@@ -2875,6 +2903,9 @@ extend Lower {
                 }
             },
             StmtKind.Return(e) => {
+                if self.session >= 0 {
+                    return Err(self.Bad(s.Span, "NX-E0002", "`return` sale de una función, y aquí no hay ninguna"));
+                }
                 if self.item >= 0 and e.IsSome() {
                     return Err(self.Bad(s.Span, "NX-E1324", "un generador termina con `return;`, sin valor"));
                 }
@@ -3073,6 +3104,7 @@ extend Lower {
             },
             StmtKind.Expr(e) => {
                 let v = edit self.Expr(edit c, e, -1)?;
+                edit self.Dropped(c, e);
                 let loose = NameIn(e).IsEmpty();
                 if loose and IsFuture(c, v.Type) {
                     return Err(self.Bad(e.Span, "NX-E0114", "esto prepara un trabajo `async` y nadie lo hace").With("espéralo con `await`, o guárdalo con `let` para lanzarlo o esperarlo después"));
@@ -3138,7 +3170,11 @@ extend Lower {
             return Ok(());
         }
         let t = v.Type;
-        if edit c.Lends(t, false) and IsFuture(c, t) {
+        if self.session >= 0 and IsFuture(c, t) {
+            return Err(self.Bad(e.Span, "NX-E0006", "la consola todavía no guarda trabajos `async`").With("hazlo en la misma entrada: `task.Run(F())`"));
+        }
+        let lends = edit c.Lends(t, false);
+        if lends and IsFuture(c, t) {
             self.NoLoose(bm, e.Span)?;
         }
         var l = -1;
@@ -3160,6 +3196,12 @@ extend Lower {
             edit self.Put(Inst.Store(At(l), o));
         }
         edit self.EndTemps(cm);
+        // Fuera de la consola lo lleva `loans.n`.
+        if lends and self.session >= 0 and self.marks.IsEmpty() {
+            for i in bm..<self.borrows.Len() {
+                edit self.owned.Push(Owned(self.borrows[i], l));
+            }
+        }
         edit self.CutBorrows(bm);
         if self.NeedsDrop(edit c, t) {
             edit self.cleanup.Push(l);
@@ -3316,6 +3358,11 @@ extend Lower {
     }
     // Lo que se presta para cambiarlo no se queda abierto mientras otros avanzan.
     fn NoGuards(self: view, c: edit Checker, mark: view I64, s: view Span, what: view String) -> Result<(), Diag> {
+        for x in self.owned {
+            if x.borrow.excl and x.borrow.why != pending and not self.released.Contains(x.owner) {
+                return Err(self.Letting(x, self.Bad(s, "NX-E1204", "`{self.Called(x.borrow.place.Base)}` está prestado para cambiarlo y aquí se para {what}: {x.borrow.why}")));
+            }
+        }
         for i in 0..<mark {
             let b = self.borrows[i];
             if not b.excl or b.why == pending {
@@ -3654,7 +3701,33 @@ extend Lower {
         let j = OnlyIndex(q);
         return not self.apart or i < 0 or j < 0 or i == j;
     }
+    // Lo que tiene prestado una variable de la consola.
+    fn Lends(self: view, p: view Place, reads: view Bool) -> Option<Owned> {
+        for x in self.owned {
+            if (x.borrow.excl or not reads) and not self.released.Contains(x.owner) and self.Clash(x.borrow.place, p) {
+                return Some(x);
+            }
+        }
+        return None;
+    }
+    fn Letting(self: view, x: view Owned, d: view Diag) -> Diag {
+        let n = self.locals[x.owner].Name;
+        return if n.IsSome() then d.With("lo tiene mientras exista `{n.Or("")}`: suéltala antes con `Drop({n.Or("")});`") else d;
+    }
+    fn Intact(self: view, p: view Place, s: view Span) -> Result<(), Diag> {
+        if not self.lost.Contains(p.Base) {
+            return Ok(());
+        }
+        return Err(self.Bad(s, "NX-E0202", "`{self.Called(p.Base)}` se perdió al fallar una entrada anterior").With("vuelve a declararla con `let` o `var`"));
+    }
     fn CanRead(self: view, c: view Checker, p: view Place, s: view Span) -> Result<(), Diag> {
+        self.Intact(p, s)?;
+        match self.Lends(p, true) {
+            Some(x) => {
+                return Err(self.Letting(x, self.Bad(s, "NX-E1105", "`{self.PlaceName(c, p)}` no se puede usar aquí: {x.borrow.why}")));
+            },
+            None => {}
+        }
         for b in self.borrows {
             if b.excl and self.Clash(b.place, p) {
                 return Err(self.Freeing(b, self.Bad(s, "NX-E1105", "`{self.PlaceName(c, p)}` no se puede usar aquí: {b.why}")));
@@ -3668,6 +3741,13 @@ extend Lower {
         return Ok(());
     }
     fn CanWrite(self: view, c: view Checker, p: view Place, s: view Span) -> Result<(), Diag> {
+        self.Intact(p, s)?;
+        match self.Lends(p, false) {
+            Some(x) => {
+                return Err(self.Letting(x, self.Bad(s, "NX-E1105", "`{self.Called(p.Base)}` no se puede modificar ni mover aquí: {x.borrow.why}")));
+            },
+            None => {}
+        }
         for b in self.borrows {
             if self.Clash(b.place, p) {
                 return Err(self.Freeing(b, self.Bad(s, "NX-E1105", "`{self.Called(p.Base)}` no se puede modificar ni mover aquí: {b.why}")));
@@ -3999,7 +4079,7 @@ extend Lower {
     }
     fn NoField(self: view, c: edit Checker, t: view I64, n: view Ident) -> Diag {
         let d = self.Bad(n.Span, "NX-E1402", "`{c.Name(t)}` no tiene un campo `{n.Name}`");
-        if (c.OwnMethod(t, n.Name)).Fn >= 0 or not (edit c.TraitMethods(self.module, t, n.Name)).IsEmpty() {
+        if (c.OwnMethod(self.module, t, n.Name)).Fn >= 0 or not (edit c.TraitMethods(self.module, t, n.Name)).IsEmpty() {
             return d.With("`{n.Name}` es un método: llámalo con `{n.Name}()`");
         }
         if c.IsDyn(t) {
@@ -4683,6 +4763,7 @@ extend Lower {
                         },
                         None => {}
                     }
+                    edit self.Handed(p.Base);
                 }
                 edit self.Put(Inst.Take(l, p));
                 return Ok(TmpVal(v.Type, l));
@@ -5127,7 +5208,7 @@ extend Lower {
     }
 
     fn TryOf(self: edit, c: edit Checker, x: view Expr, e: view Expr, want: view I64) -> Result<Val, Diag> {
-        if self.ret < 0 {
+        if self.ret < 0 and self.session < 0 {
             return Err(self.Bad(e.Span, "NX-E1111", "para usar `?` en una closure, escribe lo que devuelve: `fn() -> Result<…> {{ … }}`"));
         }
         let ra = c.Types.Adt(self.ret);
@@ -5152,7 +5233,7 @@ extend Lower {
         if isRes and ra == c.Result and rs[1] != args[1] {
             return Err(self.Bad(e.Span, "NX-E0102", "este error es `{c.Name(args[1])}` y la función devuelve errores `{c.Name(rs[1])}`").With("conviértelo con `match`"));
         }
-        if ra != a or self.item >= 0 {
+        if (ra != a or self.item >= 0) and self.session < 0 {
             return Err(self.Bad(e.Span, "NX-E0115", "`?` devuelve el fallo, así que la función tiene que devolver `{if isRes then "Result" else "Option"}`").With(if isRes then "declárala `-> Result<(), app.Error>`, con `use std.app`, y acábala con `return Ok(());`; o usa `match`, u `Or(valor)`" else "usa `match`, u `Or(valor)`"));
         }
         let l = match v.k {
@@ -5173,6 +5254,14 @@ extend Lower {
         let good = if isRes then 0 else 1;
         edit self.Put(Inst.Bin(q, Bin.Eq, Opnd.Local(tag), IntVal(good), types.Signed));
         let go = edit self.BrTrue(Opnd.Local(q));
+        if self.session >= 0 {
+            let mark = self.session;
+            edit self.StopEntry(edit c, l, 1 - good, if isRes then args[1] else -1, e.Span, mark)?;
+            edit self.Patch(go);
+            let o = edit self.OwnedTmp(edit c, args[0]);
+            edit self.Put(Inst.Take(o, Place(l, [Proj.Payload(good, 0)])));
+            return Ok(TmpVal(args[0], o));
+        }
         let r = edit self.Tmp(edit c, self.ret);
         var payload: List<Opnd> = [];
         if isRes {
@@ -7291,7 +7380,7 @@ extend Lower {
                     },
                     Item.Adt(a) => {
                         let i = c.Step(self.module, it, n)?;
-                        if i != Item.Nothing or (c.StaticMethod(a, n.Name)).Fn >= 0 {
+                        if i != Item.Nothing or (c.StaticMethod(self.module, a, n.Name)).Fn >= 0 {
                             return Ok(i);
                         }
                         let d = self.Bad(n.Span, "NX-E0101", "`{c.Adts[a].Decl.Value.Name.Name}` no tiene {if c.IsEnum(a) then "una variante" else "una función"} `{n.Name}`");
@@ -7607,7 +7696,7 @@ extend Lower {
                 if c.Step(self.module, head, n)? != Item.Nothing {
                     return Ok(None);
                 }
-                let id = (c.StaticMethod(a, n.Name)).Fn;
+                let id = (c.StaticMethod(self.module, a, n.Name)).Fn;
                 if id < 0 {
                     return Ok(None);
                 }
@@ -7817,7 +7906,7 @@ extend Lower {
                         return Ok(None);
                     }
                 } else {
-                    if (c.OwnMethod(t, n.Name)).Fn >= 0 or not (c.Extensions(self.module, t, n.Name)).On.IsEmpty() {
+                    if (c.OwnMethod(self.module, t, n.Name)).Fn >= 0 or not (c.Extensions(self.module, t, n.Name)).On.IsEmpty() {
                         return Ok(None);
                     }
                     for y in edit c.TraitMethods(self.module, t, n.Name) {
@@ -7915,7 +8004,7 @@ extend Lower {
                     return Ok(m);
                 }
             }
-            let m = c.OwnMethod(t, n.Name);
+            let m = c.OwnMethod(self.module, t, n.Name);
             if m.Fn >= 0 {
                 self.Choose(edit c, n, Chosen.Own(m.Block));
                 return Ok(m);
@@ -8019,8 +8108,8 @@ extend Lower {
         }
         // Lo que solo lee una lista vale para una lista de una región.
         let list = self.Regional(edit c, v.Type);
-        if list >= 0 and not self.ByTrait(c, n) and (c.OwnMethod(v.Type, n.Name)).Fn < 0 {
-            let g = (c.OwnMethod(list, n.Name)).Fn;
+        if list >= 0 and not self.ByTrait(c, n) and (c.OwnMethod(self.module, v.Type, n.Name)).Fn < 0 {
+            let g = (c.OwnMethod(self.module, list, n.Name)).Fn;
             if g >= 0 and not c.Fns[g].Sig.Value.Params.IsEmpty() and c.Fns[g].Sig.Value.Params[0].Mode == Mode.View {
                 v = edit self.ListIn(edit c, v);
             }

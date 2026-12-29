@@ -72,8 +72,13 @@ fn NewMaker(p: view Program, out: move Code) -> Maker {
     return move m;
 }
 
+// Un código sin ninguna función, para que crezca con lo que se escribe en la consola.
+pub fn Blank() -> Code with unrestricted {
+    return Code([], [], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0, [], true);
+}
+
 pub fn Translate(p: view Program) -> Code with unrestricted {
-    var m = NewMaker(p, Code([], [], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0, Doing(p)));
+    var m = NewMaker(p, Code([], [], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0, Doing(p), false));
     for f in 0..<p.Funcs.Len() {
         edit m.out.Of.Push(f);
     }
@@ -243,10 +248,14 @@ extend Maker {
             edit landed.Push(false);
         }
         edit landed.Push(false);
-        for i in p.Funcs[f].Code {
-            match i {
+        var heads: List<I64> = [];
+        for k in 0..<p.Funcs[f].Code.Len() {
+            match p.Funcs[f].Code[k] {
                 Inst.Jump(t) => {
                     landed[t] = true;
+                    if t <= k and self.out.Hears {
+                        edit heads.Push(t);
+                    }
                 },
                 Inst.Br(_, a, b) => {
                     landed[a] = true;
@@ -261,6 +270,9 @@ extend Maker {
             edit self.starts.Push(self.out.Ops.Len());
             self.used = 0;
             self.from = p.Funcs[f].Locs[pc];
+            if heads.Contains(pc) {
+                edit self.Put(Op.Look(-1));
+            }
             var joined = false;
             if pc + 1 < p.Funcs[f].Code.Len() and not landed[pc + 1] {
                 joined = edit self.Together(p, f, pc);

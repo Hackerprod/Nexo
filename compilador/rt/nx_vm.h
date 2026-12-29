@@ -510,6 +510,62 @@ static bool nx_spot_alone(int64_t id){
   return ok;
 }
 #endif
+/* ---- La consola interactiva ---- */
+/* Ctrl+C para la entrada que se está ejecutando, no la sesión. La segunda vez, si la entrada no llega a enterarse (espera a la red, por ejemplo),
+   sale. Sin nada en marcha, olvida lo que se llevaba escrito. */
+#ifdef NX_USE_spot_cut
+static volatile int64_t nx_vm_cut,nx_vm_busy,nx_vm_gone;
+static const char* nx_vm_attend(void){
+  if(!NX_SEE(nx_vm_busy)){NX_SHOW(nx_vm_gone,1);return "\nnexo> ";}
+  if(NX_SEE(nx_vm_cut))return 0;
+  NX_SHOW(nx_vm_cut,1); return "\n";
+}
+#ifdef _WIN32
+static BOOL WINAPI nx_vm_break(DWORD kind){const char* t; if(kind!=CTRL_C_EVENT)return 0; t=nx_vm_attend(); if(!t)return 0; {DWORD n; WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),t,(DWORD)strlen(t),&n,0);} return 1;}
+#else
+#include <signal.h>
+static void nx_vm_break(int s){const char* t=nx_vm_attend(); (void)s; if(!t)_exit(130); if(write(1,t,strlen(t))<0){}}
+#endif
+/* how: 0, atender a Ctrl+C; 1 y 2, empieza y acaba una entrada; 3, ¿hay que olvidar lo escrito?; 4, dónde se ve si hay que dejar la entrada. */
+static int64_t nx_spot_cut(int64_t how){
+  int64_t r=0;
+  if(how==0){
+#ifdef _WIN32
+    SetConsoleCtrlHandler(nx_vm_break,1);
+#else
+    signal(SIGINT,nx_vm_break);
+#endif
+  }else if(how==1){NX_SHOW(nx_vm_cut,0);NX_SHOW(nx_vm_busy,1);}else if(how==2)NX_SHOW(nx_vm_busy,0);
+  else if(how==3){r=NX_SEE(nx_vm_gone);NX_SHOW(nx_vm_gone,0);}else r=(int64_t)(intptr_t)&nx_vm_cut;
+  return r;
+}
+#endif
+/* Falló una entrada: se cierra lo abierto que ninguna variable tiene, y se olvidan las tareas a medias. `false`: hay otros hilos en ello. */
+#if defined(NX_USE_spot_spare)||defined(NX_USE_spot_shut)
+static struct{nx_live* p; size_t n,c;} nx_vm_kept;
+static void nx_spot_spare(const nx_str* kind,int64_t at){
+  static const struct{const char* name; void (*drop)(nx_res);} all[]={{"RawFile",nx_drop_RawFile},{"RawDir",nx_drop_RawDir},{"RawSocket",nx_drop_RawSocket},
+    {"RawProcess",nx_drop_RawProcess},{"MockResource",nx_drop_MockResource},{"MockBlockingResource",nx_drop_MockResource}};
+  size_t i; char* z=nx_str_cz(kind); nx_live x; x.r=*(nx_res*)(intptr_t)at; x.of=0; x.drop=0;
+  for(i=0;i<sizeof all/sizeof *all;i++)if(!strcmp(all[i].name,z))x.drop=all[i].drop;
+  nx_free(z);
+  if(nx_vm_kept.n==nx_vm_kept.c){nx_vm_kept.c=nx_vm_kept.c?nx_vm_kept.c*2:16;nx_vm_kept.p=(nx_live*)nx_realloc(nx_vm_kept.p,nx_vm_kept.c*sizeof *nx_vm_kept.p);}
+  nx_vm_kept.p[nx_vm_kept.n++]=x;
+}
+static bool nx_spot_shut(void){
+  size_t i,k,n=nx_open_n; nx_live* all;
+#ifdef NX_USE_task_new
+  if(nx_tk.split)return false;
+  nx_tk.slots=0; nx_tk.n=nx_tk.c=0; memset(&nx_tk.spare,0,sizeof nx_tk.spare); memset(&nx_tk.quits,0,sizeof nx_tk.quits); nx_tk.top=nx_tk.base=0;
+#endif
+  all=(nx_live*)nx_alloc((n+1)*sizeof *all); if(n)memcpy(all,nx_opened,n*sizeof *all);
+  for(i=n;i-->0;){
+    bool kept=false; for(k=0;k<nx_vm_kept.n;k++)if(nx_vm_kept.p[k].r.id==all[i].r.id&&nx_vm_kept.p[k].drop==all[i].drop)kept=true;
+    if(!kept)all[i].drop(all[i].r);
+  }
+  nx_free(all); nx_vm_kept.n=0; return true;
+}
+#endif
 /* Acaba el programa como un fallo de los de un ejecutable. */
 /* Los `n` primeros argumentos son del intérprete, y el programa no los ve. En Windows se leen de la línea entera. */
 #ifdef _WIN32

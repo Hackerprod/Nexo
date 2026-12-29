@@ -497,6 +497,10 @@ fn CheckTraitBlock(c: edit Checker, b: view NewBlock, tr: view TraitRef, t: view
         if a < 0 or foreign.IsHandle(c, t).IsSome() {
             return Err(c.Diag(m, b.Type.Span, "NX-E1502", "solo un `struct` o un `enum` tiene limpieza propia").With("guarda el valor dentro de un struct e implementa `Resource` para él"));
         }
+        // En la consola puede haber ya valores de ese tipo, hechos sin limpieza.
+        if c.Modules[m].Cell and c.Adts[a].Module != m {
+            return Err(c.Diag(m, b.Type.Span, "NX-E1502", "`{c.Name(t)}` ya existe, y su limpieza se decide al declararlo").With("escribe otra vez el tipo y su `impl Resource` en la misma entrada"));
+        }
         // Vale para todo valor del tipo: si no, unos se cerrarían y otros no.
         let ao = c.Adts[a].Owner;
         let args = c.Types.Args(t);
@@ -1485,7 +1489,7 @@ fn ResolveUses(c: edit Checker) -> Result<(), Diag> {
         for u in pending {
             match edit c.Path(u.In, u.Item.Path) {
                 Ok(it) => {
-                    let x = c.ItemOf(u.In, u.Item.Alias.Name);
+                    let x = c.Modules[u.In].Items.GetOr(u.Item.Alias.Name, Named(Item.Nothing, Vis.All));
                     if x.Item != Item.Nothing {
                         let same = x.Item == it;
                         return Err(c.Diag(u.In, u.Item.Alias.Span, "NX-E1309", "`{u.Item.Alias.Name}` ya {if same then "está importado" else "nombra otra cosa en este módulo"}").With(if same then "quita la línea repetida" else "dale otro nombre: `use ruta.Nombre as OtroNombre;`"));

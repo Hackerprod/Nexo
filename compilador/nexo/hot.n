@@ -728,6 +728,18 @@ fn NewRenumber(types: view List<I64>, funcs: view List<I64>, bits: view Bool) ->
     return Renumber(types, funcs, [], bits, false, [], []);
 }
 
+// Con otros números para los tipos, las funciones y los locales.
+pub fn NewShift(types: view List<I64>, funcs: view List<I64>, locals: view List<I64>) -> Renumber with no_io {
+    return Renumber(types, funcs, [], false, true, locals, []);
+}
+
+// Los locales de una instrucción, el que recibe el resultado el primero si lo hay.
+pub fn Named(x: view Inst, count: view I64) -> List<I64> with no_io {
+    var r = NewShift([], [], Minus(count));
+    Drop(edit r.Inst(x));
+    return r.order;
+}
+
 fn To(v: view List<I64>, i: view I64) -> I64 {
     return if v.IsEmpty() or i < 0 then i else v[i];
 }

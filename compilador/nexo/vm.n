@@ -3,6 +3,7 @@
 pub mod alive;
 pub mod empty;
 pub mod flat;
+pub mod keep;
 pub mod run;
 pub mod shape;
 pub mod turn;
@@ -222,6 +223,8 @@ pub struct Code {
     pub Before: I64;
     // De cada función de la IR: ¿lee, escribe o espera?
     pub Acts: List<Bool>;
+    // Cada vuelta de un bucle mira si hay que dejarlo (la consola).
+    pub Hears: Bool;
 }
 
 // Ejecuta un programa. Con `hot`, sus cambios los trae quien los tenga (`turn.n`).
