@@ -125,9 +125,13 @@ pub fn Nap(micros: view I64) with no_alloc, no_suspend, no_io;
 // En qué se ejecuta: 0, Linux, 1, macOS, 2, Windows; y diez más si es ARM.
 @extern("spot_host")
 pub fn Host() -> I64 with no_alloc, no_block, no_suspend, no_io;
-// Un archivo, con 0, queda como recién cambiado; una carpeta, con 1, solo para quien la tiene.
+// Un archivo pasa a ocupar el sitio de otro, que se pierde: quien lo abra ve uno u otro entero.
+@extern("spot_place")
+pub fn Place(source: view String, to: view String) -> Bool with no_alloc, no_suspend;
+// Con 0, un archivo queda como recién cambiado; con 1, una carpeta es solo para quien la tiene; con 2 dice, con un 1, si es de solo lectura, y con 3,
+// si es un enlace.
 @extern("spot_mark")
-pub fn Mark(path: view String, how: view I64) with no_alloc, no_suspend;
+pub fn Mark(path: view String, how: view I64) -> I64 with no_alloc, no_suspend;
 // La carpeta en que corre este programa pasa a ser esa.
 @extern("spot_enter")
 pub fn Enter(path: view String) -> Bool with no_alloc, no_suspend;

@@ -109,7 +109,7 @@ pub fn Save(path: view String, p: view Program, o: view Options) with no_suspend
     if nexo.IsEmpty() or fs.CreateDir(dir).IsErr() {
         return;
     }
-    raw.Mark(dir, 1);
+    Drop(raw.Mark(dir, 1));
     var list = "{nexo}\n";
     for f in p.Files {
         if hot.Ours(f.Name) {

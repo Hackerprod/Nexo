@@ -60,7 +60,7 @@ fn corpus() -> Vec<PathBuf> {
     out
 }
 
-/// Todo lo que da el de Rust. Lo mismo, en el mismo orden, que `All` en `nexo/main.n`.
+/// Todo lo que da el de Rust. Lo mismo, en el mismo orden, que `All` en `nexo/compare.n`.
 fn all(src: &str) -> String {
     let src = src.strip_prefix('\u{feff}').unwrap_or(src);
     let mut out = Out(String::new());
@@ -108,7 +108,7 @@ fn same(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
         let parts: Vec<_> = files.chunks(files.len().div_ceil(4).max(1)).enumerate().map(|(i, part)| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, move || {
             let list = dir.join(format!("{i}.txt"));
             std::fs::write(&list, part.iter().map(|p| p.display().to_string() + "\n").collect::<String>()).unwrap();
-            let o = order().arg("volcar").arg(&list).output().unwrap();
+            let o = order().args(["comparar", "volcar"]).arg(&list).output().unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             let (given, mut at, mut bad) = (String::from_utf8(o.stdout).unwrap(), 0, vec![]);
             for p in part {
@@ -159,7 +159,7 @@ fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf], par
             }
             let at = dir.join(format!("{k}.txt"));
             std::fs::write(&at, list).unwrap();
-            let o = order().env("NEXO_RT", if parts { here().join("rt") } else { dir.clone() }).arg(match (parts, hot) { (true, true) => "c-partes-vivo", (true, false) => "c-partes", (false, true) => "c-vivo", _ => "c" }).arg(&at).output().unwrap();
+            let o = order().env("NEXO_RT", if parts { here().join("rt") } else { dir.clone() }).arg("comparar").arg(match (parts, hot) { (true, true) => "c-partes-vivo", (true, false) => "c-partes", (false, true) => "c-vivo", _ => "c" }).arg(&at).output().unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             let n = want.len();
             (n, want.into_iter().filter_map(|(path, to, want)| {
@@ -232,7 +232,7 @@ fn same_ir(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
                 let Some(part) = files.get(from..(from + 16).min(files.len())).filter(|p| !p.is_empty()) else { break };
                 let (at, to) = (dir.join(format!("{k}.txt")), |i: usize| dir.join(format!("{k}-{i}.ir")));
                 std::fs::write(&at, part.iter().enumerate().map(|(i, p)| format!("{}\t{}\n", p.display(), to(i).display())).collect::<String>()).unwrap();
-                let o = order().env("NEXO_STD", here().join("std")).arg("comprobar").arg(&at).output().unwrap();
+                let o = order().env("NEXO_STD", here().join("std")).args(["comparar", "comprobar"]).arg(&at).output().unwrap();
                 assert!(o.status.success(), "{}: {}", part[0].display(), String::from_utf8_lossy(&o.stderr));
                 for (i, path) in part.iter().enumerate() {
                     let (want, given) = (checked(path, &std::fs::read_to_string(path).unwrap()), std::fs::read_to_string(to(i)).unwrap());
@@ -291,7 +291,7 @@ fn same_chain(dir: &Path, k: usize, path: &Path, texts: &[String], all: Vec<nexo
     let _ = std::fs::remove_file(&out);
     let mut c = compiled();
     if past { c.env("NEXO_PASADO", "1"); }
-    let o = c.env("NEXO_STD", here().join("std")).env("NEXO_RT", here().join("rt")).arg("recarga").arg(&at).output().unwrap();
+    let o = c.env("NEXO_STD", here().join("std")).env("NEXO_RT", here().join("rt")).args(["comparar", "recarga"]).arg(&at).output().unwrap();
     let want = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recarga::chain(all.into_iter(), past, &|c| bare(c, false)))).unwrap_or_else(|_| "el de Rust se cae".into());
     let given = std::fs::read_to_string(&out).unwrap_or_default();
     if want == given && o.status.success() { return None; }
@@ -481,7 +481,7 @@ fn same_runs(name: &str, files: &[PathBuf]) {
         let (dir, next, bad) = (&dir, &next, &bad);
         s.spawn(move || while let Some(f) = files.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
             let rust = || { let mut c = Command::new(env!("CARGO_BIN_EXE_nexo")); c.args(["run", "--no-hot"]); ran(c, f, &dir.join(k.to_string())) };
-            let nexo = || { let mut c = compiled(); c.env("NEXO_STD", here().join("std")).arg("ejecutar"); ran(c, f, &dir.join(k.to_string())) };
+            let nexo = || { let mut c = compiled(); c.env("NEXO_STD", here().join("std")).arg("run"); ran(c, f, &dir.join(k.to_string())) };
             let (a, b) = (rust(), nexo());
             // Lo que depende del reloj o del azar tampoco lo repite el de Rust.
             if a != b && (0..3).all(|_| rust() == a && nexo() != a) { bad.lock().unwrap().push(format!("{}:\n  Rust: {a:?}\n  Nexo: {b:?}", f.display())); }
@@ -533,7 +533,7 @@ fn it_compiles_itself() {
     let dir = folder("generaciones");
     let own = "nexo/main.n";
     let write = |exe: &Path| {
-        let o = Command::new(exe).arg("compilar").arg(own).current_dir(here()).env("NEXO_STD", "std").env("NEXO_RT", "rt").output().unwrap();
+        let o = Command::new(exe).args(["comparar", "compilar"]).arg(own).current_dir(here()).env("NEXO_STD", "std").env("NEXO_RT", "rt").output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8(o.stdout).unwrap().trim_end_matches(['\r', '\n']).to_owned()
     };
@@ -552,7 +552,7 @@ fn it_compiles_itself() {
         code = next;
     }
     // Por otro camino, por si el de Rust metiera al construirlo un fallo que se copiara solo: el intérprete.
-    let o = interpreted().arg("compilar").arg(own).current_dir(here()).env("NEXO_STD", "std").env("NEXO_RT", "rt").output().unwrap();
+    let o = interpreted().args(["comparar", "compilar"]).arg(own).current_dir(here()).env("NEXO_STD", "std").env("NEXO_RT", "rt").output().unwrap();
     assert!(o.status.success() && String::from_utf8_lossy(&o.stdout).trim_end() == code, "con `nexo run` no sale el mismo C");
 }
 
@@ -575,7 +575,7 @@ fn measure() {
         let mut took = [vec![], vec![]];
         for i in 0..times * 2 {
             let nexo = i % 4 == 0 || i % 4 == 3;
-            let mut c = if nexo { let mut c = compiled(); c.arg("leer").arg(list); c } else {
+            let mut c = if nexo { let mut c = compiled(); c.args(["comparar", "leer"]).arg(list); c } else {
                 let mut c = Command::new(std::env::current_exe().unwrap());
                 c.args(["--exact", "reference", "--ignored", "--nocapture"]).env("NEXO_LISTA", list);
                 c
@@ -604,7 +604,7 @@ fn measure_c() {
     let size = c_of(&p, false).len();
     let time = |f: &dyn Fn()| -> Vec<u128> { (0..15).map(|_| { let start = std::time::Instant::now(); f(); start.elapsed().as_micros() }).collect() };
     let rust = [time(&|| { std::hint::black_box(nexo::cgen::generate(&p)); }), time(&|| { std::hint::black_box(nexo::cgen::units::units(&p, 200_000, None)); })];
-    let o = compiled().env("NEXO_RT", here().join("rt")).arg("c-tiempos").arg(&list).output().unwrap();
+    let o = compiled().env("NEXO_RT", here().join("rt")).args(["comparar", "c-tiempos"]).arg(&list).output().unwrap();
     assert!(o.status.success());
     let given: Vec<Vec<u128>> = String::from_utf8(o.stdout).unwrap().lines().map(|l| l.split(' ').take(2).map(|x| x.parse::<u128>().unwrap() / 1000).collect()).collect();
     println!("{size} bytes de C, sin contar el runtime");
@@ -625,7 +625,7 @@ fn measure_checks() {
         for i in 0..times * 2 {
             let nexo = i % 4 == 0 || i % 4 == 3;
             let mut c = if nexo { compiled() } else { Command::new(env!("CARGO_BIN_EXE_nexo")) };
-            c.arg(if nexo { "mirar" } else { "check" }).arg(&path).env("NEXO_STD", here().join("std"));
+            c.args(if nexo { &["comparar", "mirar"][..] } else { &["check"] }).arg(&path).env("NEXO_STD", here().join("std"));
             let start = std::time::Instant::now();
             assert!(c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap().success());
             took[nexo as usize].push(start.elapsed());

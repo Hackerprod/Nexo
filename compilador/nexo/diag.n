@@ -144,6 +144,12 @@ fn PlaceOf(src: view String, at: view U32) -> Place {
     return out;
 }
 
+// `línea:columna` de un byte.
+pub fn Spot(src: view String, at: view U32) -> String with no_io {
+    let p = PlaceOf(src, at);
+    return "{p.line}:{p.column}";
+}
+
 fn Letters(src: view String, from: view I64, to: view I64) -> I64 {
     var out = 0;
     for i in from..<to {

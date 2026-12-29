@@ -1,0 +1,612 @@
+// La línea de órdenes de `nexo`: `src/main.rs`. Cada orden da el código con que acaba el programa.
+pub mod files;
+pub mod format;
+use package.cgen;
+use package.check.Want;
+use package.diag;
+use package.hot;
+use package.ir;
+use package.ir.Program;
+use package.load;
+use package.load.Bad;
+use package.lock;
+use package.project;
+use package.project.JoinPath;
+use package.runtime;
+use package.toolchain;
+use package.vm;
+use std.app;
+use std.console;
+use std.console.PrintError;
+use std.env;
+use std.fs;
+use std.raw;
+use std.shared.Shared;
+use std.text;
+
+const help: List<String> = comptime [
+    "Nexo",
+    "",
+    "  nexo run programa.n [argumentos…]     ejecuta el programa",
+    "                                        si cambias el código mientras corre, lo cambia sin pararlo",
+    "        --json         va delante del programa: dice en JSON, una línea por aviso, qué pasa con cada cambio",
+    "        --no-hot       va delante del programa: no mira si cambia el código",
+    "  nexo check programa.n [--json]        solo busca errores",
+    "        --costs        dice además dónde puede reservar memoria cada función, y qué contratos cumple",
+    "        --trust        dice en qué se confía sin comprobarlo: librerías de C, módulos `unsafe mod`",
+    "                       y lo que usa de la biblioteca que no es Nexo",
+    "        --expand       enseña el código que escribe cada `@derive`",
+    "        --filter TEXTO con --costs, solo las que lleven ese texto en el nombre",
+    "        --times        cuánto tarda cada parte de la comprobación",
+    "  nexo repl                             consola interactiva: escribe código y mira el resultado",
+    "  nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n",
+    "        --check        no escribe: falla si algo no la tiene",
+    "        --fix-names    cambia en todo el programa los nombres fuera de la convención",
+    "        --add-contracts  escribe los contratos que faltan, sin prometer nada",
+    "  nexo test [archivo.n o carpeta…]      ejecuta las funciones `fn Test…()`",
+    "        --doc          ejecuta los ejemplos de los .md y de los comentarios",
+    "        --filter TEXTO solo las que lleven ese texto en el nombre",
+    "        --timeout S, --memory MB, --net, --json",
+    "  nexo build programa.n [-o salida]     crea un ejecutable",
+    "        --debug        sin optimizar y con símbolos",
+    "        --no-hot       un ejecutable que no se puede cambiar en marcha",
+    "        --cc RUTA      compilador de C que se usará",
+    "        --stack MB     pila de cada hilo, en megas o como 512K; sin decirlo, 256",
+    "        --cpu NOMBRE   aprovecha las instrucciones de ese procesador, como x86-64-v3",
+    "                       o native; el ejecutable ya no vale en uno anterior",
+    "        --map-path CARPETA=NOMBRE  con `--no-hot`, `--emit-c` o `--python`: las rutas que empiezan por esa",
+    "                       carpeta salen en el ejecutable con ese nombre, y así sale igual en cualquier equipo",
+    "        -L CARPETA     otra carpeta donde buscar librerías de C",
+    "        --emit-c       escribe el C generado en vez de compilarlo",
+    "        --times        cuánto tarda cada parte, y la memoria que usa",
+    "        --python       crea un módulo que Python importa, con las funciones `pub` del archivo",
+    "        --json         con --python, dice en JSON qué ha creado o qué errores hay",
+    "  nexo doc [qué] [Nombre]               enseña lo que publica un programa, una dependencia o `std`",
+    "        --all          también lo privado",
+    "        --json         para otro programa",
+    "  nexo lock [--check]                   fija las versiones de las dependencias, o mira si han cambiado",
+    "  nexo version                          la versión",
+    "        --verbose      además, de qué revisión del código se compiló, y si llevaba cambios",
+    "        --json         lo mismo, para otro programa",
+    "",
+    "  nexo help build                       la ayuda de una sola orden; también `nexo build --help`",
+    "",
+    "  Con un nexo.toml en la carpeta, `run`, `check`, `build` y `fmt` valen sin decir el archivo: `nexo run -- uno dos`."
+];
+
+fn Help() -> String {
+    return "{text.Join(help, "\n")}\n";
+}
+
+// Lo que dice la ayuda de una orden, o nada si no la hay.
+fn HelpOf(order: view String) -> String {
+    var inside = false;
+    var out = "";
+    for l in help {
+        if l.StartsWith("  nexo ") {
+            inside = (l.RemovePrefix("  nexo ")).Split(" ")[0] == order;
+        }
+        inside = inside and not l.IsEmpty();
+        if inside {
+            edit out.Append("{l}\n");
+        }
+    }
+    return out;
+}
+
+// ¿Se pide la ayuda de esa orden? Lo que va detrás del programa de `run`, o de una opción con valor, es otra cosa.
+fn AsksHelp(args: view List<String>) -> Bool {
+    if HelpOf(args[0]).IsEmpty() {
+        return false;
+    }
+    var i = 1;
+    while i < args.Len() {
+        let a = args[i];
+        i += 1;
+        if a == "--help" or a == "-h" {
+            return true;
+        }
+        if a == "--" or (args[0] == "run" and not a.StartsWith("-")) {
+            return false;
+        }
+        if ["-o", "--cc", "-L", "--filter", "--timeout", "--memory", "--stack", "--cpu", "--map-path"].Contains(a) {
+            i += 1;
+        }
+    }
+    return false;
+}
+
+pub fn Say(s: view String) with no_alloc, no_suspend {
+    console.PrintError(s).Or(());
+}
+
+// Cuenta los errores de un programa, como todas las órdenes: en JSON por la salida, o para leer por la de errores.
+pub fn Report(bad: view Bad, json: view Bool) -> I64 with no_suspend {
+    if json {
+        Print(diag.JsonList(bad.Files, bad.Errors));
+        return 1;
+    }
+    for e in bad.Errors {
+        Say(diag.Render(bad.Files, e));
+    }
+    Say(if bad.Errors.Len() == 1 then "1 error" else "{bad.Errors.Len()} errores");
+    return 1;
+}
+
+// El texto de un archivo, o por qué no se puede leer.
+pub fn ReadAll(path: view String) -> Result<String, String> with no_suspend {
+    match fs.ReadText(path) {
+        Ok(move t) => {
+            return Ok(move t);
+        },
+        Err(e) => {
+            return Err(if fs.ReadBytes(path).IsOk() then "error: {path} no es texto UTF-8" else "error: no puedo leer {path}: {app.Describe(e)}");
+        }
+    }
+}
+
+// Lo que queda de una orden: seguir con `x`, o acabar con un código.
+pub enum Or<T> {
+    Go(T),
+    End(I64)
+}
+
+pub fn TextOf(path: view String) -> Or<String> with no_suspend {
+    match ReadAll(path) {
+        Ok(move t) => {
+            return Or.Go(move t);
+        },
+        Err(why) => {
+            Say(why);
+            return Or.End(2);
+        }
+    }
+}
+
+fn Loaded(path: view String, json: view Bool, main: view Bool) -> Or<Program> {
+    let src = match TextOf(path) {
+        Or.Go(t) => {
+            value: t;
+        },
+        Or.End(c) => {
+            return Or.End(c);
+        }
+    };
+    match lock.Settled(path) {
+        Ok(_) => {},
+        Err(e) => {
+            return Or.End(Report(load.Alone(e), json));
+        }
+    }
+    match load.CompileFor(path, src, if main then Want.Main else Want.Check) {
+        Ok(move p) => {
+            return Or.Go(move p);
+        },
+        Err(bad) => {
+            return Or.End(Report(bad, json));
+        }
+    }
+}
+
+// Un programa: su archivo y, si es el de un proyecto, dónde está y cómo se llama.
+pub struct Asked {
+    pub Path: String;
+    pub Dir: String;
+    pub Name: String;
+}
+
+// Qué programa se pide: un archivo, o el proyecto de una carpeta. Sin decir nada, el de esta.
+pub fn ProgramOf(arg: view Option<String>, order: view String, json: view Bool) -> Or<Asked> with no_suspend {
+    var dir: Option<String> = None;
+    match arg {
+        Some(a) => {
+            if not fs.IsDir(a) {
+                return Or.Go(Asked(a, "", ""));
+            }
+            let clean = project.Clean(a);
+            if project.IsFile(JoinPath(clean, project.Manifest)) {
+                dir = Some(clean);
+            }
+        },
+        None => {
+            dir = project.Find("");
+        }
+    }
+    match dir {
+        Some(d) => {
+            match project.Graph(d) {
+                Ok(g) => {
+                    return Or.Go(Asked(g[0].Root, d, g[0].Name));
+                },
+                Err(e) => {
+                    return Or.End(Report(load.Alone(e), json));
+                }
+            }
+        },
+        None => {
+            let at = match arg {
+                Some(a) => {
+                    value: "en {a}";
+                },
+                None => {
+                    value: "en esta carpeta";
+                }
+            };
+            Say("uso: nexo {order}\n{at} no hay ningún {project.Manifest}: di qué programa, o crea uno");
+            return Or.End(2);
+        }
+    }
+}
+
+fn Unknown(option: view String) -> I64 {
+    Say("opción desconocida: {option}");
+    return 2;
+}
+
+fn Failed(why: view String) -> I64 {
+    Say("error: {why}");
+    return 2;
+}
+
+// Lo que se pide en la línea de órdenes.
+pub fn Order(args: view List<String>) -> I64 with unrestricted {
+    if args.IsEmpty() {
+        console.Print(Help()).Or(());
+        return 0;
+    }
+    if AsksHelp(args) {
+        console.Print(HelpOf(args[0])).Or(());
+        return 0;
+    }
+    let rest = args[1..<args.Len()];
+    return match args[0] {
+        "version" or "--version" => {
+            value: Version(rest);
+        },
+        "help" or "--help" or "-h" => {
+            value: Helped(rest);
+        },
+        "run" => {
+            value: Run(args);
+        },
+        "check" => {
+            value: Check(rest);
+        },
+        "build" => {
+            value: Build(rest);
+        },
+        "fmt" => {
+            value: format.Format(rest);
+        },
+        "lock" => {
+            value: Lock(rest);
+        },
+        // La llama un ejecutable en marcha cuando cambia su código (rt/nx_hot.h).
+        "recarga" => {
+            Say(hot.native.Help(rest.Get(0).Or("")));
+            value: 2;
+        },
+        _ => {
+            Say(if args[0].EndsWith(".n") then "uso: nexo run {args[0]}" else "orden desconocida: {args[0]}\n\n{Help()}");
+            value: 2;
+        }
+    };
+}
+
+fn Helped(args: view List<String>) -> I64 {
+    if args.IsEmpty() {
+        console.Print(Help()).Or(());
+        return 0;
+    }
+    let said = HelpOf(args[0]);
+    if said.IsEmpty() {
+        Say("no hay ninguna orden `{args[0]}`\n\n{Help()}");
+        return 2;
+    }
+    console.Print(said).Or(());
+    return 0;
+}
+
+fn Version(args: view List<String>) -> I64 {
+    let revision = runtime.Revision();
+    let dirty = runtime.Dirty();
+    if args.IsEmpty() {
+        Print("nexo {toolchain.Version}");
+    } else if args.Len() == 1 and args[0] == "--verbose" {
+        Print("nexo {toolchain.Version}\nrevisión: {if revision == "unknown" then "desconocida" else revision}");
+        Print("cambios sin guardar: {if dirty == "no" then "no" else if dirty == "yes" then "sí" else "no se sabe"}");
+    } else if args.Len() == 1 and args[0] == "--json" {
+        Print("{{\"version\":{diag.Quote(toolchain.Version)},\"revision\":{if revision == "unknown" then "null" else diag.Quote(revision)},\"dirty\":{if dirty == "no" then "false" else if dirty == "yes" then "true" else "null"}}}");
+    } else {
+        Say("uso: nexo version [--verbose | --json]");
+        return 2;
+    }
+    return 0;
+}
+
+// `nexo lock`: vuelve a fijar las dependencias, o mira si han cambiado.
+fn Lock(args: view List<String>) -> I64 {
+    var check = false;
+    var said: Option<String> = None;
+    for a in args {
+        if a == "--check" {
+            check = true;
+        } else if a.StartsWith("-") or said.IsSome() {
+            Say("uso: nexo lock [carpeta] [--check]");
+            return 2;
+        } else {
+            said = Some(a);
+        }
+    }
+    let dir = match project.Find(said.Or("")) {
+        Some(d) => {
+            value: d;
+        },
+        None => {
+            return Failed("no hay ningún {project.Manifest}");
+        }
+    };
+    let done = if check then lock.Drift(dir) else lock.Settle(dir, true);
+    match done {
+        Err(e) => {
+            return Report(load.Alone(e), false);
+        },
+        Ok(news) => {
+            match news.Unwritten {
+                // Se ha pedido escribirlo: si no se puede, no ha ido bien.
+                Some(why) => {
+                    Say("error: {why}");
+                    return 1;
+                },
+                None => {}
+            }
+            for n in news.Lines {
+                Print(n);
+            }
+            if news.Lines.IsEmpty() {
+                Print("todo está como en {lock.Name}");
+            }
+            return if check and not news.Lines.IsEmpty() then 1 else 0;
+        }
+    }
+}
+
+fn Run(args: view List<String>) -> I64 {
+    // Las opciones van delante del programa: detrás, son suyas.
+    var n = 1;
+    var fixed = false;
+    var json = false;
+    while n < args.Len() and (args[n] == "--no-hot" or args[n] == "--json") {
+        fixed = fixed or args[n] == "--no-hot";
+        json = json or args[n] == "--json";
+        n += 1;
+    }
+    if json and fixed {
+        Say("`--json` dice en JSON qué pasa con cada cambio del código, y con `--no-hot` no los hay");
+        return 2;
+    }
+    // `nexo run -- uno`: el `--` donde iría el programa deja el del proyecto.
+    var said: Option<String> = None;
+    if n < args.Len() and args[n] != "--" {
+        if args[n].StartsWith("-") {
+            return Unknown(args[n]);
+        }
+        said = Some(args[n]);
+        n += 1;
+    }
+    let path = match ProgramOf(said, "run programa.n [-- argumentos…]", false) {
+        Or.Go(a) => {
+            value: a.Path;
+        },
+        Or.End(c) => {
+            return c;
+        }
+    };
+    // `nexo run a.n -- --help`: el `--` separa lo de `nexo` de lo del programa.
+    if n < args.Len() and args[n] == "--" {
+        n += 1;
+    }
+    match Loaded(path, false, true) {
+        Or.End(c) => {
+            return c;
+        },
+        Or.Go(move p) => {
+            if not p.Foreign.IsEmpty() {
+                // Una librería de C no se puede llamar desde aquí: se compila y se ejecuta.
+                var o = toolchain.Plain();
+                o.Debug = true;
+                o.Links = p.Links;
+                if not fixed {
+                    o.Hot = hot.native.Id(path, p, o);
+                    hot.native.Save(path, p, o);
+                }
+                match toolchain.Run(p, o, args[n..<args.Len()], json) {
+                    Ok(code) => {
+                        return code;
+                    },
+                    Err(why) => {
+                        return Failed(why);
+                    }
+                }
+            }
+            raw.Args(n);
+            let whole = vm.turn.NewWhole(Shared(Value: move p));
+            let live: Option<vm.turn.Hot> = if fixed then None else Some(vm.turn.NewHot(whole, json));
+            match live {
+                Some(h) => {
+                    hot.watch.Start(whole.Value.Program, json, path, h);
+                },
+                None => {}
+            }
+            match vm.Start(whole, live) {
+                Ok(_) => {},
+                Err(e) => {
+                    Print(e);
+                }
+            }
+            return 0;
+        }
+    }
+}
+
+fn Check(args: view List<String>) -> I64 {
+    var json = false;
+    var path: Option<String> = None;
+    for a in args {
+        if a == "--json" {
+            json = true;
+        } else if a.StartsWith("-") {
+            return Unknown(a);
+        } else {
+            path = Some(a);
+        }
+    }
+    let asked = match ProgramOf(path, "check programa.n [--costs [--filter TEXTO] | --trust | --expand] [--json]", json) {
+        Or.Go(a) => {
+            value: a.Path;
+        },
+        Or.End(c) => {
+            return c;
+        }
+    };
+    return match Loaded(asked, json, false) {
+        Or.Go(_) => {
+            Print(if json then "[]" else "sin errores");
+            value: 0;
+        },
+        Or.End(c) => {
+            value: c;
+        }
+    };
+}
+
+fn Build(args: view List<String>) -> I64 {
+    var o = toolchain.Plain();
+    var path: Option<String> = None;
+    var emit = false;
+    var json = false;
+    var fixed = false;
+    var i = 0;
+    while i < args.Len() {
+        let a = args[i];
+        i += 1;
+        let k = ["-o", "--cc", "-L", "--stack", "--cpu", "--map-path"].IndexOf(a).Or(-1);
+        if k >= 0 {
+            if i == args.Len() {
+                Say(["falta el nombre después de -o", "falta la ruta después de --cc", "falta la carpeta después de -L", "falta el tamaño después de --stack", "falta el nombre después de --cpu", "falta `CARPETA=NOMBRE` después de --map-path"][k]);
+                return 2;
+            }
+            let v = args[i];
+            i += 1;
+            if a == "-o" {
+                o.Output = v;
+            } else if a == "--cc" {
+                o.Cc = v;
+            } else if a == "-L" {
+                edit o.Folders.Push(v);
+            } else if a == "--stack" {
+                match toolchain.StackSize(v) {
+                    Ok(n) => {
+                        o.Stack = n;
+                    },
+                    Err(why) => {
+                        Say(why);
+                        return 2;
+                    }
+                }
+            } else if a == "--cpu" {
+                match toolchain.CpuName(v) {
+                    Ok(_) => {
+                        o.Cpu = v;
+                    },
+                    Err(why) => {
+                        Say(why);
+                        return 2;
+                    }
+                }
+            } else {
+                match toolchain.Renamed(v) {
+                    Ok(n) => {
+                        edit o.Names.Push(n);
+                    },
+                    Err(why) => {
+                        Say(why);
+                        return 2;
+                    }
+                }
+            }
+        } else if a == "--debug" {
+            o.Debug = true;
+        } else if a == "--emit-c" {
+            emit = true;
+        } else if a == "--no-hot" {
+            fixed = true;
+        } else if a == "--python" {
+            o.Shared = true;
+        } else if a == "--json" {
+            json = true;
+        } else if a.StartsWith("-") {
+            return Unknown(a);
+        } else {
+            path = Some(a);
+        }
+    }
+    let odd = if not o.Names.IsEmpty() and not fixed and not o.Shared and not emit then "`--map-path` va con `--no-hot`: un ejecutable que se puede cambiar en marcha guarda dónde está su código" else if json and not o.Shared then "`--json` va con `--python`; para ver los errores de un programa en JSON, `nexo check --json`" else if o.Shared and o.Stack > 0 then "`--stack` es de un ejecutable: un módulo de Python usa la pila de quien lo llama" else "";
+    if not odd.IsEmpty() {
+        Say(odd);
+        return 2;
+    }
+    let asked = match ProgramOf(path, "build programa.n [-o salida]", json) {
+        Or.Go(a) => {
+            value: a;
+        },
+        Or.End(c) => {
+            return c;
+        }
+    };
+    match Loaded(asked.Path, false, true) {
+        Or.End(c) => {
+            return c;
+        },
+        Or.Go(move made) => {
+            var p = move made;
+            p.Files = toolchain.Rename(p.Files, o.Names);
+            o.Links = p.Links;
+            if emit {
+                if not o.Cpu.IsEmpty() {
+                    Say("`--cpu` es del compilador de C, y con `--emit-c` no se usa ninguno");
+                    return 2;
+                }
+                let code = "{if o.Stack > 0 then "#define NX_STACK_BYTES {o.Stack}\n" else ""}{cgen.Generate(p, runtime.Core(), runtime.Rest())}";
+                if o.Output.IsEmpty() {
+                    console.Print(code).Or(());
+                    return 0;
+                }
+                return match fs.WriteText(o.Output, code) {
+                    Ok(_) => {
+                        value: 0;
+                    },
+                    Err(e) => {
+                        value: Failed(app.Describe(e));
+                    }
+                };
+            }
+            if o.Output.IsEmpty() {
+                let name = if asked.Name.IsEmpty() then project.Bare(asked.Path) else JoinPath(asked.Dir, asked.Name);
+                o.Output = if env.IsWindows() then "{project.Bare(name)}.exe" else project.Bare(name);
+            }
+            if not fixed {
+                o.Hot = hot.native.Id(asked.Path, p, o);
+            }
+            match toolchain.BuildProgram(p, o) {
+                Ok(_) => {
+                    hot.native.Save(asked.Path, p, o);
+                    return 0;
+                },
+                Err(why) => {
+                    return Failed(why);
+                }
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@
 // Orden: `NEXO_CC` (o `--cc`), clang, gcc y, en Windows, el clang y el cl.exe de Visual Studio o Build Tools aunque no estén en el PATH.
 use package.cache;
 use package.cgen;
-use package.ir.{Link, Program};
+use package.ir.{Link, Program, Text};
 use package.project;
 use package.project.JoinPath;
 use package.runtime;
@@ -38,10 +38,17 @@ pub struct Options {
     // Bytes de pila de cada hilo, o 0; y para qué procesador, o vacío.
     pub Stack: I64;
     pub Cpu: String;
+    // Con qué nombre salen las rutas que empiezan por cada carpeta.
+    pub Names: List<Alias>;
+}
+
+pub struct Alias {
+    pub From: String;
+    pub To: String;
 }
 
 pub fn Plain() -> Options with no_io {
-    return Options("", "", false, [], [], false, "", 0, "");
+    return Options("", "", false, [], [], false, "", 0, "", []);
 }
 
 @derive(PartialEq)
@@ -65,6 +72,93 @@ struct Compiler {
 struct Ran {
     good: Bool;
     text: String;
+}
+
+// `--map-path CARPETA=NOMBRE`.
+pub fn Renamed(said: view String) -> Result<Alias, String> with no_io {
+    let cut = (said.IndexOf("=")).Or(-1);
+    if cut < 0 {
+        return Err("`--map-path {said}`: se escribe `CARPETA=NOMBRE`");
+    }
+    let from = Slashed((said.SliceBytes(0, cut)).Or(""));
+    let to = Trimmed(((said.SliceBytes(cut + 1, said.ByteLen())).Or("")).Replace("\\", "/"), 0);
+    if from.IsEmpty() {
+        return Err("`--map-path {said}`: falta la carpeta");
+    }
+    if to == "std" or to.StartsWith("std/") {
+        return Err("`--map-path {said}`: `std` es la biblioteca");
+    }
+    return Ok(Alias(from, to));
+}
+
+// Sin las barras del final, si quedan más de `least` letras.
+fn Trimmed(s: view String, least: view I64) -> String {
+    var n = s.ByteLen();
+    while n > least and s.ByteAt(n - 1) == 47 {
+        n -= 1;
+    }
+    return (s.SliceBytes(0, n)).Or("");
+}
+
+// Con barras de las de siempre, y sin `.` ni `..` que sobren.
+fn Slashed(path: view String) -> String {
+    return Trimmed((project.Clean(path)).Replace("\\", "/"), 1);
+}
+
+// Cambia el principio de cada ruta por su nombre: así el mismo código da el mismo ejecutable esté donde esté. Vale el más largo que coincida.
+pub fn Rename(files: view List<Text>, names: view List<Alias>) -> List<Text> with no_io {
+    var out = files;
+    if names.IsEmpty() {
+        return out;
+    }
+    for i in 0..<out.Len() {
+        if out[i].Name.StartsWith("std/") {
+            continue;
+        }
+        let path = Slashed(out[i].Name);
+        var best = 0;
+        for n in names {
+            let from = if n.From.EndsWith("/") then n.From else "{n.From}/";
+            // Vale también una carpeta que acaba en `/`, que es la raíz.
+            if n.From.ByteLen() >= best and path.StartsWith(from) {
+                best = n.From.ByteLen();
+                let rest = path.RemovePrefix(from);
+                out[i].Name = if n.To.IsEmpty() then rest else "{n.To}/{rest}";
+            }
+        }
+    }
+    return out;
+}
+
+// `--stack`: en megas, o con su unidad.
+pub fn StackSize(said: view String) -> Result<I64, String> with no_io {
+    let unit = if said.EndsWith("K") then 1024 else if said.EndsWith("G") then 1073741824 else 1048576;
+    let digits = if said.EndsWith("K") or said.EndsWith("G") or said.EndsWith("M") then (said.SliceBytes(0, said.ByteLen() - 1)).Or("") else said;
+    var n = 0;
+    var ok = not digits.IsEmpty() and digits.ByteLen() < 19;
+    for b in digits.ToBytes() {
+        ok = ok and b >= 48 and b <= 57;
+        if ok {
+            n = n * 10 + I64(b) - 48;
+        }
+    }
+    if not ok or n > 9223372036854775807 / unit {
+        return Err("`{said}` no es un tamaño de pila: se escribe en megas, `--stack 16`, o con su unidad, `--stack 512K`");
+    }
+    n = n * unit;
+    if n < 524288 or n > 17179869184 {
+        return Err("la pila va de 512K a 16G, y `{said}` se sale");
+    }
+    return Ok(n);
+}
+
+// `--cpu`: el nombre que entiende el compilador de C, sin nada que pueda ser otra opción.
+pub fn CpuName(said: view String) -> Result<(), String> with no_io {
+    var ok = not said.IsEmpty() and not said.StartsWith("-") and not said.StartsWith("+") and not said.StartsWith(".");
+    for b in said.ToBytes() {
+        ok = ok and (b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122 or b == 45 or b == 95 or b == 43 or b == 46);
+    }
+    return if ok then Ok(()) else Err("`{said}` no es el nombre de un procesador, como `x86-64-v3`, `native` o `cortex-a76`");
 }
 
 fn Windows() -> Bool {

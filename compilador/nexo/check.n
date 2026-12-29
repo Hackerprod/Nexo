@@ -353,6 +353,14 @@ pub struct MissingContract {
     pub Gap: parse.Gap;
 }
 
+// Lo que se quiere del programa: ejecutarlo, solo mirarlo o sus pruebas.
+@derive(PartialEq)
+pub enum Want {
+    Main,
+    Check,
+    Tests
+}
+
 // Lo que la bajada recuerda entre una función genérica y sus instancias.
 pub struct Checker {
     pub Files: List<Source>;
@@ -677,7 +685,7 @@ extend Checker {
         return Ok(());
     }
     // Comprueba un programa de un solo archivo, o con los módulos que ya estén en `decls`.
-    pub fn Run(self: edit, path: view String, text: view String) -> Result<(), Diag> with unrestricted {
+    pub fn Run(self: edit, path: view String, text: view String, want: view Want) -> Result<(), Diag> with unrestricted {
         var decls: List<ModDecl> = [];
         Drop(edit self.LoadStd("prelude", edit decls));
         Drop(edit self.NewModule("package", -1, path, text, edit decls));
@@ -703,8 +711,10 @@ extend Checker {
             None => {}
         }
         edit self.Define(move decls)?;
-        edit self.CheckMain()?;
-        return finish.Finish(edit self, true);
+        if want == Want.Main {
+            edit self.CheckMain()?;
+        }
+        return finish.Finish(edit self, want);
     }
     // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
     fn LoadChildren(self: edit, m: view I64, path: view String, decls: edit List<ModDecl>) -> Result<(), Diag> {
@@ -879,6 +889,9 @@ extend Checker {
         }
         let d = self.Fns[m].Decl;
         let ret = self.Types.All[self.Fns[m].Sig.Value.Ret];
+        if d.Value.IsAsync {
+            return Err(self.Diag(r, d.Value.Name.Span, "NX-E0112", "`Main` no puede ser `async`").With("ponle otro nombre, como `Programa`, y ejecútala desde aquí: `fn Main() {{ task.Run(Programa()); }}`, con `use std.task`"));
+        }
         let ok = match ret {
             Ty.Unit => {
                 value: true;

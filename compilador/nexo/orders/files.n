@@ -1,0 +1,158 @@
+// Leer y cambiar los archivos de un programa desde las órdenes.
+use package.project;
+use package.project.JoinPath;
+use std.app;
+use std.console;
+use std.env;
+use std.fs;
+use std.process;
+use std.raw;
+
+// Los archivos de una carpeta y de las que tiene dentro con esas terminaciones, sin seguir enlaces ni entrar en carpetas ocultas.
+pub fn Sources(dir: view String, kinds: view List<String>, out: edit List<String>) -> Result<(), I64> with no_suspend {
+    for n in fs.ListDir(project.Shown(dir))? {
+        let path = JoinPath(if dir == "." then "" else dir, n);
+        if IsLink(path) {
+            continue;
+        }
+        if fs.IsDir(path) {
+            if not n.StartsWith(".") {
+                Sources(path, kinds, edit out)?;
+            }
+            continue;
+        }
+        for k in kinds {
+            if n.EndsWith(".{k}") and n.ByteLen() > k.ByteLen() + 1 {
+                edit out.Push(path);
+            }
+        }
+    }
+    return Ok(());
+}
+
+fn IsLink(path: view String) -> Bool {
+    return raw.Mark(path, 3) == 1;
+}
+
+// Un archivo y su texto nuevo. `Old` es lo que tenía.
+pub struct Change {
+    pub Path: String;
+    pub Old: Bytes;
+    pub New: Bytes;
+}
+
+pub struct Trouble {
+    pub Path: String;
+    pub Why: String;
+}
+
+struct Staged {
+    temp: String;
+    path: String;
+}
+
+// Escribe al lado el texto nuevo de un archivo. Devuelve dónde está y a cuál sustituye.
+fn Stage(path: view String, old: view Bytes, new: view Bytes) -> Result<Staged, String> {
+    // Con un enlace se cambia el archivo al que apunta, no el enlace.
+    let real = match fs.RealPath(path) {
+        Ok(p) => {
+            value: (p.ToText()).Or(path);
+        },
+        Err(e) => {
+            return Err(app.Describe(e));
+        }
+    };
+    if raw.Mark(real, 2) == 1 {
+        return Err("es de solo lectura");
+    }
+    let temp = JoinPath(project.Folder(real), ".{project.NameOf(real)}.nexo-fmt-{process.Id()}");
+    let done = Prepared(real, temp, old, new);
+    match done {
+        Ok(_) => {
+            return Ok(Staged(temp, real));
+        },
+        Err(why) => {
+            fs.Delete(temp).Or(());
+            return Err(why);
+        }
+    }
+}
+
+fn Prepared(real: view String, temp: view String, old: view Bytes, new: view Bytes) -> Result<(), String> {
+    match fs.WriteBytes(temp, new) {
+        Ok(_) => {},
+        Err(e) => {
+            return Err(app.Describe(e));
+        }
+    }
+    match fs.CopyRights(real, temp) {
+        Ok(_) => {},
+        Err(e) => {
+            return Err(app.Describe(e));
+        }
+    }
+    return match fs.ReadBytes(real) {
+        Ok(now) => {
+            value: if now == old then Ok(()) else Err("ha cambiado mientras se leía; vuelve a intentarlo");
+        },
+        Err(e) => {
+            value: Err(app.Describe(e));
+        }
+    };
+}
+
+// Cambia unos archivos: quedan todos con su texto nuevo o siguen todos con el anterior.
+pub fn ReplaceAll(list: view List<Change>) -> Result<(), Trouble> with no_suspend {
+    var ready: List<Staged> = [];
+    for c in list {
+        match Stage(c.Path, c.Old, c.New) {
+            Ok(x) => {
+                edit ready.Push(x);
+            },
+            Err(why) => {
+                Undo(ready, 0);
+                return Err(Trouble(c.Path, why));
+            }
+        }
+    }
+    for i in 0..<ready.Len() {
+        if raw.Place(ready[i].temp, ready[i].path) {
+            continue;
+        }
+        match fs.Rename(ready[i].temp, ready[i].path) {
+            Ok(_) => {},
+            Err(e) => {
+                let why = app.Describe(e);
+                Undo(ready, i);
+                for c in list[0..<i] {
+                    match Stage(c.Path, c.New, c.Old) {
+                        Ok(x) => {
+                            Drop(raw.Place(x.temp, x.path));
+                        },
+                        Err(_) => {}
+                    }
+                }
+                return Err(Trouble(list[i].Path, why));
+            }
+        }
+    }
+    return Ok(());
+}
+
+fn Undo(ready: view List<Staged>, from: view I64) {
+    for i in from..<ready.Len() {
+        fs.Delete(ready[i].temp).Or(());
+    }
+}
+
+// Una ruta como la escribiría quien está en esta carpeta.
+pub fn Near(path: view String) -> String with no_suspend {
+    let here = (project.RealOf("")).Or("");
+    let slash = if env.IsWindows() then "\\" else "/";
+    let from = if here.EndsWith(slash) then here else "{here}{slash}";
+    return if not here.IsEmpty() and path.StartsWith(from) then path.RemovePrefix(from) else path;
+}
+
+pub fn Count(n: view I64, one: view String, many: view String) -> String with no_io {
+    return if n == 1 then "1 {one}" else "{n} {many}";
+}

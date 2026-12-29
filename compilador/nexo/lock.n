@@ -1,0 +1,485 @@
+// `nexo.lock`: qué versión de cada dependencia usa un proyecto. La segunda mitad de `src/package.rs`.
+use super.ast.{Decl, Span};
+use super.diag;
+use super.diag.Diag;
+use super.lex;
+use super.parse;
+use super.project;
+use super.project.{Folder, JoinPath, Package, Rejected, Slashes};
+use super.sha;
+use super.toml;
+use super.toml.{Entry, Kind, Quote, Table, Value};
+use std.app;
+use std.console;
+use std.fs;
+use std.process;
+use std.raw;
+use std.text;
+
+pub const Name: String = comptime "nexo.lock";
+
+struct Locked {
+    name: String;
+    version: String;
+    at: Span;
+    path: String;
+    checksum: String;
+    deps: List<String>;
+}
+
+// Lo que ha cambiado, en una línea por paquete, y por qué no se ha podido escribir, si es así.
+pub struct News {
+    pub Lines: List<String>;
+    pub Unwritten: Option<String>;
+}
+
+// Lo que tendría que decir, sin las huellas. El proyecto no se apunta a sí mismo.
+fn Wanted(g: view List<Package>) -> List<Locked> {
+    var out: List<Locked> = [];
+    for i in 1..<g.Len() {
+        var deps: List<String> = [];
+        for d in g[i].Deps {
+            edit deps.Push(g[d.To].Name);
+        }
+        edit deps.Sort();
+        edit out.Push(Locked(g[i].Name, g[i].Version, Span(0, 0), Slashes(project.Relative(g[0].Dir, g[i].Dir)), "", move deps));
+    }
+    edit out.SortBy(fn(x: view Locked) -> String {
+        return x.name;
+    });
+    return out;
+}
+
+fn PackageOf(g: view List<Package>, name: view String) -> Package {
+    for p in g {
+        if p.Name == name {
+            return p;
+        }
+    }
+    return g[0];
+}
+
+fn Seek(all: view List<Locked>, name: view String) -> Option<Locked> {
+    for x in all {
+        if x.name == name {
+            return Some(x);
+        }
+    }
+    return None;
+}
+
+fn Odd(s: view Span) -> Diag {
+    return diag.At(0, s.Start, s.End, "NX-E1311", "este archivo no lo escribió Nexo, o alguien lo ha cambiado").With("ejecuta `nexo lock` para volver a hacerlo");
+}
+
+fn Value1(t: view Table, name: view String) -> Option<Value> {
+    for e in t.Entries {
+        if e.Name == name {
+            return Some(e.Value);
+        }
+    }
+    return None;
+}
+
+fn Said(t: view Table, name: view String) -> Result<Value, Diag> {
+    match Value1(t, name) {
+        Some(v) => {
+            match v.Kind {
+                Kind.Text(_) => {
+                    return Ok(v);
+                },
+                _ => {}
+            }
+        },
+        None => {}
+    }
+    return Err(Odd(t.Span));
+}
+
+fn TextIn(v: view Value) -> String {
+    return match v.Kind {
+        Kind.Text(s) => {
+            value: s;
+        },
+        _ => {
+            value: "";
+        }
+    };
+}
+
+fn ReadLock(src: view String) -> Result<List<Locked>, Diag> {
+    let tables = match toml.Parse(src) {
+        Ok(t) => {
+            value: t;
+        },
+        Err(e) => {
+            return Err(Odd(Span(e.Start, e.End)));
+        }
+    };
+    var format = false;
+    for e in tables[0].Entries {
+        if e.Name != "format" {
+            return Err(Odd(Span(e.Start, e.End)));
+        }
+        match e.Value.Kind {
+            Kind.Int(n) => {
+                format = n == 1;
+            },
+            _ => {}
+        }
+    }
+    if not format {
+        return Err(Odd(Span(0, 0)));
+    }
+    var out: List<Locked> = [];
+    for i in 1..<tables.Len() {
+        let t = tables[i];
+        // Otro nombre, o una tabla suelta, no es un paquete para quien lea esto como TOML.
+        if not t.Many or t.Name.Len() != 1 or t.Name[0].Name != "package" {
+            return Err(Odd(t.Span));
+        }
+        for e in t.Entries {
+            if not ["name", "version", "path", "checksum", "dependencies"].Contains(e.Name) {
+                return Err(Odd(Span(e.Start, e.End)));
+            }
+        }
+        var deps: List<String> = [];
+        match Value1(t, "dependencies") {
+            None => {},
+            Some(v) => {
+                match v.Kind {
+                    Kind.List(all) => {
+                        for x in all {
+                            match x.Kind {
+                                Kind.Text(s) => {
+                                    edit deps.Push(s);
+                                },
+                                _ => {
+                                    return Err(Odd(x.Span()));
+                                }
+                            }
+                        }
+                    },
+                    _ => {
+                        return Err(Odd(t.Span));
+                    }
+                }
+            }
+        }
+        let name = Said(t, "name")?;
+        if Seek(out, TextIn(name)).IsSome() {
+            return Err(Odd(name.Span()));
+        }
+        let version = Said(t, "version")?;
+        edit out.Push(Locked(TextIn(name), TextIn(version), version.Span(), TextIn(Said(t, "path")?), TextIn(Said(t, "checksum")?), move deps));
+    }
+    return Ok(out);
+}
+
+fn WriteLock(all: view List<Locked>) -> String {
+    var o = "# Lo escribe Nexo: qué versión de cada dependencia usa este proyecto. Guárdalo con el código.\nformat = 1\n";
+    for p in all {
+        edit o.Append("\n[[package]]\nname = {Quote(p.name)}\nversion = {Quote(p.version)}\npath = {Quote(p.path)}\nchecksum = {Quote(p.checksum)}\n");
+        if not p.deps.IsEmpty() {
+            var deps: List<String> = [];
+            for d in p.deps {
+                edit deps.Push(Quote(d));
+            }
+            edit o.Append("dependencies = [{text.Join(deps, ", ")}]\n");
+        }
+    }
+    return o;
+}
+
+fn Like(o: view Locked, w: view Locked) -> Bool {
+    return o.name == w.name and o.version == w.version and o.path == w.path and o.deps == w.deps;
+}
+
+fn Gone(news: edit List<String>, old: view List<Locked>, want: view List<Locked>) {
+    for o in old {
+        if Seek(want, o.name).IsNone() {
+            edit news.Push("{o.name} {o.version}: ya no se usa");
+        }
+    }
+}
+
+// Compara el proyecto de `dir` con su `nexo.lock`, y lo escribe si faltaba algo.
+//
+// Que una dependencia cambie de versión no se acepta solo: hay que pedirlo con `again`. Que cambie su código con la misma versión no se mira aquí,
+// sino en `Drift`.
+pub fn Settle(dir: view String, again: view Bool) -> Result<News, Rejected> with unrestricted {
+    let g = project.Graph(dir)?;
+    let path = JoinPath(dir, Name);
+    var want = Wanted(g);
+    let found = fs.Exists(path);
+    if not found and want.IsEmpty() {
+        return Ok(News([], None));
+    }
+    var old: List<Locked> = [];
+    var news: List<String> = [];
+    if found {
+        let src = project.Load(path)?;
+        match ReadLock(src.Text) {
+            Ok(l) => {
+                old = l;
+            },
+            Err(e) => {
+                if not again {
+                    return Err(Rejected(src.Name, src.Text, e));
+                }
+                edit news.Push("{Name} no se entendía y se ha vuelto a hacer");
+            }
+        }
+        for w in want {
+            match Seek(old, w.name) {
+                Some(o) => {
+                    if o.version != w.version and not again {
+                        let place = project.Shown(PackageOf(g, w.name).Dir);
+                        return Err(Rejected(src.Name, src.Text, diag.At(0, o.at.Start, o.at.End, "NX-E1311", "`{w.name}` está fijado en la {o.version} y en {place} está la {w.version}").With("si quieres la nueva, ejecuta `nexo lock`; si no, deja en {place} la {o.version}")));
+                    }
+                },
+                None => {}
+            }
+        }
+        var same = not again and old.Len() == want.Len();
+        for i in 0..<want.Len() {
+            same = same and Like(old[i], want[i]);
+        }
+        if same {
+            return Ok(News([], None));
+        }
+    }
+    for i in 0..<want.Len() {
+        let w = want[i];
+        match Seek(old, w.name) {
+            None => {
+                want[i].checksum = Checksum(PackageOf(g, w.name));
+                edit news.Push("{w.name} {w.version}: fijado");
+            },
+            Some(o) => {
+                let sum = if not again and Like(o, w) then o.checksum else Checksum(PackageOf(g, w.name));
+                want[i].checksum = sum;
+                if o.version != w.version {
+                    edit news.Push("{w.name}: de la {o.version} a la {w.version}");
+                    continue;
+                }
+                // Mudarla de carpeta no puede tapar que además sea otro código.
+                var facts: List<String> = [];
+                if o.path != w.path {
+                    edit facts.Push("ahora en {w.path}");
+                }
+                if o.checksum != sum {
+                    edit facts.Push("su código ha cambiado");
+                }
+                if not facts.IsEmpty() {
+                    edit news.Push("{w.name} {w.version}: {text.Join(facts, "; ")}");
+                }
+            }
+        }
+    }
+    Gone(edit news, old, want);
+    let made = WriteLock(want);
+    if Same(path, made) {
+        return Ok(News(move news, None));
+    }
+    let temp = JoinPath(dir, ".{Name}-{process.Id()}");
+    let done: Result<(), I64> = match fs.WriteText(temp, made) {
+        Ok(_) => {
+            value: if raw.Place(temp, path) then fs.CopyRights(path, path) else fs.Rename(temp, path);
+        },
+        Err(e) => {
+            value: Err(e);
+        }
+    };
+    match done {
+        Ok(_) => {},
+        Err(e) => {
+            let why = app.Describe(e);
+            fs.Delete(temp).Or(());
+            // Otra orden puede haberlo escrito a la vez.
+            if not Same(path, made) {
+                return Ok(News([], Some("no puedo escribir {path}: {why}")));
+            }
+        }
+    }
+    return Ok(News(move news, None));
+}
+
+fn Same(path: view String, made: view String) -> Bool {
+    return match fs.ReadText(path) {
+        Ok(t) => {
+            value: t.Replace("\r", "") == made;
+        },
+        Err(_) => {
+            value: false;
+        }
+    };
+}
+
+// Antes de compilar `path`: si es de un proyecto, mira su `nexo.lock` y cuenta lo que cambie en él.
+pub fn Settled(path: view String) -> Result<(), Rejected> with unrestricted {
+    match project.Find(path) {
+        Some(dir) => {
+            let news = Settle(dir, false)?;
+            for n in news.Lines {
+                console.PrintError("{Name}: {n}").Or(());
+            }
+            match news.Unwritten {
+                Some(why) => {
+                    console.PrintError("aviso: {why}").Or(());
+                },
+                None => {}
+            }
+        },
+        None => {}
+    }
+    return Ok(());
+}
+
+// En qué se diferencia lo que hay de lo fijado, contando el código de cada dependencia.
+pub fn Drift(dir: view String) -> Result<News, Rejected> with unrestricted {
+    let g = project.Graph(dir)?;
+    let want = Wanted(g);
+    let path = JoinPath(dir, Name);
+    if not fs.Exists(path) {
+        return Ok(News(if want.IsEmpty() then [] else ["falta {path}"], None));
+    }
+    let src = project.Load(path)?;
+    let old = match ReadLock(src.Text) {
+        Ok(l) => {
+            value: l;
+        },
+        Err(e) => {
+            return Err(Rejected(src.Name, src.Text, e));
+        }
+    };
+    var news: List<String> = [];
+    for w in want {
+        match Seek(old, w.name) {
+            None => {
+                edit news.Push("{w.name} {w.version}: no está fijado");
+            },
+            Some(o) => {
+                if o.version != w.version {
+                    edit news.Push("{w.name}: fijada la {o.version} y está la {w.version}");
+                    continue;
+                }
+                var facts: List<String> = [];
+                if o.path != w.path {
+                    edit facts.Push("fijado en {o.path} y está en {w.path}");
+                }
+                if o.checksum != Checksum(PackageOf(g, w.name)) {
+                    edit facts.Push("su código ha cambiado");
+                }
+                if o.deps != w.deps and facts.IsEmpty() {
+                    edit facts.Push("han cambiado sus dependencias");
+                }
+                if not facts.IsEmpty() {
+                    edit news.Push("{w.name} {w.version}: {text.Join(facts, "; ")}");
+                }
+            }
+        }
+    }
+    Gone(edit news, old, want);
+    return Ok(News(move news, None));
+}
+
+struct Piece {
+    name: String;
+    data: Bytes;
+}
+
+// La huella de un paquete: su manifiesto, sus módulos y sus archivos de C. No depende de los saltos de línea, que Git cambia de un sistema a otro.
+fn Checksum(p: view Package) -> String {
+    var files: List<Piece> = [];
+    Drop(Put(edit files, p, JoinPath(p.Dir, project.Manifest)));
+    // Igual que `Checker.LoadChildren`: la raíz carga a su lado y los demás, en su carpeta.
+    var todo = [[p.Root, Folder(p.Root)]];
+    while true {
+        let next = match edit todo.Pop() {
+            Some(x) => {
+                value: x;
+            },
+            None => {
+                break;
+            }
+        };
+        let src = match Put(edit files, p, next[0]) {
+            Some(t) => {
+                value: t;
+            },
+            None => {
+                continue;
+            }
+        };
+        match lex.LexAll(0, src) {
+            Err(_) => {},
+            Ok(move toks) => {
+                let tree = parse.ParseAll(0, move toks);
+                if not tree.Bad.IsEmpty() {
+                    continue;
+                }
+                for d in tree.Decls {
+                    match d {
+                        Decl.Mod(n, _, _, links) => {
+                            for l in links {
+                                if l.ToLower().EndsWith(".c") {
+                                    Drop(Put(edit files, p, JoinPath(Folder(next[0]), l)));
+                                }
+                            }
+                            edit todo.Push([JoinPath(next[1], "{n.Name}.n"), JoinPath(next[1], n.Name)]);
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    edit files.SortBy(fn(f: view Piece) -> String {
+        return f.name;
+    });
+    var all: Bytes = [];
+    for f in files {
+        Length(edit all, f.name.ByteLen());
+        edit all.Append(f.name.ToBytes());
+        Length(edit all, f.data.Len());
+        edit all.Append(f.data);
+    }
+    return "sha256:{sha.Of(all)}";
+}
+
+fn Length(all: edit Bytes, n: view I64) {
+    var left = n;
+    for _ in 0..<8 {
+        edit all.Push(U8(left % 256));
+        left = left / 256;
+    }
+}
+
+// Apunta un archivo, y da su texto si no estaba.
+fn Put(files: edit List<Piece>, p: view Package, path: view String) -> Option<String> {
+    let b = match fs.ReadBytes(path) {
+        Ok(b) => {
+            value: b;
+        },
+        Err(_) => {
+            return None;
+        }
+    };
+    let name = Slashes(project.Relative(p.Dir, path));
+    for f in files {
+        if f.name == name {
+            return None;
+        }
+    }
+    var kept: Bytes = [];
+    let from = if b.Len() > 2 and b[0] == 239 and b[1] == 187 and b[2] == 191 then 3 else 0;
+    for i in from..<b.Len() {
+        if b[i] != 13 or i + 1 == b.Len() or b[i + 1] != 10 {
+            edit kept.Push(b[i]);
+        }
+    }
+    let src = kept.ToText().Or("");
+    edit files.Push(Piece(name, move kept));
+    return Some(src);
+}

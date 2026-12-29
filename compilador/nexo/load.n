@@ -1,8 +1,10 @@
 // Lee un programa y lo deja comprobado, con sus constantes calculadas.
 use package.check;
+use package.check.Want;
 use package.constants;
 use package.diag.Diag;
 use package.ir;
+use package.project;
 use std.env;
 use std.fs;
 
@@ -12,6 +14,11 @@ const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "ato
 pub struct Bad {
     pub Files: List<ir.Text>;
     pub Errors: List<Diag>;
+}
+
+// Un error de un archivo que no es un módulo.
+pub fn Alone(e: view project.Rejected) -> Bad with no_io {
+    return Bad([ir.Text(e.Name, e.Text, false)], [e.Error]);
 }
 
 pub fn Compile(path: view String) -> Result<ir.Program, Bad> with unrestricted {
@@ -25,6 +32,19 @@ pub fn CompileAs(path: view String, text: view String) -> Result<ir.Program, Bad
 
 // Lo mismo, con los textos de `open` en vez de los del disco.
 pub fn CompileFrom(path: view String, text: view String, open: view Map<String, String>) -> Result<ir.Program, Bad> with unrestricted {
+    var c = New();
+    c.Open = open;
+    return Done(edit c, path, text, Want.Main);
+}
+
+// Para lo que se quiera de él.
+pub fn CompileFor(path: view String, text: view String, want: view Want) -> Result<ir.Program, Bad> with unrestricted {
+    var c = New();
+    return Done(edit c, path, text, want);
+}
+
+// Un comprobador con la biblioteca, y nada más.
+pub fn New() -> check.Checker with unrestricted {
     var std: List<check.Source> = [];
     for n in library {
         // Solo del propio compilador: para los demás no existe.
@@ -33,9 +53,11 @@ pub fn CompileFrom(path: view String, text: view String, open: view Map<String, 
         }
         edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or("")));
     }
-    var c = check.New(move std);
-    c.Open = open;
-    match edit c.Run(path, Unmarked(text)) {
+    return check.New(move std);
+}
+
+pub fn Done(c: edit check.Checker, path: view String, text: view String, want: view Want) -> Result<ir.Program, Bad> with unrestricted {
+    match edit c.Run(path, Unmarked(text), want) {
         Ok(_) => {},
         Err(move e) => {
             edit c.Fail(move e);

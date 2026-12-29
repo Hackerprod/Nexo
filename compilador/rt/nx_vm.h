@@ -407,10 +407,19 @@ static int64_t nx_spot_host(void){
 #endif
   return n;
 }
-#if defined(NX_USE_spot_mark)||defined(NX_USE_spot_enter)
+#if defined(NX_USE_spot_mark)||defined(NX_USE_spot_enter)||defined(NX_USE_spot_place)
 #ifdef _WIN32
 static wchar_t* nx_vm_wide(const nx_str* s){char* z=nx_str_cz(s);int n=MultiByteToWideChar(CP_UTF8,0,z,-1,0,0);wchar_t* w=(wchar_t*)nx_alloc((size_t)n*sizeof *w);MultiByteToWideChar(CP_UTF8,0,z,-1,w,n);nx_free(z);return w;}
 #endif
+#endif
+#ifdef NX_USE_spot_place
+static bool nx_spot_place(const nx_str* a,const nx_str* b){
+#ifdef _WIN32
+  wchar_t *x=nx_vm_wide(a),*y=nx_vm_wide(b); bool ok=MoveFileExW(x,y,MOVEFILE_REPLACE_EXISTING); nx_free(x); nx_free(y); return ok;
+#else
+  char *x=nx_str_cz(a),*y=nx_str_cz(b); bool ok=!rename(x,y); nx_free(x); nx_free(y); return ok;
+#endif
+}
 #endif
 #ifdef NX_USE_spot_enter
 static bool nx_spot_enter(const nx_str* s){
@@ -421,15 +430,21 @@ static bool nx_spot_enter(const nx_str* s){
 #endif
 }
 #endif
+/* how: 0, la fecha de ahora; 1, solo para quien lo hizo; 2, ¿es de solo lectura?; 3, ¿es un enlace? */
 #ifdef NX_USE_spot_mark
-static void nx_spot_mark(const nx_str* s,int64_t how){
+static int64_t nx_spot_mark(const nx_str* s,int64_t how){
+  int64_t out=0;
 #ifdef _WIN32
-  wchar_t* w=nx_vm_wide(s); HANDLE h; FILETIME t;
+  wchar_t* w=nx_vm_wide(s); HANDLE h; FILETIME t; DWORD a;
   if(!how&&(h=CreateFileW(w,FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,0,OPEN_EXISTING,0,0))!=INVALID_HANDLE_VALUE){GetSystemTimeAsFileTime(&t);SetFileTime(h,0,0,&t);CloseHandle(h);}
+  if(how>=2&&(a=GetFileAttributesW(w))!=INVALID_FILE_ATTRIBUTES)out=(a&(how==2?FILE_ATTRIBUTE_READONLY:FILE_ATTRIBUTE_REPARSE_POINT))!=0;
   nx_free(w);
 #else
-  char* z=nx_str_cz(s); if(how)chmod(z,0700); else utimensat(AT_FDCWD,z,0,0); nx_free(z);
+  char* z=nx_str_cz(s); struct stat st;
+  if(how==0)utimensat(AT_FDCWD,z,0,0); else if(how==1)out=chmod(z,0700); else if(how==2)out=!stat(z,&st)&&!(st.st_mode&0222); else out=!lstat(z,&st)&&S_ISLNK(st.st_mode);
+  nx_free(z);
 #endif
+  return out;
 }
 #endif
 static void nx_spot_nap(int64_t us){nx_vm_nap((int)us);}

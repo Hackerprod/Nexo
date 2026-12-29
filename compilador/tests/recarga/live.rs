@@ -33,7 +33,7 @@ pub fn start(dir: &std::path::Path) -> Command {
     let other = std::env::var_os("NEXO_EN_NEXO");
     let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let set = |c: &mut Command| { c.current_dir(dir).env("NEXO_CACHE", dir.join("cache")); if other.is_some() { c.env("NEXO_STD", here.join("std")).env("NEXO_RT", here.join("rt")); } };
-    if let Some(other) = other.as_ref().filter(|_| !NATIVE.get()) { let mut c = Command::new(other); set(c.args(["ejecutar", "--json", "p.n"])); return c; }
+    if let Some(other) = other.as_ref().filter(|_| !NATIVE.get()) { let mut c = Command::new(other); set(c.args(["run", "--json", "p.n"])); return c; }
     if !NATIVE.get() { let mut c = Command::new(nexo); c.args(["run", "--json", "p.n"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")); return c; }
     // `NEXO_UNIT`: sin optimizar y por partes, como un programa grande.
     let mut o = Command::new(other.as_deref().unwrap_or(nexo.as_ref()));

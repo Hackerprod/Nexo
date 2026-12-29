@@ -1,0 +1,183 @@
+// `nexo fmt`: la forma oficial, los nombres y los contratos que faltan.
+use package.contracts;
+use package.diag;
+use package.fmt;
+use package.ir.Text;
+use package.lex;
+use package.naming;
+use package.orders;
+use package.orders.Say;
+use package.orders.files;
+use package.orders.files.{Change, Count};
+use package.parse;
+use package.project;
+use std.app;
+use std.fs;
+use std.text;
+
+struct Asked {
+    check: Bool;
+    names: Bool;
+    contracts: Bool;
+}
+
+pub fn Format(args: view List<String>) -> I64 with unrestricted {
+    var a = Asked(false, false, false);
+    var paths: List<String> = [];
+    var code = 0;
+    var bare = true;
+    for x in args {
+        if x == "--check" {
+            a.check = true;
+        } else if x == "--fix-names" {
+            a.names = true;
+        } else if x == "--add-contracts" {
+            a.contracts = true;
+        } else if x.StartsWith("-") {
+            Say("opción desconocida: {x}");
+            return 2;
+        } else {
+            bare = false;
+            if fs.IsDir(x) {
+                code = Listed(x, edit paths, code);
+            } else {
+                edit paths.Push(x);
+            }
+        }
+    }
+    if bare {
+        match project.Find("") {
+            Some(dir) => {
+                code = Listed(project.Shown(dir), edit paths, code);
+                // Como los escribiría la persona, sin `./` delante.
+                for i in 0..<paths.Len() {
+                    paths[i] = project.Clean(paths[i]);
+                }
+            },
+            None => {}
+        }
+    }
+    if paths.IsEmpty() and code == 0 {
+        Say(if bare then "uso: nexo fmt archivo.n… [--check] [--fix-names] [--add-contracts]" else "error: no hay ningún archivo .n");
+        return 2;
+    }
+    if a.names {
+        Say("error: `--fix-names` no está en este compilador todavía");
+        return 2;
+    }
+    var changed = 0;
+    var odd = 0;
+    var wrong = 0;
+    var lacks = 0;
+    for path in paths {
+        let bytes = match fs.ReadBytes(path) {
+            Ok(b) => {
+                value: b;
+            },
+            Err(e) => {
+                Say("error: no puedo leer {path}: {app.Describe(e)}");
+                code = 2;
+                continue;
+            }
+        };
+        let src = match bytes.ToText() {
+            Ok(s) => {
+                value: s;
+            },
+            Err(_) => {
+                Say("error: {path} no es texto UTF-8");
+                code = 2;
+                continue;
+            }
+        };
+        let own = if project.Marked(src) then (src.SliceBytes(3, src.ByteLen())).Or("") else src;
+        var base = own;
+        var gaps: List<contracts.Told> = [];
+        if a.contracts {
+            match contracts.Add(0, own) {
+                Ok(x) => {
+                    gaps = x.Gaps;
+                    base = x.Text;
+                },
+                Err(_) => {}
+            }
+        }
+        let new = match fmt.Format(0, base) {
+            Ok(n) => {
+                value: n;
+            },
+            Err(fmt.Fail.Syntax(d)) => {
+                Say(diag.Render([Text(path, own, false)], d));
+                wrong += 1;
+                code = if code > 1 then code else 1;
+                continue;
+            },
+            Err(fmt.Fail.Changed) => {
+                Say("error: no sé dar forma a {path} sin cambiar lo que dice, así que lo dejo como está; es un fallo de Nexo");
+                code = 2;
+                continue;
+            }
+        };
+        match lex.LexAll(0, base) {
+            Ok(move toks) => {
+                for o in naming.Check(parse.ParseAll(0, move toks).Decls) {
+                    odd += 1;
+                    // Con `--fix-names` ya se ha dicho por qué se queda.
+                    if not a.names or a.check {
+                        Say("{path}:{diag.Spot(base, o.Span.Start)}: `{o.Name}` debería llamarse `{o.Want}`");
+                    }
+                }
+            },
+            Err(_) => {}
+        }
+        lacks += gaps.Len();
+        if a.check {
+            for g in gaps {
+                Say("{path}:{diag.Spot(own, g.Span.Start)}: {g.Msg}");
+            }
+        }
+        if new == src {
+            continue;
+        }
+        changed += 1;
+        if a.check {
+            Print("sin formato: {path}");
+            continue;
+        }
+        match files.ReplaceAll([Change(path, bytes, new.ToBytes())]) {
+            Ok(_) => {
+                Print("formateado: {path}{if gaps.IsEmpty() then "" else ", con {Count(gaps.Len(), "contrato más", "contratos más")}"}");
+            },
+            Err(t) => {
+                Say("error: no puedo escribir {path}: {t.Why}");
+                changed -= 1;
+                lacks -= gaps.Len();
+                code = 2;
+            }
+        }
+    }
+    var parts = [Count(paths.Len(), "archivo", "archivos"), if a.check then "{changed} sin formato" else Count(changed, "cambiado", "cambiados")];
+    if odd > 0 {
+        edit parts.Push(Count(odd, "nombre fuera de la convención", "nombres fuera de la convención"));
+    }
+    if lacks > 0 and a.check {
+        edit parts.Push(Count(lacks, "contrato que falta", "contratos que faltan"));
+    }
+    if wrong > 0 {
+        edit parts.Push("{wrong} con errores, sin tocar");
+    }
+    Print(text.Join(parts, ", "));
+    return if a.check and changed + odd > 0 and code == 0 then 1 else code;
+}
+
+fn Listed(dir: view String, paths: edit List<String>, code: view I64) -> I64 {
+    return match files.Sources(dir, ["n"], edit paths) {
+        Ok(_) => {
+            value: code;
+        },
+        Err(e) => {
+            Say("error: no puedo leer {dir}: {app.Describe(e)}");
+            value: 2;
+        }
+    };
+}

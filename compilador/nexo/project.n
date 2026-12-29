@@ -121,6 +121,24 @@ pub fn JoinPath(dir: view String, name: view String) -> String with no_io {
     return if dir.IsEmpty() or Whole(name) then name else if IsSlash(dir.ByteAt(dir.ByteLen() - 1)) then "{dir}{name}" else "{dir}{Slash()}{name}";
 }
 
+// Sin la terminación de su nombre: `a/b.n` es `a/b`.
+pub fn Bare(path: view String) -> String with no_io {
+    var i = path.ByteLen() - 1;
+    while i > Head(path) and not IsSlash(path.ByteAt(i)) {
+        if path.ByteAt(i) == 46 {
+            return if IsSlash(path.ByteAt(i - 1)) then path else (path.SliceBytes(0, i)).Or("");
+        }
+        i -= 1;
+    }
+    return path;
+}
+
+// Solo el nombre de un archivo o de una carpeta.
+pub fn NameOf(path: view String) -> String with no_io {
+    let steps = Steps(path);
+    return if steps.IsEmpty() then "" else steps[steps.Len() - 1];
+}
+
 // La carpeta de un archivo.
 pub fn Folder(path: view String) -> String with no_io {
     let head = Head(path);
@@ -192,12 +210,12 @@ fn Between(from: view String, to: view String) -> String {
 }
 
 // Como se escribe en `nexo.toml`, igual en todos los sistemas.
-fn Slashes(p: view String) -> String {
+pub fn Slashes(p: view String) -> String with no_io {
     return if env.IsWindows() then p.Replace("\\", "/") else p;
 }
 
 // Una carpeta para un mensaje.
-fn Shown(p: view String) -> String {
+pub fn Shown(p: view String) -> String with no_io {
     return if p.IsEmpty() then "." else p;
 }
 
@@ -439,9 +457,9 @@ fn DepOf(alias: view Ident, at: view Span, entries: view List<Entry>) -> Result<
 
 // ---- El grafo ----
 
-struct Source {
-    name: String;
-    text: String;
+pub struct Source {
+    pub Name: String;
+    pub Text: String;
 }
 
 // La marca que ponen algunos editores de Windows al guardar en UTF-8.
@@ -449,7 +467,7 @@ pub fn Marked(t: view String) -> Bool with no_io {
     return t.ByteLen() > 2 and t.ByteAt(0) == 239 and t.ByteAt(1) == 187 and t.ByteAt(2) == 191;
 }
 
-fn Load(path: view String) -> Result<Source, Rejected> with no_suspend {
+pub fn Load(path: view String) -> Result<Source, Rejected> with no_suspend {
     match fs.ReadText(path) {
         Ok(t) => {
             return Ok(Source(path, if Marked(t) then (t.SliceBytes(3, t.ByteLen())).Or("") else t));
@@ -468,7 +486,7 @@ fn Load(path: view String) -> Result<Source, Rejected> with no_suspend {
 }
 
 fn Fault(src: view Source, s: view Span, code: view String, msg: view String, help: view String) -> Rejected {
-    return Rejected(src.name, src.text, Diag(0, s.Start, s.End, code, msg, if help.IsEmpty() then None else Some(help)));
+    return Rejected(src.Name, src.Text, Diag(0, s.Start, s.End, code, msg, if help.IsEmpty() then None else Some(help)));
 }
 
 // El grafo del proyecto de `dir`: él, que va el primero, y todo lo que usa, directa o indirectamente.
@@ -484,12 +502,12 @@ fn IdOf(dir: view String) -> String with no_suspend {
 }
 
 fn Add(all: edit List<Package>, dir: view String, src: view Source, open: edit List<I64>) -> Result<I64, Rejected> with no_suspend {
-    let m = match Parsed(src.text) {
+    let m = match Parsed(src.Text) {
         Ok(x) => {
             value: x;
         },
         Err(e) => {
-            return Err(Rejected(src.name, src.text, e));
+            return Err(Rejected(src.Name, src.Text, e));
         }
     };
     let root = Clean(JoinPath(dir, m.root.text));

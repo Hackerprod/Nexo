@@ -22,3 +22,12 @@ pub fn Alive() -> String with no_suspend {
 fn Named(name: view String) -> String {
     return (fs.ReadText("{(env.Get("NEXO_RT")).Or("rt")}/nx_{name}.h")).Or("");
 }
+
+// De qué revisión del código es este `nexo`, y si llevaba cambios sin guardar: `yes`, `no` o `unknown`.
+pub fn Revision() -> String with no_block, no_suspend {
+    return (env.Get("NEXO_REVISION")).Or("unknown");
+}
+
+pub fn Dirty() -> String with no_block, no_suspend {
+    return (env.Get("NEXO_DIRTY")).Or("unknown");
+}
