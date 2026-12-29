@@ -43,6 +43,27 @@ pub fn CompileFor(path: view String, text: view String, want: view Want) -> Resu
     return Done(edit c, path, text, want);
 }
 
+// Para un ejemplo escrito dentro de `path`: ve su proyecto desde fuera.
+pub fn CompileExample(path: view String, text: view String, main: view Bool) -> Result<ir.Program, Bad> with unrestricted {
+    var c = New();
+    c.Example = true;
+    return Done(edit c, path, text, if main then Want.Main else Want.Check);
+}
+
+// Sin pedir `Main`, y busca las pruebas.
+pub fn CompileTests(path: view String, text: view String) -> Result<check.Tested, Bad> with unrestricted {
+    var c = New();
+    let p = Done(edit c, path, text, Want.Tests)?;
+    if c.Wanting.IsEmpty() {
+        return Ok(check.Tested(p, c.Tests, c.NotTests));
+    }
+    // Hay pruebas `async`, o con parámetros que se pueden preparar: se escribe para cada una la función que la llama.
+    var again = New();
+    again.Fixtures = c.Wanting;
+    let whole = Done(edit again, path, text, Want.Tests)?;
+    return Ok(check.Tested(whole, again.Tests, again.NotTests));
+}
+
 // Un comprobador con la biblioteca, y nada más.
 pub fn New() -> check.Checker with unrestricted {
     var std: List<check.Source> = [];

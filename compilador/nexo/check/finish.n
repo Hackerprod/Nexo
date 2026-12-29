@@ -11,6 +11,7 @@ use package.types;
 use package.types.{Fixed, Moded, Ty};
 use package.check;
 use package.check.{CapMode, Checker, Conf, Instance, Item, Nones, Prelude};
+use package.check.derive;
 use package.check.dynamic;
 use package.check.effects;
 use package.check.effects.{Node, Promise, Where};
@@ -40,6 +41,9 @@ pub fn Finish(c: edit Checker, want: view check.Want) -> Result<(), Diag> with n
     }
     if c.Errors.IsEmpty() {
         Specs(edit c);
+    }
+    if want == check.Want.Tests and c.Errors.IsEmpty() {
+        FindTests(edit c);
     }
     // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
     c.Physical = true;
@@ -329,6 +333,61 @@ fn Specs(c: edit Checker) {
         if not why.IsEmpty() {
             edit c.Errors.Push((c.Diag(m, at, "NX-E0002", "`{name}` no puede ser una prueba: {why}")).With("una prueba no lleva parámetros, o solo de tipos con `test.Fixture`, y devuelve `()` o `Result<(), E>`"));
         }
+    }
+}
+
+fn FindTests(c: edit Checker) {
+    for f in 0..<c.Fns.Len() {
+        let d = c.Fns[f].Decl;
+        let m = c.Fns[f].Module;
+        let own = d.Value.Name.Name;
+        // La función que prepara los parámetros de otra no es una prueba más.
+        if d.Value.Body.IsNone() or not NamesTest(own) or own.Contains("·") {
+            continue;
+        }
+        // Los métodos, la biblioteca y las dependencias no cuentan.
+        let prefix = match c.TestPrefix(m) {
+            Some(p) => {
+                value: p;
+            },
+            None => {
+                continue;
+            }
+        };
+        let mine = match (c.ItemOf(m, own)).Item {
+            Item.Fn(g) => {
+                value: g == f;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if not mine {
+            continue;
+        }
+        let name = "{prefix}{own}";
+        let at = ir.Loc(c.Modules[m].File, d.Value.Name.Span.Start, d.Value.Name.Span.End);
+        let why = Unfit(edit c, f);
+        if not why.IsEmpty() {
+            edit c.NotTests.Push(check.NotTest(name, at, why));
+            continue;
+        }
+        var func = c.Instances.GetOr(Instance(f, []), -1);
+        // Una `async` necesita quien la haga: `task.Run`, con el mismo tiempo máximo que las demás.
+        if d.Value.IsAsync or Prepares(edit c, f) {
+            match (c.ItemOf(m, derive.Wrapper(own))).Item {
+                Item.Fn(w) => {
+                    func = edit c.Instance(w, []);
+                    Drop(edit c.Drain());
+                },
+                _ => {
+                    edit c.Wanting.Push(name);
+                    continue;
+                }
+            }
+        }
+        let whole = hooks.WrapMain(edit c, func);
+        edit c.Tests.Push(check.Test(name, at, if whole >= 0 then whole else func, d.Value.Test));
     }
 }
 

@@ -1,0 +1,145 @@
+// Ejemplos escritos en la documentación: los bloques ```` ```nexo ```` de un `.md` o de los comentarios de un `.n`, que `nexo test --doc`
+// ejecuta: `src/doc.rs`.
+
+// Un ejemplo. `Source` ocupa las mismas líneas y columnas que en su archivo.
+pub struct Example {
+    // Línea de la valla que lo abre, desde 1.
+    pub Line: I64;
+    pub Source: String;
+    // Lo que va detrás de `nexo` en la valla.
+    pub Words: List<String>;
+    // El bloque ```` ```salida ```` que sigue: su primera línea y su texto.
+    pub Output: Option<Output>;
+}
+
+pub struct Output {
+    pub Line: I64;
+    pub Text: String;
+}
+
+// La valla de una línea: su signo, cuántos lleva y lo que la acompaña.
+struct Fence {
+    mark: String;
+    count: I64;
+    info: String;
+}
+
+enum Kind {
+    Code,
+    Output,
+    Other
+}
+
+fn FenceOf(line: view String) -> Option<Fence> {
+    let text = line.TrimStart();
+    let mark = if text.StartsWith("`") then "`" else "~";
+    var n = 0;
+    while n < text.ByteLen() and text.ByteAt(n) == mark.ByteAt(0) {
+        n += 1;
+    }
+    let info = (text.SliceBytes(n, text.ByteLen())).Or("");
+    if n < 3 or mark == "`" and info.Contains("`") {
+        return None;
+    }
+    return Some(Fence(mark, n, info.Trim()));
+}
+
+fn WordsOf(info: view String) -> List<String> {
+    var out: List<String> = [];
+    for w in (info.Replace(",", " ")).Replace("\t", " ").Split(" ") {
+        if not w.IsEmpty() {
+            edit out.Push(w);
+        }
+    }
+    return out;
+}
+
+// Los ejemplos de `text`. Con `comments`, solo lo que hay en líneas de comentario.
+pub fn Of(text: view String, comments: view Bool) -> List<Example> with no_io {
+    var out: List<Example> = [];
+    // El bloque abierto: su valla y qué es.
+    var open: Option<Fence> = None;
+    var kind = Kind.Other;
+    // Lo último que se cerró fue un ejemplo: aquí puede venir su salida.
+    var fresh = false;
+    var line = 0;
+    for full in text.Lines() {
+        line += 1;
+        var margin = 0;
+        var body = full;
+        if comments {
+            let inner = full.TrimStart();
+            if not inner.StartsWith("//") {
+                // Se acaba el comentario, y con él lo que siguiera abierto.
+                open = None;
+                fresh = false;
+                continue;
+            }
+            body = inner.RemovePrefix("//").RemovePrefix("/").RemovePrefix(" ");
+            // Lo que ocupa el margen se cambia por espacios, para no mover las columnas.
+            margin = ((full.SliceBytes(0, full.ByteLen() - body.ByteLen())).Or("")).Scalars().Len();
+        }
+        let here = FenceOf(body);
+        let now = open;
+        match now {
+            None => {
+                match here {
+                    Some(f) => {
+                        let words = WordsOf(f.info);
+                        kind = Kind.Other;
+                        if not words.IsEmpty() and words[0] == "nexo" {
+                            edit out.Push(Example(line, "\n".Repeat(line), words[1..<words.Len()], None));
+                            kind = Kind.Code;
+                        } else if not words.IsEmpty() and words[0] == "salida" and fresh {
+                            out[out.Len() - 1].Output = Some(Output(line + 1, ""));
+                            kind = Kind.Output;
+                        }
+                        open = here;
+                        fresh = false;
+                    },
+                    None => {
+                        fresh = fresh and body.Trim().IsEmpty();
+                    }
+                }
+            },
+            Some(o) => {
+                let closes = match here {
+                    Some(f) => {
+                        value: f.mark == o.mark and f.count >= o.count and f.info.IsEmpty();
+                    },
+                    None => {
+                        value: false;
+                    }
+                };
+                if closes {
+                    fresh = match kind {
+                        Kind.Code => {
+                            value: true;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                    open = None;
+                    continue;
+                }
+                let last = out.Len() - 1;
+                match kind {
+                    Kind.Code => {
+                        edit out[last].Source.Append("{" ".Repeat(margin)}{body}\n");
+                    },
+                    Kind.Output => {
+                        match edit out[last].Output {
+                            Some(edit x) => {
+                                edit x.Text.Append("{body}\n");
+                            },
+                            None => {}
+                        }
+                    },
+                    Kind.Other => {}
+                }
+            }
+        }
+    }
+    return out;
+}

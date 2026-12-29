@@ -1,6 +1,6 @@
 // `@derive(JsonEncode, JsonDecode)`: escribe el `impl` que se escribiría a mano, en Nexo. Pasa por el mismo análisis que el resto del programa, y
 // lo que falle señala al campo que lo causa: `src/derive.rs`.
-use package.ast.{AdtBody, AdtDecl, Bound, Decl, Field, Ident, Span, UseItem, Vis};
+use package.ast.{AdtBody, AdtDecl, Bound, Decl, Field, Ident, Mode, Span, UseItem, Vis};
 use package.check.{Builtin, Checker, Joined, ModDecl};
 use package.diag;
 use package.diag.Diag;
@@ -366,4 +366,114 @@ fn Decode(o: edit List<Piece>, a: view AdtDecl, of: view String, span: view Span
         AdtBody.Handle(_) => {}
     }
     edit o.Push(Piece("}}", span));
+}
+
+// Cómo se llama la función que prepara lo que necesita la prueba `test` y la llama. No se puede escribir.
+pub fn Wrapper(test: view String) -> String with no_io {
+    return "{test}·preparada";
+}
+
+// Lo mismo que con `json`: los nombres que no se pueden escribir en un programa, y cómo van en el texto de aquí.
+const swaps: List<List<String>> = comptime [["test__", "std.test"], ["task__", "std.task"]];
+const prepared: String = comptime "nexo__preparada";
+
+// `nexo test` con pruebas `async` o que reciben parámetros: por cada una de `Fixtures`, una función sin parámetros que prepara cada uno con
+// `test.Fixture` y llama a la prueba, con `task.Run` si es `async`.
+pub fn WriteFixtures(c: view Checker, decls: edit List<ModDecl>) -> Result<(), Diag> with no_io {
+    var new: List<ModDecl> = [];
+    var ready: List<I64> = [];
+    var tasks: List<I64> = [];
+    for d in decls {
+        let f = match d.Decl {
+            Decl.Fn(x) => {
+                value: x;
+            },
+            _ => {
+                continue;
+            }
+        };
+        match c.TestPrefix(d.In) {
+            Some(p) => {
+                if not c.Fixtures.Contains("{p}{f.Name.Name}") {
+                    continue;
+                }
+            },
+            None => {
+                continue;
+            }
+        }
+        let span = f.Name.Span;
+        if not ready.Contains(d.In) {
+            edit ready.Push(d.In);
+            edit new.Push(ModDecl(d.In, Decl.Use(Vis.Own, [UseItem([Ident("std", span), Ident("test", span)], Ident("std.test", span))])));
+        }
+        if f.IsAsync and not tasks.Contains(d.In) {
+            edit tasks.Push(d.In);
+            edit new.Push(ModDecl(d.In, Decl.Use(Vis.Own, [UseItem([Ident("std", span), Ident("task", span)], Ident("std.task", span))])));
+        }
+        let file = c.Modules[d.In].File;
+        let src = c.Files[I64(file)].Text;
+        let ret = match f.Ret {
+            Some(t) => {
+                value: " -> {SliceOf(src, t.Span)}";
+            },
+            None => {
+                value: "";
+            }
+        };
+        var code = [Piece("fn {prepared}(){ret} {{", span)];
+        var args: List<String> = [];
+        for i in 0..<f.Params.Len() {
+            let x = f.Params[i];
+            match x.Type {
+                Some(ty) => {
+                    edit code.Push(Piece("var p{i} = test__.Prepared<{SliceOf(src, ty.Span)}>(\"{x.Name.Name}\");", ty.Span));
+                    let how = match x.Mode {
+                        Mode.View => {
+                            value: "";
+                        },
+                        Mode.Edit => {
+                            value: "edit ";
+                        },
+                        Mode.Move => {
+                            value: "move ";
+                        }
+                    };
+                    edit args.Push("{how}p{i}");
+                },
+                None => {}
+            }
+        }
+        let call = "{f.Name.Name}({Joined(args, ", ")})";
+        edit code.Push(Piece(if f.IsAsync then "return task__.Run({call});" else "return {call};", span));
+        edit code.Push(Piece("}}", span));
+        var toks: List<Token> = [];
+        for p in code {
+            for t in lex.Lex(file, p.text)? {
+                if t.Tok == Tok.Eof {
+                    continue;
+                }
+                var tok = t.Tok;
+                for s in swaps {
+                    if tok == Tok.Name(s[0]) {
+                        tok = Tok.Name(s[1]);
+                    }
+                }
+                if tok == Tok.Name(prepared) {
+                    tok = Tok.Name(Wrapper(f.Name.Name));
+                }
+                edit toks.Push(Token(tok, if t.Tok == Tok.Sym("<") then p.at.End else p.at.Start, p.at.End, t.Nl));
+            }
+        }
+        edit toks.Push(Token(Tok.Eof, span.End, span.End, true));
+        let got = parse.ParseAll(file, move toks);
+        if not got.Bad.IsEmpty() {
+            return Err(got.Bad[0]);
+        }
+        for x in got.Decls {
+            edit new.Push(ModDecl(d.In, x));
+        }
+    }
+    edit decls.Append(new);
+    return Ok(());
 }

@@ -142,16 +142,21 @@ const always: List<String> = comptime ["nx_app_interrupt", "nx_drop_RawProcess",
 
 // Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
 pub fn Generate(p: view Program, core: view String, rest: view String) -> String with no_io {
-    return Write(p, core, rest, "", "", None);
+    return Write(p, core, rest, "", "", None, [], true);
+}
+
+// Un ejecutable con varias entradas: la variable `NEXO_TEST` dice cuál. Sin `online` no abre conexiones.
+pub fn GenerateTests(p: view Program, core: view String, rest: view String, entries: view List<I64>, online: view Bool) -> String with no_io {
+    return Write(p, core, rest, "", "", None, entries, online);
 }
 
 // Lo mismo, para un ejecutable que se puede cambiar en marcha. `id`: con qué nombre se encuentra lo que hace falta para eso. `runtime`: `nx_hot.h`.
 pub fn GenerateHot(p: view Program, core: view String, rest: view String, runtime: view String, id: view String) -> String with no_io {
-    return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))));
+    return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))), [], true);
 }
 
-fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>) -> String {
-    let q = PiecesOf(p, true, plan);
+fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, online: view Bool) -> String {
+    let q = Pieced(p, true, plan, entries);
     // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
     var out = "#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n";
     if plan.IsSome() {
@@ -170,6 +175,9 @@ fn Write(p: view Program, core: view String, rest: view String, runtime: view St
     }
     for x in q.Externs {
         edit out.Append("#define NX_USE_{x.RemovePrefix("nx_")}\n");
+    }
+    if not online {
+        edit out.Append("#define NX_OFFLINE\n");
     }
     for x in q.Forwards {
         edit out.Append(x.Text);
@@ -238,10 +246,22 @@ fn Small(i: view I64, f: view Func) -> Bool {
 
 // `quick`: si los bucles que cuentan llevan delante su copia rápida.
 pub fn PiecesOf(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>) -> Pieces with no_io {
+    return Pieced(p, quick, plan, []);
+}
+
+fn Pieced(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>) -> Pieces {
     var g = New(p, quick);
     g.Hot = plan;
     let funcs = edit g.Functions(p);
-    let entry = edit g.Entry(p, p.Main);
+    var entry = "";
+    if entries.IsEmpty() {
+        entry = edit g.Entry(p, p.Main);
+    } else {
+        for i in 0..<entries.Len() {
+            edit entry.Append("case {i}:{{{edit g.Entry(p, entries[i])}}}");
+        }
+        entry = "const char* n=getenv(\"NEXO_TEST\");switch(n?atoi(n):-1){{{entry}}}return 2;";
+    }
     return edit g.Finish(p, funcs, entry);
 }
 

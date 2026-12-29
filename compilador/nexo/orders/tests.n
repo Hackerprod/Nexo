@@ -1,0 +1,1183 @@
+// `nexo test`: busca las pruebas, ejecuta cada una en su propio proceso y cuenta lo que pasó: `src/testing.rs`.
+//
+// El proceso de una prueba es este mismo programa con la orden interna `test-caso`, o el ejecutable de C si el programa usa librerías de C. Así una
+// prueba que se cuelga, agota la memoria o se cierra de golpe no estropea las demás.
+use package.ast.Decl;
+use package.cgen;
+use package.check.Tested;
+use package.diag;
+use package.diag.{Diag, Quote};
+use package.examples;
+use package.examples.Example;
+use package.ir;
+use package.ir.Program;
+use package.lex;
+use package.load;
+use package.load.Bad;
+use package.lock;
+use package.orders;
+use package.orders.Say;
+use package.orders.files;
+use package.orders.files.Count;
+use package.parse;
+use package.project;
+use package.project.JoinPath;
+use package.runtime;
+use package.toolchain;
+use package.vm;
+use std.app;
+use std.console;
+use std.env;
+use std.fs;
+use std.parse as numbers;
+use std.process;
+use std.raw;
+use std.shared.Shared;
+use std.text;
+use std.time;
+
+const usage: String = comptime "uso: nexo test [archivo.n o carpeta…] [--doc] [--filter TEXTO] [--timeout SEGUNDOS] [--memory MB] [--net] [--json]";
+// Lo que se guarda de cada salida; de una más larga quedan el principio y el final.
+const kept: I64 = comptime 65536;
+const returned: String = comptime "devuelve un error: ";
+
+// Lo que se deja hacer a una prueba.
+struct Limits {
+    seconds: F64;
+    memory: U64;
+    net: Bool;
+}
+
+// Dónde se vio algo: archivo, línea y columna.
+struct Spot {
+    file: String;
+    line: I64;
+    column: I64;
+}
+
+// Qué clase de fallo, en una palabra, y su explicación.
+struct Wrong {
+    kind: String;
+    why: String;
+    at: Option<Spot>;
+}
+
+struct Done {
+    name: String;
+    at: Spot;
+    // El motivo con el que tiene que fallar, si lo pide.
+    fails: Option<String>;
+    wrong: Option<Wrong>;
+    out: String;
+    errors: String;
+    // En nanosegundos.
+    time: I64;
+}
+
+struct Report {
+    json: Bool;
+    done: List<Done>;
+    errors: List<String>;
+    broken: I64;
+    warnings: List<String>;
+    file: String;
+}
+
+pub fn Test(args: view List<String>) -> I64 with unrestricted {
+    var paths: List<String> = [];
+    var filter = "";
+    var docs = false;
+    var json = false;
+    var limits = Limits(60.0, 1024, false);
+    var i = 0;
+    while i < args.Len() {
+        let a = args[i];
+        i += 1;
+        match a {
+            "--doc" => {
+                docs = true;
+            },
+            "--json" => {
+                json = true;
+            },
+            "--net" => {
+                limits.net = true;
+            },
+            "--filter" or "--timeout" or "--memory" => {
+                if i == args.Len() {
+                    Say("falta el valor después de {a}");
+                    return 2;
+                }
+                let v = args[i];
+                i += 1;
+                if a == "--filter" {
+                    filter = v;
+                } else if not edit limits.Set(a.RemovePrefix("--"), v) {
+                    Say("{a} necesita un número mayor que cero y hay `{v}`");
+                    return 2;
+                }
+            },
+            _ => {
+                if a.StartsWith("-") {
+                    Say("opción desconocida: {a}\n{usage}");
+                    return 2;
+                }
+                edit paths.Push(a);
+            }
+        }
+    }
+    if paths.IsEmpty() {
+        edit paths.Push(".");
+    }
+    for p in paths {
+        if not fs.Exists(p) {
+            Say("error: no existe {p}");
+            return 2;
+        }
+    }
+    var r = Report(json, [], [], 0, [], "");
+    let start = time.Ticks();
+    match if docs then RunDocs(paths, filter, limits, edit r) else RunTests(paths, filter, limits, edit r) {
+        Ok(_) => {},
+        Err(e) => {
+            Say("error: {e}");
+            return 2;
+        }
+    }
+    return r.Finish(time.Ticks() - start, docs, filter);
+}
+
+extend Limits {
+    fn Set(self: edit, name: view String, value: view String) -> Bool {
+        if name == "timeout" {
+            let v = (numbers.F64(value)).Or(0.0);
+            if v > 0.0 and v <= 1000000.0 {
+                self.seconds = v;
+                return true;
+            }
+        } else if name == "memory" {
+            let v = (numbers.U64(value)).Or(0);
+            if v > 0 {
+                self.memory = v;
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+fn NewDone(name: view String, at: view Spot) -> Done {
+    return Done(name, at, None, None, "", "", 0);
+}
+
+fn Kind(kind: view String, why: view String) -> Option<Wrong> {
+    return Some(Wrong(kind, why, None));
+}
+
+extend Done {
+    // Una prueba que debe fallar va bien si falla por lo que dice, y no por otra cosa.
+    fn Expect(self: edit) {
+        let want = match self.fails {
+            Some(w) => {
+                value: w;
+            },
+            None => {
+                return;
+            }
+        };
+        self.wrong = match self.wrong {
+            None => {
+                value: Kind("expected", "tenía que fallar con `{want}` y acaba bien");
+            },
+            Some(w) => {
+                // Colgarse o cerrarse de golpe nunca es lo esperado.
+                if w.kind != "failure" and w.kind != "error" {
+                    return;
+                }
+                value: if w.why.RemovePrefix(returned).Contains(want) then None else Some(Wrong("expected", "tenía que fallar con `{want}` y {if w.kind == "error" then "" else "falla con otro motivo: "}{w.why}", w.at));
+            }
+        };
+    }
+}
+
+// ---- Pruebas de un programa ----
+
+struct Asked {
+    root: String;
+    files: List<String>;
+}
+
+fn RunTests(paths: view List<String>, filter: view String, limits: view Limits, r: edit Report) -> Result<(), String> {
+    var roots = Roots(NewMap(), NewMap(), NewMap());
+    var all: List<String> = [];
+    for p in paths {
+        if fs.IsDir(p) {
+            Listed(p, ["n"], edit all)?;
+        } else {
+            edit all.Push(p);
+        }
+    }
+    // De cada programa, qué archivos se piden: un módulo se prueba desde el programa que lo carga.
+    var programs: List<Asked> = [];
+    for f in all {
+        // Un archivo que empieza por `// compile_fail NX-E…` es una prueba de que ese programa no compila.
+        let code = MustFail(f);
+        if not code.IsEmpty() {
+            if f.Contains(filter) {
+                Refused(f, code, edit r);
+            }
+            continue;
+        }
+        let root = edit roots.Root(f);
+        let real = RealOf(root);
+        var at = -1;
+        for i in 0..<programs.Len() {
+            if at < 0 and (programs[i].root == root or RealOf(programs[i].root) == real) {
+                at = i;
+            }
+        }
+        if at < 0 {
+            at = programs.Len();
+            edit programs.Push(Asked(root, []));
+        }
+        edit programs[at].files.Push(RealOf(f));
+    }
+    var seen: Map<String, Bool> = NewMap();
+    for p in programs {
+        // Un programa sin pruebas no se compila: sus errores no son asunto de esta orden.
+        if edit roots.Mentions(p.root) {
+            RunProgram(p, filter, limits, edit seen, edit r)?;
+        }
+    }
+    return Ok(());
+}
+
+fn RealOf(p: view String) -> String {
+    return (project.RealOf(p)).Or(p);
+}
+
+fn Listed(dir: view String, kinds: view List<String>, out: edit List<String>) -> Result<(), String> {
+    return match files.Sources(dir, kinds, edit out) {
+        Ok(_) => {
+            value: Ok(());
+        },
+        Err(e) => {
+            value: Err("no puedo leer {dir}: {app.Describe(e)}");
+        }
+    };
+}
+
+// Un programa que no debe compilar.
+fn Refused(f: view String, code: view String, r: edit Report) {
+    let start = time.Ticks();
+    var done = NewDone("compile_fail {code}", Spot(f, 1, 1));
+    let src = match orders.ReadAll(f) {
+        Ok(t) => {
+            value: t;
+        },
+        Err(why) => {
+            edit r.Broke(f, why.RemovePrefix("error: "));
+            return;
+        }
+    };
+    done.wrong = match Settled(f) {
+        Some(bad) => {
+            value: Other(bad, code, "expected");
+        },
+        None => {
+            value: match load.CompileFor(f, src, package.check.Want.Check) {
+                Ok(_) => {
+                    value: Kind("expected", "se esperaba el error {code} y compila");
+                },
+                Err(bad) => {
+                    value: Other(bad, code, "expected");
+                }
+            };
+        }
+    };
+    done.time = time.Ticks() - start;
+    edit r.Add(done);
+}
+
+// El primer error que no es el que se esperaba.
+fn Other(bad: view Bad, code: view String, kind: view String) -> Option<Wrong> {
+    for d in bad.Errors {
+        if d.Code != code {
+            return Some(Wrong(kind, "se esperaba el error {code} y hay {d.Code}: {d.Msg}", Some(SpotOf(bad.Files, d.File, d.Start))));
+        }
+    }
+    return None;
+}
+
+// Lo que impide compilar por las dependencias.
+fn Settled(path: view String) -> Option<Bad> {
+    return match lock.Settled(path) {
+        Ok(_) => {
+            value: None;
+        },
+        Err(e) => {
+            value: Some(load.Alone(e));
+        }
+    };
+}
+
+fn SpotOf(files: view List<ir.Text>, file: view U32, start: view U32) -> Spot {
+    let f = files[I64(file)];
+    return Spot(f.Name, diag.Line(f.Text, start), diag.Column(f.Text, start));
+}
+
+fn Compiled(root: view String, src: view String) -> Result<Tested, Bad> {
+    match Settled(root) {
+        Some(bad) => {
+            return Err(bad);
+        },
+        None => {
+            return load.CompileTests(root, src);
+        }
+    }
+}
+
+fn RunProgram(p: view Asked, filter: view String, limits: view Limits, seen: edit Map<String, Bool>, r: edit Report) -> Result<(), String> {
+    let src = match orders.ReadAll(p.root) {
+        Ok(t) => {
+            value: t;
+        },
+        Err(why) => {
+            edit r.Broke(p.root, why.RemovePrefix("error: "));
+            return Ok(());
+        }
+    };
+    let t = match Compiled(p.root, src) {
+        Ok(move x) => {
+            value: move x;
+        },
+        Err(bad) => {
+            edit r.Rejected(bad);
+            return Ok(());
+        }
+    };
+    let texts = t.Program.Files;
+    for n in t.NotTests {
+        if Wanted(p, texts[I64(n.At.File)].Name, n.Name, edit seen) {
+            let s = SpotOf(texts, n.At.File, n.At.Start);
+            edit r.Warn("{s.file}:{s.line}:{s.column}: `{n.Name}` no se ejecuta: {n.Why}. Una prueba no lleva parámetros, o solo de tipos con `test.Fixture`, y devuelve `()` o `Result<(), E>`");
+        }
+    }
+    var which: List<I64> = [];
+    var entries: List<I64> = [];
+    for i in 0..<t.Tests.Len() {
+        if t.Tests[i].Name.Contains(filter) and Wanted(p, texts[I64(t.Tests[i].At.File)].Name, t.Tests[i].Name, edit seen) {
+            edit which.Push(i);
+            edit entries.Push(t.Tests[i].Func);
+        }
+    }
+    if which.IsEmpty() {
+        return Ok(());
+    }
+    let native = match NewNative(t.Program, entries, limits.net) {
+        Ok(n) => {
+            value: n;
+        },
+        Err(why) => {
+            edit r.Broke(p.root, why);
+            return Ok(());
+        }
+    };
+    let place = project.Shown(project.Folder(p.root));
+    var out: Result<(), String> = Ok(());
+    for k in 0..<which.Len() {
+        let x = t.Tests[which[k]];
+        var mine = limits;
+        var done = NewDone(x.Name, SpotOf(texts, x.At.File, x.At.Start));
+        match x.Spec {
+            Some(s) => {
+                mine.seconds = s.Timeout.Or(mine.seconds);
+                mine.memory = s.Memory.Or(mine.memory);
+                done.fails = s.Fails;
+            },
+            None => {}
+        }
+        out = InFolder(edit done, mine, fn(dir: view String) -> Result<process.Command, String> {
+            if not native.IsEmpty() {
+                return Ok(NativeCase(native, k, place));
+            }
+            var c = Itself(mine)?;
+            edit c.Args(["fn", p.root, x.Name, place]);
+            return Ok(move c);
+        });
+        if out.IsErr() {
+            break;
+        }
+        edit done.Expect();
+        edit r.Add(done);
+    }
+    Discard(native);
+    return out;
+}
+
+// ¿Se ha pedido esa prueba, y es la primera vez que sale?
+fn Wanted(p: view Asked, file: view String, name: view String, seen: edit Map<String, Bool>) -> Bool {
+    let own = RealOf(file);
+    var yes = p.files.Contains(RealOf(p.root));
+    for w in p.files {
+        let inside = project.Bare(w);
+        yes = yes or w == own or own.StartsWith("{inside}{if env.IsWindows() then "\\" else "/"}");
+    }
+    let key = "{own}\n{name}";
+    if not yes or seen.Has(key) {
+        return false;
+    }
+    edit seen.Set(key, true);
+    return true;
+}
+
+// El código de `// compile_fail NX-E0412` si es la primera línea del archivo; vacío, si no.
+fn MustFail(f: view String) -> String {
+    let lines = load.Unmarked((fs.ReadText(f)).Or("")).Lines();
+    if lines.IsEmpty() or not lines[0].StartsWith("// compile_fail ") {
+        return "";
+    }
+    let words = lines[0].RemovePrefix("// compile_fail ").Words();
+    if words.IsEmpty() or words[0].ByteLen() != 8 or not words[0].StartsWith("NX-E") {
+        return "";
+    }
+    for i in 4..<8 {
+        if words[0].ByteAt(i) < 48 or words[0].ByteAt(i) > 57 {
+            return "";
+        }
+    }
+    return words[0];
+}
+
+// Los programas de unas carpetas: quién carga a quién.
+struct Roots {
+    mods: Map<String, List<String>>;
+    parents: Map<String, String>;
+    folders: Map<String, List<String>>;
+}
+
+// Los módulos que declara un archivo. Nada, si tiene errores.
+fn Declares(f: view String) -> List<String> {
+    var out: List<String> = [];
+    match lex.LexAll(0, load.Unmarked((fs.ReadText(f)).Or(""))) {
+        Ok(move toks) => {
+            let p = parse.ParseAll(0, move toks);
+            if p.Bad.IsEmpty() {
+                for d in p.Decls {
+                    match d {
+                        Decl.Mod(n, _, _, _) => {
+                            edit out.Push(n.Name);
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        },
+        Err(_) => {}
+    }
+    return out;
+}
+
+extend Roots {
+    fn Mods(self: edit, f: view String) -> List<String> {
+        if not self.mods.Has(f) {
+            edit self.mods.Set(f, Declares(f));
+        }
+        return self.mods.GetOr(f, []);
+    }
+    // El archivo principal del programa en que está `f`. Es `f` si nadie lo carga.
+    fn Root(self: edit, f: view String) -> String {
+        var at = f;
+        while true {
+            let up = edit self.Parent(at);
+            if up.IsEmpty() {
+                return at;
+            }
+            at = up;
+        }
+        return at;
+    }
+    // Quién lo declara: un programa principal de su carpeta, o `red.n` para `red/http.n`. Vacío, si nadie.
+    fn Parent(self: edit, f: view String) -> String {
+        if self.parents.Has(f) {
+            return self.parents.GetOr(f, "");
+        }
+        edit self.parents.Set(f, "");
+        let stem = project.Bare(project.NameOf(f));
+        let dir = project.Folder(f);
+        let named = not dir.IsEmpty() and project.NameOf(dir) != "." and project.NameOf(dir) != "..";
+        let above = "{project.Bare(if named then dir else project.Absolute(dir))}.n";
+        if project.IsFile(above) and (edit self.Mods(above)).Contains(stem) and not (edit self.Parent(above)).IsEmpty() {
+            edit self.parents.Set(f, above);
+            return above;
+        }
+        if not self.folders.Has(dir) {
+            var near: List<String> = [];
+            for n in (fs.ListDir(project.Shown(dir))).Or([]) {
+                if n.EndsWith(".n") and n.ByteLen() > 2 {
+                    edit near.Push(JoinPath(dir, n));
+                }
+            }
+            edit self.folders.Set(dir, near);
+        }
+        for g in self.folders.GetOr(dir, []) {
+            if g != f and (edit self.Mods(g)).Contains(stem) and (edit self.Parent(g)).IsEmpty() {
+                edit self.parents.Set(f, g);
+                return g;
+            }
+        }
+        return "";
+    }
+    // ¿Lleva alguna prueba, él o alguno de sus módulos?
+    fn Mentions(self: edit, root: view String) -> Bool {
+        var todo = [root];
+        var dirs = [project.Folder(root)];
+        var seen: List<String> = [];
+        while not todo.IsEmpty() {
+            let f = (edit todo.Pop()).Or("");
+            let dir = (edit dirs.Pop()).Or("");
+            if seen.Contains(f) {
+                continue;
+            }
+            edit seen.Push(f);
+            if (fs.ReadText(f)).Or("").Contains("Test") {
+                return true;
+            }
+            for m in edit self.Mods(f) {
+                edit todo.Push(JoinPath(dir, "{m}.n"));
+                edit dirs.Push(JoinPath(dir, m));
+            }
+        }
+        return false;
+    }
+}
+
+// ---- Ejemplos de la documentación ----
+
+// Lo que se espera de un ejemplo, según las palabras de su valla. `fails`: el código del error, o vacío.
+struct Plan {
+    fails: String;
+    run: Bool;
+    limits: Limits;
+}
+
+fn PlanOf(e: view Example, given: view Limits) -> Result<Plan, String> {
+    var limits = given;
+    var fails = false;
+    var run = true;
+    var code = "";
+    for w in e.Words {
+        if w == "compile_fail" {
+            fails = true;
+        } else if w == "no_run" {
+            run = false;
+        } else if w == "net" {
+            limits.net = true;
+        } else if w.StartsWith("NX-") {
+            code = w;
+        } else {
+            let at = w.IndexOf("=").Or(-1);
+            if at < 0 or not edit limits.Set((w.SliceBytes(0, at)).Or(""), (w.SliceBytes(at + 1, w.ByteLen())).Or("")) {
+                return Err("no conozco `{w}` detrás de ```nexo; valen `compile_fail NX-E…`, `no_run`, `net`, `timeout=SEGUNDOS` y `memory=MB`");
+            }
+        }
+    }
+    if fails and code.IsEmpty() {
+        return Err("`compile_fail` necesita el código del error que se espera, como `compile_fail NX-E0102`");
+    }
+    if not fails and not code.IsEmpty() {
+        return Err("`{code}` va detrás de `compile_fail`");
+    }
+    return Ok(Plan(code, run, limits));
+}
+
+fn HasMain(source: view String) -> Bool {
+    match lex.LexAll(0, source) {
+        Ok(move toks) => {
+            let p = parse.ParseAll(0, move toks);
+            if p.Bad.IsEmpty() {
+                for d in p.Decls {
+                    match d {
+                        Decl.Fn(f) => {
+                            if f.Name.Name == "Main" {
+                                return true;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        },
+        Err(_) => {}
+    }
+    return false;
+}
+
+fn RunDocs(paths: view List<String>, filter: view String, limits: view Limits, r: edit Report) -> Result<(), String> {
+    var all: List<String> = [];
+    for p in paths {
+        if fs.IsDir(p) {
+            Listed(p, ["md", "n"], edit all)?;
+        } else {
+            edit all.Push(p);
+        }
+    }
+    for f in all {
+        let src = match orders.ReadAll(f) {
+            Ok(t) => {
+                value: t;
+            },
+            Err(why) => {
+                edit r.Broke(f, why.RemovePrefix("error: "));
+                continue;
+            }
+        };
+        for e in examples.Of(src, f.EndsWith(".n")) {
+            let name = "{f}:{e.Line}";
+            if not name.Contains(filter) {
+                continue;
+            }
+            var done = NewDone(name, Spot(f, e.Line, 1));
+            let start = time.Ticks();
+            RunExample(f, e, limits, edit done)?;
+            if done.time == 0 {
+                done.time = time.Ticks() - start;
+            }
+            edit r.Add(done);
+        }
+    }
+    return Ok(());
+}
+
+fn RunExample(path: view String, e: view Example, limits: view Limits, done: edit Done) -> Result<(), String> {
+    let plan = match PlanOf(e, limits) {
+        Ok(p) => {
+            value: p;
+        },
+        Err(why) => {
+            done.wrong = Kind("example", why);
+            return Ok(());
+        }
+    };
+    let run = plan.run and plan.fails.IsEmpty() and HasMain(e.Source);
+    let made: Result<Program, Bad> = match Settled(path) {
+        Some(bad) => {
+            value: Err(bad);
+        },
+        None => {
+            value: load.CompileExample(path, e.Source, run);
+        }
+    };
+    let p = match move made {
+        Ok(move p) => {
+            if not plan.fails.IsEmpty() {
+                done.wrong = Kind("example", "se esperaba el error {plan.fails} y el ejemplo no tiene ninguno");
+                return Ok(());
+            }
+            value: move p;
+        },
+        Err(bad) => {
+            if not plan.fails.IsEmpty() {
+                done.wrong = Other(bad, plan.fails, "example");
+                return Ok(());
+            }
+            let d = bad.Errors[0];
+            let more = if bad.Errors.Len() > 1 then " (y {bad.Errors.Len() - 1} más)" else "";
+            done.wrong = Some(Wrong("compile", "{d.Code}: {d.Msg}{more}", Some(SpotOf(bad.Files, d.File, d.Start))));
+            return Ok(());
+        }
+    };
+    if not run {
+        return Ok(());
+    }
+    let native = match NewNative(p, [p.Main], plan.limits.net) {
+        Ok(n) => {
+            value: n;
+        },
+        Err(why) => {
+            done.wrong = Kind("compile", why);
+            return Ok(());
+        }
+    };
+    // Un ejemplo no deja nada escrito junto a la guía: trabaja en su carpeta temporal.
+    let out = InFolder(edit done, plan.limits, fn(dir: view String) -> Result<process.Command, String> {
+        if not native.IsEmpty() {
+            return Ok(NativeCase(native, 0, dir));
+        }
+        var c = Itself(plan.limits)?;
+        edit c.Args(["doc", path, "{e.Line}", dir]);
+        return Ok(move c);
+    });
+    Discard(native);
+    out?;
+    Compare(e, edit done);
+    return Ok(());
+}
+
+// Compara lo escrito con el bloque ```` ```salida ````.
+fn Compare(e: view Example, done: edit Done) {
+    let want = match e.Output {
+        Some(o) => {
+            value: o;
+        },
+        None => {
+            return;
+        }
+    };
+    let got = done.out.Replace("\r", "");
+    if done.wrong.IsSome() or got == want.Text {
+        return;
+    }
+    let a = want.Text.Lines();
+    let b = got.Lines();
+    var i = 0;
+    while i < a.Len() and i < b.Len() and a[i] == b[i] {
+        i += 1;
+    }
+    let what = if i < a.Len() and i < b.Len() then "se esperaba `{a[i]}` y escribe `{b[i]}`" else if i < a.Len() then "falta la línea `{a[i]}`" else if i < b.Len() then "sobra la línea `{b[i]}`" else "solo cambia el salto de línea final";
+    done.wrong = Some(Wrong("output", "no escribe la salida del ejemplo: {what}", Some(Spot(done.at.file, want.Line + i, 1))));
+}
+
+// ---- Procesos ----
+
+// Este mismo programa, para una sola prueba.
+fn Itself(limits: view Limits) -> Result<process.Command, String> {
+    match env.Program() {
+        Ok(p) => {
+            var c = process.FromPath(p);
+            edit c.Args(["test-caso", if limits.net then "net" else "-"]);
+            return Ok(move c);
+        },
+        Err(e) => {
+            return Err("no encuentro el ejecutable de Nexo: {app.Describe(e)}");
+        }
+    }
+}
+
+// `nexo test-caso net|- fn ARCHIVO NOMBRE CARPETA`, o `doc ARCHIVO LÍNEA CARPETA`.
+pub fn Case(args: view List<String>) -> I64 with unrestricted {
+    if args.Len() != 5 {
+        Say("orden interna de `nexo test`");
+        return 2;
+    }
+    let path = args[2];
+    let src = (fs.ReadText(path)).Or("");
+    var found: Option<Program> = None;
+    if args[1] == "fn" {
+        match load.CompileTests(path, src) {
+            Ok(move t) => {
+                for x in t.Tests {
+                    if x.Name == args[3] {
+                        var p = t.Program;
+                        p.Main = x.Func;
+                        found = Some(move p);
+                        break;
+                    }
+                }
+            },
+            Err(_) => {}
+        }
+    } else {
+        for e in examples.Of(src, path.EndsWith(".n")) {
+            if "{e.Line}" == args[3] {
+                match load.CompileExample(path, e.Source, true) {
+                    Ok(move p) => {
+                        found = Some(move p);
+                    },
+                    Err(_) => {}
+                }
+                break;
+            }
+        }
+    }
+    match move found {
+        Some(move p) => {
+            if not raw.Enter(args[4]) {
+                Say("no puedo entrar en {args[4]}");
+                return 2;
+            }
+            if args[0] != "net" {
+                raw.Offline();
+            }
+            raw.Args(6);
+            match vm.Start(vm.turn.NewWhole(Shared(Value: move p)), None) {
+                Ok(_) => {},
+                Err(e) => {
+                    Print(e);
+                }
+            }
+            return 0;
+        },
+        None => {
+            Say("{path} ha cambiado mientras se probaba; repite la orden");
+            return 2;
+        }
+    }
+}
+
+// Ejecutable con todas las pruebas de un programa que usa librerías de C. Vacío: no las usa.
+fn NewNative(p: view Program, entries: view List<I64>, net: view Bool) -> Result<String, String> {
+    if p.Foreign.IsEmpty() {
+        return Ok("");
+    }
+    let folder = toolchain.NewWorkspace()?;
+    var o = toolchain.Plain();
+    o.Output = JoinPath(folder, if env.IsWindows() then "pruebas.exe" else "pruebas");
+    o.Debug = true;
+    o.Links = p.Links;
+    let made = toolchain.Build(cgen.GenerateTests(p, runtime.Core(), runtime.Rest(), entries, net), o);
+    if made.IsErr() {
+        Drop(toolchain.Empty(folder));
+        made?;
+    }
+    return Ok(o.Output);
+}
+
+fn Discard(native: view String) {
+    if not native.IsEmpty() {
+        Drop(toolchain.Empty(project.Folder(native)));
+    }
+}
+
+fn NativeCase(native: view String, which: view I64, place: view String) -> process.Command {
+    var c = process.New(native);
+    edit c.Env("NEXO_TEST", "{which}");
+    match fs.Path.New(place) {
+        Ok(d) => {
+            edit c.In(d);
+        },
+        Err(_) => {}
+    }
+    return move c;
+}
+
+// Con una carpeta para la prueba, que se quita al acabar.
+fn InFolder<F: Call(view String) -> Result<process.Command, String> with {call(unrestricted)}>(done: edit Done, limits: view Limits, make: view F) -> Result<(), String> {
+    let dir = toolchain.NewWorkspace()?;
+    let out = match make(dir) {
+        Ok(move c) => {
+            var c = move c;
+            value: Launch(edit c, dir, limits, edit done);
+        },
+        Err(why) => {
+            value: Err(why);
+        }
+    };
+    Drop(toolchain.Empty(dir));
+    return out;
+}
+
+// Lo que escribe una prueba: el principio y el final.
+struct Kept {
+    head: Bytes;
+    tail: Bytes;
+    cut: Bool;
+}
+
+extend Kept {
+    fn Add(self: edit, part: view Bytes) {
+        let left = kept - self.head.Len();
+        let room = if left < part.Len() then left else part.Len();
+        edit self.head.Append(part[0..<room]);
+        edit self.tail.Append(part[room..<part.Len()]);
+        if self.tail.Len() > 2 * kept {
+            self.tail = self.tail[self.tail.Len() - kept..<self.tail.Len()];
+            self.cut = true;
+        }
+    }
+    fn Text(self: view) -> String {
+        var all = self.head;
+        if self.cut {
+            edit all.Append("\n[…]\n".ToBytes());
+        }
+        edit all.Append(self.tail);
+        return Lossy(all);
+    }
+}
+
+// Unos bytes como texto: lo que no lo es sale como U+FFFD.
+fn Lossy(b: view Bytes) -> String {
+    var out = "";
+    var from = 0;
+    while true {
+        match text.CheckUtf8(b[from..<b.Len()]) {
+            Ok(_) => {
+                edit out.Append((b[from..<b.Len()].ToText()).Or(""));
+                return out;
+            },
+            Err(bad) => {
+                edit out.Append((b[from..<from + bad.At].ToText()).Or(""));
+                edit out.Append("�");
+                from += bad.At + 1;
+                // Los que siguen a uno malo son del mismo carácter.
+                while from < b.Len() and b[from] >= 128 and b[from] < 192 {
+                    from += 1;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// Ejecuta, vigila el tiempo y la memoria, y apunta en `done` qué pasó.
+fn Launch(c: edit process.Command, dir: view String, limits: view Limits, done: edit Done) -> Result<(), String> {
+    edit c.Env("NEXO_TEST_DIR", dir);
+    edit c.NoInput();
+    return match Watched(c, limits, edit done) {
+        Ok(_) => {
+            value: Ok(());
+        },
+        Err(e) => {
+            value: Err("no puedo ejecutar la prueba: {app.Describe(e)}");
+        }
+    };
+}
+
+fn Watched(c: view process.Command, limits: view Limits, done: edit Done) -> Result<(), I64> {
+    let start = time.Ticks();
+    var p = c.StartPiped()?;
+    var out = Kept([], [], false);
+    var errors = Kept([], [], false);
+    var stopped: Option<Wrong> = None;
+    var open = true;
+    var code: Option<I64> = None;
+    var looked = start;
+    var wait = 1;
+    while code.IsNone() {
+        var quiet = true;
+        if open {
+            match edit p.Read(wait)? {
+                process.Said.Out(b) => {
+                    edit out.Add(b);
+                    quiet = false;
+                },
+                process.Said.Err(b) => {
+                    edit errors.Add(b);
+                    quiet = false;
+                },
+                process.Said.Quiet => {
+                    code = edit p.WaitFor(0)?;
+                },
+                process.Said.End => {
+                    open = false;
+                }
+            }
+        } else {
+            code = edit p.WaitFor(wait)?;
+        }
+        if quiet and wait < 10 {
+            wait += 1;
+        }
+        let now = time.Ticks();
+        if code.IsSome() or now - looked < 2000000 {
+            continue;
+        }
+        looked = now;
+        if F64(now - start) / 1000000000.0 > limits.seconds {
+            stopped = Kind("timeout", "no acaba en {"{limits.seconds}".RemoveSuffix(".0")} s");
+        } else if raw.Held(p.Id()) > I64(limits.memory) * 1048576 {
+            stopped = Kind("memory", "usa más de {limits.memory} MB de memoria");
+        } else {
+            continue;
+        }
+        (edit p.Stop()).Or(());
+        code = Some(edit p.Wait()?);
+    }
+    done.time = time.Ticks() - start;
+    // Lo que dejó escrito antes de acabar.
+    while open {
+        match edit p.Read(0)? {
+            process.Said.Out(b) => {
+                edit out.Add(b);
+            },
+            process.Said.Err(b) => {
+                edit errors.Add(b);
+            },
+            _ => {
+                open = false;
+            }
+        }
+    }
+    done.out = out.Text();
+    done.errors = errors.Text();
+    if stopped.IsSome() {
+        done.wrong = stopped;
+        return Ok(());
+    }
+    let n = code.Or(0);
+    if n == 0 {
+        return Ok(());
+    }
+    // Lo último que escribe un programa que falla es su motivo.
+    let mark = if n == 101 then "fallo: " else "error: ";
+    let at = if n == 101 or n == 1 then LastLine(done.errors, mark) else -1;
+    if at < 0 {
+        done.wrong = Kind("crash", "el proceso se cerró de golpe ({if n < 0 then "señal {-n}" else "código {n}"})");
+        return Ok(());
+    }
+    let why = ((done.errors.SliceBytes(at + mark.ByteLen(), done.errors.ByteLen())).Or("")).TrimEnd();
+    done.wrong = if n == 101 then Some(PlaceIn(why)) else Kind("error", "{returned}{why}");
+    done.errors = (done.errors.SliceBytes(0, at)).Or("");
+    return Ok(());
+}
+
+// Dónde empieza la última línea que empieza así, o -1.
+fn LastLine(s: view String, mark: view String) -> I64 {
+    return match s.LastIndexOf("\n{mark}") {
+        Some(i) => {
+            value: i + 1;
+        },
+        None => {
+            value: if s.StartsWith(mark) then 0 else -1;
+        }
+    };
+}
+
+// `motivo en archivo:línea:columna`.
+fn PlaceIn(why: view String) -> Wrong {
+    let c = why.LastIndexOf(":").Or(-1);
+    let rest = (why.SliceBytes(0, if c < 0 then 0 else c)).Or("");
+    let l = rest.LastIndexOf(":").Or(-1);
+    let left = (rest.SliceBytes(0, if l < 0 then 0 else l)).Or("");
+    let f = left.LastIndexOf(" en ").Or(-1);
+    let column = (numbers.I64((why.SliceBytes(c + 1, why.ByteLen())).Or(""))).Or(-1);
+    let line = (numbers.I64((rest.SliceBytes(l + 1, rest.ByteLen())).Or(""))).Or(-1);
+    if f < 0 or line < 0 or column < 0 {
+        return Wrong("failure", why, None);
+    }
+    return Wrong("failure", (left.SliceBytes(0, f)).Or(""), Some(Spot((left.SliceBytes(f + 4, left.ByteLen())).Or(""), line, column)));
+}
+
+// ---- Resultado ----
+
+fn Indent(said: view String, by: view String) {
+    let all = said.Lines();
+    for i in 0..<all.Len() {
+        if i < 40 {
+            Print("{by}{all[i].TrimEnd()}");
+        }
+    }
+    if all.Len() > 40 {
+        Print("{by}… y {Count(all.Len() - 40, "línea más", "líneas más")}");
+    }
+}
+
+fn Place(s: view Spot) -> String {
+    return "\"file\":{Quote(s.file)},\"line\":{s.line},\"column\":{s.column}";
+}
+
+extend Report {
+    fn Warn(self: edit, said: view String) {
+        if not self.json {
+            Say("aviso: {said}");
+        }
+        edit self.warnings.Push(said);
+    }
+    fn Rejected(self: edit, bad: view Bad) {
+        for d in bad.Errors {
+            if self.json {
+                edit self.errors.Push(diag.Json(bad.Files, d));
+            } else {
+                Say(diag.Render(bad.Files, d));
+            }
+        }
+        self.broken += 1;
+    }
+    // Un archivo con el que no se pudo ni empezar.
+    fn Broke(self: edit, file: view String, why: view String) {
+        if self.json {
+            edit self.errors.Push("{{\"code\":null,\"message\":{Quote(why)},\"file\":{Quote(file)}}}");
+        } else {
+            Say("error: {file}: {why}");
+        }
+        self.broken += 1;
+    }
+    fn Add(self: edit, d: view Done) {
+        if not self.json {
+            if d.at.file != self.file {
+                Print(d.at.file);
+                self.file = d.at.file;
+            }
+            let own = "{d.at.file}:";
+            Print("  {if d.wrong.IsNone() then "bien " else "FALLA"}  {if d.name.StartsWith(own) then "línea {d.name.RemovePrefix(own)}" else d.name}");
+            match d.wrong {
+                Some(w) => {
+                    Indent(w.why, "         ");
+                    let at = w.at.Or(d.at);
+                    Print("         --> {at.file}:{at.line}:{at.column}");
+                    let lines = (fs.ReadText(at.file)).Or("").Lines();
+                    let line = if at.line >= 1 and at.line <= lines.Len() then lines[at.line - 1].Trim() else "";
+                    if not line.IsEmpty() {
+                        Print("             {line}");
+                    }
+                    if not d.out.IsEmpty() {
+                        Print("         salida:");
+                        Indent(d.out, "           ");
+                    }
+                    if not d.errors.IsEmpty() {
+                        Print("         salida de errores:");
+                        Indent(d.errors, "           ");
+                    }
+                },
+                None => {}
+            }
+            console.Flush().Or(());
+        }
+        edit self.done.Push(d);
+    }
+    fn Finish(self: view, spent: view I64, docs: view Bool, filter: view String) -> I64 {
+        var bad = 0;
+        for d in self.done {
+            bad += if d.wrong.IsSome() then 1 else 0;
+        }
+        let good = self.done.Len() - bad;
+        if self.json {
+            var all: List<String> = [];
+            for d in self.done {
+                let wrong = match d.wrong {
+                    Some(w) => {
+                        value: "{{\"kind\":{Quote(w.kind)},\"message\":{Quote(w.why)},{Place(w.at.Or(d.at))}}}";
+                    },
+                    None => {
+                        value: "null";
+                    }
+                };
+                let fails = match d.fails {
+                    Some(f) => {
+                        value: Quote(f);
+                    },
+                    None => {
+                        value: "null";
+                    }
+                };
+                edit all.Push("{{\"name\":{Quote(d.name)},{Place(d.at)},\"fails\":{fails},\"passed\":{d.wrong.IsNone()},\"failure\":{wrong},\"stdout\":{Quote(d.out)},\"stderr\":{Quote(d.errors)},\"ms\":{d.time / 1000000}}}");
+            }
+            var warnings: List<String> = [];
+            for w in self.warnings {
+                edit warnings.Push(Quote(w));
+            }
+            Print("{{\"passed\":{good},\"failed\":{bad},\"ms\":{spent / 1000000},\"tests\":[{text.Join(all, ",")}],\"errors\":[{text.Join(self.errors, ",")}],\"warnings\":[{text.Join(warnings, ",")}]}}");
+        } else if not self.done.IsEmpty() or self.broken > 0 {
+            if not self.done.IsEmpty() {
+                Print("");
+            }
+            var parts = ["{good} bien"];
+            if bad > 0 {
+                edit parts.Push(Count(bad, "falla", "fallan"));
+            }
+            if self.broken > 0 {
+                edit parts.Push(Count(self.broken, "programa no compila", "programas no compilan"));
+            }
+            Print("{Count(self.done.Len(), "prueba", "pruebas")}: {text.Join(parts, ", ")} ({text.Fixed(F64(spent) / 1000000000.0, 2)} s)");
+        }
+        if bad + self.broken > 0 {
+            return 1;
+        }
+        if self.done.IsEmpty() {
+            // Que un filtro mal escrito no parezca un éxito.
+            Say("error: {if not filter.IsEmpty() then "no hay nada con `{filter}` en el nombre" else if docs then "no hay ningún bloque ```nexo" else "no hay ninguna prueba: son las funciones que se llaman `Test` y detrás una mayúscula o un número, como `fn TestSuma()` o `fn Test3()`, sin parámetros o con los que prepara `test.Fixture`; `Test` y `Testar` no lo son"}");
+            return 2;
+        }
+        return 0;
+    }
+}

@@ -9,6 +9,7 @@ mod contracts;
 mod diag;
 mod dump;
 mod eval;
+mod examples;
 mod fmt;
 mod hot;
 mod ir;

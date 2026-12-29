@@ -72,7 +72,7 @@ static void nx_vm_net_wait(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=n
 static void nx_vm_net_watch(void* to,int64_t* a){(void)to;(void)a;nx_net_watch(*(void**)(a+0),*(bool*)(a+1),*(int64_t*)(a+2));}
 static void nx_vm_process_id(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_id(*(void**)(a+0));}
 static void nx_vm_process_own(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_own();}
-static void nx_vm_process_read(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_read(*(void**)(a+0),*(void**)(a+1));}
+static void nx_vm_process_read(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_read(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));}
 static void nx_vm_process_start(void* to,int64_t* a){(void)to;(void)a;__typeof__(nx_process_start(*(void**)(a+0),*(void**)(a+1),*(void**)(a+2),*(int64_t*)(a+3),*(void**)(a+4))) r=nx_process_start(*(void**)(a+0),*(void**)(a+1),*(void**)(a+2),*(int64_t*)(a+3),*(void**)(a+4));memcpy(to,&r,sizeof r);}
 static void nx_vm_process_stop(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_stop(*(void**)(a+0));}
 static void nx_vm_process_wait(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_wait(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));}
@@ -446,6 +446,40 @@ static int64_t nx_spot_mark(const nx_str* s,int64_t how){
 #endif
   return out;
 }
+#endif
+/* La memoria que ocupa un proceso, en bytes, o -1. Con 0, lo más que ocupó este; con -1, lo más que ocupó uno de los que lanzó, o 0 si no se sabe. */
+#ifdef NX_USE_spot_held
+#ifdef _WIN32
+typedef struct{DWORD size,faults;SIZE_T peak,now,quotas[4],used,most;}nx_held; __declspec(dllimport) BOOL WINAPI K32GetProcessMemoryInfo(HANDLE,nx_held*,DWORD);
+static int64_t nx_spot_held(int64_t id){
+  nx_held x; HANDLE h; int64_t out=-1; if(id<0)return 0;
+  h=id?OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,(DWORD)id):GetCurrentProcess(); if(!h)return -1;
+  memset(&x,0,sizeof x); x.size=sizeof x; if(K32GetProcessMemoryInfo(h,&x,sizeof x))out=(int64_t)(id?x.used:x.most);
+  if(id)CloseHandle(h); return out;
+}
+#else
+#include <sys/resource.h>
+#ifdef __APPLE__
+extern int proc_pid_rusage(int pid,int flavor,void* out);
+#endif
+static int64_t nx_spot_held(int64_t id){
+  if(id<=0){struct rusage u; if(getrusage(id?RUSAGE_CHILDREN:RUSAGE_SELF,&u))return 0;
+#ifdef __APPLE__
+    return (int64_t)u.ru_maxrss;
+#else
+    return (int64_t)u.ru_maxrss*1024;
+#endif
+  }
+#ifdef __APPLE__
+  {uint64_t v[12]={0}; return proc_pid_rusage((int)id,0,v)?-1:(int64_t)v[9];}
+#elif defined(__linux__)
+  {char z[64],b[128]; long long all,now; ssize_t n; int f; snprintf(z,sizeof z,"/proc/%lld/statm",(long long)id); f=open(z,O_RDONLY|O_CLOEXEC); if(f<0)return -1;
+   n=read(f,b,sizeof b-1); close(f); b[n>0?n:0]=0; return sscanf(b,"%lld %lld",&all,&now)==2?(int64_t)now*sysconf(_SC_PAGESIZE):-1;}
+#else
+  return -1;
+#endif
+}
+#endif
 #endif
 static void nx_spot_nap(int64_t us){nx_vm_nap((int)us);}
 /* Un hilo que no es del programa hace ese trabajo. Falso: el sistema no da más. */

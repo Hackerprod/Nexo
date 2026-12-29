@@ -2,7 +2,7 @@
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 pub struct Process {
@@ -52,7 +52,10 @@ impl Process {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
-    /// Lo siguiente que escriba, y de cuál; `None` cuando ya no va a escribir más.
-    pub fn read(&mut self) -> io::Result<Option<(i64, Vec<u8>)>> { match self.from.recv() { Ok((which, part)) => Ok(Some((which, part?))), Err(_) => Ok(None) } }
+    /// Lo siguiente que escriba, y de cuál; 0 cuando ya no va a escribir más, y 3 si pasan `ms` antes. Con `ms` negativo espera lo que haga falta.
+    pub fn read(&mut self, ms: i64) -> io::Result<(i64, Vec<u8>)> {
+        let got = if ms < 0 { self.from.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { self.from.recv_timeout(Duration::from_millis(ms.min(1_000_000_000) as u64)) };
+        match got { Ok((which, part)) => Ok((which, part?)), Err(RecvTimeoutError::Disconnected) => Ok((0, vec![])), Err(RecvTimeoutError::Timeout) => Ok((3, vec![])) }
+    }
     pub fn stop(&mut self) -> io::Result<()> { if self.ended.is_some() { Ok(()) } else { self.child.kill() } }
 }

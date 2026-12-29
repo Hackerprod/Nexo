@@ -135,6 +135,9 @@ pub fn Mark(path: view String, how: view I64) -> I64 with no_alloc, no_suspend;
 // La carpeta en que corre este programa pasa a ser esa.
 @extern("spot_enter")
 pub fn Enter(path: view String) -> Bool with no_alloc, no_suspend;
+// La memoria que ocupa un proceso, en bytes, o -1. Con 0, lo más que ha ocupado este, y con -1, lo más que ha ocupado uno de los que lanzó.
+@extern("spot_held")
+pub fn Held(id: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 @extern("task_open")
 fn OpenTasks();
 @extern("task_new")

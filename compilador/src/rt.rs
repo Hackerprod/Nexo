@@ -155,6 +155,7 @@ externs! {
     "spot_mark" => |_, _| unreachable!("memoria por su dirección");
     "spot_place" => |_, _| unreachable!("memoria por su dirección");
     "spot_enter" => |_, _| unreachable!("memoria por su dirección");
+    "spot_held" => |_, _| unreachable!("memoria por su dirección");
     "spot_sit" => |_, _| unreachable!("memoria por su dirección");
     "spot_ring" => |_, _| unreachable!("memoria por su dirección");
     "spot_see" => |_, _| unreachable!("memoria por su dirección");
@@ -380,8 +381,8 @@ externs! {
     };
     "process_read" => |a, h| {
         let mut part = vec![];
-        let r = h.process(a, |p| Ok(match p.read()? { Some((which, got)) => { part = got; which } None => 0 }));
-        if r > 0 { a[1] = Ext::Bytes(part); }
+        let r = h.process(a, |p| { let (which, got) = p.read(i(a, 1))?; part = got; Ok(which) });
+        if r == 1 || r == 2 { a[2] = Ext::Bytes(part); }
         Ext::Int(r)
     };
     "process_stop" => |a, h| Ext::Int(h.process(a, |p| p.stop().map(|()| 0)));

@@ -5,11 +5,15 @@
 
 /* Cómo empieza cada una: la hereda, vacía, o (las dos de salida) la lee quien lo lanzó. */
 enum { NX_KEEP = 0, NX_EMPTY = 1, NX_CATCH = 2 };
-enum { NX_STILL = 1 };
+enum { NX_STILL = 1, NX_QUIET = 3 };
 #define NX_PROCESS_CHUNK 65536
 
 /* Trozos seguidos que acaban en NUL: cuántos hay. */
 static inline int64_t nx_words(const nx_u8s *s) { int64_t n = 0; for (int64_t i = 0; i < s->n; i++) n += !s->p[i]; return n; }
+
+/* Hasta cuándo se espera, y los milisegundos que quedan. Negativo: sin límite. */
+static inline int64_t nx_until(int64_t ms) { return ms < 0 ? -1 : nx_clock() + (ms < 1000000000 ? ms : 1000000000) * 1000000; }
+static inline int64_t nx_left(int64_t until) { int64_t n = until < 0 ? 0 : (until - nx_clock() + 999999) / 1000000; return until < 0 ? -1 : n > 0 ? n : 0; }
 
 #ifdef _WIN32
 #include <wchar.h>
@@ -152,7 +156,8 @@ static inline int64_t nx_process_cut(NxProcess *p) {
     if (TerminateProcess(p->h, 1) || WaitForSingleObject(p->h, 0) == WAIT_OBJECT_0) return 0;
     return nx_os_error();
 }
-static inline int64_t nx_process_take(NxProcess *p, nx_u8s *out) {
+static inline int64_t nx_process_take(NxProcess *p, int64_t ms, nx_u8s *out) {
+    int64_t until = nx_until(ms);
     for (;;) {
         HANDLE wait[2];
         int who[2], n = 0;
@@ -168,7 +173,9 @@ static inline int64_t nx_process_take(NxProcess *p, nx_u8s *out) {
             who[n++] = i;
         }
         if (!n) return 0;
-        DWORD r = WaitForMultipleObjects((DWORD)n, wait, FALSE, INFINITE), got = 0;
+        int64_t left = nx_left(until);
+        DWORD r = WaitForMultipleObjects((DWORD)n, wait, FALSE, left < 0 ? INFINITE : (DWORD)left), got = 0;
+        if (r == WAIT_TIMEOUT) return NX_QUIET;
         if (r >= WAIT_OBJECT_0 + (DWORD)n) return NX_OTHER_FILE;
         int i = who[r - WAIT_OBJECT_0];
         NxPipe *x = p->from[i];
@@ -291,11 +298,14 @@ static inline void nx_process_leave(NxProcess *p) {
 }
 static inline int64_t nx_process_number(const NxProcess *p) { return (int64_t)p->id; }
 static inline int64_t nx_process_cut(NxProcess *p) { return p->ended || kill(p->id, SIGKILL) == 0 ? 0 : nx_os_error(); }
-static inline int64_t nx_process_take(NxProcess *p, nx_u8s *out) {
+static inline int64_t nx_process_take(NxProcess *p, int64_t ms, nx_u8s *out) {
+    int64_t until = nx_until(ms);
     while (p->from[0] >= 0 || p->from[1] >= 0) {
         /* Una que ya se cerró lleva -1, y no se mira. */
         struct pollfd all[2] = { { p->from[0], POLLIN, 0 }, { p->from[1], POLLIN, 0 } };
-        if (poll(all, 2, -1) < 0) { if (errno == EINTR) continue; return nx_os_error(); }
+        int some = poll(all, 2, (int)nx_left(until));
+        if (some < 0) { if (errno == EINTR) continue; return nx_os_error(); }
+        if (!some && nx_left(until) == 0) return NX_QUIET;
         for (int i = 0; i < 2; i++) {
             if (p->from[i] < 0 || !all[i].revents) continue;
             nx_u8s_fit(out, NX_PROCESS_CHUNK);
@@ -344,11 +354,11 @@ static inline int64_t nx_process_wait(const nx_res *r, int64_t ms, int64_t *stat
     nx_hot_back();
     return code;
 }
-/* Espera a que escriba algo y lo deja en `out`: 1 si es de la salida, 2 si es de errores, 0 si ya no va a escribir más. */
-static inline int64_t nx_process_read(const nx_res *r, nx_u8s *out) {
+/* Espera a que escriba algo y lo deja en `out`: 1 si es de la salida, 2 si es de errores, 0 si ya no va a escribir más, 3 si pasan `ms` antes. */
+static inline int64_t nx_process_read(const nx_res *r, int64_t ms, nx_u8s *out) {
     if (!r->id) return NX_CLOSED;
     nx_hot_rest();
-    int64_t which = nx_process_take((NxProcess *)(intptr_t)r->id, out);
+    int64_t which = nx_process_take((NxProcess *)(intptr_t)r->id, ms, out);
     nx_hot_back();
     return which;
 }

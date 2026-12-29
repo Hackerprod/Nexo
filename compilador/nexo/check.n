@@ -439,6 +439,35 @@ pub struct Checker {
     pub Links: List<ir.Link>;
     // Los textos de estos archivos, en vez de los del disco.
     pub Open: Map<String, String>;
+    // Es un ejemplo escrito dentro de un archivo: ve su proyecto desde fuera.
+    pub Example: Bool;
+    // Pruebas `async` o con parámetros que se preparan con `test.Fixture`: las que se piden escribir, y las que se encontraron.
+    pub Fixtures: List<String>;
+    pub Wanting: List<String>;
+    pub Tests: List<Test>;
+    pub NotTests: List<NotTest>;
+}
+
+// Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
+pub struct Tested {
+    pub Program: ir.Program;
+    pub Tests: List<Test>;
+    pub NotTests: List<NotTest>;
+}
+
+// Una prueba: función `Test…` de un módulo del programa, sin parámetros. `Name`: con su módulo delante si no es el principal, `red.http.TestLeer`.
+pub struct Test {
+    pub Name: String;
+    pub At: ir.Loc;
+    pub Func: I64;
+    pub Spec: Option<ast.TestSpec>;
+}
+
+// Una función `Test…` que no se puede ejecutar como prueba, y por qué.
+pub struct NotTest {
+    pub Name: String;
+    pub At: ir.Loc;
+    pub Why: String;
 }
 
 struct Activated {
@@ -457,7 +486,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap());
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], []);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -824,7 +853,7 @@ extend Checker {
             Err(_) => {}
         }
         let real = project.RealOf(path);
-        if asks and not (real.IsSome() and real == project.RealOf(me.Root)) {
+        if asks and not (not self.Example and real.IsSome() and real == project.RealOf(me.Root)) {
             roots[0] = edit self.LoadPackage(me, edit decls)?;
         }
         for i in 0..<g.Len() {
@@ -913,6 +942,9 @@ extend Checker {
         self.Physical = false;
         self.Dyns.Ready = false;
         derive.Expand(self, edit decls)?;
+        if not self.Fixtures.IsEmpty() {
+            derive.WriteFixtures(self, edit decls)?;
+        }
         edit self.LoadUsedStd(edit decls)?;
         collect.Collect(edit self, move decls)?;
         edit self.DefaultValues()?;
@@ -945,6 +977,14 @@ extend Checker {
         }
         edit self.SettleNeeds();
         return Ok(());
+    }
+    // El módulo de un módulo del programa, como se escribe delante del nombre de una prueba: `""` o `"red."`. Nada, si es de otro.
+    pub fn TestPrefix(self: view, m: view I64) -> Option<String> with no_io {
+        if self.Package(m) != Root {
+            return None;
+        }
+        let path = self.Modules[m].Name.RemovePrefix("package");
+        return Some(if path.IsEmpty() then "" else "{path.RemovePrefix(".")}.");
     }
     pub fn Drain(self: edit) -> Result<(), Diag> with no_io {
         let physical = Replace(edit self.Physical, false);

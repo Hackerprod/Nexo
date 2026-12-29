@@ -41,6 +41,24 @@ fn Main() -> Result<(), I64> {
     let both = Kid(kid, ["escribe"]).Output()?;
     Print("mucho {both.Out.Len()} {both.Err.Len()} {both.Out.ToText()?.EndsWith("salida 19999\n")}");
 
+    // Lo mismo, según lo va escribiendo.
+    var live = Kid(kid, ["escribe"]).StartPiped()?;
+    var out = 0;
+    var errors = 0;
+    while true {
+        match edit live.Read(-1)? {
+            process.Said.Out(b) => { out += b.Len(); },
+            process.Said.Err(b) => { errors += b.Len(); },
+            process.Said.Quiet => { Print("sin esperar no puede pasar el tiempo"); },
+            process.Said.End => { break; }
+        }
+    }
+    Print("poco a poco {out} {errors} {edit live.Wait()?}");
+    var still = Kid(kid, ["espera"]).StartPiped()?;
+    Print("callado {match edit still.Read(20)? { process.Said.Quiet => { value: true; }, _ => { value: false; } }}");
+    edit still.Stop()?;
+    Print("cerrado {match edit still.Read(-1)? { process.Said.End => { value: true; }, _ => { value: false; } }}");
+
     let end = Kid(kid, ["acaba", "1234567"]).Output()?;
     Print("código {end.Code} {end.Err.ToText()?}");
     Print("sin entrada {Kid(kid, ["lee"]).Output()?.Out.ToText()?}");

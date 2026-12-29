@@ -150,6 +150,15 @@ pub fn Spot(src: view String, at: view U32) -> String with no_io {
     return "{p.line}:{p.column}";
 }
 
+// Lo mismo, por separado.
+pub fn Line(src: view String, at: view U32) -> I64 with no_io {
+    return (PlaceOf(src, at)).line;
+}
+
+pub fn Column(src: view String, at: view U32) -> I64 with no_io {
+    return (PlaceOf(src, at)).column;
+}
+
 fn Letters(src: view String, from: view I64, to: view I64) -> I64 {
     var out = 0;
     for i in from..<to {

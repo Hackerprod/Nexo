@@ -15,6 +15,9 @@ NEXO_NO=(no está)
 dentro ñ
 
 mucho 248890 228890 true
+poco a poco 248890 228890 0
+callado true
+cerrado true
 código 7 me voy
 
 sin entrada fin

@@ -19,9 +19,9 @@ fn RawId(process: view RawProcess) -> I64;
 // 0, acabó y deja su código; 1, pasó el tiempo. Con `ms` negativo, sin límite.
 @extern("process_wait")
 fn RawWait(process: view RawProcess, ms: view I64, status: edit I64) -> I64;
-// 1, un trozo de la salida; 2, de la de errores; 0, ya no va a escribir más.
+// 1, un trozo de la salida; 2, de la de errores; 0, ya no va a escribir más; 3, pasó el tiempo. Con `ms` negativo, sin límite.
 @extern("process_read")
-fn RawRead(process: view RawProcess, out: edit Bytes) -> I64;
+fn RawRead(process: view RawProcess, ms: view I64, out: edit Bytes) -> I64;
 @extern("process_stop")
 fn RawStop(process: view RawProcess) -> I64;
 
@@ -46,6 +46,14 @@ pub struct Output {
 // Uno en marcha. Soltarlo no lo para: sigue hasta que acabe.
 pub struct Process {
     raw: RawProcess;
+}
+
+// Lo siguiente que escribe uno en marcha: un trozo de su salida o de la de errores, nada en ese tiempo, o nada más ya.
+pub enum Said {
+    Out(Bytes),
+    Err(Bytes),
+    Quiet,
+    End
 }
 
 fn Add(to: edit Bytes, word: view Bytes) -> Bool {
@@ -135,7 +143,7 @@ extend Command {
         var errors: Bytes = [];
         var part: Bytes = [];
         while true {
-            match RawRead(raw, edit part) {
+            match RawRead(raw, -1, edit part) {
                 1 => {
                     AddAll(edit out, part);
                 },
@@ -155,6 +163,10 @@ extend Command {
     // Lo lanza y sigue. Escribe donde este programa.
     pub fn Start(self: view) -> Result<Process, I64> with no_suspend {
         return Ok(Process(Launch(self, self.input)?));
+    }
+    // Lo mismo, pero lo que escriba no sale por ningún sitio: se va leyendo con `Read`. Si no se lee, acaba parándose.
+    pub fn StartPiped(self: view) -> Result<Process, I64> with no_suspend {
+        return Ok(Process(Launch(self, self.input + 40)?));
     }
 }
 
@@ -205,6 +217,27 @@ extend Process {
             return Err(Note("", code));
         }
         return Ok(if code == 0 then Some(status) else None);
+    }
+    // Lo siguiente que escriba, si se lanzó con `StartPiped`. Espera como mucho esos milisegundos; con un número negativo, lo que haga falta.
+    pub fn Read(self: edit, ms: view I64) -> Result<Said, I64> with no_suspend {
+        var part: Bytes = [];
+        return match RawRead(self.raw, ms, edit part) {
+            0 => {
+                value: Ok(Said.End);
+            },
+            1 => {
+                value: Ok(Said.Out(move part));
+            },
+            2 => {
+                value: Ok(Said.Err(move part));
+            },
+            3 => {
+                value: Ok(Said.Quiet);
+            },
+            code => {
+                value: Err(Note("", code));
+            }
+        };
     }
     // Lo corta sin avisarle. `Wait` da después cómo acabó.
     pub fn Stop(self: edit) -> Result<(), I64> with no_suspend {
