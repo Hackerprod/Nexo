@@ -182,7 +182,7 @@ fn the_library_is_there() {
     let (code, out, _) = doc(&dir, &["std"]);
     assert!(code == 0 && out.contains("std.json\n  JSON: leer y escribir.\n  Json MaxDepth"), "{out}");
     // Cada módulo dice para qué es, y todo lo que está en la guía existe.
-    for (name, _) in nexo::stdlib::MODULES { assert!(out.contains(&format!("std.{name}\n  ")), "{name}"); }
+    for (name, _) in nexo::stdlib::MODULES.iter().filter(|m| !nexo::stdlib::hidden(m.0)) { assert!(out.contains(&format!("std.{name}\n  ")), "{name}"); }
     let lines: Vec<_> = out.lines().collect();
     for (i, l) in lines.iter().enumerate() { if l.starts_with("std.") { assert!(lines[i + 1].contains(' ') && lines[i + 1].ends_with(['.', ':']), "{l} no dice para qué es: {}", lines[i + 1]); } }
     let (code, out, _) = doc(&dir, &["std.prelude.Push"]);
