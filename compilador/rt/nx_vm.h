@@ -338,6 +338,11 @@ static int64_t nx_spot_left(void){return nx_vm_left.n?nx_vm_left.p[--nx_vm_left.
 static int64_t nx_spot_add(int64_t at,int64_t n){return NX_ADD((nx_i64*)(intptr_t)at,n);}
 static nx_str nx_spot_said(void){return nx_str_new(nx_vm_msg,(nx_i64)strlen(nx_vm_msg));}
 /* Acaba el programa como un fallo de los de un ejecutable. */
+/* Los `n` primeros argumentos son del intérprete, y el programa no los ve. En Windows se leen de la línea entera. */
+#ifdef _WIN32
+static void nx_spot_args(int64_t n){nx_argc=-(int)n;}
+#else
 static void nx_spot_args(int64_t n){char* z=nx_argv[0];nx_argv+=n;nx_argc-=(int)n;nx_argv[0]=z;}
+#endif
 static void nx_spot_quit(const nx_str* s,int64_t code){char* z=nx_str_cz(s);nx_out_flush();if(code==101)nx_close_all();if(*z)fprintf(stderr,"%s\n",z);fflush(stderr);if(code!=101)code=nx_finish((int)code);fflush(stdout);_Exit((int)code);}
 #endif
