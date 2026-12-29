@@ -146,6 +146,7 @@ externs! {
     "spot_late" => |_, _| unreachable!("memoria por su dirección");
     "spot_left" => |_, _| unreachable!("memoria por su dirección");
     "spot_add" => |_, _| unreachable!("memoria por su dirección");
+    "spot_offline" => |_, _| unreachable!("memoria por su dirección");
     "spot_args" => |_, _| unreachable!("memoria por su dirección");
     "spot_quit" => |_, _| unreachable!("memoria por su dirección");
     "spot_get_i8" => |_, _| unreachable!("memoria por su dirección");

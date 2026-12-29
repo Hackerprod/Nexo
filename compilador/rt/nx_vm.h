@@ -9,6 +9,8 @@ static void nx_vm_cli_arg(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_cl
 static void nx_vm_app_exit(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_exit(*(void**)(a+0),*(int64_t*)(a+1),*(bool*)(a+2));}
 static void nx_vm_app_exit_status(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_exit_status(*(int64_t*)(a+0));}
 static void nx_vm_console_write(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_console_write(*(void**)(a+0),*(bool*)(a+1));}
+static void nx_vm_console_write_bytes(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_console_write_bytes(**(nx_part**)(a+0));}
+static void nx_vm_console_flush(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_console_flush();}
 static void nx_vm_console_find(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_console_find(*(int64_t*)(a+0),*(int64_t*)(a+1),*(void**)(a+2),*(void**)(a+3));}
 static void nx_vm_console_fill(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_console_fill(*(int64_t*)(a+0));}
 static void nx_vm_console_take(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_console_take(*(void**)(a+0),*(int64_t*)(a+1),*(int64_t*)(a+2),*(int64_t*)(a+3));}
@@ -29,6 +31,7 @@ static void nx_vm_fs_lock(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_fs
 static void nx_vm_file_open(void* to,int64_t* a){(void)to;(void)a;__typeof__(nx_file_open(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2))) r=nx_file_open(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));memcpy(to,&r,sizeof r);}
 static void nx_vm_file_read(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_file_read(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));}
 static void nx_vm_file_write(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_file_write(*(void**)(a+0),**(nx_part**)(a+1));}
+static void nx_vm_file_finish(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_file_finish(*(void**)(a+0));}
 static void nx_vm_file_write_text(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_file_write_text(*(void**)(a+0),*(void**)(a+1),*(int64_t*)(a+2));}
 static void nx_vm_dir_open(void* to,int64_t* a){(void)to;(void)a;__typeof__(nx_dir_open(*(void**)(a+0),*(void**)(a+1))) r=nx_dir_open(*(void**)(a+0),*(void**)(a+1));memcpy(to,&r,sizeof r);}
 static void nx_vm_dir_next(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_dir_next(*(void**)(a+0),*(void**)(a+1));}
@@ -77,6 +80,7 @@ static void nx_vm_bytes_append(void* to,int64_t* a){(void)to;(void)a;nx_bytes_ap
 static void nx_vm_app_note(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_note(*(void**)(a+0),*(int64_t*)(a+1));}
 static void nx_vm_app_last(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_last();}
 static void nx_vm_app_detail(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_app_detail();}
+static void nx_vm_app_exit_text(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_app_exit_text(*(int64_t*)(a+0));}
 static void nx_vm_console_write_error(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_console_write_error(*(void**)(a+0));}
 static void nx_vm_system_windows(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_system_windows();}
 static void nx_vm_mock_env(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_mock_env();}
@@ -105,7 +109,9 @@ static void nx_vm_task_send(void* to,int64_t* a){(void)to;(void)a;nx_task_send(*
 static void nx_vm_task_settle(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_task_settle(*(int64_t*)(a+0));}
 static void nx_vm_task_watch(void* to,int64_t* a){(void)to;(void)a;nx_task_watch(*(int64_t*)(a+0));}
 static void nx_vm_test_dir(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_test_dir();}
+static void nx_vm_text_is_utf8(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_text_is_utf8(**(nx_part**)(a+0));}
 static void nx_vm_time_unix_millis(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_time_unix_millis();}
+static void nx_vm_time_cpu_ticks(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_time_cpu_ticks();}
 static void nx_vm_mock_open(void* to,int64_t* a){(void)to;(void)a;*(nx_res*)to=nx_mock_open(a[0]);}
 static void nx_vm_mock_blocking_open(void* to,int64_t* a){(void)to;(void)a;*(nx_res*)to=nx_mock_blocking_open(a[0]);}
 static void nx_vm_task_stopping(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_task_stopping();}
@@ -114,6 +120,7 @@ static void nx_vm_task_keep(void* to,int64_t* a){(void)to;(void)a;nx_task_keep(a
 static void nx_vm_task_fetch(void* to,int64_t* a){(void)to;(void)a;*(nx_future**)to=nx_task_fetch(a[0]);}
 static void nx_vm_raw_reserve(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_raw_open(&l->p,&l->n,&l->c,(size_t)a[1],a[2],a[3]);}
 static void nx_vm_raw_resize(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_raw_resize(0,&l->p,&l->n,&l->c,(size_t)a[1],a[2]);}
+static void nx_vm_raw_tryroom(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=a[2]<=l->c-l->n||nx_array_try(&l->p,&l->c,l->n,a[2],(size_t)a[1]);}
 static void nx_vm_raw_release(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_raw_free(0,l->p,l->n);l->p=0;l->n=l->c=0;}
 static void nx_vm_raw_capacity(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=l->c;}
 static void nx_vm_raw_live(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=(nx_u64)a[2]<(nx_u64)l->n||nx_raw_has(l->p,l->c,a[2]);}
@@ -175,6 +182,8 @@ static const struct{const char* name;void(*run)(void*,int64_t*);} nx_vm_all[]={
 {"app_exit",nx_vm_app_exit},
 {"app_exit_status",nx_vm_app_exit_status},
 {"console_write",nx_vm_console_write},
+{"console_write_bytes",nx_vm_console_write_bytes},
+{"console_flush",nx_vm_console_flush},
 {"console_find",nx_vm_console_find},
 {"console_fill",nx_vm_console_fill},
 {"console_take",nx_vm_console_take},
@@ -195,6 +204,7 @@ static const struct{const char* name;void(*run)(void*,int64_t*);} nx_vm_all[]={
 {"file_open",nx_vm_file_open},
 {"file_read",nx_vm_file_read},
 {"file_write",nx_vm_file_write},
+{"file_finish",nx_vm_file_finish},
 {"file_write_text",nx_vm_file_write_text},
 {"dir_open",nx_vm_dir_open},
 {"dir_next",nx_vm_dir_next},
@@ -243,6 +253,7 @@ static const struct{const char* name;void(*run)(void*,int64_t*);} nx_vm_all[]={
 {"app_note",nx_vm_app_note},
 {"app_last",nx_vm_app_last},
 {"app_detail",nx_vm_app_detail},
+{"app_exit_text",nx_vm_app_exit_text},
 {"console_write_error",nx_vm_console_write_error},
 {"system_windows",nx_vm_system_windows},
 {"mock_env",nx_vm_mock_env},
@@ -271,7 +282,9 @@ static const struct{const char* name;void(*run)(void*,int64_t*);} nx_vm_all[]={
 {"task_settle",nx_vm_task_settle},
 {"task_watch",nx_vm_task_watch},
 {"test_dir",nx_vm_test_dir},
+{"text_is_utf8",nx_vm_text_is_utf8},
 {"time_unix_millis",nx_vm_time_unix_millis},
+{"time_cpu_ticks",nx_vm_time_cpu_ticks},
 {"mock_open",nx_vm_mock_open},
 {"mock_blocking_open",nx_vm_mock_blocking_open},
 {"task_stopping",nx_vm_task_stopping},
@@ -280,6 +293,7 @@ static const struct{const char* name;void(*run)(void*,int64_t*);} nx_vm_all[]={
 {"task_fetch",nx_vm_task_fetch},
 {"raw_reserve",nx_vm_raw_reserve},
 {"raw_resize",nx_vm_raw_resize},
+{"raw_tryroom",nx_vm_raw_tryroom},
 {"raw_release",nx_vm_raw_release},
 {"raw_capacity",nx_vm_raw_capacity},
 {"raw_live",nx_vm_raw_live},
@@ -350,10 +364,11 @@ static bool nx_spot_try(int64_t i,int64_t to,int64_t a){
 static NX_LOCAL nx_i64s nx_vm_left;
 static void nx_vm_late(void* f){if(nx_vm_left.n==nx_vm_left.c)nx_vm_left.p=(nx_i64*)nx_array_grow(nx_vm_left.p,&nx_vm_left.c,8);nx_vm_left.p[nx_vm_left.n++]=(int64_t)(intptr_t)f;}
 static int64_t nx_spot_late(void){return (int64_t)(intptr_t)nx_vm_late;}
+static void nx_spot_offline(void){nx_vm_offline=1;}
 static int64_t nx_spot_left(void){return nx_vm_left.n?nx_vm_left.p[--nx_vm_left.n]:0;}
 static int64_t nx_spot_add(int64_t at,int64_t n){return NX_ADD((nx_i64*)(intptr_t)at,n);}
 static nx_str nx_spot_said(void){return nx_str_new(nx_vm_msg,(nx_i64)strlen(nx_vm_msg));}
 /* Acaba el programa como un fallo de los de un ejecutable. */
 static void nx_spot_args(int64_t n){char* z=nx_argv[0];nx_argv+=n;nx_argc-=(int)n;nx_argv[0]=z;}
-static void nx_spot_quit(const nx_str* s,int64_t code){char* z=nx_str_cz(s);nx_out_flush();if(code!=0)nx_close_all();if(*z)fprintf(stderr,"%s\n",z);fflush(stderr);fflush(stdout);_Exit((int)code);}
+static void nx_spot_quit(const nx_str* s,int64_t code){char* z=nx_str_cz(s);nx_out_flush();if(code==101)nx_close_all();if(*z)fprintf(stderr,"%s\n",z);fflush(stderr);if(code!=101)code=nx_finish((int)code);fflush(stdout);_Exit((int)code);}
 #endif

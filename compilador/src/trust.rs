@@ -89,6 +89,7 @@ pub const LEAVES: &[(&str, Class, &str)] = &[
     ("spot_late", Memory, "Lo de fuera por su número, para el intérprete"),
     ("spot_left", Memory, "Lo de fuera por su número, para el intérprete"),
     ("spot_add", Memory, "Lo de fuera por su número, para el intérprete"),
+    ("spot_offline", Memory, "Lo de fuera por su número, para el intérprete"),
     ("spot_args", Memory, "Lo de fuera por su número, para el intérprete"),
     ("spot_at", Memory, "Memoria por su dirección, para el intérprete"),
     ("spot_copy", Memory, "Memoria por su dirección, para el intérprete"),

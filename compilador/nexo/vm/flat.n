@@ -1086,7 +1086,9 @@ extend Maker {
                                     edit self.Put(Op.Lea(Small(first + i * 8), Small(at)));
                                 },
                                 Value.Float(x) => {
-                                    edit self.Put(Op.Set8(Small(first + i * 8), math.Bits(x).WrappingI64()));
+                                    // El único número corto que se entrega fuera tal cual.
+                                    let bits = if name == "f32_bits" then I64(math.Bits32(F32(x))) else math.Bits(x).WrappingI64();
+                                    edit self.Put(Op.Set8(Small(first + i * 8), bits));
                                 },
                                 _ => {
                                     edit self.Put(Op.Set8(Small(first + i * 8), WordOf(v)));
@@ -1458,7 +1460,7 @@ extend Maker {
                 }
                 edit self.Put(Op.Copy8(Small(a), Small(s)));
                 let e = match p.Types[r.Type] {
-                    TyDef.Raw(e) => {
+                    TyDef.Raw(e) or TyDef.List(e) => {
                         value: e;
                     },
                     _ => {
@@ -1495,6 +1497,9 @@ extend Maker {
                     },
                     RawOp.Resize => {
                         value: "resize";
+                    },
+                    RawOp.TryRoom => {
+                        value: "tryroom";
                     },
                     RawOp.Release => {
                         value: "release";

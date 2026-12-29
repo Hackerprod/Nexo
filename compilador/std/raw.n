@@ -41,6 +41,8 @@
 @extern("spot_left") pub fn Left() -> I64 with no_alloc, no_block, no_suspend, no_io;
 // Suma en un número que pueden mirar varios hilos, y da cuánto queda.
 @extern("spot_add") pub fn Add(at: view I64, n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// El programa no llega a otros equipos.
+@extern("spot_offline") pub fn Offline() with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_args") pub fn Args(n: view I64) with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_quit") pub fn Quit(text: view String, code: view I64) with no_alloc, no_block, no_suspend, no_io;
 

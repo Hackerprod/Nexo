@@ -225,6 +225,9 @@ static inline bool nx_net_numeric(const nx_str *ip, int64_t port, NxAddress *out
     freeaddrinfo(all);
     return good;
 }
+#ifdef NX_USE_spot_find
+static nx_bool nx_vm_offline; /* `nexo test`, sin `net: true` */
+#endif
 /* Las direcciones de un equipo, con números y una por línea. Sí espera: el sistema no ofrece otra cosa. */
 static inline int64_t nx_net_find(const nx_str *host, nx_str *out) {
 #ifdef NX_OFFLINE
@@ -233,6 +236,9 @@ static inline int64_t nx_net_find(const nx_str *host, nx_str *out) {
 #else
     NxAddress own;
     struct addrinfo hints, *all = NULL;
+#ifdef NX_USE_spot_find
+    if (nx_vm_offline) return NX_NO_NET;
+#endif
     nx_net_start();
     /* Con números no se pregunta: en Windows, `getaddrinfo` tarda en contestar lo que abrir la conexión. */
     if (nx_net_numeric(host, 0, &own)) { nx_text_append(out, host); return 0; }
