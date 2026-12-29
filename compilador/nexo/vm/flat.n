@@ -4,7 +4,7 @@ use package.hot;
 use package.ir;
 use package.ir.{Arg, At, Bin, Inst, IntKind, Loc, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
 use package.vm;
-use package.vm.{Code, Look, Made, Op, Sum};
+use package.vm.{Code, Door, Look, Made, Op, Sum};
 use std.math;
 use std.raw;
 
@@ -73,7 +73,7 @@ fn NewMaker(p: view Program, out: move Code) -> Maker {
 }
 
 pub fn Translate(p: view Program) -> Code with unrestricted {
-    var m = NewMaker(p, Code([], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0, Doing(p)));
+    var m = NewMaker(p, Code([], [], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0, Doing(p)));
     for f in 0..<p.Funcs.Len() {
         edit m.out.Of.Push(f);
     }
@@ -233,6 +233,7 @@ extend Maker {
         self.most = 0;
         self.pass = Up(end, 8);
         self.size = Up(self.pass + self.spare * 8, 16);
+        edit self.out.Doors.Push(Door(self.out.Ops.Len(), self.size, zeroAt, zeroEnd - zeroAt));
         edit self.out.Funcs.Push(Made(self.out.Ops.Len(), self.size, zeroAt, zeroEnd - zeroAt, self.away, 0, if p.Funcs[f].Result >= 0 then self.offs[p.Funcs[f].Result] else -1, p.Funcs[f].Closer, f, self.out.Starts.Len(), kept, 0, []));
         let mine = self.out.Funcs.Len() - 1;
         let first = self.out.Ops.Len();
