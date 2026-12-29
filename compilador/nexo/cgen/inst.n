@@ -253,7 +253,7 @@ extend Gen {
                             t = caps[i].Type;
                         },
                         TyDef.Gen(f, _) => {
-                            edit s.Append("->l{i}");
+                            s = if self.LentFrom(f, i) then "(*{s}->l{i})" else "{s}->l{i}";
                             t = p.Funcs[f].Locals[i].Type;
                         },
                         TyDef.Regional(a) => {

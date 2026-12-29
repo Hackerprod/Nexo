@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[path = "recarga/live.rs"]
 mod live;
 use live::*;
-both! { a_slow_save_is_one_change a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was random_changes_match_a_clean_start }
+both! { a_slow_save_is_one_change a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was several_async_closures_change_and_are_dropped random_changes_match_a_clean_start }
 
 const COUNTER: &str = r#"use std.console;
 const greeting: String = comptime "hola";
@@ -382,6 +382,47 @@ fn Main() { task.Run(All()); }
     for want in ["dentro b", "cierra puerta 1", "fuera a"] { if want.starts_with('d') { p.send("b"); } assert_eq!(p.out.recv_timeout(LONG).unwrap(), want); }
     p.send("a");
     for want in ["dentro b", "cierra puerta 2", "fuera a"] { if want.starts_with('d') { p.send("b"); } assert_eq!(p.out.recv_timeout(LONG).unwrap(), want); }
+    p.end();
+}
+
+/// Varias closures `async` distintas a la vez, que se llaman igual para quien no mire quién las hace: cada una guarda lo suyo, y se cierra como lo que es.
+#[test]
+fn several_async_closures_change_and_are_dropped() {
+    let mut p = Live::start("closures", r#"use std.console;
+use std.task;
+struct Door { name: String; }
+impl Resource for Door { fn Close(self: edit) { Print("cierra {self.name}"); } }
+fn Say(s: view String) { Print("dice {s}"); }
+async fn All() {
+    Print("listo");
+    while true {
+        match console.ReadLine() { Ok(Some(line)) => {
+            region r(capacity: 0) {
+                let door = Door("puerta {line}");
+                let words = [line, "otra"];
+                let one = r.Spawn((async fn [move door]() { await task.Sleep(1000000); Print(door.name); })());
+                let two = r.Spawn((async fn [copy line, move words](n: view I64) { var all = [n]; while true { edit all.Push(all.Len()); await task.Sleep(1000000); Print("{line} {words} {all}"); } })(3));
+                let three = r.Spawn((async fn [copy line]() { while true { match console.ReadLine() { Ok(Some(x)) => { Say("{line}{x}"); if x == "z" { return; } }, _ => { return; } } } })());
+                match await move three { _ => {} }
+                r.RequestCancel(one);
+                r.RequestCancel(two);
+            }
+            Print("fuera {line}");
+        }, _ => { break; } }
+    }
+}
+fn Main() { task.Run(All()); }
+"#);
+    assert_eq!(p.ask("a"), "listo");
+    assert_eq!(p.ask("b"), "dice ab");
+    p.applied("\"dice {s}\"", "\"repite {s}\"");
+    assert_eq!(p.ask("c"), "repite ac");
+    // Cambia una de las tres; las otras siguen siendo las suyas.
+    p.applied("Say(\"{line}{x}\")", "Say(\"{line}-{x}\")");
+    assert_eq!(p.ask("z"), "repite a-z");
+    let mut rest: Vec<String> = (0..2).map(|_| p.out.recv_timeout(LONG).unwrap()).collect();
+    rest.sort();
+    assert_eq!(rest, ["cierra puerta a", "fuera a"]);
     p.end();
 }
 

@@ -93,6 +93,10 @@ extend Gen {
             }
         }
     }
+    // ¿Es de otra función este local? Entonces en su marco solo está dónde.
+    pub fn LentFrom(self: view, f: view I64, l: view I64) -> Bool with no_io {
+        return self.Copies.Has(f) and self.Copies.GetOr(f, cgen.hot.NoCopy()).Lends(l);
+    }
     // Deja el lugar de forma que soltarlo no haga nada.
     pub fn Cleared(self: view, p: view Program, t: view I64, at: view String) -> String with no_io {
         if not self.Drops[t] {
@@ -425,7 +429,13 @@ extend Gen {
                 while i > 0 {
                     i -= 1;
                     if not p.Funcs[f].Locals[i].IsRef {
-                        edit out.Append(edit self.Dropped(p, p.Funcs[f].Locals[i].Type, "s->l{i}"));
+                        let t = p.Funcs[f].Locals[i].Type;
+                        if self.LentFrom(f, i) {
+                            edit out.Append(edit self.Dropped(p, t, "(*s->l{i})"));
+                            edit out.Append(self.Cleared(p, t, "(*s->l{i})"));
+                        } else {
+                            edit out.Append(edit self.Dropped(p, t, "s->l{i}"));
+                        }
                     }
                 }
                 return "{out}{if p.Funcs[f].Result >= 0 then "if(!s->head.kept)" else ""}nx_free(s);";

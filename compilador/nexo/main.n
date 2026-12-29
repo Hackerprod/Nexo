@@ -41,10 +41,10 @@ use std.time;
 fn Main() {
     let args = cli.Args();
     if args.Len() < 2 or (args.Len() > 2 and args[0] != "ejecutar") {
-        Print("uso: volcar|leer|c|c-partes|comprobar|recarga LISTA, mirar|compilar PROGRAMA, o fmt ARCHIVO");
+        Print("uso: volcar|leer|c|c-partes|c-vivo|c-partes-vivo|comprobar|recarga LISTA, mirar|compilar PROGRAMA, o fmt ARCHIVO");
         return;
     }
-    if args[0] == "c" or args[0] == "c-partes" or args[0] == "c-tiempos" {
+    if args[0].StartsWith("c-") or args[0] == "c" {
         // El runtime va aparte: el ejecutable no lo lleva dentro todavía.
         let core = Core();
         let rest = Rest();
@@ -52,6 +52,11 @@ fn Main() {
             let program = ir_read.Read((fs.ReadText(path)).Or(""));
             if args[0] == "c" {
                 fs.WriteText("{path}.c", cgen.Generate(program, core, rest)).Or(());
+            } else if args[0] == "c-vivo" {
+                fs.WriteText("{path}.c", cgen.GenerateHot(program, core, rest, Runtime("hot"), "este")).Or(());
+            } else if args[0] == "c-partes-vivo" {
+                let all = cgen.units.UnitsHot(program, 4000, core, rest, Runtime("hot"), "este");
+                fs.WriteText("{path}.c", text.Join(all.Or([]), "//-----\n")).Or(());
             } else if args[0] == "c-partes" {
                 // Con un límite pequeño, para que haya muchas.
                 let all = cgen.units.Units(program, 4000, core, rest);
@@ -187,6 +192,12 @@ fn CheckedAs(path: view String, text: view String) -> Result<ir.Program, String>
 fn Reloads(paths: view List<String>) -> String {
     match CheckedAs(paths[0], paths[1]) {
         Ok(move p) => {
+            // Con `NEXO_PASADO`, sin el C, y guardando a ratos el código de antes, como hace `nexo run`.
+            let past = (env.Get("NEXO_PASADO")).IsSome();
+            var session: Option<cgen.change.Session> = None;
+            if not past {
+                session = Some(cgen.change.NewSession(p, cgen.change.Runtime(Core(), Rest(), Runtime("alive"))));
+            }
             var unit = hot.NewUnit(Shared(Value: move p));
             var out = "";
             for i in 2..<paths.Len() - 1 {
@@ -197,9 +208,29 @@ fn Reloads(paths: view List<String>) -> String {
                             edit out.Append("no {r.Cause} {r.Field} {r.Name}: {r.Text}\n");
                         }
                         if bad.IsEmpty() {
-                            let next = hot.Merge(unit, p, i % 2 == 0);
+                            let next = hot.Merge(unit, p, past and i % 2 == 0);
                             edit out.Append(hot.tell.Tell(next));
-                            unit = next.Unit;
+                            match edit session {
+                                Some(edit s) => {
+                                    match s.Next(next.Unit.Program.Value, next.Unit.Past, next.Plan, i % 2 == 0) {
+                                        Ok(Some(move made)) => {
+                                            edit out.Append("C:\n{Without(made.Code)}");
+                                            edit s.Loaded(move made.Part);
+                                            unit = next.Unit;
+                                        },
+                                        Ok(None) => {
+                                            edit out.Append("C: nada\n");
+                                            unit = next.Unit;
+                                        },
+                                        Err(why) => {
+                                            edit out.Append("C: {why}\n");
+                                        }
+                                    }
+                                },
+                                None => {
+                                    unit = next.Unit;
+                                }
+                            }
                         }
                     },
                     Err(e) => {
@@ -213,6 +244,11 @@ fn Reloads(paths: view List<String>) -> String {
             return e;
         }
     }
+}
+
+// Sin lo que está escrito en C, que es igual en todos.
+fn Without(code: view String) -> String {
+    return code.Replace(Core(), "").Replace(Rest(), "");
 }
 
 fn Tell(c: view check.Checker, bad: view List<diag.Diag>, out: edit dump.Out) {

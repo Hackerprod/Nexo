@@ -129,16 +129,17 @@ fn same(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
 fn every_program_in_the_repository() { same("todos", compiled, &corpus()); }
 
 /// Lo que escribe el emisor de Rust, sin el runtime, que es el mismo.
-fn c_of(p: &nexo::ir::Program) -> String {
-    let mut out = nexo::cgen::generate(p);
-    for parts in [&["core", "raw"][..], &["std", "task", "tls", "net", "process", "vm"]] {
+fn c_of(p: &nexo::ir::Program, hot: bool) -> String { bare(if hot { nexo::cgen::generate_hot(p, "este") } else { nexo::cgen::generate(p) }, true) }
+fn bare(mut out: String, hot: bool) -> String {
+    for parts in [&["core", "raw"][..], &["std", "task", "tls", "net", "process", "vm"], &["hot"][..usize::from(hot)]] {
+        if parts.is_empty() { continue; }
         let text: String = parts.iter().map(|n| std::fs::read_to_string(here().join(format!("rt/nx_{n}.h"))).unwrap()).collect();
         out = out.replacen(&text, "", 1);
     }
     out
 }
 /// Compara el C que escriben los dos de cada programa bueno, que se da ya comprobado.
-fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf], parts: bool) {
+fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf], parts: bool, hot: bool) {
     let dir = folder(name);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let (order, dir, next) = (&order, &dir, &next);
@@ -152,11 +153,11 @@ fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf], par
                 let to = dir.join(format!("{i}.ir"));
                 std::fs::write(&to, ir::program(&p)).unwrap();
                 list += &format!("{}\n", to.display());
-                want.push((path, to, if parts { nexo::cgen::units::units(&p, 4000, None).unwrap_or_default().join("//-----\n") } else { c_of(&p) }));
+                want.push((path, to, if parts { nexo::cgen::units::units(&p, 4000, hot.then_some("este")).unwrap_or_default().join("//-----\n") } else { c_of(&p, hot) }));
             }
             let at = dir.join(format!("{k}.txt"));
             std::fs::write(&at, list).unwrap();
-            let o = order().env("NEXO_RT", if parts { here().join("rt") } else { dir.clone() }).arg(if parts { "c-partes" } else { "c" }).arg(&at).output().unwrap();
+            let o = order().env("NEXO_RT", if parts { here().join("rt") } else { dir.clone() }).arg(match (parts, hot) { (true, true) => "c-partes-vivo", (true, false) => "c-partes", (false, true) => "c-vivo", _ => "c" }).arg(&at).output().unwrap();
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             let n = want.len();
             (n, want.into_iter().filter_map(|(path, to, want)| {
@@ -177,11 +178,19 @@ fn same_c(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf], par
 }
 
 #[test]
-fn the_same_c() { same_c("c", compiled, &corpus(), false); }
+fn the_same_c() { same_c("c", compiled, &corpus(), false, false); }
 
 /// Lo mismo repartido en varios `.c`, que es como se construye con `--debug` un programa grande: uno de cada seis, con el runtime de verdad.
+/// El de un ejecutable que se puede cambiar en marcha: con dónde mira y lo que apunta mientras espera.
 #[test]
-fn the_same_c_in_parts() { same_c("c-partes", compiled, &corpus().into_iter().step_by(6).collect::<Vec<_>>(), true); }
+fn the_same_c_that_can_change() {
+    let mut files = corpus();
+    files.extend(random("azar-vivo", |t| t));
+    same_c("c-vivo", compiled, &files, false, true);
+    same_c("c-partes-vivo", compiled, &files.into_iter().step_by(6).collect::<Vec<_>>(), true, true);
+}
+#[test]
+fn the_same_c_in_parts() { same_c("c-partes", compiled, &corpus().into_iter().step_by(6).collect::<Vec<_>>(), true, false); }
 
 /// Programas al azar: de tipos de toda clase, de bucles que cuentan y de préstamos.
 fn random(name: &str, change: impl Fn(String) -> String) -> Vec<PathBuf> {
@@ -198,7 +207,7 @@ fn random(name: &str, change: impl Fn(String) -> String) -> Vec<PathBuf> {
     }).collect()
 }
 #[test]
-fn the_same_c_of_random_programs() { same_c("c-azar", compiled, &random("azar", |t| t), false); }
+fn the_same_c_of_random_programs() { same_c("c-azar", compiled, &random("azar", |t| t), false, false); }
 
 /// Lo que da el comprobador de Rust: la IR del programa, o sus errores.
 fn checked(path: &Path, text: &str) -> String {
@@ -286,6 +295,7 @@ fn the_same_reloads() {
             let (mut count, mut bad) = (0, vec![]);
             while let Some(path) = { let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed); files.get(i).map(|p| (i, p)) } {
                 let (i, path) = path;
+                if std::env::var("NEXO_SOLO").is_ok_and(|n| !path.to_string_lossy().contains(&n)) { continue; }
                 let mut text = std::fs::read_to_string(path).unwrap();
                 let mut r = tipos::Rng::new(first.wrapping_mul(7919) + i as u64);
                 let Some(p) = compile(path, &text) else { continue };
@@ -306,8 +316,12 @@ fn the_same_reloads() {
                 for (j, t) in texts.iter().enumerate() { let to = dir.join(format!("{k}-{j}.n")); std::fs::write(&to, t).unwrap(); line += &format!("\t{}", to.display()); }
                 let (at, out) = (dir.join(format!("{k}.txt")), dir.join(format!("{k}.out")));
                 std::fs::write(&at, format!("{line}\t{}\n", out.display())).unwrap();
-                let o = compiled().env("NEXO_STD", here().join("std")).arg("recarga").arg(&at).output().unwrap();
-                let (want, given) = (recarga::chain(all.into_iter()), std::fs::read_to_string(&out).unwrap_or_default());
+                let past = i % 4 == 0;
+                let mut c = compiled();
+                if past { c.env("NEXO_PASADO", "1"); }
+                let o = c.env("NEXO_STD", here().join("std")).env("NEXO_RT", here().join("rt")).arg("recarga").arg(&at).output().unwrap();
+                let want = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| recarga::chain(all.into_iter(), past, &|c| bare(c, false)))).unwrap_or_else(|_| "el de Rust se cae".into());
+                let (want, given) = (want, std::fs::read_to_string(&out).unwrap_or_default());
                 if want != given || !o.status.success() {
                     let keep = dir.join(format!("malo{i}"));
                     std::fs::create_dir_all(&keep).unwrap();
@@ -373,7 +387,7 @@ fn the_same_constants() {
 #[test]
 fn the_interpreter_agrees() {
     same("interpretado", interpreted, &corpus().into_iter().step_by(8).collect::<Vec<_>>());
-    same_c("c-interpretado", interpreted, &corpus().into_iter().step_by(40).collect::<Vec<_>>(), false);
+    same_c("c-interpretado", interpreted, &corpus().into_iter().step_by(40).collect::<Vec<_>>(), false, false);
     same_ir("comprobar-interpretado", interpreted, &corpus().into_iter().step_by(40).collect::<Vec<_>>());
 }
 
@@ -555,7 +569,7 @@ fn measure_c() {
     let (at, list) = (dir.join("programa.ir"), dir.join("lista.txt"));
     std::fs::write(&at, ir::program(&p)).unwrap();
     std::fs::write(&list, at.display().to_string() + "\n").unwrap();
-    let size = c_of(&p).len();
+    let size = c_of(&p, false).len();
     let time = |f: &dyn Fn()| -> Vec<u128> { (0..15).map(|_| { let start = std::time::Instant::now(); f(); start.elapsed().as_micros() }).collect() };
     let rust = [time(&|| { std::hint::black_box(nexo::cgen::generate(&p)); }), time(&|| { std::hint::black_box(nexo::cgen::units::units(&p, 200_000, None)); })];
     let o = compiled().env("NEXO_RT", here().join("rt")).arg("c-tiempos").arg(&list).output().unwrap();

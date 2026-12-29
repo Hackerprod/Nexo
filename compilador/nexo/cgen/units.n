@@ -635,7 +635,7 @@ extend Split {
         let files = q.Files.RemovePrefix("static ");
         var out = "#define NX_UNITS\n{if changes then hot.Before else ""}{threads}";
         if changes {
-            edit out.Append("const char* const nx_files0{files.RemovePrefix("const char* const nx_files")}const char* const* nx_files=nx_files0;\n");
+            edit out.Append("static const char* const nx_files0{files.RemovePrefix("const char* const nx_files")}const char* const* nx_files=nx_files0;\n");
         } else {
             edit out.Append(files);
         }

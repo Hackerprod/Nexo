@@ -355,8 +355,9 @@ extend Names {
             },
             None => {}
         }
+        // No la hace nadie: su número.
         if depth > 50 {
-            return "…";
+            return p.Funcs[f].Name;
         }
         let name = p.Funcs[f].Name;
         let file = if p.Funcs[f].Locs.IsEmpty() then "" else p.Files[I64(p.Funcs[f].Locs[0].File)].Name;
@@ -386,18 +387,27 @@ fn Keys(p: view Program) -> List<String> {
         }
         var mine: List<I64> = [];
         for x in p.Funcs[i].Code {
-            match x {
-                Inst.MakeClosure(l, _) => {
-                    match p.Types[p.Funcs[i].Locals[l].Type] {
-                        TyDef.Closure(g, _) => {
-                            if not mine.Contains(g) {
-                                edit mine.Push(g);
-                            }
+            // También quien hace la llamada de una `async`, o el generador, que es otra función.
+            let g = match x {
+                Inst.MakeClosure(l, _) or Inst.MakeGen(l, _) => {
+                    value: match p.Types[p.Funcs[i].Locals[l].Type] {
+                        TyDef.Closure(g, _) or TyDef.Gen(g, _) => {
+                            value: g;
                         },
-                        _ => {}
-                    }
+                        _ => {
+                            value: -1;
+                        }
+                    };
                 },
-                _ => {}
+                Inst.MakeFuture(_, g, _, _) => {
+                    value: g;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if g >= 0 and p.Funcs[g].Name.StartsWith("closure#") and not mine.Contains(g) {
+                edit mine.Push(g);
             }
         }
         for k in 0..<mine.Len() {

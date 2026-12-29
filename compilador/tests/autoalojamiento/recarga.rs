@@ -1,5 +1,6 @@
 //! Un cambio en marcha, en texto, para comparar los dos compiladores: el mismo que `nexo/hot/tell.n`. Y cambios pequeños al azar.
 use super::ir;
+use nexo::cgen::hot::Session;
 use nexo::hot::{Entry, Unit, entries, merge, refusals};
 use nexo::ir::{Inst, Program};
 use nexo::morph::{At, How, Plan, Way};
@@ -14,8 +15,10 @@ fn told(e: &Entry) -> String {
 }
 
 /// Lo que pasa al cambiar en marcha un programa por el siguiente, uno detrás de otro.
-pub fn chain(mut all: impl Iterator<Item = Program>) -> String {
+/// `past`: guardando a ratos el código de antes, como `nexo run`. Si no, con el C de cada cambio, como un ejecutable: `code` le quita lo que va siempre.
+pub fn chain(mut all: impl Iterator<Item = Program>, past: bool, code: &dyn Fn(String) -> String) -> String {
     let mut unit = Unit::new(Arc::new(all.next().unwrap()));
+    let mut session = (!past).then(|| Session::new(&unit.program));
     let mut files = unit.program.files.clone();
     let mut out = String::new();
     for (i, p) in all.enumerate() {
@@ -23,7 +26,7 @@ pub fn chain(mut all: impl Iterator<Item = Program>) -> String {
         for r in &bad { let _ = writeln!(out, "no {} {} {}: {}", r.cause, r.field, r.name, r.text); }
         if !bad.is_empty() { continue; }
         files.clone_from(&p.files);
-        let next = merge(&unit, p, i % 2 == 0);
+        let next = merge(&unit, p, past && i % 2 == 0);
         let p = &next.unit.program;
         let _ = writeln!(out, "nombres {} {}\n{}", list(&next.names), next.changed, ir::program(p));
         for (f, to) in &next.unit.past {
@@ -33,6 +36,13 @@ pub fn chain(mut all: impl Iterator<Item = Program>) -> String {
             for (h, x) in all { let _ = match x { Ok(e) => writeln!(out, "  {h}: {}", told(&e)), Err(e) => writeln!(out, "  {h}: {e}") }; }
         }
         if let Some(plan) = &next.plan { planned(plan, &mut out); }
+        if let Some(s) = &mut session {
+            match s.change(&next.unit.program, &next.unit.past, next.plan.as_ref(), &|n, w| nexo::hot::kept(i % 2 == 0, n, w)) {
+                Ok(Some((text, part))) => { let _ = write!(out, "C:\n{}", code(text)); s.loaded(part); }
+                Ok(None) => out += "C: nada\n",
+                Err(e) => { let _ = writeln!(out, "C: {e}"); continue; }
+            }
+        }
         unit = next.unit;
     }
     out

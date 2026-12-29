@@ -115,7 +115,7 @@ pub fn After(i: view I64) -> I64 with no_io {
     return -(i + 2);
 }
 
-const waiting: List<String> = comptime ["console_fill", "net_find", "net_open", "net_accept", "net_wait", "net_any", "net_receive", "net_send", "net_send_text", "net_agree", "process_wait", "process_read"];
+const waiting: List<String> = comptime ["console_fill", "net_find", "net_open", "net_accept", "net_wait", "net_any", "net_receive", "net_send", "net_send_text", "net_agree", "process_wait", "process_read", "task_next", "task_settle"];
 
 // ¿Puede quedarse esperando ahí a algo de fuera? Mientras, el programa se puede cambiar.
 pub fn Waits(name: view String) -> Bool with no_io {

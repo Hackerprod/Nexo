@@ -83,6 +83,9 @@ pub(super) fn points(parts: &[Part], change: &Change, p: &Program, past: &BTreeM
             let role = |r: Role| match r { Role::Value => 0, Role::Drop => DROP, Role::Held => IDLE, Role::Into => INTO };
             if let Some(heads) = part.heads.get(f) {
                 let need = needed(func, &heads.keys().copied().collect::<Vec<_>>());
+                // Por orden, que el C no puede depender de en qué orden salgan.
+                let mut heads: Vec<_> = heads.iter().collect();
+                heads.sort_by_key(|h| h.0);
                 for (h, given) in heads {
                     let end = ends.iter().find(|l| l.0 == *h).expect("un bucle").1;
                     places.push((*h as i64, end, At::Here, given.iter().enumerate().map(|(i, l)| (*l, if need[h].0.contains(l) { 0 } else if need[h].1.contains(l) { DROP } else { 0 }, i as i32)).collect()));

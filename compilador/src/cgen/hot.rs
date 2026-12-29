@@ -500,7 +500,9 @@ impl Session {
                     for (h, given) in heads {
                         let way = found.get(h).cloned().unwrap_or_else(|| Err("no se sabe por dónde seguir".into())).and_then(|x| {
                             if let Some(m) = x.must.iter().find(|m| !sure[h].contains(&m.0) || !given.contains(&m.0)) { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", m.1)); }
-                            Ok(make(x.to, x.pairs.iter().filter_map(|q| Some((given.iter().position(|l| *l == q.0)?, q.1))).collect()))
+                            let mut pairs: Vec<(usize, L)> = x.pairs.iter().filter_map(|q| Some((given.iter().position(|l| *l == q.0)?, q.1))).collect();
+                            pairs.sort_by_key(|q| q.1);
+                            Ok(make(x.to, pairs))
                         });
                         ways.push((*h as i64, given.clone(), way));
                     }

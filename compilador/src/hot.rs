@@ -346,7 +346,13 @@ fn keys(p: &Program) -> Vec<String> {
     for (i, f) in p.funcs.iter().enumerate() {
         let mut mine: Vec<usize> = vec![];
         for x in &f.code {
-            if let Inst::MakeClosure(l, _) = x && let TyDef::Closure { func, .. } = p.types[f.locals[*l as usize].ty as usize] && !mine.contains(&(func as usize)) { mine.push(func as usize); }
+            // También quien hace la llamada de una `async`, o el generador, que es otra función.
+            let g = match x {
+                Inst::MakeClosure(l, _) | Inst::MakeGen(l, _) => match p.types[f.locals[*l as usize].ty as usize] { TyDef::Closure { func, .. } | TyDef::Gen { func, .. } => func as usize, _ => continue },
+                Inst::MakeFuture(_, g, ..) => *g as usize,
+                _ => continue,
+            };
+            if p.funcs[g].name.starts_with("closure#") && !mine.contains(&g) { mine.push(g); }
         }
         let n = mine.len();
         for (k, g) in mine.into_iter().enumerate() { made.entry(g).or_insert((i, k, n)); }
@@ -366,7 +372,8 @@ fn keys(p: &Program) -> Vec<String> {
         }
         fn name(&mut self, f: usize, depth: usize) -> String {
             if let Some(n) = &self.done[f] { return n.clone(); }
-            if depth > 50 { return "…".into(); }
+            // No la hace nadie: su número.
+            if depth > 50 { return self.p.funcs[f].name.clone(); }
             let func = &self.p.funcs[f];
             let file = func.locs.first().map_or("", |l| &self.p.files[l.file as usize].0);
             let n = match self.made.get(&f).copied() {
