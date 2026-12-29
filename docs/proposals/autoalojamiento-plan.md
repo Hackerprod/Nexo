@@ -187,6 +187,36 @@ La memoria es igual o menor en todos: 156 MB frente a 247 en el último. El comp
 **Lo que pasa a otras etapas:** la recarga en marcha es E6. La consola y `nexo test` van con sus órdenes, en E7. Las bibliotecas de C no
 cambian: un programa que las usa ya se construye para ejecutarse.
 
+### 2.10 Recargar en marcha (etapa E6, hecha)
+
+La recarga está entera en Nexo: vigilar los archivos, decidir qué cambio cabe, unirlo al programa en marcha y pasar los valores vivos a sus
+tipos nuevos, en `nexo run` y en los ejecutables. Pasa las pruebas de hoy de `tests/recarga.rs` y `tests/tipos.rs` sin cambiarlas, en Linux
+x86-64, Linux ARM y Windows, y el C que deja en un ejecutable para recargarse es el de Rust, letra a letra, en todos los programas del
+repositorio y en 1.636 cambios de tipos hechos al azar. Los detectores de memoria y de carreras no avisan de nada.
+
+En `nexo run` un hilo solo mira si hay un cambio donde ya miraba si cabe en la pila, al llamar a una función, así que poder recargar no cuesta:
+las comparaciones guardadas tardan lo mismo con la recarga que en E5 sin ella. En los bucles de una función que ya tiene otra se
+pone una instrucción que lo mira, y solo entonces.
+
+Desde que se guarda el archivo hasta que está dentro, mediana de 7 cambios seguidos en Linux x86-64. El grande tiene 1.500 funciones y 1.500
+tipos, y los dos, 100.000 valores vivos del tipo que cambia:
+
+| Programa | Cambia | Rust | Nexo |
+|---|---|---:|---:|
+| `nexo run`, pequeño | una función | 71 ms | 74 ms |
+| | un tipo, con todos sus valores | 146 ms | 84 ms |
+| `nexo run`, grande | una función | 330 ms | 256 ms |
+| | un tipo, con todos sus valores | 428 ms | 323 ms |
+| Ejecutable, pequeño | una función | 361 ms | 373 ms |
+| | un tipo, con todos sus valores | 921 ms | 850 ms |
+
+Tras 40 cambios seguidos de tipo en el grande, el proceso llega a 128 MB; con Rust, a unos 150. Las funciones que se cambian con el programa a
+medias de ellas dejan su código de antes: con un `Main` de 1.500 llamadas son 10 MB por cambio de tipo, y 4 con Rust. Se puede quitar sabiendo
+quién sigue a medias, que en un cambio de tipos se sabe; se hará si un programa de verdad lo pide.
+
+**Lo que encontró en el compilador de hoy**, ya corregido en los dos y en `main` (07ac8865): se caía al recargar un programa con varias
+closures `async`, y tras una recarga una función a medias podía leer un texto con el tamaño que tenía antes de crecer.
+
 ## 3. Qué le falta a Nexo
 
 Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
@@ -390,6 +420,11 @@ El propietario, el 27 de diciembre:
 1. **Se sigue por C por ahora.** LLVM sería otra dependencia que luego habría que quitar, y con C se comparan las salidas.
 2. **Las novedades del lenguaje se pausan durante E4.** Solo arreglos y la biblioteca imprescindible.
 3. **`A(x) or B(x) =>` en `match`:** sí, por útil para cualquiera. Respeta tipos, préstamos y que no falte ningún caso.
+
+Por delegación del propietario, el 29 de diciembre:
+
+4. **El orden sigue siendo este:** E6, E7, E8, las dos capas, el runtime de C a Nexo y el backend propio. El cifrado sigue siendo el del sistema.
+5. **Sin novedades grandes del lenguaje hasta tener el backend propio.** Solo arreglos y la biblioteca imprescindible.
 
 ## 9. Lo que sigue: E8 no es el final
 

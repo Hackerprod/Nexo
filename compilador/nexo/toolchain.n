@@ -929,11 +929,7 @@ fn Msvc(root: view String) -> Option<Compiler> {
     let include = Newest(JoinPath(kits, "Include"), "um\\windows.h")?;
     let lib = "{kits}\\Lib\\{NameOf(include)}";
     let bin = "{tools}\\bin\\Host{arch}\\{arch}";
-    return Some(Compiler("{bin}\\cl.exe", Style.Msvc, [
-        Var("INCLUDE", "{tools}\\include;{include}\\ucrt;{include}\\um;{include}\\shared"),
-        Var("LIB", "{tools}\\lib\\{arch};{lib}\\ucrt\\{arch};{lib}\\um\\{arch}"),
-        Var("PATH", "{bin};{(env.Get("PATH")).Or("")}")
-    ]));
+    return Some(Compiler("{bin}\\cl.exe", Style.Msvc, [Var("INCLUDE", "{tools}\\include;{include}\\ucrt;{include}\\um;{include}\\shared"), Var("LIB", "{tools}\\lib\\{arch};{lib}\\ucrt\\{arch};{lib}\\um\\{arch}"), Var("PATH", "{bin};{(env.Get("PATH")).Or("")}")]));
 }
 
 // La subcarpeta con el número de versión más alto que contiene `probe`.

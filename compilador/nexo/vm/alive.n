@@ -335,7 +335,7 @@ extend Walk {
                 } else {
                     at = turn.Which(w, m, pc - 1) + 1;
                 }
-                edit mine.Push(Frame(fp, m, made.Func, edit self.SpotOf(w, c, m, at, stop, again), c.Uses(c.Old.Value, made.Func) , None, if above < 0 then word else 0, 0, false, false));
+                edit mine.Push(Frame(fp, m, made.Func, edit self.SpotOf(w, c, m, at, stop, again), c.Uses(c.Old.Value, made.Func), None, if above < 0 then word else 0, 0, false, false));
                 edit self.seen.Set(fp - vm.Lead, true);
                 above = m;
                 pc = raw.GetI64(fp, 0);

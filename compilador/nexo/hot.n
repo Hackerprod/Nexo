@@ -1502,7 +1502,9 @@ fn Joined(old: view Unit, op: view Program, new: view Program, keep: view Bool) 
     said = Once(said);
     // Una closure cambia a quien la crea.
     if said.Len() > 1 {
-        said = said.Filter(fn(n: view String) -> Bool { return n != "una closure"; });
+        said = said.Filter(fn(n: view String) -> Bool {
+            return n != "una closure";
+        });
     }
     var upgrades: List<Upgrade> = [];
     for u in new.Upgrades {
