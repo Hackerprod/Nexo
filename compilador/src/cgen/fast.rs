@@ -7,6 +7,12 @@
 //!   hacen `NX_TURNS` vueltas sin parar, juntando los bits de lo leído, y se mira al final. Si algo pudo salirse, se deja todo como estaba al
 //!   empezar esas vueltas y se repiten en la copia de siempre, que es quien falla, en su vuelta, con su mensaje y con lo anterior ya escrito.
 //!
+//! * **Números prestados.** Un parámetro `edit` con un número, que dentro solo se lee, no puede cambiar mientras dura el bucle: nadie más lo
+//!   tiene. La copia lo lee una vez al empezar, y desde ahí es como un local.
+//!
+//! * **Cuatro bytes seguidos.** Escritos uno a uno, el compilador de C no siempre los junta. Aquí se escriben de una vez, si entre el primero y
+//!   el último no se lee esa lista, y si alguno sale de lo mismo que los otros: cuatro que van cada uno por su cuenta ya los junta él, y mejor.
+//!
 //! * **Sitio para añadir.** Un bucle que añade siempre lo mismo a una lista en cada vuelta pide todo el sitio al empezar, y añadir es escribir.
 //!
 //! Aquí no falla nada: ante cualquier duda se pasa a la otra copia. Por eso un programa hace lo mismo con esto que sin esto.
@@ -124,6 +130,23 @@ pub fn few(f: &Func, live: &[bool]) -> BTreeMap<usize, usize> {
     found.into_iter().map(|(head, (latch, _))| (head, latch)).collect()
 }
 
+/// Las referencias a un número que en esas instrucciones solo se leen.
+fn lent<'f>(p: &Program, f: &Func, code: impl Iterator<Item = &'f Inst>) -> Vec<L> {
+    let one = |l: L| f.locals[l as usize].is_ref && scalar(p, f.locals[l as usize].ty);
+    let (mut read, mut no) = (BTreeSet::new(), HashSet::new());
+    for ins in code {
+        if let Some(d) = ins.dst() { no.insert(d); }
+        let only = match ins {
+            Inst::Copy(_, q) => { if q.proj.is_empty() { read.insert(q.base); } true }
+            Inst::Bin(..) | Inst::Un(..) | Inst::Cast(..) | Inst::Trunc(..) | Inst::Br(..) => true,
+            Inst::Store(q, _) | Inst::Push(q, _) => { no.insert(q.base); true }
+            _ => false,
+        };
+        ins.places(&mut |q, _| if only { read.insert(q.base); } else { no.insert(q.base); });
+    }
+    read.into_iter().filter(|l| !no.contains(l) && one(*l)).collect()
+}
+
 /// ¿Nadie tiene su dirección?
 fn clean(f: &Func, l: L) -> bool {
     let own = |q: &Place| q.base == l && q.proj.is_empty();
@@ -155,9 +178,15 @@ pub struct Plan {
     lists: Vec<Place2>,
     /// Las listas a las que se añade: cuáles, el tipo de sus elementos y cuántos por vuelta.
     grown: Vec<Grown>,
+    /// Los números prestados que se leen una vez.
+    lent: Vec<L>,
+    /// Los bytes que se escriben de cuatro en cuatro.
+    fours: Vec<Four>,
     /// Con desbordes: qué juntar después de cada instrucción y al empezar cada vuelta, qué mirar al empezar cada tanda, y qué guardar.
     late: Option<Late>,
 }
+/// Dónde se escribe cada uno, a qué distancia del primero está, y qué otras listas se leen mientras: tienen que estar aparte.
+struct Four { list: Place2, at: [(usize, usize); 4], read: Vec<Place2> }
 struct Grown { list: Place2, place: Place, item: T, each: usize }
 #[derive(Default)]
 struct Late { after: HashMap<usize, Vec<Watch>>, top: Vec<(L, Watch)>, start: Vec<(L, Watch)>, sure: BTreeSet<usize>, locals: Vec<L>, spots: Vec<Place>, stores: Vec<(Place2, Rc<Line>)>, loads: BTreeSet<Place2> }
@@ -172,6 +201,7 @@ struct Look<'p> {
     late: bool,
     /// Lo que cambia dentro.
     set: HashSet<L>,
+    lent: Vec<L>,
     inside: Vec<bool>,
     leaves: Vec<(Leaf, IntKind, u32)>,
     ids: HashMap<Leaf, usize>,
@@ -194,6 +224,8 @@ struct Look<'p> {
     stores: Vec<(Place2, Rc<Line>)>,
     /// Las listas que se leen.
     loads: BTreeSet<Place2>,
+    /// Los elementos que se leen, y los bytes que se escriben: de qué lista, y cuál.
+    touch: BTreeMap<usize, (Place2, Option<Rc<Line>>)>,
     /// Las del último lugar que se ha mirado.
     seen: Vec<Place2>,
     useful: bool,
@@ -226,8 +258,9 @@ fn look(p: &Program, f: &Func, w: &Counted, late: bool) -> Option<Plan> {
     if body.clone().any(|k| inside[k] && matches!(f.code[k], Inst::Call(..) | Inst::CallC(..))) { return None; }
     let mut set = HashSet::new();
     for k in body.clone().filter(|k| inside[*k]) { if let Some(d) = f.code[k].dst() { set.insert(d); } }
+    let lent = lent(p, f, body.clone().filter(|k| inside[*k]).map(|k| &f.code[k]));
     if late && !(body.clone().filter(|k| inside[*k]).all(|k| simple(p, f, &inside, k))) { return None; }
-    let mut l = Look { p, f, w, late, set, inside, leaves: vec![], ids: HashMap::new(), drift: HashMap::new(), each: HashSet::new(), sure: BTreeSet::new(), again: true, needs: vec![], lists: vec![], grown: vec![], odd: vec![], always: true, code: vec![], alias: HashMap::new(), spots: vec![], stores: vec![], loads: BTreeSet::new(), seen: vec![], useful: false, entry: HashSet::new() };
+    let mut l = Look { p, f, w, late, set, lent, inside, leaves: vec![], ids: HashMap::new(), drift: HashMap::new(), each: HashSet::new(), sure: BTreeSet::new(), again: true, needs: vec![], lists: vec![], grown: vec![], odd: vec![], always: true, code: vec![], alias: HashMap::new(), spots: vec![], stores: vec![], loads: BTreeSet::new(), touch: BTreeMap::new(), seen: vec![], useful: false, entry: HashSet::new() };
     let mut turns = 0;
     while l.again {
         turns += 1;
@@ -235,6 +268,7 @@ fn look(p: &Program, f: &Func, w: &Counted, late: bool) -> Option<Plan> {
         l.pass(body.clone())?;
     }
     if !l.useful || l.code.is_empty() { return None; }
+    let fours = l.fours();
     let late = if !late { None } else {
         let mut out = Late { sure: l.sure.clone(), spots: l.spots, stores: l.stores, loads: l.loads, ..Late::default() };
         let mut used = BTreeSet::new();
@@ -254,7 +288,7 @@ fn look(p: &Program, f: &Func, w: &Counted, late: bool) -> Option<Plan> {
         out.locals.sort_unstable();
         Some(out)
     };
-    Some(Plan { needs: l.needs, code: l.code, lists: l.lists, grown: l.grown, late })
+    Some(Plan { needs: l.needs, code: l.code, lists: l.lists, grown: l.grown, lent: l.lent, fours, late })
 }
 
 /// Con cuántos bits ya no hay nada que comprobar.
@@ -319,7 +353,7 @@ impl Look<'_> {
             Opnd::Const(_) => None,
             Opnd::Local(l) => {
                 let k = kind(self.p, self.ty(*l))?;
-                if self.f.locals[*l as usize].is_ref { return None; }
+                if self.f.locals[*l as usize].is_ref { return (k == IntKind::I64 && self.lent.contains(l)).then(|| self.of_line(Rc::new(Line::Fixed(*l)))); }
                 if *l == self.w.i { return Some(self.of_line(Rc::new(Line::I))); }
                 if let Some(x) = s.get(l) { return Some(x.clone()); }
                 if self.set.contains(l) || !clean(self.f, *l) { return None; }
@@ -447,6 +481,7 @@ impl Look<'_> {
         (self.needs, self.lists, self.code, self.alias) = (vec![], vec![], vec![], HashMap::new());
         self.grown.clear();
         (self.spots, self.stores, self.loads) = (vec![], vec![], BTreeSet::new());
+        self.touch.clear();
         let mut waiting: HashMap<usize, State> = HashMap::new();
         let mut first = State::new();
         let mut entry: Vec<L> = self.set.iter().copied().collect();
@@ -532,13 +567,14 @@ impl Look<'_> {
             Inst::Copy(d, q) => {
                 let whole = q.proj.is_empty() && !self.f.locals[q.base as usize].is_ref && !self.alias.contains_key(&q.base);
                 if let Some(kd) = int(self, *d) {
-                    let x = if whole { self.read(s, &Opnd::Local(q.base)) } else { None };
+                    let x = if whole || q.proj.is_empty() && self.lent.contains(&q.base) { self.read(s, &Opnd::Local(q.base)) } else { None };
                     let x = x.unwrap_or_else(|| self.made(Leaf::Made(k), kd));
                     s.insert(*d, x);
                 }
-                if whole { return Some(ins.clone()); }
+                if whole || q.proj.is_empty() && self.lent.contains(&q.base) { return Some(ins.clone()); }
                 let (q, _, all) = self.spot(s, q)?;
                 if self.late && !all { return None; }
+                if all && let [list] = &self.seen[..] { self.touch.insert(k, (list.clone(), None)); }
                 self.loads.extend(self.seen.drain(..));
                 Inst::Copy(*d, q)
             }
@@ -549,6 +585,7 @@ impl Look<'_> {
                 }
                 let t = self.place_type(&self.direct(q));
                 let (new, moving, all) = self.spot(s, q)?;
+                if all && self.seen.len() == 1 && kind(self.p, t) == Some(IntKind::U8) && matches!(new.proj.last(), Some(Proj::At(_))) && let Some((list, line)) = &moving { self.touch.insert(k, (list.clone(), Some(line.clone()))); }
                 if self.late {
                     if !all || !scalar(self.p, t) { return None; }
                     self.seen.pop();
@@ -691,6 +728,62 @@ impl Look<'_> {
             }
         })
     }
+    /// ¿Una cuenta que no puede fallar?
+    fn quiet(&self, ins: &Inst) -> bool {
+        match ins {
+            Inst::Bin(_, op, _, _, t) => !matches!(op, Bin::Add | Bin::Sub | Bin::Mul | Bin::Div | Bin::Rem) || kind(self.p, *t).is_none(),
+            Inst::Un(_, op, _, t) => *op == Un::Not || kind(self.p, *t).is_none(),
+            Inst::Cast(d, _, t) => match (kind(self.p, *t), kind(self.p, self.ty(*d))) { (Some(a), Some(b)) => a.range().0 >= b.range().0 && a.range().1 <= b.range().1, (_, b) => b.is_none() },
+            _ => false,
+        }
+    }
+    /// Los bytes que se pueden escribir de cuatro en cuatro. Van en un trozo sin saltos donde nada falla, y se escriben todos con el último.
+    fn fours(&self) -> Vec<Four> {
+        let targets: HashSet<usize> = self.code.iter().flat_map(|(_, x)| match x { Inst::Jump(a) => vec![*a as usize], Inst::Br(_, a, b) => vec![*a as usize, *b as usize], _ => vec![] }).collect();
+        // De qué elementos leídos sale cada local.
+        let mut from: HashMap<L, BTreeSet<usize>> = HashMap::new();
+        let mut out = vec![];
+        let mut open: Vec<(usize, Option<Rc<Line>>, i128, BTreeSet<usize>)> = vec![];
+        let (mut list, mut read): (Option<&Place2>, Vec<(usize, &Place2)>) = (None, vec![]);
+        for (k, ins) in &self.code {
+            let touch = self.touch.get(k);
+            if targets.contains(k) { open.clear(); }
+            let mut uses = BTreeSet::new();
+            ins.places(&mut |q, _| if let Some(x) = from.get(&q.base) { uses.extend(x); });
+            match ins {
+                Inst::Const(..) | Inst::Trunc(..) => {}
+                Inst::Bin(..) | Inst::Un(..) | Inst::Cast(..) => if !self.late && !self.quiet(ins) { open.clear(); },
+                Inst::Copy(_, q) => match touch {
+                    Some((x, _)) => { uses.insert(*k); if list == Some(x) { open.clear(); } else { read.push((*k, x)); } }
+                    None => if q.proj.iter().any(|x| matches!(x, Proj::Index(_) | Proj::At(_))) || self.f.locals[q.base as usize].is_ref && !self.lent.contains(&q.base) { open.clear(); },
+                },
+                Inst::Store(q, _) if q.proj.is_empty() && !self.f.locals[q.base as usize].is_ref => { from.entry(q.base).or_default().extend(&uses); }
+                Inst::Store(_, o) if let Some((x, Some(line))) = touch => {
+                    let (base, off) = split(line);
+                    if list != Some(x) || open.last().is_some_and(|y| y.1 != base) { open.clear(); }
+                    list = Some(x);
+                    // Lo que se escribe, no con qué se cuenta dónde.
+                    let uses = if let Opnd::Local(l) = o { from.get(l).cloned().unwrap_or_default() } else { BTreeSet::new() };
+                    open.push((*k, base, off, uses));
+                    if let Some(four) = open.last_chunk::<4>() {
+                        let least = four.iter().map(|y| y.2).min().unwrap();
+                        if (0..4).all(|n| four.iter().any(|y| y.2 == least + n)) {
+                            let shares = |n: usize| four[n].3.iter().all(|y| (0..4).any(|m| m != n && four[m].3.contains(y)));
+                            if (0..4).any(shares) {
+                                let mut apart: Vec<Place2> = vec![];
+                                for (at, x) in &read { if *at > four[0].0 && !apart.contains(x) { apart.push((*x).clone()); } }
+                                out.push(Four { list: x.clone(), at: [0, 1, 2, 3].map(|n| (four[n].0, (four[n].2 - least) as usize)), read: apart });
+                            }
+                            open.clear();
+                        }
+                    }
+                }
+                _ => open.clear(),
+            }
+            if let Some(d) = ins.dst() { from.entry(d).or_default().extend(uses); }
+        }
+        out
+    }
     /// La longitud de algo que no cambia durante el bucle.
     fn length(&self, q: &Place) -> Option<Rc<Line>> {
         let q = self.direct(q);
@@ -733,6 +826,19 @@ impl Look<'_> {
     }
 }
 
+/// Una línea como otra y un número que se le suma.
+fn split(line: &Rc<Line>) -> (Option<Rc<Line>>, i128) {
+    match &**line {
+        Line::Num(n) => (None, *n),
+        Line::Add(a, b) => match (split(a), split(b)) {
+            ((x, m), (None, n)) | ((None, m), (x, n)) => (x, m + n),
+            ((Some(x), m), (Some(y), n)) => (Some(Rc::new(Line::Add(x, y))), m + n),
+        },
+        Line::Sub(a, b) => match (split(a), split(b)) { ((x, m), (None, n)) => (x, m - n), _ => (Some(line.clone()), 0) },
+        _ => (Some(line.clone()), 0),
+    }
+}
+
 // ---------- Escribirla ----------
 
 /// Se guarda con todos los bits a cero.
@@ -751,6 +857,7 @@ impl Gen<'_> {
         let (i, end) = (self.var(w.i), self.val(&w.end, crate::types::I64).text);
         let few = if plan.late.is_some() { 16 } else { 4 };
         let _ = write!(o, " if({i}<{end}&&(nx_u64){end}-(nx_u64){i}>=NX_FEW({few})){{\n const nx_i64 za={i},ze={end}-1;");
+        for l in &plan.lent { let (x, c) = (self.var(*l), self.c(func.locals[*l as usize].ty)); let _ = write!(o, "const {c} zv{l}={};const {c}* const {x}=&zv{l};", self.base(*l)); }
         let mut e = Ends { o: &mut o, seen: HashMap::new(), id, n: 0 };
         for n in &plan.needs { self.demand(&mut e, n); }
         // Dónde empieza cada lista.
@@ -766,8 +873,16 @@ impl Gen<'_> {
             let size = if let TyDef::Array(_, n) = self.def(t) { n.to_string() } else { format!("{text}.n") };
             names.push((list.clone(), format!("zp{n}"), c, size, alone));
         }
-        for (_, a, _, n, _) in names.iter().filter(|x| x.4) {
-            for (_, b, _, m, _) in names.iter().filter(|x| x.1 != *a) { let _ = write!(e.o, "if((char*){a}<(char*)({b}+{m})&&(char*){b}<(char*)({a}+{n}))goto zS{id};"); }
+        // Las que tienen que estar cada una en su sitio.
+        let mut apart: Vec<(usize, usize)> = vec![];
+        for a in (0..names.len()).filter(|a| names[*a].4) { apart.extend((0..names.len()).filter(|b| *b != a).map(|b| (a, b))); }
+        for four in &plan.fours {
+            let find = |q: &Place2| names.iter().position(|x| x.0 == *q).unwrap();
+            for q in &four.read { let x = (find(&four.list), find(q)); if !apart.contains(&x) { apart.push(x); } }
+        }
+        for (a, b) in apart {
+            let ((_, a, _, n, _), (_, b, _, m, _)) = (&names[a], &names[b]);
+            let _ = write!(e.o, "if((char*){a}<(char*)({b}+{m})&&(char*){b}<(char*)({a}+{n}))goto zS{id};");
         }
         // El sitio para añadir. Cuántos hay se apunta al empezar cada tanda y al terminar.
         let (mut count, mut grown) = (String::new(), vec![]);
@@ -846,7 +961,14 @@ impl Gen<'_> {
                 continue;
             }
             let loc = func.locs.get(k).copied().unwrap_or_default();
-            if let Inst::Push(q, v) = &copy.code[k] && let Some(at) = grown.iter_mut().find(|x| x.0 == *q) {
+            if let Some((g, n)) = plan.fours.iter().enumerate().find_map(|(g, x)| Some((g, x.at.iter().position(|y| y.0 == k)?))) && let Inst::Store(q, v) = &copy.code[k] {
+                let at = plan.fours[g].at[n].1;
+                let (text, t) = self.place(q, "0");
+                if at == 0 { let _ = write!(self.o, "uint8_t* const zj{g}=&{text};"); }
+                let v = self.val(v, t).text;
+                let _ = write!(self.o, "const uint32_t zj{g}_{at}=(uint8_t)({v});");
+                if n == 3 { let _ = write!(self.o, "nx_put4(zj{g},zj{g}_0,zj{g}_1,zj{g}_2,zj{g}_3);"); }
+            } else if let Inst::Push(q, v) = &copy.code[k] && let Some(at) = grown.iter_mut().find(|x| x.0 == *q) {
                 let v = self.val(v, plan.grown.iter().find(|g| g.place == *q).unwrap().item).text;
                 let _ = write!(self.o, "{}{}]={v};", at.1, at.2);
                 at.2 += 1;
@@ -890,7 +1012,7 @@ impl Gen<'_> {
     fn line_at(&mut self, line: &Line, at: &str) -> String {
         match line {
             Line::I => at.into(),
-            Line::Fixed(l) => self.var(*l),
+            Line::Fixed(l) => self.base(*l),
             Line::Num(n) => int_literal(IntKind::I64, *n),
             Line::Len(q) => { let mut none = String::new(); let mut e = Ends { o: &mut none, seen: HashMap::new(), id: 0, n: 0 }; self.steady_place(&mut e, q).0 + ".n" }
             Line::Add(a, b) => format!("({}+{})", self.line_at(a, at), self.line_at(b, at)),
@@ -902,7 +1024,7 @@ impl Gen<'_> {
     fn ends(&mut self, e: &mut Ends, line: &Rc<Line>, last: bool) -> String {
         match &**line {
             Line::I => return if last { "ze".into() } else { "za".into() },
-            Line::Fixed(l) => return self.var(*l),
+            Line::Fixed(l) => return self.base(*l),
             Line::Num(n) => return int_literal(IntKind::I64, *n),
             Line::Len(q) => return self.steady_place(e, q).0 + ".n",
             _ => {}

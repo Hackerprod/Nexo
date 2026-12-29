@@ -62,6 +62,8 @@
 
 **Más rápido, con el mismo programa**
 
+- Un bucle que solo lee un número recibido con `edit`, como la posición donde se escribe, va igual de rápido que con una copia suya hecha antes: con GCC,
+  hasta 20 veces más que antes. Y cuatro bytes seguidos, como los de un punto de color, se escriben de una vez: de 1,5 a 6 veces más rápido.
 - Un `Map` ya no recalcula ningún hash al crecer, y quitar claves no lo deja más lento.
 - **Leer una constante no la crea**: ya no solo las listas de números y textos, también las de `struct` y `enum`, un `Map`, un `Array` o un `struct` con
   todo eso dentro. Van hechas en el ejecutable, y `tabla[i].campo` cabe en una función `no_alloc`. Cambiar en marcha el tipo de una constante que alguien

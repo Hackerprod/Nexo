@@ -59,6 +59,29 @@ extend Lines {
             }
         };
     }
+    // Una línea como otra, o ninguna (-1), y un número que se le suma.
+    fn Split(self: edit, l: view I64) -> Cut {
+        match self.All[l] {
+            Line.Number(n) => {
+                return Cut(-1, n);
+            },
+            Line.Add(a, b) => {
+                let x = edit self.Split(a);
+                let y = edit self.Split(b);
+                let base = if y.base < 0 then x.base else if x.base < 0 then y.base else edit self.Id(Line.Add(x.base, y.base));
+                return Cut(base, x.off.Plus(y.off));
+            },
+            Line.Sub(a, b) => {
+                let x = edit self.Split(a);
+                let y = edit self.Split(b);
+                if y.base < 0 {
+                    return Cut(x.base, x.off.Plus(y.off.Minus()));
+                }
+            },
+            _ => {}
+        }
+        return Cut(l, wide.FromInt(0));
+    }
     // Cuánto avanza con cada vuelta, si es siempre lo mismo.
     fn Slope(self: view, l: view I64) -> Option<Wide> {
         match self.All[l] {
@@ -293,6 +316,34 @@ pub struct Placed {
     pub Inst: Inst;
 }
 
+// Dónde se escribe cada uno, a qué distancia del primero está, y qué otras listas se leen mientras: tienen que estar aparte.
+pub struct Four {
+    pub List: Key;
+    pub At: List<I64>;
+    pub Off: List<I64>;
+    pub Read: List<Key>;
+}
+
+// Un elemento que se lee, o un byte que se escribe: de qué lista, y cuál si se escribe, o -1.
+struct Touch {
+    at: I64;
+    list: Key;
+    line: I64;
+}
+
+// Un byte que espera a los demás: en qué línea va, sin el número que se le suma, y de qué elementos leídos sale.
+struct Waiting {
+    at: I64;
+    base: I64;
+    off: Wide;
+    from: List<I64>;
+}
+
+struct Cut {
+    base: I64;
+    off: Wide;
+}
+
 // Una copia ya decidida.
 pub struct Plan {
     pub Lines: Lines;
@@ -303,6 +354,10 @@ pub struct Plan {
     pub Lists: List<Key>;
     // Las listas a las que se añade: cuáles, el tipo de sus elementos y cuántos por vuelta.
     pub Grown: List<Grown>;
+    // Los números prestados que se leen una vez.
+    pub Lent: List<I64>;
+    // Los bytes que se escriben de cuatro en cuatro.
+    pub Fours: List<Four>;
     pub Late: Option<Late>;
 }
 
@@ -636,6 +691,50 @@ fn TurnsOf(f: view Func, head: view I64) -> Turns {
     return Turns(-1, 0);
 }
 
+// Las referencias a un número que en esas instrucciones solo se leen: nadie más las tiene, así que no cambian.
+fn LentIn(p: view Program, f: view Func, from: view I64, end: view I64, inside: view List<Bool>) -> List<I64> {
+    var read: List<I64> = [];
+    var no: List<I64> = [];
+    for j in from..<end {
+        if not inside[j] {
+            continue;
+        }
+        let x = f.Code[j];
+        let d = x.Dst();
+        if d >= 0 {
+            Add(edit no, d);
+        }
+        var only = false;
+        match x {
+            Inst.Copy(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Br(_, _, _) => {
+                only = true;
+            },
+            Inst.Store(q, _) or Inst.Push(q, _) => {
+                only = true;
+                Add(edit no, q.Base);
+            },
+            _ => {}
+        }
+        var used: List<Use> = [];
+        x.Places(edit used);
+        for u in used {
+            if only {
+                Add(edit read, u.At.Base);
+            } else {
+                Add(edit no, u.At.Base);
+            }
+        }
+    }
+    var out: List<I64> = [];
+    for l in read {
+        if f.Locals[l].IsRef and Scalar(p, f.Locals[l].Type) and not no.Contains(l) {
+            edit out.Push(l);
+        }
+    }
+    edit out.Sort();
+    return out;
+}
+
 // ¿Nadie tiene su dirección?
 fn Clean(f: view Func, l: view I64) -> Bool {
     for x in f.Code {
@@ -790,6 +889,7 @@ struct Look {
     late: Bool;
     // Lo que cambia dentro.
     set: List<I64>;
+    lent: List<I64>;
     inside: List<Bool>;
     lines: Lines;
     leaves: List<Source>;
@@ -814,6 +914,8 @@ struct Look {
     // Las listas que se leen, y las del último lugar que se ha mirado.
     loads: List<Key>;
     last: List<Key>;
+    // Los elementos que se leen, y los bytes que se escriben.
+    touch: List<Touch>;
     useful: Bool;
     entry: List<I64>;
 }
@@ -887,7 +989,8 @@ fn LookAt(p: view Program, f: view Func, w: view Counted, late: view Bool) -> Op
         }
     }
     edit set.Sort();
-    var l = Look(w.Head, w.Latch, w.I, late, move set, move inside, Lines([]), [], NewMap(), [], [], [], true, [], [], [], [], true, [], [], [], [], [], [], false, []);
+    var lent = LentIn(p, f, from, end, inside);
+    var l = Look(w.Head, w.Latch, w.I, late, move set, move lent, move inside, Lines([]), [], NewMap(), [], [], [], true, [], [], [], [], true, [], [], [], [], [], [], [], false, []);
     var turns = 0;
     while l.again {
         turns += 1;
@@ -898,8 +1001,9 @@ fn LookAt(p: view Program, f: view Func, w: view Counted, late: view Bool) -> Op
     if not l.useful or l.code.IsEmpty() {
         return None;
     }
+    let fours = edit l.Fours(p, f);
     if not late {
-        return Some(Plan(l.lines, l.needs, l.code, l.lists, l.grown, None));
+        return Some(Plan(l.lines, l.needs, l.code, l.lists, l.grown, l.lent, fours, None));
     }
     var out = Late([], [], [], l.sure, l.entry, l.spots, l.stores, l.loads);
     edit out.Locals.Sort();
@@ -926,7 +1030,7 @@ fn LookAt(p: view Program, f: view Func, w: view Counted, late: view Bool) -> Op
             }
         }
     }
-    return Some(Plan(l.lines, l.needs, l.code, l.lists, l.grown, Some(out)));
+    return Some(Plan(l.lines, l.needs, l.code, l.lists, l.grown, l.lent, fours, Some(out)));
 }
 
 // Lo que se puede deshacer: cuentas, y escribir números.
@@ -1159,6 +1263,9 @@ extend Look {
                 match KindOf(p, f.Locals[l].Type) {
                     Some(k) => {
                         if f.Locals[l].IsRef {
+                            if k == IntKind.I64 and self.lent.Contains(l) {
+                                return Some(edit self.OfLine(Line.Fixed(l)));
+                            }
                             return None;
                         }
                         if l == self.i {
@@ -1449,6 +1556,7 @@ extend Look {
         edit self.spots.Clear();
         edit self.stores.Clear();
         edit self.loads.Clear();
+        edit self.touch.Clear();
         edit self.entry.Clear();
         let from = self.head + 2;
         let end = self.latch - 1;
@@ -1655,7 +1763,7 @@ extend Look {
                         aliased = true;
                     }
                 }
-                let plain = q.Proj.IsEmpty() and not f.Locals[q.Base].IsRef and not aliased;
+                let plain = q.Proj.IsEmpty() and (not f.Locals[q.Base].IsRef and not aliased or self.lent.Contains(q.Base));
                 match kind {
                     Some(kd) => {
                         let known = if plain then edit self.Read(p, f, s, Opnd.Local(q.Base)) else None;
@@ -1677,6 +1785,9 @@ extend Look {
                 let at = edit self.Spot(p, f, s, q);
                 if self.late and not at.all {
                     return None;
+                }
+                if at.all and self.last.Len() == 1 {
+                    edit self.touch.Push(Touch(k, self.last[0], -1));
                 }
                 edit self.Loaded(0);
                 return Some(Inst.Copy(d, at.at));
@@ -1700,6 +1811,14 @@ extend Look {
                 }
                 let t = PlaceType(p, f, self.DirectAt(q));
                 let at = edit self.Spot(p, f, s, q);
+                if at.all and at.moves and self.last.Len() == 1 and IsByte(p, t) {
+                    match at.at.Proj[at.at.Proj.Len() - 1] {
+                        Proj.At(_) => {
+                            edit self.touch.Push(Touch(k, at.list, at.line));
+                        },
+                        _ => {}
+                    }
+                }
                 if self.late {
                     if not at.all or not Scalar(p, t) {
                         return None;
@@ -1855,6 +1974,156 @@ extend Look {
                 return None;
             }
         }
+    }
+    // ¿Una cuenta que no puede fallar?
+    fn Quiet(self: view, p: view Program, f: view Func, x: view Inst) -> Bool {
+        match x {
+            Inst.Bin(_, op, _, _, t) => {
+                return not (op == Bin.Add or op == Bin.Sub or op == Bin.Mul or op == Bin.Div or op == Bin.Rem) or not IsInt(p, t);
+            },
+            Inst.Un(_, minus, _, t) => {
+                return not minus or not IsInt(p, t);
+            },
+            Inst.Cast(d, _, t) => {
+                return match KindOf(p, f.Locals[d].Type) {
+                    Some(to) => {
+                        value: match KindOf(p, t) {
+                            Some(from) => {
+                                value: InRange(wide.FromNum(from.Min()), wide.FromNum(from.Max()), to);
+                            },
+                            None => {
+                                value: false;
+                            }
+                        };
+                    },
+                    None => {
+                        value: true;
+                    }
+                };
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    // Los bytes que se pueden escribir de cuatro en cuatro. Van en un trozo sin saltos donde nada falla, y se escriben todos con el último.
+    fn Fours(self: edit, p: view Program, f: view Func) -> List<Four> {
+        var targets: List<I64> = [];
+        for x in self.code {
+            match x.Inst {
+                Inst.Jump(a) => {
+                    edit targets.Push(a);
+                },
+                Inst.Br(_, a, b) => {
+                    edit targets.Push(a);
+                    edit targets.Push(b);
+                },
+                _ => {}
+            }
+        }
+        // De qué elementos leídos sale cada local.
+        var from: List<List<I64>> = core.FillList([], f.Locals.Len());
+        var out: List<Four> = [];
+        var open: List<Waiting> = [];
+        var list: Option<Key> = None;
+        var read: List<Touch> = [];
+        var next = 0;
+        for x in self.code {
+            var touch: Option<Touch> = None;
+            if next < self.touch.Len() and self.touch[next].at == x.At {
+                touch = Some(self.touch[next]);
+                next += 1;
+            }
+            if targets.Contains(x.At) {
+                edit open.Clear();
+            }
+            var used: List<Use> = [];
+            x.Inst.Places(edit used);
+            var uses: List<I64> = [];
+            for u in used {
+                uses = Joined(uses, from[u.At.Base]);
+            }
+            match x.Inst {
+                Inst.Const(_, _) or Inst.Trunc(_, _, _) => {},
+                Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) => {
+                    if not self.late and not self.Quiet(p, f, x.Inst) {
+                        edit open.Clear();
+                    }
+                },
+                Inst.Copy(_, q) => {
+                    match touch {
+                        Some(y) => {
+                            uses = Joined(uses, [x.At]);
+                            if list == Some(y.list) {
+                                edit open.Clear();
+                            } else {
+                                edit read.Push(y);
+                            }
+                        },
+                        None => {
+                            if Indexed(q) or f.Locals[q.Base].IsRef and not self.lent.Contains(q.Base) {
+                                edit open.Clear();
+                            }
+                        }
+                    }
+                },
+                Inst.Store(q, o) => {
+                    if q.Proj.IsEmpty() and not f.Locals[q.Base].IsRef {
+                        from[q.Base] = Joined(from[q.Base], uses);
+                    } else {
+                        match touch {
+                            Some(y) => {
+                                let cut = edit self.lines.Split(y.line);
+                                if list != Some(y.list) or (not open.IsEmpty() and open[open.Len() - 1].base != cut.base) {
+                                    edit open.Clear();
+                                }
+                                list = Some(y.list);
+                                // Lo que se escribe, no con qué se cuenta dónde.
+                                let given = match o {
+                                    Opnd.Local(l) => {
+                                        value: from[l];
+                                    },
+                                    _ => {
+                                        value: [];
+                                    }
+                                };
+                                edit open.Push(Waiting(x.At, cut.base, cut.off, given));
+                                if open.Len() >= 4 and Together(open[open.Len() - 4..<open.Len()]) {
+                                    let four = open[open.Len() - 4..<open.Len()];
+                                    if Shares(four) {
+                                        var apart: List<Key> = [];
+                                        for z in read {
+                                            if z.at > four[0].at and not apart.Contains(z.list) {
+                                                edit apart.Push(z.list);
+                                            }
+                                        }
+                                        var at: List<I64> = [];
+                                        var off: List<I64> = [];
+                                        for z in four {
+                                            edit at.Push(z.at);
+                                            edit off.Push(Before(four, z.off));
+                                        }
+                                        edit out.Push(Four(y.list, at, off, apart));
+                                    }
+                                    edit open.Clear();
+                                }
+                            },
+                            None => {
+                                edit open.Clear();
+                            }
+                        }
+                    }
+                },
+                _ => {
+                    edit open.Clear();
+                }
+            }
+            let d = x.Inst.Dst();
+            if d >= 0 {
+                from[d] = Joined(from[d], uses);
+            }
+        }
+        return out;
     }
     // Las listas del último lugar, menos las `skip` últimas, se leen.
     fn Loaded(self: edit, skip: view I64) {
@@ -2239,6 +2508,81 @@ extend Look {
 
 fn InRange(low: view Wide, high: view Wide, k: view IntKind) -> Bool {
     return not low.Less(wide.FromNum(k.Min())) and not wide.FromNum(k.Max()).Less(high);
+}
+
+fn IsByte(p: view Program, t: view I64) -> Bool {
+    return match KindOf(p, t) {
+        Some(k) => {
+            value: k == IntKind.U8;
+        },
+        None => {
+            value: false;
+        }
+    };
+}
+
+fn Indexed(q: view Place) -> Bool {
+    for x in q.Proj {
+        match x {
+            Proj.Index(_) or Proj.At(_) => {
+                return true;
+            },
+            _ => {}
+        }
+    }
+    return false;
+}
+
+// Cuántos de los cuatro van delante de ese sitio.
+fn Before(four: view List<Waiting>, off: view Wide) -> I64 {
+    var n = 0;
+    for x in four {
+        if x.off.Less(off) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// ¿Son cuatro sitios seguidos, en el orden que sea?
+fn Together(four: view List<Waiting>) -> Bool {
+    var least = four[0].off;
+    for x in four {
+        least = wide.Least(least, x.off);
+    }
+    for n in 0..<4 {
+        let at = least.Plus(wide.FromInt(n));
+        var there = false;
+        for x in four {
+            if x.off == at {
+                there = true;
+            }
+        }
+        if not there {
+            return false;
+        }
+    }
+    return true;
+}
+
+// ¿Alguno sale solo de lo mismo que los otros? Cuatro que van cada uno por su cuenta ya los junta el compilador de C, y mejor.
+fn Shares(four: view List<Waiting>) -> Bool {
+    for n in 0..<4 {
+        var all = true;
+        for x in four[n].from {
+            var there = false;
+            for m in 0..<4 {
+                if m != n and four[m].from.Contains(x) {
+                    there = true;
+                }
+            }
+            all = all and there;
+        }
+        if all {
+            return true;
+        }
+    }
+    return false;
 }
 
 // ¿Son dos sitios que no se tocan?

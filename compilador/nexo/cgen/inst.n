@@ -152,7 +152,7 @@ extend Gen {
     fn IsRef(self: view, p: view Program, l: view I64) -> Bool {
         return p.Funcs[self.Func].Locals[l].IsRef;
     }
-    fn Variable(self: view, l: view I64) -> String {
+    pub fn Variable(self: view, l: view I64) -> String with no_io {
         return if self.Framed then "s->l{l}" else "l{l}";
     }
     // Lugar que nombra un local, siguiendo su puntero si es una referencia.

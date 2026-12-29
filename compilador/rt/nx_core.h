@@ -160,6 +160,14 @@ typedef char nx_hot_obuf[65536];
 #define NX_FEW(n) (n)
 #endif
 #define NX_APART __restrict
+/* Cuatro bytes seguidos de una vez, siempre en el mismo orden. */
+static inline void nx_put4(uint8_t* p, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  p[0] = (uint8_t)a; p[1] = (uint8_t)b; p[2] = (uint8_t)c; p[3] = (uint8_t)d;
+#else
+  const uint32_t w = a | b << 8 | c << 16 | d << 24; memcpy(p, &w, 4);
+#endif
+}
 /* Un bucle de pocas vueltas, que clang escribe vuelta a vuelta. A gcc y a Visual C++ no se les puede pedir de un `for(;;)`. */
 #if defined(__clang__)
 #define NX_WHOLE _Pragma("clang loop unroll(full)")
