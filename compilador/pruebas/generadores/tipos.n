@@ -1,0 +1,973 @@
+// Programas al azar, siempre bien tipados. Un tipo es aquí su nombre, tal como se escribe.
+use package.generadores.{NewRng, Rng};
+use std.text;
+
+struct Var {
+    name: String;
+    kind: String;
+    // Se puede cambiar.
+    open: Bool;
+    alive: Bool;
+    // Es suya, y se puede entregar.
+    own: Bool;
+    depth: I64;
+    // Cuántos la tienen prestada; de cien en cien, para cambiarla.
+    lock: I64;
+    block: I64;
+}
+
+struct Param {
+    // `view`, `edit` o `move`.
+    mode: String;
+    kind: String;
+}
+
+struct Fun {
+    name: String;
+    params: List<Param>;
+    ret: String;
+    yields: Bool;
+}
+
+struct Made {
+    fields: List<String>;
+    close: Bool;
+}
+
+struct Case {
+    head: String;
+    fields: List<String>;
+}
+
+struct Gen {
+    r: Rng;
+    out: String;
+    tab: I64;
+    n: I64;
+    fuel: I64;
+    vars: List<Var>;
+    structs: List<Made>;
+    enums: List<List<List<String>>>;
+    funs: List<Fun>;
+    depth: I64;
+    block: I64;
+    // Lo que devuelve la función en que se está, si devuelve algo.
+    ret: Option<String>;
+}
+
+struct Outside {
+    vars: I64;
+    block: I64;
+}
+
+fn IsList(t: view String) -> Bool {
+    return t.StartsWith("List<");
+}
+
+fn IsOption(t: view String) -> Bool {
+    return t.StartsWith("Option<");
+}
+
+fn Inner(t: view String) -> String {
+    return (t.SliceBytes(if IsList(t) then 5 else 7, t.ByteLen() - 1)).Or("");
+}
+
+fn IsInt(t: view String) -> Bool {
+    return ["I64", "I32", "U8", "U64", "I8"].Contains(t);
+}
+
+fn IsStruct(t: view String) -> Bool {
+    return t.StartsWith("S") and t != "String";
+}
+
+fn IsEnum(t: view String) -> Bool {
+    return t.StartsWith("E");
+}
+
+fn Number(t: view String) -> I64 {
+    return I64(t.ByteAt(1)) - 48;
+}
+
+// Uno menos, sin bajar de cero.
+fn Less(deep: view I64) -> I64 {
+    return if deep == 0 then 0 else deep - 1;
+}
+
+extend Gen {
+    fn Copies(self: view, t: view String) -> Bool {
+        if IsList(t) or IsOption(t) {
+            return self.Copies(Inner(t));
+        }
+        if IsStruct(t) {
+            if self.structs[Number(t)].close {
+                return false;
+            }
+            for f in self.structs[Number(t)].fields {
+                if not self.Copies(f) {
+                    return false;
+                }
+            }
+        }
+        if IsEnum(t) {
+            for v in self.enums[Number(t)] {
+                for f in v {
+                    if not self.Copies(f) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    fn Type(self: edit, deep: view I64) -> String {
+        let d = edit self.r.Below(if deep == 0 then 7 else 12);
+        if d == 3 {
+            return edit self.r.Pick(["I32", "U8", "U64", "I8"]);
+        }
+        if d == 4 {
+            return "Bool";
+        }
+        if d == 5 or d == 6 {
+            return "String";
+        }
+        if d > 6 and d < 10 {
+            let t = edit self.Type(deep - 1);
+            return if d == 9 then "Option<{t}>" else "List<{t}>";
+        }
+        if d == 10 and not self.structs.IsEmpty() {
+            return "S{edit self.r.Below(self.structs.Len())}";
+        }
+        if d == 11 and not self.enums.IsEmpty() {
+            return "E{edit self.r.Below(self.enums.Len())}";
+        }
+        return "I64";
+    }
+
+    fn Fresh(self: edit, p: view String) -> String {
+        self.n += 1;
+        return "{p}{self.n}";
+    }
+
+    fn Line(self: edit, s: view String) {
+        edit self.out.Append("{"    ".Repeat(self.tab)}{s}\n");
+    }
+
+    fn Add(self: edit, name: view String, kind: view String, open: view Bool, own: view Bool) {
+        edit self.vars.Push(Var(name, kind, open, true, own, self.depth, 0, self.block));
+    }
+
+    // Un sitio de tipo `t` que se pueda leer: una variable o un campo.
+    fn Read(self: edit, t: view String) -> Option<String> {
+        var found: List<String> = [];
+        for v in self.vars {
+            if v.alive and v.lock < 100 {
+                if v.kind == t {
+                    edit found.Push(v.name);
+                }
+                if IsStruct(v.kind) {
+                    let fields = self.structs[Number(v.kind)].fields;
+                    for k in 0..<fields.Len() {
+                        if fields[k] == t {
+                            edit found.Push("{v.name}.c{k}");
+                        }
+                    }
+                }
+            }
+        }
+        return if found.IsEmpty() then None else Some(edit self.r.Pick(found));
+    }
+
+    // Desde aquí, si `place` es una variable o algo suyo, nadie la cambia ni la mueve: hay que restar su `lock` después. Da cuál es, o -1.
+    fn Lend(self: edit, place: view String) -> I64 {
+        let name = place.Split(".")[0];
+        for v in 0..<self.vars.Len() {
+            if self.vars[v].name == name {
+                self.vars[v].lock += 1;
+                return v;
+            }
+        }
+        return -1;
+    }
+
+    fn GiveBack(self: edit, v: view I64) {
+        if v >= 0 {
+            self.vars[v].lock -= 1;
+        }
+    }
+
+    // Una de esas variables, o -1.
+    fn One(self: edit, found: view List<I64>) -> I64 {
+        return if found.IsEmpty() then -1 else edit self.r.Pick(found);
+    }
+
+    // Una que se pueda cambiar ahora. `what`: de ese tipo, `List` si vale cualquier lista, o nada si vale todo.
+    fn Edits(self: edit, what: view String) -> I64 {
+        var found: List<I64> = [];
+        for i in 0..<self.vars.Len() {
+            let v = self.vars[i];
+            if v.alive and v.open and v.lock == 0 and (what.IsEmpty() or v.kind == what or (what == "List" and IsList(v.kind))) {
+                edit found.Push(i);
+            }
+        }
+        return edit self.One(found);
+    }
+
+    fn Lit(self: edit, k: view String) -> String {
+        let d = edit self.r.Below(12);
+        let n = if d == 0 then 100 else if d == 1 then 127 else edit self.r.Below(8);
+        let m = if not k.StartsWith("U") and edit self.r.Chance(20) then -n else n;
+        return if k == "I64" then "{m}" else "{k}({m})";
+    }
+
+    // Un valor nuevo de tipo `t`.
+    fn Expr(self: edit, t: view String, deep: view I64) -> String {
+        let copy = self.Copies(t);
+        if not copy and edit self.r.Chance(50) {
+            var found: List<I64> = [];
+            for i in 0..<self.vars.Len() {
+                let v = self.vars[i];
+                if v.alive and v.own and v.lock == 0 and v.depth == self.depth and v.kind == t {
+                    edit found.Push(i);
+                }
+            }
+            let i = edit self.One(found);
+            if i >= 0 {
+                self.vars[i].alive = false;
+                return "move {self.vars[i].name}";
+            }
+        }
+        if copy and edit self.r.Chance(35) {
+            match edit self.Read(t) {
+                Some(p) => { return p; },
+                None => {}
+            }
+        }
+        if deep > 0 and edit self.r.Chance(25) {
+            var found: List<I64> = [];
+            for i in 0..<self.funs.Len() {
+                if self.funs[i].ret == t and not self.funs[i].yields {
+                    edit found.Push(i);
+                }
+            }
+            let i = edit self.One(found);
+            if i >= 0 {
+                match edit self.Call(i, deep - 1) {
+                    Some(c) => { return c; },
+                    None => {}
+                }
+            }
+        }
+        if deep > 0 and copy and edit self.r.Chance(8) {
+            let c = edit self.Expr("Bool", 0);
+            let a = edit self.Expr(t, deep - 1);
+            let b = edit self.Expr(t, deep - 1);
+            return "(if {c} then {a} else {b})";
+        }
+        if deep > 0 and copy and edit self.r.Chance(8) {
+            match edit self.Read("List<{t}>") {
+                Some(xs) => {
+                    let v = edit self.Lend(xs);
+                    let i = edit self.Expr("I64", deep - 1);
+                    edit self.GiveBack(v);
+                    let d = edit self.Expr(t, deep - 1);
+                    return "Si({xs}.Get({i}), {d})";
+                },
+                None => {}
+            }
+        }
+        if IsInt(t) {
+            return if deep == 0 then edit self.Lit(t) else edit self.Integer(t, deep - 1);
+        }
+        if t == "Bool" {
+            return if deep == 0 then edit self.r.Pick(["true", "false"]) else edit self.Truth(deep - 1);
+        }
+        if t == "String" {
+            return if deep == 0 then "\"{edit self.r.Pick(["", "a", "ñu", "largo de verdad"])}\"" else edit self.Content(deep - 1);
+        }
+        return edit self.Group(t, deep, copy);
+    }
+
+    fn Integer(self: edit, k: view String, deep: view I64) -> String {
+        let d = edit self.r.Below(20);
+        let unsigned = k.StartsWith("U");
+        if d > 4 and d < 9 {
+            let op = edit self.r.Pick(["Add", "Sub", "Mul"]);
+            let how = edit self.r.Pick(["Wrapping", "Saturating"]);
+            let a = edit self.Expr(k, deep);
+            let b = edit self.Expr(k, deep);
+            return "({a}).{how}{op}({b})";
+        }
+        if d == 9 {
+            let op = edit self.r.Pick(["+", "-", "*", "/", "%"]);
+            let a = edit self.Expr(k, deep);
+            let b = edit self.Expr(k, deep);
+            return "({a} {op} {b})";
+        }
+        if d == 10 {
+            let op = edit self.r.Pick(["Add", "Sub", "Mul"]);
+            let a = edit self.Expr(k, deep);
+            let b = edit self.Expr(k, deep);
+            let c = edit self.Lit(k);
+            return "Bien(({a}).Try{op}({b}), {c})";
+        }
+        // Se queda con los bits bajos, así que no falla. Los bits, solo sin signo.
+        if d == 15 {
+            let other = edit self.r.Pick(["I64", "I32", "U8", "U64", "I8"]);
+            let how = edit self.r.Pick(["Wrapping", "Saturating"]);
+            let e = edit self.Expr(other, deep);
+            return "({e}).{how}{k}()";
+        }
+        if d == 16 and unsigned {
+            let op = edit self.r.Pick(["BitAnd", "BitOr", "BitXor"]);
+            let a = edit self.Expr(k, deep);
+            let b = edit self.Expr(k, deep);
+            return "({a}).{op}({b})";
+        }
+        if d == 17 and unsigned {
+            let op = edit self.r.Pick(["ShiftLeft", "ShiftRight", "RotateLeft", "RotateRight"]);
+            let n = edit self.r.Below(8);
+            let a = edit self.Expr(k, deep);
+            return "({a}).{op}({n}).BitNot()";
+        }
+        if d == 18 {
+            let other = edit self.r.Pick(["I64", "U64", "I8"]);
+            let c = edit self.Lit(k);
+            let e = edit self.Expr(other, deep);
+            return "Bien(({e}).Try{k}(), {c})";
+        }
+        if d == 11 and k == "I64" {
+            let e = edit self.Type(1);
+            match edit self.Read("List<{e}>") {
+                Some(p) => { return "Len({p})"; },
+                None => {}
+            }
+        }
+        if d == 12 and k == "I64" {
+            let s = edit self.Expr("String", deep);
+            return "({s}).ByteLen()";
+        }
+        if d == 13 and k == "I64" {
+            let e = edit self.Expr("U8", deep);
+            return "I64({e})";
+        }
+        if d == 14 {
+            let a = edit self.Expr(k, deep);
+            let b = edit self.Expr(k, deep);
+            return "Max({a}, {b})";
+        }
+        return edit self.Lit(k);
+    }
+
+    fn Truth(self: edit, deep: view I64) -> String {
+        let d = edit self.r.Below(5);
+        if d == 1 {
+            let a = edit self.Expr("Bool", deep);
+            return "(not {a})";
+        }
+        if d == 0 {
+            let a = edit self.Expr("Bool", deep);
+            let b = edit self.Expr("Bool", deep);
+            let op = edit self.r.Pick(["and", "or"]);
+            return "({a} {op} {b})";
+        }
+        let u = edit self.Type(1);
+        let t = if self.Copies(u) then u else "String";
+        let a = edit self.Expr(t, deep);
+        let b = edit self.Expr(t, deep);
+        let op = edit self.r.Pick(["==", "!=", "<", ">="]);
+        return "({a} {op} {b})";
+    }
+
+    fn Content(self: edit, deep: view I64) -> String {
+        let d = edit self.r.Below(4);
+        if d == 0 {
+            let u = edit self.Type(1);
+            let e = edit self.Expr(if self.Copies(u) then u else "I64", deep);
+            let v = edit self.Expr("I64", 0);
+            return if e.Contains("\"") then "\"{{{v}}}!\"" else "\"<{{{e}}}{{{v}}}>\"";
+        }
+        if d == 1 {
+            let s = edit self.Expr("String", deep);
+            return "({s}).ToUpper()";
+        }
+        return edit self.Expr("String", 0);
+    }
+
+    fn All(self: edit, kinds: view List<String>, deep: view I64) -> String {
+        var out: List<String> = [];
+        for k in kinds {
+            edit out.Push(edit self.Expr(k, deep));
+        }
+        return text.Join(out, ", ");
+    }
+
+    fn Group(self: edit, t: view String, deep: view I64, copy: view Bool) -> String {
+        if IsList(t) {
+            if copy and deep > 0 and edit self.r.Chance(15) {
+                match edit self.Read(t) {
+                    Some(p) => {
+                        let n = edit self.r.Below(4);
+                        return "{p}[0..<Min(Len({p}), {n})]";
+                    },
+                    None => {}
+                }
+            }
+            var kinds: List<String> = [];
+            for _ in 0..<(edit self.r.Below(3)) + 1 {
+                edit kinds.Push(Inner(t));
+            }
+            return "[{edit self.All(kinds, Less(deep))}]";
+        }
+        if IsOption(t) {
+            if edit self.r.Chance(25) {
+                return "Nada<{Inner(t)}>()";
+            }
+            let e = edit self.Expr(Inner(t), Less(deep));
+            return "Some({e})";
+        }
+        if IsStruct(t) {
+            if deep > 0 and copy and edit self.r.Chance(20) {
+                let a = edit self.Expr(t, deep - 1);
+                let b = edit self.Expr(t, deep - 1);
+                return "({a} + {b})";
+            }
+            return "{t}({edit self.All(self.structs[Number(t)].fields, Less(deep))})";
+        }
+        let i = Number(t);
+        let k = edit self.r.Below(self.enums[i].Len());
+        let xs = edit self.All(self.enums[i][k], Less(deep));
+        return if xs.IsEmpty() then "{t}.V{k}" else "{t}.V{k}({xs})";
+    }
+
+    fn Call(self: edit, i: view I64, deep: view I64) -> Option<String> {
+        let params = self.funs[i].params;
+        // Lo que se presta para cambiar no puede aparecer en otro argumento.
+        var locked: List<I64> = [];
+        var changed: List<I64> = [];
+        var whole = true;
+        for p in params {
+            let v = if whole and p.mode == "edit" then edit self.Edits(p.kind) else -1;
+            if p.mode == "edit" {
+                if v < 0 {
+                    whole = false;
+                } else {
+                    self.vars[v].lock += 100;
+                    edit locked.Push(v);
+                }
+            }
+            edit changed.Push(v);
+        }
+        var args: List<String> = [];
+        var lent: List<I64> = [];
+        if whole {
+            for k in 0..<params.Len() {
+                let t = params[k].kind;
+                if params[k].mode == "edit" {
+                    edit args.Push("edit {self.vars[changed[k]].name}");
+                } else if params[k].mode == "move" {
+                    edit args.Push(edit self.Expr(t, deep));
+                } else {
+                    let place = match edit self.Read(t) {
+                        Some(p) => { value: if (edit self.r.Chance(60)) or not self.Copies(t) then p else ""; },
+                        None => { value: ""; }
+                    };
+                    let arg = if place.IsEmpty() then edit self.Expr(t, deep) else place;
+                    // Lo que se presta para leer no lo pueden cambiar ni mover los argumentos que van detrás.
+                    edit lent.Push(edit self.Lend(arg));
+                    edit args.Push(arg);
+                }
+            }
+        }
+        for v in lent {
+            edit self.GiveBack(v);
+        }
+        for v in locked {
+            self.vars[v].lock -= 100;
+        }
+        return if whole then Some("{self.funs[i].name}({text.Join(args, ", ")})") else None;
+    }
+
+    fn Show(self: edit, v: view String, t: view String) {
+        if self.Copies(t) {
+            edit self.Line("Print({v});");
+        } else if IsStruct(t) {
+            let fields = self.structs[Number(t)].fields;
+            for k in 0..<fields.Len() {
+                if self.Copies(fields[k]) {
+                    edit self.Line("Print({v}.c{k});");
+                }
+            }
+        } else if IsList(t) {
+            edit self.Line("Print(Len({v}));");
+        }
+    }
+
+    fn Enter(self: edit, head: view String) -> Outside {
+        edit self.Line("{head} {{");
+        let was = Outside(self.vars.Len(), self.block);
+        self.n += 1;
+        self.block = self.n;
+        self.tab += 1;
+        return was;
+    }
+
+    fn Leave(self: edit, was: view Outside) {
+        self.tab -= 1;
+        self.block = was.block;
+        self.vars = self.vars[0..<was.vars].ToList();
+        edit self.Line("}}");
+    }
+
+    // Lo que se repite, con `x` de tipo `t` en cada vuelta.
+    fn Loop(self: edit, head: view String, x: view String, t: view String, open: view Bool, own: view Bool, show: view Bool, k: view I64) {
+        self.depth += 1;
+        let was = edit self.Enter(head);
+        edit self.Add(x, t, open, own);
+        if show {
+            edit self.Show(x, t);
+        }
+        edit self.Stmts(k);
+        edit self.Jump();
+        edit self.Leave(was);
+        self.depth -= 1;
+    }
+
+    fn Stmts(self: edit, n: view I64) {
+        for _ in 0..<n {
+            if self.fuel == 0 {
+                return;
+            }
+            self.fuel -= 1;
+            edit self.Stmt();
+        }
+    }
+
+    fn Stmt(self: edit) {
+        let d = edit self.r.Below(20);
+        if d < 5 {
+            let t = edit self.Type(2);
+            let open = edit self.r.Chance(60);
+            let v = edit self.Fresh("v");
+            let e = if IsList(t) and edit self.r.Chance(15) then "[]" else edit self.Expr(t, 2);
+            edit self.Line("{if open then "var" else "let"} {v}: {t} = {e};");
+            edit self.Add(v, t, open, true);
+        } else if d < 7 {
+            edit self.Assign();
+        } else if d < 9 {
+            var live: List<I64> = [];
+            for i in 0..<self.vars.Len() {
+                if self.vars[i].alive and self.vars[i].lock < 100 {
+                    edit live.Push(i);
+                }
+            }
+            let i = edit self.One(live);
+            if i >= 0 {
+                let v = self.vars[i];
+                edit self.Show(v.name, v.kind);
+            }
+        } else if d == 9 {
+            let c = edit self.Expr("Bool", 2);
+            let n = 1 + (edit self.r.Below(3));
+            let was = edit self.Enter("if {c}");
+            edit self.Stmts(n);
+            edit self.Leave(was);
+            if edit self.r.Chance(50) {
+                self.out = "{self.out.RemoveSuffix("\n")} else {{\n";
+                self.tab += 1;
+                let other = Outside(self.vars.Len(), self.block);
+                self.n += 1;
+                self.block = self.n;
+                edit self.Stmts(2);
+                edit self.Leave(other);
+            }
+        } else if d == 10 {
+            let i = edit self.Fresh("i");
+            let n = edit self.r.Below(4);
+            let k = 1 + (edit self.r.Below(3));
+            edit self.Loop("for {i} in 0..<{n}", i, "I64", false, true, false, k);
+        } else if d < 14 {
+            edit self.Lists(d);
+        } else if d < 16 {
+            edit self.Calls(d == 15);
+        } else if d < 18 {
+            edit self.Matches();
+        } else if d == 18 {
+            edit self.Closure();
+        } else {
+            let i = edit self.Edits("");
+            if i < 0 {
+                return;
+            }
+            let v = self.vars[i];
+            self.vars[i].lock += 100;
+            let e = edit self.Expr(v.kind, 1);
+            self.vars[i].lock -= 100;
+            let o = edit self.Fresh("o");
+            edit self.Line("let {o} = Replace(edit {v.name}, {e});");
+            edit self.Show(o, v.kind);
+            edit self.Add(o, v.kind, false, true);
+        }
+    }
+
+    // Asignar: también llena de nuevo lo que se entregó en este mismo bloque.
+    fn Assign(self: edit) {
+        var found: List<I64> = [];
+        for i in 0..<self.vars.Len() {
+            let v = self.vars[i];
+            if v.open and v.lock == 0 and (v.alive or (v.own and v.block == self.block)) {
+                edit found.Push(i);
+            }
+        }
+        let i = edit self.One(found);
+        if i < 0 {
+            return;
+        }
+        let v = self.vars[i];
+        if v.alive and IsStruct(v.kind) and edit self.r.Chance(50) {
+            let fields = self.structs[Number(v.kind)].fields;
+            let k = edit self.r.Below(fields.Len());
+            self.vars[i].lock += 1;
+            let e = edit self.Expr(fields[k], 2);
+            self.vars[i].lock -= 1;
+            edit self.Line("{v.name}.c{k} = {e};");
+            return;
+        }
+        if v.alive and v.kind == "I64" and edit self.r.Chance(50) {
+            let e = edit self.Expr("I64", 1);
+            edit self.Line("{v.name} = {v.name}.WrappingAdd({e});");
+            return;
+        }
+        self.vars[i].lock += 1;
+        let e = edit self.Expr(v.kind, 2);
+        self.vars[i].lock -= 1;
+        edit self.Line("{v.name} = {e};");
+        self.vars[i].alive = true;
+    }
+
+    fn Lists(self: edit, d: view I64) {
+        let i = edit self.Edits("List");
+        if i < 0 {
+            return;
+        }
+        let xs = self.vars[i].name;
+        let t = Inner(self.vars[i].kind);
+        if d == 11 {
+            let x = edit self.Fresh("x");
+            let change = edit self.r.Chance(50);
+            let k = 1 + (edit self.r.Below(2));
+            let much = if change then 100 else 1;
+            self.vars[i].lock += much;
+            edit self.Loop("for {if change then "edit " else ""}{x} in {xs}", x, t, change, false, true, k);
+            self.vars[i].lock -= much;
+        } else if edit self.r.Chance(65) {
+            self.vars[i].lock += 100;
+            let e = edit self.Expr(t, 2);
+            self.vars[i].lock -= 100;
+            edit self.Line("Push(edit {xs}, {e});");
+        } else {
+            let v = edit self.Fresh("p");
+            edit self.Line("let {v} = Pop(edit {xs});");
+            edit self.Add(v, "Option<{t}>", false, true);
+        }
+    }
+
+    fn Calls(self: edit, yields: view Bool) {
+        var found: List<I64> = [];
+        for i in 0..<self.funs.Len() {
+            if self.funs[i].yields == yields {
+                edit found.Push(i);
+            }
+        }
+        let i = edit self.One(found);
+        if i < 0 {
+            return;
+        }
+        match edit self.Call(i, 1) {
+            Some(c) => {
+                let t = self.funs[i].ret;
+                if yields {
+                    let x = edit self.Fresh("y");
+                    let k = 1 + (edit self.r.Below(2));
+                    edit self.Loop("for {x} in {c}", x, t, false, true, true, k);
+                } else {
+                    let v = edit self.Fresh("r");
+                    edit self.Line("let {v} = {c};");
+                    edit self.Show(v, t);
+                    edit self.Add(v, t, false, true);
+                }
+            },
+            None => {}
+        }
+    }
+
+    // Una closure que presta o se lleva una variable.
+    fn Closure(self: edit) {
+        var found: List<I64> = [];
+        for i in 0..<self.vars.Len() {
+            let v = self.vars[i];
+            if v.alive and v.lock == 0 and v.own and self.Copies(v.kind) {
+                edit found.Push(i);
+            }
+        }
+        let i = edit self.One(found);
+        if i < 0 {
+            return;
+        }
+        let v = self.vars[i];
+        self.vars[i].lock += 1;
+        let f = edit self.Fresh("f");
+        let a = edit self.Expr("I64", 1);
+        self.vars[i].lock -= 1;
+        if (edit self.r.Below(3)) == 1 {
+            let c = edit self.Fresh("m");
+            edit self.Line("let {c} = {v.name};");
+            edit self.Line("let {f} = fn [move {c}](k: view I64) -> {v.kind} {{ if k == 1 {{ return {c}; }} return {c}; }};");
+        } else {
+            edit self.Line("let {f} = fn(k: view I64) -> {v.kind} {{ if k == 1 {{ return {v.name}; }} return {v.name}; }};");
+        }
+        edit self.Line("Print({f}({a}));");
+        edit self.Line("Drop({f});");
+    }
+
+    fn Jump(self: edit) {
+        if edit self.r.Chance(15) {
+            let c = edit self.Expr("Bool", 1);
+            let w = edit self.r.Pick(["break", "continue"]);
+            edit self.Line("if {c} {{ {w}; }}");
+        } else if edit self.r.Chance(8) {
+            let ret = self.ret;
+            match ret {
+                Some(t) => {
+                    let was = self.depth;
+                    self.depth = -1;
+                    let e = edit self.Expr(t, 1);
+                    self.depth = was;
+                    let c = edit self.r.Chance(50);
+                    edit self.Line("if {c} {{ return {e}; }}");
+                },
+                None => {}
+            }
+        }
+    }
+
+    // El tipo que comparten los casos de un grupo, si hay alguno y sale.
+    fn Shared(self: edit, group: view List<Case>) -> List<String> {
+        for t in group[0].fields {
+            var all = true;
+            for g in group {
+                all = all and g.fields.Contains(t);
+            }
+            if all and edit self.r.Chance(80) {
+                return [t];
+            }
+        }
+        return [];
+    }
+
+    fn Matches(self: edit) {
+        var found: List<I64> = [];
+        for i in 0..<self.vars.Len() {
+            let v = self.vars[i];
+            if v.alive and v.lock == 0 and (IsOption(v.kind) or IsEnum(v.kind)) {
+                edit found.Push(i);
+            }
+        }
+        let i = edit self.One(found);
+        if i < 0 {
+            return;
+        }
+        let v = self.vars[i];
+        let how = edit self.r.Below(3);
+        let moves = how == 0 and v.own and v.depth == self.depth;
+        let edits = how == 1 and v.open;
+        let word = if moves then "move " else if edits then "edit " else "";
+        let much = if moves then 0 else if edits then 100 else 1;
+        self.vars[i].alive = not moves;
+        self.vars[i].lock += much;
+        var arms: List<Case> = [];
+        if IsOption(v.kind) {
+            arms = [Case("Some", [Inner(v.kind)]), Case("None", [])];
+        } else {
+            let all = self.enums[Number(v.kind)];
+            for k in 0..<all.Len() {
+                edit arms.Push(Case("{v.kind}.V{k}", all[k]));
+            }
+        }
+        edit self.Line("match {word}{v.name} {{");
+        self.tab += 1;
+        let before = self.vars.Map(fn(x: view) { return x.alive; });
+        var dead = before.Map(fn(_: view) { return false; });
+        // A veces varios casos comparten el mismo: con un dato del mismo tipo de cada uno, si lo tienen, o sin ninguno.
+        var groups: List<List<Case>> = [];
+        for a in arms {
+            if not groups.IsEmpty() and edit self.r.Chance(35) {
+                edit groups[groups.Len() - 1].Push(a);
+            } else {
+                edit groups.Push([a]);
+            }
+        }
+        for group in groups {
+            let several = group.Len() > 1;
+            let shared = if several then edit self.Shared(group) else group[0].fields;
+            var names: List<String> = [];
+            for _ in shared {
+                edit names.Push(edit self.Fresh("b"));
+            }
+            var heads: List<String> = [];
+            for g in group {
+                var parts = if several then g.fields.Map(fn(_: view) { return "_"; }) else names.Map(fn [view word](n: view) { return "{word}{n}"; });
+                if several and not shared.IsEmpty() {
+                    var all: List<I64> = [];
+                    for k in 0..<g.fields.Len() {
+                        if g.fields[k] == shared[0] {
+                            edit all.Push(k);
+                        }
+                    }
+                    let k = edit self.r.Pick(all);
+                    parts[k] = "{word}{names[0]}";
+                }
+                edit heads.Push(if parts.IsEmpty() then g.head else "{g.head}({text.Join(parts, ", ")})");
+            }
+            let was = edit self.Enter("{text.Join(heads, " or ")} =>");
+            for k in 0..<names.Len() {
+                edit self.Add(names[k], shared[k], edits, moves);
+                edit self.Show(names[k], shared[k]);
+            }
+            edit self.Stmts(2);
+            edit self.Leave(was);
+            self.out = "{self.out.RemoveSuffix("\n")},\n";
+            for k in 0..<before.Len() {
+                dead[k] = dead[k] or (before[k] and not self.vars[k].alive);
+                self.vars[k].alive = before[k];
+            }
+        }
+        for k in 0..<dead.Len() {
+            if dead[k] {
+                self.vars[k].alive = false;
+            }
+        }
+        self.tab -= 1;
+        edit self.Line("}}");
+        self.vars[i].lock -= much;
+    }
+
+    fn Types(self: edit) {
+        for i in 0..<2 + (edit self.r.Below(3)) {
+            let n = 1 + (edit self.r.Below(3));
+            var fields: List<String> = [];
+            for _ in 0..<n {
+                edit fields.Push(edit self.Type(1));
+            }
+            let close = edit self.r.Chance(35);
+            if close {
+                fields[0] = "I64";
+            }
+            edit self.structs.Push(Made(fields, close));
+            let copy = self.Copies("S{i}");
+            var all = "";
+            for k in 0..<n {
+                edit all.Append("c{k}: {fields[k]}; ");
+            }
+            let custom = copy and edit self.r.Chance(25);
+            if copy {
+                edit self.Line("@derive({if custom then "" else "Format, "}PartialEq, Order, Hash)");
+            }
+            edit self.Line("struct S{i} {{ {all}}}");
+            if custom {
+                edit self.Line("impl Format for S{i} {{ fn Format(self: view) -> String {{ return \"~{{self.c0}}\"; }} }}");
+            }
+            if close {
+                edit self.Line("impl Resource for S{i} {{ fn Close(self: edit) {{ Print(\"cierra S{i} {{self.c0}}\"); }} }}");
+            }
+            if copy {
+                let k = edit self.r.Below(n);
+                edit self.Line("impl Add<S{i}> for S{i} {{ type Output = S{i}; fn Add(self: view, o: view S{i}) -> S{i} {{ var r = self; r.c{k} = o.c{k}; return r; }} }}");
+                edit self.Line("impl Peso for S{i} {{ type Salida = {fields[k]}; fn Dar(self: view) -> {fields[k]} {{ return self.c{k}; }} }}");
+            }
+        }
+        for i in 0..<1 + (edit self.r.Below(2)) {
+            var cases: List<List<String>> = [];
+            for _ in 0..<2 + (edit self.r.Below(2)) {
+                var fields: List<String> = [];
+                for _ in 0..<edit self.r.Below(3) {
+                    edit fields.Push(edit self.Type(1));
+                }
+                edit cases.Push(fields);
+            }
+            edit self.enums.Push(cases);
+            if self.Copies("E{i}") {
+                edit self.Line("@derive(Format, PartialEq, Order, Hash)");
+            }
+            var all: List<String> = [];
+            for k in 0..<cases.Len() {
+                edit all.Push(if cases[k].IsEmpty() then "V{k}" else "V{k}({text.Join(cases[k], ", ")})");
+            }
+            edit self.Line("enum E{i} {{ {text.Join(all, ", ")} }}");
+        }
+    }
+
+    fn Functions(self: edit) {
+        for i in 0..<2 + (edit self.r.Below(4)) {
+            let yields = edit self.r.Chance(30);
+            var params: List<Param> = [];
+            for _ in 0..<edit self.r.Below(4) {
+                let mode = if yields then "move" else edit self.r.Pick(["view", "view", "edit", "move"]);
+                edit params.Push(Param(mode, edit self.Type(2)));
+            }
+            let ret = edit self.Type(2);
+            self.vars = [];
+            self.ret = if yields then None else Some(ret);
+            var all: List<String> = [];
+            for k in 0..<params.Len() {
+                let p = params[k];
+                edit self.Add("a{k}", p.kind, p.mode == "edit", p.mode == "move");
+                edit all.Push("a{k}: {p.mode} {p.kind}");
+            }
+            self.fuel = 14;
+            let was = edit self.Enter("{if yields then "gen " else ""}fn F{i}({text.Join(all, ", ")}) -> {ret}");
+            if yields {
+                for _ in 0..<1 + (edit self.r.Below(3)) {
+                    let n = edit self.r.Below(3);
+                    edit self.Stmts(n);
+                    let e = edit self.Expr(ret, 2);
+                    edit self.Line("yield {e};");
+                }
+            } else {
+                let n = 2 + (edit self.r.Below(5));
+                edit self.Stmts(n);
+                let e = edit self.Expr(ret, 2);
+                edit self.Line("return {e};");
+            }
+            edit self.Leave(was);
+            edit self.funs.Push(Fun("F{i}", params, ret, yields));
+        }
+    }
+}
+
+pub fn Program(seed: view I64) -> String with unrestricted {
+    var g = Gen(NewRng(seed, 19088743), "", 0, 0, 90, [], [], [], [], 0, 0, None);
+    edit g.Line("fn Nada<T>() -> Option<T> {{ return None; }}");
+    edit g.Line("fn Si<T>(o: move Option<T>, d: move T) -> T {{ match move o {{ Some(move x) => {{ return move x; }}, None => {{ return move d; }} }} }}");
+    edit g.Line("fn Bien<T>(o: move Result<T, I64>, d: move T) -> T {{ match move o {{ Ok(move x) => {{ return move x; }}, Err(_) => {{ return move d; }} }} }}");
+    edit g.Line("fn Max<T: Order and Copy>(a: view T, b: view T) -> T {{ return if a < b then b else a; }}");
+    edit g.Line("fn Min<T: Order and Copy>(a: view T, b: view T) -> T {{ return if b < a then b else a; }}");
+    edit g.Line("trait Peso {{ type Salida: Format; fn Dar(self: view) -> Self.Salida; fn Dos(self: view) -> String {{ return \"{{self.Dar()}}+{{self.Dar()}}\"; }} }}");
+    edit g.Line("fn Pesar<T: Peso>(x: view T) -> String {{ return x.Dos(); }}");
+    edit g.Types();
+    edit g.Functions();
+    g.vars = [];
+    g.fuel = 60;
+    g.ret = None;
+    let was = edit g.Enter("fn Main()");
+    for i in 0..<g.structs.Len() {
+        if g.Copies("S{i}") {
+            let e = edit g.Expr("S{i}", 1);
+            edit g.Line("Print(Pesar({e}));");
+        }
+    }
+    edit g.Stmts(30);
+    edit g.Line("Print(\"fin\");");
+    edit g.Leave(was);
+    return g.out;
+}

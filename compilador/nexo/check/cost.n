@@ -205,6 +205,8 @@ struct Step {
 struct Model {
     // De cada función, sus pasos.
     steps: List<List<Step>>;
+    // Las instrucciones por las que no se pasa. Vacía, si no se sabe nada de ninguna.
+    dead: List<List<Bool>>;
     all: List<U64>;
     always: List<Bool>;
     most: List<I64>;
@@ -299,6 +301,7 @@ fn NewModel(c: edit Checker) -> Model {
         }
     }
     var steps: List<List<Step>> = [];
+    var gone: List<List<Bool>> = FillList([], c.Funcs.Len());
     for k in 0..<c.Funcs.Len() {
         if c.Funcs[k].IsEmpty() {
             edit steps.Push([]);
@@ -351,9 +354,10 @@ fn NewModel(c: edit Checker) -> Model {
             }
         }
         edit steps.Push(move mine);
+        gone[k] = dead;
     }
     let n = steps.Len();
-    var m = Model(move steps, all, FillList(false, n), FillList(0, n), fx.Drafts);
+    var m = Model(move steps, move gone, all, FillList(false, n), FillList(0, n), fx.Drafts);
     edit m.FindAlways(c);
     edit m.FindMost(c);
     return move m;
@@ -888,6 +892,63 @@ fn Keeps(e: view U64) -> List<String> {
         edit out.Push("no_suspend");
     }
     return out;
+}
+
+// Lo que se espera de cada instrucción al ejecutarla, para comprobar que lo que se dice es verdad: reservas como mucho, o una de estas.
+pub const Anything: I64 = comptime -1;
+pub const Always: I64 = comptime -2;
+
+// De cada función, lo que se espera de sus instrucciones; o nada, si no se espera nada de ella.
+pub fn Marks(c: edit Checker) -> List<List<I64>> with no_io {
+    let m = NewModel(edit c);
+    var out: List<List<I64>> = [];
+    for k in 0..<m.steps.Len() {
+        var mine = m.dead[k].Map(fn(d: view) { return if d then Anything else 0; });
+        if not mine.IsEmpty() {
+            for s in m.steps[k] {
+                var most = match s.own {
+                    Some(x) => {
+                        value: x.most;
+                    },
+                    None => {
+                        value: 0;
+                    }
+                };
+                for g in s.to {
+                    most = Sum(most, m.most[g]);
+                }
+                mine[s.n] = if m.Certain(c, k, s) then Always else most;
+            }
+            let code = c.Funcs[k][0].Code;
+            for n in 0..<code.Len() {
+                match code[n] {
+                    // Lo que hace un trabajo `async` se cuenta en `Runs`, y pasa en el `Poll` de detrás.
+                    Inst.Poll(_, _) => {
+                        if n == 0 or not IsRuns(code[n - 1]) or mine[n - 1] != 0 {
+                            mine[n] = Anything;
+                        }
+                    },
+                    Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Yield(_) or Inst.Fault(_) => {
+                        mine[n] = Anything;
+                    },
+                    _ => {}
+                }
+            }
+        }
+        edit out.Push(move mine);
+    }
+    return out;
+}
+
+fn IsRuns(i: view Inst) -> Bool {
+    return match i {
+        Inst.Runs(_, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }
 
 // Cuenta cada función escrita en el programa. `c` ya está comprobado y sin errores.

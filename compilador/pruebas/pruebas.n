@@ -8,6 +8,7 @@ mod documentacion;
 mod entrada;
 mod errores;
 mod formato;
+mod generadores;
 mod guia;
 mod librerias_c;
 mod lineas;

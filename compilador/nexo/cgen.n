@@ -18,6 +18,7 @@ use extension package.cgen.fast.Gen;
 use extension package.cgen.hot.Gen;
 use extension package.cgen.inst.Gen;
 use extension package.cgen.types.Gen;
+use package.check.cost;
 use package.python.Module;
 use std.core;
 use std.math;
@@ -116,6 +117,8 @@ pub struct Gen {
     // Los textos que no cambian (`flow.SteadyTexts`): en cada función, y los de la que se escribe.
     pub Steady: List<List<Bool>>;
     pub Quick: Bool;
+    // Lo que se comprueba de cada instrucción, si algo: `check.cost.Marks`.
+    pub Marks: List<List<I64>>;
     pub Texts: List<I64>;
     // Lecturas de una letra que se sabe que caen dentro (`flow.Sure`).
     pub Sure: List<flow.Letter>;
@@ -143,27 +146,32 @@ pub fn Threads(externs: view List<String>) -> String with no_io {
 const always: List<String> = comptime ["nx_app_interrupt", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
 
 // Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
-pub fn Generate(p: view Program, core: view String, rest: view String) -> String with no_io {
-    return Write(p, core, rest, "", "", None, [], true, None);
+pub fn Generate(p: view Program, core: view String, rest: view String, quick: view Bool = true) -> String with no_io {
+    return Write(p, core, rest, "", "", None, [], true, None, quick, []);
+}
+
+// Lo mismo, y al ejecutarse comprueba en cada instrucción lo que `marks` dice de ella (`check/cost.n`): si una no cumple, acaba con código 99.
+pub fn GenerateAudited(p: view Program, core: view String, rest: view String, marks: view List<List<I64>>) -> String with no_io {
+    return Write(p, "#define NX_AUDIT\n{core}", rest, "", "", None, [], true, None, false, marks);
 }
 
 // Un módulo de Python. `bridge`: `nx_python.h`.
 pub fn GeneratePython(p: view Program, core: view String, bridge: view String, rest: view String, m: view Module) -> String with no_io {
-    return Write(p, "#define NX_PYTHON\n#define NX_PY_NAME \"{m.Name}\"\n{core}{bridge}", rest, "", "", None, [], true, Some(m));
+    return Write(p, "#define NX_PYTHON\n#define NX_PY_NAME \"{m.Name}\"\n{core}{bridge}", rest, "", "", None, [], true, Some(m), true, []);
 }
 
 // Un ejecutable con varias entradas: la variable `NEXO_TEST` dice cuál. Sin `online` no abre conexiones.
 pub fn GenerateTests(p: view Program, core: view String, rest: view String, entries: view List<I64>, online: view Bool) -> String with no_io {
-    return Write(p, core, rest, "", "", None, entries, online, None);
+    return Write(p, core, rest, "", "", None, entries, online, None, true, []);
 }
 
 // Lo mismo, para un ejecutable que se puede cambiar en marcha. `id`: con qué nombre se encuentra lo que hace falta para eso. `runtime`: `nx_hot.h`.
-pub fn GenerateHot(p: view Program, core: view String, rest: view String, runtime: view String, id: view String) -> String with no_io {
-    return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))), [], true, None);
+pub fn GenerateHot(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, quick: view Bool = true) -> String with no_io {
+    return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))), [], true, None, quick, []);
 }
 
-fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, online: view Bool, module: view Option<Module>) -> String {
-    let q = Pieced(p, true, plan, entries, module);
+fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, online: view Bool, module: view Option<Module>, quick: view Bool, marks: view List<List<I64>>) -> String {
+    let q = Pieced(p, quick, plan, entries, module, marks);
     // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
     var out = "#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n";
     if plan.IsSome() {
@@ -257,12 +265,13 @@ fn Small(i: view I64, f: view Func) -> Bool {
 
 // `quick`: si los bucles que cuentan llevan delante su copia rápida.
 pub fn PiecesOf(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>) -> Pieces with no_io {
-    return Pieced(p, quick, plan, [], None);
+    return Pieced(p, quick, plan, [], None, []);
 }
 
-fn Pieced(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, module: view Option<Module>) -> Pieces {
+fn Pieced(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, module: view Option<Module>, marks: view List<List<I64>>) -> Pieces {
     var g = New(p, quick);
     g.Hot = plan;
+    g.Marks = marks;
     let funcs = edit g.Functions(p);
     var entry = "";
     match module {
@@ -454,7 +463,7 @@ pub fn New(p: view Program, quick: view Bool) -> Gen with no_io {
         edit funcs.Push("f{i}_{if name.ByteLen() > 48 then (name.SliceBytes(0, 48)).Or("") else name}");
         edit inner.Push(not p.Funcs[i].Locs.IsEmpty() and InLibrary(p, p.Funcs[i].Locs[0]));
     }
-    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], [], [], quick, [], [], [], fast.NoCopy(), [], None, NewMap(), [], [], -1);
+    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], [], [], quick, [], [], [], [], fast.NoCopy(), [], None, NewMap(), [], [], -1);
 }
 
 fn InLibrary(p: view Program, l: view Loc) -> Bool {
@@ -981,12 +990,12 @@ extend Gen {
         self.Framed = p.Funcs[f].Item >= 0;
         self.O = "{{\n";
         self.Postponed = if self.Framed then [] else flow.Postponed(p, p.Funcs[f], targets, self.Drops);
-        self.Lent = flow.Lent(p, p.Funcs[f], targets, plan);
+        self.Lent = if self.Marks.IsEmpty() then flow.Lent(p, p.Funcs[f], targets, plan) else [];
         // A una copia se entra por en medio.
         for i in whole {
             targets[i] += 1;
         }
-        self.Onward = if copied then [] else flow.Onward(p, p.Funcs[f], targets);
+        self.Onward = if copied or not self.Marks.IsEmpty() then [] else flow.Onward(p, p.Funcs[f], targets);
         if p.Funcs[f].Result >= 0 {
             edit self.O.Append(" G{f}* s=(G{f}*)z;\n");
         }
@@ -1166,8 +1175,18 @@ extend Gen {
                             None => {}
                         }
                     }
+                    // Una función que se rellena después (una constante) ya no es la que se midió.
+                    let mark = if f < self.Marks.Len() and self.Marks[f].Len() == n then self.Marks[f][i] else cost.Anything;
+                    if mark != cost.Anything {
+                        edit self.O.Append("{{nx_u64 z=nx_allocs;");
+                    }
                     let said = edit self.Inst(p, i, p.Funcs[f].Code[i], self.At(p, p.Funcs[f].Locs[i]));
                     edit self.O.Append(said);
+                    if mark != cost.Anything {
+                        let bad = if mark == cost.Always then "nx_allocs==z" else "nx_allocs-z>{mark}";
+                        let what = if mark == cost.Always then "aquí se reserva siempre" else if mark == 0 then "aquí no se reserva" else "aquí se hacen menos reservas";
+                        edit self.O.Append("if({bad})nx_audit({self.At(p, p.Funcs[f].Locs[i])},{CString(what)},nx_allocs-z);}}");
+                    }
                     edit self.O.Append("\n");
                 }
             }

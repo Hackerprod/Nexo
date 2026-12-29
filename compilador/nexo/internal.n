@@ -3,6 +3,8 @@
 //   externas [CARPETA]   escribe en `rt/nx_vm.h` cómo llama el intérprete a lo que `std/` declara con `@extern`. Con `--check`, solo mira si está al día.
 //   renombrar PROGRAMA…  si a cada declaración se le puede dar otro nombre sin que el programa cambie
 //   c PROGRAMA           su C en un solo archivo, sin recarga: para comparar dos compiladores
+//   auditado PROGRAMA EXE   un ejecutable que cuenta sus reservas y se para, con código 99, donde `nexo check --costs` no diga la verdad;
+//                           o su C, si acaba en `.c`
 use package.ast.{Decl, FnDecl, Mode, Type, TypeKind};
 use package.cgen;
 use package.lex;
@@ -10,13 +12,14 @@ use package.load;
 use package.parse;
 use package.rename;
 use package.runtime;
+use package.toolchain;
 use std.console;
 use std.fs;
 use std.shared.Shared;
 
 const from: String = comptime "/* De `std/`: lo escribe `nexo interno externas` */\n";
 const to: String = comptime "/* Hasta aquí */\n";
-const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | renombrar PROGRAMA… | c PROGRAMA";
+const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | renombrar PROGRAMA… | c PROGRAMA | auditado PROGRAMA EXE";
 
 pub fn Order(args: view List<String>) -> I64 with unrestricted {
     if args.IsEmpty() {
@@ -49,6 +52,35 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 Ok(p) => {
                     console.Print(cgen.Generate(p, runtime.Core(), runtime.Rest())).Or(());
                     return 0;
+                },
+                Err(_) => {
+                    return 1;
+                }
+            }
+        },
+        "auditado" => {
+            if rest.Len() != 2 {
+                Print(usage);
+                return 2;
+            }
+            match load.Audit(rest[0], (fs.ReadText(rest[0])).Or("")) {
+                Ok(a) => {
+                    let code = cgen.GenerateAudited(a.Program, runtime.Core(), runtime.Rest(), a.Marks);
+                    if rest[1].EndsWith(".c") {
+                        return if fs.WriteText(rest[1], code).IsOk() then 0 else 1;
+                    }
+                    var o = toolchain.Plain();
+                    o.Output = rest[1];
+                    o.Debug = true;
+                    match toolchain.Build(code, o) {
+                        Ok(_) => {
+                            return 0;
+                        },
+                        Err(e) => {
+                            Print(e);
+                            return 1;
+                        }
+                    }
                 },
                 Err(_) => {
                     return 1;

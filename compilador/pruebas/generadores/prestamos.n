@@ -1,0 +1,432 @@
+// Programas que prestan listas, guardan lo prestado en cualquier sitio y cambian, mueven o sueltan las listas, sin mirar si se puede. Lo decide el
+// comprobador; lo que acepte no puede usar memoria soltada ni ver cambiar algo que tiene prestado.
+use package.ayuda;
+use package.generadores.{NewRng, Rng};
+
+// Qué es cada variable de un caso. Una vista para cambiar lleva al lado una `e…` que se acuerda de lo que tiene que haber.
+@derive(PartialEq)
+enum Is {
+    Data,
+    Fun,
+    Opt,
+    List,
+    Box,
+    Work,
+    View,
+    Gone
+}
+
+struct Known {
+    name: String;
+    what: Is;
+}
+
+struct Lend {
+    r: Rng;
+    out: String;
+    tab: I64;
+    n: I64;
+    fuel: I64;
+    vars: List<Known>;
+    waits: Bool;
+    loops: I64;
+    slices: Bool;
+}
+
+fn Letter(what: view Is) -> String {
+    return match what {
+        Is.Data => { value: "x"; },
+        Is.Fun => { value: "k"; },
+        Is.Opt => { value: "o"; },
+        Is.List => { value: "l"; },
+        Is.Box => { value: "c"; },
+        Is.Work => { value: "w"; },
+        Is.View => { value: "v"; },
+        Is.Gone => { value: "g"; }
+    };
+}
+
+fn NotQ(x: view Option<String>) -> Option<String> {
+    return if x == Some("q") then None else x;
+}
+
+fn Loose(x: view String) -> Bool {
+    return x.StartsWith("[") or x.StartsWith("v");
+}
+
+// Prestada para cambiar, entera o la segunda mitad.
+fn Part(k: view I64, x: view String) -> String {
+    return if k % 3 == 0 then "edit {x}[Len({x}) / 2..<Len({x})]" else "edit {x}[0..<Len({x})]";
+}
+
+extend Lend {
+    fn Line(self: edit, s: view String) {
+        edit self.out.Append("{"    ".Repeat(self.tab)}{s}\n");
+    }
+
+    fn Named(self: edit, what: view Is) -> String {
+        self.n += 1;
+        let n = "{Letter(what)}{self.n}";
+        edit self.vars.Push(Known(n, what));
+        return n;
+    }
+
+    // Una de esa clase, y más a menudo de las últimas.
+    fn Any(self: edit, what: view Is) -> Option<String> {
+        var all: List<String> = [];
+        for v in self.vars {
+            if v.what == what {
+                edit all.Push(v.name);
+            }
+        }
+        if all.IsEmpty() {
+            return None;
+        }
+        let k = if edit self.r.Chance(60) then all.Len() - 1 - (edit self.r.Below(if all.Len() < 2 then all.Len() else 2)) else edit self.r.Below(all.Len());
+        return Some(all[k]);
+    }
+
+    fn Data(self: edit) -> String {
+        if edit self.r.Chance(4) {
+            return "[7, 8]";
+        }
+        if self.slices and edit self.r.Chance(12) {
+            match edit self.Any(Is.View) {
+                Some(v) => { return v; },
+                None => {}
+            }
+        }
+        return (edit self.Any(Is.Data)).Or("");
+    }
+
+    fn Fun(self: edit) -> String {
+        let d = edit self.r.Below(12);
+        if d == 0 {
+            match edit self.Any(Is.Fun) {
+                Some(k) => { return "move {k}"; },
+                None => {}
+            }
+        }
+        if d == 1 {
+            let f = edit self.Fun();
+            return "Igual({f})";
+        }
+        if d == 2 {
+            let a = edit self.Fun();
+            let b = edit self.Fun();
+            return "Uno({a}, {b}, n)";
+        }
+        if d == 3 {
+            let x = edit self.Data();
+            let y = edit self.Data();
+            return "Some(mk({x})).Or(mk({y}))";
+        }
+        if d == 4 and self.waits {
+            let f = edit self.Fun();
+            return "await Luego({f})";
+        }
+        let x = edit self.Data();
+        return "mk({x})";
+    }
+
+    fn Body(self: edit, head: view String, n: view I64) {
+        edit self.Line("{head} {{");
+        self.tab += 1;
+        let v = self.vars.Len();
+        edit self.Stmts(n);
+        self.vars = self.vars[0..<v].ToList();
+        self.tab -= 1;
+        edit self.Line("}}");
+    }
+
+    fn Stmts(self: edit, n: view I64) {
+        for _ in 0..<n {
+            if self.fuel == 0 {
+                return;
+            }
+            self.fuel -= 1;
+            edit self.Stmt();
+        }
+    }
+
+    fn Stmt(self: edit) {
+        let k = edit self.r.Below(100);
+        if edit self.r.Chance(22) {
+            edit self.View(k);
+            return;
+        }
+        if edit self.r.Chance(4) {
+            match NotQ(edit self.Any(Is.Data)) {
+                Some(x) => {
+                    let y = edit self.Data();
+                    edit self.Line(if k % 3 == 0 then "Junta({y}[0..<Len({y})], edit {x});" else if k % 3 == 1 then "edit {x}.Append({y});" else "edit {x}.Append({y}[0..<Len({y}) / 2]);");
+                    return;
+                },
+                None => {}
+            }
+        }
+        let d = edit self.r.Below(34);
+        if d < 9 {
+            edit self.Make(d, k);
+        } else if d < 24 {
+            edit self.Change(d, k);
+        } else {
+            edit self.Mix(d, k);
+        }
+    }
+
+    fn Make(self: edit, d: view I64, k: view I64) {
+        if d < 2 {
+            let x = edit self.Named(Is.Data);
+            edit self.Line("var {x} = [{k}, n];");
+        } else if d < 4 {
+            let f = edit self.Fun();
+            let v = edit self.Named(Is.Fun);
+            edit self.Line("var {v} = {f};");
+        } else if d < 6 {
+            let f = edit self.Fun();
+            let o = edit self.Named(Is.Opt);
+            edit self.Line("var {o} = Some({f});");
+        } else {
+            let f = edit self.Fun();
+            let g = edit self.Fun();
+            if d < 8 {
+                let l = edit self.Named(Is.List);
+                edit self.Line("var {l} = [{f}, {g}];");
+            } else {
+                let c = edit self.Named(Is.Box);
+                edit self.Line("var {c} = Caja({f}, Some({g}));");
+            }
+        }
+    }
+
+    fn Change(self: edit, d: view I64, k: view I64) {
+        let what = if d == 9 then Is.Fun else if d < 12 then Is.Opt else if d < 14 then Is.List else if d == 14 then Is.Box else if d < 18 then Is.Data else if d == 18 then edit self.r.Pick([Is.Fun, Is.Opt, Is.List, Is.Box, Is.Work]) else if d < 23 then Is.Opt else Is.List;
+        let found = edit self.Any(what);
+        let other = if d == 21 then edit self.Any(Is.List) else None;
+        let v = match found {
+            Some(v) => { value: v; },
+            None => { return; }
+        };
+        if d < 15 {
+            let f = edit self.Fun();
+            edit self.Line(if d == 9 then "{v} = {f};" else if d < 12 then (if k % 4 == 0 then "{v} = None;" else if k % 4 == 1 then "Guardar(edit {v}, {f});" else "{v} = Some({f});") else if d < 14 then (if k % 4 == 0 then "Push(edit {v}, {f});" else if k % 4 == 1 then "Meter(edit {v}, {f});" else if k % 4 == 2 then "edit {v}.Push({f});" else "if Len({v}) > 0 {{ {v}[0] = {f}; }}") else if k % 2 == 0 then "{v}.a = {f};" else "{v}.b = Some({f});");
+        } else if d < 18 {
+            if v == "q" {
+                return;
+            }
+            let how = k % 7;
+            if how == 6 {
+                self.n += 1;
+                edit self.Line("let s{self.n} = Sube(edit {v}); Print(s{self.n});");
+            } else if how == 3 {
+                let y = edit self.Named(Is.Data);
+                edit self.Line("var {y} = move {v};");
+            } else {
+                edit self.Line(if how == 5 then "Sube(edit {v});" else if how == 0 then "{v} = [n, {k}];" else if how == 1 then "Push(edit {v}, {k});" else if how == 2 then "Drop({v});" else "if Len({v}) > 0 {{ {v}[0] += 1; }}");
+            }
+        } else if d == 18 {
+            if k % 2 == 0 {
+                edit self.Line("Drop({v});");
+            } else {
+                let w = edit self.Named(what);
+                edit self.Line("var {w} = move {v};");
+            }
+        } else if d < 21 {
+            edit self.Line(if k % 2 == 0 then "match {v} {{" else "match Replace(edit {v}, None) {{");
+            self.tab += 1;
+            edit self.Line(if k % 2 == 0 then "Some(h) => {{ Print(h()); }}," else "Some(move h) => {{ Print(h()); }},");
+            edit self.Line("None => {{}}");
+            self.tab -= 1;
+            edit self.Line("}}");
+        } else if d == 21 {
+            match other {
+                Some(l) => {
+                    edit self.Line(if k % 2 == 0 then "Pasar(edit {v}, edit {l});" else "match Pop(edit {l}) {{ Some(move h) => {{ {v} = Some(move h); }}, None => {{}} }}");
+                },
+                None => {}
+            }
+        } else {
+            let x = edit self.Data();
+            edit self.Line(if d == 22 then "match edit {v} {{ Some(edit h) => {{ h = mk({x}); }}, None => {{}} }}" else "for edit h in {v} {{ h = mk({x}); }}");
+        }
+    }
+
+    fn Mix(self: edit, d: view I64, k: view I64) {
+        if d == 24 {
+            match edit self.Any(Is.List) {
+                Some(l) => {
+                    let x = edit self.Data();
+                    let y = edit self.Data();
+                    self.n += 1;
+                    let f = "a{self.n}";
+                    if Loose(x) or Loose(y) {
+                        return;
+                    }
+                    if k % 2 == 0 {
+                        edit self.Line("var {f} = fn [edit {l}, view mk](x: view List<I64>) {{ Push(edit {l}, mk(x)); }};");
+                        edit self.Line("edit {f}({x});");
+                    } else {
+                        edit self.Line("var {f} = fn [edit {l}, view {y}, view mk]() {{ Push(edit {l}, mk({y})); }};");
+                        edit self.Line("edit {f}();");
+                    }
+                    if k % 3 != 0 {
+                        edit self.Line("Drop({f});");
+                    }
+                },
+                None => {}
+            }
+        } else if d == 25 {
+            let x = edit self.Data();
+            let f = edit self.Fun();
+            let v = edit self.Named(Is.Fun);
+            let made = if k % 3 == 0 then "mk(y)" else "mk({x})";
+            edit self.Line("var {v} = if n > {k} then {{ let y = [{k}]; value: {made}; }} else {{ value: {f}; }};");
+        } else if d < 29 {
+            let n = 1 + (edit self.r.Below(4));
+            edit self.Body(if d == 28 then "if n % 3 == {k % 3}" else "", n);
+        } else if d == 29 and self.loops < 2 {
+            self.loops += 1;
+            let n = 1 + (edit self.r.Below(4));
+            edit self.Body("for i{k} in 0..<2", n);
+            self.loops -= 1;
+        } else if d == 30 and self.waits {
+            let x = (edit self.Any(Is.Data)).Or("");
+            if k % 2 == 0 {
+                let w = edit self.Named(Is.Work);
+                edit self.Line("var {w} = Some(Cuenta({x}, Suma({x})));");
+            } else {
+                match edit self.Any(Is.Work) {
+                    Some(w) => { edit self.Line("{w} = Some(Cuenta({x}, Suma({x})));"); },
+                    None => {}
+                }
+            }
+        } else if d == 31 and self.waits {
+            match edit self.Any(Is.Work) {
+                Some(w) => { edit self.Line("match Replace(edit {w}, None) {{ Some(move t) => {{ Print(await move t); }}, None => {{}} }}"); },
+                None => { edit self.Line("await task.Yield();"); }
+            }
+        } else if d == 32 and self.waits and self.loops == 0 {
+            edit self.Region(k);
+        } else if d == 33 and k % 4 == 0 {
+            edit self.Line("if n == 5 {{ return; }}");
+        } else {
+            edit self.Look();
+        }
+    }
+
+    fn Region(self: edit, k: view I64) {
+        var x = (edit self.Any(Is.Data)).Or("");
+        let n = edit self.r.Below(3);
+        self.loops += 2;
+        edit self.Line("region r(capacity: 0) {{");
+        self.tab += 1;
+        let v = self.vars.Len();
+        edit self.Stmts(n);
+        if k % 2 != 0 {
+            x = (edit self.Any(Is.Data)).Or("");
+        }
+        edit self.Line("let t = r.Spawn(Cuenta({x}, Suma({x})));");
+        edit self.Stmts(n);
+        if k % 3 == 0 {
+            edit self.Line("await move t;");
+        }
+        self.vars = self.vars[0..<v].ToList();
+        self.tab -= 1;
+        edit self.Line("}}");
+        self.loops -= 2;
+    }
+
+    fn Look(self: edit) {
+        let how = edit self.r.Below(3);
+        if how < 2 {
+            match edit self.Any(if how == 0 then Is.List else Is.Box) {
+                Some(v) => {
+                    edit self.Line(if how == 0 then "for h in {v} {{ Print(h()); }}" else "Print(({v}.a)());");
+                    return;
+                },
+                None => {}
+            }
+        }
+        match edit self.Any(Is.Fun) {
+            Some(f) => { edit self.Line("Print({f}());"); },
+            None => {}
+        }
+    }
+
+    // Algo con una vista para cambiar.
+    fn View(self: edit, k: view I64) {
+        let found = if edit self.r.Chance(65) then edit self.Any(Is.View) else None;
+        let v = match found {
+            Some(v) => { value: v; },
+            None => {
+                match NotQ(edit self.Any(Is.Data)) {
+                    Some(x) => {
+                        let v = edit self.Named(Is.View);
+                        edit self.Line("var {v}: Slice<I64> = {Part(k, x)}; var e{v} = {v}.ToList();");
+                        edit self.Line("Pon(edit {v}, edit e{v}, {k});");
+                    },
+                    None => {}
+                }
+                return;
+            }
+        };
+        let how = k % 12;
+        let same = "Mismo({v}, e{v});";
+        let after = "e{v} = {v}.ToList();";
+        if how == 5 {
+            let more = if edit self.r.Chance(15) then "{same} " else "";
+            edit self.Line("{{ {same} var t: Slice<I64> = {Part(k, v)}; var et = t.ToList(); Pon(edit t, edit et, {k}); {more}Mismo(t, et); }} {after}");
+        } else {
+            edit self.Line(if how < 3 then "Pon(edit {v}, edit e{v}, {k});" else if how == 3 then "{same} if Len({v}) > 0 {{ {v}[0] = {k}; e{v}[0] = {k}; }}" else if how == 4 then "{same} Sube(edit {v}); {after}" else if how == 6 then "{{ {same} var a = fn [edit {v}]() {{ if Len({v}) > 0 {{ {v}[0] += 1; }} }}; edit a(); edit a(); }} {after}" else if how == 7 then "{same} edit {v}.Reverse(); for edit x in {v} {{ x += 1; }} {after}" else "{same} Drop({v});");
+        }
+        if how > 7 and edit self.r.Chance(90) {
+            for edit x in self.vars {
+                if x.name == v {
+                    x.what = Is.Gone;
+                }
+            }
+        }
+    }
+}
+
+pub fn Case(seed: view I64) -> String with unrestricted {
+    var g = Lend(NewRng(I64(U64(seed).BitXor(48879)), 19088743), "", 0, 0, 0, [Known("p", Is.Data), Known("q", Is.Data)], false, 0, false);
+    g.waits = edit g.r.Chance(35);
+    g.fuel = 5 + (edit g.r.Below(14));
+    let head = if g.waits then "async " else "";
+    edit g.Line("{head}fn Caso{seed}(p: edit List<I64>, q: view List<I64>, n: view I64) {{");
+    g.tab = 1;
+    // La mitad guarda una vista, y la otra una closure que mira la lista.
+    g.slices = edit g.r.Chance(50);
+    edit g.Line(if g.slices then "let mk = fn(x: view Slice<I64>) {{ let s = Parte(x); let d = Suma(s); return fn [copy s, copy d]() -> I64 {{ if Suma(s) != d {{ Fail(\"cambia mientras se tiene prestado\"); }} return d; }}; }};" else "let mk = fn(x: view List<I64>) {{ let d = Suma(x); return fn [view x, copy d]() -> I64 {{ if Suma(x) != d {{ Fail(\"cambia mientras se tiene prestado\"); }} return d; }}; }};");
+    edit g.Line("var x0 = [n, 1];");
+    edit g.vars.Push(Known("x0", Is.Data));
+    while g.fuel > 0 {
+        edit g.Stmts(1);
+    }
+    // Al final se usa todo lo que quede a la vista.
+    let left = g.vars;
+    for v in left {
+        if edit g.r.Chance(50) {
+            let x = v.name;
+            match v.what {
+                Is.View => { edit g.Line("Mismo({x}, e{x});"); },
+                Is.Fun => { edit g.Line("Print({x}());"); },
+                Is.List => { edit g.Line("for h in {x} {{ Print(h()); }}"); },
+                Is.Opt => { edit g.Line("match {x} {{ Some(h) => {{ Print(h()); }}, None => {{}} }}"); },
+                Is.Box => { edit g.Line("Print(({x}.a)());"); },
+                _ => {}
+            }
+        }
+    }
+    g.tab = 0;
+    edit g.Line("}}");
+    return g.out;
+}
+
+pub fn Call(seed: view I64, waits: view Bool) -> String with unrestricted {
+    let c = "Caso{seed}(edit p, [1, 2], {seed % 7})";
+    let go = if waits then "task.Run({c})" else c;
+    return "    {{ Print(\"caso {seed}\"); var p = [3, 4]; {go}; Print(Suma(p)); }}\n";
+}

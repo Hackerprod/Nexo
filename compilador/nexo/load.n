@@ -72,6 +72,21 @@ pub fn Costs(path: view String, text: view String) -> Counted with unrestricted 
     };
 }
 
+pub struct Audited {
+    pub Program: ir.Program;
+    // Lo que se espera de cada instrucción (`cost.Marks`).
+    pub Marks: List<List<I64>>;
+}
+
+// Un programa y lo que se dice de sus reservas, para comprobarlo mientras se ejecuta.
+pub fn Audit(path: view String, text: view String) -> Result<Audited, Bad> with unrestricted {
+    var c = New();
+    c.Counting = true;
+    let ok = Began(edit c, path, text, Want.Main);
+    let marks = if ok and c.Errors.IsEmpty() then cost.Marks(edit c) else [];
+    return Ok(Audited(Ended(edit c)?, marks));
+}
+
 pub struct Written {
     pub Files: List<ir.Text>;
     pub Errors: List<Diag>;

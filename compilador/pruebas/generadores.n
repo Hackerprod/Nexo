@@ -1,0 +1,37 @@
+// Programas al azar. Con la misma semilla sale siempre el mismo.
+pub mod bucles;
+pub mod letras;
+pub mod prestamos;
+pub mod tablas;
+pub mod tipos;
+
+pub struct Rng {
+    s: U64;
+}
+
+pub fn NewRng(seed: view I64, salt: view U64) -> Rng with unrestricted {
+    return Rng(seed.WrappingU64().WrappingMul(11400714819323198485).BitXor(salt));
+}
+
+extend Rng {
+    fn Next(self: edit) -> U64 {
+        self.s = self.s.WrappingAdd(11400714819323198485);
+        var z = self.s;
+        z = z.BitXor(z.ShiftRight(30)).WrappingMul(13787848793156543929);
+        z = z.BitXor(z.ShiftRight(27)).WrappingMul(10723151780598845931);
+        return z.BitXor(z.ShiftRight(31));
+    }
+
+    // De 0 a `n` sin llegar.
+    pub fn Below(self: edit, n: view I64) -> I64 with unrestricted {
+        return I64((edit self.Next()) % U64(if n < 1 then 1 else n));
+    }
+
+    pub fn Chance(self: edit, percent: view I64) -> Bool with unrestricted {
+        return edit self.Below(100) < percent;
+    }
+
+    pub fn Pick<T: Copy and SuspendSafe>(self: edit, xs: view List<T>) -> T with unrestricted {
+        return xs[edit self.Below(xs.Len())];
+    }
+}

@@ -1,0 +1,150 @@
+// Operaciones al azar sobre una tabla, una lista de región o una lista corriente: de la misma semilla sale lo mismo dicho de cada forma.
+struct Dice {
+    s: U64;
+}
+
+extend Dice {
+    fn Roll(self: edit, n: view I64) -> I64 {
+        self.s = self.s.BitXor(self.s.ShiftLeft(13));
+        self.s = self.s.BitXor(self.s.ShiftRight(7));
+        self.s = self.s.BitXor(self.s.ShiftLeft(17));
+        return I64(self.s.ShiftRight(11) % U64(n));
+    }
+}
+
+fn Value(d: edit Dice, t: view String) -> String {
+    let n = edit d.Roll(50);
+    return if t == "I64" then "{n}" else if t == "F32" then "{n}.5" else if t == "String" then "\"t{n}\"" else if t == "List<I64>" then "[{n}, {n + 1}]" else if t == "Bool" then "{n < 25}" else if n < 25 then "None" else "Some(\"o{n}\")";
+}
+
+// Una sentencia que cambia el campo `f` de tipo `t`.
+fn Change(d: edit Dice, f: view String, t: view String) -> String {
+    let n = edit d.Roll(9);
+    let how = edit d.Roll(3);
+    if t == "I64" {
+        return if how == 0 then "{f} += {n};" else "Sube(edit {f}, {n});";
+    }
+    if t == "Bool" {
+        return "{f} = not {f};";
+    }
+    if t == "F32" and how == 0 {
+        return "{f} *= 2.0;";
+    }
+    if t == "String" and how < 2 {
+        return if how == 0 then "{f} = \"{{{f}}}{n}\";" else "edit {f}.Append(\"+\");";
+    }
+    if t == "List<I64>" and how < 2 {
+        return if how == 0 then "Push(edit {f}, {n});" else "{f}[0] += {n};";
+    }
+    if t == "Option<String>" and how == 0 {
+        return "match edit {f} {{ Some(edit s) => {{ s = \"{{s}}.\"; }}, None => {{ }} }}";
+    }
+    let v = Value(edit d, t);
+    return "{f} = {v};";
+}
+
+struct Row {
+    fields: List<String>;
+}
+
+extend Row {
+    fn Make(self: view, d: edit Dice) -> String {
+        var out = "";
+        for t in self.fields {
+            let v = Value(edit d, t);
+            edit out.Append(if out.IsEmpty() then v else ", {v}");
+        }
+        return "Fila({out})";
+    }
+
+    fn Any(self: view, d: edit Dice, of: view String) -> String {
+        let k = edit d.Roll(self.fields.Len());
+        return Change(edit d, "{of}.c{k}", self.fields[k]);
+    }
+
+    fn Body(self: view, d: edit Dice) -> String {
+        let how = edit d.Roll(9);
+        if how < 2 {
+            let n = edit d.Roll(9);
+            return if how == 0 then "Toca(edit p, {n});" else "edit p.Suyo({n});";
+        }
+        if how == 5 {
+            return "let g = fn [view p]() -> String {{ return p.Format(); }}; Print(g());";
+        }
+        if how == 3 or how == 4 {
+            let made = self.Make(edit d);
+            return if how == 3 then "p = {made};" else "let q = Replace(edit p, {made}); Print(q);";
+        }
+        if how == 6 {
+            let made = self.Make(edit d);
+            let a = self.Any(edit d, "p");
+            return "if p == {made} {{ continue; }} else {{ {a} }}";
+        }
+        let a = self.Any(edit d, "p");
+        let b = self.Any(edit d, "p");
+        return if how == 2 then "let f = fn [edit p](n: view I64) {{ {a} }}; edit f(1); edit f(2); Drop(f); {b}" else "{a} {b}";
+    }
+}
+
+fn At(what: view String, i: view String) -> String {
+    return if what.Contains(".") then "{what}({i})" else "{what}[{i}]";
+}
+
+// `way`: `lista`, `filas` y `columnas` (tablas) o `region`.
+pub fn Program(seed: view I64, way: view String) -> String with unrestricted {
+    var d = Dice(U64(seed * 7919 + 13));
+    for _ in 0..<5 {
+        Drop(edit d.Roll(2));
+    }
+    let types = ["I64", "F32", "String", "List<I64>", "Option<String>", "Bool"];
+    var fields: List<String> = [];
+    for _ in 0..<1 + (edit d.Roll(5)) {
+        edit fields.Push(types[edit d.Roll(6)]);
+    }
+    let row = Row(fields);
+    let table = way == "filas" or way == "columnas";
+    let head = if way == "filas" then "Todo(Table<Fila, Aos>.FromValues(filas));" else if table then "Todo(Table<Fila, Soa>.FromValues(filas));" else "Todo(filas);";
+    let open = if table then "fn Todo<L: TableLayout>(inicio: view Table<Fila, L>) {{ var t = inicio;" else if way == "lista" then "fn Todo(inicio: view List<Fila>) {{ var t = inicio;" else "fn Todo(inicio: view List<Fila>) {{ region r(capacity: 1000000) {{ var t = memory.CopyList(inicio, using: r);";
+    let only = if table then "with t.PrepareUnique() as v" else "";
+    let over = if table then "v" else "t";
+    let read = if table then "t.Row" else "t";
+    let write = if table then "v.Row" else "t";
+    var o = "use std.memory;\nuse std.table.{{Table, TableLayout, Aos, Soa}};\n@derive(Format, PartialEq)\nstruct Fila {{\n";
+    for i in 0..<row.fields.Len() {
+        edit o.Append("c{i}: {row.fields[i]};\n");
+    }
+    let one = row.Any(edit d, "p");
+    let two = row.Any(edit d, "p");
+    let own = row.Any(edit d, "self");
+    edit o.Append("}}\nfn Sube(n: edit I64, x: view I64) {{ n += x; }}\nfn Toca(p: edit Fila, n: view I64) {{ {one} {two} }}\nextend Fila {{ fn Suyo(self: edit, n: view I64) {{ {own} }} }}\nfn Lee(p: view Fila) -> I64 {{ return p.Format().ByteLen(); }}\n{open}\n");
+    for k in 0..<12 {
+        let i = edit d.Roll(3);
+        let how = edit d.Roll(10);
+        if how < 3 {
+            let f = row.Make(edit d);
+            edit o.Append(if how == 0 then "edit t.Push({f});\n" else if how == 1 then "Print(edit t.Pop()); edit t.Push({f});\n" else if table then "edit t.Set({i}, {f});\n" else "t[{i}] = {f};\n");
+        } else if how == 3 {
+            let at = At(read, "i{k}");
+            edit o.Append("var i{k} = 0; while i{k} < t.Len() {{ let p = {at}; i{k} += 1; Print(p); }}\n");
+        } else if how == 4 {
+            let at = At(read, "{i}");
+            edit o.Append("for p in t {{ Print(Lee(p)); if p == {at} {{ break; }} }}\n");
+        } else if how == 5 {
+            let a = row.Any(edit d, At(write, "{i}"));
+            edit o.Append("{only} {{ {a} }}\n");
+        } else if how == 6 {
+            let f = row.Make(edit d);
+            edit o.Append("{only} {{ Toca(edit {At(write, "{i}")}, 3); Print(Replace(edit {At(write, "0")}, {f})); }}\n");
+        } else {
+            let body = row.Body(edit d);
+            edit o.Append("{only} {{ for edit p in {over} {{ {body} }} }}\n");
+        }
+        let shown = edit d.Roll(3);
+        edit o.Append(if shown == 1 then "Print(t.Len());\n" else if shown == 0 or way == "lista" then "Print(t);\n" else "Print(t.ToList());\n");
+    }
+    let a = row.Make(edit d);
+    let b = row.Make(edit d);
+    let c = row.Make(edit d);
+    let close = if way == "region" then "}} }}" else "}}";
+    return "{o}{close}\nfn Main() {{ let filas = [{a}, {b}, {c}]; {head} }}\n";
+}

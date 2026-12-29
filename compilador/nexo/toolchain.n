@@ -268,14 +268,19 @@ pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with
             None => {}
         }
     }
-    let code = if o.Hot.IsEmpty() then Whole(p) else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot);
+    // Para probar los bucles que cuentan: 0, sin su copia rápida; otro número, con tandas de esas vueltas.
+    let loops = (env.Get("NEXO_BUCLES")).Or("");
+    var code = if o.Hot.IsEmpty() then Whole(p, loops != "0") else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot, loops != "0");
+    if (parse.I64(loops)).Or(0) > 0 {
+        code = "#define NX_TURNS {loops}\n#define NX_FEW(n) 1\n{code}";
+    }
     times.Back(before);
     return Build(code, o);
 }
 
 // El programa entero en un solo `.c`.
-pub fn Whole(p: view Program) -> String with unrestricted {
-    let code = cgen.Generate(p, runtime.Core(), runtime.Rest());
+pub fn Whole(p: view Program, quick: view Bool = true) -> String with unrestricted {
+    let code = cgen.Generate(p, runtime.Core(), runtime.Rest(), quick);
     return if carried.Wanted(code) then "{carried.Before}{code}{carried.Table(p)}" else code;
 }
 
