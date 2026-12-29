@@ -1,0 +1,10 @@
+// Quitar el signo: también a -0.0 y a lo que no es un número, y en un decimal pequeño.
+use std.math;
+
+fn Main() {
+    let a = -2.5;
+    let b: F32 = -1.25;
+    let zero = 0.0;
+    Print("{math.Abs(a)} {math.Abs(b)} {math.Abs(-7)}");
+    Print("{1.0 / math.Abs(-zero)} {1.0 / -zero}");
+}

@@ -13,7 +13,7 @@ fn scalar(t: &str) -> Option<&'static str> {
 }
 /// Las del intérprete no se llaman a sí mismas, y las de memoria y las que paran una tarea son instrucciones.
 fn skipped(n: &str) -> bool {
-    ["mem_", "atomic_", "region_", "spot_", "list_", "float_unsign", "shared_"].iter().any(|x| n.starts_with(x)) || ["task_keep", "task_fetch", "task_advance", "task_finish", "task_pause", "task_hire"].contains(&n)
+    ["mem_", "atomic_", "region_", "spot_", "list_", "shared_"].iter().any(|x| n.starts_with(x)) || ["task_keep", "task_fetch", "task_advance", "task_finish", "task_pause", "task_hire"].contains(&n)
 }
 fn call(f: &FnDecl, n: &str) -> String {
     let args: Vec<String> = f.params.iter().enumerate().map(|(k, p)| {

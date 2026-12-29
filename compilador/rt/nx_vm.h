@@ -38,6 +38,7 @@ static void nx_vm_file_open(void* to,int64_t* a){(void)to;(void)a;__typeof__(nx_
 static void nx_vm_file_read(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_file_read(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));}
 static void nx_vm_file_write(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_file_write(*(void**)(a+0),**(nx_part**)(a+1));}
 static void nx_vm_file_write_text(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_file_write_text(*(void**)(a+0),*(void**)(a+1),*(int64_t*)(a+2));}
+static void nx_vm_float_unsign(void* to,int64_t* a){(void)to;(void)a;nx_float_unsign(*(void**)(a+0));}
 static void nx_vm_fs_kind(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_fs_kind(*(void**)(a+0),*(void**)(a+1));}
 static void nx_vm_fs_lock(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_fs_lock(*(void**)(a+0),*(bool*)(a+1));}
 static void nx_vm_fs_make_dir(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_fs_make_dir(*(void**)(a+0));}
@@ -215,6 +216,7 @@ NX_VM(file_open)
 NX_VM(file_read)
 NX_VM(file_write)
 NX_VM(file_write_text)
+NX_VM(float_unsign)
 NX_VM(fs_kind)
 NX_VM(fs_lock)
 NX_VM(fs_make_dir)
@@ -491,9 +493,10 @@ static int64_t nx_spot_held(int64_t id){
 #endif
 #endif
 static void nx_spot_nap(int64_t us){nx_vm_nap((int)us);}
-/* Un hilo que no es del programa hace ese trabajo. Falso: el sistema no da más. */
+/* Un hilo que no es del programa hace ese trabajo. Como el primero, se conforma con menos pila si no queda sitio. Falso: el sistema no da más. */
 #if defined(NX_USE_spot_alone)&&defined(NX_THREADS)
-static void nx_vm_aside(nx_future* b){nx_stack_limit=nx_sp()-NX_STACK_BYTES+NX_STACK_MARGIN;b->run(b);b->drop(b);nx_heap_leave();}
+static size_t nx_vm_room=NX_STACK_BYTES;
+static void nx_vm_aside(nx_future* b){size_t n=nx_vm_room;nx_stack_limit=nx_sp()-n+NX_MARGIN_OF(n);b->run(b);b->drop(b);nx_heap_leave();}
 #ifdef _WIN32
 static DWORD WINAPI nx_vm_apart(LPVOID x){nx_vm_aside((nx_future*)x);return 0;}
 #else
@@ -504,7 +507,13 @@ static bool nx_spot_alone(int64_t id){
 #ifdef _WIN32
   {HANDLE h=CreateThread(NULL,NX_STACK_BYTES,nx_vm_apart,b,STACK_SIZE_PARAM_IS_A_RESERVATION,NULL); ok=h!=NULL; if(ok)CloseHandle(h);}
 #else
-  {pthread_attr_t a; pthread_t h; ok=!pthread_attr_init(&a)&&!pthread_attr_setstacksize(&a,NX_STACK_BYTES)&&!pthread_create(&h,&a,nx_vm_apart,b); if(ok)pthread_detach(h);}
+  for(;;nx_vm_room/=4){
+    pthread_attr_t a; pthread_t h; bool last=nx_vm_room/4<NX_STACK_LEAST; size_t all=nx_vm_room+nx_vm_room/2; void* p=NX_VM_MAP(all);
+    if(p)NX_VM_UNMAP(p,all);
+    ok=(p||last)&&!pthread_attr_init(&a)&&!pthread_attr_setstacksize(&a,nx_vm_room)&&!pthread_create(&h,&a,nx_vm_apart,b);
+    if(ok)pthread_detach(h);
+    if(ok||last)break;
+  }
 #endif
   if(!ok)b->drop(b);
   return ok;
