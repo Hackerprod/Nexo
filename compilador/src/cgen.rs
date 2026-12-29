@@ -22,7 +22,10 @@ mod raw;
 pub mod units;
 
 const CORE: &str = concat!(include_str!("../rt/nx_core.h"), include_str!("../rt/nx_raw.h"));
-const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_task.h"), include_str!("../rt/nx_tls.h"), include_str!("../rt/nx_net.h"), include_str!("../rt/nx_process.h"));
+const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_task.h"), include_str!("../rt/nx_tls.h"), include_str!("../rt/nx_net.h"), include_str!("../rt/nx_process.h"), include_str!("../rt/nx_vm.h"));
+
+/// De `nx_vm.h`: lo que solo está si alguien lo pide.
+const ALL: &[&str] = &["nx_app_interrupt", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
 
 /// Código C completo del programa.
 pub fn generate(program: &Program) -> String { write(program, Start::Main, true, &[], None) }
@@ -951,6 +954,8 @@ impl<'p> Gen<'p> {
     fn finish(&mut self, mut funcs: Vec<Function>, entry: String) -> Pieces {
         let foreign = self.foreign_code(&mut funcs);
         let helpers = self.helper_code();
+        // El intérprete puede llamar a todo.
+        if self.externs.contains("nx_spot_find") { self.externs.extend(ALL.iter().map(|n| n.to_string())); }
         let mut files = String::from("static const char* const nx_files[]={");
         for (name, _) in &self.p.files { let _ = write!(files, "{},", c_string(name)); }
         files.push_str("0};\n");

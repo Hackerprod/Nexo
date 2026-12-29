@@ -7,8 +7,11 @@ use super.ir;
 use super.ir.{Bin, Loc, Program, TyDef};
 
 // Una llamada ocupa un trozo de la pila: esta cabecera y sus locales. En la cabecera: por dónde sigue quien llamó, su trozo, dónde quiere el
-// resultado y de qué función es.
-pub const Head: I64 = comptime 32;
+// resultado y de qué función es. En un
+// generador o una `async`, que tienen su trozo aparte, además dónde está libre la pila y por dónde va: -1 si acabó.
+pub const Head: I64 = comptime 48;
+// Delante de uno que está aparte va lo que el runtime sabe de una llamada `async` (`nx_future`).
+pub const Lead: I64 = comptime 32;
 
 // Un número suelto es un sitio: dónde empieza un local en el trozo de su llamada. Los que se llaman `at` guardan una dirección.
 pub enum Op {
@@ -79,6 +82,8 @@ pub enum Op {
     Jump(I64),
     If(I32, I64),
     Unless(I32, I64),
+    // Se salta la siguiente si es falso.
+    Skip(I32),
     IfLt(I32, I32, I64),
     IfLe(I32, I32, I64),
     IfEq(I32, I32, I64),
@@ -91,6 +96,34 @@ pub enum Op {
     IfNeK(I32, I32, I64),
     // A qué función, y dónde deja el resultado.
     Call(I32, I32),
+    // Desde un trozo que no está en la pila: hasta dónde llegan los argumentos.
+    CallFar(I32, I32, I32),
+    // Un trozo nuevo para esa función.
+    Frame(I32, I32),
+    // Sigue el de un sitio, y deja lo que dé en otro. `Far`: desde uno que tampoco está en la pila.
+    Resume(I32, I32),
+    ResumeFar(I32, I32),
+    // Un generador que da algo: qué, dónde va en el `Option`, cuánto ocupa y si deja de tenerlo. Y cuando no da más.
+    Yield(I32, I32, I32, I32),
+    End,
+    Pause,
+    // La dirección de una constante, que la primera vez se calcula.
+    Static(I32, I32),
+    // Un bloque de `std.mem`: qué se hace con él.
+    Block(I32, I32, I32),
+    Finish(I32, I32, I32, I32),
+    // Un `Shared` o un `Common` nuevo: el valor, cuánto ocupa y dónde va.
+    Common(I32, I32, I32, I32),
+    Alone(I32, I32),
+    Unique(I32, I32),
+    Last(I32, I32),
+    Extend(I32, I32, I64),
+    Pop(I32, I32, I32, I32),
+    More(I32, I32, I32, I64),
+    Live(I32, I32, I32),
+    // Un hilo más, que hace el trabajo de una tarea; y soltar lo que el reparto ha dejado.
+    Hire(I32),
+    Tidy,
     // Da lo que hay en un sitio.
     Return1(I32),
     Return8(I32),
@@ -130,6 +163,12 @@ pub struct Made {
     pub Size: I64;
     pub ZeroAt: I64;
     pub ZeroLen: I64;
+    // Su trozo está aparte, y cuánto ocupa con los argumentos de a quien llame.
+    pub Far: Bool;
+    pub Whole: I64;
+    // Dónde deja su resultado una `async`, y quién suelta su trozo.
+    pub Result: I64;
+    pub Closer: I64;
 }
 
 // El programa entero, traducido.
@@ -139,9 +178,13 @@ pub struct Code {
     pub Funcs: List<Made>;
     pub Sums: List<Sum>;
     pub Names: List<String>;
+    // El número de `raw_spot`.
+    pub Spot: I64;
+    // A quién llama el runtime para soltar el trabajo de una función `async`.
+    pub Late: I64;
 }
 
-pub fn Start(p: view Program) -> Result<(), String> with unrestricted {
+pub fn Start(p: move Program) -> Result<(), String> with unrestricted {
     let code = flat.Translate(p);
-    return run.Start(p, code);
+    return run.Start(move p, move code);
 }

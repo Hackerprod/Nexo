@@ -362,7 +362,7 @@ static void nx_close_all(void) {
 #else
 static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_open_n]; o.drop(o.r); } }
 #endif
-#ifdef NX_ALIVE /* mientras se convierte un valor, un fallo no acaba el programa: rt/nx_alive.h */
+#if 1 /* mientras se convierte un valor, un fallo no acaba el programa: rt/nx_alive.h */
 static void (*nx_catch)(nx_u64 at, const char* msg);
 #else
 #define nx_catch ((void (*)(nx_u64, const char*))0)

@@ -34,3 +34,20 @@
 @extern("spot_text_data") pub fn TextData(at: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_find") pub fn Find(name: view String) -> I64 with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_call") pub fn Call(i: view I64, to: view I64, args: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_try") pub fn Try(i: view I64, to: view I64, args: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_said") pub fn Said() -> String with no_block, no_suspend, no_io;
+// Lo que se suelta fuera de aquí: a quién llamar, y lo siguiente que se ha soltado (0, nada).
+@extern("spot_late") pub fn Late() -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_left") pub fn Left() -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Suma en un número que pueden mirar varios hilos, y da cuánto queda.
+@extern("spot_add") pub fn Add(at: view I64, n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_args") pub fn Args(n: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_quit") pub fn Quit(text: view String, code: view I64) with no_alloc, no_block, no_suspend, no_io;
+
+@extern("task_keep") fn RawKeep<T>(id: view I64, work: move Future<T>);
+@extern("task_hire") fn RawHire(id: view I64);
+// Un hilo más, que hace ese trabajo.
+pub fn Hire(id: view I64, work: move (Future<()> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)})) with unrestricted {
+    RawKeep(id, move work);
+    RawHire(id);
+}

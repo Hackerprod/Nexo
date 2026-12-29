@@ -31,6 +31,7 @@ mod wide;
 use std.cli;
 use std.env;
 use std.fs;
+use std.raw;
 use std.text;
 use std.time;
 
@@ -94,8 +95,9 @@ fn Main() {
     }
     if args[0] == "ejecutar" {
         match Checked(args[1]) {
-            Ok(p) => {
-                match vm.Start(p) {
+            Ok(move p) => {
+                raw.Args(2);
+                match vm.Start(move p) {
                     Ok(_) => {},
                     Err(e) => {
                         Print(e);
@@ -174,7 +176,7 @@ fn Core() -> String {
 }
 
 fn Rest() -> String {
-    return "{Runtime("std")}{Runtime("task")}{Runtime("tls")}{Runtime("net")}{Runtime("process")}";
+    return "{Runtime("std")}{Runtime("task")}{Runtime("tls")}{Runtime("net")}{Runtime("process")}{Runtime("vm")}";
 }
 
 fn Runtime(name: view String) -> String {

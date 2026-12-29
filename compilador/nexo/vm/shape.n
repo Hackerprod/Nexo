@@ -183,72 +183,14 @@ extend Shapes {
                     self.Hold(p, cases[v].Parts[i], at + self.All[t].Offs[v][i]);
                 }
             },
-            TyDef.Shared(_) => {
+            TyDef.Shared(_) or TyDef.Common(_) => {
                 let s = raw.GetI64(at, 0);
                 if s != 0 {
-                    raw.PutI64(s, 0, raw.GetI64(s, 0) + 1);
+                    raw.Add(s, 1);
                 }
             },
             _ => {
                 Fail("copiar otra cosa");
-            }
-        }
-    }
-    pub fn Drop(self: view, p: view Program, t: view I64, at: view I64) with no_io {
-        if not self.All[t].Drop {
-            return;
-        }
-        match p.Types[t] {
-            TyDef.String => {
-                raw.DropText(at);
-            },
-            TyDef.List(e) => {
-                let from = raw.GetI64(at, 0);
-                if self.All[e].Drop {
-                    for i in 0..<raw.GetI64(at, 8) {
-                        self.Drop(p, e, from + i * self.All[e].Size);
-                    }
-                }
-                if raw.GetI64(at, 16) != 0 {
-                    raw.Free(from);
-                }
-            },
-            TyDef.Array(e, n) => {
-                for i in 0..<I64(n) {
-                    self.Drop(p, e, at + i * self.All[e].Size);
-                }
-            },
-            TyDef.Struct(_, fields, _) => {
-                for i in 0..<fields.Len() {
-                    self.Drop(p, fields[i].Type, at + self.All[t].Offs[0][i]);
-                }
-            },
-            TyDef.Closure(_, caps) => {
-                for i in 0..<caps.Len() {
-                    if not caps[i].Ref {
-                        self.Drop(p, caps[i].Type, at + self.All[t].Offs[0][i]);
-                    }
-                }
-            },
-            TyDef.Enum(_, cases, _) => {
-                let v = self.TagOf(t, at);
-                for i in 0..<cases[v].Parts.Len() {
-                    self.Drop(p, cases[v].Parts[i], at + self.All[t].Offs[v][i]);
-                }
-            },
-            TyDef.Shared(e) => {
-                let s = raw.GetI64(at, 0);
-                if s != 0 {
-                    let n = raw.GetI64(s, 0) - 1;
-                    raw.PutI64(s, 0, n);
-                    if n == 0 {
-                        self.Drop(p, e, s + 8);
-                        raw.Free(s);
-                    }
-                }
-            },
-            _ => {
-                Fail("soltar otra cosa");
             }
         }
     }

@@ -115,6 +115,9 @@ pub struct Gen {
     pub Few: List<I64>;
 }
 
+// De `nx_vm.h`: lo que solo está si alguien lo pide.
+const all: List<String> = comptime ["nx_app_interrupt", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
+
 // Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
 pub fn Generate(p: view Program, core: view String, rest: view String) -> String with no_io {
     let q = PiecesOf(p, quick: true);
@@ -210,6 +213,12 @@ pub fn PiecesOf(p: view Program, quick: view Bool) -> Pieces with no_io {
         edit files.Append("{CString(x.Name)},");
     }
     edit files.Append("0}};\n");
+    // El intérprete puede llamar a todo.
+    if g.Externs.Has("nx_spot_find") {
+        for x in all {
+            edit g.Externs.Set(x, true);
+        }
+    }
     var externs = g.Externs.Keys();
     edit externs.Sort();
     var out = Pieces(files, [], [], "", g.Strings, foreign, helpers, move funcs, externs, entry);
