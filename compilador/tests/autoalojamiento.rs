@@ -129,7 +129,7 @@ fn every_program_in_the_repository() { same("todos", compiled, &corpus()); }
 /// Lo que escribe el emisor de Rust, sin el runtime, que es el mismo.
 fn c_of(p: &nexo::ir::Program) -> String {
     let mut out = nexo::cgen::generate(p);
-    for parts in [&["core", "raw"][..], &["std", "task", "tls", "net", "process"]] {
+    for parts in [&["core", "raw"][..], &["std", "task", "tls", "net", "process", "vm"]] {
         let text: String = parts.iter().map(|n| std::fs::read_to_string(here().join(format!("rt/nx_{n}.h"))).unwrap()).collect();
         out = out.replacen(&text, "", 1);
     }
@@ -394,7 +394,12 @@ fn runnable() -> Vec<PathBuf> {
 #[test]
 fn every_program_runs_the_same() { same_runs("ejecutar", &runnable()); }
 #[test]
-fn random_programs_run_the_same() { same_runs("ejecutar-azar", &random("azar-ejecutar", |t| t)); }
+fn random_programs_run_the_same() {
+    let mut all = random("azar-ejecutar", |t| t);
+    // El error de uno que no vale lo escribe todavía cada uno a su manera; que sea el mismo lo mira `random_programs`.
+    all.retain(|p| nexo::check::compile(&p.display().to_string(), &std::fs::read_to_string(p).unwrap(), true).is_ok());
+    same_runs("ejecutar-azar", &all);
+}
 
 #[test]
 fn numbers_are_written_the_same_way() {
