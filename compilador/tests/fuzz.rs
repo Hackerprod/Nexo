@@ -4,7 +4,7 @@
 //!
 //! `NEXO_FUZZ=N` cambia cuántos, `NEXO_SEMILLA=N` por dónde empieza. Con `NEXO_CC` apuntando a
 //! un guion que añada `-fsanitize=address,undefined` se vigila además la memoria. Con `NEXO_SOLO_INTERPRETE=1` no se construye
-//! ningún ejecutable, y caben muchos más.
+//! ningún ejecutable, y caben muchos más. Con `NEXO_OTRO` apuntando al compilador en Nexo, su intérprete tiene que dar lo mismo.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -63,6 +63,13 @@ fn both(src: &str, tmp: &Path, tag: &str, modes: &[&str]) -> Result<bool, String
     if a.2.is_none() || a.2 == Some(70) || a.1.contains("panicked") { return Err(format!("el intérprete se cae: {a:?}")); }
     // Cada motor tiene su pila: lo escrito antes de agotarla no tiene por qué ser lo mismo.
     if a.1.contains("se agotó la pila de llamadas") { return Ok(false); }
+    if let Some(other) = std::env::var_os("NEXO_OTRO") {
+        let b = run(Command::new(other).arg("ejecutar").arg(&file), tmp, tag);
+        if b.as_ref() != Some(&a) && run(Command::new(NEXO).arg("run").arg(&file), tmp, tag).as_ref() == Some(&a) {
+            let b = b.ok_or("el otro intérprete no acaba")?;
+            return Err(format!("intérprete {:?} {:?}\notro {:?} {:?}", a.2, a.1, b.2, b.1.chars().take(3000).collect::<String>()) + if a.0 == b.0 { "" } else { "\nsalidas distintas" });
+        }
+    }
     // Solo con el intérprete caben muchas más semillas en el mismo rato.
     if std::env::var_os("NEXO_SOLO_INTERPRETE").is_some() { return Ok(a.2 == Some(0)); }
     let exe = tmp.join(tag).with_extension("exe");
