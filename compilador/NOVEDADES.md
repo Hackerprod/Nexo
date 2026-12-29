@@ -28,6 +28,7 @@
 - **Cada `cli.Exit` guarda su código y su mensaje**: se pueden hacer varios, también en varias tareas, y devolver el que toque.
 - **Un método por defecto de un trait promete solo lo que diga el trait**: una función genérica que prometía apoyándose en lo que hace el de por defecto ya no
   compila, porque otro tipo puede traer el suyo. Se arregla con `with` en la firma del método, dentro del trait.
+- Una función genérica puede prometer aunque llame a otra con una closure escrita allí, como en `r.MapErr(fn(e: move I64) -> Fallo { … })`: cuenta lo que hace esa closure.
 - `nexo build --map-path CARPETA=NOMBRE` cambia en el ejecutable el principio de las rutas del código: sale igual se compile donde se compile. `nexo version --verbose`
   dice de qué revisión salió el compilador.
 - `nexo` empieza con menos memoria cuando hay un límite (`ulimit -v`), y `nexo.lock` se rechaza si sus tablas no son las que escribe Nexo.

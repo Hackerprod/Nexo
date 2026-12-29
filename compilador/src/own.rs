@@ -109,6 +109,9 @@ pub enum Node {
     /// Una genérica llamada con tipos ya sabidos desde un cuerpo que aún no sabe los suyos: su sitio en
     /// `Checker::needs`. Al acabar de comprobar las definiciones pasa a ser `Made`.
     Needs(usize),
+    /// Una genérica llamada con closures que se conocen desde un cuerpo que no sabe los demás tipos: su sitio en `Checker::given`. De ella
+    /// no se cuenta lo que haría cualquier función que le dieran, sino lo que hacen esas.
+    Given(usize),
     Bits(u8),
     /// Un método de un trait, sin saber de qué tipo: lo que no promete.
     Asked(usize),
@@ -119,8 +122,12 @@ pub enum Node {
 #[derive(Default, Clone, Debug)]
 pub struct Draft {
     pub bits: u8,
+    /// De `bits`, lo que pasa sean cuales sean los tipos.
+    pub sure: u8,
     pub calls: Vec<(Node, Span)>,
     pub why: Vec<(u8, String, Span)>,
+    /// De `why`, lo que depende de un parámetro de tipo que puede ser una función: cuál, y si es por llamarla; si no, por copiarla o soltarla.
+    pub open: std::collections::BTreeMap<usize, (T, bool)>,
     /// Los sitios que reservan sea cual sea el tipo, y lo que está dentro de un bucle: para `cost.rs`.
     pub points: Vec<(Span, crate::cost::Cause)>,
     pub again: std::collections::HashSet<(u32, u32)>,
@@ -132,6 +139,12 @@ impl Draft {
     pub fn unknown(&mut self, bits: u8, at: Span, why: String) {
         let bits = bits & (ALLOC | IO | BLOCK | SUSPEND | REGION);
         if bits != 0 { self.bits |= bits; self.why.push((bits, why, at)); }
+    }
+    /// Lo mismo, por lo que se hace con un valor de tipo `t`.
+    pub fn by(&mut self, t: T, call: bool, bits: u8, at: Span, why: String) {
+        let n = self.why.len();
+        self.unknown(bits, at, why);
+        if self.why.len() > n { self.open.insert(n, (t, call)); }
     }
 }
 /// Dónde se señala una promesa rota.
@@ -278,15 +291,16 @@ pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
         match subject(c, &f.locals, i) {
             Some(t) if e != 0 && (c.types.has_param(t) || c.has_dyn(t)) => {
                 let n = c.tname(t);
-                draft.unknown(e, at, match i {
+                let why = match i {
                     Inst::Drop(_) if c.callable(t).is_some() => format!("suelta un `{n}`, y no se sabe qué hace al soltarse: pídelo en su cota con `drop(…)`, o recíbelo con `view`"),
                     Inst::Drop(_) => format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`"),
                     Inst::Copy(..) => format!("copia un `{n}`, que puede reservar memoria"),
                     Inst::Format(..) | Inst::Print(_) => format!("muestra un `{n}` con el código de su tipo"),
                     _ => format!("compara un `{n}` con el código de su tipo"),
-                });
+                };
+                if matches!(i, Inst::Drop(_) | Inst::Copy(..)) { draft.by(t, false, e, at, why); } else { draft.unknown(e, at, why); }
             }
-            _ => draft.bits |= e,
+            _ => { draft.bits |= e; draft.sure |= e; }
         }
     }
     crate::cost::draft(c, &f, &dead, draft);
@@ -326,6 +340,21 @@ pub struct Effects<'c> {
     frames: std::collections::HashSet<(u32, u32, u32)>,
 }
 
+/// De `Checker::given[k]`: lo apuntado de su definición, qué razones de `why` no cuentan al saber qué closures son, y las que se llaman.
+pub fn given(c: &Checker, k: usize) -> Option<(&Draft, std::collections::HashSet<usize>, Vec<(Node, Span)>)> {
+    let (f, ts) = &c.given[k];
+    let d = c.drafts.get(&Node::Fn(*f))?;
+    let (mut gone, mut calls) = (std::collections::HashSet::new(), vec![]);
+    for (n, (t, call)) in &d.open {
+        let Ty::Param(o, i) = *c.types.get(*t) else { continue };
+        let Some(Ty::Closure(x)) = ts.get(i as usize).filter(|_| o == c.fns[*f].owner).map(|t| c.types.get(*t)) else { continue };
+        // Copiar o soltar una que solo lleva números no hace nada. De las demás no se sabe aquí.
+        if *call { calls.push((Node::Closure(*x), d.why[*n].2)); } else if !c.closures[*x].caps.iter().all(|(_, m, t)| *m != CapMode::Own || c.types.scalar(*t)) { continue; }
+        gone.insert(*n);
+    }
+    Some((d, gone, calls))
+}
+
 impl Effects<'_> {
     fn node(&self, n: Node) -> u8 {
         match n {
@@ -343,6 +372,7 @@ impl Effects<'_> {
         match n {
             Node::Made(f) => self.c.funcs[f as usize].as_ref().map_or(String::new(), |f| quote(&f.name)),
             Node::Fn(f) => format!("`{}{}`", self.c.fns[f].prefix, self.c.fns[f].decl.name.name),
+            Node::Given(k) => self.name(Node::Fn(self.c.given[k].0)),
             Node::Closure(_) => "una closure".into(),
             Node::Asked(f) => format!("`{}.{}`", self.c.traits[self.c.trait_of(f).unwrap()].name, self.c.fns[f].decl.name.name),
             Node::Bits(_) | Node::Needs(_) | Node::Frame(..) => "lo que recibe".into(),
@@ -378,6 +408,11 @@ impl Effects<'_> {
                 for g in &self.calls[f as usize] { if self.all[*g as usize] & b != 0 {
                     if let Some((_, why)) = self.c.dispatched(*g) { return link(why); }
                     queue.push_back((Node::Made(*g), link(&format!("llama a {}", self.name(Node::Made(*g)))))); } }
+            } else if let Node::Given(k) = n {
+                let Some((d, gone, more)) = given(self.c, k) else { continue };
+                if let Some((_, w)) = d.why.iter().enumerate().find(|(i, w)| w.0 & b != 0 && !gone.contains(i)) { return link(&w.1); }
+                if d.sure & b != 0 { return link(does(b)); }
+                for (g, _) in d.calls.iter().chain(&more) { if self.node(*g) & b != 0 { queue.push_back((*g, link(&format!("llama a {}", self.name(*g))))); } }
             } else if let Some(d) = self.c.drafts.get(&n) {
                 if let Some(w) = d.why.iter().find(|w| w.0 & b != 0) { return link(&w.1); }
                 if d.bits & b != 0 { return link(does(b)); }
@@ -437,9 +472,15 @@ pub fn measure(c: &mut Checker) -> Effects<'_> {
         }
         if !changed { break; }
     }
-    let mut fx = Effects { c, own, first, calls, all, drafts: c.drafts.iter().map(|(n, d)| (*n, d.bits)).collect(), frames };
+    let mut parts: Vec<(Node, u8, Vec<Node>)> = c.drafts.iter().map(|(n, d)| (*n, d.bits, d.calls.iter().map(|g| g.0).collect())).collect();
+    for k in 0..c.given.len() {
+        let Some((d, gone, more)) = given(c, k) else { continue };
+        let own = d.why.iter().enumerate().filter(|(i, _)| !gone.contains(i)).fold(d.sure, |e, (_, w)| e | w.0);
+        parts.push((Node::Given(k), own, d.calls.iter().chain(&more).map(|g| g.0).collect()));
+    }
+    let mut fx = Effects { c, own, first, calls, all, drafts: parts.iter().map(|(n, e, _)| (*n, *e)).collect(), frames };
     loop {
-        let next: HashMap<Node, u8> = c.drafts.iter().map(|(n, d)| (*n, d.calls.iter().fold(fx.drafts[n], |e, g| e | fx.node(g.0)))).collect();
+        let next: HashMap<Node, u8> = parts.iter().map(|(n, _, calls)| (*n, calls.iter().fold(fx.drafts[n], |e, g| e | fx.node(*g)))).collect();
         if next == fx.drafts { return fx; }
         fx.drafts = next;
     }

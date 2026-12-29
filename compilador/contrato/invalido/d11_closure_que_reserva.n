@@ -1,0 +1,6 @@
+// D11. Lo que hace la closure cuenta: esta reserva.
+//! NX-E0412 `no_alloc`
+fn Convert<T: Copy and SuspendSafe>(r: move Result<T, I64>) -> Result<T, String> with no_alloc {
+    return move r.MapErr(fn(e: move I64) -> String { return "error {e}"; });
+}
+fn Main() { let a: Result<U8, I64> = Err(2); Print(Convert(move a).IsErr()); }

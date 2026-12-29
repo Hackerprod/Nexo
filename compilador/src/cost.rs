@@ -429,20 +429,24 @@ fn trace_generic(m: &Model, from: Node, drafted: &HashMap<Node, u8>, region_only
             let Some((more, cause, at, loops)) = m.trace(k, region_only) else { continue };
             return Some((calls.into_iter().chain(more).collect(), cause, Some(at), again || loops));
         }
-        let (file, name) = match n {
+        // Con closures sabidas, de su definición no cuenta lo que haría otra cualquiera.
+        let (d, gone, known) = match n {
+            Node::Given(k) => { let Some(x) = own::given(m.c, k) else { continue }; x }
+            _ => { let Some(d) = m.c.drafts.get(&n) else { continue }; (d, HashSet::new(), vec![]) }
+        };
+        let (file, name) = match if let Node::Given(k) = n { Node::Fn(m.c.given[k].0) } else { n } {
             Node::Fn(f) => (Some(m.c.modules[m.c.fns[f].module].file), format!("`{}{}`", m.c.fns[f].prefix, m.c.fns[f].decl.name.name)),
             _ => (None, "una closure".to_owned()),
         };
-        let Some(d) = m.c.drafts.get(&n) else { continue };
         let calls: Vec<String> = calls.into_iter().chain([name]).collect();
         let place = |s: &Span| file.map(|f| Loc { file: f, start: s.start, end: s.end });
         let more = |s: &Span| again || d.again.contains(&(s.start, s.end));
         if let Some((at, c)) = d.points.iter().filter(|p| p.1.kind.starts_with("region_") == region_only).min_by_key(|p| p.1.sure) { return Some((calls, c.clone(), place(at), more(at))); }
-        if let Some((_, w, at)) = d.why.iter().find(|w| w.0 & want != 0) {
+        if let Some((_, w, at)) = d.why.iter().enumerate().find(|(i, w)| w.0 & want != 0 && !gone.contains(i)).map(|x| x.1) {
             return Some((calls, Cause { kind: "depends_on_type", says: w.clone(), may: String::new(), sure: Sure::Unknown, most: None }, place(at), more(at)));
         }
         if let Some((cause, at)) = d.calls.iter().find_map(|(g, at)| Some((m.asked(g)?, at))) { return Some((calls, cause, place(at), more(at))); }
-        for (g, at) in &d.calls {
+        for (g, at) in d.calls.iter().chain(&known) {
             let e = m.concrete(g).map_or_else(|| drafted.get(g).copied().unwrap_or(0), |k| m.all[k as usize]);
             if e & want != 0 && seen.insert(*g) { queue.push_back((*g, calls.clone(), more(at))); }
         }

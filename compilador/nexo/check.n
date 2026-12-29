@@ -393,6 +393,8 @@ pub struct Checker {
     pub Chosen: Map<Site, Chosen>;
     pub Spoken: Map<Site, I64>;
     pub Needs: List<Instance>;
+    // Lo que se llama desde un cuerpo genérico con closures que ya se conocen.
+    pub Given: List<Instance>;
     pub Operands: Map<Site, List<List<I64>>>;
     goals: List<Goal>;
     pub Broken: Map<I64, Bool>;
@@ -451,7 +453,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
