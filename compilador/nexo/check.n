@@ -29,6 +29,7 @@ pub mod loans;
 pub mod derive;
 pub mod dynamic;
 pub mod effects;
+pub mod exports;
 pub mod finish;
 pub mod foreign;
 pub mod frames;
@@ -479,6 +480,9 @@ pub struct Checker {
     pub Notes: notes.Notes;
     // Es una sesión de la consola: hay módulos que son una entrada.
     pub Cells: Bool;
+    // Es un módulo para Python (`check/exports.n`), y lo que publica.
+    pub Python: Bool;
+    pub Exports: List<exports.Chosen>;
 }
 
 // Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
@@ -519,7 +523,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked(), false, [], notes.NoNotes(), false);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked(), false, [], notes.NoNotes(), false, false, []);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -1067,9 +1071,21 @@ extend Checker {
         Drop(times.In(times.Names));
         edit self.LoadUsedStd(edit decls)?;
         collect.Collect(edit self, move decls)?;
+        if self.Python {
+            exports.Choose(edit self);
+        }
         edit self.DefaultValues()?;
+        // Python pide cada valor por defecto con una función, también si es un literal.
+        var asked = NewMap<I64, Bool>();
+        if self.Python {
+            for e in self.Defaults.Entries() {
+                if self.IsExported(e.Key.Fn) {
+                    edit asked.Set(e.Value, true);
+                }
+            }
+        }
         for k in 0..<self.Consts.Len() {
-            if IsLiteral(self.Consts[k].Value.Value) {
+            if IsLiteral(self.Consts[k].Value.Value) and not asked.Has(k) {
                 continue;
             }
             self.Consts[k].Func = self.Funcs.Len();
@@ -1146,6 +1162,14 @@ extend Checker {
         }
         return Ok(());
     }
+    // ¿La llama Python?
+    fn IsExported(self: view, f: view I64) -> Bool {
+        var out = false;
+        for x in self.Exports {
+            out = out or x.Fn == f;
+        }
+        return out;
+    }
     // Un valor por defecto es una constante sin nombre: no depende de quien llama.
     fn DefaultValues(self: edit) -> Result<(), Diag> {
         for f in 0..<self.Fns.Len() {
@@ -1155,7 +1179,7 @@ extend Checker {
                 match sig.Value.Params[i].Default {
                     None => {},
                     Some(d) => {
-                        if IsLiteral(d) {
+                        if IsLiteral(d) and not self.IsExported(f) {
                             continue;
                         }
                         let t = sig.Value.Params[i].Type;

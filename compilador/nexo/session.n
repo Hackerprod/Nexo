@@ -194,7 +194,7 @@ struct Built {
     again: List<String>;
 }
 
-fn Whole_(name: view String, text: view String, end: view I64, code: view String, msg: view String, help: view String) -> Bad {
+fn BadAt(name: view String, text: view String, end: view I64, code: view String, msg: view String, help: view String) -> Bad {
     let d = Diag(0, 0, U32(end), code, msg, None);
     return Bad([ir.Text(name, text, false)], [if help.IsEmpty() then d else d.With(help)]);
 }
@@ -621,7 +621,7 @@ extend Session {
             }
         };
         if not built.program.Foreign.IsEmpty() {
-            return Err(Whole_(name, text, 0, "NX-E0006", "la consola no llama a librerías de C", "ponlo en un archivo y ejecútalo con `nexo run`"));
+            return Err(BadAt(name, text, 0, "NX-E0006", "la consola no llama a librerías de C", "ponlo en un archivo y ejecútalo con `nexo run`"));
         }
         var ready = built.ready;
         var none: List<I64> = [];
@@ -631,7 +631,7 @@ extend Session {
         }
         for i in 0..<self.shapes.Len() {
             if self.shapes[i] != shapes[i] {
-                return Err(Whole_(name, text, 0, "NX-E0006", "esto cambiaría `{ready.names[i].Name}`, que ya tiene un valor", "declara otra vez el tipo, con otro nombre o con el mismo, y crea valores nuevos"));
+                return Err(BadAt(name, text, 0, "NX-E0006", "esto cambiaría `{ready.names[i].Name}`, que ya tiene un valor", "declara otra vez el tipo, con otro nombre o con el mismo, y crea valores nuevos"));
             }
         }
         // Si la entrada falla, sus sentencias se olvidan, y con ellas los tipos que solo aparecen ahí.
@@ -852,7 +852,7 @@ extend Session {
         let x = Checks(self, [Cell(name, text, false, [], self.Graph)], ask)?;
         return match x.body.Subject {
             Subject.Nothing => {
-                value: Err(Whole_(name, text, text.ByteLen(), "NX-E0002", "aquí va una expresión, sin `;` al final", ""));
+                value: Err(BadAt(name, text, text.ByteLen(), "NX-E0002", "aquí va una expresión, sin `;` al final", ""));
             },
             _ => {
                 value: Ok(x);

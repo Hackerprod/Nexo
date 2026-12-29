@@ -1,0 +1,149 @@
+// Lo que un programa publica para Python: sus funciones públicas, si sus tipos pueden cruzar. La lista de los tipos está en `package.python`.
+use package.ast.{Mode, Span};
+use package.diag.Diag;
+use package.ir;
+use package.ir.{Inst};
+use package.types;
+use package.types.{Cap, Ty};
+use super.{Checker, Item};
+use package.check;
+use package.check.hooks;
+
+// Una función que Python puede llamar. `Error`: la que da el texto de su error, si depende de su tipo; o -1.
+pub struct Chosen {
+    pub Name: String;
+    pub Fn: I64;
+    pub Error: I64;
+}
+
+// Las funciones públicas del archivo principal, también las que vuelve a publicar. Se llama en cuanto hay firmas: los errores salen con los demás.
+pub fn Choose(c: edit Checker) with no_io {
+    var all: List<Chosen> = [];
+    for e in c.Modules[check.Root].Items.Entries() {
+        match e.Value.Item {
+            Item.Fn(f) => {
+                if e.Value.Public.IsAll() {
+                    edit all.Push(Chosen(e.Key, f, -1));
+                }
+            },
+            _ => {}
+        }
+    }
+    edit all.SortBy(fn(x: view) {
+        return x.Fn;
+    });
+    for x in all {
+        match Exportable(edit c, x.Fn) {
+            Ok(_) => {},
+            Err(move e) => {
+                edit c.Fail(move e);
+            }
+        }
+    }
+    if all.IsEmpty() {
+        let e = Diag(c.Modules[check.Root].File, 0, 0, "NX-E1603", "este archivo no tiene ninguna función pública que llevar a Python", None);
+        edit c.Fail(e.With("pon `pub` delante de cada `fn` que quieras llamar desde Python"));
+    }
+    c.Exports = move all;
+}
+
+// El texto de los errores que tienen su propio `Format`. Los demás los escribe el C.
+pub fn Errors(c: edit Checker) with no_io {
+    for i in 0..<c.Exports.Len() {
+        let ret = c.Fns[c.Exports[i].Fn].Sig.Value.Ret;
+        if c.Types.Adt(ret) != c.Result {
+            continue;
+        }
+        let e = (c.Types.Args(ret))[1];
+        if e == types.Signed or e == types.Text {
+            continue;
+        }
+        var b = hooks.NewBuild(0, types.Unit, types.Text);
+        edit b.Param(e, false);
+        let s = edit b.Local(types.Text);
+        edit b.Do(Inst.Format(s, ir.At(0)));
+        edit b.Do(Inst.Drop(ir.At(0)));
+        edit b.Do(Inst.Ret(hooks.Num(s)));
+        edit c.Funcs.Push([(move b).Finish("Error.texto")]);
+        c.Exports[i].Error = c.Funcs.Len() - 1;
+    }
+}
+
+fn Exportable(c: edit Checker, f: view I64) -> Result<(), Diag> {
+    let sig = c.Fns[f].Sig;
+    let d = c.Fns[f].Decl;
+    let m = c.Fns[f].Module;
+    let name = d.Value.Name;
+    let quit = "si `{name.Name}` no es para Python, quítale el `pub`; si solo la usa otro código de Nexo, ponla en otro módulo";
+    if name.Name == "NexoError" {
+        return Err(Wrong(c, m, name.Span, "`NexoError` es en Python la excepción del módulo: la función necesita otro nombre"));
+    }
+    if d.Value.IsAsync {
+        return Err((Wrong(c, m, name.Span, "Python no puede llamar a una función `async`")).With(quit));
+    }
+    if d.Value.IsGen {
+        return Err((Wrong(c, m, name.Span, "Python no puede llamar a un generador")).With(quit));
+    }
+    if not d.Value.Generics.IsEmpty() {
+        return Err((Wrong(c, m, name.Span, "Python no puede llamar a una función genérica: no sabría con qué tipos")).With(quit));
+    }
+    for i in 0..<sig.Value.Params.Len() {
+        let p = sig.Value.Params[i];
+        let s = match d.Value.Params[i].Type {
+            Some(t) => {
+                value: t.Span;
+            },
+            None => {
+                value: d.Value.Params[i].Name.Span;
+            }
+        };
+        if p.Mode == Mode.Edit {
+            return Err((Wrong(c, m, s, "`{p.Name}` se pasa con `edit`, y Nexo no cambia los valores de Python")).With("devuelve el valor nuevo"));
+        }
+        if not Crosses(c, p.Type) {
+            return Err((Wrong(c, m, s, "`{c.Name(p.Type)}` no puede venir de Python")).With(quit));
+        }
+    }
+    let s = match d.Value.Ret {
+        Some(t) => {
+            value: t.Span;
+        },
+        None => {
+            value: name.Span;
+        }
+    };
+    var good = sig.Value.Ret;
+    if c.Types.Adt(good) == c.Result {
+        let args = c.Types.Args(good);
+        if not edit c.HasCap(args[1], Cap.Format) {
+            return Err((Wrong(c, m, s, "el error `{c.Name(args[1])}` no se puede escribir en la excepción de Python")).With("ponle `@derive(Format)`"));
+        }
+        good = args[0];
+    }
+    if good != types.Unit and not Crosses(c, good) {
+        return Err((Wrong(c, m, s, "`{c.Name(good)}` no puede ir a Python")).With(quit));
+    }
+    return Ok(());
+}
+
+fn Wrong(c: view Checker, m: view I64, s: view Span, what: view String) -> Diag {
+    return c.Diag(m, s, "NX-E1603", what);
+}
+
+fn Crosses(c: view Checker, t: view I64) -> Bool {
+    return match c.Types.All[t] {
+        Ty.Bool or Ty.Int(_) or Ty.F32 or Ty.F64 or Ty.String => {
+            value: true;
+        },
+        Ty.List(e) => {
+            value: Crosses(c, e);
+        },
+        // `None` dentro de otra `Option` no se distinguiría.
+        Ty.Adt(a, args) => {
+            value: a == c.Option and c.Types.Adt(args[0]) != c.Option and Crosses(c, args[0]);
+        },
+        _ => {
+            value: false;
+        }
+    };
+}

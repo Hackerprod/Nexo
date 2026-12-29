@@ -424,11 +424,11 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 219 funciones externas distintas, en 242 declaraciones.
+Hay 222 funciones externas distintas, en 245 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 127 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 130 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 16 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 53 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
@@ -486,6 +486,7 @@ Hay 219 funciones externas distintas, en 242 declaraciones.
 | `spot_call` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_commit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_copy` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_cut` | raw | Memoria | nada más | Atiende a Ctrl+C en la consola interactiva, para el compilador |
 | `spot_drop_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_enter` | raw | Memoria | nada más | Cambia la carpeta en que corre el compilador |
 | `spot_find` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
@@ -533,7 +534,9 @@ Hay 219 funciones externas distintas, en 242 declaraciones.
 | `spot_seat` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_see` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_show` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_shut` | raw | Memoria | nada más | Cierra lo que dejó abierto una entrada de la consola que falló, para el compilador |
 | `spot_sit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_spare` | raw | Memoria | nada más | Apunta un recurso que sigue abierto al fallar una entrada de la consola, para el compilador |
 | `spot_spent` | raw | Memoria | nada más | Cuenta lo que tarda cada parte de una compilación, para el compilador |
 | `spot_stop` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_stopping` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |

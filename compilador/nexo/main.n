@@ -23,6 +23,7 @@ mod naming;
 mod orders;
 mod parse;
 mod project;
+mod python;
 mod rename;
 mod repl;
 mod runtime;

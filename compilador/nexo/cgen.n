@@ -1,4 +1,4 @@
-// Generador nativo: de la IR a un único `.c` autocontenido. Es `src/cgen.rs`, sin las entradas de Python y de las pruebas.
+// Generador nativo: de la IR a un único `.c` autocontenido. Es `src/cgen.rs`.
 //
 // Cada función de Nexo es una función de C, cada local una variable y cada instrucción unas pocas sentencias; optimizar es trabajo del
 // compilador de C. Mover un valor vacía su origen, así que soltarlo después no hace nada y no hacen falta banderas.
@@ -9,7 +9,8 @@ pub mod flow;
 pub mod hot;
 mod inst;
 mod loops;
-mod types;
+mod python;
+pub mod types;
 pub mod units;
 use super.ir.{Func, Inst, IntKind, Loc, Num, Opnd, Program, TyDef, Value};
 use super.ir.Arg;
@@ -17,6 +18,7 @@ use extension package.cgen.fast.Gen;
 use extension package.cgen.hot.Gen;
 use extension package.cgen.inst.Gen;
 use extension package.cgen.types.Gen;
+use package.python.Module;
 use std.core;
 use std.math;
 use std.shared.Shared;
@@ -142,21 +144,26 @@ const always: List<String> = comptime ["nx_app_interrupt", "nx_drop_RawProcess",
 
 // Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
 pub fn Generate(p: view Program, core: view String, rest: view String) -> String with no_io {
-    return Write(p, core, rest, "", "", None, [], true);
+    return Write(p, core, rest, "", "", None, [], true, None);
+}
+
+// Un módulo de Python. `bridge`: `nx_python.h`.
+pub fn GeneratePython(p: view Program, core: view String, bridge: view String, rest: view String, m: view Module) -> String with no_io {
+    return Write(p, "#define NX_PYTHON\n#define NX_PY_NAME \"{m.Name}\"\n{core}{bridge}", rest, "", "", None, [], true, Some(m));
 }
 
 // Un ejecutable con varias entradas: la variable `NEXO_TEST` dice cuál. Sin `online` no abre conexiones.
 pub fn GenerateTests(p: view Program, core: view String, rest: view String, entries: view List<I64>, online: view Bool) -> String with no_io {
-    return Write(p, core, rest, "", "", None, entries, online);
+    return Write(p, core, rest, "", "", None, entries, online, None);
 }
 
 // Lo mismo, para un ejecutable que se puede cambiar en marcha. `id`: con qué nombre se encuentra lo que hace falta para eso. `runtime`: `nx_hot.h`.
 pub fn GenerateHot(p: view Program, core: view String, rest: view String, runtime: view String, id: view String) -> String with no_io {
-    return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))), [], true);
+    return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))), [], true, None);
 }
 
-fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, online: view Bool) -> String {
-    let q = Pieced(p, true, plan, entries);
+fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, online: view Bool, module: view Option<Module>) -> String {
+    let q = Pieced(p, true, plan, entries, module);
     // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
     var out = "#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n";
     if plan.IsSome() {
@@ -222,6 +229,10 @@ fn Write(p: view Program, core: view String, rest: view String, runtime: view St
         },
         None => {}
     }
+    if module.IsSome() {
+        edit out.Append(q.Entry);
+        return out;
+    }
     edit out.Append("static int nx_program(void){{{if plan.IsSome() then hot.Start else ""}{q.Entry}}}\n");
     return out;
 }
@@ -246,14 +257,21 @@ fn Small(i: view I64, f: view Func) -> Bool {
 
 // `quick`: si los bucles que cuentan llevan delante su copia rápida.
 pub fn PiecesOf(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>) -> Pieces with no_io {
-    return Pieced(p, quick, plan, []);
+    return Pieced(p, quick, plan, [], None);
 }
 
-fn Pieced(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>) -> Pieces {
+fn Pieced(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, module: view Option<Module>) -> Pieces {
     var g = New(p, quick);
     g.Hot = plan;
     let funcs = edit g.Functions(p);
     var entry = "";
+    match module {
+        Some(m) => {
+            let code = python.Write(edit g, p, m);
+            return edit g.Finish(p, funcs, code);
+        },
+        None => {}
+    }
     if entries.IsEmpty() {
         entry = edit g.Entry(p, p.Main);
     } else {
@@ -877,6 +895,18 @@ extend Gen {
         }
     }
 
+    pub fn ErrorText(self: edit, p: view Program, t: view I64, at: view String, to: view String) -> String with no_io {
+        return match p.Types[t] {
+            // Un código de la biblioteca se escribe con su explicación.
+            TyDef.Int(IntKind.I64) => {
+                value: "{{nx_str t={self.Funcs[p.Report]}({at});nx_sb_put({to},nx_str_p(&t),nx_str_n(&t));nx_str_drop(&t);}}";
+            },
+            _ => {
+                value: edit self.Format(p, t, at, to);
+            }
+        };
+    }
+
     // Llama a `f` y da el código de salida del programa.
     fn Entry(self: edit, p: view Program, f: view I64) -> String {
         let name = self.Funcs[f];
@@ -887,18 +917,13 @@ extend Gen {
                 var said = "";
                 if cases.Len() > 1 and not cases[1].Parts.IsEmpty() {
                     let t = cases[1].Parts[0];
-                    said = match p.Types[t] {
-                        // Un código de la biblioteca se escribe con su explicación.
-                        TyDef.Int(IntKind.I64) => {
-                            value: "{{nx_str t={self.Funcs[p.Report]}(r.u.v1.f0);nx_sb_put(&b,nx_str_p(&t),nx_str_n(&t));nx_str_drop(&t);}}";
-                        },
+                    said = edit self.ErrorText(p, t, "r.u.v1.f0", "&b");
+                    match p.Types[t] {
                         TyDef.String => {
-                            value: "{edit self.Format(p, t, "r.u.v1.f0", "&b")}nx_str_drop(&r.u.v1.f0);";
+                            edit said.Append("nx_str_drop(&r.u.v1.f0);");
                         },
-                        _ => {
-                            value: edit self.Format(p, t, "r.u.v1.f0", "&b");
-                        }
-                    };
+                        _ => {}
+                    }
                     finish = match p.Types[t] {
                         TyDef.Int(IntKind.I64) => {
                             value: "{{int s=r.tag?nx_app_finish(r.u.v1.f0):-1;if(s>=0)return s;}}";

@@ -15,6 +15,7 @@ use package.check.{CapMode, Checker, Conf, Instance, Item, Nones, Prelude};
 use package.check.derive;
 use package.check.dynamic;
 use package.check.effects;
+use package.check.exports;
 use package.check.effects.{Node, Promise, Where};
 use package.check.frames;
 use package.check.hooks;
@@ -43,6 +44,9 @@ pub fn Finish(c: edit Checker, want: view check.Want) -> Result<(), Diag> with n
     }
     if c.Errors.IsEmpty() {
         Specs(edit c);
+    }
+    if c.Python and c.Errors.IsEmpty() {
+        exports.Errors(edit c);
     }
     if want == check.Want.Tests and c.Errors.IsEmpty() {
         FindTests(edit c);

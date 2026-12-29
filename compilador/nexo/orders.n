@@ -17,6 +17,7 @@ use package.load.Bad;
 use package.lock;
 use package.project;
 use package.project.JoinPath;
+use package.python;
 use package.repl;
 use package.runtime;
 use package.times;
@@ -676,6 +677,9 @@ fn Build(args: view List<String>) -> I64 {
             return c;
         }
     };
+    if o.Shared {
+        return Python(asked, o, emit, json);
+    }
     match Loaded(asked.Path, false, true) {
         Or.End(c) => {
             return c;
@@ -721,4 +725,81 @@ fn Build(args: view List<String>) -> I64 {
             }
         }
     }
+}
+
+// `nexo build --python`: el módulo y, a su lado, el `.pyi` con sus firmas.
+fn Python(asked: view Asked, given: view toolchain.Options, emit: view Bool, json: view Bool) -> I64 {
+    var o = given;
+    // De `-o` valen la carpeta y el nombre. La terminación es la que Python busca.
+    let own = if asked.Name.IsEmpty() then project.NameOf(project.Bare(asked.Path)) else asked.Name;
+    let path = if o.Output.IsEmpty() then (if asked.Name.IsEmpty() then project.Bare(asked.Path) else JoinPath(asked.Dir, own)) else if fs.IsDir(o.Output) then JoinPath(o.Output, own) else o.Output;
+    let file = project.NameOf(path);
+    var name = file;
+    for e in [".abi3.so", ".so", ".pyd", ".c"] {
+        if name == file {
+            name = file.RemoveSuffix(e);
+        }
+    }
+    let why = python.BadModule(name);
+    if not why.IsEmpty() {
+        return Failed(why);
+    }
+    let text = match TextOf(asked.Path) {
+        Or.Go(t) => {
+            value: t;
+        },
+        Or.End(c) => {
+            return c;
+        }
+    };
+    match lock.Settled(asked.Path) {
+        Ok(_) => {},
+        Err(e) => {
+            return Report(load.Alone(e), json);
+        }
+    }
+    let made = match python.Compile(asked.Path, text, name) {
+        Ok(m) => {
+            value: m;
+        },
+        Err(bad) => {
+            return Report(bad, json);
+        }
+    };
+    var p = made.Program;
+    p.Files = toolchain.Rename(p.Files, o.Names);
+    let code = cgen.GeneratePython(p, runtime.Core(), runtime.Python(), runtime.Rest(), made.Module);
+    if emit {
+        if o.Output.IsEmpty() {
+            console.Print(code).Or(());
+            return 0;
+        }
+        return match fs.WriteText(o.Output, code) {
+            Ok(_) => {
+                value: 0;
+            },
+            Err(e) => {
+                value: Failed(app.Describe(e));
+            }
+        };
+    }
+    let near = path.RemoveSuffix(file);
+    o.Output = "{near}{name}.{if env.IsWindows() then "pyd" else "abi3.so"}";
+    o.Links = p.Links;
+    match toolchain.Build(code, o) {
+        Ok(_) => {},
+        Err(e) => {
+            return Failed(e);
+        }
+    }
+    let stub = "{near}{name}.pyi";
+    match fs.WriteText(stub, made.Module.Stub(p)) {
+        Ok(_) => {},
+        Err(e) => {
+            return Failed("no puedo escribir {stub}: {app.Describe(e)}");
+        }
+    }
+    let list = [files.Near(o.Output), files.Near(stub)];
+    Print(if json then made.Module.Json(p, list) else "módulo `{name}` para Python: {list[0]} y {list[1]}");
+    return 0;
 }

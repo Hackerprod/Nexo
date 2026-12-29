@@ -1,0 +1,178 @@
+// Módulo de Python: por cada función exportada, la de C que convierte los argumentos, la llama y convierte el resultado. Lo que no depende del
+// programa está en `rt/nx_python.h`. Es `src/cgen/python.rs`.
+use package.ir.{IntKind, Program, TyDef};
+use package.python;
+use package.python.{Export, IsByte, Module};
+use super.{CString, Gen, IntLiteral};
+use extension package.cgen.Gen;
+use extension package.cgen.types.Gen;
+
+// Las funciones de conversión ya escritas, por tipo y sentido.
+struct Bridge {
+    done: Map<String, Bool>;
+    code: String;
+}
+
+pub fn Write(g: edit Gen, p: view Program, m: view Module) -> String with no_io {
+    var b = Bridge(NewMap(), "");
+    var out = "";
+    var table = "";
+    for i in 0..<m.Exports.Len() {
+        let e = m.Exports[i];
+        edit out.Append(Function(edit g, p, edit b, i, e));
+        edit table.Append("{{{CString(e.Name)},(void*)nxp_{i},NX_PY_CALL,{CString(m.Text(p, e))}}},");
+    }
+    let doc = if m.Doc.IsEmpty() then "0" else CString(m.Doc);
+    return "{b.code}{out}static nx_py_method nx_py_methods[]={{{table}{{0,0,0,0}}}};\nstatic nx_py_def nx_py_module={{1,0,0,0,0,{CString(m.Name)},{doc},0,nx_py_methods,0,0,0,0}};\nNX_PY_EXPORT PyObject* PyInit_{m.Name}(void);\nNX_PY_EXPORT PyObject* PyInit_{m.Name}(void){{return nx_py_load(&nx_py_module,NX_CALLER());}}\n";
+}
+
+fn Function(g: edit Gen, p: view Program, b: edit Bridge, i: view I64, e: view Export) -> String {
+    let ret = p.Funcs[e.Func].Ret;
+    let good = python.Inner(p, ret, "Result");
+    let n = e.Params.Len();
+    var vars = "";
+    var take = "";
+    var fill = "";
+    var list = "";
+    var after = "";
+    var end = "";
+    var keys = "";
+    var optional = "";
+    for k in 0..<n {
+        let l = p.Funcs[e.Func].Locals[k];
+        let x = "x{k}";
+        edit vars.Append("{g.Names[l.Type]} {x}={{0}};");
+        edit take.Append("w.name={CString(e.Params[k].Name)};if(v[{k}]&&!{In(edit g, p, edit b, l.Type, "v[{k}]", "&{x}", "&w")})goto end;");
+        let d = e.Params[k].Default;
+        if d >= 0 {
+            edit fill.Append("if(!v[{k}]){x}={g.Funcs[d]}();");
+        }
+        edit optional.Append(if d >= 0 then "1" else "0");
+        if k > 0 {
+            edit list.Append(",");
+        }
+        if l.IsRef {
+            edit list.Append("&{x}");
+        } else {
+            edit after.Append(g.Cleared(p, l.Type, x));
+            edit list.Append(x);
+        }
+        edit end.Append(edit g.Dropped(p, l.Type, x));
+        edit keys.Append("{CString(e.Params[k].Name)},");
+    }
+    // El texto del error se hace aún dentro de Nexo: puede ser código del programa.
+    var error = "";
+    match p.Types[ret] {
+        TyDef.Enum(_, cases, _) => {
+            if good >= 0 {
+                error = if e.Error >= 0 then "nx_str s={g.Funcs[e.Error]}(r.u.v1.f0);r.tag=NX_VACIO;nx_sb_put(&m,nx_str_p(&s),nx_str_n(&s));nx_str_drop(&s);" else edit g.ErrorText(p, cases[1].Parts[0], "r.u.v1.f0", "&m");
+            }
+        },
+        _ => {}
+    }
+    let bad = if good >= 0 then "if(r.tag==1){{failed=1;{error}}}" else "";
+    let t = if good >= 0 then good else ret;
+    let give = match p.Types[t] {
+        TyDef.Unit => {
+            value: "nx_py_none()";
+        },
+        _ => {
+            value: Out(edit g, p, edit b, t, if good >= 0 then "r.u.v0.f0" else "r");
+        }
+    };
+    edit end.Append(edit g.Dropped(p, ret, "r"));
+    return "static PyObject* nxp_{i}(PyObject* self,PyObject*const* a,Py_ssize_t n,PyObject* names){{\n static const char*const keys[]={{{keys}0}};PyObject *v[{if n > 0 then n else 1}]={{0}},*out=0;nx_py_at w={{{CString(e.Name)},0,0,0}};nx_py_call call;nx_bool failed=0,fine;nx_sb m={{0}};{g.Names[ret]} r={{0}};{vars}\n if(!nx_py_args(w.fn,keys,\"{optional}\",{n},a,n,names,v))return 0;\n {take}\n nx_py_enter(&call);{fill}r={g.Funcs[e.Func]}({list});{after}{bad}fine=nx_py_leave(&call);\n if(!fine)nx_free(m.b);else if(failed)out=nx_py_raise(&m);else out={give};\n end:{end}return out;\n}}\n";
+}
+
+// Expresión de C: convierte el objeto `o` en el valor al que apunta `to`. 0 si no puede.
+fn In(g: edit Gen, p: view Program, b: edit Bridge, t: view I64, o: view String, to: view String, w: view String) -> String {
+    let by = match p.Types[t] {
+        TyDef.Bool => {
+            value: "nx_py_bool_in";
+        },
+        TyDef.F32 => {
+            value: "nx_py_f32_in";
+        },
+        TyDef.F64 => {
+            value: "nx_py_f64_in";
+        },
+        TyDef.String => {
+            value: "nx_py_text_in";
+        },
+        TyDef.List(e) => {
+            value: if IsByte(p, e) then "nx_py_bytes_in" else "";
+        },
+        _ => {
+            value: "";
+        }
+    };
+    if not by.IsEmpty() {
+        return "{by}({o},{to},{w})";
+    }
+    Helper(edit g, p, edit b, t, true);
+    return "nxi_{t}({o},{to},{w})";
+}
+
+// Expresión de C: un objeto nuevo con el valor de `x`, o 0 y la excepción puesta.
+fn Out(g: edit Gen, p: view Program, b: edit Bridge, t: view I64, x: view String) -> String {
+    match p.Types[t] {
+        TyDef.Bool => {
+            return "PyBool_FromLong({x})";
+        },
+        TyDef.Int(IntKind.U64) => {
+            return "PyLong_FromUnsignedLongLong({x})";
+        },
+        TyDef.Int(_) => {
+            return "PyLong_FromLongLong({x})";
+        },
+        TyDef.F32 or TyDef.F64 => {
+            return "PyFloat_FromDouble({x})";
+        },
+        TyDef.String => {
+            return "nx_py_text_out(&{x})";
+        },
+        TyDef.List(e) => {
+            if IsByte(p, e) {
+                return "PyBytes_FromStringAndSize((const char*){x}.p,{x}.n)";
+            }
+        },
+        _ => {}
+    }
+    Helper(edit g, p, edit b, t, false);
+    return "nxo_{t}(&{x})";
+}
+
+fn Helper(g: edit Gen, p: view Program, b: edit Bridge, t: view I64, enters: view Bool) {
+    let key = "{if enters then "i" else "o"}{t}";
+    if b.done.Has(key) {
+        return;
+    }
+    edit b.done.Set(key, true);
+    let c = g.Names[t];
+    var body = "";
+    match p.Types[t] {
+        TyDef.Int(k) => {
+            body = "nx_i64 x;if(!nx_py_int_in(o,{IntLiteral(IntKind.I64, k.Min())},UINT64_C({k.Max().Text()}),&x,w,\"{k.Name()}\"))return 0;*to=({c})x;return 1;";
+        },
+        TyDef.List(e) => {
+            let item = g.Names[e];
+            if enters {
+                let drop = edit g.Dropped(p, e, "x");
+                let each = In(edit g, p, edit b, e, "i", "&x", "&z");
+                body = "nx_py_at z={{w->fn,w->name,w,0}};if(!nx_py_is_list(o))return nx_py_wrong(o,w,\"list\",\"; conviértelo con list(x)\");for(;z.index<PySequence_Size(o);z.index++){{{item} x={{0}};int ok;PyObject* i=PySequence_GetItem(o,z.index);if(!i)return 0;ok={each};Py_DecRef(i);if(!ok){{{drop}return 0;}}if(to->n==to->c)to->p=({item}*)nx_array_grow(to->p,&to->c,sizeof x);to->p[to->n++]=x;}}return !PyErr_Occurred();";
+            } else {
+                body = "Py_ssize_t i;PyObject* l=PyList_New(x->n);if(!l)return 0;for(i=0;i<x->n;i++){{PyObject* o={Out(edit g, p, edit b, e, "x->p[i]")};if(!o||PyList_SetItem(l,i,o)){{Py_DecRef(l);return 0;}}}}return l;";
+            }
+        },
+        _ => {
+            let some = python.Inner(p, t, "Option");
+            if enters {
+                body = "if(o==nx_py_None){{to->tag=0;return 1;}}to->tag=1;return {In(edit g, p, edit b, some, "o", "&to->u.v1.f0", "w")};";
+            } else {
+                body = "return x->tag==1?{Out(edit g, p, edit b, some, "x->u.v1.f0")}:nx_py_none();";
+            }
+        }
+    }
+    // Las que usa ya están escritas: un tipo no se contiene a sí mismo.
+    edit b.code.Append(if enters then "static int nxi_{t}(PyObject* o,{c}* to,nx_py_at* w){{{body}}}\n" else "static PyObject* nxo_{t}(const {c}* x){{{body}}}\n");
+}

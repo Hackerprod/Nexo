@@ -1,0 +1,239 @@
+// `nexo build --python`: qué funciones ve Python, con qué tipos, y el `.pyi` que las describe.
+//
+// | Nexo                 | Python                                                      |
+// |----------------------|-------------------------------------------------------------|
+// | `Bool`, enteros      | `bool`, `int`; fuera de rango, `OverflowError`              |
+// | `F64`, `F32`         | `float`                                                     |
+// | `String`             | `str`                                                       |
+// | `List<U8>`           | `bytes`, o una `memoryview` sobre un `bytes`                |
+// | `List<T>`            | `list`; al entrar vale también una `tuple`                  |
+// | `Option<T>`          | `T` o `None`                                                |
+// | `Result<T, E>`       | `T`; un `Err` lanza la excepción `NexoError` del módulo     |
+//
+// Todo se copia al cruzar. Qué funciones se eligen lo dice `check/exports.n`; la parte de C está en `cgen/python.n` y `rt/nx_python.h`.
+use package.ast.Mode;
+use package.cgen.types.ShortName;
+use package.check.{Instance, Joined, Moment, Want};
+use package.diag.Quote;
+use package.docs;
+use package.ir;
+use package.ir.{Inst, IntKind, Opnd, Program, TyDef, Value};
+use package.load;
+use package.load.Bad;
+
+// Una función que Python puede llamar. `Error`: la que da el texto de su error, si depende de su tipo; o -1.
+pub struct Export {
+    pub Name: String;
+    pub Func: I64;
+    pub Params: List<Param>;
+    pub Error: I64;
+    pub Signature: String;
+    pub Doc: String;
+}
+
+// `Default`: la función que da su valor por defecto, o -1.
+pub struct Param {
+    pub Name: String;
+    pub Default: I64;
+}
+
+pub struct Module {
+    pub Name: String;
+    pub Doc: String;
+    pub Exports: List<Export>;
+}
+
+pub struct Made {
+    pub Program: Program;
+    pub Module: Module;
+}
+
+const keywords: List<String> = comptime ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"];
+
+// Como manda PEP 8, un nombre que en Python es una palabra reservada lleva `_` detrás.
+fn NameOf(n: view String) -> String {
+    return if keywords.Contains(n) then "{n}_" else n;
+}
+
+// Por qué no puede llamarse así un módulo de Python. Vacío: puede.
+pub fn BadModule(n: view String) -> String with no_io {
+    var good = not n.IsEmpty() and not (n.ByteAt(0) >= 48 and n.ByteAt(0) <= 57) and not keywords.Contains(n);
+    for i in 0..<n.ByteLen() {
+        let c = n.ByteAt(i);
+        good = good and (c == 95 or c >= 48 and c <= 57 or c >= 65 and c <= 90 or c >= 97 and c <= 122);
+    }
+    return if good then "" else "Python no puede importar un módulo que se llame `{n}`: usa letras sin acentos, números y `_`. Elige otro nombre con `-o`";
+}
+
+// Compila `path` como módulo: exporta las funciones públicas de su archivo principal.
+pub fn Compile(path: view String, text: view String, module: view String) -> Result<Made, Bad> with unrestricted {
+    var c = load.New();
+    c.Python = true;
+    let p = load.Done(edit c, path, text, Want.Check)?;
+    var all: List<Export> = [];
+    for x in c.Exports {
+        let said = docs.OfFunction(c, x.Fn);
+        var params: List<Param> = [];
+        let sig = c.Fns[x.Fn].Sig;
+        for i in 0..<sig.Value.Params.Len() {
+            let k = c.Defaults.GetOr(Moment(x.Fn, i), -1);
+            edit params.Push(Param(NameOf(sig.Value.Params[i].Name), if k < 0 then -1 else c.Consts[k].Func));
+        }
+        edit all.Push(Export(NameOf(x.Name), c.Instances.GetOr(Instance(x.Fn, []), -1), params, x.Error, said[0], said[1]));
+    }
+    return Ok(Made(p, Module(module, docs.Intro(c), all)));
+}
+
+// `x` dentro de `Option<x>` o de `Result<x, _>`, o -1.
+pub fn Inner(p: view Program, t: view I64, of: view String) -> I64 with no_io {
+    match p.Types[t] {
+        TyDef.Enum(name, cases, _) => {
+            if ShortName(name) == of {
+                let parts = cases[if of == "Option" then 1 else 0].Parts;
+                return if parts.IsEmpty() then -1 else parts[0];
+            }
+        },
+        _ => {}
+    }
+    return -1;
+}
+
+// El valor por defecto escrito en Python; `...` si no es uno sencillo.
+fn DefaultOf(p: view Program, f: view I64) -> String {
+    let code = p.Funcs[f].Code;
+    if code.Len() == 1 {
+        match code[0] {
+            Inst.Ret(Opnd.Const(c)) => {
+                return match c {
+                    Value.Bool(b) => {
+                        value: if b then "True" else "False";
+                    },
+                    Value.Int(v) => {
+                        value: v.Text();
+                    },
+                    Value.Float(v) => {
+                        value: if v - v == 0.0 then "{v}" else "...";
+                    },
+                    Value.Str(s) => {
+                        value: Quote(s);
+                    },
+                    _ => {
+                        value: "...";
+                    }
+                };
+            },
+            _ => {}
+        }
+    } else if code.Len() == 2 {
+        match code[0] {
+            Inst.MakeEnum(_, 0, _) => {
+                return "None";
+            },
+            _ => {}
+        }
+    }
+    return "...";
+}
+
+fn ParamsOf(p: view Program, e: view Export, typed: view Bool) -> String {
+    var out: List<String> = [];
+    for i in 0..<e.Params.Len() {
+        var s = e.Params[i].Name;
+        if typed {
+            edit s.Append(": {Hint(p, p.Funcs[e.Func].Locals[i].Type, true)}");
+        }
+        if e.Params[i].Default >= 0 {
+            edit s.Append("{if typed then " = " else "="}{DefaultOf(p, e.Params[i].Default)}");
+        }
+        edit out.Push(s);
+    }
+    return Joined(out, ", ");
+}
+
+fn About(e: view Export) -> String {
+    return if e.Doc.IsEmpty() then "En Nexo: {e.Signature}" else "{e.Doc}\n\nEn Nexo: {e.Signature}";
+}
+
+// El tipo en Python. `enters`: lo que se acepta, que es más de lo que se da.
+fn Hint(p: view Program, t: view I64, enters: view Bool) -> String {
+    let some = Inner(p, t, "Option");
+    if some >= 0 {
+        return "{Hint(p, some, enters)} | None";
+    }
+    return match p.Types[t] {
+        TyDef.Unit => {
+            value: "None";
+        },
+        TyDef.Bool => {
+            value: "bool";
+        },
+        TyDef.Int(_) => {
+            value: "int";
+        },
+        TyDef.F32 or TyDef.F64 => {
+            value: "float";
+        },
+        TyDef.List(e) => {
+            let x = Hint(p, e, enters);
+            value: if IsByte(p, e) then (if enters then "bytes | memoryview" else "bytes") else if enters then "list[{x}] | tuple[{x}, ...]" else "list[{x}]";
+        },
+        _ => {
+            value: "str";
+        }
+    };
+}
+
+pub fn IsByte(p: view Program, t: view I64) -> Bool with no_io {
+    return match p.Types[t] {
+        TyDef.Int(IntKind.U8) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn DocString(s: view String, by: view String) -> String {
+    let text = s.Replace("\\", "\\\\").Replace("\"\"\"", "\\\"\\\"\\\"").Replace("\n", "\n{by}").Replace("\n{by}\n", "\n\n");
+    return "\"\"\"{text}\"\"\"";
+}
+
+extend Module {
+    // Lo que enseña `help(modulo.Funcion)`. La primera parte es la firma, como la lee `inspect`.
+    pub fn Text(self: view, p: view Program, e: view Export) -> String with no_io {
+        return "{e.Name}({ParamsOf(p, e, false)})\n--\n\n{About(e)}";
+    }
+
+    // El `.pyi`: las firmas para editores, `mypy` y agentes.
+    pub fn Stub(self: view, p: view Program) -> String with no_io {
+        var out = "# Lo escribe `nexo build --python`. No lo cambies a mano.\n";
+        if not self.Doc.IsEmpty() {
+            edit out.Append("{DocString("{self.Doc}\n", "")}\n");
+        }
+        edit out.Append("\nclass NexoError(Exception):\n    \"\"\"Una función de Nexo devolvió `Err`.\"\"\"\n");
+        for e in self.Exports {
+            edit out.Append("\ndef {e.Name}({ParamsOf(p, e, true)}) -> {Gives(p, e)}:\n    {DocString("{About(e)}\n", "    ")}\n");
+        }
+        return out;
+    }
+
+    pub fn Json(self: view, p: view Program, files: view List<String>) -> String with no_io {
+        var names: List<String> = [];
+        for f in files {
+            edit names.Push(Quote(f));
+        }
+        var all: List<String> = [];
+        for e in self.Exports {
+            let raises = if Inner(p, p.Funcs[e.Func].Ret, "Result") >= 0 then "\"NexoError\"" else "null";
+            edit all.Push("{{\"name\":{Quote(e.Name)},\"params\":{Quote(ParamsOf(p, e, true))},\"returns\":{Quote(Gives(p, e))},\"raises\":{raises},\"nexo\":{Quote(e.Signature)}}}");
+        }
+        return "{{\"module\":{Quote(self.Name)},\"files\":[{Joined(names, ",")}],\"functions\":[{Joined(all, ",")}]}}";
+    }
+}
+
+fn Gives(p: view Program, e: view Export) -> String {
+    let ret = p.Funcs[e.Func].Ret;
+    let good = Inner(p, ret, "Result");
+    return Hint(p, if good < 0 then ret else good, false);
+}
