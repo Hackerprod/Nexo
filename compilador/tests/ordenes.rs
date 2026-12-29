@@ -291,3 +291,21 @@ fn Main() {
     assert_eq!(said(Command::new("sh").current_dir(&dir).args(["-c", "ulimit -v 49152; ./x"])), (0, out.into(), String::new()));
     assert!(nexo(&dir, &["run", "main.n"]).1.starts_with("Ok(()) [1, 2, 3] false\n"));
 }
+
+/// De qué código salió, sin que importe desde dónde se pregunta (issue 72).
+#[test]
+fn the_revision_goes_inside() {
+    let dir = folder("revision", &[]);
+    let short = (0, format!("nexo {}\n", env!("CARGO_PKG_VERSION")), String::new());
+    assert_eq!(nexo(&dir, &["version"]), short);
+    assert_eq!(nexo(&dir, &["--version"]), short);
+    let (code, out, _) = nexo(&dir, &["version", "--verbose"]);
+    let lines: Vec<_> = out.lines().collect();
+    assert!(code == 0 && lines.len() == 3 && format!("{}\n", lines[0]) == short.1, "{out}");
+    let revision = lines[1].strip_prefix("revisión: ").unwrap();
+    assert!(revision == "desconocida" || std::env::var("NEXO_REVISION").is_ok() || revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()), "{out}");
+    assert!(["no", "sí", "no se sabe"].map(|x| format!("cambios sin guardar: {x}")).contains(&lines[2].to_owned()), "{out}");
+    let (code, json, _) = nexo(&dir, &["version", "--json"]);
+    assert!(code == 0 && json.contains(&if revision == "desconocida" { "\"revision\":null".into() } else { format!("\"revision\":\"{revision}\"") }), "{json}");
+    assert_eq!(nexo(&dir, &["version", "--otra"]).0, 2);
+}

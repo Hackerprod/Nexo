@@ -43,7 +43,9 @@ Nexo
         --all          también lo privado
         --json         para otro programa
   nexo lock [--check]                   fija las versiones de las dependencias, o mira si han cambiado
-  nexo version
+  nexo version                          la versión
+        --verbose      además, de qué revisión del código se compiló, y si llevaba cambios
+        --json         lo mismo, para otro programa
 
   nexo help build                       la ayuda de una sola orden; también `nexo build --help`
 
@@ -109,6 +111,22 @@ fn program(arg: Option<&str>, order: &str, json: bool) -> Result<(String, Option
     };
     let (root, name) = package::main_file(&dir).map_err(|e| diag::report(&e, json))?;
     Ok((root.to_string_lossy().into_owned(), Some((dir, name))))
+}
+
+/// `nexo version`. La revisión la apunta `build.rs` al compilar.
+fn version(args: &[String]) -> u8 {
+    let (number, revision, dirty) = (env!("CARGO_PKG_VERSION"), env!("NEXO_BUILT_FROM"), env!("NEXO_BUILT_DIRTY"));
+    let known = revision != "unknown";
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => println!("nexo {number}"),
+        ["--verbose"] => {
+            println!("nexo {number}\nrevisión: {}", if known { revision } else { "desconocida" });
+            println!("cambios sin guardar: {}", match dirty { "no" => "no", "yes" => "sí", _ => "no se sabe" });
+        }
+        ["--json"] => println!("{{\"version\":{},\"revision\":{},\"dirty\":{}}}", diag::quote(number), if known { diag::quote(revision) } else { "null".into() }, match dirty { "no" => "false", "yes" => "true", _ => "null" }),
+        _ => { eprintln!("uso: nexo version [--verbose | --json]"); return 2; }
+    }
+    0
 }
 
 /// `nexo lock`: vuelve a fijar las dependencias, o mira si han cambiado.
@@ -370,7 +388,7 @@ fn order() -> u8 {
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
     if asks_help(cmd, &args[1..]) { print!("{}", help(cmd)); return 0; }
     match cmd.as_str() {
-        "version" | "--version" => { println!("nexo {}", env!("CARGO_PKG_VERSION")); 0 }
+        "version" | "--version" => version(&args[1..]),
         "help" | "--help" | "-h" => match args.get(1) {
             Some(x) if help(x).is_empty() => { eprintln!("no hay ninguna orden `{x}`\n\n{HELP}"); 2 }
             x => { print!("{}", x.map_or(HELP.to_owned(), |x| help(x))); 0 }
