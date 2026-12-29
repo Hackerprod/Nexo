@@ -1,0 +1,1433 @@
+// `nexo doc`: lo que publica un programa, una librería o `std`, con sus firmas, sus contratos y los comentarios que lleva encima cada
+// declaración: `src/docs.rs`.
+//
+// Sale del programa ya comprobado: el comprobador dice qué es cada nombre, y el texto con la forma de `nexo fmt`, cómo está escrito. No escribe
+// ningún archivo, tampoco `nexo.lock`.
+use package.ast.{AdtBody, Decl, Field, FnDecl, Ident, JsonField, Mode, Span, Type, TypeKind, UseItem, Vis};
+use package.check;
+use package.check.{Checker, Item};
+use package.diag;
+use package.diag.{Diag, Quote};
+use package.fmt;
+use package.ir;
+use package.lex;
+use package.lex.{Tok, Token};
+use package.load;
+use package.load.Bad;
+use package.parse;
+use package.project;
+use package.project.JoinPath;
+use std.app;
+use std.console.PrintError;
+use std.fs;
+use std.shared.Shared;
+use std.text;
+
+const usage: String = comptime "uso: nexo doc [archivo.n, carpeta, std.modulo o dependencia] [Nombre] [--all] [--json]";
+
+// Lo que el lenguaje da sin declararlo en ningún sitio: su firma y qué hace. Se enseña con `std.prelude`.
+const language: List<List<String>> = comptime [
+    ["fn Print<T: Format>(x: view T)", "Escribe el valor y un salto de línea."],
+    ["fn AssertEq<T: PartialEq>(a: view T, b: view T)", "Para el programa si no son iguales, y dice cuánto valen."],
+    ["fn Fail(message: view String)", "Para el programa con ese mensaje. No vuelve."],
+    ["fn Drop<T>(x: move T)", "Cierra o suelta el valor ahora, sin esperar al final del bloque."],
+    ["fn Len<T>(xs: view List<T>) -> I64", "Cuántos elementos hay."],
+    ["fn Push<T>(xs: edit List<T>, x: move T)", "Añade al final."],
+    ["fn Pop<T>(xs: edit List<T>) -> Option<T>", "Quita el último y lo da."],
+    ["fn Swap<T>(xs: edit List<T>, i: view I64, j: view I64)", "Cambia de sitio dos elementos, sin copiarlos."],
+    ["fn Replace<T>(place: edit T, new: move T) -> T", "Pone `new` en su sitio y da lo que había."],
+    ["fn Next<T: Iterator>(it: edit T) -> Option<T.Item>", "El siguiente de un generador o de un `Iterator`."],
+    ["fn HashOf<T: Hash>(x: view T) -> U64", "El número con que se busca en un mapa."]
+];
+
+struct Given {
+    name: String;
+    mode: String;
+    type_: Option<String>;
+    default: Option<String>;
+}
+
+struct Function {
+    params: List<Given>;
+    returns: String;
+    contract: Option<List<String>>;
+}
+
+// `@json(…)` de un campo: lo escrito, y su nombre ahí si no se deja fuera.
+struct Json {
+    written: String;
+    name: Option<String>;
+}
+
+struct At {
+    file: String;
+    line: I64;
+}
+
+struct Entry {
+    kind: String;
+    name: String;
+    path: String;
+    signature: String;
+    doc: String;
+    derives: List<String>;
+    json: Option<Json>;
+    // De dónde viene, si se vuelve a publicar.
+    from_: Option<String>;
+    // Lo que hay que escribir para usarlo, si no basta con su nombre.
+    activate: Option<String>;
+    function: Option<Function>;
+    members: List<Entry>;
+    // Un struct con campos que no se enseñan.
+    hidden: Bool;
+    at: Option<At>;
+}
+
+struct Module {
+    name: String;
+    file: String;
+    doc: String;
+    items: List<Entry>;
+}
+
+fn NewEntry(kind: view String, name: view String, path: view String, signature: view String, doc: view String) -> Entry {
+    return Entry(kind, name, path, signature, doc, [], None, None, None, None, [], false, None);
+}
+
+fn Say(s: view String) {
+    PrintError(s).Or(());
+}
+
+pub fn Doc(args: view List<String>) -> I64 with unrestricted {
+    var all = false;
+    var json = false;
+    var what: List<String> = [];
+    for a in args {
+        if a == "--all" {
+            all = true;
+        } else if a == "--json" {
+            json = true;
+        } else if a.StartsWith("-") or what.Len() == 2 {
+            Say(usage);
+            return 2;
+        } else {
+            edit what.Push(a);
+        }
+    }
+    let target = match Find(what) {
+        Ok(t) => {
+            value: t;
+        },
+        Err(Trouble.Said(m)) => {
+            Say(m);
+            return 2;
+        },
+        Err(Trouble.Errors(bad)) => {
+            return package.orders.Report(bad, json);
+        }
+    };
+    let modules = match target.Modules(all) {
+        Ok(m) => {
+            value: m;
+        },
+        Err(bad) => {
+            return package.orders.Report(bad, json);
+        }
+    };
+    let whole = target.rest.IsEmpty();
+    let found = Select(modules, target.name, target.rest);
+    if found.IsEmpty() {
+        return Missing(target, modules, all);
+    }
+    if json {
+        var parts: List<String> = [];
+        for m in found {
+            edit parts.Push(m.Json());
+        }
+        Print("{{\"name\":{Quote(target.name)},\"version\":{OrNull(target.version)},\"modules\":[{text.Join(parts, ",")}]}}");
+        return 0;
+    }
+    if whole and target.name == "std" {
+        Overview(found);
+        return 0;
+    }
+    var out = "";
+    if whole {
+        edit out.Append(target.title);
+        match target.version {
+            Some(v) => {
+                edit out.Append(" {v}");
+            },
+            None => {}
+        }
+        edit out.Append("\n");
+    }
+    var any = false;
+    for m in found {
+        m.Text(edit out, whole and found.Len() == 1);
+        any = any or not m.items.IsEmpty();
+    }
+    Print(out.RemoveSuffix("\n"));
+    if whole and not any {
+        Print("\nNo publica nada. Con `--all` se enseña también lo privado.");
+    }
+    return 0;
+}
+
+fn Missing(target: view Target, modules: view List<Module>, all: view Bool) -> I64 {
+    var private = false;
+    if not all {
+        match target.Modules(true) {
+            Ok(m) => {
+                private = not Select(m, target.name, target.rest).IsEmpty();
+            },
+            Err(_) => {}
+        }
+    }
+    Say("error: {target.title} no publica `{text.Join(target.rest, ".")}`{if private then ", que es privado; con `--all` se enseña" else ""}");
+    let near = Near(modules, target.rest[target.rest.Len() - 1]);
+    if not private and not near.IsEmpty() {
+        Say("se parecen: {text.Join(near, ", ")}");
+    }
+    return 1;
+}
+
+enum Trouble {
+    Said(String),
+    Errors(Bad)
+}
+
+// De qué se pide la documentación.
+struct Target {
+    // Su archivo principal; vacío es la biblioteca.
+    root: String;
+    // Cómo se llama su módulo raíz para quien pregunta.
+    name: String;
+    title: String;
+    version: Option<String>;
+    // Lo que se busca dentro.
+    rest: List<String>;
+}
+
+fn Find(args: view List<String>) -> Result<Target, Trouble> {
+    var rest: List<String> = if args.Len() > 1 then args[1].Split(".") else [];
+    if args.IsEmpty() {
+        return match project.Find("") {
+            Some(dir) => {
+                value: InProject(dir, "", rest);
+            },
+            None => {
+                value: Err(Trouble.Said("{usage}\nen esta carpeta no hay ningún {project.Manifest}"));
+            }
+        };
+    }
+    let what = args[0];
+    var path = what.Split(".");
+    if path[0] == "std" {
+        edit path.Append(rest);
+        return Ok(Target("", "std", "std", None, path[1..<path.Len()]));
+    }
+    if fs.IsDir(what) {
+        if not project.IsFile(JoinPath(what, project.Manifest)) {
+            return Err(Trouble.Said("{usage}\nen {what} no hay ningún {project.Manifest}"));
+        }
+        return InProject(project.Clean(what), "", rest);
+    }
+    if project.IsFile(what) or what.EndsWith(".n") or what.Contains("/") or what.Contains("\\") {
+        return Ok(Target(what, "package", what, None, rest));
+    }
+    edit path.Append(rest);
+    return match project.Find("") {
+        Some(dir) => {
+            value: InProject(dir, path[0], path[1..<path.Len()]);
+        },
+        None => {
+            value: Err(Trouble.Said("error: no existe `{what}`; la biblioteca se pide con `std`, como `nexo doc std.json`"));
+        }
+    };
+}
+
+// Lo de un proyecto, o con `name`, lo de una de sus dependencias.
+fn InProject(dir: view String, name: view String, rest: view List<String>) -> Result<Target, Trouble> {
+    let g = match project.Graph(dir) {
+        Ok(x) => {
+            value: x;
+        },
+        Err(e) => {
+            return Err(Trouble.Errors(load.Alone(e)));
+        }
+    };
+    let me = g[0];
+    var k = if name.IsEmpty() or name == me.Name or name == "package" then 0 else -1;
+    var known: List<String> = [];
+    for d in me.Deps {
+        if k < 0 and d.Name == name {
+            k = d.To;
+        }
+        edit known.Push("`{d.Name}`");
+    }
+    if k < 0 {
+        edit known.Push("`{me.Name}`");
+        edit known.Push("`std`");
+        return Err(Trouble.Said("error: `{name}` no es un archivo, ni una carpeta, ni una dependencia de `{me.Name}`; hay {text.Join(known, ", ")}"));
+    }
+    return Ok(Target(g[k].Root, if name.IsEmpty() then g[k].Name else name, g[k].Name, Some(g[k].Version), rest));
+}
+
+extend Target {
+    fn Modules(self: view, all: view Bool) -> Result<List<Module>, Bad> {
+        if self.root.IsEmpty() {
+            return Ok(Library(all));
+        }
+        let src = match fs.ReadText(self.root) {
+            Ok(t) => {
+                value: t;
+            },
+            Err(e) => {
+                let why = if fs.ReadBytes(self.root).IsOk() then "no es texto UTF-8" else "no puedo leerlo: {app.Describe(e)}";
+                return Err(Bad([ir.Text(self.root, "", false)], [diag.New(0, 0, 0, "NX-E0004", why)]));
+            }
+        };
+        let c = load.Checked(self.root, src)?;
+        var r = NewReader(c, check.Root, self.name, all);
+        return Ok(edit r.Modules(c));
+    }
+}
+
+fn Library(all: view Bool) -> List<Module> {
+    let c = load.Library();
+    var out: List<Module> = [];
+    var prelude: List<Module> = [];
+    for m in 0..<c.Modules.Len() {
+        if not c.Modules[m].Name.StartsWith("std.") {
+            continue;
+        }
+        var r = NewReader(c, m, c.Modules[m].Name, all);
+        for x in edit r.Modules(c) {
+            // El preámbulo se carga el primero, y se lee mejor el último.
+            if x.name == "std.prelude" {
+                edit prelude.Push(x);
+            } else {
+                edit out.Push(x);
+            }
+        }
+    }
+    edit out.SortBy(fn(m: view Module) -> String { return m.name; });
+    for x in prelude {
+        var x = x;
+        var items: List<Entry> = [];
+        for l in language {
+            edit items.Push(Native(l[0], l[1]));
+        }
+        edit items.Append(x.items);
+        x.items = move items;
+        edit out.Push(move x);
+    }
+    return out;
+}
+
+// La firma y el comentario de una función del programa ya comprobado.
+pub fn OfFunction(c: view Checker, f: view I64) -> List<String> with no_io {
+    let page = NewPage(c, c.Fns[f].Module);
+    let name = c.Fns[f].Decl.Value.Name.Name;
+    for d in page.decls {
+        match d {
+            Decl.Fn(x) => {
+                if x.Name.Name == name {
+                    let e = Method(page, x, None, "");
+                    return [e.signature, e.doc];
+                }
+            },
+            _ => {}
+        }
+    }
+    return ["", ""];
+}
+
+// Lo que dice de sí mismo el archivo principal.
+pub fn Intro(c: view Checker) -> String with no_io {
+    return NewPage(c, check.Root).Intro();
+}
+
+fn DeclsOf(src: view String) -> List<Decl> {
+    match lex.LexAll(0, src) {
+        Ok(move toks) => {
+            let p = parse.ParseAll(0, move toks);
+            if p.Bad.IsEmpty() {
+                return p.Decls;
+            }
+        },
+        Err(_) => {}
+    }
+    return [];
+}
+
+fn Native(signature: view String, doc: view String) -> Entry {
+    let src = "{signature} {{ }}";
+    let decls = DeclsOf(src);
+    let f = match decls[0] {
+        Decl.Fn(x) => {
+            value: x;
+        },
+        _ => {
+            Fail("la firma `{signature}` no se lee");
+        }
+    };
+    var e = NewEntry("fn", f.Name.Name, "std.prelude.{f.Name.Name}", signature, doc);
+    e.function = Some(FunctionOf(src, f));
+    return move e;
+}
+
+fn Slice(src: view String, from: view I64, to: view I64) -> String {
+    return (src.SliceBytes(from, to)).Or("");
+}
+
+fn Part(src: view String, s: view Span) -> String {
+    return Squash(Slice(src, I64(s.Start), I64(s.End)));
+}
+
+// En una línea y sin comentarios.
+fn Squash(s: view String) -> String {
+    var words: List<String> = [];
+    for l in s.Lines() {
+        let i = l.IndexOf("//").Or(-1);
+        let bare = if i >= 0 and (Slice(l, 0, i).Split("\"").Len() - 1) % 2 == 0 then Slice(l, 0, i) else l;
+        edit words.Append(bare.Words());
+    }
+    return text.Join(words, " ");
+}
+
+fn FunctionOf(src: view String, f: view FnDecl) -> Function {
+    var params: List<Given> = [];
+    for p in f.Params {
+        edit params.Push(Given(p.Name.Name, check.ModeName(p.Mode), PartOf(src, p.Type), match p.Default {
+            Some(d) => {
+                value: Some(Part(src, d.Span));
+            },
+            None => {
+                value: None;
+            }
+        }));
+    }
+    let contract = match f.With {
+        Some(w) => {
+            var names: List<String> = [];
+            for i in w.Items {
+                edit names.Push(i.Name);
+            }
+            value: Some(names);
+        },
+        None => {
+            value: None;
+        }
+    };
+    return Function(move params, PartOf(src, f.Ret).Or("()"), contract);
+}
+
+fn PartOf(src: view String, t: view Option<Type>) -> Option<String> {
+    return match t {
+        Some(x) => {
+            value: Some(Part(src, x.Span));
+        },
+        None => {
+            value: None;
+        }
+    };
+}
+
+// Un archivo con la forma oficial, para leerlo, y sus declaraciones donde están de verdad.
+struct Page {
+    text: String;
+    toks: List<Token>;
+    decls: List<Decl>;
+    original: List<Decl>;
+    file: String;
+    source: String;
+}
+
+fn NewPage(c: view Checker, m: view I64) -> Page {
+    let f = c.Files[I64(c.Modules[m].File)];
+    let shaped = match fmt.Format(0, f.Text) {
+        Ok(t) => {
+            value: t;
+        },
+        Err(_) => {
+            value: f.Text;
+        }
+    };
+    let toks = match lex.LexAll(0, shaped) {
+        Ok(move t) => {
+            value: move t;
+        },
+        Err(_) => {
+            value: [Token(Tok.Eof, 0, 0, true)];
+        }
+    };
+    return Page(shaped, toks, DeclsOf(shaped), DeclsOf(f.Text), f.Name, f.Text);
+}
+
+fn IsSym(t: view Tok, any: view List<String>) -> Bool {
+    return match t {
+        Tok.Sym(s) => {
+            value: any.Contains(s);
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+extend Page {
+    // El token en que empieza lo que contiene la posición `at`: detrás del último `ends`.
+    fn First(self: view, at: view U32, ends: view List<String>) -> I64 {
+        var a = 0;
+        var b = self.toks.Len();
+        while a < b {
+            let k = (a + b) / 2;
+            if self.toks[k].Start < at {
+                a = k + 1;
+            } else {
+                b = k;
+            }
+        }
+        while a > 0 and not IsSym(self.toks[a - 1].Tok, ends) {
+            a -= 1;
+        }
+        return a;
+    }
+    // Se salta los `@…` del principio.
+    fn Bare(self: view, from: view I64) -> I64 {
+        var i = from;
+        while self.toks[i].Tok == Tok.Sym("@") {
+            i += 2;
+            if self.toks[i].Tok != Tok.Sym("(") {
+                continue;
+            }
+            var depth = 0;
+            while true {
+                if self.toks[i].Tok == Tok.Sym("(") {
+                    depth += 1;
+                } else if self.toks[i].Tok == Tok.Sym(")") {
+                    depth -= 1;
+                }
+                i += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        return i;
+    }
+    // Desde el token `i` hasta el primero de `ends`.
+    fn Head(self: view, i: view I64, ends: view List<String>) -> String {
+        var last = i;
+        while self.toks[last].Tok != Tok.Eof and not IsSym(self.toks[last].Tok, ends) {
+            last += 1;
+        }
+        return self.Between(i, self.toks[last].Start);
+    }
+    fn Between(self: view, i: view I64, to: view U32) -> String {
+        return Squash(Slice(self.text, I64(self.toks[i].Start), I64(to)));
+    }
+    // El comentario pegado encima del token `i`.
+    fn Above(self: view, i: view I64) -> String {
+        let gap = Slice(self.text, if i == 0 then 0 else I64(self.toks[i - 1].End), I64(self.toks[i].Start));
+        var lines: List<String> = [];
+        for l in gap.Split("\n") {
+            edit lines.Push(l.Trim());
+        }
+        // Lo que sigue en la línea de antes es de lo de antes, y lo último es la sangría de esto.
+        Drop(edit lines.Pop());
+        let from = if i > 0 and not lines.IsEmpty() and self.toks[i - 1].Tok != Tok.Sym("{{") then 1 else 0;
+        var n = lines.Len();
+        while n > from and lines[n - 1].StartsWith("//") {
+            n -= 1;
+        }
+        return Plain(lines[n..<lines.Len()]);
+    }
+    // El que va detrás, en su misma línea.
+    fn Beside(self: view, i: view I64) -> String {
+        let rest = (Slice(self.text, I64(self.toks[i].End), self.text.ByteLen()).Split("\n"))[0].Trim();
+        return if rest.StartsWith("//") then Plain([rest]) else "";
+    }
+    // Lo primero del archivo, si habla de él y no de lo que hay debajo.
+    fn Intro(self: view) -> String {
+        var lines: List<String> = [];
+        for l in Slice(self.text, 0, I64(self.toks[0].Start)).Lines() {
+            edit lines.Push(l.Trim());
+        }
+        var n = 0;
+        while n < lines.Len() and lines[n].StartsWith("//") {
+            n += 1;
+        }
+        let i = self.Bare(0);
+        let next = if i + 1 < self.toks.Len() then self.toks[i + 1].Tok else Tok.Eof;
+        let public = self.toks[i].Tok == Tok.Kw("pub") and next != Tok.Kw("use") and next != Tok.Kw("mod");
+        return if n == lines.Len() and public then "" else Plain(lines[0..<n]);
+    }
+    // La línea del original en que está `s`.
+    fn Where(self: view, s: view Span) -> Option<At> {
+        return Some(At(self.file, diag.Line(self.source, s.Start)));
+    }
+}
+
+// El texto de unos comentarios. Si alguno lleva `///`, solo esos son documentación (F0-D14).
+fn Plain(lines: view List<String>) -> String {
+    var formal = false;
+    for l in lines {
+        formal = formal or l.StartsWith("///");
+    }
+    var out: List<String> = [];
+    for l in lines {
+        if formal and not l.StartsWith("///") {
+            continue;
+        }
+        var i = 0;
+        while i < l.ByteLen() and l.ByteAt(i) == 47 {
+            i += 1;
+        }
+        edit out.Push(Slice(l, i, l.ByteLen()).RemovePrefix(" "));
+    }
+    var from = 0;
+    var to = out.Len();
+    while from < to and out[from].IsEmpty() {
+        from += 1;
+    }
+    while to > from and out[to - 1].IsEmpty() {
+        to -= 1;
+    }
+    return text.Join(out[from..<to], "\n");
+}
+
+// Lee los módulos de un paquete.
+struct Reader {
+    root: I64;
+    name: String;
+    all: Bool;
+    pages: Map<I64, Shared<Page>>;
+    // Los que se ven desde fuera.
+    open: List<I64>;
+}
+
+// De quién es un tipo: su módulo y su nombre.
+struct Whose {
+    module: I64;
+    name: String;
+}
+
+const ends: List<String> = comptime [";", "{{", "}}"];
+
+fn NewReader(c: view Checker, root: view I64, name: view String, all: view Bool) -> Reader {
+    var open = [root];
+    for m in root + 1..<c.Modules.Len() {
+        let p = c.Modules[m].Parent;
+        if p < 0 or not open.Contains(p) {
+            continue;
+        }
+        var seen = all;
+        if not seen {
+            for x in c.Modules[p].Items.Entries() {
+                seen = seen or x.Value.Item == Item.Module(m) and x.Value.Public.IsAll();
+            }
+        }
+        if seen {
+            edit open.Push(m);
+        }
+    }
+    return Reader(root, name, all, NewMap(), move open);
+}
+
+fn NameOf(d: view Decl) -> Option<Ident> {
+    return match d {
+        Decl.Fn(f) => {
+            value: Some(f.Name);
+        },
+        Decl.Adt(a) => {
+            value: Some(a.Name);
+        },
+        Decl.Const(n, _, _, _) or Decl.Alias(n, _, _) or Decl.Trait(n, _, _, _) => {
+            value: Some(n);
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+fn Named(d: view Decl, name: view String) -> Bool {
+    return match NameOf(d) {
+        Some(n) => {
+            value: n.Name == name;
+        },
+        None => {
+            value: false;
+        }
+    };
+}
+
+fn Method(page: view Page, f: view FnDecl, at: view Option<Span>, path: view String) -> Entry {
+    let first = page.First(f.Name.Span.Start, ends);
+    let from = page.Bare(first);
+    let signature = match f.Body {
+        Some(b) => {
+            value: page.Between(from, b.Span.Start);
+        },
+        None => {
+            value: page.Head(from, [";"]);
+        }
+    };
+    var e = NewEntry("fn", f.Name.Name, "{path}.{f.Name.Name}", signature, page.Above(first));
+    e.function = Some(FunctionOf(page.text, f));
+    match at {
+        Some(s) => {
+            e.at = page.Where(s);
+        },
+        None => {}
+    }
+    return move e;
+}
+
+// Los métodos de un `extend`, o ninguno.
+fn Extended(d: view Option<Decl>) -> List<FnDecl> {
+    return match d {
+        Some(Decl.Extend(_, m)) => {
+            value: m;
+        },
+        Some(Decl.Trait(_, _, _, x)) => {
+            value: x.Methods;
+        },
+        _ => {
+            value: [];
+        }
+    };
+}
+
+fn Short(signature: view String) -> String {
+    let all = signature.Scalars();
+    if all.Len() <= 160 {
+        return signature;
+    }
+    return "{(text.FromScalars(all[0..<159])).Or("")}…";
+}
+
+extend Reader {
+    fn Page(self: edit, c: view Checker, m: view I64) -> Shared<Page> {
+        match self.pages.Get(m) {
+            Some(p) => {
+                return p;
+            },
+            None => {}
+        }
+        let made = Shared(Value: NewPage(c, m));
+        edit self.pages.Set(m, made);
+        return made;
+    }
+    // Cómo se escribe el módulo `m` desde fuera.
+    fn Path(self: view, c: view Checker, m: view I64) -> String {
+        let own = c.Modules[self.root].Name;
+        if c.Package(m) != c.Package(self.root) or own.StartsWith("std.") and m != self.root {
+            return c.Modules[m].Name;
+        }
+        return "{self.name}{c.Modules[m].Name.RemovePrefix(own)}";
+    }
+    fn Modules(self: edit, c: view Checker) -> List<Module> {
+        var out: List<Module> = [];
+        let open = self.open;
+        for m in open {
+            edit out.Push(edit self.Module(c, m));
+        }
+        return out;
+    }
+    fn Module(self: edit, c: view Checker, m: view I64) -> Module {
+        let page = edit self.Page(c, m);
+        let name = self.Path(c, m);
+        var items: List<Entry> = [];
+        for i in 0..<page.Value.decls.Len() {
+            let public = match page.Value.decls[i] {
+                Decl.Fn(f) => {
+                    value: f.Public;
+                },
+                Decl.Adt(a) => {
+                    value: a.Public;
+                },
+                Decl.Const(_, p, _, _) or Decl.Alias(_, p, _) or Decl.Trait(_, p, _, _) => {
+                    value: p;
+                },
+                Decl.Use(p, list) => {
+                    if p.IsAll() or self.all and p.IsShared() {
+                        for u in list {
+                            match edit self.Again(c, m, u, p) {
+                                Some(e) => {
+                                    edit items.Push(e);
+                                },
+                                None => {}
+                            }
+                        }
+                    }
+                    continue;
+                },
+                Decl.Extend(_, _) or Decl.Impl(_, _, _, _) => {
+                    match self.Block(c, m, page.Value, i, name) {
+                        Some(e) => {
+                            edit items.Push(e);
+                        },
+                        None => {}
+                    }
+                    continue;
+                },
+                _ => {
+                    continue;
+                }
+            };
+            if public.IsAll() or self.all {
+                edit items.Push(self.EntryOf(c, m, page.Value, i, name));
+            }
+        }
+        return Module(name, page.Value.file, page.Value.Intro(), move items);
+    }
+    fn Methods(self: view, page: view Page, list: view List<FnDecl>, original: view List<FnDecl>, every: view Bool, path: view String, out: edit List<Entry>) {
+        for i in 0..<list.Len() {
+            if every or list[i].Public.IsAll() or self.all {
+                edit out.Push(Method(page, list[i], if i < original.Len() then Some(original[i].Name.Span) else None, path));
+            }
+        }
+    }
+
+    fn EntryOf(self: view, c: view Checker, m: view I64, page: view Page, i: view I64, path: view String) -> Entry {
+        let d = page.decls[i];
+        let old = page.original.Get(i);
+        let own = (NameOf(d)).Or(Ident("", Span(0, 0)));
+        let at = match old {
+            Some(o) => {
+                value: match NameOf(o) {
+                    Some(n) => {
+                        value: Some(n.Span);
+                    },
+                    None => {
+                        value: None;
+                    }
+                };
+            },
+            None => {
+                value: None;
+            }
+        };
+        match d {
+            Decl.Fn(f) => {
+                return Method(page, f, at, path);
+            },
+            _ => {}
+        }
+        let first = page.First(own.Span.Start, ends);
+        let from = page.Bare(first);
+        let mine = "{path}.{own.Name}";
+        var e = NewEntry("", own.Name, mine, "", page.Above(first));
+        match at {
+            Some(s) => {
+                e.at = page.Where(s);
+            },
+            None => {}
+        }
+        match d {
+            Decl.Const(_, _, _, _) => {
+                e.kind = "const";
+                e.signature = page.Head(from, [";"]);
+            },
+            Decl.Alias(_, _, _) => {
+                e.kind = "type";
+                e.signature = page.Head(from, [";"]);
+            },
+            Decl.Trait(_, _, _, x) => {
+                e.kind = "trait";
+                e.signature = page.Head(from, ["{{"]);
+                for a in x.Types {
+                    let k = page.First(a.Name.Span.Start, ends);
+                    edit e.members.Push(NewEntry("type", a.Name.Name, "{mine}.{a.Name.Name}", page.Head(k, [";"]), page.Above(k)));
+                }
+                self.Methods(page, x.Methods, Extended(old), true, mine, edit e.members);
+            },
+            Decl.Adt(a) => {
+                e.kind = "struct";
+                e.signature = page.Head(from, ["{{", ";"]);
+                for x in a.Derives {
+                    edit e.derives.Push(x.Name);
+                }
+                match a.Body {
+                    AdtBody.Struct(fs) => {
+                        for f in fs {
+                            if f.Public.IsAll() or self.all {
+                                edit e.members.Push(PartEntry(page, "field", f.Name, f.Json, [";", "{{"], mine));
+                            } else {
+                                e.hidden = true;
+                            }
+                        }
+                    },
+                    AdtBody.Enum(vs) => {
+                        e.kind = "enum";
+                        for v in vs {
+                            edit e.members.Push(PartEntry(page, "variant", v.Name, None, ["{{", ","], mine));
+                        }
+                    },
+                    AdtBody.Handle(_) => {
+                        e.hidden = not self.all;
+                    }
+                }
+                self.Added(c, m, page, own.Name, mine, edit e.members);
+            },
+            _ => {}
+        }
+        e.signature = Short(e.signature);
+        return move e;
+    }
+    // Lo que añaden a un tipo sus `extend` y sus `impl` del mismo archivo.
+    fn Added(self: view, c: view Checker, m: view I64, page: view Page, name: view String, mine: view String, out: edit List<Entry>) {
+        for k in 0..<page.decls.Len() {
+            match page.decls[k] {
+                Decl.Extend(ty, methods) => {
+                    if IsOf(c, m, ty, name) {
+                        self.Methods(page, methods, Extended(page.original.Get(k)), false, mine, edit out);
+                    }
+                },
+                Decl.Impl(_, tr, ty, _) => {
+                    if IsOf(c, m, ty, name) and self.Shown(c, m, tr) {
+                        let k = page.First(tr.Span.Start, ends);
+                        edit out.Push(NewEntry("impl", Part(page.text, tr.Span), mine, page.Head(k, ["{{"]), page.Above(k)));
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    // ¿Se ve desde fuera el tipo o el trait que nombra `t`?
+    fn Shown(self: view, c: view Checker, m: view I64, t: view Type) -> Bool {
+        if self.all {
+            return true;
+        }
+        return match Resolved(c, m, t) {
+            Item.Adt(a) => {
+                value: c.Adts[a].Decl.Value.Public.IsAll();
+            },
+            Item.Trait(x) => {
+                value: match c.Modules[c.Traits[x].Module].Items.Get(c.Traits[x].Name) {
+                    Some(n) => {
+                        value: n.Public.IsAll();
+                    },
+                    None => {
+                        value: false;
+                    }
+                };
+            },
+            _ => {
+                value: true;
+            }
+        };
+    }
+    // Un `extend` o un `impl` para un tipo que no se declara aquí.
+    fn Block(self: view, c: view Checker, m: view I64, page: view Page, i: view I64, path: view String) -> Option<Entry> {
+        var kind = "extension";
+        var methods: List<FnDecl> = [];
+        let ty = match page.decls[i] {
+            Decl.Extend(t, x) => {
+                methods = x;
+                value: t;
+            },
+            Decl.Impl(_, tr, t, _) => {
+                if not self.Shown(c, m, tr) {
+                    return None;
+                }
+                kind = "impl";
+                value: t;
+            },
+            _ => {
+                return None;
+            }
+        };
+        let owned = match OwnerOf(c, m, ty) {
+            Some(o) => {
+                value: o.module == m;
+            },
+            None => {
+                value: false;
+            }
+        };
+        if owned or not self.Shown(c, m, ty) {
+            return None;
+        }
+        let first = page.First(ty.Span.Start, ends);
+        let whole = (Part(page.text, ty.Span).Split("<"))[0].Split(".");
+        let head = whole[whole.Len() - 1];
+        let mine = "{path}.{head}";
+        var e = NewEntry(kind, head, mine, page.Head(first, ["{{"]), page.Above(first));
+        if kind == "extension" {
+            let old = Extended(page.original.Get(i));
+            self.Methods(page, methods, old, false, mine, edit e.members);
+            if e.members.IsEmpty() {
+                return None;
+            }
+            if not old.IsEmpty() {
+                e.at = page.Where(old[0].Name.Span);
+            }
+            if c.Package(m) != check.Prelude {
+                e.activate = Some("use extension {mine};");
+            }
+        }
+        return Some(move e);
+    }
+    // Lo que publica un `pub use`.
+    fn Again(self: edit, c: view Checker, m: view I64, u: view UseItem, public: view Vis) -> Option<Entry> {
+        let it = (c.ItemOf(m, u.Alias.Name)).Item;
+        let path = "{self.Path(c, m)}.{u.Alias.Name}";
+        var names: List<String> = [];
+        for p in u.Path {
+            edit names.Push(p.Name);
+        }
+        let written = text.Join(names, ".");
+        let line = "{if public.IsAll() then "pub" else "pub(package)"} use {written}{if written.EndsWith(u.Alias.Name) then "" else " as {u.Alias.Name}"}";
+        var home = -1;
+        var name = "";
+        match it {
+            Item.Module(k) => {
+                let page = edit self.Page(c, k);
+                return Some(Brief("module", u.Alias.Name, path, line, page.Value.Intro(), self.Path(c, k)));
+            },
+            Item.Fn(f) => {
+                home = c.Fns[f].Module;
+                name = c.Fns[f].Decl.Value.Name.Name;
+            },
+            Item.Adt(a) => {
+                home = c.Adts[a].Module;
+                name = c.Adts[a].Decl.Value.Name.Name;
+            },
+            Item.Trait(t) => {
+                home = c.Traits[t].Module;
+                name = c.Traits[t].Name;
+            },
+            Item.Const(k) => {
+                home = c.Consts[k].Module;
+                name = c.Consts[k].Name;
+            },
+            Item.Alias(a) => {
+                home = c.Aliases[a].Module;
+                let page = edit self.Page(c, home);
+                for x in c.Modules[home].Items.Entries() {
+                    if x.Value.Item == it and name.IsEmpty() {
+                        for d in page.Value.decls {
+                            if Named(d, x.Key) {
+                                name = x.Key;
+                            }
+                        }
+                    }
+                }
+            },
+            Item.Variant(a, _) => {
+                return Some(Brief("variant", u.Alias.Name, path, line, "", "{self.Path(c, c.Adts[a].Module)}.{c.Adts[a].Decl.Value.Name.Name}"));
+            },
+            Item.Nothing => {
+                return None;
+            }
+        }
+        let page = edit self.Page(c, home);
+        var i = -1;
+        for k in 0..<page.Value.decls.Len() {
+            if i < 0 and Named(page.Value.decls[k], name) {
+                i = k;
+            }
+        }
+        if i < 0 {
+            return None;
+        }
+        let from = "{self.Path(c, home)}.{name}";
+        let base = path.RemoveSuffix(".{u.Alias.Name}");
+        var e = self.EntryOf(c, home, page.Value, i, base);
+        // Ya está contado entero en su módulo.
+        if self.open.Contains(home) {
+            return Some(Brief(e.kind, u.Alias.Name, path, line, (e.doc.Split("\n\n"))[0], from));
+        }
+        if e.name != u.Alias.Name {
+            let old = "{base}.{e.name}";
+            for k in 0..<e.members.Len() {
+                e.members[k].path = "{path}{e.members[k].path.RemovePrefix(old)}";
+            }
+            e.signature = Once(e.signature, "{e.kind} {e.name}", "{e.kind} {u.Alias.Name}");
+            e.name = u.Alias.Name;
+            e.path = path;
+        }
+        e.from_ = Some(from);
+        return Some(move e);
+    }
+}
+
+// Cambia la primera vez que sale.
+fn Once(s: view String, was: view String, now: view String) -> String {
+    let i = s.IndexOf(was).Or(-1);
+    return if i < 0 then s else "{Slice(s, 0, i)}{now}{Slice(s, i + was.ByteLen(), s.ByteLen())}";
+}
+
+fn Brief(kind: view String, name: view String, path: view String, signature: view String, doc: view String, from: view String) -> Entry {
+    var e = NewEntry(kind, name, path, signature, doc);
+    e.from_ = Some(from);
+    return move e;
+}
+
+// Un campo o una variante.
+fn PartEntry(page: view Page, kind: view String, n: view Ident, json: view Option<JsonField>, before: view List<String>, mine: view String) -> Entry {
+    let top = page.First(n.Span.Start, before);
+    let k = page.Bare(top);
+    // Las comas de una variante van también dentro de sus paréntesis.
+    var last = k;
+    var depth = 0;
+    while page.toks[last].Tok != Tok.Eof {
+        let t = page.toks[last].Tok;
+        if kind == "variant" {
+            if IsSym(t, ["(", "<"]) {
+                depth += 1;
+            } else if IsSym(t, [")", ">"]) {
+                depth -= 1;
+            } else if depth == 0 and IsSym(t, [",", "}}"]) {
+                break;
+            }
+        } else if page.toks[last].Start > n.Span.Start and IsSym(t, [";", "}}"]) {
+            break;
+        }
+        last += 1;
+    }
+    var doc = page.Above(top);
+    if doc.IsEmpty() {
+        doc = page.Beside(if page.toks[last].Tok == Tok.Sym("}}") then last - 1 else last);
+    }
+    var e = NewEntry(kind, n.Name, "{mine}.{n.Name}", page.Between(k, page.toks[last].Start), doc);
+    match json {
+        Some(j) => {
+            let name = match j.Name {
+                Some(x) => {
+                    value: Some(x.Name);
+                },
+                None => {
+                    value: None;
+                }
+            };
+            e.json = Some(Json(page.Between(top, page.toks[k - 1].End), name));
+        },
+        None => {}
+    }
+    return move e;
+}
+
+fn Resolved(c: view Checker, m: view I64, t: view Type) -> Item {
+    return match t.Kind {
+        TypeKind.Path(p, _) => {
+            value: (c.ResolvePath(m, p)).Or(Item.Nothing);
+        },
+        _ => {
+            value: Item.Nothing;
+        }
+    };
+}
+
+// Nada: del lenguaje.
+fn OwnerOf(c: view Checker, m: view I64, t: view Type) -> Option<Whose> {
+    return match Resolved(c, m, t) {
+        Item.Adt(a) => {
+            value: Some(Whose(c.Adts[a].Module, c.Adts[a].Decl.Value.Name.Name));
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+fn IsOf(c: view Checker, m: view I64, t: view Type, name: view String) -> Bool {
+    return match OwnerOf(c, m, t) {
+        Some(o) => {
+            value: o.module == m and o.name == name;
+        },
+        None => {
+            value: false;
+        }
+    };
+}
+
+// ---- Buscar ----
+
+// Lo que nombra `rest` dentro de `name`: un módulo, una declaración, un miembro o, si no hay nada justo ahí, lo que se llame así en cualquier parte.
+fn Select(all: view List<Module>, name: view String, rest: view List<String>) -> List<Module> {
+    if rest.IsEmpty() {
+        return all;
+    }
+    let full = "{name}.{text.Join(rest, ".")}";
+    var inner: List<Module> = [];
+    for m in all {
+        if m.name == full or m.name.StartsWith("{full}.") {
+            edit inner.Push(m);
+        }
+    }
+    if not inner.IsEmpty() {
+        return inner;
+    }
+    var found = Keep(all, [full], "");
+    if found.IsEmpty() {
+        found = Keep(all, [], ".{text.Join(rest, ".")}");
+    }
+    // Si solo dice de dónde viene, se enseña aquello.
+    var from: List<String> = [];
+    for m in found {
+        for e in m.items {
+            if e.members.IsEmpty() {
+                match e.from_ {
+                    Some(f) => {
+                        edit from.Push(f);
+                    },
+                    None => {}
+                }
+            }
+        }
+    }
+    let real = Keep(all, from, "");
+    return if real.IsEmpty() then found else real;
+}
+
+fn Fits(e: view Entry, paths: view List<String>, tail: view String) -> Bool {
+    return paths.Contains(e.path) or not tail.IsEmpty() and e.path.EndsWith(tail);
+}
+
+// Lo que se llame como dice `paths`, o que acabe así.
+fn Keep(all: view List<Module>, paths: view List<String>, tail: view String) -> List<Module> {
+    var out: List<Module> = [];
+    for m in all {
+        var items: List<Entry> = [];
+        for e in m.items {
+            if Fits(e, paths, tail) {
+                edit items.Push(e);
+                continue;
+            }
+            var members: List<Entry> = [];
+            for x in e.members {
+                if x.kind != "impl" and Fits(x, paths, tail) {
+                    edit members.Push(x);
+                }
+            }
+            if not members.IsEmpty() {
+                var some = e;
+                some.members = move members;
+                some.doc = "";
+                some.hidden = false;
+                edit items.Push(move some);
+            }
+        }
+        if not items.IsEmpty() {
+            edit out.Push(Module(m.name, m.file, "", move items));
+        }
+    }
+    return out;
+}
+
+fn Near(all: view List<Module>, word: view String) -> List<String> {
+    let w = word.ToLower();
+    var out: List<String> = [];
+    for m in all {
+        for e in m.items {
+            Alike(e, w, edit out);
+            for x in e.members {
+                Alike(x, w, edit out);
+            }
+        }
+    }
+    return if out.Len() > 8 then out[0..<8] else out;
+}
+
+fn Alike(e: view Entry, w: view String, out: edit List<String>) {
+    let n = e.name.ToLower();
+    let said = "`{e.path}`";
+    if e.kind != "impl" and (n.Contains(w) or w.Contains(n) and n.ByteLen() > 2) and (out.IsEmpty() or out[out.Len() - 1] != said) {
+        edit out.Push(said);
+    }
+}
+
+// ---- Enseñar ----
+
+fn Indent(out: edit String, by: view I64, said: view String) {
+    for l in said.Lines() {
+        if not l.IsEmpty() {
+            edit out.Append(" ".Repeat(by));
+            edit out.Append(l);
+        }
+        edit out.Append("\n");
+    }
+}
+
+fn OrNull(s: view Option<String>) -> String {
+    return match s {
+        Some(x) => {
+            value: Quote(x);
+        },
+        None => {
+            value: "null";
+        }
+    };
+}
+
+fn Quoted(l: view List<String>) -> String {
+    var out: List<String> = [];
+    for s in l {
+        edit out.Push(Quote(s));
+    }
+    return "[{text.Join(out, ",")}]";
+}
+
+extend Module {
+    fn Text(self: view, out: edit String, alone: view Bool) {
+        if not alone {
+            if not out.IsEmpty() {
+                edit out.Append("\n");
+            }
+            edit out.Append("{self.name}\n");
+        }
+        Indent(edit out, 2, self.doc);
+        var last = "";
+        for e in self.items {
+            let kind = if e.doc.IsEmpty() then e.kind else "";
+            if kind != "impl" or last != "impl" {
+                edit out.Append("\n");
+            }
+            e.Text(edit out, 2);
+            last = kind;
+        }
+    }
+    fn Json(self: view) -> String {
+        var items: List<String> = [];
+        for e in self.items {
+            edit items.Push(e.Json());
+        }
+        return "{{\"name\":{Quote(self.name)},\"file\":{Quote(self.file)},\"doc\":{Quote(self.doc)},\"items\":[{text.Join(items, ",")}]}}";
+    }
+}
+
+extend Entry {
+    fn Text(self: view, out: edit String, at: view I64) {
+        if not self.derives.IsEmpty() {
+            Indent(edit out, at, "@derive({text.Join(self.derives, ", ")})");
+        }
+        match self.json {
+            Some(j) => {
+                Indent(edit out, at, j.written);
+            },
+            None => {}
+        }
+        Indent(edit out, at, self.signature);
+        let by = at + 4;
+        match self.from_ {
+            Some(f) => {
+                Indent(edit out, by, "Es {f}.");
+            },
+            None => {}
+        }
+        match self.activate {
+            Some(a) => {
+                Indent(edit out, by, "Se activa con `{a}`");
+            },
+            None => {}
+        }
+        Indent(edit out, by, self.doc);
+        for m in self.members {
+            m.Text(edit out, by);
+        }
+        if self.hidden {
+            Indent(edit out, by, "(lo demás es privado)");
+        }
+    }
+    fn Json(self: view) -> String {
+        var o = "{{\"kind\":{Quote(self.kind)},\"name\":{Quote(self.name)},\"path\":{Quote(self.path)},\"signature\":{Quote(self.signature)},\"doc\":{Quote(self.doc)}";
+        match self.function {
+            Some(f) => {
+                var params: List<String> = [];
+                for p in f.params {
+                    edit params.Push("{{\"name\":{Quote(p.name)},\"mode\":{Quote(p.mode)},\"type\":{OrNull(p.type_)},\"default\":{OrNull(p.default)}}}");
+                }
+                let contract = match f.contract {
+                    Some(w) => {
+                        value: Quoted(w);
+                    },
+                    None => {
+                        value: "null";
+                    }
+                };
+                edit o.Append(",\"params\":[{text.Join(params, ",")}],\"returns\":{Quote(f.returns)},\"contract\":{contract}");
+            },
+            None => {}
+        }
+        if self.kind == "struct" or self.kind == "enum" {
+            edit o.Append(",\"derives\":{Quoted(self.derives)},\"private_fields\":{self.hidden}");
+        }
+        match self.json {
+            Some(j) => {
+                edit o.Append(match j.name {
+                    Some(n) => {
+                        value: ",\"json_name\":{Quote(n)}";
+                    },
+                    None => {
+                        value: ",\"json_skip\":true";
+                    }
+                });
+            },
+            None => {}
+        }
+        if self.signature.Contains("pub(package) ") {
+            edit o.Append(",\"visibility\":\"package\"");
+        }
+        match self.from_ {
+            Some(f) => {
+                edit o.Append(",\"from\":{Quote(f)}");
+            },
+            None => {}
+        }
+        match self.activate {
+            Some(a) => {
+                edit o.Append(",\"activate\":{Quote(a)}");
+            },
+            None => {}
+        }
+        match self.at {
+            Some(a) => {
+                edit o.Append(",\"file\":{Quote(a.file)},\"line\":{a.line}");
+            },
+            None => {}
+        }
+        if not self.members.IsEmpty() {
+            var parts: List<String> = [];
+            for m in self.members {
+                edit parts.Push(m.Json());
+            }
+            edit o.Append(",\"members\":[{text.Join(parts, ",")}]");
+        }
+        return "{o}}}";
+    }
+}
+
+// `nexo doc std`: un vistazo, porque entera es larga.
+fn Overview(all: view List<Module>) {
+    for m in all {
+        Print(m.name);
+        let first = (m.doc.Split("\n\n"))[0].Replace("\n", " ");
+        let end = first.IndexOf(". ").Or(-1);
+        if not first.IsEmpty() {
+            Print("  {(if end < 0 then first else Slice(first, 0, end + 1)).TrimEnd()}");
+        }
+        var line = " ";
+        var last = "";
+        for e in m.items {
+            if e.kind == "impl" or e.name == last {
+                continue;
+            }
+            last = e.name;
+            if line.Scalars().Len() + e.name.Scalars().Len() > 98 {
+                Print(line);
+                line = " ";
+            }
+            edit line.Append(" {e.name}");
+        }
+        if not line.Trim().IsEmpty() {
+            Print(line);
+        }
+    }
+    Print("\nMás: `nexo doc std.json` enseña un módulo y `nexo doc std.json.Parse`, una función.");
+}

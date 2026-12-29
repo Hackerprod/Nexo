@@ -7,6 +7,7 @@ mod compare;
 mod constants;
 mod contracts;
 mod diag;
+mod docs;
 mod dump;
 mod eval;
 mod examples;

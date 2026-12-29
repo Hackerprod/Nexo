@@ -5,6 +5,7 @@ pub mod tests;
 use package.cgen;
 use package.check.Want;
 use package.diag;
+use package.docs;
 use package.hot;
 use package.ir;
 use package.ir.Program;
@@ -281,6 +282,9 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
         },
         "lock" => {
             value: Lock(rest);
+        },
+        "doc" => {
+            value: docs.Doc(rest);
         },
         "test" => {
             value: tests.Test(rest);

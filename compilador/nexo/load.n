@@ -64,6 +64,25 @@ pub fn CompileTests(path: view String, text: view String) -> Result<check.Tested
     return Ok(check.Tested(whole, again.Tests, again.NotTests));
 }
 
+// El comprobador, después de comprobar un programa: para preguntarle por él.
+pub fn Checked(path: view String, text: view String) -> Result<check.Checker, Bad> with unrestricted {
+    var c = New();
+    Drop(Done(edit c, path, text, Want.Check)?);
+    return Ok(move c);
+}
+
+// Con la biblioteca entera comprobada, y ningún programa.
+pub fn Library() -> check.Checker with unrestricted {
+    var c = New();
+    match edit c.RunLibrary() {
+        Ok(_) => {},
+        Err(e) => {
+            Fail("la biblioteca no compila: {e.Msg}");
+        }
+    }
+    return move c;
+}
+
 // Un comprobador con la biblioteca, y nada más.
 pub fn New() -> check.Checker with unrestricted {
     var std: List<check.Source> = [];

@@ -745,6 +745,15 @@ extend Checker {
         }
         return finish.Finish(edit self, want);
     }
+    // La biblioteca entera, sin programa.
+    pub fn RunLibrary(self: edit) -> Result<(), Diag> with no_io {
+        var decls: List<ModDecl> = [];
+        for i in 0..<self.Library.Len() {
+            let name = self.Library[i].Name;
+            Drop(edit self.LoadStd(name, edit decls));
+        }
+        return edit self.Define(move decls);
+    }
     // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
     fn LoadChildren(self: edit, m: view I64, path: view String, decls: edit List<ModDecl>) -> Result<(), Diag> {
         let dir = if self.Modules[m].Parent < 0 then project.Folder(path) else (path.SliceBytes(0, path.ByteLen() - 2)).Or(path);
