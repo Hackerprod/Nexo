@@ -13,9 +13,10 @@ reparte: el `nexo` que se usa es el de Rust, `compilador/src`, que además es la
 | Ejecutar sin construir | `vm.n`, `vm/`, `../std/raw.n`, `../rt/nx_vm.h` | `interp.rs`, `tasks.rs`, `rt.rs`, `net.rs`, `process.rs`: aquí no hay copia, sino otro diseño |
 | Recargar en marcha | `hot.n`, `hot/`, `vm/turn.n`, `vm/alive.n`, `cgen/hot.n`, `cgen/alive.n` | `hot.rs`, `vivo.rs`, `morph.rs`, `cgen/hot.rs`, `cgen/alive.rs`; lo de `vm/` es otro diseño |
 | Construir | `toolchain.n`, `cache.n`, `sha.n`, `runtime.n` | `toolchain.rs`, `cache.rs` |
+| Las órdenes | `orders.n`, `orders/`, `lock.n`, `docs.n`, `examples.n`, `rename.n`, `python.n`, `times.n`, `check/cost.n`, `check/trust.n` | `main.rs`, `package.rs`, `docs.rs`, `doc.rs`, `testing.rs`, `rename.rs`, `python.rs`, `times.rs`, `cost.rs`, `trust.rs` |
+| La consola, `nexo repl` | `repl.n`, `session.n`, `check/lower/cells.n`, `vm/keep.n` | `repl.rs`, `lower/session.rs`: otro diseño |
 
-Del emisor faltan las entradas de Python y de `nexo test`, que van con sus órdenes.
-Del comprobador falta `nexo.lock`, que va con las órdenes, como los costes y la confianza.
+`main.n` es el mismo `nexo` de siempre, con las mismas órdenes. Solo falta `nexo fmt --migrate`, que adapta programas viejos y no se va a pasar.
 `ir_read.n` y `ir_write.n` leen y escriben un programa ya comprobado, para comparar cada mitad por separado.
 
 `eval.n` no es una copia del intérprete de Rust: guarda los valores en palabras, y no como un árbol.
@@ -41,12 +42,23 @@ llama al mismo runtime en C para los textos, los archivos, la red, las tareas y 
   nuevos aparte y solo los pone si todos han salido bien. Si alguien tiene prestado uno de esos valores, sigue el programa de antes y se vuelve a intentar.
 - Quien llama a una función que solo calcula no para hasta que vuelve: le ha prestado algo.
 
-Le faltan, con las órdenes (E7), la consola y escribir los errores del comprobador como `nexo run`.
+**Cómo va la consola.** Lo escrito es un programa que crece: todas las entradas son un solo cuerpo, con una pausa detrás de cada una.
 
-**Se compila a sí mismo**, desde el texto hasta el C: `main.n compilar nexo/main.n`. La prueba `it_compiles_itself` lo hace tres veces, y otra con `nexo run`.
+- Las variables están al principio de la primera llamada, siempre en el mismo sitio. Cada entrada se compila con todas las de antes y sigue desde
+  su pausa, así que lo de antes no se ejecuta otra vez.
+- El programa nuevo sustituye al anterior, y la memoria no crece con cada línea. Un generador que sigue vivo sabe qué código es el suyo: mientras
+  haya uno, el programa nuevo se añade detrás.
+- Si una entrada falla, se pierden las variables que movió o dejó a medias, y lo demás sigue como estaba. Si falla mientras hay tareas en otros
+  hilos, la consola acaba: esos hilos siguen con lo que la entrada les prestó.
 
-`main.n ejecutar programa.n [argumentos]` ejecuta un programa, y `main.n build programa.n` hace el ejecutable; los dos se recargan en marcha.
-Fuera de este repositorio hay que decirle dónde están la biblioteca y el runtime, con `NEXO_STD` y `NEXO_RT`. Lo demás de `main.n`, y `dump.n`, es para comparar: escriben en texto todo lo que dan las piezas.
+**Se compila a sí mismo**, desde el texto hasta el C: `nexo comparar compilar nexo/main.n`. La prueba `it_compiles_itself` lo hace tres veces, y otra con `nexo run`.
+
+```
+NEXO_INTERNO=1 nexo build --no-hot nexo/main.n -o nexo-nuevo      # se construye con el de Rust, o con él mismo
+NEXO_STD=std NEXO_RT=rt ./nexo-nuevo run programa.n                # todavía no lleva dentro la biblioteca ni el runtime
+```
+
+Lo de `compare.n` y `dump.n`, con `nexo comparar`, es para comparar: escriben en texto todo lo que dan las piezas.
 
 ```
 cargo test --release --test autoalojamiento                              # todos los programas del repositorio, y otros estropeados al azar
