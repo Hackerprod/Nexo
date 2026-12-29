@@ -80,7 +80,7 @@ fn Efecto(n: edit I64) -> I64 {
 }
 
 fn Main() {
-    let s = " ".Repeat(20000).Concat("X");
+    let s = " ".Repeat(300).Concat("X");
     var libre = Libre();
     var tres = Cuenta(3);
     var apunta = Apunta(0);

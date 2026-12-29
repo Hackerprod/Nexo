@@ -19,6 +19,7 @@
 - **Los datos de una variante pueden llevar nombre**: `Caja(ancho: I64, alto: I64)` se crea con `Forma.Caja(3, alto: 2)`. El de `Some`, `Ok` y `Err` se
   llama `v`. Si un cambio en marcha los cambia de nombre o de sitio, pide `reload.Upgrade`, como con los campos de un `struct`.
 - **`console.ReadLine` está escrita en Nexo**, y varios hilos pueden pedir líneas a la vez.
+- **Un número del código puede llevar exponente**: `1e-6`, `1E+3`, `6.02e23`. Es siempre un decimal, con los mismos bits que escrito entero.
 - **Leer por partes**: `fs.OpenRead` y `Read`, con un tope de bytes y el mismo búfer, y `console.ReadBytes` para la entrada tal como llega.
 - **Más maneras de leer y escribir números**: `parse.F32` con un solo redondeo, `parse.U64`, `parse.LooseF64`, y `text.ReadF64` y `text.ReadF32`, que dicen dónde acaba el
   número y si se ha perdido algo, y leen también `0x1.8p+1`, `inf` y `nan` si se les pide. `text.General` escribe con las cifras que cuentan, como `%.9g`.

@@ -68,7 +68,8 @@ Compras: 0
 Envío gratis
 ```
 
-- Los enteros son `I64` y los decimales `F64`. No se mezclan solos: se convierte con `F64(n)` o `I64(x)`.
+- Los enteros son `I64` y los decimales `F64`. No se mezclan solos: se convierte con `F64(n)` o `I64(x)`. Un decimal lleva punto, exponente o
+  los dos: `0.5`, `1e-6`, `6.02e23`. `1e3` es `1000.0`, no un entero.
 - Un entero que se desborda, un índice fuera de rango o dividir por cero paran el programa y dicen la línea.
 - Dentro de un texto, `{...}` admite cualquier expresión, también otra llamada con sus comillas. Las llaves normales se
   escriben dobles: `{{` y `}}`.

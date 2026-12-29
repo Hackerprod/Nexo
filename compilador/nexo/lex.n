@@ -205,27 +205,34 @@ extend Lexer {
         while Digit(self.At(0)) {
             self.i += 1;
         }
-        // `1_000`, `0xFF`, `5u8` y `1e3`. Una palabra del lenguaje pegada, como en `1then`, sí vale.
-        var from = self.i;
+        let whole = self.i;
         if self.At(0) == 46 and Digit(self.At(1)) {
-            from += 1;
-            while Digit(ByteOr(self.src, from)) {
-                from += 1;
+            self.i += 2;
+            while Digit(self.At(0)) {
+                self.i += 1;
             }
         }
+        // `e` y detrás una cifra, o un signo y una cifra.
+        if self.At(0) == 101 or self.At(0) == 69 {
+            let first = if self.At(1) == 43 or self.At(1) == 45 then 2 else 1;
+            if Digit(self.At(first)) {
+                self.i += first + 1;
+                while Digit(self.At(0)) {
+                    self.i += 1;
+                }
+            }
+        }
+        // `1_000`, `0xFF`, `5u8` y `1e`. Una palabra del lenguaje pegada, como en `1then`, sí vale.
+        let from = self.i;
         var to = from;
         while Wordy(ByteOr(self.src, to)) {
             to += 1;
         }
         if to > from and not Keywords.Contains(Cut(self.src, from, to)) {
             self.i = to;
-            return Err(self.Err0(start, to, "`{Cut(self.src, start, to)}` no es un número").With("un número lleva solo cifras y, si es decimal, un punto: sin `_`, `0x`, exponente ni tipo detrás. Para darle un tipo: `U8(5)`"));
+            return Err(self.Err0(start, to, "`{Cut(self.src, start, to)}` no es un número").With("un número lleva solo cifras y, si es decimal, un punto o un exponente, como `1.5` y `1e-6`: sin `_`, `0x` ni tipo detrás. Para darle un tipo: `U8(5)`"));
         }
-        if self.At(0) == 46 and Digit(self.At(1)) {
-            self.i += 1;
-            while Digit(self.At(0)) {
-                self.i += 1;
-            }
+        if self.i > whole {
             match parse.F64(Cut(self.src, start, self.i)) {
                 Ok(v) => {
                     if v < 1.0 / 0.0 {

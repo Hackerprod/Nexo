@@ -97,16 +97,22 @@ impl Lexer<'_> {
             match KEYWORDS.iter().find(|k| **k == w) { Some(k) => Tok::Kw(k), None => Tok::Name(w.to_owned()) }
         } else if c.is_ascii_digit() {
             while self.i < b.len() && b[self.i].is_ascii_digit() { self.i += 1; }
-            // `1_000`, `0xFF`, `5u8` y `1e3`. Una palabra del lenguaje pegada, como en `1then`, sí vale.
-            let from = if self.i + 1 < b.len() && b[self.i] == b'.' && b[self.i + 1].is_ascii_digit() { self.i + 1 + b[self.i + 1..].iter().take_while(|x| x.is_ascii_digit()).count() } else { self.i };
+            let digits = |from: usize| b[from..].iter().take_while(|x| x.is_ascii_digit()).count();
+            let whole = self.i;
+            if b.get(self.i) == Some(&b'.') && digits(self.i + 1) > 0 { self.i += 1 + digits(self.i + 1); }
+            // `e` y detrás una cifra, o un signo y una cifra.
+            if matches!(b.get(self.i), Some(b'e' | b'E')) {
+                let power = self.i + 1 + usize::from(matches!(b.get(self.i + 1), Some(b'+' | b'-')));
+                if power < b.len() && digits(power) > 0 { self.i = power + digits(power); }
+            }
+            // `1_000`, `0xFF`, `5u8` y `1e`. Una palabra del lenguaje pegada, como en `1then`, sí vale.
+            let from = self.i;
             let to = from + b[from..].iter().take_while(|x| x.is_ascii_alphanumeric() || **x == b'_').count();
             if to > from && !KEYWORDS.contains(&&self.src[from..to]) {
                 self.i = to;
-                return self.err(start, to, format!("`{}` no es un número", &self.src[start..to])).map_err(|d| d.help("un número lleva solo cifras y, si es decimal, un punto: sin `_`, `0x`, exponente ni tipo detrás. Para darle un tipo: `U8(5)`"));
+                return self.err(start, to, format!("`{}` no es un número", &self.src[start..to])).map_err(|d| d.help("un número lleva solo cifras y, si es decimal, un punto o un exponente, como `1.5` y `1e-6`: sin `_`, `0x` ni tipo detrás. Para darle un tipo: `U8(5)`"));
             }
-            if self.i + 1 < b.len() && b[self.i] == b'.' && b[self.i + 1].is_ascii_digit() {
-                self.i += 1;
-                while self.i < b.len() && b[self.i].is_ascii_digit() { self.i += 1; }
+            if self.i > whole {
                 let v: f64 = self.src[start..self.i].parse().unwrap();
                 if v.is_infinite() { return Err(Diag::new(self.file, start as u32, self.i as u32, "NX-E0107", "este número es demasiado grande para `F64`")); }
                 Tok::Float(v)
