@@ -477,6 +477,10 @@ extend Maker {
                 // Se queda para siempre: nadie cuenta quién lo tiene.
                 let at = raw.New(24);
                 raw.PutText(at, s);
+                if s.ByteLen() > 23 {
+                    // Sin dueño, como un literal en un ejecutable.
+                    raw.PutI64(at, 16, 0);
+                }
                 edit self.Put(Op.SetN(d, at, 24));
             },
             _ => {
@@ -1192,7 +1196,18 @@ extend Maker {
                 let t = self.TypeOf(p, f, l);
                 for i in 0..<parts.Len() {
                     let r = edit self.Reach(p, f, parts[i]);
-                    edit self.Take(r.at, self.offs[l] + p.Part(t, i).Off, self.sizes[r.Type]);
+                    let n = self.sizes[r.Type];
+                    let off = p.Part(t, i).Off;
+                    if self.refs[l] {
+                        let s = edit self.Temp();
+                        for _ in 1..<(n + 7) / 8 {
+                            edit self.Temp();
+                        }
+                        edit self.Bring(s, Where.Past(self.offs[l], off), n);
+                        edit self.Take(r.at, s, n);
+                    } else {
+                        edit self.Take(r.at, self.offs[l] + off, n);
+                    }
                     self.used = 0;
                 }
             },
