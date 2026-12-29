@@ -34,7 +34,17 @@ pub struct Live {
     // Lo que ya se ha dicho, por dónde se sale de cada función vieja, y las que siguen a medias de otra.
     told: Map<String, Bool>;
     ways: Map<I64, List<Exit>>;
-    crossed: Map<String, I64>;
+    pub Crossed: Map<String, I64>;
+    // De un cambio de tipos: las constantes que alguien sigue mirando, ya convertidas, y lo que sobra y tiene que cerrar el programa.
+    pub Fixed: List<Fixed>;
+    pub Trash: List<Fixed>;
+}
+
+// `Count` valores seguidos.
+pub struct Fixed {
+    pub At: I64;
+    pub Type: I64;
+    pub Count: I64;
 }
 
 // `Turn`: dónde está cuántos cambios van.
@@ -50,7 +60,7 @@ pub fn NewHot(whole: view Shared<Whole>, json: view Bool) -> Hot with unrestrict
     for _ in whole.Value.Program.Value.Funcs {
         edit past.Push(-1);
     }
-    return Hot(turn, task.NewMutex(Live(whole, move past, json, NewMap(), NewMap(), NewMap())));
+    return Hot(turn, task.NewMutex(Live(whole, move past, json, NewMap(), NewMap(), NewMap(), [], [])));
 }
 
 pub fn NewWhole(p: view Shared<Program>) -> Shared<Whole> with unrestricted {
@@ -58,10 +68,16 @@ pub fn NewWhole(p: view Shared<Program>) -> Shared<Whole> with unrestricted {
 }
 
 extend Hot {
+    // El código que habrá con un cambio.
+    pub fn With(self: view, p: view Shared<Program>, past: view List<I64>) -> Shared<Whole> with unrestricted {
+        with self.Live.Lock() as b {
+            return b.With(p, past);
+        }
+    }
     // Pone en marcha un cambio que no toca ningún valor.
     pub fn Put(self: view, p: view Shared<Program>, past: view List<I64>) with unrestricted {
         with self.Live.Lock() as b {
-            edit b.Take(p, past);
+            edit b.Take(b.With(p, past), past);
             raw.Show(self.Turn, raw.See(self.Turn) + 1);
         }
         raw.Ring();
@@ -76,9 +92,12 @@ pub struct Step {
 }
 
 extend Live {
-    pub fn Take(self: edit, p: view Shared<Program>, past: view List<I64>) with unrestricted {
-        let code = flat.Grow(self.Whole.Value.Code, p.Value, past);
-        self.Whole = Shared(Value: Whole(p, move code, shape.Of(p.Value)));
+    // El código que habrá con un cambio, sin ponerlo.
+    pub fn With(self: view, p: view Shared<Program>, past: view List<I64>) -> Shared<Whole> with unrestricted {
+        return Shared(Value: Whole(p, flat.Grow(self.Whole.Value.Code, p.Value, past), shape.Of(p.Value)));
+    }
+    pub fn Take(self: edit, whole: view Shared<Whole>, past: view List<I64>) with unrestricted {
+        self.Whole = whole;
         self.Past = past;
         self.ways = NewMap();
     }
@@ -131,7 +150,11 @@ extend Live {
                     }
                 }
                 if why.IsEmpty() {
-                    let m = edit self.Follow(self.Past[f], e.To, e.Pairs);
+                    var code = whole.Value.Code;
+                    let m = Follow(edit code, edit self.Crossed, p, self.Past[f], e.To, e.Pairs, []);
+                    if m >= whole.Value.Code.Funcs.Len() {
+                        self.Whole = Shared(Value: Whole(whole.Value.Program, move code, whole.Value.Shapes));
+                    }
                     return Ok(Step(m, e.To, e.Pairs));
                 }
                 value: why;
@@ -142,33 +165,32 @@ extend Live {
         }
         return Err(bad);
     }
-    // La función `to` de la IR para seguir a medias de otra por `into`, con esos locales de fuera.
-    pub fn Follow(self: edit, to: view I64, into: view I64, pairs: view List<Pair>) -> I64 with unrestricted {
-        let whole = self.Whole;
-        let f = whole.Value.Program.Value.Funcs[to];
-        var kept: List<Bool> = [];
-        var given: List<Bool> = [];
-        for _ in f.Locals {
-            edit kept.Push(false);
-            edit given.Push(false);
-        }
-        var key = "{to} {into}";
-        for x in pairs {
-            // El resultado no lo mira nadie más: va con quien sigue.
-            kept[x.New] = not f.Locals[x.New].IsRef and x.New != f.Result;
-            given[x.New] = true;
-            edit key.Append(" {x.New}");
-        }
-        let had = self.crossed.GetOr(key, -1);
-        if had >= 0 {
-            return had;
-        }
-        let m = whole.Value.Code.Funcs.Len();
-        let code = flat.Follow(whole.Value.Code, whole.Value.Program.Value, to, into, kept, given);
-        self.Whole = Shared(Value: Whole(whole.Value.Program, move code, whole.Value.Shapes));
-        edit self.crossed.Set(key, m);
-        return m;
+}
+
+// La función `to` de la IR para seguir a medias de otra por `into`, con esos locales de fuera menos los de `own`, que van con quien sigue.
+pub fn Follow(code: edit Code, crossed: edit Map<String, I64>, p: view Program, to: view I64, into: view I64, pairs: view List<Pair>, own: view List<I64>) -> I64 with unrestricted {
+    let f = p.Funcs[to];
+    var kept: List<Bool> = [];
+    var given: List<Bool> = [];
+    for _ in f.Locals {
+        edit kept.Push(false);
+        edit given.Push(false);
     }
+    var key = "{to} {into}";
+    for x in pairs {
+        // El resultado no lo mira nadie más: va con quien sigue.
+        kept[x.New] = not f.Locals[x.New].IsRef and x.New != f.Result and not own.Contains(x.New);
+        given[x.New] = true;
+        edit key.Append(" {x.New}");
+    }
+    let had = crossed.GetOr(key, -1);
+    if had >= 0 {
+        return had;
+    }
+    let m = code.Funcs.Len();
+    code = flat.Follow(code, p, to, into, kept, given);
+    edit crossed.Set(key, m);
+    return m;
 }
 
 // ¿Rodea a este bucle otro del que sí se puede salir? Entonces cambiará en su próxima vuelta.

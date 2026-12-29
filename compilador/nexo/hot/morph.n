@@ -4,9 +4,10 @@ use package.ast;
 use package.ast.{AdtBody, Decl};
 use package.check;
 use package.ir;
-use package.ir.{Func, Inst, Program, TyDef, Use};
+use package.ir.{Func, Inst, Place, Program, Proj, TyDef, Use};
 use package.hot;
 use package.hot.{Entry, Needs, Stop};
+use std.core;
 use std.shared.Shared;
 use std.text;
 
@@ -832,4 +833,80 @@ fn Shaped(x: view Inst) -> String {
 // ¿Hacen lo mismo con los mismos locales y saltan a lo mismo?
 fn SameStep(a: view Inst, b: view Inst) -> Bool {
     return Shaped(a) == Shaped(b);
+}
+
+// Los que tienen una parte que ya se ha movido a otro sitio, en cada instrucción. `moved`: los que importan; `drops`:
+// los que se sueltan. Nada, si no hay ninguno.
+pub fn Torn(f: view Func, moved: view List<Bool>, drops: view List<Bool>) -> List<List<Bool>> with no_io {
+    let n = f.Locals.Len();
+    var takes: List<Bool> = [];
+    var any = false;
+    for x in f.Code {
+        let hit = match x {
+            Inst.Take(d, q) => {
+                value: not q.Proj.IsEmpty() and not f.Locals[q.Base].IsRef and moved[q.Base] and Fixed(q) and drops[d];
+            },
+            _ => {
+                value: false;
+            }
+        };
+        edit takes.Push(hit);
+        any = any or hit;
+    }
+    if not any {
+        return [];
+    }
+    var at: List<List<Bool>> = [];
+    for _ in 0..=f.Code.Len() {
+        edit at.Push(core.FillList(false, n));
+    }
+    var again = true;
+    while again {
+        again = false;
+        for i in 0..<f.Code.Len() {
+            var s = at[i];
+            let d = f.Code[i].Dst();
+            if d >= 0 {
+                s[d] = false;
+            }
+            match f.Code[i] {
+                Inst.Store(q, _) or Inst.Drop(q) => {
+                    if q.Proj.IsEmpty() {
+                        s[q.Base] = false;
+                    }
+                },
+                Inst.Take(to, q) => {
+                    if takes[i] {
+                        s[q.Base] = true;
+                    } else if q.Proj.IsEmpty() and s[q.Base] {
+                        s[q.Base] = false;
+                        s[to] = true;
+                    }
+                },
+                _ => {}
+            }
+            for t in hot.Nexts(f.Code[i], i) {
+                for l in 0..<n {
+                    if s[l] and not at[t][l] {
+                        at[t][l] = true;
+                        again = true;
+                    }
+                }
+            }
+        }
+    }
+    return at;
+}
+
+// Una parte de un struct o de un enum, no un elemento.
+fn Fixed(q: view Place) -> Bool {
+    for x in q.Proj {
+        match x {
+            Proj.Field(_) or Proj.Payload(_, _) => {},
+            _ => {
+                return false;
+            }
+        }
+    }
+    return true;
 }

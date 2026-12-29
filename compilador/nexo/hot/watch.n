@@ -3,9 +3,13 @@ use package.diag;
 use package.diag.Quote;
 use package.hot;
 use package.hot.{Next, Unit};
+use package.hot.morph.Plan;
 use package.ir;
 use package.ir.Program;
 use package.load;
+use package.vm.alive;
+use package.vm.alive.No;
+use package.vm.run;
 use package.vm.turn.Hot;
 use std.console;
 use std.fs;
@@ -213,14 +217,52 @@ extend Watcher {
             return Err(Not.Restart("ahora usa una librería de C"));
         }
         match next.Plan {
-            Some(_) => {
-                return Err(Not.Restart("sin hacer: cambiar valores"));
+            Some(plan) => {
+                return self.Turn(next, plan);
             },
             None => {
                 self.live.Put(next.Unit.Program, next.Unit.Past);
                 return Ok(0);
             }
         }
+    }
+}
+
+extend Watcher {
+    // Un cambio de tipos entra cuando nada a medias lo impide. Mientras, sigue el programa de antes.
+    fn Turn(self: view, next: view Next, plan: view Plan) -> Result<I64, Not> {
+        let start = time.Ticks();
+        var rest = 5000;
+        var told: Map<String, Bool> = NewMap();
+        var whole = self.live.With(next.Unit.Program, next.Unit.Past);
+        var st = run.NewState(whole, None);
+        var out: Result<I64, Not> = Err(Not.Again);
+        while true {
+            match alive.Turn(self.live, edit whole, plan, next.Unit.Past, edit st) {
+                Ok(n) => {
+                    out = Ok(n);
+                    break;
+                },
+                Err(No.Never(name, up, why)) => {
+                    out = Err(Not.Value(name, up, why));
+                    break;
+                },
+                Err(No.Yet(why)) => {
+                    if time.Ticks() - start > 700000000 and not told.Has(why) {
+                        edit told.Set(why, true);
+                        self.Say("waiting", "recarga: el cambio de `{text.Join(plan.Names, "`, `")}` espera, y sigue en marcha el programa anterior: {why}", ",\"types\":{Listed(plan.Names)},\"reason\":{Quote(why)}");
+                    }
+                }
+            }
+            raw.Nap(rest);
+            rest = if rest * 3 / 2 < 500000 then rest * 3 / 2 else 500000;
+            if self.seen != Marks(self.seen) {
+                // Hay otro cambio.
+                break;
+            }
+        }
+        run.Close(st);
+        return out;
     }
 }
 

@@ -1,5 +1,6 @@
 // El intérprete: `nexo run`. Cada función pasa a instrucciones planas (`flat.n`) que trabajan sobre memoria de verdad, con la misma forma que en un
 // ejecutable, y `run.n` las ejecuta. `shape.n` copia, suelta, compara y escribe valores mirando su tipo.
+pub mod alive;
 pub mod empty;
 pub mod flat;
 pub mod run;
@@ -208,6 +209,8 @@ pub struct Code {
     // De cada función de la IR, cuál es aquí.
     pub Of: List<I64>;
     pub Looks: List<Look>;
+    // Cuántas funciones había antes del último cambio.
+    pub Before: I64;
 }
 
 // Ejecuta un programa. Con `hot`, sus cambios los trae quien los tenga (`turn.n`).

@@ -3,7 +3,7 @@
 use package.cgen.{CString, Function, Gen};
 use package.cgen.flow;
 use package.cgen.change.{Follow, Named, Part};
-use package.cgen.hot.{After, Copy, Known, NoCopy, Nexts, Plan, Role, Waits};
+use package.cgen.hot.{After, Copy, Known, NoCopy, Plan, Role, Waits};
 use package.hot;
 use package.hot.{Pair, Stop};
 use package.hot.morph;
@@ -101,82 +101,6 @@ fn Offsets(p: view Part, id: view I64, f: view Func) -> List<Offset> {
         at += size;
     }
     return out;
-}
-
-fn Fixed(q: view Place) -> Bool {
-    for x in q.Proj {
-        match x {
-            Proj.Field(_) or Proj.Payload(_, _) => {},
-            _ => {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-// En qué instrucciones puede tener cada local una parte que ya se ha movido a otro sitio. `moved`: los locales de los tipos que cambian. Nada, si
-// en ninguna.
-fn Torn(p: view Part, f: view Func, moved: view List<Bool>) -> List<List<Bool>> {
-    let n = f.Locals.Len();
-    // Los que toman una parte de otro que hay que soltar.
-    var takes: List<Bool> = [];
-    var any = false;
-    for x in f.Code {
-        let hit = match x {
-            Inst.Take(d, q) => {
-                value: not q.Proj.IsEmpty() and not f.Locals[q.Base].IsRef and moved[q.Base] and Fixed(q) and p.Defs.NeedsDrop(p.Def(f.Locals[d].Type));
-            },
-            _ => {
-                value: false;
-            }
-        };
-        edit takes.Push(hit);
-        any = any or hit;
-    }
-    if not any {
-        return [];
-    }
-    var at: List<List<Bool>> = [];
-    for _ in 0..=f.Code.Len() {
-        edit at.Push(core.FillList(false, n));
-    }
-    var again = true;
-    while again {
-        again = false;
-        for i in 0..<f.Code.Len() {
-            var s = at[i];
-            let d = f.Code[i].Dst();
-            if d >= 0 {
-                s[d] = false;
-            }
-            match f.Code[i] {
-                Inst.Store(q, _) or Inst.Drop(q) => {
-                    if q.Proj.IsEmpty() {
-                        s[q.Base] = false;
-                    }
-                },
-                Inst.Take(to, q) => {
-                    if takes[i] {
-                        s[q.Base] = true;
-                    } else if q.Proj.IsEmpty() and s[q.Base] {
-                        s[q.Base] = false;
-                        s[to] = true;
-                    }
-                },
-                _ => {}
-            }
-            for t in Nexts(f.Code[i], i) {
-                for l in 0..<n {
-                    if s[l] and not at[t][l] {
-                        at[t][l] = true;
-                        again = true;
-                    }
-                }
-            }
-        }
-    }
-    return at;
 }
 
 fn RoleFlag(r: view Role) -> U64 {
@@ -412,7 +336,11 @@ extend Finder {
             gone = gone or (l.Type < part.Limit and Moved(c, l.Type) and Now(c, l.Type) != l.Type);
         }
         let same = uses and not gone and Fits(types, c, today, p.Funcs[to]);
-        let halves = Torn(part, f, moved);
+        var drops: List<Bool> = [];
+        for l in f.Locals {
+            edit drops.Push(part.Defs.NeedsDrop(part.Def(l.Type)));
+        }
+        let halves = morph.Torn(f, moved, drops);
         let temps = flow.Gathered(f);
         if uses {
             edit self.out.cares.Push(Pair(n, slot));

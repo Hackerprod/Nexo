@@ -72,7 +72,7 @@ fn NewMaker(p: view Program, out: move Code) -> Maker {
 }
 
 pub fn Translate(p: view Program) -> Code with unrestricted {
-    var m = NewMaker(p, Code([], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], []));
+    var m = NewMaker(p, Code([], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0));
     for f in 0..<p.Funcs.Len() {
         edit m.out.Of.Push(f);
     }
@@ -86,6 +86,7 @@ pub fn Translate(p: view Program) -> Code with unrestricted {
 // otra, llama a la otra, y en sus bucles se mira si se puede seguir en ella.
 pub fn Grow(old: view Code, p: view Program, past: view List<I64>) -> Code with unrestricted {
     var m = NewMaker(p, old);
+    m.out.Before = old.Funcs.Len();
     let first = m.out.Of.Len();
     for f in first..<p.Funcs.Len() {
         edit m.out.Of.Push(m.out.Funcs.Len() + f - first);

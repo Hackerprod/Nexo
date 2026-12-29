@@ -5,7 +5,7 @@
 mod alive;
 pub mod change;
 mod fast;
-mod flow;
+pub mod flow;
 pub mod hot;
 mod inst;
 mod loops;

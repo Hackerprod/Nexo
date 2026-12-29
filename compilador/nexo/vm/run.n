@@ -3,7 +3,7 @@ use package.eval;
 use package.hot;
 use package.hot.Pair;
 use package.ir;
-use package.ir.{Loc, Program, TyDef};
+use package.ir.{Arg, Inst, Loc, Opnd, Program, TyDef};
 use package.vm;
 use package.vm.{Code, Made, Op};
 use package.vm.shape;
@@ -18,7 +18,7 @@ use extension package.vm.flat.Program;
 const stack: I64 = comptime 268435456;
 
 // Lo que cambia mientras se ejecuta. `fixed`: de cada constante que se lee donde está, dónde; 0 si aún no se ha pedido.
-struct State {
+pub struct State {
     fixed: List<I64>;
     // La pila: dónde empieza, hasta dónde se puede usar ya y hasta dónde llegaría.
     base: I64;
@@ -26,7 +26,8 @@ struct State {
     limit: I64;
     whole: Shared<Whole>;
     // Lo que miran otros hilos, por palabras: el límite de la pila, que a cero es una llamada; por dónde va esto mientras espera a algo de
-    // fuera, que son su trozo y la siguiente instrucción; si es un principio de bucle; y si le han cambiado el sitio.
+    // fuera, que son su trozo y la siguiente instrucción; 1 si es un principio de bucle, y 2 si está cogiendo código nuevo; si le han cambiado el
+    // sitio; `depth`; un resultado que hay que llevar de un sitio a otro, y cuánto ocupa; y las constantes que ha calculado, en cadena.
     word: I64;
     // Los cambios que lleva vistos, y qué funciones no eran ya la última.
     hot: Option<Hot>;
@@ -45,6 +46,8 @@ struct State {
 enum Why {
     Done,
     Called,
+    // Antes de una llamada, que está sin hacer.
+    Before,
     Loop
 }
 
@@ -132,6 +135,7 @@ fn Drive(st: edit State, at: view I64, fp: view I64) -> Result<(), String> {
     var at = at;
     var fp = fp;
     st.depth += 1;
+    raw.PutI64(st.word, 40, st.depth);
     while true {
         let whole = st.whole;
         st.why = Why.Done;
@@ -139,11 +143,13 @@ fn Drive(st: edit State, at: view I64, fp: view I64) -> Result<(), String> {
             Ok(_) => {},
             Err(msg) => {
                 st.depth -= 1;
+                raw.PutI64(st.word, 40, st.depth);
                 return Err(Said(whole.Value.Program.Value, whole.Value.Code, msg, at, fp));
             }
         }
         if st.why == Why.Done {
             st.depth -= 1;
+            raw.PutI64(st.word, 40, st.depth);
             return Ok(());
         }
         if st.why == Why.Loop {
@@ -167,7 +173,7 @@ fn Renew(st: edit State, at: edit I64, fp: edit I64) {
                 if raw.Stopping() {
                     raw.PutI64(st.word, 8, fp);
                     raw.PutI64(st.word, 16, at);
-                    raw.PutI64(st.word, 24, if st.why == Why.Loop then 1 else 0);
+                    raw.PutI64(st.word, 24, if st.why == Why.Called then 0 else 1);
                     raw.Hold();
                     raw.PutI64(st.word, 24, 0);
                 }
@@ -175,11 +181,20 @@ fn Renew(st: edit State, at: edit I64, fp: edit I64) {
                     fp = raw.GetI64(st.word, 8);
                     at = raw.GetI64(st.word, 16);
                     raw.PutI64(st.word, 32, 0);
+                    let from = raw.GetI64(st.word, 48);
+                    if from != 0 {
+                        raw.Copy(raw.GetI64(st.word, 56), from, raw.GetI64(st.word, 64));
+                        raw.PutI64(st.word, 48, 0);
+                    }
                 }
                 if raw.See(h.Turn) != st.turn {
                     let before = st.past;
+                    var trash: List<turn.Fixed> = [];
+                    raw.PutI64(st.word, 24, 2);
                     with h.Live.Lock() as b {
                         Adopt(edit st, turns, b);
+                        trash = b.Trash;
+                        b.Trash = [];
                         // Lo que está a medias fuera de un bucle acaba con su código. Los bucles lo intentan en su próxima vuelta, y lo que
                         // llama un bucle acaba antes que él.
                         for x in Calls(b.Whole.Value, at, fp) {
@@ -191,6 +206,13 @@ fn Renew(st: edit State, at: edit I64, fp: edit I64) {
                                 edit b.Keeps(f, if f == b.Whole.Value.Program.Value.Main then "no está en un bucle, y nadie la va a llamar otra vez" else "no está en un bucle");
                             }
                         }
+                    }
+                    raw.PutI64(st.word, 24, 0);
+                    let whole = st.whole;
+                    let top = Top(whole.Value.Code, fp);
+                    for x in trash {
+                        Loosen(edit st, whole, x.Type, x.At, top);
+                        raw.Free(x.At);
                     }
                 }
                 raw.Show(st.word, st.end);
@@ -242,6 +264,7 @@ fn Cross(st: edit State, at: edit I64, fp: edit I64) {
     match live {
         Some(h) => {
             let turns = h.Turn;
+            raw.PutI64(st.word, 24, 2);
             with h.Live.Lock() as b {
                 if st.stuck[i] != raw.See(h.Turn) {
                     let f = b.Whole.Value.Code.Funcs[b.Whole.Value.Code.Looks[i].Made].Func;
@@ -266,6 +289,7 @@ fn Cross(st: edit State, at: edit I64, fp: edit I64) {
                 }
                 Adopt(edit st, turns, b);
             }
+            raw.PutI64(st.word, 24, 0);
         },
         None => {}
     }
@@ -299,13 +323,12 @@ fn Cross(st: edit State, at: edit I64, fp: edit I64) {
         }
     }
     if raw.See(st.word) == 0 {
-        st.why = Why.Called;
         Renew(edit st, edit at, edit fp);
     }
 }
 
 // El trozo donde está de verdad una llamada `async`, que pudo seguir en otro.
-fn Real(s: view I64) -> I64 {
+pub fn Real(s: view I64) -> I64 with unrestricted {
     var s = s;
     while raw.GetI64(s, vm.Lead + 40) == -2 {
         s = raw.GetI64(s, vm.Lead + 32);
@@ -379,11 +402,69 @@ fn Alone(whole: view Shared<Whole>, hot: view Option<Hot>, s: view I64) -> Resul
     return Ok(());
 }
 
-fn NewState(whole: view Shared<Whole>, hot: view Option<Hot>) -> State {
+// Suelta un valor desde fuera del programa.
+pub fn Loose(st: edit State, whole: view Shared<Whole>, t: view I64, at: view I64) with unrestricted {
+    let base = st.base;
+    Loosen(edit st, whole, t, at, base);
+}
+
+fn Loosen(st: edit State, whole: view Shared<Whole>, t: view I64, at: view I64, top: view I64) {
+    match Drop(whole.Value.Program.Value, whole.Value.Code, whole.Value.Shapes, edit st, t, at, top) {
+        Ok(_) => {},
+        Err(e) => {
+            raw.Quit(if e.StartsWith("fallo: ") then e else "fallo: {e}", 101);
+        }
+    }
+}
+
+// Pasa el valor de `at`, que ocupa `size`, a `to` con su `Upgrade`, que es la función `m` de `Code.Funcs`.
+pub fn Convert(st: edit State, whole: view Shared<Whole>, m: view I64, at: view I64, size: view I64, to: view I64) -> Result<(), String> with unrestricted {
+    st.whole = whole;
+    while st.fixed.Len() < whole.Value.Code.Funcs.Len() {
+        edit st.fixed.Push(0);
+    }
+    let s = whole.Value.Shapes;
+    let p = whole.Value.Program.Value;
+    let made = whole.Value.Code.Funcs[m];
+    let f = p.Funcs[made.Func];
+    let out = st.base;
+    let top = out + (s.All[f.Ret].Size + 15) / 16 * 16;
+    if not Fits(edit st, top + made.Size) {
+        return Err("se agotó la pila de llamadas");
+    }
+    Push(top, made, -1, 0, out, m);
+    let there = top + p.Laid(made.Func)[0];
+    if f.Locals[0].IsRef {
+        raw.PutI64(there, 0, at);
+    } else {
+        raw.Copy(there, at, size);
+    }
+    Drive(edit st, made.Entry, top)?;
+    if s.TagOf(f.Ret, out) == 0 {
+        match p.Types[f.Ret] {
+            TyDef.Enum(_, cases, _) => {
+                raw.Copy(to, out + s.All[f.Ret].Offs[0][0], s.All[cases[0].Parts[0]].Size);
+            },
+            _ => {}
+        }
+        return Ok(());
+    }
+    let said = raw.Text(out + s.All[f.Ret].Offs[1][0]);
+    raw.DropText(out + s.All[f.Ret].Offs[1][0]);
+    return Err(said);
+}
+
+// Deja lo que tenía `st`, que no es de un hilo del programa.
+pub fn Close(st: view State) with unrestricted {
+    raw.Free(st.word);
+    raw.Unreserve(st.base, st.limit - st.base);
+}
+
+pub fn NewState(whole: view Shared<Whole>, hot: view Option<Hot>) -> State with unrestricted {
     var size = stack;
     let base = raw.Reserve(edit size);
-    let word = raw.New(48);
-    raw.Zero(word, 48);
+    let word = raw.New(80);
+    raw.Zero(word, 80);
     var st = State([], base, base, base + size, whole, word, hot, 0, [], 0, Why.Done, 0, [], []);
     match hot {
         Some(h) => {
@@ -802,10 +883,9 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                         return Err("se agotó la pila de llamadas");
                     }
                     if outer and raw.See(word) == 0 {
-                        Push(next, made, pc, fp, raw.At(fp, I64(d)), I64(g));
-                        where_ = made.Entry;
-                        frame = next;
-                        st.why = Why.Called;
+                        where_ = Undone(st.whole.Value, now, fp);
+                        frame = fp;
+                        st.why = Why.Before;
                         return Ok(());
                     }
                 }
@@ -877,7 +957,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 shapes.Hold(p, I64(t), to);
             },
             Op.Drop(a, t) => {
-                match Drop(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), fp) {
+                match Drop(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), Top(code, fp)) {
                     Ok(_) => {},
                     Err(e) => {
                         where_ = pc;
@@ -906,7 +986,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     raw.PutI64(at, 0, own);
                     // Mientras se copiaba, los demás han podido soltar el suyo.
                     if raw.Add(s, -1) == 0 {
-                        match Drop(p, code, shapes, edit st, e, s + 8, fp) {
+                        match Drop(p, code, shapes, edit st, e, s + 8, Top(code, fp)) {
                             Ok(_) => {},
                             Err(e) => {
                                 where_ = pc;
@@ -954,6 +1034,12 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     frame = fp;
                     return Err("se agotó la pila de llamadas");
                 }
+                if outer and raw.See(word) == 0 {
+                    where_ = Undone(st.whole.Value, now, fp);
+                    frame = fp;
+                    st.why = Why.Before;
+                    return Ok(());
+                }
                 let from = code.Funcs[raw.GetI64(fp, 24)].Size;
                 raw.Copy(next, fp + from, I64(last));
                 raw.PutI64(next, 0, pc);
@@ -965,12 +1051,6 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 }
                 fp = next;
                 pc = made.Entry;
-                if outer and raw.See(word) == 0 {
-                    where_ = pc;
-                    frame = fp;
-                    st.why = Why.Called;
-                    return Ok(());
-                }
             },
             Op.Resume(a, d) or Op.ResumeFar(a, d) => {
                 var s = raw.GetI64(fp, I64(a)) + vm.Lead;
@@ -1043,6 +1123,11 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     let next = Top(code, fp);
                     let to = raw.New(shapes.All[p.Funcs[made.Func].Ret].Size);
                     st.fixed[g] = to;
+                    let seen = raw.New(24);
+                    raw.PutI64(seen, 0, raw.GetI64(word, 72));
+                    raw.PutI64(seen, 8, p.Funcs[made.Func].Ret);
+                    raw.PutI64(seen, 16, to);
+                    raw.PutI64(word, 72, seen);
                     raw.PutI64(next, 0, now);
                     raw.PutI64(next, 8, fp);
                     raw.PutI64(next, 16, to);
@@ -1137,6 +1222,33 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
     return Ok(());
 }
 
+// Antes de la llamada de `at`, que ya tenía preparados sus argumentos: los vuelve a dejar donde estaban, y dice por dónde empieza.
+fn Undone(w: view Whole, at: view I64, fp: view I64) -> I64 {
+    let m = raw.GetI64(fp, 24);
+    let made = w.Code.Funcs[m];
+    let i = turn.Which(w, m, at);
+    let p = w.Program.Value;
+    match p.Funcs[made.Func].Code[i] {
+        Inst.Call(_, g, args) => {
+            let there = p.Laid(g);
+            let offs = p.LaidAs(made.Func, made.Kept);
+            for k in 0..<args.Len() {
+                match args[k] {
+                    Arg.Val(Opnd.Local(l)) => {
+                        let t = p.Funcs[made.Func].Locals[l].Type;
+                        if w.Shapes.All[t].Drop and not p.Funcs[made.Func].Locals[l].IsRef {
+                            raw.Copy(turn.Spot(p, made, offs, fp, l), fp + made.Size + there[k], w.Shapes.All[t].Size);
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        },
+        _ => {}
+    }
+    return turn.Start(w.Code, m, i);
+}
+
 // Un trozo nuevo en la pila.
 fn Push(next: view I64, made: view Made, pc: view I64, fp: view I64, to: view I64, g: view I64) {
     raw.PutI64(next, 0, pc);
@@ -1161,7 +1273,7 @@ fn Need(s: view I64, n: view I64, each: view I64) {
 }
 
 // Suelta un valor, del final al principio, como un ejecutable.
-fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, at: view I64, fp: view I64) -> Result<(), String> {
+fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, at: view I64, top: view I64) -> Result<(), String> {
     if not shapes.All[t].Drop {
         return Ok(());
     }
@@ -1171,7 +1283,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         },
         TyDef.List(e) => {
             if shapes.All[e].Drop {
-                Drops(p, code, shapes, edit st, e, raw.GetI64(at, 0), raw.GetI64(at, 8), fp)?;
+                Drops(p, code, shapes, edit st, e, raw.GetI64(at, 0), raw.GetI64(at, 8), top)?;
             }
             if raw.GetI64(at, 16) != 0 {
                 raw.Free(raw.GetI64(at, 0));
@@ -1180,18 +1292,18 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Regional(l) => {
             match p.Types[l] {
                 TyDef.List(e) => {
-                    Drops(p, code, shapes, edit st, e, raw.GetI64(at, 0), raw.GetI64(at, 8), fp)?;
+                    Drops(p, code, shapes, edit st, e, raw.GetI64(at, 0), raw.GetI64(at, 8), top)?;
                 },
                 _ => {}
             }
         },
         TyDef.Array(e, n) => {
-            Drops(p, code, shapes, edit st, e, at, I64(n), fp)?;
+            Drops(p, code, shapes, edit st, e, at, I64(n), top)?;
         },
         TyDef.Raw(e) => {
             let from = raw.GetI64(at, 0);
             if from != 0 {
-                let args = Top(code, fp);
+                let args = top;
                 raw.PutI64(args, 0, at);
                 if shapes.All[e].Drop {
                     let size = shapes.All[e].Size;
@@ -1204,12 +1316,12 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
                             raw.PutI64(args, 16, i);
                             raw.Call(raw.Find("raw_has"), args + 24, args);
                             if raw.GetU8(args, 24) != 0 {
-                                Drop(p, code, shapes, edit st, e, from + i * size, fp)?;
+                                Drop(p, code, shapes, edit st, e, from + i * size, top)?;
                             }
                             i -= 1;
                         }
                     }
-                    Drops(p, code, shapes, edit st, e, from, n, fp)?;
+                    Drops(p, code, shapes, edit st, e, from, n, top)?;
                 }
                 raw.PutI64(args, 0, at);
                 raw.Call(raw.Find("raw_close"), args + 24, args);
@@ -1218,7 +1330,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Struct(_, fields, _) => {
             var i = fields.Len() - 1;
             while i >= 0 {
-                Drop(p, code, shapes, edit st, fields[i].Type, at + shapes.All[t].Offs[0][i], fp)?;
+                Drop(p, code, shapes, edit st, fields[i].Type, at + shapes.All[t].Offs[0][i], top)?;
                 i -= 1;
             }
         },
@@ -1226,7 +1338,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
             var i = caps.Len() - 1;
             while i >= 0 {
                 if not caps[i].Ref {
-                    Drop(p, code, shapes, edit st, caps[i].Type, at + shapes.All[t].Offs[0][i], fp)?;
+                    Drop(p, code, shapes, edit st, caps[i].Type, at + shapes.All[t].Offs[0][i], top)?;
                 }
                 i -= 1;
             }
@@ -1235,7 +1347,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
             let v = shapes.TagOf(t, at);
             var i = cases[v].Parts.Len() - 1;
             while i >= 0 {
-                Drop(p, code, shapes, edit st, cases[v].Parts[i], at + shapes.All[t].Offs[v][i], fp)?;
+                Drop(p, code, shapes, edit st, cases[v].Parts[i], at + shapes.All[t].Offs[v][i], top)?;
                 i -= 1;
             }
         },
@@ -1251,7 +1363,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
                             value: 16;
                         }
                     };
-                    Drop(p, code, shapes, edit st, e, s + off, fp)?;
+                    Drop(p, code, shapes, edit st, e, s + off, top)?;
                     raw.Free(s);
                 }
             }
@@ -1259,14 +1371,14 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Held(_) => {
             let s = raw.GetI64(at, 0);
             if s != 0 {
-                let args = Top(code, fp);
+                let args = top;
                 raw.PutI64(args, 0, s + 8);
                 raw.Call(raw.Find("unlock"), args, args);
             }
         },
         TyDef.Region => {
             if raw.GetI64(at, 0) != 0 {
-                let args = Top(code, fp);
+                let args = top;
                 raw.PutI64(args, 0, raw.GetI64(at, 0));
                 raw.Call(raw.Find("area_close"), args, args);
             }
@@ -1276,7 +1388,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
             if n < 0 {
                 return Err("sin hacer: soltar {name}");
             }
-            let args = Top(code, fp);
+            let args = top;
             raw.PutI64(args, 0, at);
             raw.Call(n, args + 8, args);
         },
@@ -1289,7 +1401,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
                 while i >= 0 {
                     let l = p.Funcs[made.Func].Locals[i];
                     if not l.IsRef {
-                        Drop(p, code, shapes, edit st, l.Type, turn.Spot(p, made, there, s + vm.Lead, i), fp)?;
+                        Drop(p, code, shapes, edit st, l.Type, turn.Spot(p, made, there, s + vm.Lead, i), top)?;
                     }
                     i -= 1;
                 }
@@ -1299,7 +1411,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Future(_) => {
             let s = raw.GetI64(at, 0);
             if s != 0 {
-                return Forget(edit st, s, Top(code, fp));
+                return Forget(edit st, s, top);
             }
         },
         _ => {
@@ -1309,10 +1421,10 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
     return Ok(());
 }
 
-fn Drops(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, e: view I64, from: view I64, n: view I64, fp: view I64) -> Result<(), String> {
+fn Drops(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, e: view I64, from: view I64, n: view I64, top: view I64) -> Result<(), String> {
     var i = n - 1;
     while i >= 0 {
-        Drop(p, code, shapes, edit st, e, from + i * shapes.All[e].Size, fp)?;
+        Drop(p, code, shapes, edit st, e, from + i * shapes.All[e].Size, top)?;
         i -= 1;
     }
     return Ok(());

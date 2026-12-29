@@ -518,7 +518,7 @@ pub fn KnownFrom(f: view Func, from: view I64, given: view List<Bool>, heads: vi
         if l >= 0 {
             s[l / 64] = s[l / 64].BitOr(U64(1).ShiftLeft(l % 64));
         }
-        for t in Nexts(f.Code[i], i) {
+        for t in hot.Nexts(f.Code[i], i) {
             var less = not there[t];
             for w in 0..<m {
                 let c = if there[t] then at[t * m + w].BitAnd(s[w]) else s[w];
@@ -552,24 +552,6 @@ fn Sets(x: view Inst) -> I64 {
         },
         _ => {
             value: x.Dst();
-        }
-    };
-}
-
-// A dónde se va detrás de una instrucción.
-pub fn Nexts(x: view Inst, i: view I64) -> List<I64> with no_io {
-    return match x {
-        Inst.Jump(t) => {
-            value: [t];
-        },
-        Inst.Br(_, a, b) => {
-            value: [a, b];
-        },
-        Inst.Ret(_) or Inst.Fault(_) => {
-            value: [];
-        },
-        _ => {
-            value: [i + 1];
         }
     };
 }

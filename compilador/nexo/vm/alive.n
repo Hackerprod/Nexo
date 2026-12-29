@@ -1,0 +1,1343 @@
+// Cambiar los valores vivos cuando cambia su tipo (F0-D17 §7, H3), en `nexo run`. Es lo de `rt/nx_alive.h`, que lo hace en un ejecutable, con lo que
+// aquí se sabe sin tablas: los tipos y las funciones de los dos programas.
+//
+// Con todos los hilos parados, primero se mira y se construye aparte: cada valor de un tipo que cambia, donde vaya a estar; `Upgrade` da los que lo
+// piden. Si algo no va, se tira lo construido y el programa sigue como estaba. Lo segundo ya no puede fallar: lo que apuntaba a los valores viejos
+// pasa a apuntar a los nuevos, y cada función a medias sigue en la nueva cuando le toque.
+use package.cgen.change.Named;
+use package.cgen.flow;
+use package.cgen.hot.KnownFrom;
+use package.hot;
+use package.hot.{Pair, Stop};
+use package.hot.morph;
+use package.hot.morph.{How, Plan};
+use package.ir.{Arg, Func, Inst, Opnd, Place, Program, Proj, TyDef};
+use package.vm;
+use package.vm.{Code, Op};
+use package.vm.run;
+use package.vm.turn;
+use package.vm.turn.{Live, Whole};
+use std.core;
+use std.raw;
+use std.shared.Shared;
+use extension package.hot.morph.Plan;
+use extension package.vm.empty.Shapes;
+use extension package.vm.flat.Program;
+use extension package.vm.shape.Shapes;
+use extension package.vm.turn.Live;
+
+// Por qué no ha entrado un cambio: todavía no, porque algo a medias lo impide; o no va a poder ser: de qué tipo es el valor, si es que falló su
+// `Upgrade`, y qué pasa.
+pub enum No {
+    Yet(String),
+    Never(String, Bool, String)
+}
+
+// Quien apunta a algo: dónde guarda la dirección, y a cuántos de qué tipo. `Now`: a dónde irá, si ya se sabe.
+struct Loan {
+    slot: I64;
+    kind: I64;
+    count: I64;
+    now: I64;
+}
+
+// Un valor que se ha hecho de nuevo, o con `kind` -1, un trozo que va entero.
+struct Move {
+    old: I64;
+    now: I64;
+    size: I64;
+    kind: I64;
+}
+
+struct Range {
+    at: I64;
+    size: I64;
+}
+
+// Algo que soltar. `own`: el sitio también.
+struct End {
+    kind: I64;
+    at: I64;
+    own: Bool;
+}
+
+// Qué hay en un sitio donde se está: lo que se usa después, lo que tiene valor aunque ya no se use, y si queda a medias una cuenta con algo.
+struct Spot {
+    pc: I64;
+    alive: List<Bool>;
+    known: List<Bool>;
+    torn: List<Bool>;
+    // Los que solo se sueltan: puede que ya no tengan nada.
+    last: List<Bool>;
+    into: I64;
+    busy: I64;
+}
+
+// Una llamada a medias. `word`: si es la de dentro de un hilo, dónde lo tiene dicho. `outer`: nadie la espera aquí. `work`: su trozo nuevo.
+struct Frame {
+    fp: I64;
+    made: I64;
+    func: I64;
+    spot: I64;
+    uses: Bool;
+    way: Option<turn.Step>;
+    word: I64;
+    work: I64;
+    outer: Bool;
+    done: Bool;
+}
+
+struct Walk {
+    deep: List<Bool>;
+    spots: List<Spot>;
+    places: Map<String, I64>;
+    frames: List<Frame>;
+    want: List<I64>;
+    loans: List<Loan>;
+    moves: List<Move>;
+    dead: List<Range>;
+    fresh: List<I64>;
+    freed: List<I64>;
+    ends: List<End>;
+    late: List<End>;
+    made: List<End>;
+    zero: List<Range>;
+    queue: List<I64>;
+    pins: List<I64>;
+    seen: Map<I64, Bool>;
+    shares: Map<I64, I64>;
+    counted: Map<I64, I64>;
+    count: I64;
+    ups: Bool;
+    // Lo que se copia es de una constante: lo viejo se queda.
+    still: Bool;
+    stills: List<turn.Fixed>;
+    // El código, con las funciones que siguen a medias de otra.
+    code: Code;
+    crossed: Map<String, I64>;
+}
+
+fn Yet(why: view String) -> Result<(), No> {
+    return Err(No.Yet(why));
+}
+
+fn Never(c: view Plan, t: view I64, why: view String) -> Result<(), No> {
+    return Err(No.Never(morph.Short(c.Old.Value.Names[t]), false, why));
+}
+
+fn Touched(c: view Plan, t: view I64) -> Bool {
+    return t < c.Touched.Len() and c.Touched[t];
+}
+
+fn Now(c: view Plan, t: view I64) -> I64 {
+    return if t < c.Now.Len() then c.Now[t] else t;
+}
+
+// Pone los valores vivos como los quiere el programa nuevo, y a cada llamada en su sitio. Da cuántos ha convertido. `whole` es lo nuevo, que todavía
+// no usa nadie, y `st`, donde se ejecuta cada `Upgrade`. Todos los hilos están quietos.
+fn Change(b: edit Live, whole: view Shared<Whole>, c: view Plan, st: edit run.State) -> Result<I64, No> with unrestricted {
+    let p = whole.Value.Program;
+    var seeds: List<I64> = [];
+    let types = p.Value.Types;
+    for t in 0..<types.Len() {
+        let looks = match types[t] {
+            TyDef.Slice(_) or TyDef.Future(_) => {
+                value: true;
+            },
+            TyDef.Closure(_, caps) => {
+                var any = false;
+                for x in caps {
+                    any = any or x.Ref;
+                }
+                value: any;
+            },
+            TyDef.Gen(f, _) => {
+                var any = false;
+                for l in p.Value.Funcs[f].Locals {
+                    any = any or l.IsRef;
+                }
+                value: any;
+            },
+            _ => {
+                value: Touched(c, t);
+            }
+        };
+        if looks {
+            edit seeds.Push(t);
+        }
+    }
+    var w = Walk(morph.Spread(p.Value, seeds), [], NewMap(), [], [], [], [], [], [], [], [], [], [], [], [], [], NewMap(), NewMap(), NewMap(), 0, false, false, [], whole.Value.Code, b.Crossed);
+    match edit w.Whole(b, whole, c, edit st) {
+        Ok(_) => {},
+        Err(no) => {
+            // Como estaba.
+            var i = w.made.Len() - 1;
+            while i >= 0 {
+                run.Loose(edit st, whole, w.made[i].kind, w.made[i].at);
+                i -= 1;
+            }
+            for x in w.fresh {
+                raw.Free(x);
+            }
+            return Err(no);
+        }
+    }
+    for x in w.stills {
+        edit b.Fixed.Push(x);
+    }
+    for x in w.late {
+        edit b.Trash.Push(turn.Fixed(x.at, x.kind, 1));
+    }
+    b.Crossed = w.crossed;
+    b.Whole = Shared(Value: Whole(p, w.code, whole.Value.Shapes));
+    return Ok(w.count);
+}
+
+// Para el programa y lo cambia, o lo deja como estaba. `whole`: el código que habrá.
+pub fn Turn(h: view turn.Hot, whole: edit Shared<Whole>, c: view Plan, past: view List<I64>, st: edit run.State) -> Result<I64, No> with unrestricted {
+    var done: Result<I64, No> = Err(No.Yet("está ocupado en algo de fuera que no acaba, como leer un archivo"));
+    with h.Live.Lock() as b {
+        // Mientras se esperaba, alguien ha podido seguir en otra función.
+        if whole.Value.Code.Before != b.Whole.Value.Code.Funcs.Len() {
+            whole = b.With(whole.Value.Program, past);
+        }
+        if raw.Stop() {
+            done = Change(edit b, whole, c, edit st);
+            if done.IsOk() {
+                let now = b.Whole;
+                edit b.Take(now, past);
+                raw.Show(h.Turn, raw.See(h.Turn) + 1);
+            }
+        }
+        raw.Go();
+    }
+    if done.IsOk() {
+        raw.Ring();
+    }
+    return done;
+}
+
+extend Walk {
+    fn Whole(self: edit, b: view Live, whole: view Shared<Whole>, c: view Plan, st: edit run.State) -> Result<(), No> {
+        edit self.Calls(whole.Value, c)?;
+        let p = whole.Value.Program.Value;
+        for i in 0..<self.frames.Len() {
+            edit self.Look(whole.Value, c, i)?;
+        }
+        var n = 0;
+        while true {
+            let s = raw.Work(n);
+            if s < 0 {
+                break;
+            }
+            n += 1;
+            edit self.Work(whole.Value, c, s)?;
+        }
+        while not self.queue.IsEmpty() {
+            let s = (edit self.queue.Pop()).Or(0);
+            edit self.Work(whole.Value, c, s)?;
+        }
+        edit self.want.Sort();
+        for i in 0..<self.frames.Len() {
+            if self.frames[i].uses {
+                edit self.Follow(whole, c, edit st, i)?;
+            }
+        }
+        edit self.Constants(whole, c, edit st, self.Held(b))?;
+        for x in self.frames {
+            if self.ups and self.spots[x.spot].busy > 0 {
+                return Yet("hay a medias una cuenta que puede mirar dentro de uno de sus valores");
+            }
+        }
+        for x in self.counted.Entries() {
+            if raw.GetI64(x.Key, 0) != x.Value {
+                return Yet("un valor compartido lo tiene también alguien que no se conoce");
+            }
+        }
+        edit self.moves.SortBy(fn(x: view Move) -> List<I64> {
+            return [x.old, x.kind];
+        });
+        for i in 0..<self.loans.Len() {
+            let l = self.loans[i];
+            self.loans[i].now = self.Where(c, raw.GetI64(l.slot, 0), l)?;
+        }
+        for x in self.pins {
+            if self.Goes(x) {
+                return Yet("se está usando en algo de fuera");
+            }
+        }
+        self.Settle(whole.Value);
+        for x in self.ends {
+            run.Loose(edit st, whole, x.kind, x.at);
+            if x.own {
+                raw.Free(x.at);
+            }
+        }
+        for x in self.freed {
+            raw.Free(x);
+        }
+        return Ok(());
+    }
+
+    // ---- Lo que hay en marcha ----
+
+    fn Calls(self: edit, w: view Whole, c: view Plan) -> Result<(), No> {
+        var i = 0;
+        while true {
+            let word = raw.Seat(i);
+            i += 1;
+            if word < 0 {
+                return Ok(());
+            }
+            if word == 0 {
+                continue;
+            }
+            if raw.GetI64(word, 24) == 2 {
+                return Yet("está empezando");
+            }
+            if raw.GetI64(word, 40) > 1 {
+                return Yet("está soltando una llamada `async` a medias");
+            }
+            var fp = raw.GetI64(word, 8);
+            var pc = raw.GetI64(word, 16);
+            if fp == 0 {
+                return Yet("está empezando");
+            }
+            var mine: List<Frame> = [];
+            var above = -1;
+            while pc >= 0 {
+                let m = raw.GetI64(fp, 24);
+                let made = w.Code.Funcs[m];
+                // Quien calcula una constante vuelve a la misma instrucción.
+                let again = above >= 0 and (match w.Code.Ops[pc] {
+                    Op.Static(_, g) => {
+                        value: I64(g) == above;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                });
+                let head = above < 0 and raw.GetI64(word, 24) != 0;
+                var stop = Stop.After;
+                var at = 0;
+                if head or again {
+                    stop = Stop.Here;
+                    at = turn.Which(w, m, pc);
+                } else if pc == made.Entry and above < 0 {
+                    stop = Stop.Start;
+                } else {
+                    at = turn.Which(w, m, pc - 1) + 1;
+                }
+                edit mine.Push(Frame(fp, m, made.Func, edit self.SpotOf(w, c, m, at, stop, again), c.Uses(c.Old.Value, made.Func) , None, if above < 0 then word else 0, 0, false, false));
+                edit self.seen.Set(fp - vm.Lead, true);
+                above = m;
+                pc = raw.GetI64(fp, 0);
+                fp = raw.GetI64(fp, 8);
+            }
+            mine[mine.Len() - 1].outer = true;
+            edit mine.Reverse();
+            edit self.frames.Append(mine);
+        }
+        return Ok(());
+    }
+
+    // Lo que se sabe de un sitio de una función. `closed`: a mitad de algo que no se puede seguir.
+    fn SpotOf(self: edit, w: view Whole, c: view Plan, m: view I64, pc: view I64, stop: view Stop, closed: view Bool) -> I64 {
+        let key = "{m} {pc} {stop == Stop.After} {stop == Stop.Here} {closed}";
+        let had = self.places.GetOr(key, -1);
+        if had >= 0 {
+            return had;
+        }
+        let made = w.Code.Funcs[m];
+        let f = w.Program.Value.Funcs[made.Func];
+        let need = hot.Needed(f, [pc]);
+        var given = made.Given;
+        if made.Kept.IsEmpty() {
+            given = [];
+            for l in 0..<f.Locals.Len() {
+                edit given.Push(l < f.Params);
+            }
+        }
+        var alive: List<Bool> = [];
+        for l in 0..<f.Locals.Len() {
+            edit alive.Push(need[0].Reads[l] or need[0].Drops[l]);
+        }
+        var out = Spot(pc, move alive, KnownFrom(f, made.Into, given, [pc])[0], [], [], -1, 0);
+        for l in 0..<f.Locals.Len() {
+            edit out.last.Push(need[0].Drops[l] and not need[0].Reads[l]);
+        }
+        var moved: List<Bool> = [];
+        var drops: List<Bool> = [];
+        for l in f.Locals {
+            edit moved.Push(Touched(c, l.Type) and not l.IsRef);
+            edit drops.Push(w.Shapes.All[l.Type].Drop);
+        }
+        let halves = morph.Torn(f, moved, drops);
+        if not halves.IsEmpty() {
+            out.torn = halves[pc];
+        }
+        let temps = flow.Gathered(f);
+        if stop == Stop.After {
+            out.into = f.Code[pc - 1].Dst();
+            if out.into >= 0 {
+                out.alive[out.into] = false;
+                out.known[out.into] = false;
+            }
+            for a in f.Code[pc - 1].Args() {
+                let l = match a {
+                    Arg.Ref(q) => {
+                        value: q.Base;
+                    },
+                    Arg.Val(Opnd.Local(l)) => {
+                        value: l;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                if l >= 0 and temps.Contains(l) {
+                    let n = if Touched(c, f.Locals[l].Type) then 2 else 1;
+                    out.busy = if n > out.busy then n else out.busy;
+                }
+            }
+        }
+        for l in temps {
+            if out.alive[l] {
+                let n = if Touched(c, f.Locals[l].Type) then 2 else 1;
+                out.busy = if n > out.busy then n else out.busy;
+            }
+        }
+        if closed {
+            out.busy = 3;
+        }
+        edit self.spots.Push(move out);
+        edit self.places.Set(key, self.spots.Len() - 1);
+        return self.spots.Len() - 1;
+    }
+
+    // Quién mira a quién desde una llamada, y qué otras hay dentro de lo que tiene.
+    fn Look(self: edit, w: view Whole, c: view Plan, i: view I64) -> Result<(), No> {
+        let x = self.frames[i];
+        let p = w.Program.Value;
+        let f = p.Funcs[x.func];
+        let made = w.Code.Funcs[x.made];
+        let offs = p.LaidAs(made.Func, made.Kept);
+        if x.done {
+            let r = f.Result;
+            edit self.See(w, c, f.Locals[r].Type, x.fp + offs[r], not Touched(c, f.Locals[r].Type))?;
+            return Ok(());
+        }
+        let spot = self.spots[x.spot];
+        if spot.busy > 1 {
+            return Yet(if spot.busy > 2 then "está calculando una constante" else "hay a medias una cuenta con uno de sus valores");
+        }
+        for l in 0..<f.Locals.Len() {
+            if not spot.alive[l] {
+                continue;
+            }
+            let t = f.Locals[l].Type;
+            let at = turn.Spot(p, made, offs, x.fp, l);
+            if f.Locals[l].IsRef {
+                if raw.GetI64(at, 0) != 0 {
+                    edit self.want.Push(raw.GetI64(at, 0));
+                    edit self.loans.Push(Loan(at, t, 1, 0));
+                }
+            } else {
+                edit self.See(w, c, t, at, not Touched(c, t))?;
+            }
+        }
+        if x.word == 0 {
+            return Ok(());
+        }
+        // Lo que se ha dado a algo de fuera que está en ello.
+        match w.Code.Ops[raw.GetI64(x.word, 16) - 1] {
+            Op.Extern(_, first, _) => {
+                if spot.pc > 0 {
+                    let args = f.Code[spot.pc - 1].Args();
+                    for k in 0..<args.Len() {
+                        match args[k] {
+                            Arg.Ref(_) => {
+                                edit self.pins.Push(raw.GetI64(x.fp, I64(first) + k * 8));
+                                edit self.want.Push(raw.GetI64(x.fp, I64(first) + k * 8));
+                            },
+                            _ => {}
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+        return Ok(());
+    }
+
+    // Una llamada `async` que nadie está haciendo ahora.
+    fn Work(self: edit, w: view Whole, c: view Plan, root: view I64) -> Result<(), No> {
+        if self.seen.Has(root) {
+            return Ok(());
+        }
+        edit self.seen.Set(root, true);
+        if raw.GetI64(root, 8) != w.Code.Late {
+            return Yet("está empezando");
+        }
+        let s = run.Real(root);
+        if s != root {
+            if self.seen.Has(s) {
+                return Ok(());
+            }
+            edit self.seen.Set(s, true);
+        }
+        let fp = s + vm.Lead;
+        let m = raw.GetI64(fp, 24);
+        let made = w.Code.Funcs[m];
+        let pc = raw.GetI64(fp, 40);
+        let uses = c.Uses(c.Old.Value, made.Func);
+        if pc < 0 {
+            let r = w.Program.Value.Funcs[made.Func].Result;
+            let spot = edit self.SpotOf(w, c, m, 0, Stop.Start, false);
+            edit self.frames.Push(Frame(fp, m, made.Func, spot, Touched(c, w.Program.Value.Funcs[made.Func].Locals[r].Type), None, 0, 0, true, true));
+        } else {
+            let start = pc == made.Entry;
+            let at = if start then 0 else turn.Which(w, m, pc - 1) + 1;
+            let spot = edit self.SpotOf(w, c, m, at, if start then Stop.Start else Stop.After, false);
+            edit self.frames.Push(Frame(fp, m, made.Func, spot, uses, None, 0, 0, true, false));
+        }
+        return edit self.Look(w, c, self.frames.Len() - 1);
+    }
+
+    // ---- Mirar ----
+
+    // `slots`: los punteros de aquí se quedan donde están; los de lo que cambia se apuntan al hacerlo.
+    fn See(self: edit, w: view Whole, c: view Plan, t: view I64, at: view I64, slots: view Bool) -> Result<(), No> {
+        if not self.deep[t] {
+            return Ok(());
+        }
+        let s = w.Shapes;
+        match w.Program.Value.Types[t] {
+            TyDef.List(e) => {
+                if self.deep[e] {
+                    for i in 0..<raw.GetI64(at, 8) {
+                        edit self.See(w, c, e, raw.GetI64(at, 0) + i * s.All[e].Size, slots or not Touched(c, t))?;
+                    }
+                }
+            },
+            TyDef.Slice(e) => {
+                if raw.GetI64(at, 8) > 0 {
+                    edit self.want.Push(raw.GetI64(at, 0));
+                    if slots {
+                        edit self.loans.Push(Loan(at, e, raw.GetI64(at, 8), 0));
+                    }
+                }
+            },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    edit self.See(w, c, e, at + i * s.All[e].Size, slots)?;
+                }
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    edit self.See(w, c, fields[i].Type, at + s.All[t].Offs[0][i], slots)?;
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                for i in 0..<caps.Len() {
+                    let x = at + s.All[t].Offs[0][i];
+                    if not caps[i].Ref {
+                        edit self.See(w, c, caps[i].Type, x, slots)?;
+                    } else if raw.GetI64(x, 0) != 0 {
+                        edit self.want.Push(raw.GetI64(x, 0));
+                        if slots {
+                            edit self.loans.Push(Loan(x, caps[i].Type, 1, 0));
+                        }
+                    }
+                }
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = s.TagOf(t, at);
+                if v < cases.Len() {
+                    for i in 0..<cases[v].Parts.Len() {
+                        edit self.See(w, c, cases[v].Parts[i], at + s.All[t].Offs[v][i], slots)?;
+                    }
+                }
+            },
+            TyDef.Shared(e) => {
+                edit self.Inner(w, c, raw.GetI64(at, 0), 8, e, not Touched(c, t))?;
+            },
+            TyDef.Common(e) or TyDef.Held(e) => {
+                edit self.Inner(w, c, raw.GetI64(at, 0), 16, e, not Touched(c, t))?;
+            },
+            TyDef.Future(_) => {
+                if raw.GetI64(at, 0) != 0 {
+                    edit self.queue.Push(raw.GetI64(at, 0));
+                }
+            },
+            _ => {
+                if not Touched(c, t) {
+                    return Yet("hay a medias un generador, o un bloque de `std.mem`, que puede mirar lo que cambia");
+                }
+            }
+        }
+        return Ok(());
+    }
+    fn Inner(self: edit, w: view Whole, c: view Plan, s: view I64, off: view I64, e: view I64, slots: view Bool) -> Result<(), No> {
+        if s == 0 or not self.deep[e] or self.seen.Has(s) {
+            return Ok(());
+        }
+        edit self.seen.Set(s, true);
+        return edit self.See(w, c, e, s + off, slots);
+    }
+    // ¿Apunta alguien ahí dentro?
+    fn Wanted(self: view, at: view I64, size: view I64) -> Bool {
+        var a = 0;
+        var b = self.want.Len();
+        while a < b {
+            let m = (a + b) / 2;
+            if self.want[m] < at {
+                a = m + 1;
+            } else {
+                b = m;
+            }
+        }
+        return a < self.want.Len() and self.want[a] < at + (if size > 0 then size else 1);
+    }
+    // La memoria que tiene dentro un valor que se hace de nuevo: nadie puede estar mirándola.
+    fn Deaden(self: edit, w: view Whole, t: view I64, at: view I64) {
+        let s = w.Shapes;
+        match w.Program.Value.Types[t] {
+            TyDef.List(e) => {
+                let n = raw.GetI64(at, 8);
+                if raw.GetI64(at, 0) != 0 and n > 0 {
+                    edit self.dead.Push(Range(raw.GetI64(at, 0), n * s.All[e].Size));
+                    for i in 0..<n {
+                        edit self.Deaden(w, e, raw.GetI64(at, 0) + i * s.All[e].Size);
+                    }
+                }
+            },
+            TyDef.String => {
+                if raw.TextLen(at) > 0 and not s.Empty(w.Program.Value, t, at) {
+                    edit self.dead.Push(Range(raw.TextData(at), raw.TextLen(at)));
+                }
+            },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    edit self.Deaden(w, e, at + i * s.All[e].Size);
+                }
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    edit self.Deaden(w, fields[i].Type, at + s.All[t].Offs[0][i]);
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                for i in 0..<caps.Len() {
+                    if not caps[i].Ref {
+                        edit self.Deaden(w, caps[i].Type, at + s.All[t].Offs[0][i]);
+                    }
+                }
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = s.TagOf(t, at);
+                if v < cases.Len() {
+                    for i in 0..<cases[v].Parts.Len() {
+                        edit self.Deaden(w, cases[v].Parts[i], at + s.All[t].Offs[v][i]);
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+
+    // ---- Hacer los nuevos ----
+
+    fn New(self: edit, size: view I64) -> I64 {
+        let at = raw.New(size + 8);
+        raw.Zero(at, size + 8);
+        edit self.fresh.Push(at);
+        return at;
+    }
+    fn Moved(self: edit, old: view I64, now: view I64, size: view I64, t: view I64) {
+        if not self.still and self.Wanted(old, if t < 0 then size else 1) {
+            edit self.moves.Push(Move(old, now, size, t));
+        }
+    }
+    // Los punteros de algo que se ha copiado entero.
+    fn Slots(self: edit, w: view Whole, t: view I64, at: view I64) {
+        if not self.deep[t] {
+            return;
+        }
+        let s = w.Shapes;
+        match w.Program.Value.Types[t] {
+            TyDef.Slice(e) => {
+                if raw.GetI64(at, 8) > 0 {
+                    edit self.loans.Push(Loan(at, e, raw.GetI64(at, 8), 0));
+                }
+            },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    edit self.Slots(w, e, at + i * s.All[e].Size);
+                }
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    edit self.Slots(w, fields[i].Type, at + s.All[t].Offs[0][i]);
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                for i in 0..<caps.Len() {
+                    let x = at + s.All[t].Offs[0][i];
+                    if not caps[i].Ref {
+                        edit self.Slots(w, caps[i].Type, x);
+                    } else if raw.GetI64(x, 0) != 0 {
+                        edit self.loans.Push(Loan(x, caps[i].Type, 1, 0));
+                    }
+                }
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = s.TagOf(t, at);
+                if v < cases.Len() {
+                    for i in 0..<cases[v].Parts.Len() {
+                        edit self.Slots(w, cases[v].Parts[i], at + s.All[t].Offs[v][i]);
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    // De algo que sobra, lo que comparte con otros y también cambia: pasa como los demás, para que la cuenta siga bien, y se suelta lo nuevo.
+    fn Strip(self: edit, whole: view Shared<Whole>, c: view Plan, st: edit run.State, t: view I64, at: view I64) -> Result<(), No> {
+        if not Touched(c, t) {
+            return Ok(());
+        }
+        let s = whole.Value.Shapes;
+        match whole.Value.Program.Value.Types[t] {
+            TyDef.List(e) => {
+                for i in 0..<raw.GetI64(at, 8) {
+                    edit self.Strip(whole, c, edit st, e, raw.GetI64(at, 0) + i * s.All[e].Size)?;
+                }
+            },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    edit self.Strip(whole, c, edit st, e, at + i * s.All[e].Size)?;
+                }
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    edit self.Strip(whole, c, edit st, fields[i].Type, at + s.All[t].Offs[0][i])?;
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                for i in 0..<caps.Len() {
+                    if not caps[i].Ref {
+                        edit self.Strip(whole, c, edit st, caps[i].Type, at + s.All[t].Offs[0][i])?;
+                    }
+                }
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = s.TagOf(t, at);
+                if v < cases.Len() {
+                    for i in 0..<cases[v].Parts.Len() {
+                        edit self.Strip(whole, c, edit st, cases[v].Parts[i], at + s.All[t].Offs[v][i])?;
+                    }
+                }
+            },
+            TyDef.Shared(_) or TyDef.Common(_) => {
+                if raw.GetI64(at, 0) != 0 {
+                    let to = edit self.New(8);
+                    edit self.Turn(whole, c, edit st, t, at, to)?;
+                    edit self.ends.Push(End(Now(c, t), to, true));
+                    edit self.zero.Push(Range(at, 8));
+                }
+            },
+            _ => {}
+        }
+        return Ok(());
+    }
+    // Una parte que en lo nuevo no está.
+    fn Spare(self: edit, whole: view Shared<Whole>, c: view Plan, st: edit run.State, t: view I64, at: view I64) -> Result<(), No> {
+        if self.still {
+            return Ok(());
+        }
+        let size = whole.Value.Shapes.All[t].Size;
+        if self.Wanted(at, size) {
+            edit self.dead.Push(Range(at, size));
+        }
+        if not self.want.IsEmpty() {
+            edit self.Deaden(whole.Value, t, at);
+        }
+        if not whole.Value.Shapes.All[t].Drop {
+            return Ok(());
+        }
+        if Touched(c, t) and c.Shares(c.Old.Value, t) {
+            edit self.Strip(whole, c, edit st, t, at)?;
+        }
+        if hot.Closes(whole.Value.Program.Value.Types, t) {
+            // Lo cierra el programa.
+            let to = edit self.New(size);
+            raw.Copy(to, at, size);
+            edit self.late.Push(End(t, to, true));
+        } else {
+            edit self.ends.Push(End(t, at, false));
+        }
+        return Ok(());
+    }
+    // El valor de `at` como lo quiere lo nuevo, en `to`, que está a cero. El de antes no se toca.
+    fn Turn(self: edit, whole: view Shared<Whole>, c: view Plan, st: edit run.State, t: view I64, at: view I64, to: view I64) -> Result<(), No> {
+        let s = whole.Value.Shapes;
+        let size = s.All[t].Size;
+        if not Touched(c, t) {
+            raw.Copy(to, at, size);
+            edit self.Moved(at, to, size, -1);
+            edit self.Slots(whole.Value, t, to);
+            return Ok(());
+        }
+        let types = whole.Value.Program.Value.Types;
+        let n = Now(c, t);
+        let how = c.How.GetOr(t, How.Same);
+        edit self.Moved(at, to, size, t);
+        match how {
+            How.No(why) => {
+                return Never(c, t, why);
+            },
+            How.Upgrade(f) => {
+                self.ups = true;
+                if not self.still {
+                    self.count += 1;
+                }
+                match run.Convert(edit st, whole, whole.Value.Code.Of[f], at, size, to) {
+                    Ok(_) => {},
+                    Err(why) => {
+                        return Err(No.Never(morph.Short(c.Old.Value.Names[t]), true, "no se pudo convertir un valor: {why}"));
+                    }
+                }
+                if s.All[n].Drop {
+                    edit self.made.Push(End(n, to, false));
+                }
+                if self.still {
+                    return Ok(());
+                }
+                if s.All[t].Drop {
+                    edit self.ends.Push(End(t, at, false));
+                }
+                if self.Wanted(at, size) {
+                    edit self.dead.Push(Range(at, size));
+                }
+                if not self.want.IsEmpty() {
+                    edit self.Deaden(whole.Value, t, at);
+                }
+                return Ok(());
+            },
+            _ => {}
+        }
+        match types[t] {
+            TyDef.List(e) => {
+                let k = raw.GetI64(at, 8);
+                if raw.GetI64(at, 0) == 0 {
+                    return Ok(());
+                }
+                let each = s.All[Now(c, e)].Size;
+                raw.PutI64(to, 8, k);
+                raw.PutI64(to, 16, k);
+                if k > 0 {
+                    raw.PutI64(to, 0, edit self.New(k * each));
+                    for i in 0..<k {
+                        edit self.Turn(whole, c, edit st, e, raw.GetI64(at, 0) + i * s.All[e].Size, raw.GetI64(to, 0) + i * each)?;
+                    }
+                }
+                if not self.still and raw.GetI64(at, 16) != 0 {
+                    edit self.freed.Push(raw.GetI64(at, 0));
+                }
+            },
+            TyDef.Array(e, k) => {
+                for i in 0..<I64(k) {
+                    edit self.Turn(whole, c, edit st, e, at + i * s.All[e].Size, to + i * s.All[Now(c, e)].Size)?;
+                }
+            },
+            TyDef.Slice(_) => {
+                raw.Copy(to, at, size);
+                edit self.Slots(whole.Value, t, to);
+            },
+            TyDef.Struct(_, fields, close) => {
+                if close {
+                    raw.PutU8(to, 0, raw.GetU8(at, 0));
+                }
+                var named = false;
+                for i in 0..<fields.Len() {
+                    let there = match how {
+                        How.Fields(list, _) => {
+                            named = true;
+                            value: (list.IndexOf(i)).Or(-1);
+                        },
+                        _ => {
+                            value: i;
+                        }
+                    };
+                    let x = at + s.All[t].Offs[0][i];
+                    if there < 0 {
+                        edit self.Spare(whole, c, edit st, fields[i].Type, x)?;
+                    } else {
+                        edit self.Turn(whole, c, edit st, fields[i].Type, x, to + s.All[n].Offs[0][there])?;
+                    }
+                }
+                if named and not self.still {
+                    self.count += 1;
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                var fits = match types[n] {
+                    TyDef.Closure(_, b) => {
+                        value: b.Len() == caps.Len();
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                match types[n] {
+                    TyDef.Closure(_, b) => {
+                        for i in 0..<caps.Len() {
+                            fits = fits and caps[i].Ref == b[i].Ref and Now(c, caps[i].Type) == b[i].Type;
+                        }
+                    },
+                    _ => {}
+                }
+                if not fits {
+                    return Never(c, t, "la guarda una closure que ahora captura otra cosa");
+                }
+                for i in 0..<caps.Len() {
+                    let x = at + s.All[t].Offs[0][i];
+                    let y = to + s.All[n].Offs[0][i];
+                    if caps[i].Ref {
+                        raw.PutI64(y, 0, raw.GetI64(x, 0));
+                        if raw.GetI64(x, 0) != 0 {
+                            edit self.loans.Push(Loan(y, caps[i].Type, 1, 0));
+                        }
+                    } else {
+                        edit self.Turn(whole, c, edit st, caps[i].Type, x, y)?;
+                    }
+                }
+            },
+            TyDef.Enum(_, cases, close) => {
+                if close {
+                    raw.PutU8(to, 0, raw.GetU8(at, 0));
+                }
+                let v = s.TagOf(t, at);
+                var k = v;
+                if v < cases.Len() {
+                    match how {
+                        How.Tags(tags) => {
+                            match tags[v] {
+                                Ok(x) => {
+                                    k = x;
+                                },
+                                Err(why) => {
+                                    return Never(c, t, why);
+                                }
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                if k != v and not self.still {
+                    self.count += 1;
+                }
+                if s.All[n].Wide {
+                    raw.PutU32(to, s.All[n].Tag, k.WrappingU32());
+                } else {
+                    raw.PutU8(to, s.All[n].Tag, k.WrappingU8());
+                }
+                if v < cases.Len() {
+                    for i in 0..<cases[v].Parts.Len() {
+                        edit self.Turn(whole, c, edit st, cases[v].Parts[i], at + s.All[t].Offs[v][i], to + s.All[n].Offs[k][i])?;
+                    }
+                }
+            },
+            TyDef.Shared(e) => {
+                edit self.Share(whole, c, edit st, at, to, 8, e, true)?;
+            },
+            TyDef.Common(e) => {
+                edit self.Share(whole, c, edit st, at, to, 16, e, true)?;
+            },
+            TyDef.Held(e) => {
+                edit self.Share(whole, c, edit st, at, to, 16, e, false)?;
+            },
+            _ => {
+                return Yet("hay un valor suyo en un bloque de `std.mem`, en una región o en un generador a medias, que tienen el sitio contado");
+            }
+        }
+        return Ok(());
+    }
+    // Lo que tienen varios se hace una vez. `counts`: es uno de los que lo tienen.
+    fn Share(self: edit, whole: view Shared<Whole>, c: view Plan, st: edit run.State, at: view I64, to: view I64, off: view I64, e: view I64, counts: view Bool) -> Result<(), No> {
+        let s = raw.GetI64(at, 0);
+        if s == 0 {
+            return Ok(());
+        }
+        var m = self.shares.GetOr(s, 0);
+        if m == 0 {
+            m = edit self.New(off + whole.Value.Shapes.All[Now(c, e)].Size);
+            raw.Copy(m, s, off);
+            edit self.shares.Set(s, m);
+            edit self.counted.Set(s, 0);
+            edit self.Turn(whole, c, edit st, e, s + off, m + off)?;
+            edit self.freed.Push(s);
+        }
+        if counts {
+            edit self.counted.Set(s, self.counted.GetOr(s, 0) + 1);
+        }
+        raw.PutI64(to, 0, m);
+        return Ok(());
+    }
+
+    // Lo nuevo de una función a medias que usa algo de lo que cambia.
+    fn Follow(self: edit, whole: view Shared<Whole>, c: view Plan, st: edit run.State, i: view I64) -> Result<(), No> {
+        let x = self.frames[i];
+        let p = whole.Value.Program;
+        let f = p.Value.Funcs[x.func];
+        let made = whole.Value.Code.Funcs[x.made];
+        let offs = p.Value.LaidAs(made.Func, made.Kept);
+        let to = c.Past[x.func];
+        let name = Named(f.Name);
+        let who = if name.StartsWith("closure#") then "una closure" else "`{name}`";
+        if to < 0 {
+            return Yet("{who} está en marcha y no puede seguir en la nueva: ya no está en el programa nuevo, o es otra");
+        }
+        let new = p.Value.Funcs[to];
+        if x.done {
+            // Solo queda el resultado.
+            if new.Result < 0 {
+                return Yet("hay una llamada `async` acabada de una función que ya no está");
+            }
+            let m = whole.Value.Code.Of[to];
+            let next = whole.Value.Code.Funcs[m];
+            let s = edit self.New(vm.Lead + next.Whole + 16);
+            edit self.Turn(whole, c, edit st, f.Locals[f.Result].Type, x.fp + offs[f.Result], s + vm.Lead + next.Result)?;
+            edit self.zero.Push(Range(x.fp + offs[f.Result], whole.Value.Shapes.All[f.Locals[f.Result].Type].Size));
+            self.frames[i].way = Some(turn.Step(m, 0, []));
+            self.frames[i].work = s;
+            return Ok(());
+        }
+        if f.Item >= 0 and f.Result < 0 {
+            return Yet("está en marcha un generador, que acaba como empezó");
+        }
+        let spot = self.spots[x.spot];
+        var pairs: List<Pair> = [];
+        var at = 0;
+        let stop = if spot.into >= 0 or spot.pc > 0 and not self.Heads(x) then Stop.After else if spot.pc == 0 and not self.Heads(x) then Stop.Start else Stop.Here;
+        match WayOf(c, x.func, f, spot.pc, stop) {
+            Ok(morph.Way.Same) => {
+                at = spot.pc;
+                for l in 0..<f.Locals.Len() {
+                    edit pairs.Push(Pair(l, l));
+                }
+            },
+            Ok(morph.Way.To(e)) => {
+                at = e.To;
+                pairs = e.Pairs;
+                for m in e.Musts {
+                    if not spot.known[m.Old] {
+                        return Yet("`{name}` usa ahora `{m.Name}`, que se crea antes de donde está");
+                    }
+                }
+            },
+            Err(why) => {
+                return Yet("{who} está en marcha y no puede seguir en la nueva: {why}");
+            }
+        }
+        // Los que cambian van con quien sigue; los demás se quedan donde están.
+        var own: List<I64> = [];
+        var next: List<I64> = core.FillList(-1, f.Locals.Len());
+        for q in pairs {
+            if next[q.Old] < 0 {
+                next[q.Old] = q.New;
+            }
+            if Touched(c, f.Locals[q.Old].Type) {
+                edit own.Push(q.New);
+            }
+        }
+        for l in 0..<f.Locals.Len() {
+            let t = f.Locals[l].Type;
+            if f.Locals[l].IsRef or next[l] >= 0 or l == spot.into or not hot.Closes(p.Value.Types, t) {
+                continue;
+            }
+            if not whole.Value.Shapes.Empty(p.Value, t, turn.Spot(p.Value, made, offs, x.fp, l)) {
+                return Yet("`{name}` tiene a medias algo que hay que cerrar, y la nueva no lo conoce");
+            }
+        }
+        let m = turn.Follow(edit self.code, edit self.crossed, p.Value, to, at, pairs, own);
+        let into = self.code.Funcs[m];
+        let there = p.Value.LaidAs(to, into.Kept);
+        let s = edit self.New(vm.Lead + into.Whole + 16);
+        for l in 0..<f.Locals.Len() {
+            let t = f.Locals[l].Type;
+            if f.Locals[l].IsRef or not Touched(c, t) or l == spot.into {
+                continue;
+            }
+            let from = turn.Spot(p.Value, made, offs, x.fp, l);
+            let size = whole.Value.Shapes.All[t].Size;
+            let looked = self.Wanted(from, size);
+            if not spot.alive[l] and not (spot.known[l] and looked) {
+                continue;
+            }
+            if spot.last[l] and not looked and whole.Value.Shapes.Empty(p.Value, t, from) {
+                continue;
+            }
+            if not spot.torn.IsEmpty() and spot.torn[l] and spot.alive[l] {
+                return Yet("uno de sus valores tiene una parte que ya se ha movido a otro sitio");
+            }
+            if next[l] >= 0 {
+                edit self.Turn(whole, c, edit st, t, from, s + vm.Lead + there[next[l]])?;
+            } else {
+                let spare = edit self.New(whole.Value.Shapes.All[Now(c, t)].Size);
+                edit self.Turn(whole, c, edit st, t, from, spare)?;
+                edit self.ends.Push(End(Now(c, t), spare, true));
+            }
+            edit self.zero.Push(Range(from, size));
+        }
+        self.frames[i].way = Some(turn.Step(m, at, pairs));
+        self.frames[i].work = s;
+        return Ok(());
+    }
+    fn Heads(self: view, x: view Frame) -> Bool {
+        return x.word != 0 and raw.GetI64(x.word, 24) != 0;
+    }
+
+    // Las constantes que ya ha calculado cada hilo, y las que se quedaron de otros cambios.
+    fn Held(self: view, b: view Live) -> List<turn.Fixed> {
+        var out = b.Fixed;
+        var i = 0;
+        while true {
+            let word = raw.Seat(i);
+            i += 1;
+            if word < 0 {
+                return out;
+            }
+            var x = if word == 0 then 0 else raw.GetI64(word, 72);
+            while x != 0 {
+                edit out.Push(turn.Fixed(raw.GetI64(x, 16), raw.GetI64(x, 8), 1));
+                x = raw.GetI64(x, 0);
+            }
+        }
+        return out;
+    }
+    // Lo que alguien está mirando de una constante. Lo nuevo trae la suya, pero quien está a medias sigue con lo que miraba: una copia, ya
+    // convertida, que se queda para siempre, como la constante.
+    fn Constants(self: edit, whole: view Shared<Whole>, c: view Plan, st: edit run.State, fixed: view List<turn.Fixed>) -> Result<(), No> {
+        let s = whole.Value.Shapes;
+        var held: List<Range> = [];
+        for x in fixed {
+            edit held.Push(Range(x.At, x.Count * s.All[x.Type].Size));
+            // Lo que lleva dentro también.
+            let before = self.dead.Len();
+            for i in 0..<x.Count {
+                edit self.Deaden(whole.Value, x.Type, x.At + i * s.All[x.Type].Size);
+            }
+            while self.dead.Len() > before {
+                match edit self.dead.Pop() {
+                    Some(r) => {
+                        edit held.Push(r);
+                    },
+                    None => {}
+                }
+            }
+        }
+        if held.IsEmpty() {
+            return Ok(());
+        }
+        self.still = true;
+        var i = 0;
+        while i < self.loans.Len() {
+            let l = self.loans[i];
+            let at = raw.GetI64(l.slot, 0);
+            if Touched(c, l.kind) and Within(held, at) {
+                let each = s.All[Now(c, l.kind)].Size;
+                let to = raw.New(l.count * each + 8);
+                raw.Zero(to, l.count * each + 8);
+                for k in 0..<l.count {
+                    edit self.Turn(whole, c, edit st, l.kind, at + k * s.All[l.kind].Size, to + k * each)?;
+                }
+                self.loans[i].now = to;
+                edit self.stills.Push(turn.Fixed(to, Now(c, l.kind), l.count));
+            }
+            i += 1;
+        }
+        self.still = false;
+        return Ok(());
+    }
+
+    // A dónde ha ido lo que está en `at`. Donde estaba, si no se ha movido.
+    fn Where(self: view, c: view Plan, at: view I64, l: view Loan) -> Result<I64, No> {
+        if l.now != 0 {
+            return Ok(l.now);
+        }
+        var a = 0;
+        var b = self.moves.Len();
+        while a < b {
+            let m = (a + b) / 2;
+            if self.moves[m].old <= at {
+                a = m + 1;
+            } else {
+                b = m;
+            }
+        }
+        var i = a - 1;
+        if Touched(c, l.kind) {
+            while i >= 0 and self.moves[i].old == at {
+                if self.moves[i].kind == l.kind {
+                    return Ok(self.moves[i].now);
+                }
+                i -= 1;
+            }
+            return Err(No.Yet("algo a medias está usando uno de sus valores desde un sitio que no se conoce"));
+        }
+        while i >= 0 {
+            let m = self.moves[i];
+            if m.kind < 0 {
+                if at < m.old + m.size {
+                    return Ok(m.now + at - m.old);
+                }
+                break;
+            }
+            i -= 1;
+        }
+        if Within(self.dead, at) {
+            return Err(No.Yet("algo a medias está mirando dentro de uno de sus valores"));
+        }
+        return Ok(at);
+    }
+    // ¿Se va a otro sitio lo que hay ahí?
+    fn Goes(self: view, at: view I64) -> Bool {
+        for m in self.moves {
+            if at >= m.old and at < m.old + m.size {
+                return true;
+            }
+        }
+        return Within(self.dead, at);
+    }
+
+    // ---- Ponerlo ----
+
+    // Desde aquí nada falla.
+    fn Settle(self: view, w: view Whole) {
+        for l in self.loans {
+            raw.PutI64(l.slot, 0, l.now);
+        }
+        let p = w.Program.Value;
+        for i in 0..<self.frames.Len() {
+            let x = self.frames[i];
+            let step = match x.way {
+                Some(s) => {
+                    value: s;
+                },
+                None => {
+                    continue;
+                }
+            };
+            let old = w.Code.Funcs[x.made];
+            let f = p.Funcs[x.func];
+            let new = self.code.Funcs[step.Made];
+            if x.done {
+                // El de antes lleva al nuevo, que solo tiene el resultado.
+                let s = x.work;
+                raw.PutI64(s, 8, w.Code.Late);
+                raw.PutI64(s, vm.Lead + 24, step.Made);
+                raw.PutI64(s, vm.Lead + 40, -1);
+                raw.PutI64(x.fp, 32, s);
+                raw.PutI64(x.fp, 40, -2);
+                continue;
+            }
+            let here = p.LaidAs(old.Func, old.Kept);
+            let there = p.LaidAs(new.Func, new.Kept);
+            let s = x.work;
+            let n = s + vm.Lead;
+            let top = if old.Far then raw.GetI64(x.fp, 32) else x.fp + old.Size;
+            raw.PutI64(s, 8, w.Code.Late);
+            raw.Copy(n, x.fp, vm.Head);
+            raw.PutI64(n, 24, step.Made);
+            raw.PutI64(n, 32, top);
+            for q in step.Pairs {
+                let from = turn.Spot(p, old, here, x.fp, q.Old);
+                let to = n + there[q.New];
+                let l = p.Funcs[new.Func].Locals[q.New];
+                if l.IsRef {
+                    raw.PutI64(to, 0, raw.GetI64(from, 0));
+                } else if new.Kept[q.New] {
+                    raw.PutI64(to, 0, from);
+                } else if l.Type == f.Locals[q.Old].Type {
+                    raw.Copy(to, from, w.Shapes.All[l.Type].Size);
+                    raw.Zero(from, w.Shapes.All[l.Type].Size);
+                }
+            }
+            let at = turn.Start(self.code, step.Made, step.To);
+            let spot = self.spots[x.spot];
+            // Dónde espera el resultado de lo que está haciendo.
+            var dest = 0;
+            for q in step.Pairs {
+                if spot.into >= 0 and q.Old == spot.into and dest == 0 {
+                    dest = if new.Kept[q.New] then turn.Spot(p, old, here, x.fp, q.Old) else n + there[q.New];
+                }
+            }
+            if f.Result >= 0 {
+                raw.PutI64(x.fp, 32, s);
+                raw.PutI64(x.fp, 40, -2);
+            }
+            if x.word != 0 {
+                if dest != 0 {
+                    match w.Code.Ops[raw.GetI64(x.word, 16) - 1] {
+                        Op.Extern(a, _, _) => {
+                            raw.PutI64(x.word, 48, x.fp + I64(a));
+                            raw.PutI64(x.word, 56, dest);
+                            raw.PutI64(x.word, 64, w.Shapes.All[f.Locals[spot.into].Type].Size);
+                        },
+                        _ => {}
+                    }
+                }
+                raw.PutI64(x.word, 8, n);
+                raw.PutI64(x.word, 16, at);
+                raw.PutI64(x.word, 32, 1);
+            } else if i + 1 < self.frames.Len() and not self.frames[i + 1].outer {
+                let y = self.frames[i + 1].fp;
+                raw.PutI64(y, 0, at);
+                raw.PutI64(y, 8, n);
+                if dest != 0 {
+                    raw.PutI64(y, 16, dest);
+                }
+            } else {
+                raw.PutI64(n, 40, at);
+            }
+        }
+        for r in self.zero {
+            raw.Zero(r.at, r.size);
+        }
+    }
+}
+
+fn Within(all: view List<Range>, at: view I64) -> Bool {
+    for r in all {
+        if at >= r.at and at < r.at + r.size {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Dónde sigue `f` en la función nueva desde donde está parada.
+fn WayOf(c: view Plan, id: view I64, f: view Func, pc: view I64, stop: view Stop) -> Result<morph.Way, String> {
+    if stop != Stop.Here {
+        return c.Look(id, pc, stop);
+    }
+    // Al principio de una vuelta: como quien va a saltar allí.
+    for l in hot.Loops(f) {
+        if l.From == pc {
+            match c.Look(id, l.To, Stop.Here) {
+                Ok(morph.Way.Same) => {
+                    return Ok(morph.Way.Same);
+                },
+                Ok(x) => {
+                    return Ok(x);
+                },
+                Err(e) => {
+                    return Err(e);
+                }
+            }
+        }
+    }
+    return Err("está en mitad de algo que no se puede seguir en la nueva");
+}

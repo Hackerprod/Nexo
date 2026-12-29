@@ -2163,3 +2163,21 @@ pub fn Kept(json: view Bool, name: view String, why: view String) -> String with
 pub fn Note(json: view Bool, status: view String, said: view String, more: view String) -> String with no_io {
     return if json then "{{\"reload\":{Quote(status)},\"message\":{Quote(said)}{more}}}" else said;
 }
+
+// A dónde se va detrás de una instrucción.
+pub fn Nexts(x: view Inst, i: view I64) -> List<I64> with no_io {
+    return match x {
+        Inst.Jump(t) => {
+            value: [t];
+        },
+        Inst.Br(_, a, b) => {
+            value: [a, b];
+        },
+        Inst.Ret(_) or Inst.Fault(_) => {
+            value: [];
+        },
+        _ => {
+            value: [i + 1];
+        }
+    };
+}
