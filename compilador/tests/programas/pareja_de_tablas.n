@@ -1,0 +1,98 @@
+// Un valor grande que va a un campo no pasa por otro sitio, y cada campo es luego independiente.
+use std.core;
+
+@derive(PartialEq)
+struct Pareja {
+    izquierda: Array<U64, length: 40>;
+    derecha: Array<U64, length: 40>;
+}
+
+struct Doble {
+    una: Pareja;
+    otra: Pareja;
+    n: I64;
+}
+
+enum Caja {
+    Nada,
+    Una(Array<U64, length: 40>),
+    Dos(Array<U64, length: 40>, Array<U64, length: 40>)
+}
+
+fn Vacia() -> Pareja with no_alloc, no_io {
+    let z: Array<U64, length: 40> = core.FillArray(U64(3));
+    return Pareja(z, z);
+}
+
+fn Suma(xs: view Array<U64, length: 40>) -> U64 {
+    var n = U64(0);
+    for x in xs {
+        n += x;
+    }
+    return n;
+}
+
+// Se llena con lo que él mismo tenía.
+fn Cruzada(dada: view Pareja) -> Pareja {
+    var p = dada;
+    p = Pareja(p.derecha, p.izquierda);
+    p = Pareja(derecha: p.izquierda, izquierda: p.derecha);
+    p = Pareja(p.derecha, p.derecha);
+    return p;
+}
+
+fn Junta(p: view Pareja) -> Doble {
+    var q = p;
+    let d = Doble(q, Pareja(q.derecha, q.izquierda), 7);
+    q.izquierda[0] = 1000;
+    return d;
+}
+
+fn Mete(p: view Pareja, k: view I64) -> Caja {
+    var q = p;
+    var c = if k == 0 then Caja.Nada else if k == 1 then Caja.Una(q.derecha) else Caja.Dos(q.derecha, q.izquierda);
+    q.derecha[1] = 500;
+    if k == 3 {
+        c = Caja.Dos(q.derecha, q.derecha);
+    }
+    return c;
+}
+
+fn Dice(c: view Caja) {
+    match c {
+        Caja.Nada => {
+            Print("nada");
+        },
+        Caja.Una(a) => {
+            Print("una {Suma(a)}");
+        },
+        Caja.Dos(a, b) => {
+            Print("dos {Suma(a)} {Suma(b)}");
+        }
+    }
+}
+
+fn Main() {
+    var p = Vacia();
+    Print("{Suma(p.izquierda)} {Suma(p.derecha)}");
+    p.izquierda[2] = 50;
+    p.derecha[3] = 90;
+    Print("{Suma(p.izquierda)} {Suma(p.derecha)}");
+    let c = Cruzada(p);
+    Print("{Suma(c.izquierda)} {Suma(c.derecha)} {c.izquierda[3]}");
+    let d = Junta(p);
+    Print("{Suma(d.una.izquierda)} {Suma(d.una.derecha)} {Suma(d.otra.izquierda)} {Suma(d.otra.derecha)} {d.n}");
+    for k in 0..<4 {
+        Dice(Mete(p, k));
+    }
+    // En un bucle, cada vuelta con lo suyo.
+    var total = U64(0);
+    for i in 0..<5 {
+        p.izquierda[i] = U64(i);
+        let otra = Pareja(p.izquierda, p.izquierda);
+        p.izquierda[i + 1] = 7;
+        total += Suma(otra.derecha) + otra.izquierda[i];
+        Print(otra == p);
+    }
+    Print(total);
+}

@@ -1,5 +1,6 @@
 // Lo que el emisor quiere saber de una función antes de escribirla: a qué instrucciones se llega, qué locales hay que vaciar y qué copias sobran.
 use package.cgen.hot;
+use package.cgen.loops;
 use package.ir.{Arg, Bin, Func, Inst, IntKind, Opnd, Place, Program, Proj, TyDef, Use, Value};
 use std.core;
 use std.shared.Shared;
@@ -422,6 +423,124 @@ pub fn Lent(p: view Program, f: view Func, targets: view List<I64>, plan: view O
     return found;
 }
 
+// Un local que no se escribe: donde se usa se pone de dónde sale.
+pub struct Straight {
+    pub Local: I64;
+    pub From: Place;
+}
+
+// `Par(z, z)`: el valor se copia aparte y de ahí a su campo. Si es grande y es de números, va derecho. `src/cgen/lent.rs`, `onward`, dice cuándo.
+pub fn Onward(p: view Program, f: view Func, targets: view List<I64>) -> List<Straight> with no_io {
+    var found: List<Straight> = [];
+    if f.Item >= 0 {
+        return found;
+    }
+    for i in 0..<f.Code.Len() {
+        match f.Code[i] {
+            Inst.Copy(d, from) => {
+                if d >= f.Params and not f.Locals[d].IsRef and f.Locals[d].Name.IsNone() and d != from.Base and Wide(p, f.Locals[d].Type) and Within(p, f, from) and GoesOn(p, f, targets, i, d, from.Base) and Once(f, d) {
+                    edit found.Push(Straight(d, from));
+                }
+            },
+            _ => {}
+        }
+    }
+    return found;
+}
+
+// Un valor de números que no cabe en unos pocos registros.
+fn Wide(p: view Program, t: view I64) -> Bool {
+    return IsBlock(p, t) and not p.NeedsDrop(t) and p.Layout(t).Size >= 64;
+}
+
+fn IsBlock(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Struct(_, _, _) or TyDef.Array(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Un local propio, o un campo de los suyos.
+fn Within(p: view Program, f: view Func, q: view Place) -> Bool {
+    if f.Locals[q.Base].IsRef {
+        return false;
+    }
+    var t = f.Locals[q.Base].Type;
+    for x in q.Proj {
+        match x {
+            Proj.Field(i) => {
+                match p.Types[t] {
+                    TyDef.Struct(_, fields, _) => {
+                        t = fields[i].Type;
+                    },
+                    _ => {
+                        return false;
+                    }
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Se usa justo detrás, para llenar otro valor: entre medias solo hay otras copias, que no lo cambian.
+fn GoesOn(p: view Program, f: view Func, targets: view List<I64>, at: view I64, d: view I64, from: view I64) -> Bool {
+    for j in at + 1..<f.Code.Len() {
+        if targets[j] > 0 {
+            return false;
+        }
+        var uses: List<Use> = [];
+        f.Code[j].Places(edit uses);
+        var here = false;
+        for u in uses {
+            here = here or u.At.Base == d;
+        }
+        match f.Code[j] {
+            Inst.Copy(x, _) or Inst.Const(x, _) => {
+                if here or x == from {
+                    return false;
+                }
+            },
+            Inst.MakeStruct(x, _) => {
+                return here and x != from and not f.Locals[x].IsRef and IsBlock(p, f.Locals[x].Type);
+            },
+            Inst.MakeEnum(x, _, _) => {
+                return here and x != from and not f.Locals[x].IsRef;
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+// Se le da valor en un sitio y se usa en otro.
+fn Once(f: view Func, l: view I64) -> Bool {
+    var made = 0;
+    var seen = 0;
+    for x in f.Code {
+        if x.Dst() == l {
+            made += 1;
+        }
+        var uses: List<Use> = [];
+        x.Places(edit uses);
+        for u in uses {
+            if u.At.Base == l {
+                seen += 1;
+            }
+        }
+    }
+    return made == 1 and seen == 1;
+}
+
 fn IsList(p: view Program, t: view I64) -> Bool {
     return match p.Types[t] {
         TyDef.List(_) => {
@@ -621,9 +740,21 @@ fn Lose(row: edit List<Bool>, l: view I64) -> Bool {
     return false;
 }
 
+// ¿Se puede cambiar `g` en marcha, ella sola?
+fn Open(plan: view Option<Shared<hot.Plan>>, g: view I64) -> Bool {
+    return match plan {
+        Some(h) => {
+            value: h.Value.Looks(g);
+        },
+        None => {
+            value: false;
+        }
+    };
+}
+
 // De cada función, qué parámetros de texto no cambia ni ella ni nadie a quien se los pase: así se mira una sola vez dónde están sus letras.
 // Es `src/cgen/texts.rs`.
-pub fn SteadyTexts(p: view Program) -> List<List<Bool>> with no_io {
+pub fn SteadyTexts(p: view Program, plan: view Option<Shared<hot.Plan>>) -> List<List<Bool>> with no_io {
     var out: List<List<Bool>> = [];
     for f in p.Funcs {
         var row: List<Bool> = [];
@@ -658,7 +789,7 @@ pub fn SteadyTexts(p: view Program) -> List<List<Bool>> with no_io {
                         for i in 0..<args.Len() {
                             match args[i] {
                                 Arg.Ref(q) => {
-                                    if not q.Proj.IsEmpty() or i >= out[g].Len() or not out[g][i] {
+                                    if not q.Proj.IsEmpty() or i >= out[g].Len() or not out[g][i] or Open(plan, g) {
                                         if Lose(edit out[k], q.Base) {
                                             again = true;
                                         }
@@ -710,4 +841,344 @@ pub fn SteadyTexts(p: view Program) -> List<List<Bool>> with no_io {
         }
     }
     return out;
+}
+
+// Una lectura de una letra: en qué instrucción está, de qué texto y por qué local.
+pub struct Letter {
+    pub At: I64;
+    pub Text: I64;
+    pub Index: I64;
+}
+
+// Un salto, de una instrucción a otra.
+struct Way {
+    from: I64;
+    to: I64;
+}
+
+// Lecturas `s.ByteAt(i)` que ya se sabe que caen dentro. `src/cgen/texts.rs`, `sure`, dice por qué.
+pub fn Sure(p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, texts: view List<I64>) -> List<Letter> with no_io {
+    var found: List<Letter> = [];
+    if texts.IsEmpty() {
+        return found;
+    }
+    var reads: List<Letter> = [];
+    for k in 0..<f.Code.Len() {
+        if live[k] {
+            match LetterAt(p, f.Code[k], k) {
+                Some(x) => {
+                    if texts.Contains(x.Text) {
+                        edit reads.Push(x);
+                    }
+                },
+                None => {}
+            }
+        }
+    }
+    for k in 0..<reads.Len() {
+        let s = reads[k].Text;
+        let i = reads[k].Index;
+        var again = false;
+        for j in 0..<k {
+            again = again or (reads[j].Text == s and reads[j].Index == i);
+        }
+        var asked: List<I64> = [];
+        if again or not Grows(p, f, live, targets, i, edit asked) {
+            continue;
+        }
+        let seen = Unknown(f, live, targets, i, s);
+        for x in reads {
+            if x.Text == s and x.Index == i and not seen[x.At] {
+                edit found.Push(x);
+            }
+        }
+    }
+    return found;
+}
+
+fn LetterAt(p: view Program, x: view Inst, at: view I64) -> Option<Letter> {
+    match x {
+        Inst.Call(_, g, args) => {
+            return if IsByteAt(p, g) then LetterOf(args, at) else None;
+        },
+        Inst.CallExt(_, name, args) => {
+            return if name == "text_byte_at" then LetterOf(args, at) else None;
+        },
+        _ => {
+            return None;
+        }
+    }
+}
+
+fn IsByteAt(p: view Program, g: view I64) -> Bool {
+    return p.Funcs[g].Name == "String.ByteAt" and not p.Funcs[g].Locs.IsEmpty() and p.Files[I64(p.Funcs[g].Locs[0].File)].Name == "std/prelude.n";
+}
+
+fn LetterOf(args: view List<Arg>, at: view I64) -> Option<Letter> {
+    if args.Len() != 2 {
+        return None;
+    }
+    let s = match args[0] {
+        Arg.Ref(q) => {
+            value: if q.Proj.IsEmpty() then q.Base else -1;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+    let i = match args[1] {
+        Arg.Val(o) => {
+            value: LocalOf(o);
+        },
+        _ => {
+            value: -1;
+        }
+    };
+    return if s >= 0 and i >= 0 then Some(Letter(at, s, i)) else None;
+}
+
+fn LocalOf(o: view Opnd) -> I64 {
+    return match o {
+        Opnd.Local(l) => {
+            value: l;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// ¿Le da valor a ese local?
+fn Sets(x: view Inst, l: view I64) -> Bool {
+    if x.Dst() == l {
+        return true;
+    }
+    return match x {
+        Inst.Store(q, _) => {
+            value: q.Base == l;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// A qué instrucciones se llega sin saber que `i` es menor que la longitud de `s`, o que algo, si `s` es -1: desde el principio y desde donde `i`
+// cambia.
+fn Unknown(f: view Func, live: view List<Bool>, targets: view List<I64>, i: view I64, s: view I64) -> List<Bool> {
+    var known: List<Way> = [];
+    var todo = [0];
+    for k in 0..<f.Code.Len() {
+        if live[k] {
+            match Tested(f, targets, k, i, s) {
+                Some(x) => {
+                    edit known.Push(x);
+                },
+                None => {}
+            }
+            if Sets(f.Code[k], i) {
+                edit todo.Push(k + 1);
+            }
+        }
+    }
+    if known.IsEmpty() {
+        return core.FillList(true, f.Code.Len());
+    }
+    var seen = core.FillList(false, f.Code.Len());
+    while not todo.IsEmpty() {
+        let k = (edit todo.Pop()).Or(0);
+        if k >= seen.Len() or seen[k] {
+            continue;
+        }
+        seen[k] = true;
+        match f.Code[k] {
+            Inst.Jump(to) => {
+                Go(known, k, to, edit todo);
+            },
+            Inst.Br(_, a, b) => {
+                Go(known, k, a, edit todo);
+                Go(known, k, b, edit todo);
+            },
+            Inst.Ret(_) or Inst.Fault(_) => {},
+            _ => {
+                edit todo.Push(k + 1);
+            }
+        }
+    }
+    return seen;
+}
+
+fn Go(known: view List<Way>, k: view I64, to: view I64, todo: edit List<I64>) {
+    for x in known {
+        if x.from == k and x.to == to {
+            return;
+        }
+    }
+    edit todo.Push(to);
+}
+
+// ¿Nunca es negativo? Empieza en cero o más, y solo se le suma. Una suma que podría dar la vuelta no la da si antes se miró que era menor que algo.
+fn Grows(p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, l: view I64, asked: edit List<I64>) -> Bool {
+    if asked.Contains(l) {
+        return true;
+    }
+    edit asked.Push(l);
+    if l < f.Params or f.Locals[l].IsRef or not loops.IsI64(p, f.Locals[l].Type) or not loops.Clean(f, l) {
+        return false;
+    }
+    for k in 0..<f.Code.Len() {
+        if not live[k] or not Sets(f.Code[k], l) {
+            continue;
+        }
+        let good = match f.Code[k] {
+            Inst.Const(_, c) => {
+                value: Counts(p, f, live, targets, Opnd.Const(c), edit asked);
+            },
+            Inst.Copy(_, q) => {
+                value: q.Proj.IsEmpty() and Grows(p, f, live, targets, q.Base, edit asked);
+            },
+            Inst.Store(q, o) => {
+                value: q.Proj.IsEmpty() and Counts(p, f, live, targets, o, edit asked);
+            },
+            Inst.Bin(_, op, a, b, _) => {
+                value: if op == Bin.Add then Counts(p, f, live, targets, a, edit asked) and Counts(p, f, live, targets, b, edit asked) else op == Bin.WrapAdd and LocalOf(a) == l and loops.IsOne(b) and not Unknown(f, live, targets, l, -1)[k];
+            },
+            Inst.CallExt(_, name, _) => {
+                value: name == "text_byte_len";
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if not good {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Counts(p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, o: view Opnd, asked: edit List<I64>) -> Bool {
+    match o {
+        Opnd.Local(l) => {
+            return Grows(p, f, live, targets, l, edit asked);
+        },
+        Opnd.Const(c) => {
+            return IsCount(c);
+        }
+    }
+}
+
+// Si en `k` se compara `i` con la longitud de `s` y se salta según salga: por qué salto es menor.
+fn Tested(f: view Func, targets: view List<I64>, k: view I64, i: view I64, s: view I64) -> Option<Way> {
+    match f.Code[k] {
+        Inst.Bin(d, op, a, b, _) => {
+            let less = (op == Bin.Lt and LocalOf(a) == i and UpToLength(f, b, s, 0)) or (op == Bin.Gt and LocalOf(b) == i and UpToLength(f, a, s, 0));
+            let more = (op == Bin.Ge and LocalOf(a) == i and UpToLength(f, b, s, 0)) or (op == Bin.Le and LocalOf(b) == i and UpToLength(f, a, s, 0));
+            if not less and not more or k + 1 >= f.Code.Len() {
+                return None;
+            }
+            // En un `and`, lo que sale se guarda antes de saltar.
+            var c = d;
+            var at = k + 1;
+            match f.Code[at] {
+                Inst.Store(q, o) => {
+                    if LocalOf(o) == d and q.Proj.IsEmpty() {
+                        c = q.Base;
+                        at += 1;
+                    }
+                },
+                _ => {}
+            }
+            if at >= f.Code.Len() or targets[k + 1] > 0 or targets[at] > 0 {
+                return None;
+            }
+            match f.Code[at] {
+                Inst.Br(o, yes, no) => {
+                    if LocalOf(o) != c or yes == no {
+                        return None;
+                    }
+                    return Some(Way(at, if less then yes else no));
+                },
+                _ => {
+                    return None;
+                }
+            }
+        },
+        _ => {
+            return None;
+        }
+    }
+}
+
+// ¿Es la longitud de ese texto, o algo menos? Con `s` a -1 vale cualquier cosa.
+fn UpToLength(f: view Func, o: view Opnd, s: view I64, depth: view I64) -> Bool {
+    if s < 0 {
+        return true;
+    }
+    let l = LocalOf(o);
+    if l < f.Params or depth > 8 or f.Locals[l].IsRef or not loops.Clean(f, l) {
+        return false;
+    }
+    var made = -1;
+    for k in 0..<f.Code.Len() {
+        if Sets(f.Code[k], l) {
+            if made >= 0 {
+                return false;
+            }
+            made = k;
+        }
+    }
+    if made < 0 {
+        return false;
+    }
+    match f.Code[made] {
+        Inst.CallExt(_, name, args) => {
+            if name != "text_byte_len" or args.IsEmpty() {
+                return false;
+            }
+            return match args[0] {
+                Arg.Ref(q) => {
+                    value: q.Proj.IsEmpty() and q.Base == s;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        Inst.Copy(_, q) => {
+            return q.Proj.IsEmpty() and UpToLength(f, Opnd.Local(q.Base), s, depth + 1);
+        },
+        Inst.Store(_, x) => {
+            return UpToLength(f, x, s, depth + 1);
+        },
+        Inst.Bin(_, op, a, b, _) => {
+            return op == Bin.Sub and LocalOf(b) < 0 and Counted(b) and UpToLength(f, a, s, depth + 1);
+        },
+        _ => {
+            return false;
+        }
+    }
+}
+
+// Un número escrito, de cero o más.
+fn Counted(o: view Opnd) -> Bool {
+    return match o {
+        Opnd.Const(c) => {
+            value: IsCount(c);
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsCount(c: view Value) -> Bool {
+    return match c {
+        Value.Int(n) => {
+            value: not n.Neg;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }

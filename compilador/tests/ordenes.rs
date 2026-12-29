@@ -243,6 +243,64 @@ fn Main() {
     assert_eq!(tight("1000000; ./x"), (0, "bien\n".into(), String::new()));
 }
 
+/// Qué textos comparten la memoria de otro es lo que dice la guía. Se mira por dentro, en el C de una copia: ninguna función lo dice (issue 44).
+#[cfg(unix)]
+#[test]
+fn texts_share_what_the_guide_says() {
+    let dir = folder("compartir", &[("main.n", r#"fn Mira(caso: view String, todo: view String, uno: view String) {
+    Print("{caso} {todo.ByteLen()} {uno.ByteLen()}");
+}
+
+fn Pasa(x: view String) -> String {
+    return x;
+}
+
+fn Main() {
+    let palabra = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".Repeat(2);
+    let todo = " {palabra} {palabra}\n{palabra},{palabra} {"x".Repeat(5000)}".Repeat(4);
+    let grande = "GRANDE".Repeat(5000);
+    Mira("igual asignar", todo, Pasa(todo));
+    Mira("igual mayusculas", grande, grande.ToUpper());
+    Mira("igual trim", todo, todo.Trim());
+    Mira("igual trimstart", todo, todo.TrimStart());
+    Mira("igual slice", todo, todo.SliceBytes(1, 25).Or(""));
+    Mira("igual prefijo", todo, todo.RemovePrefix(" "));
+    Mira("igual sufijo", todo, todo.RemoveSuffix("x"));
+    Mira("igual split", todo, todo.Split(",")[1]);
+    Mira("igual lines", todo, todo.Lines()[1]);
+    Mira("igual words", todo, todo.Words()[1]);
+    Mira("dentro slice", todo, todo.SliceBytes(1, 24).Or(""));
+    Mira("dentro compact", todo, todo.SliceBytes(1, 24).Or("").Compact());
+    Mira("justo compact", todo, todo.SliceBytes(1, 25).Or("").Compact());
+    Mira("justo compact largo", todo, todo.SliceBytes(1, 2000).Or("").Compact());
+    Mira("justo replace", todo, todo.Replace("x", ""));
+    Mira("propio repeat", palabra, palabra.Repeat(3));
+    Mira("propio padstart", palabra, palabra.PadStart(100));
+    Mira("propio minusculas", grande, grande.ToLower());
+    Mira("propio totext", todo, todo.ToBytes().ToText().Or(""));
+    Mira("propio union", todo, "{palabra}{todo}");
+}
+"#)]);
+    let (code, _, err) = nexo(&dir, &["build", "--no-hot", "--emit-c", "main.n", "-o", "x.c"]);
+    assert_eq!(code, 0, "{err}");
+    let text = std::fs::read_to_string(dir.join("x.c")).unwrap();
+    let at = text.match_indices("_Mira(").find_map(|(i, _)| { let line = &text[i..i + text[i..].find('\n')?]; line.ends_with("){").then(|| i + line.len()) }).unwrap();
+    let probe = r#"
+ { nx_strbuf *a = nx_str_buf(l1), *b = nx_str_buf(l2); nx_i64 n = nx_str_n(l2);
+   fprintf(stderr, "%.*s %s\n", (int)nx_str_n(l0), nx_str_p(l0), nx_str_in(l2) ? "dentro" : !b ? "literal" : b == a ? "igual" : b->cap <= n * 2 + 64 ? "justo" : "propio"); }"#;
+    std::fs::write(dir.join("x.c"), format!("{}{probe}{}", &text[..at], &text[at..])).unwrap();
+    let exe = dir.join("x");
+    let made = Command::new("cc").args(["-std=gnu11", "-w", "-O1", "-fno-strict-aliasing", "-ffp-contract=off", "-pthread"]).arg(dir.join("x.c")).arg("-o").arg(&exe).args(["-lm", "-ldl"]).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let (code, _, said) = said(&mut Command::new(&exe));
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(said.lines().count(), 20, "{said}");
+    for line in said.lines() {
+        let (want, got) = (line.split(' ').next().unwrap(), line.rsplit(' ').next().unwrap());
+        assert!(want == got || want == "propio" && got == "justo", "{line}");
+    }
+}
+
 /// Con un límite de memoria `nexo` pide menos pila, y si ni así puede empezar lo dice, sin que se note en lo que no compila nada (issue 67).
 #[cfg(target_os = "linux")]
 #[test]
@@ -337,4 +395,76 @@ fn it_builds_the_same_anywhere() {
     assert!(made[0].0 == made[1].0);
     // Los enlazadores de Windows y de macOS apuntan la hora o la carpeta por su cuenta.
     if cfg!(target_os = "linux") { assert!(made[0].1 == made[1].1); }
+}
+
+/// Una letra se lee sin mirar otra vez si cabe solo cuando ya se ha mirado. Si no, falla en la misma línea interpretado que compilado (issue 41).
+#[test]
+fn a_letter_out_of_the_text_always_fails() {
+    // Lo que hay en el bucle, y si acaba bien.
+    let cases = [
+        ("while at < s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }", true),
+        ("while s.ByteAt(at) != 90 and at < s.ByteLen() { at += 1; }", false),
+        ("while at <= s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }", false),
+        ("while at < s.ByteLen() { at += 1; n += I64(s.ByteAt(at)); }", false),
+        ("while at < s.ByteLen() + 1 { n += I64(s.ByteAt(at)); at += 1; }", false),
+        ("at = -1; while at < s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }", false),
+        ("while at < s.ByteLen() { n += I64(s.ByteAt(at)); at -= 1; }", false),
+        ("at = 3; while at < s.ByteLen() { n += I64(s.ByteAt(at)); at = at.WrappingAdd(9223372036854775807); }", false),
+        ("while at < s.ByteLen() { n += I64(s.ByteAt(at)); at = at + 9223372036854775807; }", false),
+        ("while at < s.ByteLen() { Mueve(edit at); n += I64(s.ByteAt(at)); }", false),
+        ("while at < otro.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }", false),
+        ("while at < s.ByteLen() or n == 1 { n += I64(s.ByteAt(at)); at += 1; if at == s.ByteLen() { n = 1; } }", false),
+        ("if at < s.ByteLen() { at = s.ByteLen(); } n += I64(s.ByteAt(at));", false),
+        ("var sigue = fn [edit at]() { at += 9; }; if s.ByteLen() > 0 { edit sigue(); } Drop(sigue); n += I64(s.ByteAt(at));", false),
+        ("for i in 0..<s.ByteLen() { s = s.SliceBytes(0, 2).Or(\"\"); n += I64(s.ByteAt(i)); }", false),
+        ("at = 2; while at < s.ByteLen() { Acorta(edit s); n += I64(s.ByteAt(at)); at += 1; }", false),
+    ];
+    let dir = folder("letras", &[]);
+    std::thread::scope(|t| for (n, (body, good)) in cases.iter().enumerate() {
+        let dir = &dir;
+        t.spawn(move || {
+            let changes = body.contains("s = ") || body.contains("edit s)");
+            let name = format!("l{n}.n");
+            std::fs::write(dir.join(&name), format!("fn Mueve(at: edit I64) {{\n    at += 4;\n}}\nfn Acorta(s: edit String) {{\n    s = \"a\";\n}}\nfn Lee(s: {} String, otro: view String) -> I64 {{\n    var n = 0;\n    var at = 0;\n    {body}\n    return n + at;\n}}\nfn Main() {{\n    var s = \"abcd\";\n    Print(Lee({}, \"abcdefgh\"));\n}}\n", if changes { "edit" } else { "view" }, if changes { "edit s" } else { "s" })).unwrap();
+            let run = nexo(dir, &["run", "--no-hot", &name]);
+            assert_eq!(run.0, if *good { 0 } else { 101 }, "{body}: {run:?}");
+            for hot in [&["build"][..], &["build", "--no-hot"]] {
+                let exe = format!("l{n}{}.exe", hot.len());
+                let made = nexo(dir, &[hot, &[&name, "-o", &exe]].concat());
+                assert_eq!(made.0, 0, "{body}: {}", made.2);
+                assert_eq!(said(Command::new(dir.join(exe)).current_dir(dir)), run, "{body}");
+            }
+        });
+    });
+}
+
+#[path = "generadores/letras.rs"]
+mod letras;
+/// Lo mismo con funciones al azar: dan lo mismo o fallan en el mismo sitio.
+#[test]
+fn random_letters_are_read_the_same() {
+    let (seed, programs) = (std::env::var("NEXO_SEMILLA").ok().and_then(|x| x.parse().ok()).unwrap_or(1), std::env::var("NEXO_PROGRAMAS").ok().and_then(|x| x.parse().ok()).unwrap_or(3u64));
+    let dir = folder("letras-azar", &[]);
+    std::thread::scope(|t| for n in seed..seed + programs {
+        let dir = &dir;
+        t.spawn(move || {
+            const FUNCS: usize = 60;
+            let name = format!("a{n}.n");
+            std::fs::write(dir.join(&name), letras::Letters::program(n, FUNCS)).unwrap();
+            let made = nexo(dir, &["build", "--no-hot", &name, "-o", &format!("a{n}.exe")]);
+            assert_eq!(made.0, 0, "semilla {n}: {}", made.2);
+            let exe = dir.join(format!("a{n}.exe"));
+            let mut ends = [0, 0];
+            for f in 0..FUNCS {
+                for (s, other) in [("", "abc"), ("banana", "ab"), ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "zzzzzzzz")] {
+                    let args = [&f.to_string(), s, other];
+                    let run = nexo(dir, &[&["run", "--no-hot", &name][..], &args].concat());
+                    assert_eq!(said(Command::new(&exe).current_dir(dir).args(args)), run, "semilla {n}, F{f} con {s:?}");
+                    ends[usize::from(run.0 != 0)] += 1;
+                }
+            }
+            // Que haya de los dos.
+            assert!(ends[0] > 20 && ends[1] > 20, "{ends:?}");
+        });
+    });
 }

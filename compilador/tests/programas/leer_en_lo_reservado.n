@@ -1,0 +1,24 @@
+// Leer por trozos en una lista con sitio reservado lo conserva, también al llegar al final.
+use std.console;
+use std.fs;
+
+fn Main() -> Result<(), I64> {
+    let ruta = "leer_en_lo_reservado.bin";
+    fs.WriteBytes(ruta, [65, 66, 195, 161])?;
+    var file = fs.OpenRead(ruta)?;
+    var a: Bytes = [];
+    var b: Bytes = [];
+    edit a.TryReserve(4096)?;
+    edit b.TryReserve(4096)?;
+    for i in 0..<6 {
+        let x = edit file.Read(edit a, 1)?;
+        let y = console.ReadBytes(edit b, 1)?;
+        Print("{x} {a} {a.Capacity() >= 4096} {y} {b} {b.Capacity() >= 4096}");
+    }
+    // Si hace falta más, crece.
+    file = fs.OpenRead(ruta)?;
+    var c: Bytes = [9, 9, 9, 9, 9, 9, 9];
+    Print("{edit file.Read(edit c)?} {c}");
+    fs.Delete(ruta)?;
+    return Ok(());
+}

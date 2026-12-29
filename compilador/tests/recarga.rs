@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[path = "recarga/live.rs"]
 mod live;
 use live::*;
-both! { a_slow_save_is_one_change a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was several_async_closures_change_and_are_dropped random_changes_match_a_clean_start }
+both! { a_slow_save_is_one_change a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was several_async_closures_change_and_are_dropped a_text_is_read_again_after_a_change random_changes_match_a_clean_start }
 
 const COUNTER: &str = r#"use std.console;
 const greeting: String = comptime "hola";
@@ -467,6 +467,49 @@ fn an_executable_alone_never_changes() {
     assert!(child.wait().unwrap().success());
     assert_eq!(notes.iter().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Una función que solo lee un texto `edit` se queda con dónde están sus letras. Si mientras calcula cambia otra a la que se lo pasa, y ahora escribe
+/// en él, tiene que volver a mirarlo.
+#[test]
+fn a_text_is_read_again_after_a_change() {
+    let src = r#"use std.console;
+use std.parse;
+fn Note(s: edit String) { Print("nota {s.ByteLen()}"); }
+fn Sum(s: edit String, turns: view I64) -> I64 {
+    var n = I64(s.ByteAt(0));
+    var k = 0;
+    while k < turns { n = (n * 31 + k) % 1000003; k = k + 1; }
+    n = 0;
+    Note(edit s);
+    var i = 0;
+    while i < s.ByteLen() { n = n + I64(s.ByteAt(i)); i = i + 1; }
+    return n;
+}
+fn Main() {
+    var s = "a";
+    while true {
+        match console.ReadLine() {
+            Ok(Some(l)) => { let n = Sum(edit s, parse.I64(l).Or(0)); Print("{n} {s.ByteLen()}"); }
+            _ => { break; }
+        }
+    }
+}
+"#;
+    let mut p = Live::start("texto", src);
+    // Cuántas vueltas son unos seis segundos aquí.
+    let (mut turns, mut took) = (20_000u64, Duration::ZERO);
+    while took < Duration::from_millis(100) {
+        turns *= 4;
+        let start = std::time::Instant::now();
+        assert_eq!((p.ask(&turns.to_string()), p.line()), ("nota 1".to_owned(), "97 1".to_owned()));
+        took = start.elapsed();
+    }
+    p.send(&((turns as f64 * 6.0 / took.as_secs_f64()) as u64).to_string());
+    let n = p.edit("Print(\"nota {s.ByteLen()}\");", "edit s.Append(\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"); Print(\"nota {s.ByteLen()}\");");
+    assert!(n.contains("\"applied\""), "{n}");
+    assert_eq!((p.line(), p.line()), ("nota 41".to_owned(), format!("{} 41", 97 + 40 * 98)));
+    p.end();
 }
 
 /// Con una librería de C, que tiene su propio estado: sigue siendo una sola, y también cambia la closure a la que llama.

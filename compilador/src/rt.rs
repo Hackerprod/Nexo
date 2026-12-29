@@ -233,10 +233,10 @@ externs! {
     "app_exit_status" => |a, _| Ext::Int(Exits::what(i(a, 0)).map_or(-1, |w| w.0));
     "app_exit_text" => |a, h| string(&hold(&h.world.exits).text(i(a, 0)));
     // Consola, argumentos y reloj.
-    "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
-    "console_write_bytes" => |a, h| { let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") }; status(h.world.write(bytes, false)) };
-    "console_flush" => |_, h| Ext::Int(if h.flush() { 0 } else { code::CONSOLE_WRITE });
-    "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
+    "console_write" => |a, h| { let r = h.print(s(a, 0), b(a, 1)); h.world.says(r) };
+    "console_write_bytes" => |a, h| { let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") }; let r = h.world.write(bytes, false); h.world.says(r) };
+    "console_flush" => |_, h| { let r = if h.flush() { Ok(()) } else { Err(code::CONSOLE_WRITE) }; h.world.says(r) };
+    "console_write_error" => |a, h| { let r = h.print_error(s(a, 0)); h.world.says(r) };
     // La entrada: `rt/nx_std.h`, «Lo que se ha leído y aún no se ha pedido».
     "console_find" => |a, h| {
         let (start, at, before) = hold(&h.world.input).find(i(a, 0) as u8, i(a, 1));
@@ -325,8 +325,10 @@ externs! {
     };
     "file_write" => |a, h| { let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") }; h.put(res(a, 0), bytes, 0) };
     "file_finish" => |a, h| {
-        let Some(open) = h.world.open.get(res(a, 0)) else { return Ext::Int(code::CLOSED) };
-        let Open::File(f) = &mut *hold(&open) else { return Ext::Int(code::CLOSED) };
+        let Some(open) = h.world.open.take(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        a[0] = Ext::Res(0, 0);
+        // Es de quien lo cierra: nadie más lo tiene.
+        let Some(Open::File(f)) = Arc::into_inner(open).map(|x| x.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner)) else { return Ext::Int(0) };
         Ext::Int(finish(f).map_or_else(|e| failure(&e), |()| 0))
     };
     "file_write_text" => |a, h| h.put(res(a, 0), s(a, 1).as_bytes(), i(a, 2));
@@ -454,6 +456,7 @@ externs! {
         Ext::Int(*queue - 1)
     };
     "mock_id" => |a, _| Ext::Int(res(a, 0) - 1);
+    "mock_print" => |a, h| { let _ = h.print(&i(a, 0).to_string(), true); Ext::Unit };
     "mock_log" => |a, h| { let _ = h.print_error(s(a, 0)); Ext::Unit };
 }
 
@@ -584,6 +587,10 @@ struct World {
     from: Mutex<Box<dyn BufRead + Send>>,
     output: Mutex<Output>,
     /// Hay una persona mirando: cada escritura se ve al momento.
+    /// Al otro lado de la salida ya no hay nadie; algo no salió, por eso o por otra cosa; y el programa ya lo sabe.
+    cut: std::sync::atomic::AtomicBool,
+    lost: std::sync::atomic::AtomicBool,
+    cut_said: std::sync::atomic::AtomicBool,
     interactive: bool,
     args: Vec<OsString>,
     open: Table<Open>,
@@ -662,10 +669,8 @@ impl<X> Table<X> {
         slot as i64 + 1
     }
     fn get(&self, id: i64) -> Option<Arc<Mutex<X>>> { hold(&self.0).get(usize::try_from(id).ok()?.checked_sub(1)?)?.clone() }
-    fn close(&self, id: i64) {
-        let gone = usize::try_from(id).ok().and_then(|id| id.checked_sub(1)).and_then(|i| hold(&self.0).get_mut(i).and_then(Option::take));
-        drop(gone);
-    }
+    fn take(&self, id: i64) -> Option<Arc<Mutex<X>>> { hold(&self.0).get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.take() }
+    fn close(&self, id: i64) { drop(self.take(id)); }
     fn clear(&self) { let all = std::mem::take(&mut *hold(&self.0)); drop(all); }
     fn len(&self) -> i64 { hold(&self.0).len() as i64 }
 }
@@ -680,15 +685,22 @@ impl World {
             if self.interactive { out.flush()?; }
             io::Result::Ok(())
         };
-        write().map_err(|_| code::CONSOLE_WRITE)
+        self.whole(write())
     }
     fn print_error(&self, text: &str) -> Result<(), i64> {
         let mut out = hold(&self.output);
         // Aunque la salida ya no admita nada, el error se intenta decir.
-        let before = out.normal.flush();
-        out.errors.write_all(format!("{text}\n").as_bytes()).and(before).map_err(|_| code::CONSOLE_WRITE)
+        let before = self.whole(out.normal.flush());
+        out.errors.write_all(format!("{text}\n").as_bytes()).map_err(|_| code::CONSOLE_WRITE).and(before)
     }
-    fn flush(&self) -> bool { hold(&self.output).normal.flush().is_ok() }
+    fn flush(&self) -> bool { let r = hold(&self.output).normal.flush(); self.whole(r).is_ok() }
+    /// Si algo no salió, ya no sale entero: se dice siempre desde ahí, como en un ejecutable.
+    fn whole(&self, r: io::Result<()>) -> Result<(), i64> {
+        if let Err(e) = r { self.lost.store(true, Relaxed); if e.kind() == io::ErrorKind::BrokenPipe { self.cut.store(true, Relaxed); } }
+        if self.lost.load(Relaxed) { Err(code::CONSOLE_WRITE) } else { Ok(()) }
+    }
+    /// Lo que contesta `std.console`.
+    fn says(&self, r: Result<(), i64>) -> Ext { if r.is_err() { self.cut_said.store(true, Relaxed); } status(r) }
     /// Usa la conexión, o el puerto, del primer argumento.
     fn with<T>(&self, a: &[Ext], what: impl FnOnce(&mut net::Socket) -> Result<T, i64>) -> Result<T, i64> {
         let x = self.sockets.get(res(a, 0)).ok_or(code::OTHER_NET)?;
@@ -702,7 +714,7 @@ impl World {
 impl World {
     /// Espera a que haya algo leído después de `seen`: hasta dónde, o el mismo `seen` si se acabó la entrada.
     fn fill(&self, seen: i64) -> i64 {
-        if !self.flush() { return code::CONSOLE_WRITE; }
+        if !self.flush() { self.cut_said.store(true, Relaxed); return code::CONSOLE_WRITE; }
         let mut from = hold(&self.from);
         let end = hold(&self.input).end();
         if end > seen { return end; }
@@ -734,6 +746,9 @@ impl Host {
             from: Mutex::new(from),
             output: Mutex::new(Output { normal, errors }),
             interactive,
+            cut: false.into(),
+            lost: false.into(),
+            cut_said: false.into(),
             args,
             open: Table(Mutex::default()),
             sockets: Table(Mutex::default()),
@@ -836,6 +851,17 @@ impl Host {
     }
     /// Muestra lo pendiente. `false` si no se pudo escribir.
     pub fn flush(&mut self) -> bool { self.world.flush() }
+    /// Un `Print` no ha podido salir porque al otro lado ya no hay nadie: acaba el programa como lo habría acabado el sistema, si
+    /// `std.console` no se lo ha dicho ya. `rt/nx_core.h`, `nx_cut_end`.
+    pub fn nobody(&self) {
+        #[cfg(unix)]
+        if self.system && self.world.cut.load(Relaxed) && !self.world.cut_said.load(Relaxed) {
+            const SIGPIPE: i32 = 13;
+            unsafe extern "C" { fn raise(which: i32) -> i32; }
+            // SAFETY: 0 es lo que hace el sistema, que es acabar el proceso.
+            unsafe { signal(SIGPIPE, 0); raise(SIGPIPE); }
+        }
+    }
 
     /// Usa el programa lanzado que va en el primer argumento: lo que dé, o el fallo.
     fn process(&mut self, a: &[Ext], what: impl FnOnce(&mut crate::process::Process) -> io::Result<i64>) -> i64 {
@@ -910,17 +936,24 @@ fn cpu() -> i64 {
     if unsafe { GetProcessTimes(GetCurrentProcess(), made, gone, os, own) } == 0 { return 0; }
     (t[2] + t[3]) as i64 * 100
 }
-/// Lo que algunos sistemas de archivos solo dicen al cerrar: se cierra una copia.
+/// Cierra, y dice si ha fallado: lo que se escribió tarde y no se pudo, que algunos sistemas de archivos solo dicen aquí.
 #[cfg(unix)]
-fn finish(f: &fs::File) -> io::Result<()> {
+fn finish(f: fs::File) -> io::Result<()> {
     use std::os::fd::IntoRawFd;
     unsafe extern "C" { fn close(f: i32) -> i32; }
-    // SAFETY: la copia es de aquí y nadie más la tiene.
-    if unsafe { close(f.try_clone()?.into_raw_fd()) } != 0 { let e = io::Error::last_os_error(); if e.kind() != io::ErrorKind::Interrupted { return Err(e); } }
+    // SAFETY: es de aquí y nadie más lo tiene. Si falla también queda cerrado: no se repite.
+    if unsafe { close(f.into_raw_fd()) } != 0 { let e = io::Error::last_os_error(); if e.kind() != io::ErrorKind::Interrupted { return Err(e); } }
     Ok(())
 }
 #[cfg(windows)]
-fn finish(_: &fs::File) -> io::Result<()> { Ok(()) }
+fn finish(f: fs::File) -> io::Result<()> {
+    use std::os::windows::io::IntoRawHandle;
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn CloseHandle(h: *mut std::ffi::c_void) -> i32; }
+    // SAFETY: es de aquí y nadie más lo tiene.
+    if unsafe { CloseHandle(f.into_raw_handle().cast()) } == 0 { return Err(io::Error::last_os_error()); }
+    Ok(())
+}
 
 static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(unix)]

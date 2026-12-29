@@ -1,0 +1,144 @@
+// Leer una letra justo después de mirar que cabe no se mira otra vez; en cuanto hay una duda, sí, y falla donde siempre.
+fn Primera(s: view String) -> I64 {
+    for i in 0..<s.ByteLen() {
+        let c = s.ByteAt(i);
+        if c >= 65 and c <= 90 {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Con un bucle dentro, y el último sin su siguiente.
+fn Repetidas(s: view String) -> I64 {
+    var n = 0;
+    for i in 0..<s.ByteLen() - 1 {
+        for j in i + 1..<s.ByteLen() {
+            if s.ByteAt(i) == s.ByteAt(j) {
+                n += 1;
+            }
+        }
+    }
+    return n;
+}
+
+fn Hasta(s: view String, fin: view U8) -> I64 {
+    var at = 0;
+    while at < s.ByteLen() and s.ByteAt(at) != fin {
+        at += 1;
+    }
+    return at;
+}
+
+// Al revés, y saltando.
+fn Pares(s: view String) -> I64 {
+    var n = 0;
+    var at = 0;
+    while true {
+        if at >= s.ByteLen() {
+            break;
+        }
+        n += I64(s.ByteAt(at));
+        if s.ByteLen() > at {
+            n += I64(s.ByteAt(at)) % 3;
+        }
+        at = at + 2;
+    }
+    return n;
+}
+
+// `i` cambia entre mirarlo y leer: aquí sí puede salirse.
+fn Siguiente(s: view String) -> I64 {
+    var n = 0;
+    var at = 0;
+    while at < s.ByteLen() {
+        at += 1;
+        if at == s.ByteLen() {
+            return n;
+        }
+        n += I64(s.ByteAt(at));
+    }
+    return n;
+}
+
+fn Mueve(n: edit I64) {
+    n += 1;
+}
+
+fn Movida(s: view String) -> I64 {
+    var n = 0;
+    var at = 0;
+    while at < s.ByteLen() {
+        n += I64(s.ByteAt(at));
+        Mueve(edit at);
+    }
+    return n;
+}
+
+// Se compara con uno y se lee otro.
+fn Otro(a: view String, b: view String) -> I64 {
+    var n = 0;
+    for i in 0..<a.ByteLen() {
+        if i < b.ByteLen() and a.ByteAt(i) == b.ByteAt(i) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// El texto cambia dentro.
+fn Come(s: edit String) -> I64 {
+    var n = 0;
+    var at = 0;
+    while at < s.ByteLen() {
+        s = s.SliceBytes(0, s.ByteLen() - 1).Or("");
+        if at < s.ByteLen() {
+            n += I64(s.ByteAt(at));
+        }
+        at += 1;
+    }
+    return n;
+}
+
+// Una closure la cambia.
+fn Cerrada(s: view String) -> I64 {
+    var n = 0;
+    var at = 0;
+    var sigue = fn [edit at]() {
+        at += 1;
+    };
+    while n < s.ByteLen() {
+        edit sigue();
+        n += 1;
+    }
+    Drop(sigue);
+    return at;
+}
+
+// Empieza por debajo de cero, y da la vuelta: nunca se lee sin mirar.
+fn Debajo(s: view String, salto: view I64) -> I64 {
+    var n = 0;
+    var at = -2;
+    while at < s.ByteLen() {
+        if at >= 0 {
+            n += I64(s.ByteAt(at));
+        }
+        at += 1;
+    }
+    var otra = 0;
+    for k in 0..<4 {
+        if otra < s.ByteLen() and otra >= 0 {
+            n += I64(s.ByteAt(otra));
+        }
+        otra = otra.WrappingAdd(salto);
+    }
+    return n;
+}
+
+fn Main() {
+    let largo = "abc".Repeat(100);
+    for s in ["", "A", "abcA", "{largo}Zz", largo, "ñandú Ñ"] {
+        var t = s;
+        Print("{Primera(s)} {Repetidas(s)} {Hasta(s, 90)} {Pares(s)} {Siguiente(s)} {Movida(s)} {Otro(s, "abcabx")} {Come(edit t)} {Cerrada(s)} {Debajo(s, 4611686018427387904)} {Debajo(s, 1)}");
+    }
+}

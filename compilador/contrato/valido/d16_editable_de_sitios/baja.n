@@ -11,7 +11,7 @@ fn Llenar<T: Copy>(p: edit Pila<T>, x: view T) {
     }
 }
 
-pub fn Probar() with no_block, no_suspend {
+pub fn Probar() with no_suspend {
     var b = mem.Allocate<I64>(4);
     for i in 0..<4 {
         mem.Init(edit b, i, i);

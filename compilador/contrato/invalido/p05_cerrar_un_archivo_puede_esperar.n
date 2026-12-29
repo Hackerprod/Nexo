@@ -1,0 +1,5 @@
+// P05, roadmap §6.1. Lo escrito en un archivo puede no llegar a su sitio hasta que se cierra.
+//! NX-E0413 `no_block`
+use std.fs;
+fn F(a: move fs.Writer) with no_block { }
+fn Main() { }

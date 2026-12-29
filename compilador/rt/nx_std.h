@@ -468,7 +468,7 @@ static inline int64_t nx_os_write(NxHandle h, const char *p, int64_t n) {
     DWORD put = 0;
     return WriteFile(h, p, (DWORD)(n < (1 << 30) ? n : (1 << 30)), &put, NULL) && put ? (int64_t)put : -1;
 }
-static inline void nx_os_close(NxHandle h) { CloseHandle(h); }
+static inline bool nx_os_close(NxHandle h) { return CloseHandle(h) != 0; }
 static inline NxHandle nx_os_stdin(void) { return GetStdHandle(STD_INPUT_HANDLE); }
 /* 0 no existe, 1 archivo, 2 carpeta */
 static inline int nx_os_kind(const wchar_t *path, int64_t *size) {
@@ -622,7 +622,8 @@ static inline int64_t nx_os_write(NxHandle h, const char *p, int64_t n) {
     do put = write(h, p, (size_t)n); while (put < 0 && errno == EINTR);
     return put > 0 ? (int64_t)put : -1;
 }
-static inline void nx_os_close(NxHandle h) { close(h); }
+/* Si falla también queda cerrado: no se repite. */
+static inline bool nx_os_close(NxHandle h) { return close(h) == 0 || errno == EINTR; }
 static inline NxHandle nx_os_stdin(void) { return 0; }
 static inline int nx_os_kind(const char *path, int64_t *size) {
     struct stat data;
@@ -736,16 +737,16 @@ static inline int64_t nx_console_write(const nx_str *s, bool line) {
     nx_out_bytes(nx_str_p(s), nx_str_n(s));
     if (line) nx_out_bytes("\n", 1);
     if (nx_interactive()) nx_out_flush();
-    return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
+    return nx_out_lost() ? NX_CONSOLE_WRITE : 0;
 }
 static inline int64_t nx_console_write_bytes(nx_part bytes) {
     nx_out_bytes((const char *)bytes.p, bytes.n);
     if (nx_interactive()) nx_out_flush();
-    return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
+    return nx_out_lost() ? NX_CONSOLE_WRITE : 0;
 }
 static inline int64_t nx_console_flush(void) {
     nx_out_flush();
-    return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
+    return nx_out_lost() ? NX_CONSOLE_WRITE : 0;
 }
 /* Una línea sale de una vez: así no se mezcla con la de otro hilo ni con la de otro programa que escriba en el mismo sitio. */
 static inline int64_t nx_console_write_error(const nx_str *s) {
@@ -759,7 +760,7 @@ static inline int64_t nx_console_write_error(const nx_str *s) {
         nx_err_bytes(nx_str_p(s), n);
         nx_err_bytes("\n", 1);
     }
-    return nx_out_failed() || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
+    return nx_out_lost() || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
 }
 /* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
 static inline int nx_app_finish(int64_t code) {
@@ -827,7 +828,7 @@ static inline int64_t nx_console_find(int64_t byte, int64_t seen, int64_t *start
 /* Espera a que haya algo leído después de `seen`: hasta dónde, o el mismo `seen` si se acabó la entrada. */
 static int64_t nx_console_fill(int64_t seen) {
     nx_out_flush();
-    if (nx_out_failed()) return NX_CONSOLE_WRITE;
+    if (nx_out_lost()) return NX_CONSOLE_WRITE;
     NxInput *in = nx_console_input();
     nx_hot_rest();
     NX_CLOSE_IN(turn);
@@ -1027,13 +1028,14 @@ static inline int64_t nx_file_put(const nx_res *r, const char *p, int64_t n, int
     return put < 0 ? nx_os_error() : put;
 }
 static inline int64_t nx_file_write(const nx_res *r, nx_part bytes) { return nx_file_put(r, (const char *)bytes.p, bytes.n, 0); }
-/* Lo que se escribió tarde y no se pudo, que algunos sistemas de archivos solo dicen al cerrar: se cierra una copia. El fallo, o 0. */
-static inline int64_t nx_file_finish(const nx_res *r) {
+/* Lo cierra ya, y al soltarlo no queda nada que hacer. El fallo, o 0: lo que se escribió tarde y no se pudo, que algunos sistemas de archivos
+   solo dicen aquí. */
+static inline int64_t nx_file_finish(nx_res *r) {
     if (!r->id) return NX_CLOSED;
-#ifndef _WIN32
-    { int copy = dup((int)(r->id - 1)); if (copy < 0 || (close(copy) && errno != EINTR)) return nx_os_error(); }
-#endif
-    return 0;
+    NxHandle h = (NxHandle)(intptr_t)(r->id - 1);
+    nx_untrack(r->id, nx_drop_RawFile);
+    r->id = 0;
+    return nx_os_close(h) ? 0 : nx_os_error();
 }
 static inline int64_t nx_file_write_text(const nx_res *r, const nx_str *text, int64_t from) { return nx_file_put(r, nx_str_p(text), nx_str_n(text), from); }
 
@@ -1091,6 +1093,7 @@ static inline int64_t nx_mock_next(int64_t queue) {
     return nx_mock_used[queue]++;
 }
 static inline int64_t nx_mock_id(const nx_res *r) { return r->id - 1; }
+static inline void nx_mock_print(int64_t n) { nx_out_i64(n); nx_out_end(); }
 static inline void nx_mock_log(const nx_str *event) {
     nx_gate_close();
     nx_err_bytes(nx_str_p(event), nx_str_n(event));

@@ -24,6 +24,11 @@
 - **Lo público solo nombra lo que se puede nombrar desde fuera**: una función `pub` que se alcanza desde otro proyecto y da un tipo de un `mod` privado ya no
   compila. Se arregla con `pub use package.modulo.Tipo;`, con `pub mod`, o poniendo `pub(package)` en la función. Vale también para campos, requisitos,
   alias y lo que recibe una función.
+- **`Print` y lo que escribe en la consola no caben en una función con `no_block`**: en una tubería llena esperan a quien la lee. Tampoco cerrar un archivo, que
+  puede tener algo por llegar al disco. Se arregla quitando `no_block`, o no escribiendo ahí; `no_alloc` y `no_suspend` siguen valiendo.
+- **Una salida que ya nadie lee es un error que se puede atender**, también en un ejecutable: `console.Flush()` y las demás lo dan, en vez de que el sistema acabe el
+  programa. Con `Print`, que no lo puede dar, acaba como antes, y ahora también en `nexo run`.
+- `Writer.Finish`, `fs.WriteText`, `fs.WriteBytes` y las de añadir dan el fallo del cierre de verdad, no el de una copia.
 - **Un número del código puede llevar exponente**: `1e-6`, `1E+3`, `6.02e23`. Es siempre un decimal, con los mismos bits que escrito entero.
 - **Leer por partes**: `fs.OpenRead` y `Read`, con un tope de bytes y el mismo búfer, y `console.ReadBytes` para la entrada tal como llega.
 - **Escribir por partes**: `fs.OpenWrite`, con `Write`, `WriteText` y `Finish`, que dice si algo no ha llegado. `fs.WriteBytes` y `fs.AppendBytes` toman también un
@@ -70,6 +75,8 @@
 
 - Un bucle que solo lee un número recibido con `edit`, como la posición donde se escribe, va igual de rápido que con una copia suya hecha antes: con GCC,
   hasta 20 veces más que antes. Y cuatro bytes seguidos, como los de un punto de color, se escriben de una vez: de 1,5 a 6 veces más rápido.
+- Un valor grande que se mete en un campo, como en `Par(tabla, tabla)`, no pasa por una copia de en medio.
+- Al recorrer un texto por letras, `s.ByteAt(i)` no vuelve a mirar si `i` cabe cuando la condición del bucle o un `if` ya lo ha dicho y nada ha cambiado desde entonces.
 - Un `Map` ya no recalcula ningún hash al crecer, y quitar claves no lo deja más lento.
 - **Leer una constante no la crea**: ya no solo las listas de números y textos, también las de `struct` y `enum`, un `Map`, un `Array` o un `struct` con
   todo eso dentro. Van hechas en el ejecutable, y `tabla[i].campo` cabe en una función `no_alloc`. Cambiar en marcha el tipo de una constante que alguien

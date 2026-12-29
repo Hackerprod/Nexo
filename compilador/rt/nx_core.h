@@ -37,6 +37,8 @@
 #include <string.h>
 #include <math.h>
 #include <float.h>
+#include <errno.h>
+#include <signal.h>
 /* Recarga en caliente: rt/nx_hot.h. El intérprete (rt/nx_vm.h) para a los hilos de su programa con lo mismo. */
 #if defined(NX_HOT) || defined(NX_VM)
 /* Un sitio del código por el que se pasa a la función nueva: dónde está, y cómo se sigue en ella desde un bucle. */
@@ -117,6 +119,7 @@ static const nx_hot_host* nx_host;
 #define nx_heap NX_OF(23, struct nx_heap_s)
 #define nx_input NX_OF(25, NxInput*)
 #define nx_mock_used ((int64_t*)nx_host->at(26))
+#define nx_cut NX_OF(27, nx_cuts)
 #define nx_hot_hold() nx_host->hold()
 typedef char nx_hot_obuf[65536];
 #else
@@ -249,13 +252,6 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #define NX_SELF() ((nx_i64)0)
 #endif
 
-/* Recarga: mientras se espera a algo de fuera, se puede cambiar un tipo; al volver, si se está haciendo, se espera a que acabe. */
-#if defined(NX_HOT) || defined(NX_VM)
-#if defined(_MSC_VER) && !defined(__clang__)
-#define nx_hot_fence() _mm_mfence()
-#else
-#define nx_hot_fence() __sync_synchronize()
-#endif
 /* Un aviso entre hilos sin nadie que cierre: quien lo ve, ve también todo lo que se escribió antes de darlo. En x86 cuesta lo que leer y escribir. */
 #if defined(_MSC_VER) && !defined(__clang__)
 #define NX_SEE(x) (x)
@@ -263,6 +259,13 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #else
 #define NX_SEE(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define NX_SHOW(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
+#endif
+/* Recarga: mientras se espera a algo de fuera, se puede cambiar un tipo; al volver, si se está haciendo, se espera a que acabe. */
+#if defined(NX_HOT) || defined(NX_VM)
+#if defined(_MSC_VER) && !defined(__clang__)
+#define nx_hot_fence() _mm_mfence()
+#else
+#define nx_hot_fence() __sync_synchronize()
 #endif
 NX_OWN(NX_STATE NX_LOCAL nx_hot_call* nx_hot_calls;)
 NX_OWN(NX_STATE NX_LOCAL nx_hot_seat nx_hot_me;)
@@ -308,14 +311,25 @@ NX_OWN(NX_STATE NX_LOCAL char nx_obuf[65536];)
 NX_OWN(NX_STATE NX_LOCAL size_t nx_olen;)
 NX_OWN(NX_STATE nx_bool nx_no_out;) /* se abrió sin salida, como un programa de ventanas: lo que escribe no va a ningún sitio */
 static nx_bool nx_out_failed(void) { return ferror(stdout) && !nx_no_out; }
-static void nx_write_all(FILE* f, const char* p, size_t n) { if (n) fwrite(p, 1, n, f); }
+/* Si al otro lado de la salida ya no hay nadie, el sistema acabaría el programa sin más, y no podría limpiar lo suyo. Por eso el programa no lo
+   deja (`main`): escribir falla, y `std.console` lo dice. Pero `Print` no tiene a quién decírselo, y seguir calculando para nadie no sirve:
+   si `std.console` no lo ha dicho ya, el siguiente `Print` acaba el programa como lo habría acabado el sistema. */
+typedef struct { nx_bool gone, said, mine; } nx_cuts; /* ya no hay nadie, el programa lo sabe, y era cosa del sistema acabarlo */
+NX_OWN(NX_STATE nx_cuts nx_cut;)
+static void nx_write_all(FILE* f, const char* p, size_t n) { if (n && fwrite(p, 1, n, f) < n && errno == EPIPE && f == stdout) NX_SHOW(nx_cut.gone, 1); }
+static NX_COLD void nx_cut_end(void) {
+#ifndef _WIN32
+  if (nx_cut.mine && !NX_SEE(nx_cut.said)) { signal(SIGPIPE, SIG_DFL); raise(SIGPIPE); }
+#endif
+}
+static nx_bool nx_out_lost(void) { if (!nx_out_failed()) return 0; NX_SHOW(nx_cut.said, 1); return 1; } /* lo que dice `std.console` */
 #ifdef NX_PYTHON /* en un módulo de Python la salida es `sys.stdout`: nx_python.h */
 static void nx_out(const char* p, size_t n);
 static void nx_out_flush(void);
 static void nx_quit(void);
 #else
 #define nx_out(p, n) nx_write_all(stdout, p, n)
-static void nx_out_flush(void) { nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0; fflush(stdout); }
+static void nx_out_flush(void) { nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0; if (fflush(stdout) && errno == EPIPE) NX_SHOW(nx_cut.gone, 1); }
 #ifdef NX_THREADS /* los demás hilos siguen: nada de recoger lo suyo por debajo */
 #define nx_quit() _Exit(101)
 #else
@@ -338,6 +352,7 @@ static void nx_out_end(void) {
 #ifdef NX_THREADS /* de línea en línea, para que no se mezclen */
   else { size_t n = nx_olen; nx_olen = 0; nx_out(nx_obuf, n); }
 #endif
+  if (NX_UNLIKELY(NX_SEE(nx_cut.gone))) nx_cut_end();
 }
 static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all(stderr, p, (size_t)n); fflush(stderr); }
 
@@ -1094,6 +1109,7 @@ NX_OWN(NX_STATE int nx_status;)
 static int nx_finish(int status) {
   nx_out_flush();
   if (status || !nx_out_failed()) return status;
+  if (nx_cut.gone) nx_cut_end();
   fputs("error: no se pudo escribir en la consola (-9002)\n", stderr); return 1;
 }
 /* Con `nexo build --cpu`: qué instrucciones hacen falta y no hay, para decirlo en vez de cerrarse de golpe. */
@@ -1147,11 +1163,19 @@ int main(int argc, char** argv) {
   return argc;
 }
 #else
+static void nx_cut_seen(int s) { (void)s; } /* hace algo, aunque no sea nada: así lo que lance el programa empieza como siempre */
+static void nx_cut_begin(void) {
+  struct sigaction was, now;
+  if (sigaction(SIGPIPE, 0, &was) || was.sa_handler != SIG_DFL) return;
+  memset(&now, 0, sizeof now); now.sa_handler = nx_cut_seen; now.sa_flags = SA_RESTART;
+  nx_cut.mine = !sigaction(SIGPIPE, &now, 0);
+}
 static void* nx_thread(void* x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); NX_END(); return 0; }
 int main(int argc, char** argv) {
   pthread_attr_t a; pthread_t t;
   if (nx_cpu_bad()) return 2;
   nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0; nx_no_out = fcntl(1, F_GETFD) < 0;
+  nx_cut_begin();
   if (pthread_attr_init(&a) || pthread_attr_setstacksize(&a, NX_STACK_BYTES) || pthread_create(&t, &a, nx_thread, 0)) {
     fputs("error: no se pudo crear la pila del programa\n", stderr); return 2;
   }

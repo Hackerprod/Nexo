@@ -77,3 +77,50 @@ pub fn borrows(p: &Program, t: T, seen: &mut HashSet<T>) -> bool {
         _ => true,
     }
 }
+
+/// `Par(z, z)`: el valor se copia aparte y de ahí a su campo. Si es grande y es de números, va derecho: el C no siempre quita la copia de en medio.
+/// Da de dónde sale cada uno de esos locales, que entonces no se escriben.
+///
+/// Es un local sin nombre que se copia de otro propio, y que se usa una vez, justo detrás: entre medias solo hay otras copias, que no lo cambian. Y
+/// lo que se llena no es de donde sale.
+pub fn onward<'f>(p: &Program, f: &'f Func, targets: &[u32]) -> HashMap<L, &'f Place> {
+    let mut found = HashMap::new();
+    if f.generator.is_some() { return found; }
+    for (i, ins) in f.code.iter().enumerate() {
+        let Inst::Copy(d, from) = ins else { continue };
+        let local = &f.locals[*d as usize];
+        if *d < f.params || local.is_ref || local.name.is_some() || *d == from.base || !wide(p, local.ty) || !within(p, f, from) { continue; }
+        let mut used = false;
+        for j in i + 1..f.code.len() {
+            if targets[j] > 0 { break; }
+            let next = &f.code[j];
+            let mut here = false;
+            next.places(&mut |q, _| here |= q.base == *d);
+            if !here && matches!(next, Inst::Copy(x, _) | Inst::Const(x, _) if *x != from.base) { continue; }
+            used = here && match next {
+                Inst::MakeStruct(x, _) => *x != from.base && !f.locals[*x as usize].is_ref && matches!(p.types[f.locals[*x as usize].ty as usize], TyDef::Struct { .. } | TyDef::Array(..)),
+                Inst::MakeEnum(x, ..) => *x != from.base && !f.locals[*x as usize].is_ref,
+                _ => false,
+            };
+            break;
+        }
+        if used && once(f, *d) { found.insert(*d, from); }
+    }
+    found
+}
+/// Un valor de números que no cabe en unos pocos registros.
+fn wide(p: &Program, t: T) -> bool { matches!(p.types[t as usize], TyDef::Struct { .. } | TyDef::Array(..)) && !p.needs_drop(t) && crate::ir::layout(&p.types, t).0 >= 64 }
+/// Un local propio, o un campo de los suyos.
+fn within(p: &Program, f: &Func, q: &Place) -> bool {
+    let mut t = f.locals[q.base as usize].ty;
+    !f.locals[q.base as usize].is_ref && q.proj.iter().all(|x| match (x, &p.types[t as usize]) {
+        (Proj::Field(i), TyDef::Struct { fields, .. }) => { t = fields[*i as usize].1; true }
+        _ => false,
+    })
+}
+/// Se le da valor en un sitio y se usa en otro.
+fn once(f: &Func, l: L) -> bool {
+    let (mut made, mut seen) = (0, 0);
+    for x in &f.code { made += usize::from(x.dst() == Some(l)); x.places(&mut |q, _| seen += usize::from(q.base == l)); }
+    made == 1 && seen == 1
+}

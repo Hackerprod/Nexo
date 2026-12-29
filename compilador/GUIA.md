@@ -83,8 +83,18 @@ Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, 
 `ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`, `IsEmpty`, `Append`, `Graphemes`,
 `ToBytes`. Están todos en `std/prelude.n`.
 
-Un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista. Para guardar mucho tiempo un
-trozo pequeño de algo grande, guarda lo que devuelve `Compact()`, que se queda solo con lo suyo: `trozo = trozo.Compact();`.
+**Memoria.** En un ejecutable, un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista:
+
+| Qué da | Memoria |
+|---|---|
+| Asignarlo o pasarlo a otro sitio, y lo que no cambia nada, como `ToUpper` de algo ya en mayúsculas | La misma |
+| `Trim`, `TrimStart`, `TrimEnd`, `SliceBytes`, `RemovePrefix`, `RemoveSuffix`, y cada texto de `Split`, `Lines`, `Words` y `fs.ReadLines` | La del texto entero |
+| `Replace`, `Repeat`, `PadStart`, `ToText`, y `ToUpper` y `ToLower` si cambian algo | Suya |
+| `"{a}{b}"` y `PadEnd` | Suya, o la del primero si detrás de él sobraba sitio |
+| Cualquiera de 23 bytes o menos | Dentro del propio valor: no mantiene nada |
+
+Para guardar mucho tiempo un trozo de algo grande, guarda lo que devuelve `Compact()`: `trozo = trozo.Compact();`. Su memoria no pasa nunca del doble de sus
+bytes y 64, así que suelta la del texto grande. En `nexo run` cada trozo se copia: lo que el programa hace es lo mismo, y lo que ocupa, no.
 
 **Letras.** `Graphemes()` da las letras de un texto, cada una como otro texto, y así se comparan con `==` y `<`. No hay
 `'a'`.
@@ -1021,7 +1031,7 @@ o recibe el valor con `view`, y escribe la promesa también en el trait.
 |---|---|
 | `no_alloc` | Reservar memoria. `no_heap_alloc` es lo mismo, pero deja usar una región ya abierta |
 | `no_io` | Leer ni escribir fuera del programa |
-| `no_block` | Quedarse esperando a algo de fuera, como un archivo o una conexión |
+| `no_block` | Quedarse esperando a algo de fuera, como un archivo, una conexión o quien lee la consola: `Print` tampoco cabe |
 | `no_suspend` | Pararse a mitad, como un generador |
 | `unrestricted` | No promete nada. Va sola |
 
@@ -1142,7 +1152,7 @@ media.n
   23: `Main` reserva siempre en 2 sitios
       24:11 llama a `SumaPares`, que llama a `Pares`, que llama a `List<I64>.Push`, que puede ampliar una lista; puede repetirse
       24:31 crea una lista
-      cumple `no_block`, `no_suspend`
+      cumple `no_suspend`
 ```
 
 - «Crea una lista», sin más, es seguro: cada vez que se pasa por ahí, reserva. «Puede ampliar» depende de los datos: aquí,
@@ -1570,7 +1580,10 @@ tal cual
 ```
 
 `console.WriteBytes(bytes)` escribe bytes en la salida tal como son. Lo que se escribe en ella se junta y sale de vez en cuando: si otro programa espera una
-línea para seguir, `console.Flush()?` la saca ya. `text.CheckUtf8(bytes)` dice si unos bytes son texto, sin copiarlos, y si no, dónde dejan de serlo
+línea para seguir, `console.Flush()?` la saca ya. Si quien leía ya no está, estas funciones dan un error, y el programa puede limpiar lo suyo; `Print`, que
+no puede darlo, acaba el programa, como en `programa | head`.
+
+`text.CheckUtf8(bytes)` dice si unos bytes son texto, sin copiarlos, y si no, dónde dejan de serlo
 (`At`) y si es solo que falta el final (`Unfinished`), como pasa al leer por partes.
 
 `fs.RealPath(ruta)` da la ruta entera de algo que existe, sin enlaces ni `..`; `fs.Modified(ruta)`, cuándo cambió, en nanosegundos; y
@@ -1611,7 +1624,18 @@ no está
 - No pasa por ninguna consola: cada argumento llega entero, con sus espacios y comillas, y no hay `*` ni `$HOME` que valgan. Por eso en
   Windows no lanza un `.bat` ni un `.cmd`.
 - `Env(nombre, valor)` le pone una variable, `In(carpeta)` dice dónde corre y `NoInput()` le cierra la entrada.
-- En `std.env` están `Get`, `Path` y `Paths` para las variables, `CurrentDir()`, `TempDir()` y `Program()`.
+- En `std.env` están `Get`, `Path` y `Paths` para las variables, `CurrentDir()`, `TempDir()`, `Program()` y `IsWindows()`.
+
+`env.IsWindows()` dice si el programa corre en Windows: no dónde se compiló. Sirve para lo que cambia de un sistema a otro, como el nombre de un ejecutable:
+
+```nexo no_run
+use std.env;
+
+fn Main() {
+    let nombre = if env.IsWindows() then "servidor.exe" else "servidor";
+    Print(nombre);
+}
+```
 
 ## Argumentos de la línea de órdenes
 
@@ -2978,7 +3002,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 |---|---|
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `ReadBytes`, `WriteBytes`, `Flush`, `Ask`, `OutputIsTerminal` |
 | `std.process` | Otros programas: `New`, `Arg`, `Run`, `Output`, `Start` |
-| `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program` |
+| `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program`, `IsWindows` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
 | `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `OpenRead`, `OpenWrite`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
 | `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray`, `CopyArray`, `FillList`, `MakeList` y `Each` |

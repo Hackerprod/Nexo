@@ -159,6 +159,20 @@ extend Gen {
     }
     // Lugar que nombra un local, siguiendo su puntero si es una referencia.
     pub fn Base(self: view, p: view Program, l: view I64) -> String with no_io {
+        for x in self.Onward {
+            if x.Local == l {
+                var out = self.Variable(x.From.Base);
+                for y in x.From.Proj {
+                    match y {
+                        Proj.Field(i) => {
+                            edit out.Append(".f{i}");
+                        },
+                        _ => {}
+                    }
+                }
+                return out;
+            }
+        }
         return if self.IsRef(p, l) then "(*{self.Variable(l)})" else self.Variable(l);
     }
     pub fn Val(self: edit, p: view Program, o: view Opnd, t: view I64) -> Val with no_io {
@@ -399,6 +413,15 @@ extend Gen {
         return "nx_region_room({s}.r,(void**)&{s}.f0.p,&{s}.f0.c,{s}.f0.n,{n},sizeof({self.Names[Inner(p, Inner(p, t))]}))";
     }
 
+    // Una lectura que se sabe que cae dentro del texto, o nada.
+    fn SureLetter(self: view, p: view Program, index: view I64, t: view I64) -> String {
+        for x in self.Sure {
+            if x.At == index {
+                return "({self.Names[t]})(unsigned char)t{x.Text}[{self.Base(p, x.Index)}]";
+            }
+        }
+        return "";
+    }
     pub fn Inst(self: edit, p: view Program, index: view I64, x: view Inst, at: view String) -> String with no_io {
         let said = edit self.Said(p, index, x, at);
         return match self.Hot {
@@ -420,6 +443,11 @@ extend Gen {
                 return "{d}={edit self.Constant(p, c, t)};";
             },
             Inst.Copy(_, q) => {
+                for y in self.Onward {
+                    if y.Local == l {
+                        return "";
+                    }
+                }
                 let s = edit self.Place(p, q, at);
                 return "{d}={edit self.Copied(p, s.Type, s.text)};";
             },
@@ -666,10 +694,18 @@ extend Gen {
                 return "{d}={(edit self.Place(p, q, at)).text}.tag;";
             },
             Inst.Call(_, f, args) => {
+                let letter = self.SureLetter(p, index, t);
+                if not letter.IsEmpty() {
+                    return "{d}={letter};";
+                }
                 let g = edit self.Args(p, args, LocalTypes(p, f), at);
                 return "{if self.Inner[f] then "nx_caller={at};" else ""}{d}={self.Funcs[f]}({g.Joined()});{g.after}";
             },
             Inst.CallExt(_, name, args) => {
+                let letter = self.SureLetter(p, index, t);
+                if not letter.IsEmpty() {
+                    return "{d}={letter};";
+                }
                 edit self.Externs.Set("nx_{name}", true);
                 let letters = flow.LettersOnly(name);
                 if not letters.IsEmpty() and not self.Texts.IsEmpty() {

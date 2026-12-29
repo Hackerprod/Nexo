@@ -264,6 +264,7 @@ fn start(p: &Program, host: &mut Host, hot: Option<Arc<Hot>>) -> i32 {
         },
     };
     let code = if m.host.flush() || code != 0 { code } else {
+        m.host.nobody();
         let _ = m.host.print_error("error: no se pudo escribir en la consola (-9002)");
         1
     };
@@ -917,8 +918,13 @@ impl<'p, 'h> Machine<'p, 'h> {
                             Arg::Val(o) => { let t = self.opnd_type(func, o); (self.val(&f, func, o, t), t) }
                             Arg::Ref(p) => {
                                 let (place, t) = self.place(&f, func, p)?;
-                                let v = unsafe { std::mem::replace(&mut *place, V::Nil) };
                                 back.push((i, place, t));
+                                // Unos bytes dejan aquí el sitio que tenían, que puede ser el que se reservó para leer.
+                                if let TyDef::List(e) = self.def(t) && *self.def(*e) == TyDef::Int(IntKind::U8) && let V::A(items) = unsafe { &mut *place } {
+                                    list.push(Ext::Bytes(items.drain(..).map(|v| int(&v) as u8).collect()));
+                                    continue;
+                                }
+                                let v = unsafe { std::mem::replace(&mut *place, V::Nil) };
                                 (v, t)
                             }
                         };
@@ -952,8 +958,11 @@ impl<'p, 'h> Machine<'p, 'h> {
                         _ => call(&mut list, self.host),
                     };
                     for (i, place, t) in back.drain(..) {
-                        let v = self.from_ext(t, std::mem::replace(&mut list[i], Ext::Unit));
-                        unsafe { *place = v }
+                        let x = std::mem::replace(&mut list[i], Ext::Unit);
+                        match (unsafe { &mut *place }, &x) {
+                            (V::A(items), Ext::Bytes(bytes)) => { items.clear(); items.extend(bytes.iter().map(|b| V::I(i64::from(*b)))); }
+                            (to, _) => *to = self.from_ext(t, x),
+                        }
                     }
                     list.clear();
                     self.spare = (list, back);
@@ -1021,10 +1030,11 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
                 Inst::Print(p) => {
                     let (at, t) = self.place(&f, func, p)?;
-                    match unsafe { &*at } {
-                        V::S(s) => { let _ = self.host.print(s, true); }
-                        v => { let mut s = String::new(); self.format(t, v, &mut s); let _ = self.host.print(&s, true); }
-                    }
+                    let out = match unsafe { &*at } {
+                        V::S(s) => self.host.print(s, true),
+                        v => { let mut s = String::new(); self.format(t, v, &mut s); self.host.print(&s, true) }
+                    };
+                    if out.is_err() { self.host.nobody(); }
                 }
                 Inst::Jump(to) => {
                     if limited { self.burn(1)?; }
