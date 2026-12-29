@@ -813,11 +813,12 @@ extend Maker {
                 Opnd.Const(v) => {
                     let k = WordOf(v);
                     let made = match op {
+                        // Con un número negativo, `AddK` es una resta: así un desbordamiento dice cuál de las dos fue.
                         Bin.Add => {
-                            value: Some(Op.AddK(to, x, k));
+                            value: if k >= 0 then Some(Op.AddK(to, x, k)) else None;
                         },
                         Bin.Sub => {
-                            value: if k > -9223372036854775807 then Some(Op.AddK(to, x, -k)) else None;
+                            value: if k >= 0 then Some(Op.AddK(to, x, -k)) else None;
                         },
                         Bin.Mul => {
                             value: Some(Op.MulK(to, x, k));

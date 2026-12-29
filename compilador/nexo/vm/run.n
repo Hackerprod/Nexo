@@ -895,7 +895,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     Err(_) => {
                         where_ = pc;
                         frame = fp;
-                        return Err("desbordamiento al sumar");
+                        return Err(if k < 0 then "desbordamiento al restar" else "desbordamiento al sumar");
                     }
                 }
             },

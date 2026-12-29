@@ -71,6 +71,84 @@ fn the_program_reads_from_the_same_input() {
     assert!(o.status.success());
 }
 
+/// Ctrl+C deja lo que se está ejecutando, un bucle o una función que se llama a sí misma, y la sesión sigue con sus variables.
+#[test]
+fn ctrl_c_stops_only_the_entry() {
+    // En Windows se pulsa para toda la consola: la prueba se repite a sí misma en una suya.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        if std::env::var_os("NEXO_SOLA").is_none() {
+            const CREATE_NEW_CONSOLE: u32 = 0x10;
+            let o = std::process::Command::new(std::env::current_exe().unwrap()).args(["ctrl_c_stops_only_the_entry", "--exact", "--nocapture"]).env("NEXO_SOLA", "1").creation_flags(CREATE_NEW_CONSOLE).output().unwrap();
+            assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+            return;
+        }
+    }
+    for (busy, at) in [("while true { n += 1; }", "2:1:"), ("fn F(n: view I64) -> I64 { return if n == 0 then 0 else F(n - 1) + F(n - 1); } Print(F(70));", "2:1:")] { interrupted(busy, at); }
+}
+/// Un teclado: lo que lee el programa, y dónde se escribe lo que se teclea.
+#[cfg(unix)]
+fn keyboard() -> (std::fs::File, impl FnMut(&str)) {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    unsafe extern "C" { fn posix_openpt(flags: i32) -> i32; fn grantpt(fd: i32) -> i32; fn unlockpt(fd: i32) -> i32; fn ptsname(fd: i32) -> *const std::ffi::c_char; }
+    let hand = unsafe { std::fs::File::from_raw_fd(posix_openpt(2)) };
+    assert!(unsafe { grantpt(hand.as_raw_fd()) == 0 && unlockpt(hand.as_raw_fd()) == 0 });
+    let name = unsafe { std::ffi::CStr::from_ptr(ptsname(hand.as_raw_fd())) }.to_str().unwrap().to_owned();
+    let screen = std::fs::OpenOptions::new().read(true).write(true).open(name).unwrap();
+    (screen, move |text| (&hand).write_all(text.as_bytes()).unwrap())
+}
+#[cfg(windows)]
+fn keyboard() -> (std::fs::File, impl FnMut(&str)) {
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    struct Key { kind: u32, down: i32, times: u16, key: u16, scan: u16, letter: u16, control: u32 }
+    unsafe extern "system" { fn WriteConsoleInputW(to: *mut std::ffi::c_void, keys: *const Key, n: u32, done: *mut u32) -> i32; }
+    let open = || std::fs::OpenOptions::new().read(true).write(true).open("CONIN$").unwrap();
+    let hand = open();
+    (open(), move |text| {
+        let keys: Vec<Key> = text.replace('\n', "\r").encode_utf16().flat_map(|c| [1, 0].map(|down| Key { kind: 1, down, times: 1, key: if c == 13 { 13 } else { 0 }, scan: 0, letter: c, control: 0 })).collect();
+        let mut done = 0;
+        assert!(unsafe { WriteConsoleInputW(hand.as_raw_handle(), keys.as_ptr(), keys.len() as u32, &mut done) } != 0 && done as usize == keys.len());
+    })
+}
+fn interrupted(busy: &str, at: &str) {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    #[cfg(windows)]
+    unsafe extern "system" { fn SetConsoleCtrlHandler(what: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32; fn GenerateConsoleCtrlEvent(what: u32, group: u32) -> i32; }
+    let (screen, mut types) = keyboard();
+    // Que no se atienda se hereda: quien lanza la consola lo atiende, y luego deja de hacerlo para no acabar con ella.
+    #[cfg(windows)]
+    unsafe { SetConsoleCtrlHandler(None, 0); }
+    let mut p = Command::new(env!("CARGO_BIN_EXE_nexo")).arg("repl").stdin(screen).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    #[cfg(windows)]
+    unsafe { SetConsoleCtrlHandler(None, 1); }
+    let (mut out, mut err, id) = (BufReader::new(p.stdout.take().unwrap()), p.stderr.take().unwrap(), p.id());
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let watch = std::thread::spawn(move || if wait.recv_timeout(Duration::from_secs(60)).is_err() {
+        let _ = if cfg!(windows) { Command::new("taskkill").args(["/F", "/PID", &id.to_string()]).status() } else { Command::new("kill").args(["-KILL", &id.to_string()]).status() };
+    });
+    types("var n = 0\n");
+    let mut line = String::new();
+    while !line.contains("n : I64") { line.clear(); assert!(out.read_line(&mut line).unwrap() > 0, "no contesta"); }
+    types(&format!("{busy}\n"));
+    std::thread::sleep(Duration::from_millis(1500));
+    #[cfg(unix)]
+    assert!(Command::new("kill").args(["-INT", &id.to_string()]).status().unwrap().success());
+    #[cfg(windows)]
+    assert!(unsafe { GenerateConsoleCtrlEvent(0, 0) } != 0);
+    types("n >= 0\n:quit\n");
+    let (mut rest, mut said) = (String::new(), String::new());
+    out.read_to_string(&mut rest).unwrap();
+    err.read_to_string(&mut said).unwrap();
+    let code = p.wait().unwrap();
+    let _ = done.send(());
+    watch.join().unwrap();
+    assert!(code.success() && rest.contains("true : Bool") && said.starts_with(&format!("fallo: interrumpido en entrada {at}")), "{busy}: {code}\n{rest}\n{said}");
+}
+
 /// Ninguna línea estropeada tira la sesión, y siempre se puede seguir.
 #[test]
 fn garbage_does_not_end_the_session() { deep(garbage); }
