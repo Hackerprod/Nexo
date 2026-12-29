@@ -1,0 +1,5 @@
+// D13 §10.1. Algo público no puede nombrar algo que solo ve el paquete.
+//! NX-E1310 `Interno`
+pub(package) struct Interno { x: I64; }
+pub fn Da() -> Option<Interno> with no_io { return None; }
+fn Main() {}

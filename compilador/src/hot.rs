@@ -255,7 +255,7 @@ fn function(f: &ast::FnDecl) -> Face {
     let promises = bare(&f.with);
     let origins = bare(&f.origins);
     let public = f.public.to_string();
-    (f.with, f.origins, f.public) = (None, Default::default(), false);
+    (f.with, f.origins, f.public) = (None, Default::default(), Default::default());
     Face::new(Kind::Fn, [bare(&f), promises, origins, public])
 }
 fn faces(files: &[(String, String)]) -> BTreeMap<(String, String), Face> {
@@ -314,12 +314,12 @@ pub fn refusals(old: &[(String, String)], new: &[(String, String)]) -> Vec<Refus
             (Kind::Trait, n) if n.is_none_or(|n| n.parts != o.parts) => add("trait_reload_unsupported", if n.is_some() { "signature" } else { "removed" }, name, "es un trait, y sus requisitos no se cambian en marcha"),
             (Kind::Alias, n) if n.is_none_or(|n| n.parts != o.parts) => add("alias_reload_unsupported", if n.is_some() { "signature" } else { "removed" }, name, "es otro nombre de un tipo, y no se cambia en marcha"),
             (_, None) => add("declaration_removed", "removed", name, "ya no está, y el programa en marcha puede estar usándola"),
-            (Kind::Type, Some(n)) if n.parts != o.parts => add("contracts_changed", "public_interface", name, "han cambiado sus atributos, sus parámetros o si es público"),
+            (Kind::Type, Some(n)) if n.parts != o.parts => add("contracts_changed", "public_interface", name, "han cambiado sus atributos, sus parámetros o quién lo ve"),
             (Kind::Fn | Kind::Const, Some(n)) => {
                 if n.parts[0] != o.parts[0] { add("signature_changed", "signature", name, if o.kind == Kind::Const { "tiene otro tipo" } else { "tiene otra firma" }); }
                 if n.parts[1] != o.parts[1] { add("contracts_changed", "contracts", name, "promete otra cosa en su `with`"); }
                 if n.parts[2] != o.parts[2] { add("contracts_changed", "provenance", name, "dice otra cosa de lo que deja prestado"); }
-                if n.parts[3] != o.parts[3] { add("contracts_changed", "public_interface", name, "ha pasado de pública a privada, o al revés"); }
+                if n.parts[3] != o.parts[3] { add("contracts_changed", "public_interface", name, "ha cambiado quién la ve: `pub`, `pub(package)` o nada"); }
             }
             _ => {}
         }

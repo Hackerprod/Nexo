@@ -19,6 +19,11 @@
 - **Los datos de una variante pueden llevar nombre**: `Caja(ancho: I64, alto: I64)` se crea con `Forma.Caja(3, alto: 2)`. El de `Some`, `Ok` y `Err` se
   llama `v`. Si un cambio en marcha los cambia de nombre o de sitio, pide `reload.Upgrade`, como con los campos de un `struct`.
 - **`console.ReadLine` está escrita en Nexo**, y varios hilos pueden pedir líneas a la vez.
+- **`pub(package)`**: lo ven todos los módulos del proyecto y ningún otro proyecto. Va en funciones, tipos, traits, constantes, alias, campos, `mod` y `use`.
+  Está en la guía, en «Módulos».
+- **Lo público solo nombra lo que se puede nombrar desde fuera**: una función `pub` que se alcanza desde otro proyecto y da un tipo de un `mod` privado ya no
+  compila. Se arregla con `pub use package.modulo.Tipo;`, con `pub mod`, o poniendo `pub(package)` en la función. Vale también para campos, requisitos,
+  alias y lo que recibe una función.
 - **Un número del código puede llevar exponente**: `1e-6`, `1E+3`, `6.02e23`. Es siempre un decimal, con los mismos bits que escrito entero.
 - **Leer por partes**: `fs.OpenRead` y `Read`, con un tope de bytes y el mismo búfer, y `console.ReadBytes` para la entrada tal como llega.
 - **Escribir por partes**: `fs.OpenWrite`, con `Write`, `WriteText` y `Finish`, que dice si algo no ha llegado. `fs.WriteBytes` y `fs.AppendBytes` toman también un
@@ -63,6 +68,8 @@
 
 **Más rápido, con el mismo programa**
 
+- Un bucle que solo lee un número recibido con `edit`, como la posición donde se escribe, va igual de rápido que con una copia suya hecha antes: con GCC,
+  hasta 20 veces más que antes. Y cuatro bytes seguidos, como los de un punto de color, se escriben de una vez: de 1,5 a 6 veces más rápido.
 - Un `Map` ya no recalcula ningún hash al crecer, y quitar claves no lo deja más lento.
 - **Leer una constante no la crea**: ya no solo las listas de números y textos, también las de `struct` y `enum`, un `Map`, un `Array` o un `struct` con
   todo eso dentro. Van hechas en el ejecutable, y `tabla[i].campo` cabe en una función `no_alloc`. Cambiar en marcha el tipo de una constante que alguien

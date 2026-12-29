@@ -1,0 +1,126 @@
+// Cuatro bytes seguidos se escriben de una vez cuando se puede (issue 69): el resultado, y dónde falla, son los de uno a uno.
+use std.core;
+
+fn Gris(src: view Slice<U8>, dst: edit Slice<U8>) with no_alloc, no_block, no_suspend, no_io {
+    for i in 0..<Len(src) {
+        let j = i * 4;
+        let v = src[i];
+        dst[j] = v;
+        dst[j + 1] = v;
+        dst[j + 2] = v;
+        dst[j + 3] = 255;
+    }
+}
+
+// En otro orden, y con el sitio desplazado.
+fn Palabra(src: view Slice<U32>, dst: edit Slice<U8>, pos: edit I64) {
+    for i in 0..<Len(src) {
+        let w = src[i];
+        dst[pos + i * 4 + 2] = w.WrappingU8();
+        dst[pos + i * 4 + 1] = w.ShiftRight(8).WrappingU8();
+        dst[pos + i * 4] = w.ShiftRight(16).WrappingU8();
+        dst[pos + i * 4 + 3] = w.ShiftRight(24).WrappingU8();
+    }
+    pos += Len(src) * 4;
+}
+
+fn Color(src: view Slice<U8>, dst: edit Slice<U8>) {
+    for i in 0..<Len(dst) / 4 {
+        dst[i * 4] = src[i * 3];
+        dst[i * 4 + 1] = src[i * 3 + 1];
+        dst[i * 4 + 2] = src[i * 3 + 2];
+        dst[i * 4 + 3] = 255;
+    }
+}
+
+// Lee lo que acaba de escribir: no se pueden juntar.
+fn Cadena(dst: edit Slice<U8>) {
+    for i in 1..<Len(dst) / 4 {
+        dst[i * 4] = dst[i * 4 - 1];
+        dst[i * 4 + 1] = dst[i * 4].WrappingAdd(1);
+        dst[i * 4 + 2] = dst[i * 4 + 1].WrappingAdd(1);
+        dst[i * 4 + 3] = 7;
+    }
+}
+
+// El mismo sitio dos veces, y uno que falta.
+fn Repite(src: view Slice<U8>, dst: edit Slice<U8>) {
+    for i in 0..<Len(src) {
+        let v = src[i];
+        dst[i * 4] = v;
+        dst[i * 4] = 9;
+        dst[i * 4 + 1] = v;
+        dst[i * 4 + 3] = v;
+        dst[i * 4 + 2] = 1;
+        dst[i * 4 + 3] = 2;
+    }
+}
+
+// Con cuentas que se comprueban.
+fn Mezcla(src: view Slice<U8>, dst: edit Slice<U8>, por: view I64) {
+    for i in 0..<Len(src) / 4 {
+        let a = I64(src[i * 4 + 3]);
+        dst[i * 4] = U8(I64(src[i * 4]) * a * por / 255);
+        dst[i * 4 + 1] = U8(I64(src[i * 4 + 1]) * a * por / 255);
+        dst[i * 4 + 2] = U8(I64(src[i * 4 + 2]) * a * por / 255);
+        dst[i * 4 + 3] = src[i * 4 + 3];
+    }
+}
+
+struct Pantalla {
+    puntos: Bytes;
+    ancho: I64;
+}
+
+fn Rellena(p: edit Pantalla, y: view I64, color: view U32) {
+    for x in 0..<p.ancho {
+        let en = (y * p.ancho + x) * 4;
+        p.puntos[en] = color.WrappingU8();
+        p.puntos[en + 1] = color.ShiftRight(8).WrappingU8();
+        p.puntos[en + 2] = color.ShiftRight(16).WrappingU8();
+        p.puntos[en + 3] = 255;
+    }
+}
+
+fn Suma(xs: view Slice<U8>) -> I64 {
+    var t = 0;
+    for i in 0..<Len(xs) {
+        t = (t * 31 + I64(xs[i])) % 1000000007;
+    }
+    return t;
+}
+
+fn Main() {
+    let src = core.MakeList(67, fn(i: view I64) -> U8 {
+        return U8(i * 37 % 256);
+    });
+    var dst = core.FillList(U8(3), 300);
+    // Empezando en cualquier byte, y sin tocar los de al lado.
+    for hueco in 0..<5 {
+        Gris(src[hueco..<67], edit dst[hueco..<300]);
+        Print("{dst[0..<9]} {dst[260..<273]} {Suma(dst)}");
+    }
+    Gris(src[0..<0], edit dst);
+    let palabras = core.MakeList(50, fn(i: view I64) -> U32 {
+        return U32(i).WrappingMul(2654435761);
+    });
+    var pos = 3;
+    Palabra(palabras, edit dst, edit pos);
+    Palabra(palabras[10..<31], edit dst, edit pos);
+    Print("{pos} {dst[0..<12]} {dst[pos - 2..<pos + 2]} {Suma(dst)}");
+    Color(src, edit dst[1..<77]);
+    Print("{dst[0..<14]} {Suma(dst)}");
+    Cadena(edit dst[2..<290]);
+    Print("{dst[0..<14]} {Suma(dst)}");
+    Repite(src, edit dst);
+    Print("{dst[0..<14]} {Suma(dst)}");
+    var otra = core.FillList(U8(0), 300);
+    Mezcla(dst, edit otra, 1);
+    Print("{otra[0..<14]} {Suma(otra)}");
+    var p = Pantalla(core.FillList(0, 10 * 6 * 4), 10);
+    Rellena(edit p, 2, 4278255873);
+    Rellena(edit p, 5, 197121);
+    Print("{p.puntos[78..<90]} {p.puntos[230..<240]} {Suma(p.puntos)}");
+    // Falla en el segundo byte de la última vuelta, con lo anterior escrito.
+    Gris(src, edit dst[33..<300]);
+}

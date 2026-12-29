@@ -257,7 +257,7 @@ extend Lower {
                         if fields[i].Name.Name != name {
                             continue;
                         }
-                        if fields[i].Public or c.Sees(self.module, c.Adts[a].Module) {
+                        if c.OpenTo(fields[i].Public, self.module, c.Adts[a].Module) {
                             return Ok(i);
                         }
                         return Err(self.Bad(s, "NX-E1308", "el campo `{name}` de `{c.Name(t)}` es privado"));

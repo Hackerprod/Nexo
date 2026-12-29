@@ -1,0 +1,3 @@
+// D13 §9. Un tipo de un módulo privado, publicado con `pub use`, se puede escribir desde fuera.
+//> 4
+fn Main() { let b: a.Bloque = a.Da(); Print(b.X); }

@@ -1,0 +1,87 @@
+// Un número `edit` que un bucle solo lee cuenta como fijo (issue 68): el resultado, y los fallos, son los de siempre.
+use std.core;
+
+fn Copia(src: view Slice<U8>, dst: edit Slice<U8>, pos: edit I64) {
+    for i in 0..<Len(src) {
+        dst[pos + i] = src[i];
+    }
+    pos += Len(src);
+}
+
+// Aquí sí cambia dentro, y a veces.
+fn Salta(src: view Slice<U8>, dst: edit Slice<U8>, pos: edit I64) {
+    for i in 0..<Len(src) {
+        dst[pos + i] = src[i];
+        if src[i] == 7 {
+            pos += 1;
+        }
+    }
+}
+
+fn Escala(xs: edit Slice<F64>, por: edit F64, mas: edit F64) {
+    for i in 0..<Len(xs) {
+        xs[i] = xs[i] * por + mas;
+    }
+    por += 1.0;
+}
+
+fn Acumula(xs: view Slice<I64>, desde: edit I64, total: edit I64, tope: edit I32) {
+    for i in 0..<Len(xs) {
+        total += xs[i] * desde + I64(tope);
+    }
+    desde = total;
+    tope += 1;
+}
+
+// Con un índice que se calcula con él dos veces.
+fn Doble(xs: edit List<I64>, paso: edit I64) {
+    for i in 0..<100 {
+        xs[paso * 2 + i] = xs[i] + paso;
+    }
+    paso = 0;
+}
+
+fn Suma(xs: view List<I64>) -> I64 {
+    var t = 0;
+    for x in xs {
+        t += x;
+    }
+    return t;
+}
+
+fn Main() {
+    let datos = core.MakeList(200, fn(i: view I64) -> U8 {
+        return U8(i);
+    });
+    var dst = core.FillList(U8(0), 420);
+    var pos = 3;
+    Copia(datos, edit dst, edit pos);
+    Copia(datos[0..<0], edit dst, edit pos);
+    Copia(datos, edit dst, edit pos);
+    Print("{pos} {dst[2]} {dst[3]} {dst[4]} {dst[202]} {dst[203]} {dst[402]} {dst[403]}");
+    // Hasta el último sitio justo.
+    pos = 220;
+    Copia(datos, edit dst, edit pos);
+    Print("{pos} {dst[419]}");
+    pos = 0;
+    Salta(datos, edit dst, edit pos);
+    Print("{pos} {dst[7]} {dst[8]} {dst[9]} {dst[200]}");
+    var reales = core.FillList(1.5, 300);
+    var por = 2.0;
+    var mas = 0.25;
+    Escala(edit reales, edit por, edit mas);
+    Escala(edit reales, edit por, edit mas);
+    Print("{reales[0]} {reales[299]} {por}");
+    let numeros = core.MakeList(500, fn(i: view I64) -> I64 {
+        return i * 3 - 200;
+    });
+    var desde = 5;
+    var total = 1;
+    var tope: I32 = 9;
+    Acumula(numeros, edit desde, edit total, edit tope);
+    Print("{desde} {total} {tope}");
+    var xs = core.FillList(1, 400);
+    var paso = 70;
+    Doble(edit xs, edit paso);
+    Print(Suma(xs));
+}

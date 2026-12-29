@@ -79,7 +79,7 @@ impl Lower<'_> {
     fn field_number(&self, t: T, name: &str, field: Span, s: Span) -> Out<u32> {
         if let Ty::Adt(a, _) = self.c.types.get(t) && let crate::ast::AdtBody::Struct(fields) = &self.c.adts[*a].decl.body {
             return match fields.iter().position(|f| f.name.name == name) {
-                Some(i) if fields[i].public || self.c.sees(self.module, self.c.adts[*a].module) => { self.c.note(self.file, field, Named::Field(*a, i)); Ok(i as u32) }
+                Some(i) if self.c.open_to(fields[i].public, self.module, self.c.adts[*a].module) => { self.c.note(self.file, field, Named::Field(*a, i)); Ok(i as u32) }
                 Some(_) => self.err(s, "NX-E1308", format!("el campo `{name}` de `{}` es privado", self.n(t))),
                 None => self.err(s, "NX-E1402", format!("`{}` no tiene un campo `{name}`", self.n(t))),
             };

@@ -1,6 +1,6 @@
 // La convención de nombres: el de `naming.rs`. `nexo fmt` avisa, `--check` falla y `--fix-names` los cambia.
 // Solo mira declaraciones: quien usa un nombre lo escribe como esté declarado.
-use super.ast.{AdtBody, Arm, Block, Bound, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Param, PatKind, Pattern, Span, Stmt, StmtKind, StrPart, TypeKind};
+use super.ast.{AdtBody, Arm, Block, Bound, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Param, PatKind, Pattern, Span, Stmt, StmtKind, StrPart, TypeKind, Vis};
 use super.lex;
 
 // El nombre tal como está y el que pide la convención.
@@ -139,8 +139,8 @@ extend Checked {
         }
         edit self.out.Push(Odd(n.Span, n.Name, "{(n.Name.SliceBytes(0, lead)).Or("")}{want}"));
     }
-    fn Either(self: edit, n: view Ident, public: view Bool) {
-        edit self.Name(n, if public then Style.Pascal else Style.Camel);
+    fn Either(self: edit, n: view Ident, public: view Vis) {
+        edit self.Name(n, if public.IsShared() then Style.Pascal else Style.Camel);
     }
     fn Decl(self: edit, d: view Decl) {
         match d {
@@ -216,7 +216,7 @@ extend Checked {
     }
     fn Func(self: edit, f: view FnDecl) {
         // Una función externa privada suele tener al lado la pública, con el nombre bueno.
-        if f.External.IsNone() or f.Public {
+        if f.External.IsNone() or f.Public.IsShared() {
             edit self.Name(f.Name, Style.Pascal);
         }
         edit self.Generics(f.Generics);

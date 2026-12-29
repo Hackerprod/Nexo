@@ -172,15 +172,19 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
     let mut stack = vec![];
     let r = m.execute(f, &mut result, &mut at, &mut stack);
     if r.is_err() { std::mem::forget(std::mem::take(&mut m.chunks)); }
-    if let Err(e) = r { return Err(Failed { msg: e.msg, limit: e.limit, at: blamed(p, at, &stack) }); }
+    if let Err(e) = r { return Err(Failed { msg: e.msg, limit: e.limit, at: blamed_with(p, at, &stack, true) }); }
     let mut left = CONST_PARTS;
     m.lit(&result, p.funcs[f as usize].ret, &mut left).ok_or(Failed { msg: "el resultado es demasiado grande".into(), limit: true, at })
 }
 
 /// Dónde se señala un fallo: el de una función de la biblioteca, donde se la llamó.
-fn blamed(p: &Program, at: Loc, stack: &[Frame]) -> Loc {
+///
+/// Lo del preámbulo se señala ahí mismo al ejecutar, porque decir quién llama a cada método de una lista o de un texto costaría tiempo en un
+/// ejecutable. Al calcular una constante no cuesta nada (`prelude`).
+fn blamed(p: &Program, at: Loc, stack: &[Frame]) -> Loc { blamed_with(p, at, stack, false) }
+fn blamed_with(p: &Program, at: Loc, stack: &[Frame], prelude: bool) -> Loc {
     let library = crate::stdlib::library(p);
-    let inside = |l: &Loc| library.get(l.file as usize) == Some(&true);
+    let inside = |l: &Loc| library.get(l.file as usize) == Some(&true) || prelude && p.files.get(l.file as usize).is_some_and(|f| f.0 == "std/prelude.n");
     if !inside(&at) { return at; }
     let callers = stack.iter().rev().filter_map(|f| p.funcs[f.func as usize].locs.get(f.pc.wrapping_sub(1)));
     callers.copied().find(|l| !inside(l)).unwrap_or(at)

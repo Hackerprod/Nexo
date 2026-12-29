@@ -26,6 +26,9 @@ mod tipos;
 mod prestamos;
 use volcado::Out;
 
+#[path = "visibilidad/casos.rs"]
+mod casos;
+
 fn here() -> &'static Path {
     static INTERNAL: std::sync::Once = std::sync::Once::new();
     // El compilador en Nexo usa `std.raw`, que para los demás no existe. SAFETY: antes que nada, y nadie más lo cambia.
@@ -237,6 +240,29 @@ fn same_ir(name: &str, order: impl Fn() -> Command + Sync, files: &[PathBuf]) {
 
 #[test]
 fn the_same_checks() { same_ir("comprobar", compiled, &corpus()); }
+/// Una constante que falla dentro de la biblioteca: los dos dicen la misma línea del programa.
+#[test]
+fn the_same_blame() {
+    let dir = folder("culpas");
+    let mut files = vec![];
+    for (n, body) in ["return \"A\".ByteAt(1);", "let xs = [1, 2]; return U8(xs[5]);", "var m: Map<I64, U8> = NewMap(); return m[3];", "test.Check(1 == 2, \"no\"); return 1;", "return U8(core.MakeList(3, fn(i: view I64) -> I64 { return \"abc\".ByteAt(i + 1).Bits(); })[0]);",
+        "return U8(core.FillList(1, 3)[0 - 1]);", "return \"é\".ByteAt(7);"].iter().enumerate() {
+        let p = dir.join(format!("c{n}.n"));
+        std::fs::write(&p, format!("use std.core;\nuse std.test;\nfn Uno() -> U8 {{\n    {body}\n}}\nfn Dos() -> U8 {{\n    return Uno();\n}}\nconst valor: U8 = comptime Dos();\nfn Main() {{ Print(valor); }}\n")).unwrap();
+        files.push(p);
+    }
+    same_ir("comprobar-culpas", compiled, &files);
+}
+/// Quién ve cada cosa: los mismos casos que `tests/visibilidad.rs`, y sus archivos sueltos.
+#[test]
+fn the_same_visibility() {
+    let dir = folder("visibilidad");
+    let files: Vec<PathBuf> = casos::write(&dir, env!("CARGO_BIN_EXE_nexo")).into_iter().map(|c| c.folder.join("raiz.n")).collect();
+    same_ir("comprobar-visibilidad", compiled, &files);
+    let mut all = vec![];
+    walk(&dir, &mut all);
+    same("visibilidad-lista", compiled, &all);
+}
 #[test]
 fn the_same_checks_of_random_programs() { same_ir("comprobar-azar", compiled, &random("azar-ir", |t| t)); }
 #[test]

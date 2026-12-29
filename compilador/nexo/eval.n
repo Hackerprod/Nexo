@@ -2350,7 +2350,7 @@ extend Script {
     }
 }
 
-// Dónde se señala un fallo: el de una función de la biblioteca, donde se la llamó.
+// Dónde se señala un fallo: el de una función de la biblioteca, también la del preámbulo, donde se la llamó.
 fn Blamed(p: view Program, at: view Loc, stack: view List<Frame>) -> Loc {
     if not Inside(p, at) {
         return at;
@@ -2367,7 +2367,7 @@ fn Blamed(p: view Program, at: view Loc, stack: view List<Frame>) -> Loc {
 }
 
 fn Inside(p: view Program, at: view Loc) -> Bool {
-    return I64(at.File) < p.Files.Len() and p.Files[I64(at.File)].Library;
+    return I64(at.File) < p.Files.Len() and (p.Files[I64(at.File)].Library or p.Files[I64(at.File)].Name == "std/prelude.n");
 }
 
 // ---- Cuentas ----

@@ -3843,7 +3843,7 @@ extend Lower {
                 }
                 let d = c.Adts[a].Decl;
                 var i = -1;
-                var public = false;
+                var public = ast.Vis.Own;
                 match d.Value.Body {
                     AdtBody.Struct(fs) => {
                         for k in 0..<fs.Len() {
@@ -3858,7 +3858,7 @@ extend Lower {
                 if i < 0 {
                     return Err(self.NoField(edit c, v.Type, n));
                 }
-                if not public and not c.Sees(self.module, c.Adts[a].Module) {
+                if not c.OpenTo(public, self.module, c.Adts[a].Module) {
                     return Err(self.Bad(n.Span, "NX-E1308", "el campo `{n.Name}` es privado"));
                 }
                 let ty = (edit c.Parts(a, c.Types.Args(v.Type), 0))[i];
@@ -4004,7 +4004,7 @@ extend Lower {
             match c.Adts[a].Decl.Value.Body {
                 AdtBody.Struct(fs) => {
                     for f in fs {
-                        if f.Public or c.Sees(self.module, c.Adts[a].Module) {
+                        if c.OpenTo(f.Public, self.module, c.Adts[a].Module) {
                             edit fields.Push(f.Name.Name);
                         }
                     }
@@ -5579,7 +5579,7 @@ extend Lower {
             AdtBody.Struct(fs) => {
                 if not c.Sees(self.module, c.Adts[a].Module) {
                     for f in fs {
-                        if f.Public {
+                        if c.OpenTo(f.Public, self.module, c.Adts[a].Module) {
                             continue;
                         }
                         let x = self.Bad(e.Span, "NX-E1308", "`{name}` no se puede construir desde aquí: su campo `{f.Name.Name}` es privado");
@@ -7667,7 +7667,7 @@ extend Lower {
     // Lo que da la llamada tiene algo prestado: lo que se le ha dado sigue prestado.
     fn Visible(self: view, c: view Checker, f: view I64, n: view Ident) -> Result<(), Diag> {
         let b = c.BlockFor(f);
-        if c.Fns[f].Decl.Value.Public or c.TraitFor(f) >= 0 or b >= 0 and c.Methods[b].Trait >= 0 or c.Sees(self.module, c.Fns[f].Module) {
+        if c.TraitFor(f) >= 0 or b >= 0 and c.Methods[b].Trait >= 0 or c.OpenTo(c.Fns[f].Decl.Value.Public, self.module, c.Fns[f].Module) {
             return Ok(());
         }
         return Err(self.Bad(n.Span, "NX-E1308", "`{n.Name}` es privado"));

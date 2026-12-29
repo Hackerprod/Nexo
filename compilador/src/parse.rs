@@ -341,6 +341,15 @@ impl P {
         self.public = false;
         d
     }
+    /// `pub`, `pub(package)` o nada.
+    fn vis(&mut self) -> R<Vis> {
+        if !self.eat_kw("pub") { return Ok(Vis::Own); }
+        if !self.is("(") { return Ok(Vis::All); }
+        self.need_as("(", Mark::Attach)?;
+        if !self.eat_kw("package") { return self.err_here::<Vis>("entre los paréntesis de `pub` solo va `package`").map_err(|d| d.help("`pub(package)` se ve en todo este paquete, y `pub`, también desde otros; sin nada, lo ven su módulo y los que cuelgan de él")); }
+        self.need(")")?;
+        Ok(Vis::Package)
+    }
     /// `f` leyendo algo público, o que no lo es.
     fn within<X>(&mut self, public: bool, f: impl FnOnce(&mut Self) -> R<X>) -> R<X> {
         let was = std::mem::replace(&mut self.public, public);
@@ -398,8 +407,8 @@ impl P {
             self.need(")")?;
             self.mark(Mark::Start);
         }
-        let public = self.eat_kw("pub");
-        self.public = public;
+        let public = self.vis()?;
+        self.public = public.all();
         let foreign = self.eat_kw("unsafe");
         let k = match self.t() { Tok::Kw(k) => *k, _ => "" };
         if foreign && k != "mod" { return self.expected("`mod` después de `unsafe`"); }
@@ -426,14 +435,14 @@ impl P {
                 while !self.eat("}") {
                     self.mark(Mark::Start);
                     let json = self.json_field()?;
-                    let public = self.eat_kw("pub");
+                    let public = self.vis()?;
                     let name = self.ident(if json.is_some() { "un campo" } else { "un campo o `}`" })?;
                     if fields.iter().any(|f| f.name.name == name.name) { return self.dup(&name, "campo"); }
                     self.need(":")?;
                     if matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "view" | "edit" | "move")) && matches!(self.ahead(1).tok, Tok::Name(_)) {
                         return self.err_here("un campo guarda su propio valor: no lleva `view`, `edit` ni `move`");
                     }
-                    let seen = self.public && public;
+                    let seen = self.public && public.all();
                     let ty = self.within(seen, Self::kept_ty)?;
                     if self.is("=") {
                         let t = &self.toks[self.i];
@@ -656,7 +665,7 @@ impl P {
                 self.need(")")?;
                 self.mark(Mark::Start);
             }
-            let public = self.eat_kw("pub");
+            let public = self.vis()?;
             if !self.kw("fn") && !self.kw("gen") && !self.kw("async") { return self.expected("un método `fn` o `}`"); }
             let f = self.fn_decl(public, external, free, start)?;
             if out.iter().any(|g| g.name.name == f.name.name) { return self.dup(&f.name, "método"); }
@@ -665,7 +674,7 @@ impl P {
         Ok((types, out))
     }
 
-    fn fn_decl(&mut self, public: bool, external: Option<String>, free: Option<String>, start: u32) -> R<FnDecl> {
+    fn fn_decl(&mut self, public: Vis, external: Option<String>, free: Option<String>, start: u32) -> R<FnDecl> {
         let is_async = self.eat_kw("async");
         if is_async && self.kw("gen") { return Err(self.async_gen()); }
         let is_gen = self.eat_kw("gen");
@@ -673,13 +682,14 @@ impl P {
         let name = self.ident("el nombre de la función")?;
         // Los métodos de un trait público también son parte de él.
         let was = self.public;
-        self.public |= public;
+        self.public |= public.all();
         let mut generics = self.generics()?;
         let params = self.params(false)?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         let origins = self.provenance()?;
-        let with = self.with_clause(if is_async { Contract::Async } else { Contract::Fn }, public && is_async)?;
-        if public { self.owes(&name, is_async, with.as_ref()); }
+        let with = self.with_clause(if is_async { Contract::Async } else { Contract::Fn }, public.all() && is_async)?;
+        // Lo que solo ve el paquete lo comprueba quien lo llama: el compilador lo tiene todo delante.
+        if public.all() { self.owes(&name, is_async, with.as_ref()); }
         let mut wheres = vec![];
         self.where_clause(&mut generics, Some(&mut wheres))?;
         let span = self.span(start);

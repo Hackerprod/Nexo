@@ -1,0 +1,5 @@
+// D13 §10.1. De un `pub(package) mod` no sale nada con `pub use`.
+//! NX-E1308 `Bloque`
+pub(package) mod dentro;
+pub use package.dentro.Bloque;
+fn Main() {}

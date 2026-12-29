@@ -1,0 +1,2 @@
+use package.bloque;
+pub fn Lee(texto: view String) -> I64 with no_io { return bloque.Abre(texto).largo; }

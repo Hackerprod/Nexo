@@ -1,0 +1,1 @@
+pub trait Mide { fn Largo(self: view) -> I64; }

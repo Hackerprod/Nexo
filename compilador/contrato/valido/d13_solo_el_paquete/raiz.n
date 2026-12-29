@@ -1,0 +1,3 @@
+// D13 §10.1. Dos módulos de un paquete comparten otro que el resto del programa no ve.
+//> 3 12
+fn Main() { Print("{a.hoja.Lee("abc")} {a.estilo.Lee("abcd")}"); }

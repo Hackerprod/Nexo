@@ -1,0 +1,3 @@
+// D13 §10.1. Desde otro paquete, lo `pub(package)` no se ve.
+//! NX-E1308 `Interna`
+fn Main() { Print(a.Interna()); }

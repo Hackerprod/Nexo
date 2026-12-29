@@ -49,8 +49,11 @@ impl Gen {
     fn index(&mut self) -> String {
         let i = self.turns.last().unwrap().clone();
         let c = self.r.below(3) + 1;
-        match self.r.below(20) {
+        match self.r.below(22) {
             0..=8 => i,
+            // Prestado: lo cambie o no el bucle.
+            20 => format!("o + {i}"),
+            21 => format!("{i} * {c} - o"),
             9 | 10 => format!("{i} + {c}"),
             11 | 12 => format!("{i} - {c}"),
             13 => format!("n - {c} - {i}"),
@@ -68,6 +71,8 @@ impl Gen {
             return match self.r.below(10) {
                 0 => { let c = self.r.below(4); if t == "I64" { c.to_string() } else { format!("{t}({c})") } }
                 1..=3 if !known.is_empty() => self.r.pick(&known).clone(),
+                4 if t == "I64" && self.r.chance(30) => "o".into(),
+                4 if t == "U32" && self.r.chance(40) => "u".into(),
                 4 if t == "I64" => self.turns.last().unwrap().clone(),
                 5 if t == "I64" => { let i = self.index(); format!("g[{i}].y") }
                 5 if t == "U32" => { let i = self.index(); format!("g[{i}].x") }
@@ -91,6 +96,23 @@ impl Gen {
     fn stmt(&mut self) {
         let deep = self.r.below(3) + 1;
         match self.r.below(if self.noisy { 22 } else { 17 }) {
+            0 if self.r.chance(6) => { let v = self.expr("I64", 1); let what = *self.r.pick(&["o += 1;", "o = 1 - o;", "u += 2;", "o = {v} % 3;"]); self.line(what.replace("{v}", &v)); }
+            // Cuatro bytes seguidos, o casi.
+            1 if self.held != "d" && self.r.chance(35) => {
+                let at = match self.r.below(4) { 0 => self.turns.last().unwrap().clone(), 1 => format!("{} * 4", self.turns.last().unwrap()), 2 => format!("o + {}", self.turns.last().unwrap()), _ => self.index() };
+                let v = self.expr("U8", 1);
+                self.n += 1;
+                let name = format!("t{}", self.n);
+                self.line(format!("let {name} = {v};"));
+                let mut order = [0, 1, 2, 3];
+                if self.r.chance(40) { let (a, b) = (self.r.below(4), self.r.below(4)); order.swap(a, b); }
+                for c in order {
+                    let c = if self.r.chance(4) { 4 } else { c };
+                    let v = match self.r.below(8) { 0 => "255".into(), 1 | 2 => self.expr("U8", 0), 3 if c > 0 => format!("d[{at} + {}]", c - 1), _ => name.clone() };
+                    self.line(format!("d[{at} + {c}] = {v};"));
+                }
+                self.temps.push((name, "U8", false));
+            }
             0..=5 => { let (l, t) = self.list(); let (i, v) = (self.index(), self.expr(t, deep)); self.line(format!("{l}[{i}] = {v};")); }
             6 | 7 => { let (l, t) = self.list(); let (i, v, op) = (self.index(), self.expr(t, deep - 1), *self.r.pick(&["+", "+", "-"])); self.line(format!("{l}[{i}] {op}= {v};")); }
             8 | 9 => { let t = *self.r.pick(KINDS); let v = self.expr(t, deep); self.n += 1; let name = format!("t{}", self.n); self.line(format!("let {name}: {t} = {v};")); self.temps.push((name, t, false)); }
@@ -113,7 +135,7 @@ impl Gen {
     }
     fn function(&mut self, k: usize) {
         let lists: Vec<String> = LISTS.iter().map(|(l, t)| if *l == "m" { format!("{l}: edit Array<{t}, length: 48>") } else if self.r.chance(50) { format!("{l}: edit Slice<{t}>") } else { format!("{l}: edit List<{t}>") }).collect();
-        self.line(format!("fn F{k}({}, g: edit List<S>, p: edit List<U32>, q: edit List<I64>, n: view I64, w: view I64, k: view I64) {{", lists.join(", ")));
+        self.line(format!("fn F{k}({}, g: edit List<S>, p: edit List<U32>, q: edit List<I64>, o: edit I64, u: edit U32, n: view I64, w: view I64, k: view I64) {{", lists.join(", ")));
         self.tab += 1;
         self.temps.clear();
         for t in KINDS { if self.r.chance(50) || *t == "I64" { let v = self.r.below(3); self.line(format!("var s{t}: {t} = {v};")); self.temps.push((format!("s{t}"), t, true)); } }
@@ -152,11 +174,11 @@ impl Gen {
             g.line(format!("var {l}: List<{t}> = [];"));
             g.line(format!("for _ in 0..<n + (edit r.Below(8)) / 2 * 2 {{ edit {l}.Push({}(edit r.Value(how{l}, {low}, {high}))); }}", if *t == "I64" { "" } else { t }));
         }
-        g.line("var g: List<S> = [];\n    for _ in 0..<n + 2 { edit g.Push(S(U32(edit r.Below(90)), edit r.Below(90))); }\n    var p: List<U32> = [];\n    var q: List<I64> = [];\n    for i in 0..<edit r.Below(9) { edit p.Push(1); edit q.Push(i); }");
+        g.line("var g: List<S> = [];\n    for _ in 0..<n + 2 { edit g.Push(S(U32(edit r.Below(90)), edit r.Below(90))); }\n    var p: List<U32> = [];\n    var q: List<I64> = [];\n    for i in 0..<edit r.Below(9) { edit p.Push(1); edit q.Push(i); }\n    var o = edit r.Below(4);\n    var u: U32 = U32(edit r.Below(9));");
         let given = LISTS.iter().map(|l| format!("edit {}", l.0)).collect::<Vec<_>>().join(", ");
-        for k in 0..funcs { g.line(format!("if which == {k} {{ F{k}({given}, edit g, edit p, edit q, n, w, k); }}")); }
+        for k in 0..funcs { g.line(format!("if which == {k} {{ F{k}({given}, edit g, edit p, edit q, edit o, edit u, n, w, k); }}")); }
         for (l, _) in LISTS { g.line(format!("Print({l}[0..<Len({l})]);")); }
-        g.line("for x in g { Print(\"{x.x} {x.y}\"); }\n    Print(\"{p} {q}\");");
+        g.line("for x in g { Print(\"{x.x} {x.y}\"); }\n    Print(\"{p} {q} {o} {u}\");");
         g.tab = 0;
         g.line("}");
         g.out

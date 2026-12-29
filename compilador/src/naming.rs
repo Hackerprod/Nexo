@@ -53,7 +53,7 @@ impl Check {
         if lead.is_empty() && crate::lex::KEYWORDS.contains(&want.as_str()) { return; }
         self.out.push(Odd { span: n.span, name: n.name.clone(), want: format!("{lead}{want}") });
     }
-    fn either(&mut self, n: &Ident, public: bool) { self.name(n, if public { Pascal } else { Camel }); }
+    fn either(&mut self, n: &Ident, public: Vis) { self.name(n, if public.shared() { Pascal } else { Camel }); }
 
     fn decl(&mut self, d: &Decl) {
         match d {
@@ -94,7 +94,7 @@ impl Check {
     }
     fn func(&mut self, f: &FnDecl) {
         // Una función externa privada suele tener al lado la pública, con el nombre bueno.
-        if f.external.is_none() || f.public { self.name(&f.name, Pascal); }
+        if f.external.is_none() || f.public.shared() { self.name(&f.name, Pascal); }
         self.generics(&f.generics);
         self.params(&f.params);
         if let Some(b) = &f.body { self.block(b); }

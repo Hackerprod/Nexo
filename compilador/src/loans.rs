@@ -232,7 +232,7 @@ impl Checker {
     /// ¿Se fía alguien de su firma sin ver el cuerpo? Es pública, o un trait dice cómo es.
     pub fn strict(&self, f: usize) -> bool {
         let d = &self.fns[f].decl;
-        d.public || d.external.is_some() || self.trait_of(f).is_some() || self.block_of(f).is_some_and(|b| self.methods[b].tr.is_some())
+        d.public.shared() || d.external.is_some() || self.trait_of(f).is_some() || self.block_of(f).is_some_and(|b| self.methods[b].tr.is_some())
     }
 }
 
