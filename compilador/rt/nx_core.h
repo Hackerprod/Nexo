@@ -1150,7 +1150,7 @@ static nx_bool nx_cpu_bad(void) {
 #define NX_START() ((void)0)
 #define NX_END() ((void)0)
 #endif
-static size_t nx_stack_got = NX_STACK_BYTES;
+NX_STATE size_t nx_stack_got = NX_STACK_BYTES;
 #ifndef _WIN32
 #include <sys/mman.h>
 #endif
