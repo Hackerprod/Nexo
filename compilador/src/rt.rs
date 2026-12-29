@@ -156,6 +156,7 @@ externs! {
     "spot_place" => |_, _| unreachable!("memoria por su dirección");
     "spot_enter" => |_, _| unreachable!("memoria por su dirección");
     "spot_part" => |_, _| Ext::Int(-1); // sin contar el tiempo de cada parte
+    "spot_carried" => |_, _| Ext::Str(Rc::new(String::new()));
     "spot_spent" => |_, _| unreachable!("memoria por su dirección");
     "spot_cut" => |_, _| unreachable!("memoria por su dirección");
     "spot_spare" => |_, _| unreachable!("memoria por su dirección");

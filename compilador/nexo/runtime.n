@@ -1,6 +1,8 @@
-// Lo que el C generado lleva escrito a mano. Va aparte: el ejecutable no lo lleva dentro todavía, y `NEXO_RT` dice dónde está.
+// La biblioteca y lo que el C generado lleva escrito a mano. Van dentro del ejecutable (`carried.n`). `NEXO_STD` y `NEXO_RT` dicen otra carpeta, para
+// probar un cambio sin volver a construir el compilador.
 use std.env;
 use std.fs;
+use std.raw;
 
 pub fn Core() -> String with no_suspend {
     return "{Named("core")}{Named("raw")}";
@@ -15,24 +17,47 @@ pub fn Hot() -> String with no_suspend {
     return Named("hot");
 }
 
+pub fn Alive() -> String with no_suspend {
+    return Named("alive");
+}
+
 // Lo de un módulo de Python.
 pub fn Python() -> String with no_suspend {
     return Named("python");
 }
 
-pub fn Alive() -> String with no_suspend {
-    return Named("alive");
+// Los trozos de `rt/`.
+pub const Pieces: List<String> = comptime ["alive", "core", "hot", "net", "process", "python", "raw", "std", "task", "tls", "vm"];
+
+pub fn Named(name: view String) -> String with no_suspend {
+    return Text("NEXO_RT", "rt", "nx_{name}.h");
 }
 
-fn Named(name: view String) -> String {
-    return (fs.ReadText("{(env.Get("NEXO_RT")).Or("rt")}/nx_{name}.h")).Or("");
+// Un módulo de la biblioteca.
+pub fn Module(name: view String) -> String with no_suspend {
+    return Text("NEXO_STD", "std", "{name}.n");
+}
+
+fn Text(said: view String, folder: view String, name: view String) -> String {
+    let other = env.Get(said);
+    if other.IsNone() {
+        let own = raw.Carried("{folder}/{name}");
+        if not own.IsEmpty() {
+            return own;
+        }
+    }
+    return (fs.ReadText("{other.Or(folder)}/{name}")).Or("");
 }
 
 // De qué revisión del código es este `nexo`, y si llevaba cambios sin guardar: `yes`, `no` o `unknown`.
 pub fn Revision() -> String with no_block, no_suspend {
-    return (env.Get("NEXO_REVISION")).Or("unknown");
+    return Known(raw.Carried("revision"));
 }
 
 pub fn Dirty() -> String with no_block, no_suspend {
-    return (env.Get("NEXO_DIRTY")).Or("unknown");
+    return Known(raw.Carried("dirty"));
+}
+
+fn Known(s: view String) -> String {
+    return if s.IsEmpty() then "unknown" else s;
 }

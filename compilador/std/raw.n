@@ -144,6 +144,9 @@ pub fn Part(to: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 // Los nanosegundos que ha contado una parte.
 @extern("spot_spent")
 pub fn Spent(part: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Un archivo de los que este ejecutable lleva dentro (`carried.n`), o nada.
+@extern("spot_carried")
+pub fn Carried(name: view String) -> String with no_block, no_suspend, no_io;
 // Para la consola. `how`: 0, atender a Ctrl+C; 1 y 2, empieza y acaba una entrada; 3, ¿hay que olvidar lo escrito?; 4, dónde se ve si hay que dejarla.
 @extern("spot_cut")
 pub fn Cut(how: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;

@@ -519,6 +519,19 @@ static bool nx_spot_alone(int64_t id){
   return ok;
 }
 #endif
+/* Los archivos que el compilador en Nexo lleva dentro: nombre, datos y así hasta un nulo. Lo escribe `carried.n`; la primera palabra es el tamaño. */
+#ifdef NX_USE_spot_carried
+#ifdef NX_CARRIED
+extern const void* const nx_carried[];
+#else
+static const void* const nx_carried[]={0};
+#endif
+static nx_str nx_spot_carried(const nx_str* name){
+  const void* const* x; char* z=nx_str_cz(name); nx_str s=nx_str_new("",0);
+  for(x=nx_carried;*x;x+=2)if(!strcmp((const char*)x[0],z)){const uint64_t* d=(const uint64_t*)x[1];s=nx_str_new((const char*)(d+1),(int64_t)d[0]);break;}
+  nx_free(z); return s;
+}
+#endif
 /* ---- La consola interactiva ---- */
 /* Ctrl+C para la entrada que se está ejecutando, no la sesión. La segunda vez, si la entrada no llega a enterarse (espera a la red, por ejemplo),
    sale. Sin nada en marcha, olvida lo que se llevaba escrito. */

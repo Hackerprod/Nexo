@@ -82,6 +82,7 @@ pub const LEAVES: &[(&str, Class, &str)] = &[
     ("region_room", Memory, "Reserva dentro de la región"),
     ("shared_alone", Memory, "Lee cuántos tienen el valor compartido"),
     ("spot_call", Memory, "Lo de fuera por su número, para el intérprete"),
+    ("spot_carried", Memory, "Da un archivo de los que el compilador lleva dentro"),
     ("spot_cut", Memory, "Atiende a Ctrl+C en la consola interactiva, para el compilador"),
     ("spot_find", Memory, "Lo de fuera por su número, para el intérprete"),
     ("spot_shut", Memory, "Cierra lo que dejó abierto una entrada de la consola que falló, para el compilador"),

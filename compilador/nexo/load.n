@@ -8,11 +8,13 @@ use package.constants;
 use package.diag.Diag;
 use package.ir;
 use package.project;
+use package.runtime;
 use package.times;
 use std.env;
 use std.fs;
 
-const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "atomic", "cli", "console", "core", "env", "fs", "http", "json", "log", "map", "math", "mem", "memory", "net", "parse", "persistent", "process", "random", "raw", "reload", "shared", "table", "task", "test", "text", "time", "tls"];
+// Los módulos de la biblioteca.
+pub const Modules: List<String> = comptime ["prelude", "alloc", "app", "arena", "atomic", "cli", "console", "core", "env", "fs", "http", "json", "log", "map", "math", "mem", "memory", "net", "parse", "persistent", "process", "random", "raw", "reload", "shared", "table", "task", "test", "text", "time", "tls"];
 
 // Los errores de un programa, y los archivos en los que están.
 pub struct Bad {
@@ -157,12 +159,12 @@ pub fn Library() -> check.Checker with unrestricted {
 // Un comprobador con la biblioteca, y nada más.
 pub fn New() -> check.Checker with unrestricted {
     var std: List<check.Source> = [];
-    for n in library {
+    for n in Modules {
         // Solo del propio compilador: para los demás no existe.
         if n == "raw" and (env.Get("NEXO_INTERNO")).IsNone() {
             continue;
         }
-        edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or("")));
+        edit std.Push(check.Source(n, runtime.Module(n)));
     }
     return check.New(move std);
 }

@@ -1,0 +1,112 @@
+// Lo que el compilador lleva dentro: la biblioteca, el runtime en C y de qué revisión salió. Solo se le pone a un programa que use `raw.Carried`,
+// que es él. Va en C, detrás de todo o en una parte suya: palabras de ocho bytes, porque un texto tan largo no lo admiten todos los compiladores.
+use package.cgen.CString;
+use package.ir.Program;
+use package.load;
+use package.project;
+use package.runtime;
+use std.env;
+use std.fs;
+use std.process;
+
+const marks: List<U64> = comptime [1, 256, 65536, 16777216, 4294967296, 1099511627776, 281474976710656, 72057594037927936];
+
+// ¿Lo pide este programa? `code`: su C, o la parte principal.
+pub fn Wanted(code: view String) -> Bool with no_io {
+    return code.Contains("#define NX_USE_spot_carried\n");
+}
+
+pub const Before: String = comptime "#define NX_CARRIED\n";
+
+// La tabla. De dónde está el programa sale su revisión.
+pub fn Table(p: view Program) -> String with no_suspend {
+    var dir = "";
+    for f in p.Files {
+        if not f.Name.StartsWith("std/") {
+            dir = project.Folder(f.Name);
+            break;
+        }
+    }
+    var out = "#include <stdint.h>\n";
+    var names = "";
+    var count = 0;
+    for n in load.Modules {
+        Add(edit out, edit names, edit count, "std/{n}.n", runtime.Module(n));
+    }
+    for n in runtime.Pieces {
+        Add(edit out, edit names, edit count, "rt/nx_{n}.h", runtime.Named(n));
+    }
+    let said = Revised(dir);
+    Add(edit out, edit names, edit count, "revision", said[0]);
+    Add(edit out, edit names, edit count, "dirty", said[1]);
+    edit out.Append("const void* const nx_carried[]={{{names}0}};\n");
+    return out;
+}
+
+fn Add(out: edit String, names: edit String, count: edit I64, name: view String, text: view String) {
+    let n = text.ByteLen();
+    edit out.Append("static const uint64_t nx_c{count}[]={{{n}");
+    var i = 0;
+    while i < n {
+        var word: U64 = 0;
+        for k in 0..<8 {
+            if i + k < n {
+                word += U64(text.ByteAt(i + k)) * marks[k];
+            }
+        }
+        edit out.Append(",{word}u");
+        i += 8;
+    }
+    edit out.Append("}};\n");
+    edit names.Append("{CString(name)},nx_c{count},");
+    count += 1;
+}
+
+// La revisión, y si hay cambios sin guardar. `NEXO_REVISION` la dice a mano, para quien construye desde un archivo comprimido.
+fn Revised(dir: view String) -> List<String> {
+    let said = (env.Get("NEXO_REVISION")).Or("");
+    if not said.IsEmpty() {
+        return [said, "unknown"];
+    }
+    // El código puede estar suelto dentro de otro repositorio: entonces esa revisión no es la suya.
+    let head = if Git(dir, ["ls-files", "--error-unmatch", "main.n"]).IsSome() then Git(dir, ["rev-parse", "HEAD"]) else None;
+    return match head {
+        Some(r) => {
+            let changed = Git(dir, ["--no-optional-locks", "status", "--porcelain", "--", ".", "../std", "../rt"]);
+            value: [r, match changed {
+                Some(c) => {
+                    value: if c.IsEmpty() then "no" else "yes";
+                },
+                None => {
+                    value: "unknown";
+                }
+            }];
+        },
+        None => {
+            value: ["unknown", "unknown"];
+        }
+    };
+}
+
+fn Git(dir: view String, args: view List<String>) -> Option<String> {
+    var c = process.New("git");
+    edit c.Args(args);
+    if not dir.IsEmpty() {
+        match fs.Path.New(dir) {
+            Ok(p) => {
+                edit c.In(p);
+            },
+            Err(_) => {
+                return None;
+            }
+        }
+    }
+    return match c.Output() {
+        Ok(r) => {
+            value: if r.Code == 0 then Some(((r.Out.ToText()).Or("?")).Trim()) else None;
+        },
+        Err(_) => {
+            value: None;
+        }
+    };
+}

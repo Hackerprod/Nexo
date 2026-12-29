@@ -1,6 +1,7 @@
 // El compilador de Nexo, escrito en Nexo. Crece pieza a pieza al lado del de Rust, que es la referencia: `LEEME.md` dice qué hay.
 mod ast;
 mod cache;
+mod carried;
 mod cgen;
 mod check;
 mod compare;

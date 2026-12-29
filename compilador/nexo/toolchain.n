@@ -2,6 +2,7 @@
 //
 // Orden: `NEXO_CC` (o `--cc`), clang, gcc y, en Windows, el clang y el cl.exe de Visual Studio o Build Tools aunque no estén en el PATH.
 use package.cache;
+use package.carried;
 use package.cgen;
 use package.ir.{Link, Program, Text};
 use package.project;
@@ -254,15 +255,28 @@ pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with
         let parts = if o.Hot.IsEmpty() then cgen.units.Units(p, limit, runtime.Core(), runtime.Rest()) else cgen.units.UnitsHot(p, limit, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot);
         match parts {
             Some(all) => {
+                var units = all;
+                if carried.Wanted(units[0]) {
+                    for i in 0..<units.Len() {
+                        units[i] = "{carried.Before}{units[i]}";
+                    }
+                    edit units.Push(carried.Table(p));
+                }
                 times.Back(before);
-                return BuildUnits(all, o);
+                return BuildUnits(units, o);
             },
             None => {}
         }
     }
-    let code = if o.Hot.IsEmpty() then cgen.Generate(p, runtime.Core(), runtime.Rest()) else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot);
+    let code = if o.Hot.IsEmpty() then Whole(p) else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot);
     times.Back(before);
     return Build(code, o);
+}
+
+// El programa entero en un solo `.c`.
+pub fn Whole(p: view Program) -> String with unrestricted {
+    let code = cgen.Generate(p, runtime.Core(), runtime.Rest());
+    return if carried.Wanted(code) then "{carried.Before}{code}{carried.Table(p)}" else code;
 }
 
 // Las opciones de compilar, iguales con un `.c` y con muchos.
