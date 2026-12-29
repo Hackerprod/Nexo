@@ -17,6 +17,7 @@ fn Nivel(i: view I64) -> U32 with no_alloc, no_io { return filas[i].nivel; }
 fn Nombre(i: view I64) -> String { return filas[i].nombre; }
 fn Formas(i: view I64) -> I64 with no_alloc, no_io { return filas[i].formas.Len() + fija[1].formas.Len() + una.formas.Len(); }
 fn Busca(k: view String) -> I64 with no_alloc { return claves.GetOr(k, -1); }
+fn Primeras() { for f in filas[0..<3] { Print("{f.nombre} {f.color}"); } }
 fn Main() {
     var suma = 0;
     for i in 0..<1000 { suma += I64(Nivel(i % 119)); }
@@ -26,7 +27,7 @@ fn Main() {
     var copia = filas; copia[0].nombre = "otra"; edit copia[1].formas.Push(Forma.Punto);
     Print("{copia[0].nombre} {filas[0].nombre} {copia[1].formas.Len()} {filas[1].formas.Len()}");
     match filas[2].formas[1] { Forma.Otras(xs) => { Print(xs); }, _ => {} }
-    for f in filas[0..<3] { Print("{f.nombre} {f.color}"); }
+    Primeras();
     let g = filas[5]; Print(g.medidas);
     var m = claves; edit m.Set("x", 1); Print("{m.Len()} {claves.Len()} {m.GetOr("clave9", 0)}");
     match una.color { Some(c) => { Print(c); }, None => { Print("sin color"); } }
