@@ -2,6 +2,7 @@
 use package.check;
 use package.check.Want;
 use package.check.cost;
+use package.check.trust;
 use package.constants;
 use package.diag.Diag;
 use package.ir;
@@ -63,6 +64,28 @@ pub fn Costs(path: view String, text: view String) -> Counted with unrestricted 
         },
         Err(e) => {
             value: Counted(e.Files, e.Errors, costs);
+        }
+    };
+}
+
+pub struct Confided {
+    pub Files: List<ir.Text>;
+    pub Errors: List<Diag>;
+    pub Report: trust.Report;
+}
+
+// Un programa, o por qué no, y en qué se confía.
+pub fn Trust(path: view String, text: view String) -> Confided with unrestricted {
+    var c = New();
+    c.Asked.On = true;
+    let ok = Began(edit c, path, text, Want.Check);
+    let r = if ok and c.Errors.IsEmpty() then trust.ReportOf(edit c, false) else trust.Nothing();
+    return match Ended(edit c) {
+        Ok(p) => {
+            value: Confided(p.Files, [], r);
+        },
+        Err(e) => {
+            value: Confided(e.Files, e.Errors, r);
         }
     };
 }

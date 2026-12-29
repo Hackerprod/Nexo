@@ -5,6 +5,7 @@ pub mod tests;
 use package.cgen;
 use package.check.Want;
 use package.check.cost;
+use package.check.trust;
 use package.diag;
 use package.docs;
 use package.hot;
@@ -460,6 +461,9 @@ fn Check(args: view List<String>) -> I64 {
     if show.Contains("--costs") {
         return Costs(asked, only, json);
     }
+    if show.Contains("--trust") {
+        return Trusts(asked, json);
+    }
     return match Loaded(asked, json, false) {
         Or.Go(_) => {
             Print(if json then "[]" else "sin errores");
@@ -469,6 +473,35 @@ fn Check(args: view List<String>) -> I64 {
             value: c;
         }
     };
+}
+
+fn Trusts(path: view String, json: view Bool) -> I64 {
+    let src = match TextOf(path) {
+        Or.Go(t) => {
+            value: t;
+        },
+        Or.End(c) => {
+            return c;
+        }
+    };
+    let r = match lock.Settled(path) {
+        Ok(_) => {
+            value: load.Trust(path, src);
+        },
+        Err(e) => {
+            let bad = load.Alone(e);
+            value: load.Confided(bad.Files, bad.Errors, trust.Nothing());
+        }
+    };
+    if json {
+        Print(trust.Json(r.Files, r.Errors, r.Report));
+        return if r.Errors.IsEmpty() then 0 else 1;
+    }
+    if not r.Errors.IsEmpty() {
+        return Report(Bad(r.Files, r.Errors), false);
+    }
+    console.Print(trust.Render(r.Files, r.Report)).Or(());
+    return 0;
 }
 
 fn Costs(path: view String, only: view Option<String>, json: view Bool) -> I64 {

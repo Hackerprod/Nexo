@@ -174,7 +174,7 @@ struct Point {
 
 // Con qué tipos se usa una función genérica, y si reserva con ellos.
 struct Used {
-    types_: String;
+    args: String;
     allocates: Bool;
 }
 
@@ -944,10 +944,10 @@ pub fn Report(c: edit Checker) -> List<Cost> with no_io {
             cost.most = if Has(e, Alloc) then -1 else 0;
             var uses = with_.GetOr(f, []);
             edit uses.SortBy(fn(u: view Used) -> String {
-                return "{u.types_}\n{u.allocates}";
+                return "{u.args}\n{u.allocates}";
             });
             for u in uses {
-                if cost.uses.IsEmpty() or cost.uses[cost.uses.Len() - 1].types_ != u.types_ or cost.uses[cost.uses.Len() - 1].allocates != u.allocates {
+                if cost.uses.IsEmpty() or cost.uses[cost.uses.Len() - 1].args != u.args or cost.uses[cost.uses.Len() - 1].allocates != u.allocates {
                     edit cost.uses.Push(u);
                 }
             }
@@ -1025,9 +1025,9 @@ pub fn Render(files: view List<ir.Text>, costs: view List<Cost>) -> String with 
         var no: List<String> = [];
         for u in c.uses {
             if u.allocates {
-                edit yes.Push(u.types_);
+                edit yes.Push(u.args);
             } else {
-                edit no.Push(u.types_);
+                edit no.Push(u.args);
             }
         }
         if not no.IsEmpty() {
@@ -1110,7 +1110,7 @@ pub fn Json(files: view List<ir.Text>, errors: view List<Diag>, costs: view List
         }
         var uses: List<String> = [];
         for u in c.uses {
-            edit uses.Push("{{\"types\":{Quote(u.types_)},\"allocates\":{if u.allocates then "\"maybe\"" else "\"never\""}}}");
+            edit uses.Push("{{\"types\":{Quote(u.args)},\"allocates\":{if u.allocates then "\"maybe\"" else "\"never\""}}}");
         }
         let allocates = if not heap then "never" else if c.always then "always" else "maybe";
         edit all.Push("{{\"name\":{Quote(c.Name)},{Place(files, c.at)},\"allocates\":\"{allocates}\",\"certainty\":\"{sures[if c.always then verified else worst]}\",\"max_allocations\":{if c.most < 0 then "null" else "{c.most}"},\"allocations\":[{text.Join(points, ",")}],\"keeps\":{Quoted(c.keeps)},\"promises\":{Quoted(c.promised)},\"uses\":[{text.Join(uses, ",")}]}}");

@@ -61,7 +61,7 @@ struct Entry {
     derives: List<String>;
     json: Option<Json>;
     // De dónde viene, si se vuelve a publicar.
-    from_: Option<String>;
+    begin: Option<String>;
     // Lo que hay que escribir para usarlo, si no basta con su nombre.
     activate: Option<String>;
     function: Option<Function>;
@@ -1042,7 +1042,7 @@ extend Reader {
             e.name = u.Alias.Name;
             e.path = path;
         }
-        e.from_ = Some(from);
+        e.begin = Some(from);
         return Some(move e);
     }
 }
@@ -1055,7 +1055,7 @@ fn Once(s: view String, was: view String, now: view String) -> String {
 
 fn Brief(kind: view String, name: view String, path: view String, signature: view String, doc: view String, from: view String) -> Entry {
     var e = NewEntry(kind, name, path, signature, doc);
-    e.from_ = Some(from);
+    e.begin = Some(from);
     return move e;
 }
 
@@ -1163,7 +1163,7 @@ fn Select(all: view List<Module>, name: view String, rest: view List<String>) ->
     for m in found {
         for e in m.items {
             if e.members.IsEmpty() {
-                match e.from_ {
+                match e.begin {
                     Some(f) => {
                         edit from.Push(f);
                     },
@@ -1305,7 +1305,7 @@ extend Entry {
         }
         Indent(edit out, at, self.signature);
         let by = at + 4;
-        match self.from_ {
+        match self.begin {
             Some(f) => {
                 Indent(edit out, by, "Es {f}.");
             },
@@ -1364,7 +1364,7 @@ extend Entry {
         if self.signature.Contains("pub(package) ") {
             edit o.Append(",\"visibility\":\"package\"");
         }
-        match self.from_ {
+        match self.begin {
             Some(f) => {
                 edit o.Append(",\"from\":{Quote(f)}");
             },

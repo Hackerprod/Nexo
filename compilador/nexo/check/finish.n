@@ -33,7 +33,7 @@ pub fn Finish(c: edit Checker, want: view check.Want) -> Result<(), Diag> with n
             edit c.Promises.Push(Promise(Node.Made(f), effects.All, Where.Guard(x.At)));
         }
     }
-    if want == check.Want.Main and c.Errors.IsEmpty() {
+    if (want == check.Want.Main or c.Asked.On) and c.Errors.IsEmpty() {
         let m = MainOf(c);
         if m >= 0 {
             c.Entry = hooks.WrapMain(edit c, m);

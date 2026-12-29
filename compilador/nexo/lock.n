@@ -390,7 +390,7 @@ struct Piece {
 }
 
 // La huella de un paquete: su manifiesto, sus módulos y sus archivos de C. No depende de los saltos de línea, que Git cambia de un sistema a otro.
-fn Checksum(p: view Package) -> String {
+pub fn Checksum(p: view Package) -> String with unrestricted {
     var files: List<Piece> = [];
     Drop(Put(edit files, p, JoinPath(p.Dir, project.Manifest)));
     // Igual que `Checker.LoadChildren`: la raíz carga a su lado y los demás, en su carpeta.

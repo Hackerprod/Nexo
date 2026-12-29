@@ -1867,6 +1867,7 @@ fn RowLike(e: view Expr) -> Bool {
 }
 
 pub fn LowerFn(c: edit Checker, f: view I64, given: view List<I64>, id: view I64) -> Result<Func, Diag> with no_io {
+    c.Asked.Here = f;
     let d = c.Fns[f].Decl;
     let sig = c.Fns[f].Sig;
     let module = c.Fns[f].Module;
@@ -1967,6 +1968,7 @@ fn Names(c: view Checker, ts: view List<I64>) -> String {
 
 // Baja la función que calcula una constante, o comprueba su literal.
 pub fn LowerConst(c: edit Checker, k: view I64) -> Result<(), Diag> with no_io {
+    c.Asked.Here = -1;
     let value = c.Consts[k].Value;
     let m = c.Consts[k].Module;
     let t = c.Consts[k].Type;
@@ -7365,6 +7367,7 @@ extend Lower {
             edit args.Push(if r then IArg.Ref(At(l)) else IArg.Val(Opnd.Local(l)));
         }
         let r = edit w.Tmp(edit c, ret);
+        edit c.Asked.Note(f);
         if d.Value.External.IsSome() {
             let call = foreign.CallOf(edit c, f, targs, r, args);
             edit w.Emit(edit c, call);
@@ -8187,6 +8190,7 @@ extend Lower {
         let o = c.Fns[f].Owner;
         let d = c.Fns[f].Decl;
         self.Confided(c, f, e.Span)?;
+        edit c.Asked.Note(f);
         match d.Value.External {
             Some(x) => {
                 if x == "mem_offset" {

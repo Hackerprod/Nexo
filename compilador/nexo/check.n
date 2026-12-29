@@ -32,7 +32,9 @@ pub mod foreign;
 pub mod frames;
 pub mod hooks;
 pub mod split;
+pub mod leaves;
 pub mod storage;
+pub mod trust;
 
 // `Nothing`: no hay nada con ese nombre.
 @derive(PartialEq, Format)
@@ -70,8 +72,15 @@ pub struct Module {
     pub Items: Map<String, Named>;
     pub Uses: List<Used>;
     pub Foreign: Bool;
+    // Dónde está su `unsafe mod`, y con qué librerías.
+    pub Said: Option<Said>;
     // De la raíz de un paquete: con qué nombre ve a los otros, y el módulo de cada uno.
     pub Deps: List<project.Link>;
+}
+
+pub struct Said {
+    pub At: ir.Loc;
+    pub Links: List<String>;
 }
 
 // La raíz de un paquete y lo que dice su `nexo.toml`.
@@ -449,6 +458,8 @@ pub struct Checker {
     pub NotTests: List<NotTest>;
     // Se va a contar dónde se reserva memoria (`check/cost.n`).
     pub Counting: Bool;
+    // Para `nexo check --trust`: a qué funciones llama cada una.
+    pub Asked: trust.Asked;
 }
 
 // Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
@@ -489,7 +500,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked());
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -637,7 +648,7 @@ extend Checker {
         let file = U32(self.Files.Len());
         edit self.Files.Push(Source(path, src));
         let id = self.Modules.Len();
-        edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false, []));
+        edit self.Modules.Push(Module(name, parent, file, NewMap(), [], false, None, []));
         match lex.LexAll(file, src) {
             Ok(move toks) => {
                 for t in toks {
@@ -798,6 +809,9 @@ extend Checker {
                     let full = "{self.Modules[m].Name}.{n.Name}";
                     let child = edit self.NewModule(full, m, file, text, edit decls);
                     self.Modules[child].Foreign = foreign;
+                    if foreign {
+                        self.Modules[child].Said = Some(Said(ir.Loc(self.Modules[m].File, n.Span.Start, n.Span.End), links));
+                    }
                     for l in links {
                         let link = ir.Link(l, if project.Folder(path).IsEmpty() then "." else project.Folder(path));
                         if not self.Links.Contains(link) {

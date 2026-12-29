@@ -1,0 +1,819 @@
+// `nexo check --trust`: lo que se da por bueno sin comprobar (D16 R15). Sale de lo ya comprobado, cada función con su firma y su IR, y no de buscar
+// `unsafe` en el texto: por eso nada queda oculto detrás de un genérico, una closure o un nombre reexportado. Es `src/trust.rs`.
+//
+// Hay tres clases de función en las que se confía:
+//
+// * **runtime**: una de la biblioteca hecha fuera de Nexo. Se cree que hace lo que dice su firma.
+// * **c**: una de una librería de C. Se cree su firma y también su contrato.
+// * **trusted**: Nexo de un `unsafe mod`, o de la biblioteca con bloques de `std.mem`. Se comprueba como todo lo demás; se confía en que usa bien
+//   la memoria que pide a mano.
+//
+// El compilador, el runtime y el compilador de C son la base de todas y no se cuentan una a una.
+use package.ast.{AdtBody, Span, Vis};
+use package.check;
+use package.check.Checker;
+use package.check.effects;
+use package.check.effects.{Alloc, Block, Has, Io, Node, Region, Suspend};
+use package.check.leaves;
+use package.check.lower.raw.IsTrusted;
+use package.diag;
+use package.diag.{Diag, Quote};
+use package.ir;
+use package.ir.{Inst, Loc, RawOp};
+use package.lock;
+use package.toolchain;
+use package.types;
+use package.types.Ty;
+use std.core.FillList;
+use std.text;
+
+const span: I64 = comptime 4294967296;
+
+// Lo que se apunta mientras se comprueba: a quién llama cada función, tal como está escrito, también dentro de una closure o de un genérico que
+// nadie usa. Lo que no se escribe, como copiar o soltar un valor, sale después de la IR.
+pub struct Asked {
+    pub On: Bool;
+    // La función que se está mirando, o -1.
+    pub Here: I64;
+    calls: Map<I64, Bool>;
+}
+
+pub fn NotAsked() -> Asked with no_io {
+    return Asked(false, -1, NewMap());
+}
+
+extend Asked {
+    pub fn Note(self: edit, f: view I64) with no_io {
+        if self.On and self.Here >= 0 {
+            edit self.calls.Set(self.Here * span + f, true);
+        }
+    }
+}
+
+// Cómo se llama, fuera de Nexo, lo que hace una instrucción.
+fn OutsideOf(i: view Inst) -> String {
+    match i {
+        Inst.CallExt(_, n, _) => {
+            return n;
+        },
+        Inst.Raw(_, op, _, _) => {
+            if op == RawOp.Span {
+                return "mem_span";
+            }
+            let same = match op {
+                RawOp.Offset(_) => {
+                    value: RawOp.Offset(0);
+                },
+                _ => {
+                    value: op;
+                }
+            };
+            for l in leaves.Leaves {
+                match effects.RawOf(l[0]) {
+                    Some(x) => {
+                        if x == same {
+                            return l[0];
+                        }
+                    },
+                    None => {}
+                }
+            }
+        },
+        _ => {}
+    }
+    return "";
+}
+
+@derive(PartialEq)
+pub enum Kind {
+    Runtime,
+    C,
+    Trusted
+}
+
+// Lo que hace por su cuenta el compilador con una función: copiar o soltar un tipo.
+struct Hooked {
+    does: String;
+    of: String;
+}
+
+// Una función en la que se confía.
+pub struct Symbol {
+    pub Name: String;
+    pub Kind: Kind;
+    // El nombre de lo que hay fuera de Nexo.
+    pub Symbol: Option<String>;
+    // En `Report.Modules`.
+    pub Module: I64;
+    at: Loc;
+    public: Bool;
+    signature: String;
+    // Lo que puede hacer, y lo que promete su firma. En una de C, lo primero sale de lo segundo.
+    effects: U64;
+    promises: List<String>;
+    // En una de C: quién libera el texto que da.
+    frees: Option<String>;
+    hooks: List<Hooked>;
+    class: String;
+    why: String;
+    // Las siguientes en las que se confía, pasando por las que no lo necesitan.
+    reaches: List<String>;
+    // Quién la llama en el programa y en sus paquetes.
+    usedBy: List<String>;
+    // ¿Puede llegar a ella algo del programa?
+    pub Used: Bool;
+}
+
+// Nombre, versión y suma de su contenido.
+struct Packed {
+    name: String;
+    version: String;
+    sum: String;
+}
+
+// Un módulo con alguna de esas funciones.
+pub struct Module {
+    pub Name: String;
+    file: U32;
+    // De la biblioteca, que no necesita `unsafe mod`.
+    std: Bool;
+    // Dónde está su `unsafe mod`.
+    said: Option<Loc>;
+    libraries: List<String>;
+    // Del programa, y no de un paquete que usa.
+    own: Bool;
+    from: Option<Packed>;
+}
+
+pub struct Report {
+    pub Modules: List<Module>;
+    pub Symbols: List<Symbol>;
+}
+
+pub fn Nothing() -> Report with no_io {
+    return Report([], []);
+}
+
+// ---- Quién llama a quién ----
+
+struct Graph {
+    // A qué funciones llama cada una: las que nombra, y las que pone el compilador. Detrás de las escritas van las de `leaves.Language`, y al
+    // final, `Main`.
+    to: List<Map<I64, Bool>>;
+    names: Map<String, I64>;
+    made: Map<I64, I64>;
+    closures: Map<I64, Bool>;
+}
+
+fn NewGraph(c: view Checker) -> Graph {
+    let n = c.Fns.Len();
+    var g = Graph([], NewMap(), NewMap(), NewMap());
+    for _ in 0..<n + leaves.Language.Len() + 1 {
+        edit g.to.Push(NewMap());
+    }
+    for x in c.Asked.calls.Keys() {
+        edit g.to[x / span].Set(x % span, true);
+    }
+    for k in 0..<leaves.Language.Len() {
+        edit g.names.Set(leaves.Language[k][0], n + k);
+    }
+    for f in 0..<n {
+        match c.Fns[f].Decl.Value.External {
+            Some(x) => {
+                if not c.Modules[c.Fns[f].Module].Foreign and not g.names.Has(x) {
+                    edit g.names.Set(x, f);
+                }
+            },
+            None => {}
+        }
+    }
+    for x in c.Instances.Entries() {
+        edit g.made.Set(x.Value, x.Key.Fn);
+    }
+    // El cuerpo de una closure es de quien la escribe, no de quien la llama.
+    for x in c.Closures {
+        edit g.closures.Set(x.Func, true);
+    }
+    for x in g.made.Entries() {
+        for k in g.Written(c, x.Key) {
+            edit g.to[x.Value].Set(k, true);
+        }
+    }
+    if c.Entry >= 0 {
+        for k in g.Written(c, c.Entry) {
+            edit g.to[n + leaves.Language.Len()].Set(k, true);
+        }
+    }
+    return move g;
+}
+
+extend Graph {
+    fn Next(self: view, c: view Checker, k: view I64, found: edit Map<I64, Bool>) -> List<I64> {
+        var to: List<I64> = [];
+        if k >= c.Funcs.Len() or c.Funcs[k].IsEmpty() {
+            return to;
+        }
+        let f = c.Funcs[k][0];
+        if f.Closer >= 0 {
+            edit to.Push(f.Closer);
+        }
+        for i in f.Code {
+            let name = OutsideOf(i);
+            if not name.IsEmpty() and self.names.Has(name) {
+                edit found.Set(self.names.GetOr(name, 0), true);
+            }
+            match i {
+                Inst.Call(_, g, _) => {
+                    if not self.closures.Has(g) {
+                        edit to.Push(g);
+                    }
+                },
+                Inst.MakeFuture(_, g, _, _) or Inst.Static(_, g) => {
+                    edit to.Push(g);
+                },
+                Inst.MakeClosure(l, _) => {
+                    let x = c.Types.Closure(f.Locals[l].Type);
+                    if x >= 0 {
+                        edit to.Push(c.Closures[x].Func);
+                    }
+                },
+                Inst.MakeGen(l, _) => {
+                    match c.Types.All[f.Locals[l].Type] {
+                        Ty.Gen(g, _) => {
+                            edit to.Push(g);
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
+        return to;
+    }
+    // Lo que hace el compilador no es de nadie: se sigue hasta la siguiente función escrita.
+    fn Written(self: view, c: view Checker, from: view I64) -> List<I64> {
+        var seen: Map<I64, Bool> = NewMap();
+        edit seen.Set(from, true);
+        var found: Map<I64, Bool> = NewMap();
+        var work = self.Next(c, from, edit found);
+        while not work.IsEmpty() {
+            let k = (edit work.Pop()).Or(from);
+            if seen.Has(k) {
+                continue;
+            }
+            edit seen.Set(k, true);
+            if self.made.Has(k) {
+                edit found.Set(self.made.GetOr(k, 0), true);
+            } else {
+                edit work.Append(self.Next(c, k, edit found));
+            }
+        }
+        return found.Keys();
+    }
+}
+
+// Lo que puede hacer una función de fuera de Nexo. Unas cuantas son instrucciones de la IR, con los efectos que tienen allí.
+fn EffectsOf(c: view Checker, f: view I64, n: view String) -> U64 {
+    let i = c.Fns[f];
+    if c.Modules[i.Module].Foreign {
+        return effects.Less(effects.Any, types.MaskOf(i.Decl.Value.With));
+    }
+    return match n {
+        "region_array" or "region_room" => {
+            value: Region;
+        },
+        "region_left" or "shared_alone" or "task_fetch" or "task_finish" or "task_keep" => {
+            value: 0;
+        },
+        "task_pause" => {
+            value: Suspend;
+        },
+        "task_advance" => {
+            value: effects.Any.BitOr(Suspend);
+        },
+        _ => {
+            value: effects.Outside(c, n, i.Sig.Value.Ret);
+        }
+    };
+}
+
+// Lo que va delante del cuerpo, en una línea.
+fn SignatureOf(c: view Checker, f: view I64) -> String {
+    let i = c.Fns[f];
+    let d = i.Decl.Value;
+    let end = match d.Body {
+        Some(b) => {
+            value: b.Span.Start;
+        },
+        None => {
+            value: d.Span.End;
+        }
+    };
+    var s = text.Join(((c.Files[I64(c.Modules[i.Module].File)].Text.SliceBytes(I64(d.Span.Start), I64(end))).Or("")).Words(), " ");
+    while s.EndsWith(";") {
+        s = s.RemoveSuffix(";");
+    }
+    return s;
+}
+
+fn IsStd(c: view Checker, f: view I64) -> Bool {
+    return f >= c.Fns.Len() or c.Modules[c.Fns[f].Module].Name.StartsWith("std.");
+}
+
+fn KindOf(c: view Checker, g: view Graph, f: view I64) -> Option<Kind> {
+    let n = c.Fns.Len();
+    if f >= n {
+        return Some(Kind.Runtime);
+    }
+    let i = c.Fns[f];
+    let foreign = c.Modules[i.Module].Foreign;
+    if i.Decl.Value.External.IsSome() {
+        return Some(if foreign then Kind.C else Kind.Runtime);
+    }
+    if i.Decl.Value.Body.IsNone() {
+        return None;
+    }
+    if foreign {
+        return Some(Kind.Trusted);
+    }
+    if IsStd(c, f) {
+        for x in g.to[f].Keys() {
+            if x < n and IsTrusted(c, x) {
+                return Some(Kind.Trusted);
+            }
+        }
+    }
+    return None;
+}
+
+fn NameOf(c: view Checker, f: view I64) -> String {
+    let n = c.Fns.Len();
+    if f >= n {
+        return leaves.Language[f - n][0];
+    }
+    let i = c.Fns[f];
+    let full = c.Modules[i.Module].Name;
+    let module = if full.StartsWith("package") then full.RemovePrefix("package").RemovePrefix(".") else full;
+    return "{module}{if module.IsEmpty() then "" else "."}{i.Prefix}{i.Decl.Value.Name.Name}";
+}
+
+fn Unique(v: view List<String>) -> List<String> {
+    var all = v;
+    edit all.Sort();
+    var out: List<String> = [];
+    for x in all {
+        if out.IsEmpty() or out[out.Len() - 1] != x {
+            edit out.Push(x);
+        }
+    }
+    return out;
+}
+
+// `every`: la biblioteca entera, y no lo que usa un programa. `c` ya está comprobado y sin errores.
+pub fn ReportOf(c: edit Checker, every: view Bool) -> Report with unrestricted {
+    let g = NewGraph(c);
+    let n = c.Fns.Len();
+    let all = n + leaves.Language.Len();
+    var kinds: List<Option<Kind>> = [];
+    for f in 0..<all {
+        edit kinds.Push(KindOf(c, g, f));
+    }
+    // Hasta dónde llega el programa.
+    var used = FillList(false, all);
+    var work: List<I64> = [];
+    for f in 0..<all {
+        if every or f < n and not IsStd(c, f) {
+            edit work.Push(f);
+        }
+    }
+    if not every {
+        edit work.Append(g.to[all].Keys());
+    }
+    while not work.IsEmpty() {
+        let f = (edit work.Pop()).Or(0);
+        if not used[f] {
+            used[f] = true;
+            edit work.Append(g.to[f].Keys());
+        }
+    }
+    var by: Map<I64, List<String>> = NewMap();
+    for f in 0..<n {
+        if every or not IsStd(c, f) {
+            for x in g.to[f].Keys() {
+                if kinds[x].IsSome() and x != f {
+                    let name = NameOf(c, f);
+                    edit by.EditOr(x, [], fn(v: edit List<String>) {
+                        edit v.Push(name);
+                    });
+                }
+            }
+        }
+    }
+    var hooked: Map<I64, List<Hooked>> = NewMap();
+    for a in c.Adts {
+        let name = a.Decl.Value.Name.Name;
+        match a.Storage {
+            Some(s) => {
+                edit hooked.EditOr(s.Copy, [], fn(v: edit List<Hooked>) {
+                    edit v.Push(Hooked("copy", name));
+                });
+                edit hooked.EditOr(s.Drop, [], fn(v: edit List<Hooked>) {
+                    edit v.Push(Hooked("drop", name));
+                });
+            },
+            None => {}
+        }
+    }
+    let fx = effects.Measure(edit c);
+    var places = Places([], NewMap(), NewMap());
+    var out: List<Symbol> = [];
+    // Un módulo de confianza se enseña aunque no tenga ninguna función.
+    for m in 0..<c.Modules.Len() {
+        if c.Modules[m].Foreign {
+            Drop(edit places.Of(c, m));
+        }
+    }
+    for f in 0..<n {
+        let kind = match kinds[f] {
+            Some(k) => {
+                value: k;
+            },
+            None => {
+                continue;
+            }
+        };
+        if IsStd(c, f) and not used[f] {
+            continue;
+        }
+        let i = c.Fns[f];
+        let d = i.Decl.Value;
+        var leaf = ["", "", ""];
+        match d.External {
+            Some(x) => {
+                if kind == Kind.Runtime {
+                    for l in leaves.Leaves {
+                        if l[0] == x {
+                            leaf = l;
+                            break;
+                        }
+                    }
+                }
+            },
+            None => {}
+        }
+        var seen: Map<I64, Bool> = NewMap();
+        edit seen.Set(f, true);
+        var next = g.to[f].Keys();
+        var reaches: List<String> = [];
+        while not next.IsEmpty() {
+            let x = (edit next.Pop()).Or(f);
+            if seen.Has(x) {
+                continue;
+            }
+            edit seen.Set(x, true);
+            if kinds[x].IsSome() {
+                edit reaches.Push(NameOf(c, x));
+            } else {
+                edit next.Append(g.to[x].Keys());
+            }
+        }
+        var promises: List<String> = [];
+        match d.With {
+            Some(w) => {
+                for x in w.Items {
+                    edit promises.Push(x.Name);
+                }
+            },
+            None => {}
+        }
+        let does = match d.External {
+            Some(x) => {
+                value: EffectsOf(c, f, x);
+            },
+            None => {
+                value: fx.Of(c, Node.Fn(f));
+            }
+        };
+        let at = Loc(c.Modules[i.Module].File, d.Name.Span.Start, d.Name.Span.End);
+        let module = edit places.Of(c, i.Module);
+        edit out.Push(Symbol(NameOf(c, f), kind, d.External, module, at, d.Public == Vis.All, SignatureOf(c, f), does, promises, d.Free, hooked.GetOr(f, []), leaf[1], leaf[2], Unique(reaches), Unique(by.GetOr(f, [])), used[f]));
+    }
+    for k in 0..<leaves.Language.Len() {
+        let l = leaves.Language[k];
+        if used[n + k] {
+            let does = effects.Outside(c, l[0], types.Boolean);
+            let module = edit places.Of(c, check.Prelude);
+            edit out.Push(Symbol(l[0], Kind.Runtime, Some(l[0]), module, Loc(0, 0, 0), false, "", does, [], None, [], l[1], l[2], [], by.GetOr(n + k, []), true));
+        }
+    }
+    // Un tipo que cierra una función de C la llama sin que nadie la nombre.
+    for a in c.Adts {
+        let name = a.Decl.Value.Name;
+        match a.Decl.Value.Body {
+            AdtBody.Handle(Some(close)) => {
+                let m = edit places.Of(c, a.Module);
+                let at = Loc(c.Modules[a.Module].File, name.Span.Start, name.Span.End);
+                edit out.Push(Symbol("{places.all[m].Name}.{name.Name}", Kind.C, Some(close), m, at, a.Decl.Value.Public == Vis.All, "@close(\"{close}\") struct {name.Name}", effects.Any, [], None, [Hooked("drop", name.Name)], "", "", [], [], true));
+            },
+            _ => {}
+        }
+    }
+    let modules = places.all;
+    edit out.SortBy(fn(s: view Symbol) -> List<I64> {
+        return [if modules[s.Module].std then 1 else 0, if modules[s.Module].own then 0 else 1, I64(modules[s.Module].file), I64(s.at.Start)];
+    });
+    return Report(modules, move out);
+}
+
+// Los módulos que se van necesitando, cada uno una vez.
+struct Places {
+    all: List<Module>;
+    known: Map<I64, I64>;
+    sums: Map<I64, String>;
+}
+
+extend Places {
+    fn Of(self: edit, c: view Checker, m: view I64) -> I64 {
+        if self.known.Has(m) {
+            return self.known.GetOr(m, 0);
+        }
+        let root = c.Package(m);
+        var from: Option<Packed> = None;
+        if root != check.Prelude {
+            for h in c.Homes {
+                if h.Module == root and from.IsNone() {
+                    if not self.sums.Has(root) {
+                        edit self.sums.Set(root, lock.Checksum(h.Package));
+                    }
+                    from = Some(Packed(h.Package.Name, h.Package.Version, self.sums.GetOr(root, "")));
+                }
+            }
+        }
+        let x = c.Modules[m];
+        var said: Option<Loc> = None;
+        var libraries: List<String> = [];
+        match x.Said {
+            Some(s) => {
+                said = Some(s.At);
+                libraries = s.Links;
+            },
+            None => {}
+        }
+        edit self.known.Set(m, self.all.Len());
+        edit self.all.Push(Module(x.Name.RemovePrefix("package."), x.File, x.Name.StartsWith("std."), said, libraries, root == check.Root, from));
+        return self.all.Len() - 1;
+    }
+}
+
+// ---- Enseñarlo ----
+
+struct Effect {
+    bit: U64;
+    name: String;
+    says: String;
+}
+
+const each: List<Effect> = comptime [Effect(1, "alloc", "reserva memoria"), Effect(16, "region", "ocupa sitio en una región"), Effect(2, "io", "entra o sale del programa"), Effect(4, "block", "puede esperar"), Effect(8, "suspend", "se para a mitad")];
+
+struct Class {
+    name: String;
+    title: String;
+    says: String;
+}
+
+const classes: List<Class> = comptime [Class("memory", "Memoria", "Tocan por dentro un valor o una tarea. No hacen cuentas"), Class("state", "Estado", "Guardan algo que dura más que quien lo apunta"), Class("system", "Sistema", "Una llamada al sistema, y se quedan"), Class("pending", "Se puede partir", "Lo que falta: el planificador de tareas"), Class("crypto", "Cifrado", "Las del sistema")];
+
+fn Listed(v: view List<String>) -> String {
+    return "[{text.Join(v, ",")}]";
+}
+
+fn Strings(v: view List<String>) -> String {
+    var out: List<String> = [];
+    for s in v {
+        edit out.Push(Quote(s));
+    }
+    return Listed(out);
+}
+
+fn OrNull(s: view Option<String>) -> String {
+    return match s {
+        Some(x) => {
+            value: Quote(x);
+        },
+        None => {
+            value: "null";
+        }
+    };
+}
+
+fn Place(files: view List<ir.Text>, at: view Loc) -> String {
+    let f = files[I64(at.File)];
+    return "\"file\":{Quote(f.Name)},\"line\":{diag.Line(f.Text, at.Start)},\"column\":{diag.Column(f.Text, at.Start)},\"start\":{at.Start},\"end\":{at.End}";
+}
+
+fn KindName(k: view Kind) -> String {
+    return if k == Kind.Runtime then "runtime" else if k == Kind.C then "c" else "trusted";
+}
+
+// Para programas.
+pub fn Json(files: view List<ir.Text>, errors: view List<Diag>, r: view Report) -> String with no_io {
+    var modules: List<String> = [];
+    for m in r.Modules {
+        let said = match m.said {
+            Some(at) => {
+                value: "{{{Place(files, at)}}}";
+            },
+            None => {
+                value: "null";
+            }
+        };
+        let packed = match m.from {
+            Some(p) => {
+                value: "{{\"name\":{Quote(p.name)},\"version\":{Quote(p.version)},\"checksum\":{Quote(p.sum)}}}";
+            },
+            None => {
+                value: "null";
+            }
+        };
+        edit modules.Push("{{\"name\":{Quote(m.Name)},\"file\":{Quote(files[I64(m.file)].Name)},\"library\":{m.std},\"declared\":{said},\"links\":{Strings(m.libraries)},\"package\":{packed}}}");
+    }
+    var functions: List<String> = [];
+    for s in r.Symbols {
+        var does: List<String> = [];
+        for e in each {
+            if Has(s.effects, e.bit) {
+                edit does.Push(e.name);
+            }
+        }
+        var hooks: List<String> = [];
+        for h in s.hooks {
+            edit hooks.Push("{{\"does\":{Quote(h.does)},\"type\":{Quote(h.of)}}}");
+        }
+        var o = "{{\"name\":{Quote(s.Name)},\"kind\":{Quote(KindName(s.Kind))},\"symbol\":{OrNull(s.Symbol)},\"module\":{Quote(r.Modules[s.Module].Name)},{Place(files, s.at)}";
+        edit o.Append(",\"public\":{s.public},\"signature\":{Quote(s.signature)},\"effects\":{Strings(does)},\"promises\":{Strings(s.promises)},\"frees_with\":{OrNull(s.frees)}");
+        edit o.Append(",\"hooks\":{Listed(hooks)},\"class\":{if s.class.IsEmpty() then "null" else Quote(s.class)},\"why\":{if s.why.IsEmpty() then "null" else Quote(s.why)}");
+        edit o.Append(",\"reaches\":{Strings(s.reaches)},\"used\":{s.Used},\"used_by\":{Strings(s.usedBy)}}}");
+        edit functions.Push(o);
+    }
+    return "{{\"nexo\":{Quote(toolchain.Version)},\"errors\":{diag.JsonList(files, errors)},\"modules\":{Listed(modules)},\"functions\":{Listed(functions)}}}";
+}
+
+fn Ticks(v: view List<String>) -> String {
+    var out: List<String> = [];
+    for s in v {
+        edit out.Push("`{s.RemovePrefix("std.prelude.")}`");
+    }
+    return text.Join(out, ", ");
+}
+
+fn OneOf(files: view List<ir.Text>, m: view Module, s: view Symbol) -> String {
+    let own = if s.Name.StartsWith("{m.Name}.") then s.Name.RemovePrefix("{m.Name}.") else s.Name;
+    var o = "  {diag.Line(files[I64(m.file)].Text, s.at.Start)}: `{own}` ";
+    match s.Symbol {
+        Some(c) => {
+            if not s.hooks.IsEmpty() {
+                edit o.Append("se cierra con `{c}`, de C");
+            } else if s.promises.IsEmpty() or s.promises == ["unrestricted"] {
+                edit o.Append("llama a `{c}`, de C, que no promete nada");
+            } else {
+                edit o.Append("llama a `{c}`, de C; se cree que cumple {Ticks(s.promises)}");
+            }
+        },
+        None => {
+            edit o.Append(if s.reaches.IsEmpty() then "es Nexo, y no usa nada sin comprobar" else "es Nexo, y usa {Ticks(s.reaches)}");
+        }
+    }
+    if s.Kind == Kind.Trusted {
+        for h in s.hooks {
+            edit o.Append("; {if h.does == "copy" then "copia" else "suelta"} un `{h.of}`");
+        }
+    }
+    edit o.Append("\n");
+    if not s.usedBy.IsEmpty() {
+        edit o.Append("      la {if s.usedBy.Len() == 1 then "llama" else "llaman"} {Ticks(s.usedBy)}\n");
+    }
+    return o;
+}
+
+// Para personas: lo del programa, función por función, y de la biblioteca, lo que usa.
+pub fn Render(files: view List<ir.Text>, r: view Report) -> String with no_io {
+    var o = "";
+    var order: List<I64> = [];
+    for k in 0..<r.Modules.Len() {
+        if not r.Modules[k].std {
+            edit order.Push(k);
+        }
+    }
+    let modules = r.Modules;
+    edit order.SortBy(fn(k: view I64) -> List<I64> {
+        return [if modules[k].own then 0 else 1, I64(modules[k].file)];
+    });
+    for k in order {
+        let m = r.Modules[k];
+        let from = match m.from {
+            Some(p) => {
+                value: if m.own then "" else ", del paquete `{p.name}` {p.version}";
+            },
+            None => {
+                value: "";
+            }
+        };
+        let count = m.libraries.Len();
+        let using = if count == 0 then "" else if count == 1 then ", con la librería de C {Ticks(m.libraries)}" else ", con las librerías de C {Ticks(m.libraries)}";
+        edit o.Append("{files[I64(m.file)].Name}: módulo de confianza{from}{using}\n");
+        var any = false;
+        for s in r.Symbols {
+            if s.Module == k {
+                any = true;
+                edit o.Append(OneOf(files, m, s));
+            }
+        }
+        edit o.Append(if any then "\n" else "  no declara ninguna función\n\n");
+    }
+    if order.IsEmpty() {
+        edit o.Append("El programa no tiene módulos de confianza ni librerías de C.\n\n");
+    }
+    edit o.Append("De la biblioteca, lo que puede llegar a usar:\n");
+    for c in classes {
+        var names: List<String> = [];
+        for s in r.Symbols {
+            if s.class == c.name {
+                edit names.Push(s.Symbol.Or(""));
+            }
+        }
+        names = Unique(names);
+        if not names.IsEmpty() {
+            edit o.Append("  {c.title}, {names.Len()}: {Ticks(names)}\n");
+        }
+    }
+    var low: List<String> = [];
+    for s in r.Symbols {
+        if r.Modules[s.Module].std and s.Kind == Kind.Trusted {
+            edit low.Push(s.Name);
+        }
+    }
+    if not low.IsEmpty() {
+        edit o.Append("  Nexo con bloques de `std.mem`, {low.Len()}: {Ticks(low)}\n");
+    }
+    return o;
+}
+
+// Las tablas de `CONTRATO.md`, a partir de la biblioteca entera.
+pub fn Tables(r: view Report) -> String with no_io {
+    var count = 0;
+    var rows = "";
+    var totals = "";
+    var declared = 0;
+    for c in classes {
+        var names: List<String> = [];
+        for s in r.Symbols {
+            if s.Kind == Kind.Runtime and s.class == c.name {
+                edit names.Push(s.Symbol.Or(""));
+            }
+        }
+        declared += names.Len();
+        names = Unique(names);
+        count += names.Len();
+        edit totals.Append("| {c.title} | {names.Len()} | {c.says} |\n");
+        for n in names {
+            var modules: List<String> = [];
+            var bits: U64 = 0;
+            var why = "";
+            for s in r.Symbols {
+                if s.Kind == Kind.Runtime and s.Symbol == Some(n) {
+                    edit modules.Push(r.Modules[s.Module].Name.RemovePrefix("std."));
+                    bits = bits.BitOr(s.effects);
+                    why = s.why;
+                }
+            }
+            var does: List<String> = [];
+            for e in each {
+                if Has(bits, e.bit) {
+                    edit does.Push(e.says);
+                }
+            }
+            edit rows.Append("| `{n}` | {text.Join(Unique(modules), ", ")} | {c.title} | {if does.IsEmpty() then "nada más" else text.Join(does, ", ")} | {why} |\n");
+        }
+    }
+    var o = "Hay {count} funciones externas distintas, en {declared} declaraciones.\n\n| Clase | Cuántas | Qué son |\n|---|---|---|\n{totals}";
+    edit o.Append("\n| Función | Módulos | Clase | Qué puede hacer | Por qué |\n|---|---|---|---|---|\n{rows}");
+    edit o.Append("\nEstas otras son Nexo, y usan bloques de `std.mem`: se comprueban como todo lo demás, y se confía en que los usan bien.\n\n| Módulo | Funciones | Operaciones de `std.mem` |\n|---|---|---|\n");
+    for k in 0..<r.Modules.Len() {
+        var names: List<String> = [];
+        var ops: List<String> = [];
+        for s in r.Symbols {
+            if s.Module == k and s.Kind == Kind.Trusted and r.Modules[k].std {
+                edit names.Push(s.Name.RemovePrefix(r.Modules[k].Name).RemovePrefix("."));
+                for x in s.reaches {
+                    if x.StartsWith("std.mem.") {
+                        edit ops.Push(x.RemovePrefix("std.mem."));
+                    }
+                }
+            }
+        }
+        if not names.IsEmpty() {
+            edit o.Append("| `{r.Modules[k].Name}` | {Ticks(names)} | {Ticks(Unique(ops))} |\n");
+        }
+    }
+    return o;
+}
