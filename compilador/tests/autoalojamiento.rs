@@ -16,6 +16,8 @@ mod ir;
 #[allow(dead_code)]
 #[path = "escala/corpus.rs"]
 mod escala;
+#[path = "generadores/letras.rs"]
+mod letras;
 #[path = "generadores/bucles.rs"]
 mod bucles;
 #[path = "generadores/tipos.rs"]
@@ -178,7 +180,8 @@ fn the_same_c_in_parts() { same_c("c-partes", compiled, &corpus().into_iter().st
 fn random(name: &str, change: impl Fn(String) -> String) -> Vec<PathBuf> {
     let (dir, first, count) = (folder(name), number("NEXO_SEMILLA", 1), number("NEXO_FUZZ", 300));
     (first..first + count).map(|seed| {
-        let text = match seed % 3 {
+        let text = match seed % 4 {
+            3 => letras::Letters::program(seed, 24),
             0 => tipos::Gen::program(seed),
             1 => bucles::Gen::program(seed, 24),
             _ => { let case = prestamos::Lend::case(seed); let call = prestamos::Lend::call(seed, case.starts_with("async")); format!("{}{case}fn Main() {{\n{call}}}\n", prestamos::LENT) }

@@ -396,3 +396,75 @@ fn it_builds_the_same_anywhere() {
     // Los enlazadores de Windows y de macOS apuntan la hora o la carpeta por su cuenta.
     if cfg!(target_os = "linux") { assert!(made[0].1 == made[1].1); }
 }
+
+/// Una letra se lee sin mirar otra vez si cabe solo cuando ya se ha mirado. Si no, falla en la misma línea interpretado que compilado (issue 41).
+#[test]
+fn a_letter_out_of_the_text_always_fails() {
+    // Lo que hay en el bucle, y si acaba bien.
+    let cases = [
+        ("while at < s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }", true),
+        ("while s.ByteAt(at) != 90 and at < s.ByteLen() { at += 1; }", false),
+        ("while at <= s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }", false),
+        ("while at < s.ByteLen() { at += 1; n += I64(s.ByteAt(at)); }", false),
+        ("while at < s.ByteLen() + 1 { n += I64(s.ByteAt(at)); at += 1; }", false),
+        ("at = -1; while at < s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }", false),
+        ("while at < s.ByteLen() { n += I64(s.ByteAt(at)); at -= 1; }", false),
+        ("at = 3; while at < s.ByteLen() { n += I64(s.ByteAt(at)); at = at.WrappingAdd(9223372036854775807); }", false),
+        ("while at < s.ByteLen() { n += I64(s.ByteAt(at)); at = at + 9223372036854775807; }", false),
+        ("while at < s.ByteLen() { Mueve(edit at); n += I64(s.ByteAt(at)); }", false),
+        ("while at < otro.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }", false),
+        ("while at < s.ByteLen() or n == 1 { n += I64(s.ByteAt(at)); at += 1; if at == s.ByteLen() { n = 1; } }", false),
+        ("if at < s.ByteLen() { at = s.ByteLen(); } n += I64(s.ByteAt(at));", false),
+        ("var sigue = fn [edit at]() { at += 9; }; if s.ByteLen() > 0 { edit sigue(); } Drop(sigue); n += I64(s.ByteAt(at));", false),
+        ("for i in 0..<s.ByteLen() { s = s.SliceBytes(0, 2).Or(\"\"); n += I64(s.ByteAt(i)); }", false),
+        ("at = 2; while at < s.ByteLen() { Acorta(edit s); n += I64(s.ByteAt(at)); at += 1; }", false),
+    ];
+    let dir = folder("letras", &[]);
+    std::thread::scope(|t| for (n, (body, good)) in cases.iter().enumerate() {
+        let dir = &dir;
+        t.spawn(move || {
+            let changes = body.contains("s = ") || body.contains("edit s)");
+            let name = format!("l{n}.n");
+            std::fs::write(dir.join(&name), format!("fn Mueve(at: edit I64) {{\n    at += 4;\n}}\nfn Acorta(s: edit String) {{\n    s = \"a\";\n}}\nfn Lee(s: {} String, otro: view String) -> I64 {{\n    var n = 0;\n    var at = 0;\n    {body}\n    return n + at;\n}}\nfn Main() {{\n    var s = \"abcd\";\n    Print(Lee({}, \"abcdefgh\"));\n}}\n", if changes { "edit" } else { "view" }, if changes { "edit s" } else { "s" })).unwrap();
+            let run = nexo(dir, &["run", "--no-hot", &name]);
+            assert_eq!(run.0, if *good { 0 } else { 101 }, "{body}: {run:?}");
+            for hot in [&["build"][..], &["build", "--no-hot"]] {
+                let exe = format!("l{n}{}", hot.len());
+                let made = nexo(dir, &[hot, &[&name, "-o", &exe]].concat());
+                assert_eq!(made.0, 0, "{body}: {}", made.2);
+                assert_eq!(said(Command::new(dir.join(exe).with_extension(std::env::consts::EXE_EXTENSION)).current_dir(dir)), run, "{body}");
+            }
+        });
+    });
+}
+
+#[path = "generadores/letras.rs"]
+mod letras;
+/// Lo mismo con funciones al azar: dan lo mismo o fallan en el mismo sitio.
+#[test]
+fn random_letters_are_read_the_same() {
+    let (seed, programs) = (std::env::var("NEXO_SEMILLA").ok().and_then(|x| x.parse().ok()).unwrap_or(1), std::env::var("NEXO_PROGRAMAS").ok().and_then(|x| x.parse().ok()).unwrap_or(3u64));
+    let dir = folder("letras-azar", &[]);
+    std::thread::scope(|t| for n in seed..seed + programs {
+        let dir = &dir;
+        t.spawn(move || {
+            const FUNCS: usize = 60;
+            let name = format!("a{n}.n");
+            std::fs::write(dir.join(&name), letras::Letters::program(n, FUNCS)).unwrap();
+            let made = nexo(dir, &["build", "--no-hot", &name, "-o", &format!("a{n}")]);
+            assert_eq!(made.0, 0, "semilla {n}: {}", made.2);
+            let exe = dir.join(format!("a{n}")).with_extension(std::env::consts::EXE_EXTENSION);
+            let mut ends = [0, 0];
+            for f in 0..FUNCS {
+                for (s, other) in [("", "abc"), ("banana", "ab"), ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "zzzzzzzz")] {
+                    let args = [&f.to_string(), s, other];
+                    let run = nexo(dir, &[&["run", "--no-hot", &name][..], &args].concat());
+                    assert_eq!(said(Command::new(&exe).current_dir(dir).args(args)), run, "semilla {n}, F{f} con {s:?}");
+                    ends[usize::from(run.0 != 0)] += 1;
+                }
+            }
+            // Que haya de los dos.
+            assert!(ends[0] > 20 && ends[1] > 20, "{ends:?}");
+        });
+    });
+}

@@ -411,6 +411,15 @@ extend Gen {
         return "nx_region_room({s}.r,(void**)&{s}.f0.p,&{s}.f0.c,{s}.f0.n,{n},sizeof({self.Names[Inner(p, Inner(p, t))]}))";
     }
 
+    // Una lectura que se sabe que cae dentro del texto, o nada.
+    fn SureLetter(self: view, p: view Program, index: view I64, t: view I64) -> String {
+        for x in self.Sure {
+            if x.At == index {
+                return "({self.Names[t]})(unsigned char)t{x.Text}[{self.Base(p, x.Index)}]";
+            }
+        }
+        return "";
+    }
     pub fn Inst(self: edit, p: view Program, index: view I64, x: view Inst, at: view String) -> String with no_io {
         // `d` es el destino, ya vacío.
         let l = x.Dst();
@@ -672,10 +681,18 @@ extend Gen {
                 return "{d}={(edit self.Place(p, q, at)).text}.tag;";
             },
             Inst.Call(_, f, args) => {
+                let letter = self.SureLetter(p, index, t);
+                if not letter.IsEmpty() {
+                    return "{d}={letter};";
+                }
                 let g = edit self.Args(p, args, LocalTypes(p, f), at);
                 return "{if self.Inner[f] then "nx_caller={at};" else ""}{d}={self.Funcs[f]}({g.Joined()});{g.after}";
             },
             Inst.CallExt(_, name, args) => {
+                let letter = self.SureLetter(p, index, t);
+                if not letter.IsEmpty() {
+                    return "{d}={letter};";
+                }
                 edit self.Externs.Set("nx_{name}", true);
                 let letters = flow.LettersOnly(name);
                 if not letters.IsEmpty() and not self.Texts.IsEmpty() {

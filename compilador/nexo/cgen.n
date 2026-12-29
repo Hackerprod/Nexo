@@ -110,6 +110,8 @@ pub struct Gen {
     pub Steady: List<List<Bool>>;
     pub Quick: Bool;
     pub Texts: List<I64>;
+    // Lecturas de una letra que se sabe que caen dentro (`flow.Sure`).
+    pub Sure: List<flow.Letter>;
     // La copia rápida que se escribe ahora: sus listas a mano y sus etiquetas.
     pub Near: List<fast.Hand>;
     pub Copied: fast.Copied;
@@ -351,7 +353,7 @@ fn New(p: view Program, quick: view Bool) -> Gen {
         edit funcs.Push("f{i}_{if name.ByteLen() > 48 then (name.SliceBytes(0, 48)).Or("") else name}");
         edit inner.Push(not p.Funcs[i].Locs.IsEmpty() and InLibrary(p, p.Funcs[i].Locs[0]));
     }
-    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], [], if quick then flow.SteadyTexts(p) else [], quick, [], [], fast.NoCopy(), []);
+    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], [], if quick then flow.SteadyTexts(p) else [], quick, [], [], [], fast.NoCopy(), []);
 }
 
 fn InLibrary(p: view Program, l: view Loc) -> Bool {
@@ -908,6 +910,7 @@ extend Gen {
             edit self.O.Append("default:return 0;}}\n");
         }
         self.Texts = [];
+        self.Sure = [];
         let quick = self.Quick and not self.Framed;
         if quick {
             for l in 0..<p.Funcs[f].Params {
@@ -915,6 +918,7 @@ extend Gen {
                     edit self.Texts.Push(l);
                 }
             }
+            self.Sure = flow.Sure(p, p.Funcs[f], live, targets, self.Texts);
             for l in self.Texts {
                 edit self.O.Append(" const char* const t{l}=nx_str_p(l{l});const nx_i64 m{l}=nx_str_n(l{l});\n");
             }

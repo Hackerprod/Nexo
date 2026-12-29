@@ -264,6 +264,8 @@ struct Gen<'p> {
     postponed: Vec<Option<usize>>,
     /// Listas que solo apuntan a los elementos de otra (`lent.rs`).
     lent: HashSet<L>,
+    /// Lecturas de una letra que se sabe que caen dentro (`texts::sure`).
+    sure: HashSet<usize>,
     /// Locales que no se escriben: donde se usan se pone de dónde salen (`lent::onward`).
     onward: HashMap<L, &'p Place>,
     /// Los textos que no cambian (`texts.rs`): en cada función, y los de la que se escribe.
@@ -348,7 +350,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), onward: HashMap::new(), steady: vec![], texts: BTreeSet::new(), few: BTreeMap::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
+            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), onward: HashMap::new(), sure: HashSet::new(), steady: vec![], texts: BTreeSet::new(), few: BTreeMap::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -987,10 +989,12 @@ impl<'p> Gen<'p> {
         self.lent = if self.marks.is_empty() { lent::lent(self.p, func, &targets, &|g| self.hot.as_ref().is_some_and(|h| h.long(g))) } else { HashSet::new() };
         self.onward = if self.marks.is_empty() && !self.copies.is_some_and(|c| c.contains_key(&f)) { lent::onward(self.p, func, &targets) } else { HashMap::new() };
         self.texts.clear();
+        self.sure.clear();
         if self.quick && self.marks.is_empty() && !self.framed && !self.copies.is_some_and(|c| c.contains_key(&f)) && !self.stops(f) {
             if self.steady.is_empty() { self.steady = texts::steady(self.p); }
             let used = |l: L| func.code.iter().zip(&live).any(|(ins, live)| *live && matches!(ins, Inst::CallExt(_, name, args) if texts::direct(name).is_some() && args.first() == Some(&Arg::Ref(Place::local(l)))));
             self.texts = (0..func.params).filter(|l| self.steady[f as usize][*l as usize] && used(*l)).collect();
+            self.sure = texts::sure(self.p, func, &live, &targets, &self.texts);
         }
         out.push_str("{\n");
         let whole = self.copies.and_then(|c| c.get(&f)).and_then(|c| c.into.as_ref());
@@ -1370,6 +1374,11 @@ impl<'p> Gen<'p> {
                 }
             }
             Inst::Tag(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}.tag;") }
+            Inst::Call(l, ..) | Inst::CallExt(l, ..) if self.sure.contains(&index) => {
+                let (d, t) = dest(self, l);
+                let (s, i) = texts::letter(self.p, ins).expect("una letra");
+                format!("{d}=({})(unsigned char)t{s}[{}];", self.c(t), self.base(i))
+            }
             Inst::Call(l, f, args) => {
                 let (d, _) = dest(self, l);
                 let types: Vec<_> = self.p.funcs[*f as usize].locals.iter().map(|l| l.ty).collect();
