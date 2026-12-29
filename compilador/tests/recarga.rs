@@ -469,19 +469,18 @@ fn an_executable_alone_never_changes() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Una función que solo lee un texto `edit` se queda con dónde están sus letras. Si mientras espera cambia otra a la que se lo pasa, y ahora escribe
+/// Una función que solo lee un texto `edit` se queda con dónde están sus letras. Si mientras calcula cambia otra a la que se lo pasa, y ahora escribe
 /// en él, tiene que volver a mirarlo.
 #[test]
 fn a_text_is_read_again_after_a_change() {
-    // Para que espere en algo que no se deja cambiar por en medio hace falta una tubería con nombre.
-    if cfg!(windows) { return; }
     let src = r#"use std.console;
-use std.fs;
-fn Wait() { Drop(fs.ReadText("tubo")); }
+use std.parse;
 fn Note(s: edit String) { Print("nota {s.ByteLen()}"); }
-fn Sum(s: edit String) -> I64 {
+fn Sum(s: edit String, turns: view I64) -> I64 {
     var n = I64(s.ByteAt(0));
-    Wait();
+    var k = 0;
+    while k < turns { n = (n * 31 + k) % 1000003; k = k + 1; }
+    n = 0;
     Note(edit s);
     var i = 0;
     while i < s.ByteLen() { n = n + I64(s.ByteAt(i)); i = i + 1; }
@@ -491,25 +490,32 @@ fn Main() {
     var s = "a";
     while true {
         match console.ReadLine() {
-            Ok(Some(_)) => { let n = Sum(edit s); Print("{n} {s.ByteLen()}"); }
+            Ok(Some(l)) => { let n = Sum(edit s, parse.I64(l).Or(0)); Print("{n} {s.ByteLen()}"); }
             _ => { break; }
         }
     }
 }
 "#;
     let mut p = Live::start("texto", src);
-    let pipe = p.dir.join("tubo");
-    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
-    let go = || std::fs::write(&pipe, "ya").unwrap();
-    p.send("a");
-    go();
-    assert_eq!((p.line(), p.line()), ("nota 1".to_owned(), "194 1".to_owned()));
-    p.send("a");
-    std::thread::sleep(Duration::from_millis(200));
-    let n = p.edit("Print(\"nota {s.ByteLen()}\");", "edit s.Append(\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"); Print(\"nota {s.ByteLen()}\");");
-    assert!(n.contains("\"applied\""), "{n}");
-    go();
-    assert_eq!((p.line(), p.line()), ("nota 41".to_owned(), format!("{} 41", 194 + 40 * 98)));
+    // Cuántas vueltas duran más que preparar el cambio depende de la máquina: si contesta antes de que entre, se deshace y se repite con más.
+    let (old, new) = ("Print(\"nota {s.ByteLen()}\");", "edit s.Append(\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"); Print(\"nota {s.ByteLen()}\");");
+    let (mut turns, mut took) = (20_000u64, Duration::ZERO);
+    while took < Duration::from_secs(1) {
+        turns *= 4;
+        let start = std::time::Instant::now();
+        assert_eq!((p.ask(&turns.to_string()), p.line()), ("nota 1".to_owned(), "97 1".to_owned()));
+        took = start.elapsed();
+    }
+    loop {
+        p.send(&turns.to_string());
+        let n = p.edit(old, new);
+        assert!(n.contains("\"applied\""), "{n}");
+        let Ok(early) = p.out.try_recv() else { break };
+        assert_eq!((early, p.line()), ("nota 1".to_owned(), "97 1".to_owned()));
+        assert!(p.edit(new, old).contains("\"applied\""));
+        turns *= 2;
+    }
+    assert_eq!((p.line(), p.line()), ("nota 41".to_owned(), format!("{} 41", 97 + 40 * 98)));
     p.end();
 }
 
