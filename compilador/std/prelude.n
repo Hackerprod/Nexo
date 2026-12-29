@@ -1403,7 +1403,7 @@ fn NameAt(path: view String) -> I64 {
 @extern("mock_id") fn mockId(r: view MockResource) -> I64;
 @extern("mock_log") fn mockLog(event: view String);
 // Lo que escribe una petición de mentira. No cuenta como esperar: D15 §2.2.
-@extern("mock_print") fn mockPrint(n: view I64);
+@extern("mock_print") fn mockNumber(n: view I64);
 
 // Objetos `{...}` del primer nivel que hay en `text` hasta que se cierra la lista.
 fn MockObjects(text: view String) -> List<String> {
@@ -1455,7 +1455,7 @@ pub fn MockWriteI64(n: view I64) -> Result<(), I64> with no_block, no_suspend {
     match MockScalar(MockTake("mock_write_i64", 1)) {
         Ok(value) => {
             mockLog("mock-io:write_i64:{n}:ok");
-            mockPrint(n);
+            mockNumber(n);
             return Ok(());
         },
         Err(error) => {

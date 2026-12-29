@@ -297,6 +297,19 @@ diferencias, las tres más estrictas:
   se copia no hace nada.
 - Lo que hacen las dos se mira cada vez que se usan con un tipo, no al escribirlas.
 
+### Qué textos comparten memoria
+
+P04 y P06: dónde vive un texto es cosa del ejecutable y no cambia lo que hace el programa, así que ninguna función lo dice. Lo que sí se promete, para poder
+guardar trozos sin guardar lo grande, está en la guía («Memoria», en los textos) y lo comprueba por dentro `texts_share_what_the_guide_says`, en
+`tests/ordenes.rs`:
+
+- Un trozo de más de 23 bytes, de `SliceBytes`, `Trim`, `Split`, `Lines`, `Words` y demás, mantiene viva la memoria del texto entero.
+- Uno de 23 o menos va dentro de su valor y no mantiene nada.
+- `Compact()` da un texto cuya memoria no pasa del doble de sus bytes y 64. Si ya era así, es la misma.
+- `Replace` acaba con `Compact`, y `Repeat` y un cambio de mayúsculas tienen la suya.
+
+En `nexo run` cada trozo se copia. Cuando `String` esté escrito en Nexo, los dos modos los guardarán igual.
+
 ## F5: concurrencia
 
 Tareas, canales, actores, servidor y reparto entre hilos.

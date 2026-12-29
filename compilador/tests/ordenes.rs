@@ -243,6 +243,64 @@ fn Main() {
     assert_eq!(tight("1000000; ./x"), (0, "bien\n".into(), String::new()));
 }
 
+/// Qué textos comparten la memoria de otro es lo que dice la guía. Se mira por dentro, en el C de una copia: ninguna función lo dice (issue 44).
+#[cfg(unix)]
+#[test]
+fn texts_share_what_the_guide_says() {
+    let dir = folder("compartir", &[("main.n", r#"fn Mira(caso: view String, todo: view String, uno: view String) {
+    Print("{caso} {todo.ByteLen()} {uno.ByteLen()}");
+}
+
+fn Pasa(x: view String) -> String {
+    return x;
+}
+
+fn Main() {
+    let palabra = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".Repeat(2);
+    let todo = " {palabra} {palabra}\n{palabra},{palabra} {"x".Repeat(5000)}".Repeat(4);
+    let grande = "GRANDE".Repeat(5000);
+    Mira("igual asignar", todo, Pasa(todo));
+    Mira("igual mayusculas", grande, grande.ToUpper());
+    Mira("igual trim", todo, todo.Trim());
+    Mira("igual trimstart", todo, todo.TrimStart());
+    Mira("igual slice", todo, todo.SliceBytes(1, 25).Or(""));
+    Mira("igual prefijo", todo, todo.RemovePrefix(" "));
+    Mira("igual sufijo", todo, todo.RemoveSuffix("x"));
+    Mira("igual split", todo, todo.Split(",")[1]);
+    Mira("igual lines", todo, todo.Lines()[1]);
+    Mira("igual words", todo, todo.Words()[1]);
+    Mira("dentro slice", todo, todo.SliceBytes(1, 24).Or(""));
+    Mira("dentro compact", todo, todo.SliceBytes(1, 24).Or("").Compact());
+    Mira("justo compact", todo, todo.SliceBytes(1, 25).Or("").Compact());
+    Mira("justo compact largo", todo, todo.SliceBytes(1, 2000).Or("").Compact());
+    Mira("justo replace", todo, todo.Replace("x", ""));
+    Mira("propio repeat", palabra, palabra.Repeat(3));
+    Mira("propio padstart", palabra, palabra.PadStart(100));
+    Mira("propio minusculas", grande, grande.ToLower());
+    Mira("propio totext", todo, todo.ToBytes().ToText().Or(""));
+    Mira("propio union", todo, "{palabra}{todo}");
+}
+"#)]);
+    let (code, _, err) = nexo(&dir, &["build", "--no-hot", "--emit-c", "main.n", "-o", "x.c"]);
+    assert_eq!(code, 0, "{err}");
+    let text = std::fs::read_to_string(dir.join("x.c")).unwrap();
+    let at = text.match_indices("_Mira(").find_map(|(i, _)| { let line = &text[i..i + text[i..].find('\n')?]; line.ends_with("){").then(|| i + line.len()) }).unwrap();
+    let probe = r#"
+ { nx_strbuf *a = nx_str_buf(l1), *b = nx_str_buf(l2); nx_i64 n = nx_str_n(l2);
+   fprintf(stderr, "%.*s %s\n", (int)nx_str_n(l0), nx_str_p(l0), nx_str_in(l2) ? "dentro" : !b ? "literal" : b == a ? "igual" : b->cap <= n * 2 + 64 ? "justo" : "propio"); }"#;
+    std::fs::write(dir.join("x.c"), format!("{}{probe}{}", &text[..at], &text[at..])).unwrap();
+    let exe = dir.join("x");
+    let made = Command::new("cc").args(["-std=gnu11", "-w", "-O1", "-fno-strict-aliasing", "-ffp-contract=off", "-pthread"]).arg(dir.join("x.c")).arg("-o").arg(&exe).args(["-lm", "-ldl"]).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let (code, _, said) = said(&mut Command::new(&exe));
+    assert_eq!(code, 0, "{said}");
+    assert_eq!(said.lines().count(), 20, "{said}");
+    for line in said.lines() {
+        let (want, got) = (line.split(' ').next().unwrap(), line.rsplit(' ').next().unwrap());
+        assert!(want == got || want == "propio" && got == "justo", "{line}");
+    }
+}
+
 /// Con un límite de memoria `nexo` pide menos pila, y si ni así puede empezar lo dice, sin que se note en lo que no compila nada (issue 67).
 #[cfg(target_os = "linux")]
 #[test]

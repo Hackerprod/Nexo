@@ -83,8 +83,18 @@ Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, 
 `ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`, `IsEmpty`, `Append`, `Graphemes`,
 `ToBytes`. Están todos en `std/prelude.n`.
 
-Un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista. Para guardar mucho tiempo un
-trozo pequeño de algo grande, guarda lo que devuelve `Compact()`, que se queda solo con lo suyo: `trozo = trozo.Compact();`.
+**Memoria.** En un ejecutable, un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista:
+
+| Qué da | Memoria |
+|---|---|
+| Asignarlo o pasarlo a otro sitio, y lo que no cambia nada, como `ToUpper` de algo ya en mayúsculas | La misma |
+| `Trim`, `TrimStart`, `TrimEnd`, `SliceBytes`, `RemovePrefix`, `RemoveSuffix`, y cada texto de `Split`, `Lines`, `Words` y `fs.ReadLines` | La del texto entero |
+| `Replace`, `Repeat`, `PadStart`, `ToText`, y `ToUpper` y `ToLower` si cambian algo | Suya |
+| `"{a}{b}"` y `PadEnd` | Suya, o la del primero si detrás de él sobraba sitio |
+| Cualquiera de 23 bytes o menos | Dentro del propio valor: no mantiene nada |
+
+Para guardar mucho tiempo un trozo de algo grande, guarda lo que devuelve `Compact()`: `trozo = trozo.Compact();`. Su memoria no pasa nunca del doble de sus
+bytes y 64, así que suelta la del texto grande. En `nexo run` cada trozo se copia: lo que el programa hace es lo mismo, y lo que ocupa, no.
 
 **Letras.** `Graphemes()` da las letras de un texto, cada una como otro texto, y así se comparan con `==` y `<`. No hay
 `'a'`.
@@ -1142,7 +1152,7 @@ media.n
   23: `Main` reserva siempre en 2 sitios
       24:11 llama a `SumaPares`, que llama a `Pares`, que llama a `List<I64>.Push`, que puede ampliar una lista; puede repetirse
       24:31 crea una lista
-      cumple `no_block`, `no_suspend`
+      cumple `no_suspend`
 ```
 
 - «Crea una lista», sin más, es seguro: cada vez que se pasa por ahí, reserva. «Puede ampliar» depende de los datos: aquí,
