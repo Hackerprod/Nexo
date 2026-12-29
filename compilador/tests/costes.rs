@@ -144,3 +144,13 @@ fn a_table_is_not_built_to_look_at_it() {
     assert!(body.contains("while") || body.contains("goto"), "{body}");
     assert!(!body.contains("_mitades("), "{body}");
 }
+/// Un valor grande va derecho al campo que llena: lo que se ve en el C es la copia que hace falta y ninguna más.
+#[test]
+fn a_big_value_goes_straight_to_its_field() {
+    let c = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pareja_de_tablas.c");
+    let r = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["build", "--no-hot", "--emit-c"]).arg(root().join("tests/programas/pareja_de_tablas.n")).arg("-o").arg(&c).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let text = std::fs::read_to_string(&c).unwrap();
+    let body = text.split("_Vacia(void){").nth(1).unwrap().split("\n}").next().unwrap();
+    assert!(body.contains(".f0=l0;") && body.contains(".f1=l0;") && !body.contains("l1=l0"), "{body}");
+}

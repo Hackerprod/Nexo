@@ -157,6 +157,20 @@ extend Gen {
     }
     // Lugar que nombra un local, siguiendo su puntero si es una referencia.
     pub fn Base(self: view, p: view Program, l: view I64) -> String with no_io {
+        for x in self.Onward {
+            if x.Local == l {
+                var out = self.Variable(x.From.Base);
+                for y in x.From.Proj {
+                    match y {
+                        Proj.Field(i) => {
+                            edit out.Append(".f{i}");
+                        },
+                        _ => {}
+                    }
+                }
+                return out;
+            }
+        }
         return if self.IsRef(p, l) then "(*{self.Variable(l)})" else self.Variable(l);
     }
     pub fn Val(self: edit, p: view Program, o: view Opnd, t: view I64) -> Val with no_io {
@@ -407,6 +421,11 @@ extend Gen {
                 return "{d}={edit self.Constant(p, c, t)};";
             },
             Inst.Copy(_, q) => {
+                for y in self.Onward {
+                    if y.Local == l {
+                        return "";
+                    }
+                }
                 let s = edit self.Place(p, q, at);
                 return "{d}={edit self.Copied(p, s.Type, s.text)};";
             },

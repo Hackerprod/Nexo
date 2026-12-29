@@ -264,6 +264,8 @@ struct Gen<'p> {
     postponed: Vec<Option<usize>>,
     /// Listas que solo apuntan a los elementos de otra (`lent.rs`).
     lent: HashSet<L>,
+    /// Locales que no se escriben: donde se usan se pone de dónde salen (`lent::onward`).
+    onward: HashMap<L, &'p Place>,
     /// Los textos que no cambian (`texts.rs`): en cada función, y los de la que se escribe.
     steady: Vec<Vec<bool>>,
     texts: BTreeSet<L>,
@@ -346,7 +348,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), steady: vec![], texts: BTreeSet::new(), few: BTreeMap::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
+            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), onward: HashMap::new(), steady: vec![], texts: BTreeSet::new(), few: BTreeMap::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -983,6 +985,7 @@ impl<'p> Gen<'p> {
         self.postponed = if self.framed { vec![None; func.code.len()] } else { postponed(self.p, func, &targets) };
         // Al comprobar los costes, cada copia que se cuenta tiene que hacerse.
         self.lent = if self.marks.is_empty() { lent::lent(self.p, func, &targets, &|g| self.hot.as_ref().is_some_and(|h| h.long(g))) } else { HashSet::new() };
+        self.onward = if self.marks.is_empty() && !self.copies.is_some_and(|c| c.contains_key(&f)) { lent::onward(self.p, func, &targets) } else { HashMap::new() };
         self.texts.clear();
         if self.quick && self.marks.is_empty() && !self.framed && !self.copies.is_some_and(|c| c.contains_key(&f)) && !self.stops(f) {
             if self.steady.is_empty() { self.steady = texts::steady(self.p); }
@@ -1074,7 +1077,10 @@ impl<'p> Gen<'p> {
         if self.lent_from(self.func, l) { format!("(*{at})") } else { at }
     }
     /// Lugar que nombra un local, siguiendo su puntero si es una referencia.
-    fn base(&self, l: L) -> String { if self.local(l).is_ref { format!("(*{})", self.var(l)) } else { self.var(l) } }
+    fn base(&self, l: L) -> String {
+        if let Some(from) = self.onward.get(&l) { return self.var(from.base) + &from.proj.iter().map(|x| if let Proj::Field(i) = x { format!(".f{i}") } else { unreachable!("un campo") }).collect::<String>(); }
+        if self.local(l).is_ref { format!("(*{})", self.var(l)) } else { self.var(l) }
+    }
 
     fn constant(&mut self, c: &Const, t: T) -> String {
         match (c, self.def(t)) {
@@ -1175,6 +1181,7 @@ impl<'p> Gen<'p> {
         let dest = |g: &Self, l: &L| (g.base(*l), g.local(*l).ty);
         let text = match ins {
             Inst::Const(l, c) => { let (d, t) = dest(self, l); format!("{d}={};", self.constant(c, t)) }
+            Inst::Copy(l, _) if self.onward.contains_key(l) => String::new(),
             Inst::Copy(l, p) => {
                 let (d, _) = dest(self, l);
                 let (p, t) = self.place(p, at);

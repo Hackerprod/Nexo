@@ -419,6 +419,124 @@ pub fn Lent(p: view Program, f: view Func, targets: view List<I64>) -> List<I64>
     return found;
 }
 
+// Un local que no se escribe: donde se usa se pone de dónde sale.
+pub struct Straight {
+    pub Local: I64;
+    pub From: Place;
+}
+
+// `Par(z, z)`: el valor se copia aparte y de ahí a su campo. Si es grande y es de números, va derecho. `src/cgen/lent.rs`, `onward`, dice cuándo.
+pub fn Onward(p: view Program, f: view Func, targets: view List<I64>) -> List<Straight> with no_io {
+    var found: List<Straight> = [];
+    if f.Item >= 0 {
+        return found;
+    }
+    for i in 0..<f.Code.Len() {
+        match f.Code[i] {
+            Inst.Copy(d, from) => {
+                if d >= f.Params and not f.Locals[d].IsRef and f.Locals[d].Name.IsNone() and d != from.Base and Wide(p, f.Locals[d].Type) and Within(p, f, from) and GoesOn(p, f, targets, i, d, from.Base) and Once(f, d) {
+                    edit found.Push(Straight(d, from));
+                }
+            },
+            _ => {}
+        }
+    }
+    return found;
+}
+
+// Un valor de números que no cabe en unos pocos registros.
+fn Wide(p: view Program, t: view I64) -> Bool {
+    return IsBlock(p, t) and not p.NeedsDrop(t) and p.Layout(t).Size >= 64;
+}
+
+fn IsBlock(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Struct(_, _, _) or TyDef.Array(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Un local propio, o un campo de los suyos.
+fn Within(p: view Program, f: view Func, q: view Place) -> Bool {
+    if f.Locals[q.Base].IsRef {
+        return false;
+    }
+    var t = f.Locals[q.Base].Type;
+    for x in q.Proj {
+        match x {
+            Proj.Field(i) => {
+                match p.Types[t] {
+                    TyDef.Struct(_, fields, _) => {
+                        t = fields[i].Type;
+                    },
+                    _ => {
+                        return false;
+                    }
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Se usa justo detrás, para llenar otro valor: entre medias solo hay otras copias, que no lo cambian.
+fn GoesOn(p: view Program, f: view Func, targets: view List<I64>, at: view I64, d: view I64, from: view I64) -> Bool {
+    for j in at + 1..<f.Code.Len() {
+        if targets[j] > 0 {
+            return false;
+        }
+        var uses: List<Use> = [];
+        f.Code[j].Places(edit uses);
+        var here = false;
+        for u in uses {
+            here = here or u.At.Base == d;
+        }
+        match f.Code[j] {
+            Inst.Copy(x, _) or Inst.Const(x, _) => {
+                if here or x == from {
+                    return false;
+                }
+            },
+            Inst.MakeStruct(x, _) => {
+                return here and x != from and not f.Locals[x].IsRef and IsBlock(p, f.Locals[x].Type);
+            },
+            Inst.MakeEnum(x, _, _) => {
+                return here and x != from and not f.Locals[x].IsRef;
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return false;
+}
+
+// Se le da valor en un sitio y se usa en otro.
+fn Once(f: view Func, l: view I64) -> Bool {
+    var made = 0;
+    var seen = 0;
+    for x in f.Code {
+        if x.Dst() == l {
+            made += 1;
+        }
+        var uses: List<Use> = [];
+        x.Places(edit uses);
+        for u in uses {
+            if u.At.Base == l {
+                seen += 1;
+            }
+        }
+    }
+    return made == 1 and seen == 1;
+}
+
 fn IsList(p: view Program, t: view I64) -> Bool {
     return match p.Types[t] {
         TyDef.List(_) => {

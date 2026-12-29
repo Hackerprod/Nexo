@@ -104,6 +104,8 @@ pub struct Gen {
     pub Waiting: List<Wait>;
     // Listas que solo apuntan a los elementos de otra (`flow.Lent`).
     pub Lent: List<I64>;
+    // Locales que no se escriben (`flow.Onward`).
+    pub Onward: List<flow.Straight>;
     // Los textos que no cambian (`flow.SteadyTexts`): en cada función, y los de la que se escribe.
     pub Steady: List<List<Bool>>;
     pub Quick: Bool;
@@ -349,7 +351,7 @@ fn New(p: view Program, quick: view Bool) -> Gen {
         edit funcs.Push("f{i}_{if name.ByteLen() > 48 then (name.SliceBytes(0, 48)).Or("") else name}");
         edit inner.Push(not p.Funcs[i].Locs.IsEmpty() and InLibrary(p, p.Funcs[i].Locs[0]));
     }
-    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], if quick then flow.SteadyTexts(p) else [], quick, [], [], fast.NoCopy(), []);
+    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], [], if quick then flow.SteadyTexts(p) else [], quick, [], [], fast.NoCopy(), []);
 }
 
 fn InLibrary(p: view Program, l: view Loc) -> Bool {
@@ -856,6 +858,7 @@ extend Gen {
         self.O = "{{\n";
         self.Postponed = if self.Framed then [] else flow.Postponed(p, p.Funcs[f], targets, self.Drops);
         self.Lent = flow.Lent(p, p.Funcs[f], targets);
+        self.Onward = flow.Onward(p, p.Funcs[f], targets);
         if p.Funcs[f].Result >= 0 {
             edit self.O.Append(" G{f}* s=(G{f}*)z;\n");
         }
