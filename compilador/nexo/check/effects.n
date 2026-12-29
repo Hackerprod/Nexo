@@ -8,6 +8,7 @@ use package.ir.{At, Func, Inst, Loc, Local, Place, Proj, RawOp};
 use package.types;
 use package.types.{Ty};
 use package.check.{CapMode, Checker, Instance, Site};
+use package.check.cost;
 use package.check.dynamic;
 use package.check.frames;
 use package.check.hooks;
@@ -84,10 +85,13 @@ pub struct Draft {
     pub Frames: List<Site>;
     // Escribe en la consola.
     pub Writes: Bool;
+    // Los sitios que reservan sea cual sea el tipo, y lo que está dentro de un bucle: solo si se va a contar (`cost.n`).
+    pub Points: List<cost.Mark>;
+    pub Again: List<Span>;
 }
 
 pub fn NewDraft() -> Draft with no_io {
-    return Draft(0, 0, [], [], [], false);
+    return Draft(0, 0, [], [], [], false, [], []);
 }
 
 extend Draft {
@@ -632,6 +636,9 @@ pub fn OwnEffects(c: edit Checker, given: view Func, draft: edit Draft) with no_
             draft.sure = draft.sure.BitOr(e);
         }
     }
+    if c.Counting {
+        cost.Draft(edit c, f, dead, edit draft);
+    }
 }
 
 // El valor cuyo tipo decide qué hace la instrucción. O -1.
@@ -711,14 +718,14 @@ pub struct Effects {
 }
 
 // Lo que se sabe de `Checker.Given[k]`: las razones de su definición que siguen contando al saber qué closures son, y a quién llama con ellas.
-struct Narrowed {
+pub struct Narrowed {
     sure: U64;
-    why: List<Reason>;
-    calls: List<Called>;
+    pub Why: List<Reason>;
+    pub Calls: List<Called>;
     writes: Bool;
 }
 
-fn Narrow(c: view Checker, k: view I64) -> Option<Narrowed> {
+pub fn Narrow(c: view Checker, k: view I64) -> Option<Narrowed> with no_io {
     let g = c.Given[k];
     match c.Drafts.Get(Node.Fn(g.Fn)) {
         Some(d) => {
@@ -726,9 +733,9 @@ fn Narrow(c: view Checker, k: view I64) -> Option<Narrowed> {
             for w in d.Why {
                 let x = Handed(c, g, w.by);
                 if x < 0 or not w.calls and not Light(c, x) {
-                    edit out.why.Push(w);
+                    edit out.Why.Push(w);
                 } else if w.calls {
-                    edit out.calls.Push(Called(Node.Closure(x), w.At));
+                    edit out.Calls.Push(Called(Node.Closure(x), w.At));
                 }
             }
             return Some(move out);
@@ -883,7 +890,7 @@ extend Effects {
                 Node.Given(g) => {
                     match Narrow(c, g) {
                         Some(d) => {
-                            for w in d.why {
+                            for w in d.Why {
                                 if Has(w.Bits, b) {
                                     return Linked(path, w.Text);
                                 }
@@ -891,7 +898,7 @@ extend Effects {
                             if Has(d.sure, b) {
                                 return Linked(path, if b == Block and d.writes then Written("") else Does(b));
                             }
-                            for x in d.calls {
+                            for x in d.Calls {
                                 if Has(self.Of(c, x.Who), b) {
                                     edit queue.Push(Way(x.Who, Linked(path, "llama a {self.Name(c, x.Who)}")));
                                 }
@@ -1122,10 +1129,10 @@ pub fn Measure(c: edit Checker) -> Effects with no_io {
         match Narrow(c, k) {
             Some(d) => {
                 var e = d.sure;
-                for w in d.why {
+                for w in d.Why {
                     e = e.BitOr(w.Bits);
                 }
-                edit drafts.Push(Part(Node.Given(k), e, d.calls));
+                edit drafts.Push(Part(Node.Given(k), e, d.Calls));
             },
             None => {}
         }

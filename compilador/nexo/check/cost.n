@@ -1,0 +1,1119 @@
+// `nexo check --costs`: en qué sitios de cada función se puede reservar memoria, y qué se sabe de cada uno. Todo sale de la IR ya terminada, la
+// misma que se ejecuta: `src/cost.rs`.
+//
+// No se mezcla lo que se sabe con lo que se supone (roadmap, P06):
+//
+// * **verificado**: cada vez que se pasa por ahí, reserva; o, si no aparece ningún sitio, no reserva nunca.
+// * **estimado**: puede reservar o no, según los datos.
+// * **desconocido**: lo decide un tipo que aún no se sabe, o código de C que no se ve.
+use package.ast.Span;
+use package.check;
+use package.check.{Checker, Instance};
+use package.check.dynamic;
+use package.check.effects;
+use package.check.effects.{Alloc, Block, Has, Io, Node, Region, Suspend};
+use package.check.hooks;
+use package.diag;
+use package.diag.{Diag, Quote};
+use package.ir;
+use package.ir.{Func, Inst, Loc, Local, RawOp};
+use package.types;
+use package.types.Ty;
+use std.core.FillList;
+use std.text;
+
+const verified: I64 = comptime 0;
+const estimated: I64 = comptime 1;
+const unknown: I64 = comptime 2;
+const sures: List<String> = comptime ["verified", "estimated", "unknown"];
+
+// Lo que reserva, por sí misma, una instrucción.
+pub struct Cause {
+    // Nombre fijo, para quien lea el JSON.
+    kind: String;
+    // «une textos» y «unir textos».
+    says: String;
+    may: String;
+    sure: I64;
+    // Cuántas reservas como mucho, o -1 si no se sabe.
+    most: I64;
+}
+
+// Un sitio de una definición genérica que reserva.
+pub struct Mark {
+    at: Span;
+    cause: Cause;
+}
+
+fn IsRegion(c: view Cause) -> Bool {
+    return c.kind.StartsWith("region_");
+}
+
+// Lo que hace una instrucción con efectos `e` (`effects.Of`), si es reservar.
+fn CauseOf(c: edit Checker, locals: view List<Local>, i: view Inst, e: view U64) -> Option<Cause> {
+    if e.BitAnd(Alloc + Region) == 0 {
+        return None;
+    }
+    if e.BitAnd(Alloc) == 0 {
+        return Some(match i {
+            Inst.MakeRegional(_, _) => {
+                value: Cause("region_list", "crea una lista en una región", "crear una lista en una región", estimated, 0);
+            },
+            _ => {
+                value: Cause("region_space", "ocupa sitio en una región", "ocupar sitio en una región", estimated, 0);
+            }
+        });
+    }
+    return Some(match i {
+        Inst.Concat(_, _) => {
+            value: Cause("concat", "une textos en uno nuevo", "unir textos en uno nuevo", estimated, 1);
+        },
+        // El búfer empieza con 64 bytes, y un texto de hasta 23 va dentro del valor: un entero no reserva.
+        Inst.Format(_, p) => {
+            let shown = hooks.PlaceType(edit c, locals, p);
+            let small = c.Types.Scalar(shown);
+            value: Cause("format", "pasa un valor a texto", "pasar un valor a texto", if small then estimated else verified, if small then 1 else -1);
+        },
+        Inst.OpenRegion(_, _) => {
+            value: Cause("open_region", "abre una región", "abrir una región", verified, 1);
+        },
+        Inst.Push(_, _) or Inst.Room(_, _, _) => {
+            value: Cause("grow_list", "amplía una lista", "ampliar una lista", estimated, 1);
+        },
+        Inst.Raw(_, op, _, _) => {
+            value: if op == RawOp.TryRoom then Cause("grow_list", "amplía una lista", "ampliar una lista", estimated, 1) else Cause("block", "pide un bloque de memoria", "pedir un bloque de memoria", estimated, 1);
+        },
+        // Si copiar un elemento no reserva, es ampliar una vez.
+        Inst.Extend(p, _) => {
+            let list = hooks.PlaceType(edit c, locals, p);
+            let x = c.Items(list);
+            value: Cause("grow_list", "amplía una lista", "ampliar una lista", estimated, if x >= 0 and not effects.Deep(edit c, x) then 1 else -1);
+        },
+        Inst.MakeList(_, _) => {
+            value: Cause("new_list", "crea una lista", "crear una lista", verified, 1);
+        },
+        Inst.MakeStruct(_, _) => {
+            value: Cause("new_shared", "pone un valor en memoria compartida", "poner un valor en memoria compartida", verified, 1);
+        },
+        Inst.Unique(p) => {
+            let t = hooks.PlaceType(edit c, locals, p);
+            let flat = c.Types.Adt(t) >= 0 and not effects.Deep(edit c, (c.Types.Args(t))[0]);
+            value: Cause("unshare", "copia lo compartido si lo tiene alguien más", "copiar lo compartido si lo tiene alguien más", estimated, if flat then 1 else -1);
+        },
+        Inst.MakeGen(_, _) => {
+            value: Cause("new_generator", "crea un generador", "crear un generador", verified, 1);
+        },
+        Inst.MakeFuture(_, _, _, cell) => {
+            value: if cell < 0 then Cause("new_future", "guarda una llamada `async` para hacerla después", "guardar una llamada `async` para hacerla después", verified, 1) else Rest();
+        },
+        // Copiar una lista de valores sueltos es un solo bloque.
+        Inst.Copy(l, _) => {
+            let x = ListOf(c, locals[l].Type);
+            value: Cause("copy_list", "copia una lista", "copiar una lista", estimated, if x >= 0 and not effects.Deep(edit c, x) then 1 else -1);
+        },
+        Inst.CallExt(l, n, _) => {
+            value: if n.StartsWith("fs_") or n.StartsWith("net_") or n.StartsWith("env_") or n.StartsWith("process_") then Cause("system", "prepara una petición al sistema", "preparar una petición al sistema", estimated, -1) else if n.StartsWith("task_") then Cause("task", "apunta una tarea en el reparto", "apuntar una tarea en el reparto", estimated, -1) else if ListOf(c, locals[l].Type) >= 0 then Cause("library_list", "crea una lista", "crear una lista", estimated, -1) else Cause("library_text", "crea un texto", "crear un texto", estimated, -1);
+        },
+        Inst.CallC(_, _, _) => {
+            value: Cause("foreign", "llama a una función de C, y no se sabe qué hace", "", unknown, -1);
+        },
+        Inst.Runs(_, _, _) => {
+            value: Cause("unknown_async", "hace un `Future` recibido, y no se sabe qué hace", "", unknown, -1);
+        },
+        Inst.Drop(p) => {
+            let future = match c.Types.All[hooks.PlaceType(edit c, locals, p)] {
+                Ty.Future(_, _, _) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            value: if future and effects.LeftOpen(c, locals, p) < 0 then Cause("unknown_async", "suelta un `Future` a medias, y no se sabe qué cierra", "", unknown, -1) else Cause("foreign", "cierra algo de una librería de C, y no se sabe qué hace", "", unknown, -1);
+        },
+        _ => {
+            value: Rest();
+        }
+    });
+}
+
+fn Rest() -> Cause {
+    return Cause("other", effects.Does(Alloc), "reservar memoria", estimated, -1);
+}
+
+// De qué es una lista, o -1.
+fn ListOf(c: view Checker, t: view I64) -> I64 {
+    return match c.Types.All[t] {
+        Ty.List(x) => {
+            value: x;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// Usar una constante con listas las vuelve a crear, también con su valor ya calculado.
+fn Constant() -> Cause {
+    return Cause("constant", "crea el valor de una constante", "crear el valor de una constante", estimated, -1);
+}
+
+// Un sitio de una función donde se reserva, o desde donde se llega a uno.
+struct Point {
+    at: Loc;
+    // A quién se llama hasta llegar: `Cargar`, `List<I64>.Sort`…
+    calls: List<String>;
+    cause: Cause;
+    // El sitio que reserva, si no es este ni está en la biblioteca.
+    origin: Option<Loc>;
+    // Qué se sabe de este sitio, contando el camino.
+    sure: I64;
+    // Puede pasar muchas veces en una sola llamada.
+    repeats: Bool;
+}
+
+// Con qué tipos se usa una función genérica, y si reserva con ellos.
+struct Used {
+    types_: String;
+    allocates: Bool;
+}
+
+// Lo que se sabe de una función del programa.
+pub struct Cost {
+    pub Name: String;
+    at: Loc;
+    points: List<Point>;
+    // Los contratos que podría llevar: se ha comprobado que los cumple.
+    keeps: List<String>;
+    // Los que ya lleva.
+    promised: List<String>;
+    // Reservas por llamada, como mucho. -1: no se sabe, o no tiene límite.
+    most: I64;
+    // Reserva siempre que termina sin fallar.
+    always: Bool;
+    uses: List<Used>;
+}
+
+// Una instrucción que reserva o llama a quien reserva.
+struct Step {
+    n: I64;
+    own: Option<Cause>;
+    to: List<I64>;
+    again: Bool;
+}
+
+struct Model {
+    // De cada función, sus pasos.
+    steps: List<List<Step>>;
+    all: List<U64>;
+    always: List<Bool>;
+    most: List<I64>;
+    drafts: Map<Node, U64>;
+}
+
+// Las instrucciones de un bucle: las que hay entre un salto atrás y su destino.
+fn Loops(f: view Func) -> List<Bool> {
+    var out = FillList(false, f.Code.Len());
+    for n in 0..<f.Code.Len() {
+        match f.Code[n] {
+            Inst.Jump(t) => {
+                Back(edit out, n, t);
+            },
+            Inst.Br(_, a, b) => {
+                Back(edit out, n, a);
+                Back(edit out, n, b);
+            },
+            _ => {}
+        }
+    }
+    return out;
+}
+
+fn Back(out: edit List<Bool>, from: view I64, to: view I64) {
+    if to <= from {
+        for i in to..=from {
+            out[i] = true;
+        }
+    }
+}
+
+fn SpanOf(l: view Loc) -> Span {
+    return Span(l.Start, l.End);
+}
+
+// Lo que se apunta de un cuerpo genérico mientras se comprueba, para contarlo después.
+pub fn Draft(c: edit Checker, f: view Func, dead: view List<Bool>, draft: edit effects.Draft) with no_io {
+    let again = Loops(f);
+    // Aquí un método de un trait se llama con un número que no es el suyo: por eso se mira el tipo.
+    var fixed: List<I64> = [];
+    for k in 0..<c.Consts.Len() {
+        let t = c.Consts[k].Type;
+        if c.Consts[k].Func >= 0 and effects.Builds(edit c, t) {
+            edit fixed.Push(k);
+        }
+    }
+    for n in 0..<f.Code.Len() {
+        if dead[n] {
+            continue;
+        }
+        let at = SpanOf(f.Locs[n]);
+        if again[n] {
+            edit draft.Again.Push(at);
+        }
+        var to: List<Node> = [];
+        let e = effects.Of(edit c, f.Locals, f.Code[n], edit to);
+        let t = effects.Subject(edit c, f.Locals, f.Code[n]);
+        let open = t >= 0 and c.Types.HasParam(t);
+        var own = CauseOf(edit c, f.Locals, f.Code[n], e);
+        match f.Code[n] {
+            Inst.Call(l, g, a) => {
+                if a.IsEmpty() {
+                    for k in fixed {
+                        if c.Consts[k].Func == g and c.Consts[k].Type == f.Locals[l].Type {
+                            own = Some(Constant());
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+        // Lo que depende de un tipo ya está en `draft.Why`, con su frase.
+        match own {
+            Some(x) => {
+                if not open {
+                    edit draft.Points.Push(Mark(at, x));
+                }
+            },
+            None => {}
+        }
+    }
+}
+
+fn NewModel(c: edit Checker) -> Model {
+    let fx = effects.Measure(edit c);
+    let all = fx.All;
+    var fixed = FillList(false, c.Funcs.Len());
+    for k in c.Consts {
+        if k.Func >= 0 {
+            fixed[k.Func] = true;
+        }
+    }
+    var steps: List<List<Step>> = [];
+    for k in 0..<c.Funcs.Len() {
+        if c.Funcs[k].IsEmpty() {
+            edit steps.Push([]);
+            continue;
+        }
+        if fixed[k] {
+            edit steps.Push(if Has(all[k], Alloc) then [Step(0, Some(Constant()), [], false)] else []);
+            continue;
+        }
+        // Lo que haga un `dyn` lo dice su trait, no los tipos que lleva en este programa.
+        match dynamic.Dispatched(c, k) {
+            Some(d) => {
+                let heap = Has(d.Bits, Alloc);
+                let own = Cause(if heap then "dynamic" else "region_dynamic", d.Why, "", unknown, if heap then -1 else 0);
+                edit steps.Push(if d.Bits.BitAnd(Alloc + Region) != 0 then [Step(0, Some(own), [], false)] else []);
+                continue;
+            },
+            None => {}
+        }
+        let f = c.Funcs[k][0];
+        let dead = effects.Doomed(edit c, f);
+        let again = Loops(f);
+        var mine: List<Step> = [];
+        for n in 0..<f.Code.Len() {
+            if dead[n] {
+                continue;
+            }
+            var to: List<Node> = [];
+            let e = effects.Of(edit c, f.Locals, f.Code[n], edit to);
+            let own = CauseOf(edit c, f.Locals, f.Code[n], e);
+            var made: List<I64> = [];
+            for x in to {
+                let g = match x {
+                    Node.Made(g) => {
+                        value: g;
+                    },
+                    Node.Fn(g) => {
+                        value: c.Instances.GetOr(Instance(g, []), -1);
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                if g >= 0 and g < all.Len() and all[g].BitAnd(Alloc + Region) != 0 {
+                    edit made.Push(g);
+                }
+            }
+            if own.IsSome() or not made.IsEmpty() {
+                edit mine.Push(Step(n, own, move made, again[n]));
+            }
+        }
+        edit steps.Push(move mine);
+    }
+    let n = steps.Len();
+    var m = Model(move steps, all, FillList(false, n), FillList(0, n), fx.Drafts);
+    edit m.FindAlways(c);
+    edit m.FindMost(c);
+    return move m;
+}
+
+// Lo que se ha encontrado siguiendo llamadas: por quién se pasa, qué reserva y dónde.
+struct Trail {
+    calls: List<String>;
+    cause: Cause;
+    at: Option<Loc>;
+    again: Bool;
+}
+
+struct Stop {
+    at: I64;
+    calls: List<String>;
+    again: Bool;
+}
+
+struct Visit {
+    who: Node;
+    calls: List<String>;
+    again: Bool;
+}
+
+fn Sum(a: view I64, b: view I64) -> I64 {
+    return if a < 0 or b < 0 or a + b > 4294967295 then -1 else a + b;
+}
+
+fn CallsTo(i: view Inst) -> I64 {
+    return match i {
+        Inst.Call(_, g, _) => {
+            value: g;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+extend Model {
+    // ¿Reserva esta instrucción cada vez que se ejecuta?
+    fn Certain(self: view, c: view Checker, k: view I64, s: view Step) -> Bool {
+        match s.own {
+            Some(x) => {
+                if x.sure == verified and x.most != 0 {
+                    return true;
+                }
+            },
+            None => {}
+        }
+        let g = CallsTo(c.Funcs[k][0].Code[s.n]);
+        return g >= 0 and self.always[g];
+    }
+    // Una función reserva siempre si todos los caminos hasta un `return` pasan por un sitio que reserva siempre. Se empieza por «ninguna»: así una
+    // recursión no se da la razón a sí misma.
+    fn FindAlways(self: edit, c: view Checker) {
+        var changed = true;
+        while changed {
+            changed = false;
+            for k in 0..<self.steps.Len() {
+                if self.always[k] or not Has(self.all[k], Alloc) or c.Funcs[k].IsEmpty() or c.Funcs[k][0].Item >= 0 {
+                    continue;
+                }
+                if self.Always(c, k) {
+                    self.always[k] = true;
+                    changed = true;
+                }
+            }
+        }
+    }
+    fn Always(self: view, c: view Checker, k: view I64) -> Bool {
+        let code = c.Funcs[k][0].Code;
+        var sure = FillList(false, code.Len());
+        var any = false;
+        for s in self.steps[k] {
+            if self.Certain(c, k, s) {
+                sure[s.n] = true;
+                any = true;
+            }
+        }
+        if not any {
+            return false;
+        }
+        // Los caminos que no pasan por ninguno de esos sitios.
+        var seen = FillList(false, code.Len() + 1);
+        var work = [0];
+        while not work.IsEmpty() {
+            let n = (edit work.Pop()).Or(0);
+            if n >= code.Len() or seen[n] or sure[n] {
+                continue;
+            }
+            seen[n] = true;
+            match code[n] {
+                Inst.Ret(_) => {
+                    return false;
+                },
+                Inst.Fault(_) => {},
+                Inst.Jump(t) => {
+                    edit work.Push(t);
+                },
+                Inst.Br(_, a, b) => {
+                    edit work.Push(a);
+                    edit work.Push(b);
+                },
+                _ => {
+                    edit work.Push(n + 1);
+                }
+            }
+        }
+        for i in code {
+            match i {
+                Inst.Ret(_) => {
+                    return true;
+                },
+                _ => {}
+            }
+        }
+        return false;
+    }
+    // Cuántas reservas hace como mucho una llamada. Cada instrucción fuera de un bucle pasa una vez.
+    fn FindMost(self: edit, c: view Checker) {
+        var state = FillList(0, self.steps.Len());
+        for k in 0..<self.steps.Len() {
+            Drop(edit self.MostOf(c, k, edit state));
+        }
+    }
+    // `state`: 1, se está mirando; 2, hecha. Quien puede llegar a llamarse a sí mismo no tiene límite.
+    fn MostOf(self: edit, c: view Checker, k: view I64, state: edit List<I64>) -> I64 {
+        if state[k] == 2 {
+            return self.most[k];
+        }
+        if state[k] == 1 {
+            return -1;
+        }
+        state[k] = 1;
+        var total = 0;
+        for i in 0..<self.steps[k].Len() {
+            var here = match self.steps[k][i].own {
+                Some(x) => {
+                    value: x.most;
+                },
+                None => {
+                    value: 0;
+                }
+            };
+            let to = self.steps[k][i].to;
+            for g in to {
+                here = Sum(here, edit self.MostOf(c, g, edit state));
+            }
+            if self.steps[k][i].again and here != 0 {
+                here = -1;
+            }
+            total = Sum(total, here);
+        }
+        if not c.Funcs[k].IsEmpty() and c.Funcs[k][0].Item >= 0 and total != 0 {
+            total = -1;
+        }
+        // Lo encontrado a mitad de un ciclo no vale para quien se está mirando.
+        state[k] = 2;
+        self.most[k] = total;
+        return total;
+    }
+
+    // El camino más corto desde `f` hasta un sitio que reserva: antes, uno por el que pase siempre; y uno que no se conoce, solo si no hay otro.
+    fn Trace(self: view, c: view Checker, f: view I64, inRegion: view Bool) -> Option<Trail> {
+        let want = if inRegion then Region else Alloc;
+        for need in 0..<3 {
+            if need == verified and not self.always[f] {
+                continue;
+            }
+            var queue = [Stop(f, [], false)];
+            var seen: Map<I64, Bool> = NewMap();
+            edit seen.Set(f, true);
+            var next = 0;
+            while next < queue.Len() {
+                let q = queue[next];
+                next += 1;
+                if c.Funcs[q.at].IsEmpty() {
+                    continue;
+                }
+                var calls = q.calls;
+                let name = Pretty(c.Funcs[q.at][0].Name);
+                if (dynamic.Dispatched(c, q.at)).IsNone() and (calls.IsEmpty() or calls[calls.Len() - 1] != name) {
+                    edit calls.Push(name);
+                }
+                var best = -1;
+                var least = 3;
+                for i in 0..<self.steps[q.at].Len() {
+                    match self.steps[q.at][i].own {
+                        Some(x) => {
+                            if IsRegion(x) == inRegion and x.sure <= need and x.sure < least and (need != verified or self.Certain(c, q.at, self.steps[q.at][i])) {
+                                best = i;
+                                least = x.sure;
+                            }
+                        },
+                        None => {}
+                    }
+                }
+                if best >= 0 {
+                    let s = self.steps[q.at][best];
+                    return Some(Trail(calls, s.own.Or(Constant()), Some(c.Funcs[q.at][0].Locs[s.n]), q.again or s.again));
+                }
+                for s in self.steps[q.at] {
+                    if need == verified and not self.Certain(c, q.at, s) {
+                        continue;
+                    }
+                    for g in s.to {
+                        if self.all[g].BitAnd(want) != 0 and not seen.Has(g) {
+                            edit seen.Set(g, true);
+                            edit queue.Push(Stop(g, calls, q.again or s.again));
+                        }
+                    }
+                }
+            }
+        }
+        return None;
+    }
+    // La función ya hecha que llama un cuerpo genérico, si no depende de sus tipos. O -1.
+    fn Concrete(self: view, c: view Checker, n: view Node) -> I64 {
+        return match n {
+            Node.Made(g) => {
+                value: g;
+            },
+            Node.Fn(g) => {
+                value: if c.Drafts.Has(n) then -1 else c.Instances.GetOr(Instance(g, []), -1);
+            },
+            Node.Closure(i) => {
+                let f = c.Closures[i].Func;
+                value: if f >= 0 and f < self.all.Len() then f else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+    fn Points(self: view, c: view Checker, k: view I64) -> List<Point> {
+        var out: List<Point> = [];
+        if c.Funcs[k].IsEmpty() {
+            return out;
+        }
+        for s in self.steps[k] {
+            let at = c.Funcs[k][0].Locs[s.n];
+            match s.own {
+                Some(x) => {
+                    Add(edit out, Point(at, [], x, None, x.sure, s.again));
+                },
+                None => {}
+            }
+            for g in s.to {
+                match self.Trace(c, g, not Has(self.all[g], Alloc)) {
+                    Some(t) => {
+                        let certain = self.always[g] and CallsTo(c.Funcs[k][0].Code[s.n]) == g;
+                        let sure = if certain then verified else if t.cause.sure == unknown then unknown else estimated;
+                        let repeats = s.again or t.again or self.most[g] < 0 and self.LoopsInside(g);
+                        Add(edit out, Point(at, t.calls, t.cause, Outside(c, t.at), sure, repeats));
+                    },
+                    None => {}
+                }
+            }
+        }
+        return Ordered(out);
+    }
+    // ¿Hay, desde `f`, algún sitio que reserve dentro de un bucle o de una recursión?
+    fn LoopsInside(self: view, f: view I64) -> Bool {
+        var seen: Map<I64, Bool> = NewMap();
+        edit seen.Set(f, true);
+        var work = [f];
+        while not work.IsEmpty() {
+            let k = (edit work.Pop()).Or(f);
+            for s in self.steps[k] {
+                if s.again {
+                    return true;
+                }
+                for g in s.to {
+                    if g == f {
+                        return true;
+                    }
+                    if not seen.Has(g) {
+                        edit seen.Set(g, true);
+                        edit work.Push(g);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    // Los sitios de una definición genérica: los suyos, los que dependen de un tipo y a quién llama.
+    fn GenericPoints(self: view, c: view Checker, f: view I64, file: view U32) -> List<Point> {
+        var out: List<Point> = [];
+        match c.Drafts.Get(Node.Fn(f)) {
+            Some(d) => {
+                for p in d.Points {
+                    Add(edit out, Point(In(file, p.at), [], p.cause, None, p.cause.sure, d.Again.Contains(p.at)));
+                }
+                for w in d.Why {
+                    if Has(w.Bits, Alloc) {
+                        Add(edit out, Point(In(file, w.At), [], Open(w.Text), None, unknown, d.Again.Contains(w.At)));
+                    }
+                }
+                for x in d.Calls {
+                    let again = d.Again.Contains(x.At);
+                    match Asked(c, x.Who) {
+                        Some(cause) => {
+                            Add(edit out, Point(In(file, x.At), [], cause, None, unknown, again));
+                            continue;
+                        },
+                        None => {}
+                    }
+                    let g = self.Concrete(c, x.Who);
+                    let e = if g >= 0 then self.all[g] else self.drafts.GetOr(x.Who, 0);
+                    if e.BitAnd(Alloc + Region) == 0 {
+                        continue;
+                    }
+                    let inRegion = not Has(e, Alloc);
+                    match if g >= 0 then self.Trace(c, g, inRegion) else self.TraceGeneric(c, x.Who, inRegion) {
+                        Some(t) => {
+                            Add(edit out, Point(In(file, x.At), t.calls, t.cause, Outside(c, t.at), if t.cause.sure == unknown then unknown else estimated, again or t.again));
+                        },
+                        None => {}
+                    }
+                }
+            },
+            None => {}
+        }
+        return Ordered(out);
+    }
+    // Como `Trace`, por definiciones genéricas.
+    fn TraceGeneric(self: view, c: view Checker, from: view Node, inRegion: view Bool) -> Option<Trail> {
+        let want = if inRegion then Region else Alloc;
+        var queue = [Visit(from, [], false)];
+        var seen: Map<Node, Bool> = NewMap();
+        edit seen.Set(from, true);
+        var next = 0;
+        while next < queue.Len() {
+            let q = queue[next];
+            next += 1;
+            let k = self.Concrete(c, q.who);
+            if k >= 0 {
+                match self.Trace(c, k, inRegion) {
+                    Some(t) => {
+                        var calls = q.calls;
+                        edit calls.Append(t.calls);
+                        return Some(Trail(calls, t.cause, t.at, q.again or t.again));
+                    },
+                    None => {
+                        continue;
+                    }
+                }
+            }
+            // Con closures sabidas, de su definición no cuenta lo que haría otra cualquiera.
+            var own = q.who;
+            var narrow: Option<effects.Narrowed> = None;
+            match q.who {
+                Node.Given(i) => {
+                    own = Node.Fn(c.Given[i].Fn);
+                    narrow = effects.Narrow(c, i);
+                    if narrow.IsNone() {
+                        continue;
+                    }
+                },
+                _ => {}
+            }
+            let d = match c.Drafts.Get(own) {
+                Some(x) => {
+                    value: x;
+                },
+                None => {
+                    continue;
+                }
+            };
+            let why = match narrow {
+                Some(x) => {
+                    value: x.Why;
+                },
+                None => {
+                    value: d.Why;
+                }
+            };
+            let known = match narrow {
+                Some(x) => {
+                    value: x.Calls;
+                },
+                None => {
+                    value: d.Calls;
+                }
+            };
+            var file: Option<U32> = None;
+            var name = "una closure";
+            match own {
+                Node.Fn(f) => {
+                    file = Some(c.Modules[c.Fns[f].Module].File);
+                    name = "`{c.Fns[f].Prefix}{c.Fns[f].Decl.Value.Name.Name}`";
+                },
+                _ => {}
+            }
+            var calls = q.calls;
+            edit calls.Push(name);
+            var best = -1;
+            var least = 3;
+            for i in 0..<d.Points.Len() {
+                if IsRegion(d.Points[i].cause) == inRegion and d.Points[i].cause.sure < least {
+                    best = i;
+                    least = d.Points[i].cause.sure;
+                }
+            }
+            if best >= 0 {
+                let p = d.Points[best];
+                return Some(Trail(calls, p.cause, Placed(file, p.at), q.again or d.Again.Contains(p.at)));
+            }
+            for w in why {
+                if Has(w.Bits, want) {
+                    return Some(Trail(calls, Open(w.Text), Placed(file, w.At), q.again or d.Again.Contains(w.At)));
+                }
+            }
+            for x in known {
+                match Asked(c, x.Who) {
+                    Some(cause) => {
+                        return Some(Trail(calls, cause, Placed(file, x.At), q.again or d.Again.Contains(x.At)));
+                    },
+                    None => {}
+                }
+            }
+            for x in known {
+                let g = self.Concrete(c, x.Who);
+                let e = if g >= 0 then self.all[g] else self.drafts.GetOr(x.Who, 0);
+                if Has(e, want) and not seen.Has(x.Who) {
+                    edit seen.Set(x.Who, true);
+                    edit queue.Push(Visit(x.Who, calls, q.again or d.Again.Contains(x.At)));
+                }
+            }
+        }
+        return None;
+    }
+}
+
+fn In(file: view U32, s: view Span) -> Loc {
+    return Loc(file, s.Start, s.End);
+}
+
+fn Placed(file: view Option<U32>, s: view Span) -> Option<Loc> {
+    return match file {
+        Some(f) => {
+            value: Some(In(f, s));
+        },
+        None => {
+            value: None;
+        }
+    };
+}
+
+// El sitio, si no está en la biblioteca.
+fn Outside(c: view Checker, at: view Option<Loc>) -> Option<Loc> {
+    return match at {
+        Some(l) => {
+            value: if l.End == 0 or c.Files[I64(l.File)].Name.StartsWith("std/") then None else Some(l);
+        },
+        None => {
+            value: None;
+        }
+    };
+}
+
+fn Open(why: view String) -> Cause {
+    return Cause("depends_on_type", why, "", unknown, -1);
+}
+
+// Lo que podría reservar un método de un trait del que no se sabe el tipo.
+fn Asked(c: view Checker, n: view Node) -> Option<Cause> {
+    return match n {
+        Node.Asked(f) => {
+            let d = c.Fns[f].Decl.Value;
+            value: if Has(types.MaskOf(d.With), Alloc) then None else Some(Open("espera a `{c.Traits[c.TraitFor(f)].Name}.{d.Name.Name}`, y ese trait no lo promete: escríbelo en su firma con `with`"));
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// Una línea por sitio: lo que se dice igual del mismo trozo de código se junta.
+fn Add(out: edit List<Point>, p: view Point) {
+    for i in 0..<out.Len() {
+        if out[i].at == p.at and out[i].calls == p.calls and out[i].cause.kind == p.cause.kind and out[i].origin == p.origin {
+            out[i].sure = if p.sure > out[i].sure then p.sure else out[i].sure;
+            out[i].repeats = out[i].repeats or p.repeats;
+            return;
+        }
+    }
+    edit out.Push(p);
+}
+
+fn Ordered(all: view List<Point>) -> List<Point> {
+    var out = all;
+    edit out.SortBy(fn(p: view Point) -> List<I64> {
+        return [I64(p.at.Start), I64(p.at.End)];
+    });
+    return out;
+}
+
+// Los nombres que pone el compilador, dichos para quien no los escribió.
+fn Pretty(n: view String) -> String {
+    if n.StartsWith("closure#") {
+        return "una closure";
+    }
+    for x in made {
+        if n.StartsWith("{x[0]}<") and n.EndsWith(">") {
+            return "{x[1]} `{n.RemovePrefix("{x[0]}<").RemoveSuffix(">")}`";
+        }
+    }
+    return "`{n}`";
+}
+
+const made: List<List<String>> = comptime [["Close", "el cierre de"], ["Eq", "la comparación de"], ["Cmp", "el orden de"], ["Hash", "el hash de"], ["Format", "el texto de"], ["Print", "el texto de"]];
+
+// Los contratos que cumple quien hace `e`. `no_heap_alloc` solo dice algo si `no_alloc` no vale.
+fn Keeps(e: view U64) -> List<String> {
+    var out: List<String> = [];
+    if e.BitAnd(Alloc + Region) == 0 {
+        edit out.Push("no_alloc");
+    } else if not Has(e, Alloc) {
+        edit out.Push("no_heap_alloc");
+    }
+    if not Has(e, Io) {
+        edit out.Push("no_io");
+    }
+    if not Has(e, Block) {
+        edit out.Push("no_block");
+    }
+    if not Has(e, Suspend) {
+        edit out.Push("no_suspend");
+    }
+    return out;
+}
+
+// Cuenta cada función escrita en el programa. `c` ya está comprobado y sin errores.
+pub fn Report(c: edit Checker) -> List<Cost> with no_io {
+    let m = NewModel(edit c);
+    var out: List<Cost> = [];
+    // Una función genérica se cuenta por su definición: vale para cualquier tipo.
+    var with_: Map<I64, List<Used>> = NewMap();
+    for x in c.Instances.Entries() {
+        var names: List<String> = [];
+        var real = false;
+        for t in x.Key.Args {
+            edit names.Push(c.Name(t));
+            real = real or not IsRegionType(c, t);
+        }
+        if real {
+            let u = Used(text.Join(names, ", "), Has(m.all[x.Value], Alloc));
+            edit with_.EditOr(x.Key.Fn, [], fn(v: edit List<Used>) {
+                edit v.Push(u);
+            });
+        }
+    }
+    for f in 0..<c.Fns.Len() {
+        let i = c.Fns[f];
+        let module = c.Modules[i.Module].Name;
+        if not module.StartsWith("package") or i.Decl.Value.Body.IsNone() {
+            continue;
+        }
+        let file = c.Modules[i.Module].File;
+        let path = module.RemovePrefix("package");
+        let own = i.Decl.Value.Name;
+        var cost = Cost("{if path.IsEmpty() then "" else "{path.RemovePrefix(".")}."}{i.Prefix}{own.Name}", In(file, own.Span), [], [], [], -1, false, []);
+        match i.Decl.Value.With {
+            Some(w) => {
+                for x in w.Items {
+                    edit cost.promised.Push(x.Name);
+                }
+            },
+            None => {}
+        }
+        let k = c.Instances.GetOr(Instance(f, []), -1);
+        if k >= 0 {
+            cost.points = m.Points(c, k);
+            cost.keeps = Keeps(m.all[k]);
+            cost.most = m.most[k];
+            cost.always = m.always[k];
+        } else {
+            if not c.Drafts.Has(Node.Fn(f)) {
+                continue;
+            }
+            let e = m.drafts.GetOr(Node.Fn(f), 0);
+            cost.points = m.GenericPoints(c, f, file);
+            cost.keeps = Keeps(e);
+            cost.most = if Has(e, Alloc) then -1 else 0;
+            var uses = with_.GetOr(f, []);
+            edit uses.SortBy(fn(u: view Used) -> String {
+                return "{u.types_}\n{u.allocates}";
+            });
+            for u in uses {
+                if cost.uses.IsEmpty() or cost.uses[cost.uses.Len() - 1].types_ != u.types_ or cost.uses[cost.uses.Len() - 1].allocates != u.allocates {
+                    edit cost.uses.Push(u);
+                }
+            }
+        }
+        edit out.Push(move cost);
+    }
+    edit out.SortBy(fn(x: view Cost) -> List<I64> {
+        return [I64(x.at.File), I64(x.at.Start)];
+    });
+    return out;
+}
+
+fn IsRegionType(c: view Checker, t: view I64) -> Bool {
+    return match c.Types.All[t] {
+        Ty.Region(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// «llama a `Cargar`, que puede ampliar una lista en app.n:20, y puede repetirse».
+fn Sentence(files: view List<ir.Text>, p: view Point) -> String {
+    var o = "";
+    for n in p.calls {
+        edit o.Append(if n.StartsWith("el ") then "llama al {n.RemovePrefix("el ")}, que " else "llama a {n}, que ");
+    }
+    edit o.Append(if p.cause.sure == estimated or p.sure == estimated then "puede {p.cause.may}" else p.cause.says);
+    match p.origin {
+        Some(at) => {
+            let f = files[I64(at.File)];
+            let line = diag.Line(f.Text, at.Start);
+            edit o.Append(if at.File == p.at.File then ", en la línea {line}" else ", en {f.Name}:{line}");
+        },
+        None => {}
+    }
+    if p.repeats {
+        edit o.Append("; puede repetirse");
+    }
+    return o;
+}
+
+fn Ticks(v: view List<String>) -> String {
+    return "`{text.Join(v, "`, `")}`";
+}
+
+// Solo las que llevan ese texto en su nombre.
+pub fn Matching(costs: view List<Cost>, only: view String) -> List<Cost> with no_io {
+    var out: List<Cost> = [];
+    for c in costs {
+        if c.Name.Contains(only) {
+            edit out.Push(c);
+        }
+    }
+    return out;
+}
+
+// Lo que enseña `nexo check --costs`.
+pub fn Render(files: view List<ir.Text>, costs: view List<Cost>) -> String with no_io {
+    var o = "";
+    var file: U32 = 4294967295;
+    for c in costs {
+        let f = files[I64(c.at.File)];
+        if file != c.at.File {
+            edit o.Append("{if o.IsEmpty() then "" else "\n"}{f.Name}\n");
+            file = c.at.File;
+        }
+        edit o.Append("  {diag.Line(f.Text, c.at.Start)}: `{c.Name}` {Head(c)}\n");
+        for p in c.points {
+            edit o.Append("      {diag.Spot(f.Text, p.at.Start)} {Sentence(files, p)}\n");
+        }
+        var yes: List<String> = [];
+        var no: List<String> = [];
+        for u in c.uses {
+            if u.allocates {
+                edit yes.Push(u.types_);
+            } else {
+                edit no.Push(u.types_);
+            }
+        }
+        if not no.IsEmpty() {
+            edit o.Append("      no reserva con {Ticks(no)}\n");
+        }
+        if not yes.IsEmpty() {
+            edit o.Append("      puede reservar con {Ticks(yes)}\n");
+        }
+        var missing: List<String> = [];
+        for k in c.keeps {
+            if not c.promised.Contains(k) {
+                edit missing.Push(k);
+            }
+        }
+        if not missing.IsEmpty() {
+            edit o.Append("      cumple {Ticks(missing)}\n");
+        }
+    }
+    return o;
+}
+
+fn AnyOf(c: view Cost, sure: view I64) -> Bool {
+    for p in c.points {
+        if p.sure == sure and not IsRegion(p.cause) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn Head(c: view Cost) -> String {
+    let n = c.points.Len();
+    if n == 0 {
+        return "no reserva memoria (comprobado)";
+    }
+    let sites = if n == 1 then "1 sitio" else "{n} sitios";
+    if not c.always and not AnyOf(c, verified) and not AnyOf(c, estimated) {
+        return if AnyOf(c, unknown) then "no se sabe si reserva: depende de {sites}" else "solo ocupa sitio en una región, en {sites}";
+    }
+    let most = if c.most == 1 then "; como mucho 1 reserva por llamada" else if c.most > 0 then "; como mucho {c.most} reservas por llamada" else "";
+    return "{if c.always then "reserva siempre" else "puede reservar"} en {sites}{most}";
+}
+
+fn Place(files: view List<ir.Text>, at: view Loc) -> String {
+    let f = files[I64(at.File)];
+    return "\"file\":{Quote(f.Name)},\"line\":{diag.Line(f.Text, at.Start)},\"column\":{diag.Column(f.Text, at.Start)},\"start\":{at.Start},\"end\":{at.End}";
+}
+
+fn Quoted(v: view List<String>) -> String {
+    var out: List<String> = [];
+    for s in v {
+        edit out.Push(Quote(s));
+    }
+    return "[{text.Join(out, ",")}]";
+}
+
+// Lo mismo, para programas.
+pub fn Json(files: view List<ir.Text>, errors: view List<Diag>, costs: view List<Cost>) -> String with no_io {
+    var all: List<String> = [];
+    for c in costs {
+        var points: List<String> = [];
+        var heap = false;
+        var worst = verified;
+        for p in c.points {
+            heap = heap or not IsRegion(p.cause);
+            worst = if p.sure > worst then p.sure else worst;
+            var calls: List<String> = [];
+            for n in p.calls {
+                edit calls.Push(n.Replace("`", ""));
+            }
+            let origin = match p.origin {
+                Some(at) => {
+                    value: "{{{Place(files, at)}}}";
+                },
+                None => {
+                    value: "null";
+                }
+            };
+            edit points.Push("{{{Place(files, p.at)},\"kind\":{Quote(p.cause.kind)},\"certainty\":{Quote(sures[p.sure])},\"repeats\":{p.repeats},\"calls\":{Quoted(calls)},\"origin\":{origin},\"message\":{Quote(Sentence(files, p))}}}");
+        }
+        var uses: List<String> = [];
+        for u in c.uses {
+            edit uses.Push("{{\"types\":{Quote(u.types_)},\"allocates\":{if u.allocates then "\"maybe\"" else "\"never\""}}}");
+        }
+        let allocates = if not heap then "never" else if c.always then "always" else "maybe";
+        edit all.Push("{{\"name\":{Quote(c.Name)},{Place(files, c.at)},\"allocates\":\"{allocates}\",\"certainty\":\"{sures[if c.always then verified else worst]}\",\"max_allocations\":{if c.most < 0 then "null" else "{c.most}"},\"allocations\":[{text.Join(points, ",")}],\"keeps\":{Quoted(c.keeps)},\"promises\":{Quoted(c.promised)},\"uses\":[{text.Join(uses, ",")}]}}");
+    }
+    return "{{\"errors\":{diag.JsonList(files, errors)},\"functions\":[{text.Join(all, ",")}]}}";
+}

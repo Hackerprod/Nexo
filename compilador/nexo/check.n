@@ -20,6 +20,7 @@ use self.effects.{Node, Promise};
 use self.hooks.{Hook, Hooks, NewHooks};
 
 pub mod collect;
+pub mod cost;
 pub mod lower;
 pub mod own;
 pub mod loans;
@@ -446,6 +447,8 @@ pub struct Checker {
     pub Wanting: List<String>;
     pub Tests: List<Test>;
     pub NotTests: List<NotTest>;
+    // Se va a contar dónde se reserva memoria (`check/cost.n`).
+    pub Counting: Bool;
 }
 
 // Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
@@ -486,7 +489,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], []);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.

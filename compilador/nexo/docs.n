@@ -26,19 +26,7 @@ use std.text;
 const usage: String = comptime "uso: nexo doc [archivo.n, carpeta, std.modulo o dependencia] [Nombre] [--all] [--json]";
 
 // Lo que el lenguaje da sin declararlo en ningún sitio: su firma y qué hace. Se enseña con `std.prelude`.
-const language: List<List<String>> = comptime [
-    ["fn Print<T: Format>(x: view T)", "Escribe el valor y un salto de línea."],
-    ["fn AssertEq<T: PartialEq>(a: view T, b: view T)", "Para el programa si no son iguales, y dice cuánto valen."],
-    ["fn Fail(message: view String)", "Para el programa con ese mensaje. No vuelve."],
-    ["fn Drop<T>(x: move T)", "Cierra o suelta el valor ahora, sin esperar al final del bloque."],
-    ["fn Len<T>(xs: view List<T>) -> I64", "Cuántos elementos hay."],
-    ["fn Push<T>(xs: edit List<T>, x: move T)", "Añade al final."],
-    ["fn Pop<T>(xs: edit List<T>) -> Option<T>", "Quita el último y lo da."],
-    ["fn Swap<T>(xs: edit List<T>, i: view I64, j: view I64)", "Cambia de sitio dos elementos, sin copiarlos."],
-    ["fn Replace<T>(place: edit T, new: move T) -> T", "Pone `new` en su sitio y da lo que había."],
-    ["fn Next<T: Iterator>(it: edit T) -> Option<T.Item>", "El siguiente de un generador o de un `Iterator`."],
-    ["fn HashOf<T: Hash>(x: view T) -> U64", "El número con que se busca en un mapa."]
-];
+const language: List<List<String>> = comptime [["fn Print<T: Format>(x: view T)", "Escribe el valor y un salto de línea."], ["fn AssertEq<T: PartialEq>(a: view T, b: view T)", "Para el programa si no son iguales, y dice cuánto valen."], ["fn Fail(message: view String)", "Para el programa con ese mensaje. No vuelve."], ["fn Drop<T>(x: move T)", "Cierra o suelta el valor ahora, sin esperar al final del bloque."], ["fn Len<T>(xs: view List<T>) -> I64", "Cuántos elementos hay."], ["fn Push<T>(xs: edit List<T>, x: move T)", "Añade al final."], ["fn Pop<T>(xs: edit List<T>) -> Option<T>", "Quita el último y lo da."], ["fn Swap<T>(xs: edit List<T>, i: view I64, j: view I64)", "Cambia de sitio dos elementos, sin copiarlos."], ["fn Replace<T>(place: edit T, new: move T) -> T", "Pone `new` en su sitio y da lo que había."], ["fn Next<T: Iterator>(it: edit T) -> Option<T.Item>", "El siguiente de un generador o de un `Iterator`."], ["fn HashOf<T: Hash>(x: view T) -> U64", "El número con que se busca en un mapa."]];
 
 struct Given {
     name: String;
@@ -312,7 +300,9 @@ fn Library(all: view Bool) -> List<Module> {
             }
         }
     }
-    edit out.SortBy(fn(m: view Module) -> String { return m.name; });
+    edit out.SortBy(fn(m: view Module) -> String {
+        return m.name;
+    });
     for x in prelude {
         var x = x;
         var items: List<Entry> = [];

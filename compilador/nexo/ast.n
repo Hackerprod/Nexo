@@ -1,5 +1,5 @@
 // Árbol sintáctico: el de `ast.rs`. Lo que allí es `Box<T>` es aquí una lista de uno.
-@derive(Format)
+@derive(Format, PartialEq)
 pub struct Span {
     pub Start: U32;
     pub End: U32;
