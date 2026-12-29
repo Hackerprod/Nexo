@@ -111,6 +111,8 @@ struct Walk {
     ups: Bool;
     // Lo que se copia es de una constante: lo viejo se queda.
     still: Bool;
+    // Qué se hace con cada tipo.
+    hows: List<Shared<How>>;
     stills: List<turn.Fixed>;
     // El código, con las funciones que siguen a medias de otra.
     code: Code;
@@ -166,7 +168,12 @@ fn Change(b: edit Live, whole: view Shared<Whole>, c: view Plan, st: edit run.St
             edit seeds.Push(t);
         }
     }
-    var w = Walk(morph.Spread(p.Value, seeds), [], NewMap(), [], [], [], [], [], [], [], [], [], [], [], [], [], NewMap(), NewMap(), NewMap(), 0, false, false, [], whole.Value.Code, b.Crossed);
+    var hows: List<Shared<How>> = [];
+    let same = Shared(Value: How.Same);
+    for t in 0..<p.Value.Types.Len() {
+        edit hows.Push(if c.How.Has(t) then Shared(Value: c.How.GetOr(t, How.Same)) else same);
+    }
+    var w = Walk(morph.Spread(p.Value, seeds), [], NewMap(), [], [], [], [], [], [], [], [], [], [], [], [], [], NewMap(), NewMap(), NewMap(), 0, false, false, move hows, [], whole.Value.Code, b.Crossed);
     match edit w.Whole(b, whole, c, edit st) {
         Ok(_) => {},
         Err(no) => {
@@ -511,12 +518,11 @@ extend Walk {
         if not self.deep[t] {
             return Ok(());
         }
-        let s = w.Shapes;
         match w.Program.Value.Types[t] {
             TyDef.List(e) => {
                 if self.deep[e] {
                     for i in 0..<raw.GetI64(at, 8) {
-                        edit self.See(w, c, e, raw.GetI64(at, 0) + i * s.All[e].Size, slots or not Touched(c, t))?;
+                        edit self.See(w, c, e, raw.GetI64(at, 0) + i * w.Shapes.All[e].Size, slots or not Touched(c, t))?;
                     }
                 }
             },
@@ -530,17 +536,17 @@ extend Walk {
             },
             TyDef.Array(e, n) => {
                 for i in 0..<I64(n) {
-                    edit self.See(w, c, e, at + i * s.All[e].Size, slots)?;
+                    edit self.See(w, c, e, at + i * w.Shapes.All[e].Size, slots)?;
                 }
             },
             TyDef.Struct(_, fields, _) => {
                 for i in 0..<fields.Len() {
-                    edit self.See(w, c, fields[i].Type, at + s.All[t].Offs[0][i], slots)?;
+                    edit self.See(w, c, fields[i].Type, at + w.Shapes.All[t].Offs[0][i], slots)?;
                 }
             },
             TyDef.Closure(_, caps) => {
                 for i in 0..<caps.Len() {
-                    let x = at + s.All[t].Offs[0][i];
+                    let x = at + w.Shapes.All[t].Offs[0][i];
                     if not caps[i].Ref {
                         edit self.See(w, c, caps[i].Type, x, slots)?;
                     } else if raw.GetI64(x, 0) != 0 {
@@ -552,10 +558,10 @@ extend Walk {
                 }
             },
             TyDef.Enum(_, cases, _) => {
-                let v = s.TagOf(t, at);
+                let v = w.Shapes.TagOf(t, at);
                 if v < cases.Len() {
                     for i in 0..<cases[v].Parts.Len() {
-                        edit self.See(w, c, cases[v].Parts[i], at + s.All[t].Offs[v][i], slots)?;
+                        edit self.See(w, c, cases[v].Parts[i], at + w.Shapes.All[t].Offs[v][i], slots)?;
                     }
                 }
             },
@@ -601,44 +607,43 @@ extend Walk {
     }
     // La memoria que tiene dentro un valor que se hace de nuevo: nadie puede estar mirándola.
     fn Deaden(self: edit, w: view Whole, t: view I64, at: view I64) {
-        let s = w.Shapes;
         match w.Program.Value.Types[t] {
             TyDef.List(e) => {
                 let n = raw.GetI64(at, 8);
                 if raw.GetI64(at, 0) != 0 and n > 0 {
-                    edit self.dead.Push(Range(raw.GetI64(at, 0), n * s.All[e].Size));
+                    edit self.dead.Push(Range(raw.GetI64(at, 0), n * w.Shapes.All[e].Size));
                     for i in 0..<n {
-                        edit self.Deaden(w, e, raw.GetI64(at, 0) + i * s.All[e].Size);
+                        edit self.Deaden(w, e, raw.GetI64(at, 0) + i * w.Shapes.All[e].Size);
                     }
                 }
             },
             TyDef.String => {
-                if raw.TextLen(at) > 0 and not s.Empty(w.Program.Value, t, at) {
+                if raw.TextLen(at) > 0 and not w.Shapes.Empty(w.Program.Value, t, at) {
                     edit self.dead.Push(Range(raw.TextData(at), raw.TextLen(at)));
                 }
             },
             TyDef.Array(e, n) => {
                 for i in 0..<I64(n) {
-                    edit self.Deaden(w, e, at + i * s.All[e].Size);
+                    edit self.Deaden(w, e, at + i * w.Shapes.All[e].Size);
                 }
             },
             TyDef.Struct(_, fields, _) => {
                 for i in 0..<fields.Len() {
-                    edit self.Deaden(w, fields[i].Type, at + s.All[t].Offs[0][i]);
+                    edit self.Deaden(w, fields[i].Type, at + w.Shapes.All[t].Offs[0][i]);
                 }
             },
             TyDef.Closure(_, caps) => {
                 for i in 0..<caps.Len() {
                     if not caps[i].Ref {
-                        edit self.Deaden(w, caps[i].Type, at + s.All[t].Offs[0][i]);
+                        edit self.Deaden(w, caps[i].Type, at + w.Shapes.All[t].Offs[0][i]);
                     }
                 }
             },
             TyDef.Enum(_, cases, _) => {
-                let v = s.TagOf(t, at);
+                let v = w.Shapes.TagOf(t, at);
                 if v < cases.Len() {
                     for i in 0..<cases[v].Parts.Len() {
-                        edit self.Deaden(w, cases[v].Parts[i], at + s.All[t].Offs[v][i]);
+                        edit self.Deaden(w, cases[v].Parts[i], at + w.Shapes.All[t].Offs[v][i]);
                     }
                 }
             },
@@ -664,7 +669,6 @@ extend Walk {
         if not self.deep[t] {
             return;
         }
-        let s = w.Shapes;
         match w.Program.Value.Types[t] {
             TyDef.Slice(e) => {
                 if raw.GetI64(at, 8) > 0 {
@@ -673,17 +677,17 @@ extend Walk {
             },
             TyDef.Array(e, n) => {
                 for i in 0..<I64(n) {
-                    edit self.Slots(w, e, at + i * s.All[e].Size);
+                    edit self.Slots(w, e, at + i * w.Shapes.All[e].Size);
                 }
             },
             TyDef.Struct(_, fields, _) => {
                 for i in 0..<fields.Len() {
-                    edit self.Slots(w, fields[i].Type, at + s.All[t].Offs[0][i]);
+                    edit self.Slots(w, fields[i].Type, at + w.Shapes.All[t].Offs[0][i]);
                 }
             },
             TyDef.Closure(_, caps) => {
                 for i in 0..<caps.Len() {
-                    let x = at + s.All[t].Offs[0][i];
+                    let x = at + w.Shapes.All[t].Offs[0][i];
                     if not caps[i].Ref {
                         edit self.Slots(w, caps[i].Type, x);
                     } else if raw.GetI64(x, 0) != 0 {
@@ -692,10 +696,10 @@ extend Walk {
                 }
             },
             TyDef.Enum(_, cases, _) => {
-                let v = s.TagOf(t, at);
+                let v = w.Shapes.TagOf(t, at);
                 if v < cases.Len() {
                     for i in 0..<cases[v].Parts.Len() {
-                        edit self.Slots(w, cases[v].Parts[i], at + s.All[t].Offs[v][i]);
+                        edit self.Slots(w, cases[v].Parts[i], at + w.Shapes.All[t].Offs[v][i]);
                     }
                 }
             },
@@ -707,35 +711,34 @@ extend Walk {
         if not Touched(c, t) {
             return Ok(());
         }
-        let s = whole.Value.Shapes;
         match whole.Value.Program.Value.Types[t] {
             TyDef.List(e) => {
                 for i in 0..<raw.GetI64(at, 8) {
-                    edit self.Strip(whole, c, edit st, e, raw.GetI64(at, 0) + i * s.All[e].Size)?;
+                    edit self.Strip(whole, c, edit st, e, raw.GetI64(at, 0) + i * whole.Value.Shapes.All[e].Size)?;
                 }
             },
             TyDef.Array(e, n) => {
                 for i in 0..<I64(n) {
-                    edit self.Strip(whole, c, edit st, e, at + i * s.All[e].Size)?;
+                    edit self.Strip(whole, c, edit st, e, at + i * whole.Value.Shapes.All[e].Size)?;
                 }
             },
             TyDef.Struct(_, fields, _) => {
                 for i in 0..<fields.Len() {
-                    edit self.Strip(whole, c, edit st, fields[i].Type, at + s.All[t].Offs[0][i])?;
+                    edit self.Strip(whole, c, edit st, fields[i].Type, at + whole.Value.Shapes.All[t].Offs[0][i])?;
                 }
             },
             TyDef.Closure(_, caps) => {
                 for i in 0..<caps.Len() {
                     if not caps[i].Ref {
-                        edit self.Strip(whole, c, edit st, caps[i].Type, at + s.All[t].Offs[0][i])?;
+                        edit self.Strip(whole, c, edit st, caps[i].Type, at + whole.Value.Shapes.All[t].Offs[0][i])?;
                     }
                 }
             },
             TyDef.Enum(_, cases, _) => {
-                let v = s.TagOf(t, at);
+                let v = whole.Value.Shapes.TagOf(t, at);
                 if v < cases.Len() {
                     for i in 0..<cases[v].Parts.Len() {
-                        edit self.Strip(whole, c, edit st, cases[v].Parts[i], at + s.All[t].Offs[v][i])?;
+                        edit self.Strip(whole, c, edit st, cases[v].Parts[i], at + whole.Value.Shapes.All[t].Offs[v][i])?;
                     }
                 }
             },
@@ -781,19 +784,17 @@ extend Walk {
     }
     // El valor de `at` como lo quiere lo nuevo, en `to`, que está a cero. El de antes no se toca.
     fn Turn(self: edit, whole: view Shared<Whole>, c: view Plan, st: edit run.State, t: view I64, at: view I64, to: view I64) -> Result<(), No> {
-        let s = whole.Value.Shapes;
-        let size = s.All[t].Size;
+        let size = whole.Value.Shapes.All[t].Size;
         if not Touched(c, t) {
             raw.Copy(to, at, size);
             edit self.Moved(at, to, size, -1);
             edit self.Slots(whole.Value, t, to);
             return Ok(());
         }
-        let types = whole.Value.Program.Value.Types;
         let n = Now(c, t);
-        let how = c.How.GetOr(t, How.Same);
+        let how = self.hows[t];
         edit self.Moved(at, to, size, t);
-        match how {
+        match how.Value {
             How.No(why) => {
                 return Never(c, t, why);
             },
@@ -808,13 +809,13 @@ extend Walk {
                         return Err(No.Never(morph.Short(c.Old.Value.Names[t]), true, "no se pudo convertir un valor: {why}"));
                     }
                 }
-                if s.All[n].Drop {
+                if whole.Value.Shapes.All[n].Drop {
                     edit self.made.Push(End(n, to, false));
                 }
                 if self.still {
                     return Ok(());
                 }
-                if s.All[t].Drop {
+                if whole.Value.Shapes.All[t].Drop {
                     edit self.ends.Push(End(t, at, false));
                 }
                 if self.Wanted(at, size) {
@@ -827,19 +828,19 @@ extend Walk {
             },
             _ => {}
         }
-        match types[t] {
+        match whole.Value.Program.Value.Types[t] {
             TyDef.List(e) => {
                 let k = raw.GetI64(at, 8);
                 if raw.GetI64(at, 0) == 0 {
                     return Ok(());
                 }
-                let each = s.All[Now(c, e)].Size;
+                let each = whole.Value.Shapes.All[Now(c, e)].Size;
                 raw.PutI64(to, 8, k);
                 raw.PutI64(to, 16, k);
                 if k > 0 {
                     raw.PutI64(to, 0, edit self.New(k * each));
                     for i in 0..<k {
-                        edit self.Turn(whole, c, edit st, e, raw.GetI64(at, 0) + i * s.All[e].Size, raw.GetI64(to, 0) + i * each)?;
+                        edit self.Turn(whole, c, edit st, e, raw.GetI64(at, 0) + i * whole.Value.Shapes.All[e].Size, raw.GetI64(to, 0) + i * each)?;
                     }
                 }
                 if not self.still and raw.GetI64(at, 16) != 0 {
@@ -848,7 +849,7 @@ extend Walk {
             },
             TyDef.Array(e, k) => {
                 for i in 0..<I64(k) {
-                    edit self.Turn(whole, c, edit st, e, at + i * s.All[e].Size, to + i * s.All[Now(c, e)].Size)?;
+                    edit self.Turn(whole, c, edit st, e, at + i * whole.Value.Shapes.All[e].Size, to + i * whole.Value.Shapes.All[Now(c, e)].Size)?;
                 }
             },
             TyDef.Slice(_) => {
@@ -861,7 +862,7 @@ extend Walk {
                 }
                 var named = false;
                 for i in 0..<fields.Len() {
-                    let there = match how {
+                    let there = match how.Value {
                         How.Fields(list, _) => {
                             named = true;
                             value: (list.IndexOf(i)).Or(-1);
@@ -870,11 +871,11 @@ extend Walk {
                             value: i;
                         }
                     };
-                    let x = at + s.All[t].Offs[0][i];
+                    let x = at + whole.Value.Shapes.All[t].Offs[0][i];
                     if there < 0 {
                         edit self.Spare(whole, c, edit st, fields[i].Type, x)?;
                     } else {
-                        edit self.Turn(whole, c, edit st, fields[i].Type, x, to + s.All[n].Offs[0][there])?;
+                        edit self.Turn(whole, c, edit st, fields[i].Type, x, to + whole.Value.Shapes.All[n].Offs[0][there])?;
                     }
                 }
                 if named and not self.still {
@@ -882,7 +883,7 @@ extend Walk {
                 }
             },
             TyDef.Closure(_, caps) => {
-                var fits = match types[n] {
+                var fits = match whole.Value.Program.Value.Types[n] {
                     TyDef.Closure(_, b) => {
                         value: b.Len() == caps.Len();
                     },
@@ -890,7 +891,7 @@ extend Walk {
                         value: false;
                     }
                 };
-                match types[n] {
+                match whole.Value.Program.Value.Types[n] {
                     TyDef.Closure(_, b) => {
                         for i in 0..<caps.Len() {
                             fits = fits and caps[i].Ref == b[i].Ref and Now(c, caps[i].Type) == b[i].Type;
@@ -902,8 +903,8 @@ extend Walk {
                     return Never(c, t, "la guarda una closure que ahora captura otra cosa");
                 }
                 for i in 0..<caps.Len() {
-                    let x = at + s.All[t].Offs[0][i];
-                    let y = to + s.All[n].Offs[0][i];
+                    let x = at + whole.Value.Shapes.All[t].Offs[0][i];
+                    let y = to + whole.Value.Shapes.All[n].Offs[0][i];
                     if caps[i].Ref {
                         raw.PutI64(y, 0, raw.GetI64(x, 0));
                         if raw.GetI64(x, 0) != 0 {
@@ -918,10 +919,10 @@ extend Walk {
                 if close {
                     raw.PutU8(to, 0, raw.GetU8(at, 0));
                 }
-                let v = s.TagOf(t, at);
+                let v = whole.Value.Shapes.TagOf(t, at);
                 var k = v;
                 if v < cases.Len() {
-                    match how {
+                    match how.Value {
                         How.Tags(tags) => {
                             match tags[v] {
                                 Ok(x) => {
@@ -938,14 +939,14 @@ extend Walk {
                 if k != v and not self.still {
                     self.count += 1;
                 }
-                if s.All[n].Wide {
-                    raw.PutU32(to, s.All[n].Tag, k.WrappingU32());
+                if whole.Value.Shapes.All[n].Wide {
+                    raw.PutU32(to, whole.Value.Shapes.All[n].Tag, k.WrappingU32());
                 } else {
-                    raw.PutU8(to, s.All[n].Tag, k.WrappingU8());
+                    raw.PutU8(to, whole.Value.Shapes.All[n].Tag, k.WrappingU8());
                 }
                 if v < cases.Len() {
                     for i in 0..<cases[v].Parts.Len() {
-                        edit self.Turn(whole, c, edit st, cases[v].Parts[i], at + s.All[t].Offs[v][i], to + s.All[n].Offs[k][i])?;
+                        edit self.Turn(whole, c, edit st, cases[v].Parts[i], at + whole.Value.Shapes.All[t].Offs[v][i], to + whole.Value.Shapes.All[n].Offs[k][i])?;
                     }
                 }
             },
@@ -1120,14 +1121,13 @@ extend Walk {
     // Lo que alguien está mirando de una constante. Lo nuevo trae la suya, pero quien está a medias sigue con lo que miraba: una copia, ya
     // convertida, que se queda para siempre, como la constante.
     fn Constants(self: edit, whole: view Shared<Whole>, c: view Plan, st: edit run.State, fixed: view List<turn.Fixed>) -> Result<(), No> {
-        let s = whole.Value.Shapes;
         var held: List<Range> = [];
         for x in fixed {
-            edit held.Push(Range(x.At, x.Count * s.All[x.Type].Size));
+            edit held.Push(Range(x.At, x.Count * whole.Value.Shapes.All[x.Type].Size));
             // Lo que lleva dentro también.
             let before = self.dead.Len();
             for i in 0..<x.Count {
-                edit self.Deaden(whole.Value, x.Type, x.At + i * s.All[x.Type].Size);
+                edit self.Deaden(whole.Value, x.Type, x.At + i * whole.Value.Shapes.All[x.Type].Size);
             }
             while self.dead.Len() > before {
                 match edit self.dead.Pop() {
@@ -1147,11 +1147,11 @@ extend Walk {
             let l = self.loans[i];
             let at = raw.GetI64(l.slot, 0);
             if Touched(c, l.kind) and Within(held, at) {
-                let each = s.All[Now(c, l.kind)].Size;
+                let each = whole.Value.Shapes.All[Now(c, l.kind)].Size;
                 let to = raw.New(l.count * each + 8);
                 raw.Zero(to, l.count * each + 8);
                 for k in 0..<l.count {
-                    edit self.Turn(whole, c, edit st, l.kind, at + k * s.All[l.kind].Size, to + k * each)?;
+                    edit self.Turn(whole, c, edit st, l.kind, at + k * whole.Value.Shapes.All[l.kind].Size, to + k * each)?;
                 }
                 self.loans[i].now = to;
                 edit self.stills.Push(turn.Fixed(to, Now(c, l.kind), l.count));
