@@ -1,0 +1,254 @@
+// Mira los archivos de un programa en marcha y pone en marcha cada cambio.
+use package.diag;
+use package.diag.Quote;
+use package.hot;
+use package.hot.{Next, Unit};
+use package.ir;
+use package.ir.Program;
+use package.load;
+use package.vm.turn.Hot;
+use std.console;
+use std.fs;
+use std.raw;
+use std.shared.Shared;
+use std.text;
+use std.time;
+use extension package.vm.turn.Hot;
+
+// Cómo está un archivo, sin leerlo. `When`: -1, si no está.
+@derive(PartialEq)
+struct Mark {
+    name: String;
+    when: I64;
+    size: I64;
+}
+
+// Por qué no se ha puesto en marcha un cambio: pide reiniciar, y por qué; hay un valor vivo que no se puede convertir: de qué tipo, si es que
+// falló su `Upgrade`, y qué pasa; o ha llegado otro antes.
+pub enum Not {
+    Restart(String),
+    Value(String, Bool, String),
+    Again
+}
+
+struct Watcher {
+    json: Bool;
+    path: String;
+    live: Hot;
+    unit: Unit;
+    // El texto con el que está hecho lo último que se compiló, y cómo estaba cada archivo.
+    texts: List<ir.Text>;
+    seen: List<Mark>;
+}
+
+// Pone en marcha el hilo que mira los archivos de `p`. Sin hilo no hay recarga, y el programa va igual.
+pub fn Start(p: view Shared<Program>, json: view Bool, path: view String, live: view Hot) with unrestricted {
+    Drop(raw.Aside(Watch(p, json, path, live)));
+}
+
+async fn Watch(p: move Shared<Program>, json: view Bool, path: move String, live: move Hot) {
+    // Si cambió entre leerlo y llegar aquí, se verá en la primera vuelta.
+    var seen: List<Mark> = [];
+    let texts = Own(p.Value.Files);
+    for f in texts {
+        edit seen.Push(Mark(f.Name, -2, 0));
+    }
+    var w = Watcher(json, path, live, hot.NewUnit(p), texts, move seen);
+    edit w.Run();
+}
+
+fn Own(files: view List<ir.Text>) -> List<ir.Text> {
+    var out: List<ir.Text> = [];
+    for f in files {
+        if hot.Ours(f.Name) {
+            edit out.Push(f);
+        }
+    }
+    return out;
+}
+
+fn MarkOf(name: view String) -> Mark {
+    return Mark(name, (fs.Modified(name)).Or(-1), (fs.Size(name)).Or(-1));
+}
+
+fn Marks(seen: view List<Mark>) -> List<Mark> {
+    var out: List<Mark> = [];
+    for m in seen {
+        edit out.Push(MarkOf(m.name));
+    }
+    return out;
+}
+
+extend Watcher {
+    fn Say(self: view, status: view String, said: view String, more: view String) {
+        console.PrintError(hot.Note(self.json, status, said, more)).Or(());
+    }
+    fn Run(self: edit) {
+        var rest = 0;
+        var empty = -1;
+        while true {
+            raw.Nap(rest);
+            let start = time.Ticks();
+            let now = Marks(self.seen);
+            // Con miles de archivos, mirarlos no pasa de una parte pequeña del tiempo.
+            let spent = (time.Ticks() - start) / 1000 * 50;
+            rest = if spent > 60000 then spent else 60000;
+            if now == self.seen {
+                continue;
+            }
+            // Un editor puede escribir en varias veces, y un cambio, tocar varios archivos. Uno que falta está a punto de volver.
+            raw.Nap(30000);
+            if now != Marks(self.seen) or Lacks(now) {
+                rest = 10000;
+                continue;
+            }
+            // Uno vacío suele estar a medio guardar: primero se vacía y luego se escribe. Si sigue así un segundo, es que lo quieren así.
+            var half = false;
+            for i in 0..<now.Len() {
+                half = half or (now[i].size == 0 and now[i] != self.seen[i]);
+            }
+            if half {
+                if empty < 0 {
+                    empty = start;
+                }
+                if start - empty < 1000000000 {
+                    rest = 10000;
+                    continue;
+                }
+            }
+            empty = -1;
+            var read: List<ir.Text> = [];
+            for m in now {
+                match fs.ReadText(m.name) {
+                    Ok(t) => {
+                        edit read.Push(ir.Text(m.name, load.Unmarked(t), false));
+                    },
+                    Err(_) => {}
+                }
+            }
+            if read.Len() < now.Len() {
+                continue;
+            }
+            self.seen = now;
+            if SameTexts(read, self.texts) {
+                continue;
+            }
+            self.texts = move read;
+            let new = load.Compile(self.path);
+            match new {
+                Ok(p) => {
+                    self.texts = Own(p.Files);
+                    var marks: List<Mark> = [];
+                    for f in self.texts {
+                        var mark = MarkOf(f.Name);
+                        for m in self.seen {
+                            if m.name == f.Name {
+                                mark = m;
+                            }
+                        }
+                        edit marks.Push(move mark);
+                    }
+                    self.seen = move marks;
+                    edit self.Offer(p);
+                },
+                Err(bad) => {
+                    if not self.json {
+                        for e in bad.Errors {
+                            console.PrintError(diag.Render(bad.Files, e)).Or(());
+                        }
+                    }
+                    self.Say("invalid", "recarga: el programa nuevo tiene errores; sigue en marcha el anterior", ",\"errors\":{diag.JsonList(bad.Files, bad.Errors)}");
+                }
+            }
+        }
+    }
+    fn Offer(self: edit, new: view Program) {
+        let bad = hot.Refusals(self.unit.Files, new.Files);
+        if not bad.IsEmpty() {
+            var fields: List<String> = [];
+            var said = "error[NX-E1701]: este cambio pide reiniciar; sigue en marcha el programa anterior";
+            var all: List<String> = [];
+            for r in bad {
+                if not fields.Contains(r.Field) {
+                    edit fields.Push(r.Field);
+                }
+                edit said.Append("\n  {r.Name}: {r.Text}");
+                edit all.Push("{{\"cause\":{Quote(r.Cause)},\"name\":{Quote(r.Name)},\"message\":{Quote(r.Text)}}}");
+            }
+            edit fields.Sort();
+            self.Say("restart", said, ",\"code\":\"NX-E1701\",\"cause\":{Quote(bad[0].Cause)},\"changed_fields\":{Listed(fields)},\"changes\":[{text.Join(all, ",")}]");
+            return;
+        }
+        let next = hot.Merge(self.unit, new, true);
+        let names = Listed(next.Names);
+        let put = self.Put(next);
+        match put {
+            Ok(n) => {
+                self.unit = next.Unit;
+                let joined = text.Join(next.Names, ", ");
+                if next.Plan.IsSome() {
+                    let how = if n == 0 then "no había valores que convertir" else if n == 1 then "1 valor convertido" else "{n} valores convertidos";
+                    self.Say("applied", "recarga hecha: {joined} ({how})", ",\"functions\":{names},\"converted\":{n}");
+                } else if not next.Changed {
+                    self.Say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", "");
+                } else {
+                    self.Say("applied", "recarga hecha: {joined}", ",\"functions\":{names}");
+                }
+            },
+            Err(Not.Again) => {},
+            Err(Not.Restart(why)) => {
+                self.Say("restart", "recarga: {why}; reinicia el programa", ",\"reason\":{Quote(why)}");
+            },
+            Err(Not.Value(name, up, why)) => {
+                let cause = if up then "upgrade_failed" else "frame_layout_changed";
+                let lead = if up then "" else "hay valores vivos, y no se pueden pasar solos: ";
+                let said = "error[NX-E1701]: este cambio pide reiniciar; sigue en marcha el programa anterior\n  {name}: {lead}{why}";
+                self.Say("restart", said, ",\"code\":\"NX-E1701\",\"cause\":\"{cause}\",\"changed_fields\":[\"frame_layout\"],\"changes\":[{{\"cause\":\"{cause}\",\"name\":{Quote(name)},\"message\":{Quote(why)}}}]");
+            }
+        }
+    }
+    // Da cuántos valores ha convertido.
+    fn Put(self: view, next: view Next) -> Result<I64, Not> {
+        if not next.Unit.Program.Value.Foreign.IsEmpty() {
+            return Err(Not.Restart("ahora usa una librería de C"));
+        }
+        match next.Plan {
+            Some(_) => {
+                return Err(Not.Restart("sin hacer: cambiar valores"));
+            },
+            None => {
+                self.live.Put(next.Unit.Program, next.Unit.Past);
+                return Ok(0);
+            }
+        }
+    }
+}
+
+fn Lacks(all: view List<Mark>) -> Bool {
+    for m in all {
+        if m.when < 0 {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn SameTexts(a: view List<ir.Text>, b: view List<ir.Text>) -> Bool {
+    if a.Len() != b.Len() {
+        return false;
+    }
+    for i in 0..<a.Len() {
+        if a[i].Name != b[i].Name or a[i].Text != b[i].Text {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Listed(names: view List<String>) -> String {
+    var all: List<String> = [];
+    for n in names {
+        edit all.Push(Quote(n));
+    }
+    return "[{text.Join(all, ",")}]";
+}

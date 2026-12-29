@@ -29,6 +29,13 @@ pub fn save(dir: &std::path::Path, text: &str) {
 /// Cómo se ejecuta `p.n` en esa carpeta.
 pub fn start(dir: &std::path::Path) -> Command {
     let nexo = env!("CARGO_BIN_EXE_nexo");
+    // `NEXO_EN_NEXO`: el compilador escrito en Nexo, ya hecho, en lugar de este.
+    if let Some(other) = std::env::var_os("NEXO_EN_NEXO").filter(|_| !NATIVE.get()) {
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut c = Command::new(other);
+        c.args(["ejecutar", "--json", "p.n"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).env("NEXO_STD", here.join("std")).env("NEXO_RT", here.join("rt"));
+        return c;
+    }
     if !NATIVE.get() { let mut c = Command::new(nexo); c.args(["run", "--json", "p.n"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")); return c; }
     // `NEXO_UNIT`: sin optimizar y por partes, como un programa grande.
     let o = Command::new(nexo).args(["build", "p.n", "-o", "p.exe"]).args(std::env::var_os("NEXO_UNIT").map(|_| "--debug")).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).output().unwrap();

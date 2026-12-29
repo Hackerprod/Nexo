@@ -337,6 +337,80 @@ static void nx_spot_offline(void){nx_vm_offline=1;}
 static int64_t nx_spot_left(void){return nx_vm_left.n?nx_vm_left.p[--nx_vm_left.n]:0;}
 static int64_t nx_spot_add(int64_t at,int64_t n){return NX_ADD((nx_i64*)(intptr_t)at,n);}
 static nx_str nx_spot_said(void){return nx_str_new(nx_vm_msg,(nx_i64)strlen(nx_vm_msg));}
+/* ---- Recarga: avisar a los hilos del programa y pararlos ----
+   De cada hilo, `s` es donde el intérprete deja dicho por dónde va; lo primero que hay ahí es el límite de su pila, y ponerlo a cero es llamarlo. */
+static void nx_vm_nap(int us){
+#ifdef _WIN32
+  Sleep((DWORD)((us+999)/1000));
+#else
+  usleep((useconds_t)us);
+#endif
+}
+#ifndef NX_HOT
+NX_STATE void nx_hot_hold(void){
+  do{NX_SHOW(nx_hot_me.still,1);while(NX_SEE(nx_hot_stop)==1)nx_vm_nap(50);NX_SHOW(nx_hot_me.still,0);nx_hot_fence();}while(NX_SEE(nx_hot_stop)==1);
+}
+#endif
+#ifdef NX_USE_task_new
+#define NX_VM_DEAL (&nx_tk)
+#else
+#define NX_VM_DEAL 0
+#endif
+/* Este hilo deja lo suyo en `at`; con 0, ya no hay nada. */
+static void nx_spot_sit(int64_t at){
+  nx_hot_seat* s; nx_gate_close(); for(s=nx_hot_room.first;s&&s!=&nx_hot_me;s=s->next){} nx_gate_open();
+  if(!s)nx_hot_sit(NX_VM_DEAL);
+  nx_hot_rest(); NX_SHOW(nx_hot_me.s,(void*)(intptr_t)at); nx_hot_back();
+}
+static int64_t nx_spot_see(int64_t at){return NX_SEE(*(int64_t*)(intptr_t)at);}
+static void nx_spot_show(int64_t at,int64_t v){NX_SHOW(*(int64_t*)(intptr_t)at,v);nx_hot_fence();}
+static void nx_spot_ring(void){nx_hot_seat* s; nx_hot_fence(); nx_gate_close(); for(s=nx_hot_room.first;s;s=s->next){void* at=NX_SEE(s->s); if(at)NX_SHOW(*(int64_t*)at,0);} nx_gate_open();}
+/* Espera a que estén todos quietos, 30 ms como mucho. Después, pase lo que pase, `nx_spot_go`. */
+static bool nx_spot_stop(void){
+  int t; nx_hot_seat* s; bool yes=false;
+  NX_SHOW(nx_hot_stop,1); nx_spot_ring();
+  for(t=0;t<150&&!yes;t++){
+    yes=NX_READ(&nx_hot_room.coming)==0;
+    nx_gate_close(); for(s=nx_hot_room.first;s;s=s->next)if(!NX_SEE(s->still))yes=false; nx_gate_open();
+    if(!yes)nx_vm_nap(200);
+  }
+  return yes;
+}
+static void nx_spot_go(void){nx_hot_fence();NX_SHOW(nx_hot_stop,0);}
+static bool nx_spot_stopping(void){return NX_SEE(nx_hot_stop)==1;}
+static void nx_spot_hold(void){if(NX_SEE(nx_hot_stop)==1)nx_hot_hold();}
+/* Con todos parados: lo de cada hilo, y los trabajos de todas las tareas. -1: no hay más. */
+static int64_t nx_spot_seat(int64_t i){nx_hot_seat* s=nx_hot_room.first; while(s&&i-->0)s=s->next; return s?(int64_t)(intptr_t)s->s:-1;}
+static int64_t nx_spot_work(int64_t n){
+#ifdef NX_USE_task_new
+  nx_hot_seat* s; nx_i64 i;
+  for(s=nx_hot_room.first;s;s=s->next){nx_deal* d=(nx_deal*)s->tasks; for(i=0;d&&i<d->n;i++)if(d->slots[i].state&&d->slots[i].work&&n--==0)return (int64_t)(intptr_t)d->slots[i].work;}
+#ifdef NX_THREADS
+  for(i=0;i<NX_HOMES;i++){nx_post* p; for(p=nx_homes[i].first;p;p=p->next)if(p->work&&n--==0)return (int64_t)(intptr_t)p->work;}
+#endif
+#endif
+  return -1;
+}
+static void nx_spot_nap(int64_t us){nx_vm_nap((int)us);}
+/* Un hilo que no es del programa hace ese trabajo. Falso: el sistema no da más. */
+#if defined(NX_USE_spot_alone)&&defined(NX_THREADS)
+static void nx_vm_aside(nx_future* b){nx_stack_limit=nx_sp()-NX_STACK_BYTES+NX_STACK_MARGIN;b->run(b);b->drop(b);nx_heap_leave();}
+#ifdef _WIN32
+static DWORD WINAPI nx_vm_apart(LPVOID x){nx_vm_aside((nx_future*)x);return 0;}
+#else
+static void* nx_vm_apart(void* x){sigset_t all;sigfillset(&all);pthread_sigmask(SIG_BLOCK,&all,0);nx_vm_aside((nx_future*)x);return 0;}
+#endif
+static bool nx_spot_alone(int64_t id){
+  nx_task* t=nx_task_slot(id); nx_future* b=t->work; bool ok; t->work=0; nx_task_free(id);
+#ifdef _WIN32
+  {HANDLE h=CreateThread(NULL,NX_STACK_BYTES,nx_vm_apart,b,STACK_SIZE_PARAM_IS_A_RESERVATION,NULL); ok=h!=NULL; if(ok)CloseHandle(h);}
+#else
+  {pthread_attr_t a; pthread_t h; ok=!pthread_attr_init(&a)&&!pthread_attr_setstacksize(&a,NX_STACK_BYTES)&&!pthread_create(&h,&a,nx_vm_apart,b); if(ok)pthread_detach(h);}
+#endif
+  if(!ok)b->drop(b);
+  return ok;
+}
+#endif
 /* Acaba el programa como un fallo de los de un ejecutable. */
 /* Los `n` primeros argumentos son del intérprete, y el programa no los ve. En Windows se leen de la línea entera. */
 #ifdef _WIN32

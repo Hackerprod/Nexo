@@ -73,8 +73,8 @@ struct Pieces {
 }
 
 impl Pieces {
-    /// Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos.
-    fn threads(&self) -> &'static str { if self.externs.contains("nx_task_send") { "#define NX_THREADS\n" } else { "" } }
+    /// Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos; y si es el intérprete, para pararlos (rt/nx_vm.h).
+    fn threads(&self) -> &'static str { if self.externs.contains("nx_spot_hold") { "#define NX_THREADS\n#define NX_VM\n" } else if self.externs.contains("nx_task_send") { "#define NX_THREADS\n" } else { "" } }
     fn define(&mut self, name: String, text: String) { self.types.insert(name, self.type_list.len()); self.type_list.push(text); }
 }
 

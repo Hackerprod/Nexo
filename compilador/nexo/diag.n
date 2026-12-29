@@ -1,4 +1,7 @@
 // Un error de compilación: `src/diag.rs`.
+use package.ir;
+use std.text;
+
 pub struct Diag {
     pub File: U32;
     pub Start: U32;
@@ -115,4 +118,108 @@ pub fn Offer(d: view Diag, n: view String, all: view List<String>) -> Diag with 
         out = if i == 0 then all[0] else "{out}, {all[i]}";
     }
     return d.With("tiene: {out}");
+}
+
+// Dónde está un byte: línea y columna, desde 1, que cuenta letras; y dónde empieza y acaba la línea.
+struct Place {
+    line: I64;
+    column: I64;
+    from: I64;
+    to: I64;
+}
+
+fn PlaceOf(src: view String, at: view U32) -> Place {
+    let n = if I64(at) < src.ByteLen() then I64(at) else src.ByteLen();
+    var out = Place(1, 1, 0, n);
+    for i in 0..<n {
+        if src.ByteAt(i) == 10 {
+            out.line += 1;
+            out.from = i + 1;
+        }
+    }
+    while out.to < src.ByteLen() and src.ByteAt(out.to) != 10 {
+        out.to += 1;
+    }
+    out.column = Letters(src, out.from, n) + 1;
+    return out;
+}
+
+fn Letters(src: view String, from: view I64, to: view I64) -> I64 {
+    var out = 0;
+    for i in from..<to {
+        if src.ByteAt(i) < 128 or src.ByteAt(i) >= 192 {
+            out += 1;
+        }
+    }
+    return out;
+}
+
+// Un error para leerlo: qué pasa, dónde, la línea y cómo arreglarlo.
+pub fn Render(files: view List<ir.Text>, d: view Diag) -> String with no_io {
+    let file = files[I64(d.File)];
+    let at = PlaceOf(file.Text, d.Start);
+    var end = I64(d.Start);
+    while end < I64(d.End) and end < file.Text.ByteLen() and file.Text.ByteAt(end) != 10 {
+        end += 1;
+    }
+    let len = Letters(file.Text, I64(d.Start), end);
+    var line = (file.Text.SliceBytes(at.from, at.to)).Or("");
+    while line.EndsWith("\r") {
+        line = line.RemoveSuffix("\r");
+    }
+    let pad = " ".Repeat("{at.line}".ByteLen());
+    var lead = "";
+    var n = 0;
+    for c in line.Scalars() {
+        n += 1;
+        if n < at.column {
+            edit lead.Append(if c == 9 then "\t" else " ");
+        }
+    }
+    var out = "error[{d.Code}]: {d.Msg}\n  --> {file.Name}:{at.line}:{at.column}\n{pad} |\n{at.line} | {line}\n{pad} | {lead}{"^".Repeat(if len > 1 then len else 1)}\n";
+    match d.Help {
+        Some(h) => {
+            edit out.Append("{pad} = ayuda: {h}\n");
+        },
+        None => {}
+    }
+    return out;
+}
+
+pub fn Json(files: view List<ir.Text>, d: view Diag) -> String with no_io {
+    let at = PlaceOf(files[I64(d.File)].Text, d.Start);
+    let help = match d.Help {
+        Some(h) => {
+            value: Quote(h);
+        },
+        None => {
+            value: "null";
+        }
+    };
+    return "{{\"code\":{Quote(d.Code)},\"message\":{Quote(d.Msg)},\"help\":{help},\"file\":{Quote(files[I64(d.File)].Name)},\"line\":{at.line},\"column\":{at.column},\"start\":{d.Start},\"end\":{d.End}}}";
+}
+
+// Una lista JSON con todos los errores.
+pub fn JsonList(files: view List<ir.Text>, list: view List<Diag>) -> String with no_io {
+    var all: List<String> = [];
+    for d in list {
+        edit all.Push(Json(files, d));
+    }
+    return "[{text.Join(all, ",")}]";
+}
+
+// Entre comillas, como en JSON.
+pub fn Quote(s: view String) -> String with no_io {
+    var out = "\"";
+    for c in s.Scalars() {
+        if c == 34 or c == 92 {
+            edit out.Append("\\");
+        }
+        if c < 32 {
+            edit out.Append(if c == 10 then "\\n" else if c == 13 then "\\r" else if c == 9 then "\\t" else "\\u00{c / 16}{("0123456789abcdef".SliceBytes(c % 16, c % 16 + 1)).Or("")}");
+        } else {
+            edit out.Append((text.FromScalars([c])).Or(""));
+        }
+    }
+    return "{out}\"";
 }

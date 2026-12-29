@@ -1,9 +1,12 @@
 // El intérprete: `nexo run`. Cada función pasa a instrucciones planas (`flat.n`) que trabajan sobre memoria de verdad, con la misma forma que en un
 // ejecutable, y `run.n` las ejecuta. `shape.n` copia, suelta, compara y escribe valores mirando su tipo.
-mod flat;
-mod run;
-mod shape;
+pub mod empty;
+pub mod flat;
+pub mod run;
+pub mod shape;
+pub mod turn;
 use super.ir;
+use std.shared.Shared;
 use super.ir.{Bin, Loc, Program, TyDef};
 
 // Una llamada ocupa un trozo de la pila: esta cabecera y sus locales. En la cabecera: por dónde sigue quien llamó, su trozo, dónde quiere el
@@ -148,6 +151,8 @@ pub enum Op {
     TextLen(I32, I32),
     Extern(I32, I32, I32),
     Fault(I32),
+    // Un principio de bucle de una función que ya tiene otra (recarga): cuál de `Code.Looks`.
+    Look(I32),
     // Lo que todavía no está hecho.
     Missing(I32)
 }
@@ -166,9 +171,25 @@ pub struct Made {
     // Su trozo está aparte, y cuánto ocupa con los argumentos de a quien llame.
     pub Far: Bool;
     pub Whole: I64;
-    // Dónde deja su resultado una `async`, y quién suelta su trozo.
+    // Dónde deja su resultado una `async`, y quién suelta su trozo: la función de la IR, o -2 menos cuál de `Code.Funcs`.
     pub Result: I64;
     pub Closer: I64;
+    // Qué función de la IR es, y dónde empieza lo suyo en `Code.Starts`.
+    pub Func: I64;
+    pub First: I64;
+    // Una que sigue a medias de otra: los locales que se quedan donde estaban, y aquí solo está dónde.
+    pub Kept: List<Bool>;
+    // Por dónde se entró en ella, y qué locales tenían valor.
+    pub Into: I64;
+    pub Given: List<Bool>;
+}
+
+// Un principio de bucle donde se mira si hay otra función: de cuál es, dónde en la IR y en las instrucciones, y dónde está la que había ahí.
+pub struct Look {
+    pub Made: I64;
+    pub Head: I64;
+    pub At: I64;
+    pub Area: I64;
 }
 
 // El programa entero, traducido.
@@ -182,9 +203,14 @@ pub struct Code {
     pub Spot: I64;
     // A quién llama el runtime para soltar el trabajo de una función `async`.
     pub Late: I64;
+    // De cada función, dónde empieza cada instrucción de la IR, y al final, dónde acaba.
+    pub Starts: List<I32>;
+    // De cada función de la IR, cuál es aquí.
+    pub Of: List<I64>;
+    pub Looks: List<Look>;
 }
 
-pub fn Start(p: move Program) -> Result<(), String> with unrestricted {
-    let code = flat.Translate(p);
-    return run.Start(move p, move code);
+// Ejecuta un programa. Con `hot`, sus cambios los trae quien los tenga (`turn.n`).
+pub fn Start(whole: view Shared<turn.Whole>, hot: view Option<turn.Hot>) -> Result<(), String> with unrestricted {
+    return run.Start(whole, hot);
 }

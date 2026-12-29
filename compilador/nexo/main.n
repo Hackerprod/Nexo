@@ -6,7 +6,7 @@
 //   comprobar LISTA   de cada línea `programa<tabulador>destino`: el programa ya comprobado, o sus errores
 //   mirar PROGRAMA   solo sus errores
 //   compilar PROGRAMA   su C, entero
-//   ejecutar PROGRAMA   lo ejecuta
+//   ejecutar [--no-hot] [--json] PROGRAMA   lo ejecuta, y si no se dice que no, con sus cambios según se guardan
 //   recarga LISTA   de cada línea `programa<tabulador>texto<tabulador>texto<tabulador>…<tabulador>destino`: qué pasa al cambiar en marcha cada texto por el siguiente
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
@@ -23,6 +23,7 @@ mod ir;
 mod ir_read;
 mod ir_write;
 mod lex;
+mod load;
 mod naming;
 mod parse;
 mod project;
@@ -31,6 +32,7 @@ mod types;
 mod vm;
 mod wide;
 use std.cli;
+use std.console.PrintError;
 use std.env;
 use std.fs;
 use std.raw;
@@ -109,24 +111,49 @@ fn Main() {
         return;
     }
     if args[0] == "ejecutar" {
-        match Checked(args[1]) {
+        // Las opciones van delante del programa: detrás, son suyas.
+        var n = 1;
+        var fixed = false;
+        var json = false;
+        while n < args.Len() and args[n].StartsWith("--") {
+            fixed = fixed or args[n] == "--no-hot";
+            json = json or args[n] == "--json";
+            n += 1;
+        }
+        if n == args.Len() {
+            Print("falta el programa");
+            return;
+        }
+        match load.Compile(args[n]) {
             Ok(move p) => {
-                raw.Args(2);
-                match vm.Start(move p) {
+                raw.Args(n + 1);
+                let whole = vm.turn.NewWhole(Shared(Value: move p));
+                let live: Option<vm.turn.Hot> = if fixed then None else Some(vm.turn.NewHot(whole, json));
+                match live {
+                    Some(h) => {
+                        hot.watch.Start(whole.Value.Program, json, args[n], h);
+                    },
+                    None => {}
+                }
+                match vm.Start(whole, live) {
                     Ok(_) => {},
                     Err(e) => {
                         Print(e);
                     }
                 }
             },
-            Err(e) => {
-                Print(e);
+            Err(bad) => {
+                for e in bad.Errors {
+                    PrintError(diag.Render(bad.Files, e)).Or(());
+                }
+                PrintError(if bad.Errors.Len() == 1 then "1 error" else "{bad.Errors.Len()} errores").Or(());
+                raw.Quit("", 1);
             }
         }
         return;
     }
     if args[0] == "fmt" {
-        match fmt.Format(0, Unmarked((fs.ReadText(args[1])).Or(""))) {
+        match fmt.Format(0, load.Unmarked((fs.ReadText(args[1])).Or(""))) {
             Ok(t) => {
                 Print((t.SliceBytes(0, t.ByteLen() - 1)).Or(""));
             },
@@ -140,52 +167,32 @@ fn Main() {
         return;
     }
     for path in ((fs.ReadText(args[1])).Or("")).Lines() {
-        let text = All(Unmarked((fs.ReadText(path)).Or("")));
+        let text = All(load.Unmarked((fs.ReadText(path)).Or("")));
         if args[0] == "volcar" {
             Print("=== {path}\n{text}");
         }
     }
 }
 
-const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "atomic", "cli", "console", "core", "env", "fs", "http", "json", "log", "map", "math", "mem", "memory", "net", "parse", "persistent", "process", "random", "raw", "reload", "shared", "table", "task", "test", "text", "time", "tls"];
-
 // La IR del programa, con sus constantes calculadas, o sus errores.
 fn Checked(path: view String) -> Result<ir.Program, String> {
     return CheckedAs(path, path);
 }
 
-// Lo mismo con el texto de otro archivo.
 fn CheckedAs(path: view String, text: view String) -> Result<ir.Program, String> {
-    var std: List<check.Source> = [];
-    for n in library {
-        // Solo del propio compilador: para los demás no existe.
-        if n == "raw" and (env.Get("NEXO_INTERNO")).IsNone() {
-            continue;
-        }
-        edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or("")));
-    }
-    var c = check.New(move std);
-    match edit c.Run(path, (fs.ReadText(text)).Or("")) {
-        Ok(_) => {},
-        Err(move e) => {
-            edit c.Fail(move e);
-        }
-    }
-    var out = dump.Out("", false);
-    match check.finish.Whole(edit c) {
+    match load.CompileAs(path, text) {
         Ok(move p) => {
-            var made = move p;
-            let bad = constants.Evaluate(edit made, check.finish.Constants(c));
-            if bad.IsEmpty() {
-                return Ok(move made);
-            }
-            Tell(c, bad, edit out);
+            return Ok(move p);
         },
         Err(bad) => {
-            Tell(c, bad, edit out);
+            var out = dump.Out("", false);
+            for e in bad.Errors {
+                edit out.Text.Append("{bad.Files[I64(e.File)].Name} ");
+                edit out.Diag(e);
+            }
+            return Err(out.Text);
         }
     }
-    return Err(out.Text);
 }
 
 // Lo que pasa al cambiar en marcha un programa por el siguiente, uno detrás de otro: el primero es su nombre, y el último, dónde va esto.
@@ -251,13 +258,6 @@ fn Without(code: view String) -> String {
     return code.Replace(Core(), "").Replace(Rest(), "");
 }
 
-fn Tell(c: view check.Checker, bad: view List<diag.Diag>, out: edit dump.Out) {
-    for e in bad {
-        edit out.Text.Append("{c.Files[I64(e.File)].Name} ");
-        edit out.Diag(e);
-    }
-}
-
 fn Core() -> String {
     return "{Runtime("core")}{Runtime("raw")}";
 }
@@ -268,12 +268,6 @@ fn Rest() -> String {
 
 fn Runtime(name: view String) -> String {
     return (fs.ReadText("{(env.Get("NEXO_RT")).Or("rt")}/nx_{name}.h")).Or("");
-}
-
-// La marca que ponen algunos editores de Windows al guardar en UTF-8 no es parte del texto.
-fn Unmarked(s: view String) -> String {
-    let marked = s.ByteLen() > 2 and s.ByteAt(0) == 239 and s.ByteAt(1) == 187 and s.ByteAt(2) == 191;
-    return if marked then (s.SliceBytes(3, s.ByteLen())).Or("") else s;
 }
 
 fn All(src: view String) -> String {

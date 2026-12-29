@@ -2,6 +2,8 @@
 // ya tiene otra. Es lo de `src/hot.rs`, que lo explica entero; `hot/morph.n` es `src/morph.rs`, los tipos que cambian.
 pub mod morph;
 pub mod tell;
+pub mod watch;
+use package.diag.Quote;
 use super.ast;
 use super.ast.{AdtBody, Decl, FnDecl, Type};
 use super.check;
@@ -1627,6 +1629,16 @@ pub fn Loops(f: view Func) -> List<Loop> with no_io {
     return out;
 }
 
+// ¿Pasa por ahí un bucle de `f`? Entonces, si cambia, podrá seguir en la nueva.
+pub fn Around(f: view Func, pc: view I64) -> Bool with no_io {
+    for l in Loops(f) {
+        if l.From <= pc and pc <= l.To {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Qué locales se leen, desde un sitio, antes de escribirse, y cuáles solo se sueltan.
 pub struct Needs {
     pub Reads: List<Bool>;
@@ -2141,28 +2153,13 @@ pub fn Seen(f: view Func, funcs: view List<I64>) -> Func with no_io {
     return out;
 }
 
-// Entre comillas, como en JSON.
-fn Quote(s: view String) -> String {
-    var out = "\"";
-    for c in s.Scalars() {
-        if c == 34 or c == 92 {
-            edit out.Append("\\");
-        }
-        if c < 32 {
-            edit out.Append(if c == 10 then "\\n" else if c == 13 then "\\r" else if c == 9 then "\\t" else "\\u00{c / 16}{("0123456789abcdef".SliceBytes(c % 16, c % 16 + 1)).Or("")}");
-        } else {
-            edit out.Append((text.FromScalars([c])).Or(""));
-        }
-    }
-    return "{out}\"";
-}
-
 // Una función en marcha sigue como estaba.
 pub fn Kept(json: view Bool, name: view String, why: view String) -> String with no_io {
     let who = if name.StartsWith("closure#") then "una closure" else name;
-    let said = "recarga: `{who}` está en marcha y sigue con su código de antes hasta que acabe: {why}";
-    if not json {
-        return said;
-    }
-    return "{{\"reload\":\"kept\",\"message\":{Quote(said)},\"function\":{Quote(who)},\"reason\":{Quote(why)}}}";
+    return Note(json, "kept", "recarga: `{who}` está en marcha y sigue con su código de antes hasta que acabe: {why}", ",\"function\":{Quote(who)},\"reason\":{Quote(why)}");
+}
+
+// Un aviso: una frase, o una línea de JSON, con `more` detrás.
+pub fn Note(json: view Bool, status: view String, said: view String, more: view String) -> String with no_io {
+    return if json then "{{\"reload\":{Quote(status)},\"message\":{Quote(said)}{more}}}" else said;
 }

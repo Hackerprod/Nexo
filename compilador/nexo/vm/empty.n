@@ -1,0 +1,61 @@
+// ¿Le queda a un valor algo que soltar? Uno que ya se ha dado a otro está a cero, o lo están todas sus partes.
+use package.ir.{Program, TyDef};
+use package.vm.shape.Shapes;
+use std.raw;
+use extension package.vm.shape.Shapes;
+
+extend Shapes {
+    pub fn Empty(self: view, p: view Program, t: view I64, at: view I64) -> Bool with unrestricted {
+        if not self.All[t].Drop {
+            return true;
+        }
+        if self.All[t].Close {
+            return raw.GetU8(at, 0) == 0;
+        }
+        match p.Types[t] {
+            TyDef.List(_) or TyDef.Raw(_) or TyDef.Shared(_) or TyDef.Common(_) or TyDef.Held(_) or TyDef.Future(_) or TyDef.Gen(_, _) or TyDef.Region or TyDef.Resource(_) => {
+                return raw.GetI64(at, 0) == 0;
+            },
+            TyDef.String => {
+                // Corto o sin dueño: nada que soltar.
+                return raw.GetI64(at, 16) <= 0;
+            },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    if not self.Empty(p, e, at + i * self.All[e].Size) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    if not self.Empty(p, fields[i].Type, at + self.All[t].Offs[0][i]) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            TyDef.Closure(_, caps) => {
+                for i in 0..<caps.Len() {
+                    if not caps[i].Ref and not self.Empty(p, caps[i].Type, at + self.All[t].Offs[0][i]) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = self.TagOf(t, at);
+                for i in 0..<cases[v].Parts.Len() {
+                    if not self.Empty(p, cases[v].Parts[i], at + self.All[t].Offs[v][i]) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+}

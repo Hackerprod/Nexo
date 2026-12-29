@@ -128,6 +128,11 @@ pub struct Gen {
     pub RootsOf: I64;
 }
 
+// Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos; y si es el intérprete, para pararlos (rt/nx_vm.h).
+pub fn Threads(externs: view List<String>) -> String with no_io {
+    return if externs.Contains("nx_spot_hold") then "#define NX_THREADS\n#define NX_VM\n" else if externs.Contains("nx_task_send") then "#define NX_THREADS\n" else "";
+}
+
 // De `nx_vm.h`: lo que solo está si alguien lo pide.
 const always: List<String> = comptime ["nx_app_interrupt", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
 
@@ -150,10 +155,7 @@ fn Write(p: view Program, core: view String, rest: view String, runtime: view St
     } else {
         edit out.Append(q.Files);
     }
-    // Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos.
-    if q.Externs.Contains("nx_task_send") {
-        edit out.Append("#define NX_THREADS\n");
-    }
+    edit out.Append(Threads(q.Externs));
     edit out.Append(core);
     edit out.Append("static NX_LOCAL nx_u64 nx_caller;\n");
     match plan {

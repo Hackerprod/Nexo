@@ -37,7 +37,8 @@
 #include <string.h>
 #include <math.h>
 #include <float.h>
-#ifdef NX_HOT /* recarga en caliente: rt/nx_hot.h */
+/* Recarga en caliente: rt/nx_hot.h. El intérprete (rt/nx_vm.h) para a los hilos de su programa con lo mismo. */
+#if defined(NX_HOT) || defined(NX_VM)
 /* Un sitio del código por el que se pasa a la función nueva: dónde está, y cómo se sigue en ella desde un bucle. */
 typedef struct nx_hot_slot { void* volatile to; void* (*volatile way)(int h, void** z, void* s, struct nx_hot_slot* k); } nx_hot_slot;
 /* Una llamada que puede tardar, mientras dura: de qué sitio y en qué punto, y dónde están los locales de quien la hace (H3). Si al volver hay `go`, se
@@ -249,7 +250,7 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #endif
 
 /* Recarga: mientras se espera a algo de fuera, se puede cambiar un tipo; al volver, si se está haciendo, se espera a que acabe. */
-#ifdef NX_HOT
+#if defined(NX_HOT) || defined(NX_VM)
 #if defined(_MSC_VER) && !defined(__clang__)
 #define nx_hot_fence() _mm_mfence()
 #else

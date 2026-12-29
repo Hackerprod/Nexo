@@ -530,7 +530,7 @@ extend Session {
         }
 
         // Con valores que convertir, un fallo no puede ir a parar al programa: lo que se puede, va aquí.
-        var out = "{guest}{if changes then "#define NX_ALIVE\n" else ""}{if threads then "#define NX_THREADS\n" else ""}static const char* const* nx_files;\n";
+        var out = "{guest}{if changes then "#define NX_ALIVE\n" else ""}{cgen.Threads(q.Externs)}static const char* const* nx_files;\n";
         edit out.Append(self.runtime.Core);
         edit out.Append(caller);
         if not own.IsEmpty() {

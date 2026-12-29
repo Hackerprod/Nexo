@@ -1,10 +1,14 @@
 // Ejecuta las instrucciones planas de un programa.
 use package.eval;
+use package.hot;
+use package.hot.Pair;
 use package.ir;
 use package.ir.{Loc, Program, TyDef};
 use package.vm;
 use package.vm.{Code, Made, Op};
 use package.vm.shape;
+use package.vm.turn;
+use package.vm.turn.{Hot, Whole};
 use std.math;
 use std.raw;
 use std.shared.Shared;
@@ -21,41 +25,53 @@ struct State {
     end: I64;
     limit: I64;
     whole: Shared<Whole>;
+    // Lo que miran otros hilos, por palabras: el límite de la pila, que a cero es una llamada; por dónde va esto mientras espera a algo de
+    // fuera, que son su trozo y la siguiente instrucción; si es un principio de bucle; y si le han cambiado el sitio.
+    word: I64;
+    // Los cambios que lleva vistos, y qué funciones no eran ya la última.
+    hot: Option<Hot>;
+    turn: I64;
+    past: List<I64>;
+    // Cuántas ejecuciones hay unas dentro de otras: solo la de fuera pasa al código nuevo. Por qué ha parado, y en qué bucle.
+    depth: I64;
+    why: Why;
+    look: I64;
+    // En qué bucles ya se sabe que no se puede: con cuántos cambios, y cuántas vueltas van.
+    stuck: List<I64>;
+    laps: List<I64>;
 }
 
-// Lo que no cambia mientras se ejecuta: lo miran todos los hilos del programa.
-pub struct Whole {
-    program: Program;
-    code: Code;
-    shapes: shape.Shapes;
+@derive(PartialEq)
+enum Why {
+    Done,
+    Called,
+    Loop
 }
 
-pub fn Start(given: move Program, made: move Code) -> Result<(), String> with unrestricted {
-    let forms = shape.Of(given);
-    let whole = Shared(Value: Whole(move given, move made, move forms));
-    return FromMain(whole.Value.program, whole.Value.code, whole.Value.shapes, whole);
-}
-
-fn FromMain(p: view Program, code: view Code, shapes: view shape.Shapes, whole: view Shared<Whole>) -> Result<(), String> {
-    var st = NewState(whole);
+pub fn Start(whole: view Shared<Whole>, hot: view Option<Hot>) -> Result<(), String> with unrestricted {
+    var st = NewState(whole, hot);
     let base = st.base;
-    let ret = p.Funcs[p.Main].Ret;
-    let result = raw.New(shapes.All[ret].Size + 8);
-    match Nested(p, code, shapes, edit st, p.Main, [], result, base) {
+    let first = whole.Value.Program;
+    let result = raw.New(whole.Value.Shapes.All[first.Value.Funcs[first.Value.Main].Ret].Size + 8);
+    match Nested(whole, edit st, first.Value.Main, [], result, base) {
         Ok(_) => {},
         Err(e) => {
             raw.Quit(if e.StartsWith("fallo: ") then e else "fallo: {e}", 101);
         }
     }
+    let now = st.whole;
+    let p = now.Value.Program.Value;
+    let main = Today(st.past, p.Main);
+    let ret = p.Funcs[main].Ret;
     match p.Types[ret] {
         TyDef.Enum(_, cases, _) => {
-            if shapes.TagOf(ret, result) == 0 {
+            if now.Value.Shapes.TagOf(ret, result) == 0 {
                 raw.Quit("", 0);
             }
             var text = "error: ";
             if not cases[1].Parts.IsEmpty() {
                 let t = cases[1].Parts[0];
-                let at = result + shapes.All[ret].Offs[1][0];
+                let at = result + now.Value.Shapes.All[ret].Offs[1][0];
                 match p.Types[t] {
                     TyDef.Int(ir.IntKind.I64) => {
                         // Un código de la biblioteca se escribe con su explicación.
@@ -65,7 +81,7 @@ fn FromMain(p: view Program, code: view Code, shapes: view shape.Shapes, whole: 
                             raw.Quit("", raw.GetI64(base, 8));
                         }
                         let said = raw.New(24);
-                        match Nested(p, code, shapes, edit st, p.Report, [raw.GetI64(at, 0)], said, base) {
+                        match Nested(now, edit st, now.Value.Code.Of[Today(st.past, p.Report)], [raw.GetI64(at, 0)], said, base) {
                             Ok(_) => {
                                 edit text.Append(raw.Text(said));
                             },
@@ -75,7 +91,7 @@ fn FromMain(p: view Program, code: view Code, shapes: view shape.Shapes, whole: 
                         }
                     },
                     _ => {
-                        shapes.Show(p, t, at, edit text);
+                        now.Value.Shapes.Show(p, t, at, edit text);
                     }
                 }
             }
@@ -87,9 +103,14 @@ fn FromMain(p: view Program, code: view Code, shapes: view shape.Shapes, whole: 
     return Ok(());
 }
 
+// La función que hay ahora en lugar de `f`.
+fn Today(past: view List<I64>, f: view I64) -> I64 {
+    return if f < past.Len() and past[f] >= 0 then past[f] else f;
+}
+
 // Ejecuta una función entera, con sus argumentos de una palabra, en la pila libre desde `top`.
-fn Nested(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, f: view I64, args: view List<I64>, to: view I64, top: view I64) -> Result<(), String> {
-    let made = code.Funcs[f];
+fn Nested(whole: view Shared<Whole>, st: edit State, f: view I64, args: view List<I64>, to: view I64, top: view I64) -> Result<(), String> {
+    let made = whole.Value.Code.Funcs[f];
     if not Fits(edit st, top + made.Size) {
         return Err("se agotó la pila de llamadas");
     }
@@ -99,32 +120,238 @@ fn Nested(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit 
     if made.ZeroLen > 0 {
         raw.Zero(top + made.ZeroAt, made.ZeroLen);
     }
-    let there = p.Laid(f);
+    let there = whole.Value.Program.Value.Laid(made.Func);
     for i in 0..<args.Len() {
         raw.PutI64(top, there[i], args[i]);
     }
-    var at = made.Entry;
-    var fp = top;
-    return match Run(p, code.Ops, code, shapes, edit st, edit at, edit fp) {
-        Ok(_) => {
-            value: Ok(());
-        },
-        Err(msg) => {
-            value: Err(Said(p, code, msg, at, fp));
+    return Drive(edit st, made.Entry, top);
+}
+
+// Sigue por `at`, en el trozo `fp`, hasta que acabe quien empezó.
+fn Drive(st: edit State, at: view I64, fp: view I64) -> Result<(), String> {
+    var at = at;
+    var fp = fp;
+    st.depth += 1;
+    while true {
+        let whole = st.whole;
+        st.why = Why.Done;
+        match Run(whole.Value.Program.Value, whole.Value.Code.Ops, whole.Value.Code, whole.Value.Shapes, edit st, edit at, edit fp) {
+            Ok(_) => {},
+            Err(msg) => {
+                st.depth -= 1;
+                return Err(Said(whole.Value.Program.Value, whole.Value.Code, msg, at, fp));
+            }
         }
-    };
+        if st.why == Why.Done {
+            st.depth -= 1;
+            return Ok(());
+        }
+        if st.why == Why.Loop {
+            Cross(edit st, edit at, edit fp);
+        } else {
+            Renew(edit st, edit at, edit fp);
+        }
+    }
+    return Ok(());
+}
+
+// ---- Recarga ----
+
+// A este hilo le han llamado: hay código nuevo, o hay que parar mientras se cambian valores.
+fn Renew(st: edit State, at: edit I64, fp: edit I64) {
+    let live = st.hot;
+    match live {
+        Some(h) => {
+            let turns = h.Turn;
+            while true {
+                if raw.Stopping() {
+                    raw.PutI64(st.word, 8, fp);
+                    raw.PutI64(st.word, 16, at);
+                    raw.PutI64(st.word, 24, if st.why == Why.Loop then 1 else 0);
+                    raw.Hold();
+                    raw.PutI64(st.word, 24, 0);
+                }
+                if raw.GetI64(st.word, 32) != 0 {
+                    fp = raw.GetI64(st.word, 8);
+                    at = raw.GetI64(st.word, 16);
+                    raw.PutI64(st.word, 32, 0);
+                }
+                if raw.See(h.Turn) != st.turn {
+                    let before = st.past;
+                    with h.Live.Lock() as b {
+                        Adopt(edit st, turns, b);
+                        // Lo que está a medias fuera de un bucle acaba con su código. Los bucles lo intentan en su próxima vuelta, y lo que
+                        // llama un bucle acaba antes que él.
+                        for x in Calls(b.Whole.Value, at, fp) {
+                            let f = b.Whole.Value.Code.Funcs[x.Old].Func;
+                            if hot.Around(b.Whole.Value.Program.Value.Funcs[f], x.New) {
+                                break;
+                            }
+                            if b.Past[f] >= 0 and (f >= before.Len() or before[f] < 0) {
+                                edit b.Keeps(f, if f == b.Whole.Value.Program.Value.Main then "no está en un bucle, y nadie la va a llamar otra vez" else "no está en un bucle");
+                            }
+                        }
+                    }
+                }
+                raw.Show(st.word, st.end);
+                if not raw.Stopping() and raw.See(h.Turn) == st.turn {
+                    return;
+                }
+            }
+        },
+        None => {
+            raw.Show(st.word, st.end);
+        }
+    }
+}
+
+// Este hilo sigue con el código que hay ahora.
+fn Adopt(st: edit State, turns: view I64, b: view turn.Live) {
+    st.whole = b.Whole;
+    st.turn = raw.See(turns);
+    st.past = b.Past;
+    while st.fixed.Len() < b.Whole.Value.Code.Funcs.Len() {
+        edit st.fixed.Push(0);
+    }
+    while st.stuck.Len() < b.Whole.Value.Code.Looks.Len() {
+        edit st.stuck.Push(-1);
+        edit st.laps.Push(0);
+    }
+}
+
+// Lo que hay a medias en este hilo, de fuera adentro: cuál de `Code.Funcs`, y por qué instrucción de la IR va.
+fn Calls(w: view Whole, at: view I64, fp: view I64) -> List<Pair> {
+    var out: List<Pair> = [];
+    var pc = at;
+    var f = fp;
+    while pc >= 0 {
+        let m = raw.GetI64(f, 24);
+        edit out.Push(Pair(m, turn.Which(w, m, if out.IsEmpty() then pc else pc - 1)));
+        pc = raw.GetI64(f, 0);
+        f = raw.GetI64(f, 8);
+    }
+    edit out.Reverse();
+    return out;
+}
+
+// Empieza una vuelta de un bucle de una función que ya tiene otra: sigue en el mismo sitio de la nueva, si puede.
+fn Cross(st: edit State, at: edit I64, fp: edit I64) {
+    let i = st.look;
+    var way: Option<turn.Step> = None;
+    let live = st.hot;
+    match live {
+        Some(h) => {
+            let turns = h.Turn;
+            with h.Live.Lock() as b {
+                if st.stuck[i] != raw.See(h.Turn) {
+                    let f = b.Whole.Value.Code.Funcs[b.Whole.Value.Code.Looks[i].Made].Func;
+                    let func = b.Whole.Value.Program.Value.Funcs[f];
+                    if func.Item >= 0 and func.Result < 0 {
+                        // Un generador casi siempre acaba enseguida, y el siguiente ya es de los nuevos.
+                        st.laps[i] += 1;
+                        if st.laps[i] == 100 {
+                            edit b.Keeps(f, "un generador a medias acaba como empezó");
+                            st.stuck[i] = raw.See(h.Turn);
+                        }
+                    } else {
+                        match edit b.Enter(i, fp) {
+                            Ok(x) => {
+                                way = Some(x);
+                            },
+                            Err(_) => {
+                                st.stuck[i] = raw.See(h.Turn);
+                            }
+                        }
+                    }
+                }
+                Adopt(edit st, turns, b);
+            }
+        },
+        None => {}
+    }
+    let whole = st.whole;
+    match way {
+        Some(x) => {
+            let made = whole.Value.Code.Funcs[x.Made];
+            let top = Top(whole.Value.Code, fp);
+            if whole.Value.Program.Value.Funcs[made.Func].Result >= 0 {
+                // Quien tenía el trozo de antes lo sigue teniendo: lleva al nuevo, que está aparte.
+                let s = raw.New(vm.Lead + made.Whole + 16);
+                raw.Zero(s, vm.Lead);
+                raw.PutI64(s, 8, whole.Value.Code.Late);
+                turn.Lay(whole.Value, x, fp, s + vm.Lead, top);
+                raw.PutI64(fp, 32, s);
+                raw.PutI64(fp, 40, -2);
+                fp = s + vm.Lead;
+            } else {
+                let end = top + (made.Whole + 15) / 16 * 16;
+                if not Fits(edit st, end) {
+                    at = whole.Value.Code.Looks[i].Area;
+                    return;
+                }
+                turn.Lay(whole.Value, x, fp, top, end);
+                fp = top;
+            }
+            at = turn.Start(whole.Value.Code, x.Made, x.To);
+        },
+        None => {
+            at = whole.Value.Code.Looks[i].Area;
+        }
+    }
+    if raw.See(st.word) == 0 {
+        st.why = Why.Called;
+        Renew(edit st, edit at, edit fp);
+    }
+}
+
+// El trozo donde está de verdad una llamada `async`, que pudo seguir en otro.
+fn Real(s: view I64) -> I64 {
+    var s = s;
+    while raw.GetI64(s, vm.Lead + 40) == -2 {
+        s = raw.GetI64(s, vm.Lead + 32);
+    }
+    return s;
+}
+
+// Suelta los trozos por los que pasó, menos el último.
+fn Leave(s: view I64) {
+    var s = s;
+    while raw.GetI64(s, vm.Lead + 40) == -2 {
+        let next = raw.GetI64(s, vm.Lead + 32);
+        raw.Free(s);
+        s = next;
+    }
 }
 
 // Suelta el trabajo de una función `async`, esté donde esté.
-fn Forget(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, s: view I64, top: view I64) -> Result<(), String> {
-    let made = code.Funcs[raw.GetI64(s, vm.Lead + 24)];
-    raw.PutI64(top, 0, s);
-    return Nested(p, code, shapes, edit st, made.Closer, [top], top + 8, top + 64);
+fn Forget(st: edit State, s: view I64, top: view I64) -> Result<(), String> {
+    let whole = st.whole;
+    let real = Real(s);
+    let closer = whole.Value.Code.Funcs[raw.GetI64(real, vm.Lead + 24)].Closer;
+    raw.PutI64(top, 0, real);
+    // Los que se quedaron donde estaban siguen en los trozos de antes: se sueltan los últimos.
+    let first = if real == s then 0 else s;
+    if first != 0 {
+        // El último de los de antes ya no lleva a ninguno, porque ese se suelta aquí.
+        var last = s;
+        while raw.GetI64(last, vm.Lead + 32) != real {
+            last = raw.GetI64(last, vm.Lead + 32);
+        }
+        raw.PutI64(last, vm.Lead + 32, 0);
+    }
+    let done = Nested(whole, edit st, if closer < -1 then -2 - closer else whole.Value.Code.Of[closer], [top], top + 8, top + 64);
+    var at = first;
+    while at != 0 {
+        let next = raw.GetI64(at, vm.Lead + 32);
+        raw.Free(at);
+        at = next;
+    }
+    return done;
 }
 
 // Lo que hace otro hilo: el trabajo `s` del programa, de principio a fin.
-async fn Labor(whole: move Shared<Whole>, s: view I64) {
-    match Alone(whole.Value.program, whole.Value.code, whole.Value.shapes, whole, s) {
+async fn Labor(whole: move Shared<Whole>, hot: move Option<Hot>, s: view I64) {
+    match Alone(whole, hot, s) {
         Ok(_) => {},
         Err(e) => {
             raw.Quit(e, 101);
@@ -132,8 +359,8 @@ async fn Labor(whole: move Shared<Whole>, s: view I64) {
     }
 }
 
-fn Alone(p: view Program, code: view Code, shapes: view shape.Shapes, whole: view Shared<Whole>, s: view I64) -> Result<(), String> {
-    var st = NewState(whole);
+fn Alone(whole: view Shared<Whole>, hot: view Option<Hot>, s: view I64) -> Result<(), String> {
+    var st = NewState(whole, hot);
     let base = st.base;
     let own = s + vm.Lead;
     if not Fits(edit st, base) {
@@ -142,25 +369,35 @@ fn Alone(p: view Program, code: view Code, shapes: view shape.Shapes, whole: vie
     raw.PutI64(own, 0, -1);
     raw.PutI64(own, 16, base);
     raw.PutI64(own, 32, base + 16);
-    var at = raw.GetI64(own, 40);
-    var fp = own;
-    match Run(p, code.Ops, code, shapes, edit st, edit at, edit fp) {
-        Ok(_) => {},
-        Err(msg) => {
-            return Err(Said(p, code, msg, at, fp));
-        }
+    Drive(edit st, raw.GetI64(own, 40), own)?;
+    Forget(edit st, s, base + 16)?;
+    if st.hot.IsSome() {
+        raw.Sit(0);
     }
-    Forget(p, code, shapes, edit st, s, base + 16)?;
+    raw.Free(st.word);
     raw.Unreserve(st.base, st.limit - st.base);
     return Ok(());
 }
 
-fn NewState(whole: view Shared<Whole>) -> State {
+fn NewState(whole: view Shared<Whole>, hot: view Option<Hot>) -> State {
     var size = stack;
     let base = raw.Reserve(edit size);
-    var st = State([], base, base, base + size, whole);
-    for _ in whole.Value.program.Funcs {
-        edit st.fixed.Push(0);
+    let word = raw.New(48);
+    raw.Zero(word, 48);
+    var st = State([], base, base, base + size, whole, word, hot, 0, [], 0, Why.Done, 0, [], []);
+    match hot {
+        Some(h) => {
+            let turns = h.Turn;
+            with h.Live.Lock() as b {
+                Adopt(edit st, turns, b);
+            }
+            raw.Sit(word);
+        },
+        None => {
+            for _ in whole.Value.Code.Funcs {
+                edit st.fixed.Push(0);
+            }
+        }
     }
     return move st;
 }
@@ -169,6 +406,7 @@ fn NewState(whole: view Shared<Whole>) -> State {
 fn Fits(st: edit State, to: view I64) -> Bool {
     let need = to + 65536;
     if need <= st.end {
+        // Le han llamado.
         return true;
     }
     if need > st.limit {
@@ -179,6 +417,16 @@ fn Fits(st: edit State, to: view I64) -> Bool {
         return false;
     }
     st.end = more;
+    raw.Show(st.word, more);
+    match st.hot {
+        Some(h) => {
+            // Una llamada que llegue entre medias no se pierde.
+            if raw.Stopping() or raw.See(h.Turn) != st.turn {
+                raw.Show(st.word, 0);
+            }
+        },
+        None => {}
+    }
     return true;
 }
 
@@ -229,6 +477,8 @@ fn Outside(i: view I64, n: view I64) -> String {
 fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.Shapes, st: edit State, where_: edit I64, frame: edit I64) -> Result<(), String> {
     var pc = where_;
     var fp = frame;
+    let word = st.word;
+    let outer = st.depth == 1;
     while true {
         let now = pc;
         pc = pc.WrappingAdd(1);
@@ -545,10 +795,19 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 let from = code.Funcs[I64(raw.GetI64(fp, 24))].Size;
                 let next = raw.At(fp, from);
                 let made = code.Funcs[I64(g)];
-                if next + made.Size + 65536 > st.end and not Fits(edit st, next + made.Size) {
-                    where_ = Entered(p, code, I64(g), pc);
-                    frame = fp;
-                    return Err("se agotó la pila de llamadas");
+                if next + made.Size + 65536 > raw.See(word) {
+                    if not Fits(edit st, next + made.Size) {
+                        where_ = Entered(p, code, I64(g), pc);
+                        frame = fp;
+                        return Err("se agotó la pila de llamadas");
+                    }
+                    if outer and raw.See(word) == 0 {
+                        Push(next, made, pc, fp, raw.At(fp, I64(d)), I64(g));
+                        where_ = made.Entry;
+                        frame = next;
+                        st.why = Why.Called;
+                        return Ok(());
+                    }
                 }
                 raw.PutI64(next, 0, pc);
                 raw.PutI64(next, 8, fp);
@@ -664,7 +923,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 let to = Top(code, fp);
                 raw.PutI64(to, 0, id);
                 raw.Call(raw.Find("task_fetch"), to + 8, to);
-                raw.Hire(id, Labor(st.whole, raw.GetI64(to, 8)));
+                raw.Hire(id, Labor(st.whole, st.hot, raw.GetI64(to, 8)));
             },
             Op.Tidy => {
                 while true {
@@ -672,7 +931,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     if s == 0 {
                         break;
                     }
-                    match Forget(p, code, shapes, edit st, s, Top(code, fp)) {
+                    match Forget(edit st, s, Top(code, fp)) {
                         Ok(_) => {},
                         Err(e) => {
                             where_ = pc;
@@ -690,7 +949,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
             Op.CallFar(g, d, last) => {
                 let next = raw.GetI64(fp, 32);
                 let made = code.Funcs[I64(g)];
-                if next + made.Size + 65536 > st.end and not Fits(edit st, next + made.Size) {
+                if next + made.Size + 65536 > raw.See(word) and not Fits(edit st, next + made.Size) {
                     where_ = Entered(p, code, I64(g), pc);
                     frame = fp;
                     return Err("se agotó la pila de llamadas");
@@ -706,10 +965,19 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 }
                 fp = next;
                 pc = made.Entry;
+                if outer and raw.See(word) == 0 {
+                    where_ = pc;
+                    frame = fp;
+                    st.why = Why.Called;
+                    return Ok(());
+                }
             },
             Op.Resume(a, d) or Op.ResumeFar(a, d) => {
-                let s = raw.GetI64(fp, I64(a)) + vm.Lead;
+                var s = raw.GetI64(fp, I64(a)) + vm.Lead;
                 let to = raw.At(fp, I64(d));
+                if raw.GetI64(s, 40) == -2 {
+                    s = Real(s - vm.Lead) + vm.Lead;
+                }
                 if raw.GetI64(s, 40) < 0 {
                     // Ya acabó: no da nada más.
                     raw.PutU8(to, 0, 0);
@@ -727,6 +995,12 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     raw.PutI64(s, 32, top);
                     pc = raw.GetI64(s, 40);
                     fp = s;
+                    if outer and raw.See(word) == 0 {
+                        where_ = pc;
+                        frame = fp;
+                        st.why = Why.Called;
+                        return Ok(());
+                    }
                 }
             },
             Op.Yield(a, off, n, gone) => {
@@ -767,7 +1041,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     // Se calcula, y se vuelve a esta instrucción.
                     let made = code.Funcs[g];
                     let next = Top(code, fp);
-                    let to = raw.New(shapes.All[p.Funcs[g].Ret].Size);
+                    let to = raw.New(shapes.All[p.Funcs[made.Func].Ret].Size);
                     st.fixed[g] = to;
                     raw.PutI64(next, 0, now);
                     raw.PutI64(next, 8, fp);
@@ -815,6 +1089,38 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 var out = "";
                 shapes.Show(p, I64(t), raw.GetI64(fp, I64(a)), edit out);
                 Print(out);
+                if outer and raw.See(word) == 0 {
+                    where_ = pc;
+                    frame = fp;
+                    st.why = Why.Called;
+                    return Ok(());
+                }
+            },
+            Op.Extern(a, b, n) => {
+                // Mientras espera, otro hilo puede mirar por dónde va.
+                raw.PutI64(word, 8, fp);
+                raw.PutI64(word, 16, pc);
+                if not raw.Try(I64(n), raw.At(fp, I64(a)), raw.At(fp, I64(b))) {
+                    where_ = pc;
+                    frame = fp;
+                    return Err(raw.Said());
+                }
+                if outer and raw.See(word) == 0 {
+                    where_ = pc;
+                    frame = fp;
+                    st.why = Why.Called;
+                    return Ok(());
+                }
+            },
+            Op.Look(i) => {
+                if outer and st.stuck[I64(i)] != st.turn {
+                    where_ = now;
+                    frame = fp;
+                    st.look = I64(i);
+                    st.why = Why.Loop;
+                    return Ok(());
+                }
+                pc = code.Looks[I64(i)].Area;
             },
             _ => {
                 match Slow(p, ops[now], code, shapes, fp) {
@@ -829,6 +1135,17 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
         }
     }
     return Ok(());
+}
+
+// Un trozo nuevo en la pila.
+fn Push(next: view I64, made: view Made, pc: view I64, fp: view I64, to: view I64, g: view I64) {
+    raw.PutI64(next, 0, pc);
+    raw.PutI64(next, 8, fp);
+    raw.PutI64(next, 16, to);
+    raw.PutI64(next, 24, g);
+    if made.ZeroLen > 0 {
+        raw.Zero(next + made.ZeroAt, made.ZeroLen);
+    }
 }
 
 // Sitio para `n` más, y no más: la próxima vez se vuelve a pedir.
@@ -966,11 +1283,13 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Gen(g, _) => {
             let s = raw.GetI64(at, 0);
             if s != 0 {
-                let there = p.Laid(g);
+                let made = code.Funcs[raw.GetI64(s, vm.Lead + 24)];
+                let there = p.LaidAs(made.Func, made.Kept);
                 var i = there.Len() - 1;
                 while i >= 0 {
-                    if not p.Funcs[g].Locals[i].IsRef {
-                        Drop(p, code, shapes, edit st, p.Funcs[g].Locals[i].Type, s + vm.Lead + there[i], fp)?;
+                    let l = p.Funcs[made.Func].Locals[i];
+                    if not l.IsRef {
+                        Drop(p, code, shapes, edit st, l.Type, turn.Spot(p, made, there, s + vm.Lead, i), fp)?;
                     }
                     i -= 1;
                 }
@@ -980,7 +1299,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Future(_) => {
             let s = raw.GetI64(at, 0);
             if s != 0 {
-                return Forget(p, code, shapes, edit st, s, Top(code, fp));
+                return Forget(edit st, s, Top(code, fp));
             }
         },
         _ => {
@@ -1083,11 +1402,6 @@ fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes
         Op.Fault(a) => {
             return Err(raw.Text(raw.At(fp, I64(a))));
         },
-        Op.Extern(a, b, n) => {
-            if not raw.Try(I64(n), raw.At(fp, I64(a)), raw.At(fp, I64(b))) {
-                return Err(raw.Said());
-            }
-        },
         Op.Frame(a, g) => {
             let made = code.Funcs[I64(g)];
             let s = raw.New(vm.Lead + made.Whole + 16);
@@ -1099,9 +1413,11 @@ fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes
         },
         Op.Finish(a, b, n, _) => {
             let s = raw.GetI64(fp, I64(b));
-            let made = code.Funcs[raw.GetI64(s, vm.Lead + 24)];
-            raw.Copy(raw.At(fp, I64(a)), s + vm.Lead + made.Result, I64(n));
-            raw.Free(s);
+            let real = Real(s);
+            let made = code.Funcs[raw.GetI64(real, vm.Lead + 24)];
+            raw.Copy(raw.At(fp, I64(a)), real + vm.Lead + made.Result, I64(n));
+            Leave(s);
+            raw.Free(real);
         },
         Op.Common(a, b, n, off) => {
             let s = raw.New(I64(off) + I64(n));

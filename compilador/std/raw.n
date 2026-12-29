@@ -96,6 +96,40 @@ pub fn Args(n: view I64) with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_quit")
 pub fn Quit(text: view String, code: view I64) with no_alloc, no_block, no_suspend, no_io;
 
+// Recarga en caliente. Este hilo deja en `at` por dónde va; lo primero que hay ahí es el límite de su pila, y `Ring` lo pone a cero para llamarlo.
+@extern("spot_sit")
+pub fn Sit(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_ring")
+pub fn Ring() with no_alloc, no_block, no_suspend, no_io;
+// Un número que mira un hilo y escribe otro.
+@extern("spot_see")
+pub fn See(at: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_show")
+pub fn Show(at: view I64, v: view I64) with no_alloc, no_block, no_suspend, no_io;
+// Para a todos los hilos del programa: ¿están ya quietos? Siempre se sigue con `Go`. Cada uno espera en `Hold`, o donde estuviera esperando.
+@extern("spot_stop")
+pub fn Stop() -> Bool with no_alloc, no_suspend, no_io;
+@extern("spot_go")
+pub fn Go() with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_stopping")
+pub fn Stopping() -> Bool with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_hold")
+pub fn Hold() with no_alloc, no_suspend, no_io;
+// Con todos parados, lo que ha dejado cada hilo y los trabajos de todas las tareas, por orden. -1: no hay más.
+@extern("spot_seat")
+pub fn Seat(i: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_work")
+pub fn Work(i: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_nap")
+pub fn Nap(micros: view I64) with no_alloc, no_suspend, no_io;
+@extern("task_open")
+fn OpenTasks();
+@extern("task_new")
+fn NewTask() -> I64;
+@extern("task_close")
+fn CloseTasks();
+@extern("spot_alone")
+fn RawAlone(id: view I64) -> Bool;
 @extern("task_keep")
 fn RawKeep<T>(id: view I64, work: move Future<T>);
 @extern("task_hire")
@@ -105,4 +139,14 @@ fn RawHire(id: view I64);
 pub fn Hire(id: view I64, work: move (Future<()> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)})) with unrestricted {
     RawKeep(id, move work);
     RawHire(id);
+}
+
+// Un hilo que no es del programa hace ese trabajo. Falso: el sistema no da más.
+pub fn Aside(work: move (Future<()> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)})) -> Bool with unrestricted {
+    OpenTasks();
+    let id = NewTask();
+    RawKeep(id, move work);
+    let done = RawAlone(id);
+    CloseTasks();
+    return done;
 }

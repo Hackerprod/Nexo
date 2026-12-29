@@ -484,16 +484,27 @@ pub fn Sure(f: view Func, heads: view List<I64>) -> List<List<Bool>> with no_io 
 
 // Los que seguro que tienen valor en esos sitios.
 pub fn Known(f: view Func, heads: view List<I64>) -> List<List<Bool>> with no_io {
+    var given: List<Bool> = [];
+    for l in 0..<f.Locals.Len() {
+        edit given.Push(l < f.Params);
+    }
+    return KnownFrom(f, 0, given, heads);
+}
+
+// Lo mismo si se entra por `from` y ya tienen valor los de `given`.
+pub fn KnownFrom(f: view Func, from: view I64, given: view List<Bool>, heads: view List<I64>) -> List<List<Bool>> with no_io {
     let n = f.Code.Len();
     let m = (f.Locals.Len() + 63) / 64;
     // De cada sitio al que se llega, los locales con valor, en bits.
     var there = core.FillList(false, n + 1);
     var at: List<U64> = core.FillList(U64(0), (n + 1) * m);
-    for l in 0..<f.Params {
-        at[l / 64] = at[l / 64].BitOr(U64(1).ShiftLeft(l % 64));
+    for l in 0..<given.Len() {
+        if given[l] {
+            at[from * m + l / 64] = at[from * m + l / 64].BitOr(U64(1).ShiftLeft(l % 64));
+        }
     }
-    there[0] = true;
-    var todo = [0];
+    there[from] = true;
+    var todo = [from];
     var s = core.FillList(U64(0), m);
     while not todo.IsEmpty() {
         let i = (edit todo.Pop()).Or(0);

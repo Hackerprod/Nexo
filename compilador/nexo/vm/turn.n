@@ -1,0 +1,298 @@
+// Recarga en caliente de lo que se ejecuta aquí: el código que hay ahora, y cómo sigue en la función nueva quien está en un bucle de la vieja.
+//
+// Las instrucciones solo crecen: lo que trae un cambio va detrás, y lo que había sigue en su sitio. Cada hilo tiene el código con el que va
+// (`Whole`) y pasa al que haya cuando le llaman. Para no mirar nada en cada vuelta, se le llama poniendo a cero el límite de su pila, que ya se
+// mira en cada llamada; y en los bucles de lo que ha quedado viejo se pone `Op.Look` en lugar de su primera instrucción.
+use package.cgen.change.Named;
+use package.cgen.hot.KnownFrom;
+use package.hot;
+use package.hot.{Exit, Loop, Pair};
+use package.ir.{Func, Program};
+use package.vm;
+use package.vm.{Code, Op};
+use package.vm.flat;
+use package.vm.shape;
+use std.console;
+use std.raw;
+use std.shared.Shared;
+use std.task;
+use extension package.vm.flat.Program;
+use extension package.vm.empty.Shapes;
+
+// Lo que no cambia mientras se ejecuta: lo miran todos los hilos del programa.
+pub struct Whole {
+    pub Program: Shared<Program>;
+    pub Code: Code;
+    pub Shapes: shape.Shapes;
+}
+
+pub struct Live {
+    pub Whole: Shared<Whole>;
+    // Las funciones que ya no son la última: cuál es ahora, o -1.
+    pub Past: List<I64>;
+    pub Json: Bool;
+    // Lo que ya se ha dicho, por dónde se sale de cada función vieja, y las que siguen a medias de otra.
+    told: Map<String, Bool>;
+    ways: Map<I64, List<Exit>>;
+    crossed: Map<String, I64>;
+}
+
+// `Turn`: dónde está cuántos cambios van.
+pub struct Hot {
+    pub Turn: I64;
+    pub Live: task.Mutex<Live>;
+}
+
+pub fn NewHot(whole: view Shared<Whole>, json: view Bool) -> Hot with unrestricted {
+    let turn = raw.New(8);
+    raw.PutI64(turn, 0, 0);
+    var past: List<I64> = [];
+    for _ in whole.Value.Program.Value.Funcs {
+        edit past.Push(-1);
+    }
+    return Hot(turn, task.NewMutex(Live(whole, move past, json, NewMap(), NewMap(), NewMap())));
+}
+
+pub fn NewWhole(p: view Shared<Program>) -> Shared<Whole> with unrestricted {
+    return Shared(Value: Whole(p, flat.Translate(p.Value), shape.Of(p.Value)));
+}
+
+extend Hot {
+    // Pone en marcha un cambio que no toca ningún valor.
+    pub fn Put(self: view, p: view Shared<Program>, past: view List<I64>) with unrestricted {
+        with self.Live.Lock() as b {
+            edit b.Take(p, past);
+            raw.Show(self.Turn, raw.See(self.Turn) + 1);
+        }
+        raw.Ring();
+    }
+}
+
+// Por dónde sigue una llamada: en cuál de `Code.Funcs`, en qué instrucción de la IR, y con qué locales de la de antes.
+pub struct Step {
+    pub Made: I64;
+    pub To: I64;
+    pub Pairs: List<Pair>;
+}
+
+extend Live {
+    pub fn Take(self: edit, p: view Shared<Program>, past: view List<I64>) with unrestricted {
+        let code = flat.Grow(self.Whole.Value.Code, p.Value, past);
+        self.Whole = Shared(Value: Whole(p, move code, shape.Of(p.Value)));
+        self.Past = past;
+        self.ways = NewMap();
+    }
+    // Una función en marcha sigue con su código de antes. Se dice una vez.
+    pub fn Keeps(self: edit, f: view I64, why: view String) with unrestricted {
+        let key = "{f} {self.Past[f]}";
+        if self.told.Has(key) {
+            return;
+        }
+        edit self.told.Set(key, true);
+        console.PrintError(hot.Kept(self.Json, Named(self.Whole.Value.Program.Value.Funcs[f].Name), why)).Or(());
+    }
+    // Quien está en `fp` empieza una vuelta de un bucle de una función que ya tiene otra: por dónde sigue, o por qué no puede.
+    pub fn Enter(self: edit, look: view I64, fp: view I64) -> Result<Step, String> with unrestricted {
+        let whole = self.Whole;
+        let p = whole.Value.Program.Value;
+        let at = whole.Value.Code.Looks[look];
+        let made = whole.Value.Code.Funcs[at.Made];
+        let f = made.Func;
+        if not self.ways.Has(f) {
+            edit self.ways.Set(f, hot.Entries(p.Funcs[f], p.Funcs[self.Past[f]]));
+        }
+        let ways = self.ways.GetOr(f, []);
+        var way: Result<hot.Entry, String> = Err("no se sabe por dónde seguir");
+        for x in ways {
+            if x.Head == at.Head {
+                way = x.To;
+            }
+        }
+        let bad = match way {
+            Err(why) => {
+                value: why;
+            },
+            Ok(e) => {
+                var why = Unset(p.Funcs[f], made, at.Head, e.Musts);
+                if not why.IsEmpty() {
+                    why = "el bucle usa `{why}`, que se crea antes de entrar en él";
+                }
+                if why.IsEmpty() {
+                    let l = Unclosed(whole.Value, at.Made, fp, e.Pairs);
+                    if l >= 0 {
+                        why = match p.Funcs[f].Locals[l].Name {
+                            Some(n) => {
+                                value: "la función nueva no tiene `{n}`, y hay que cerrarlo";
+                            },
+                            None => {
+                                value: "el bucle tiene a medias algo que hay que cerrar";
+                            }
+                        };
+                    }
+                }
+                if why.IsEmpty() {
+                    let m = edit self.Follow(self.Past[f], e.To, e.Pairs);
+                    return Ok(Step(m, e.To, e.Pairs));
+                }
+                value: why;
+            }
+        };
+        if not Later(hot.Loops(p.Funcs[f]), ways, at.Head) {
+            edit self.Keeps(f, bad);
+        }
+        return Err(bad);
+    }
+    // La función `to` de la IR para seguir a medias de otra por `into`, con esos locales de fuera.
+    pub fn Follow(self: edit, to: view I64, into: view I64, pairs: view List<Pair>) -> I64 with unrestricted {
+        let whole = self.Whole;
+        let f = whole.Value.Program.Value.Funcs[to];
+        var kept: List<Bool> = [];
+        var given: List<Bool> = [];
+        for _ in f.Locals {
+            edit kept.Push(false);
+            edit given.Push(false);
+        }
+        var key = "{to} {into}";
+        for x in pairs {
+            // El resultado no lo mira nadie más: va con quien sigue.
+            kept[x.New] = not f.Locals[x.New].IsRef and x.New != f.Result;
+            given[x.New] = true;
+            edit key.Append(" {x.New}");
+        }
+        let had = self.crossed.GetOr(key, -1);
+        if had >= 0 {
+            return had;
+        }
+        let m = whole.Value.Code.Funcs.Len();
+        let code = flat.Follow(whole.Value.Code, whole.Value.Program.Value, to, into, kept, given);
+        self.Whole = Shared(Value: Whole(whole.Value.Program, move code, whole.Value.Shapes));
+        edit self.crossed.Set(key, m);
+        return m;
+    }
+}
+
+// ¿Rodea a este bucle otro del que sí se puede salir? Entonces cambiará en su próxima vuelta.
+fn Later(loops: view List<Loop>, ways: view List<Exit>, head: view I64) -> Bool {
+    for l in loops {
+        if l.From < head and head <= l.To {
+            for x in ways {
+                if x.Head == l.From and x.To.IsOk() {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// Uno que la nueva lee y puede no tener valor en ese sitio de la vieja; vacío, si lo tienen todos.
+pub fn Unset(f: view Func, made: view vm.Made, pc: view I64, musts: view List<hot.Must>) -> String with unrestricted {
+    if musts.IsEmpty() {
+        return "";
+    }
+    var given = made.Given;
+    if made.Kept.IsEmpty() {
+        given = [];
+        for l in 0..<f.Locals.Len() {
+            edit given.Push(l < f.Params);
+        }
+    }
+    let known = KnownFrom(f, made.Into, given, [pc]);
+    for m in musts {
+        if not known[0][m.Old] {
+            return m.Name;
+        }
+    }
+    return "";
+}
+
+// Dónde está un local de una llamada. Con `inside`, si es una dirección, dónde está guardada.
+pub fn Spot(p: view Program, made: view vm.Made, offs: view List<I64>, fp: view I64, l: view I64) -> I64 with unrestricted {
+    let at = fp + offs[l];
+    return if made.Kept.IsEmpty() or not made.Kept[l] then at else raw.GetI64(at, 0);
+}
+
+// Un local con algo que hay que cerrar y que la nueva no conoce, o -1.
+pub fn Unclosed(w: view Whole, m: view I64, fp: view I64, pairs: view List<Pair>) -> I64 with unrestricted {
+    let p = w.Program.Value;
+    let made = w.Code.Funcs[m];
+    let offs = p.LaidAs(made.Func, made.Kept);
+    let f = p.Funcs[made.Func];
+    for l in 0..<f.Locals.Len() {
+        let t = f.Locals[l].Type;
+        if f.Locals[l].IsRef or not w.Shapes.All[t].Drop or not hot.Closes(p.Types, t) or Paired(pairs, l) {
+            continue;
+        }
+        // Lo que esta no ha tenido nunca, si sigue a otra, está a cero.
+        if not w.Shapes.Empty(p, t, Spot(p, made, offs, fp, l)) {
+            return l;
+        }
+    }
+    return -1;
+}
+
+fn Paired(pairs: view List<Pair>, l: view I64) -> Bool {
+    for x in pairs {
+        if x.Old == l {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Pone en `n` el trozo de la llamada que sigue a la de `fp`.
+pub fn Lay(w: view Whole, step: view Step, fp: view I64, n: view I64, top: view I64) with unrestricted {
+    let p = w.Program.Value;
+    let old = w.Code.Funcs[raw.GetI64(fp, 24)];
+    let new = w.Code.Funcs[step.Made];
+    let here = p.LaidAs(old.Func, old.Kept);
+    let there = p.LaidAs(new.Func, new.Kept);
+    raw.Copy(n, fp, vm.Head);
+    raw.Zero(n + vm.Head, new.Size - vm.Head);
+    raw.PutI64(n, 24, step.Made);
+    raw.PutI64(n, 32, top);
+    for x in step.Pairs {
+        let from = Spot(p, old, here, fp, x.Old);
+        let to = n + there[x.New];
+        if p.Funcs[new.Func].Locals[x.New].IsRef {
+            raw.PutI64(to, 0, raw.GetI64(from, 0));
+        } else if new.Kept[x.New] {
+            raw.PutI64(to, 0, from);
+        } else {
+            let size = w.Shapes.All[p.Funcs[new.Func].Locals[x.New].Type].Size;
+            raw.Copy(to, from, size);
+            raw.Zero(from, size);
+        }
+    }
+}
+
+// Dónde empieza una instrucción de la IR.
+pub fn Start(code: view Code, m: view I64, i: view I64) -> I64 with no_io {
+    return I64(code.Starts[code.Funcs[m].First + i]);
+}
+
+// De qué instrucción de la IR es `pc`.
+pub fn Which(w: view Whole, m: view I64, pc: view I64) -> I64 with no_io {
+    let first = w.Code.Funcs[m].First;
+    let n = w.Program.Value.Funcs[w.Code.Funcs[m].Func].Code.Len();
+    var at = pc;
+    if at < I64(w.Code.Starts[first]) or at > I64(w.Code.Starts[first + n]) {
+        for l in w.Code.Looks {
+            if at == l.Area or at == l.Area + 1 {
+                at = l.At;
+                break;
+            }
+        }
+    }
+    var a = 0;
+    var b = n;
+    while a < b {
+        let k = (a + b + 1) / 2;
+        if I64(w.Code.Starts[first + k]) <= at {
+            a = k;
+        } else {
+            b = k - 1;
+        }
+    }
+    return a;
+}
