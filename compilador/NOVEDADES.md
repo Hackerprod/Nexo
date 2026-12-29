@@ -19,7 +19,19 @@
 - **Los datos de una variante pueden llevar nombre**: `Caja(ancho: I64, alto: I64)` se crea con `Forma.Caja(3, alto: 2)`. El de `Some`, `Ok` y `Err` se
   llama `v`. Si un cambio en marcha los cambia de nombre o de sitio, pide `reload.Upgrade`, como con los campos de un `struct`.
 - **`console.ReadLine` está escrita en Nexo**, y varios hilos pueden pedir líneas a la vez.
+- **Un número del código puede llevar exponente**: `1e-6`, `1E+3`, `6.02e23`. Es siempre un decimal, con los mismos bits que escrito entero.
 - **Leer por partes**: `fs.OpenRead` y `Read`, con un tope de bytes y el mismo búfer, y `console.ReadBytes` para la entrada tal como llega.
+- **Escribir por partes**: `fs.OpenWrite`, con `Write`, `WriteText` y `Finish`, que dice si algo no ha llegado. `fs.WriteBytes` y `fs.AppendBytes` toman también un
+  trozo prestado, `list[a..<b]`. `console.WriteBytes` escribe bytes en la salida, y `console.Flush` la vacía ya, para avisar a otro programa.
+- `text.CheckUtf8` mira si unos bytes son texto sin reservar nada, y dice dónde dejan de serlo. `xs.TryReserve(n)` da un error si no queda memoria.
+  `time.CpuTicks` mide el tiempo de procesador que gasta el programa.
+- **Cada `cli.Exit` guarda su código y su mensaje**: se pueden hacer varios, también en varias tareas, y devolver el que toque.
+- **Un método por defecto de un trait promete solo lo que diga el trait**: una función genérica que prometía apoyándose en lo que hace el de por defecto ya no
+  compila, porque otro tipo puede traer el suyo. Se arregla con `with` en la firma del método, dentro del trait.
+- Una función genérica puede prometer aunque llame a otra con una closure escrita allí, como en `r.MapErr(fn(e: move I64) -> Fallo { … })`: cuenta lo que hace esa closure.
+- `nexo build --map-path CARPETA=NOMBRE` cambia en el ejecutable el principio de las rutas del código: sale igual se compile donde se compile. `nexo version --verbose`
+  dice de qué revisión salió el compilador.
+- `nexo` empieza con menos memoria cuando hay un límite (`ulimit -v`), y `nexo.lock` se rechaza si sus tablas no son las que escribe Nexo.
 - **Más maneras de leer y escribir números**: `parse.F32` con un solo redondeo, `parse.U64`, `parse.LooseF64`, y `text.ReadF64` y `text.ReadF32`, que dicen dónde acaba el
   número y si se ha perdido algo, y leen también `0x1.8p+1`, `inf` y `nan` si se les pide. `text.General` escribe con las cifras que cuentan, como `%.9g`.
 - En `std.math`: `IsFinite`, `Bits32` y `FromBits32`, `Fma`, `Fmod`, `Hypot`, `Log1p`, `Expm1`, `Frexp`, `Ldexp`, `NextAfter`, `LeadingZeros`, `TrailingZeros` y `MulHigh`.
@@ -59,6 +71,7 @@
 - Leer líneas de la consola tarda menos de la mitad en un ejecutable si son cortas, 35 ns en vez de 84, y casi la cuarta parte menos si son de cien letras. La salida
   se muestra al ir a esperar más entrada, y no antes de cada línea: un programa que lee y escribe líneas tarda la tercera parte. Con `nexo run`, lo mismo
   que antes.
+- `nexo run` contesta sin entrar en ella a una función que da siempre el mismo número o el mismo `Bool`, como la de un trait que no hace nada.
 - `nexo run` hace más deprisa las cuentas con enteros y las llamadas: un bucle que solo calcula tarda un 40 % menos.
 
 ## 0.9

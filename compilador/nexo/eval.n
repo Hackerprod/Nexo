@@ -888,6 +888,13 @@ extend Machine {
                 value: -1;
             }
         };
+        if op == RawOp.TryRoom {
+            let n = Bits(self.Index(p, f, v[0]));
+            edit self.Burn((if n < 0 then 0 else n) / 16)?;
+            let ok = edit self.Room(p, t, at, n);
+            edit self.Set(to, Flag(ok));
+            return Ok(());
+        }
         // `List.Capacity`: aquí, lo justo.
         if op == RawOp.Capacity and e < 0 {
             edit self.Set(to, (self.Items(p, t, at)).count);

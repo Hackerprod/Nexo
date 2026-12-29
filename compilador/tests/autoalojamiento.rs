@@ -316,6 +316,23 @@ fn damaged(name: &str) -> Vec<PathBuf> {
         p
     }).collect()
 }
+/// Los números del código, con exponente y sin él, bien y mal escritos: los mismos tokens, el mismo valor y los mismos errores.
+#[test]
+fn numbers_are_written_the_same_way() {
+    let dir = folder("numeros");
+    let mut all = vec![];
+    for whole in ["0", "1", "17", "340282346638528859811704183484516925440", "00012"] {
+        for part in ["", ".5", ".0001", ".", "..<3", ".Abs()"] {
+            for power in ["", "e", "E", "e6", "e-6", "E+3", "e+", "e-", "e 3", "e-0", "e400", "e-400", "e00000000000000000003", "e5x", "e5u8", "e5.5", "e5e5", "ee5", "e_5", "else", "then", "e3then", "_0"] {
+                let p = dir.join(format!("{}.n", all.len()));
+                std::fs::write(&p, format!("fn Main() {{ Print({whole}{part}{power}); let x: F32 = -{whole}{part}{power} * 2.0; }}\n")).unwrap();
+                all.push(p);
+            }
+        }
+    }
+    same("numeros-lista", compiled, &all);
+    same_ir("numeros-ir", compiled, &all);
+}
 #[test]
 fn damaged_programs() { same("lista", compiled, &damaged("estropeados")); }
 

@@ -1,0 +1,7 @@
+// D08 y D12. Lo mismo al esperar un método `async` por defecto.
+//! NX-E0415 `no_io`
+use std.task
+trait Fuente { async fn Dame(self: view) -> I64 { return 1; } }
+impl Fuente for I64 { }
+async fn Llamar<T: Fuente>(x: view T) -> I64 with no_io { return await x.Dame(); }
+fn Main() { Print(task.Run(Llamar(3))); }

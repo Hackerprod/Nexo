@@ -1,0 +1,5 @@
+// D11. La copia de una closure que lleva una lista reserva, aunque llamarla no.
+//! NX-E0412 `no_alloc`
+fn Copia<T, F: Copy and Call() -> I64 with {copy(unrestricted), call(unrestricted), drop(unrestricted)}>(x: view T, f: view F) -> I64 { let g = f; return g(); }
+fn Junta<T>(x: view T, xs: move List<I64>) -> I64 with no_alloc { return Copia(x, fn [move xs]() -> I64 { return Len(xs); }); }
+fn Main() { Print(Junta(1, [1, 2])); }

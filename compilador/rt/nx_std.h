@@ -33,7 +33,6 @@
 
 enum {
     NX_GONE = 1,
-    NX_EXIT = -9300,
     NX_CONSOLE_READ = -9001,
     NX_CONSOLE_WRITE = -9002,
     NX_NOT_UTF8 = -9120,
@@ -146,9 +145,11 @@ static inline bool nx_system_windows(void) { return true; }
 static inline bool nx_system_windows(void) { return false; }
 #endif
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
-/* `cli.Exit`: el código de salida y si el mensaje va a la salida normal. */
-typedef struct { int64_t status; bool out; } nx_exit_s;
-NX_OWN(static NX_LOCAL nx_exit_s nx_exit = {1, false};)
+/* `cli.Exit`: cada uno es un error distinto, de los que se escriben `-9300 SSS O NNNNNNNNN`: con qué código sale, si el mensaje va a la salida
+   normal y el número del mensaje, o 0 si no lleva. Así vale el que se devuelva, venga del hilo que venga. Se guardan los últimos mensajes. */
+#define NX_EXITS 256
+typedef struct { int64_t made; struct { int64_t id, n; char *p; } kept[NX_EXITS]; } nx_exits_s;
+NX_OWN(static nx_exits_s nx_exits;)
 /* Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
  * La segunda vez cierra sin esperar. */
 #ifdef NX_USE_app_interrupt
@@ -172,12 +173,37 @@ static inline bool nx_app_interrupt(int64_t what) {
 }
 #endif
 static inline int64_t nx_app_exit(const nx_str *text, int64_t status, bool out) {
-    nx_exit.status = status;
-    nx_exit.out = out;
-    return nx_note(text, NX_EXIT);
+    int64_t id = 0, n = nx_str_n(text);
+    if (n) {
+        char *p = (char *)malloc((size_t)n), *old;
+        if (!p) nx_oom();
+        memcpy(p, nx_str_p(text), (size_t)n);
+        nx_gate_close();
+        id = nx_exits.made++ % 999999999 + 1;
+        old = nx_exits.kept[id % NX_EXITS].p;
+        nx_exits.kept[id % NX_EXITS].id = id;
+        nx_exits.kept[id % NX_EXITS].n = n;
+        nx_exits.kept[id % NX_EXITS].p = p;
+        nx_gate_open();
+        free(old);
+    }
+    return -((93000000 + status * 10 + out) * 1000000000 + id);
 }
-static inline int64_t nx_app_exit_status(int64_t code) {
-    return code == NX_EXIT && nx_last.code == code ? nx_exit.status : 1;
+/* Los nueve últimos son el mensaje; delante, `SSSO`, o -1 si no es de `cli.Exit`. */
+static inline int64_t nx_exit_of(int64_t code) {
+    int64_t what = code < 0 && code > INT64_MIN ? -code / 1000000000 - 93000000 : -1;
+    return what >= 0 && what < 2560 && what % 10 < 2 ? what : -1;
+}
+static inline int64_t nx_app_exit_status(int64_t code) { int64_t what = nx_exit_of(code); return what < 0 ? -1 : what / 10; }
+static inline nx_str nx_app_exit_text(int64_t code) {
+    int64_t id = -(code % 1000000000);
+    nx_str s = nx_str_lit("");
+    if (nx_exit_of(code) < 0 || !id) return s;
+    nx_gate_close();
+    if (nx_exits.kept[id % NX_EXITS].id == id) s = nx_str_new(nx_exits.kept[id % NX_EXITS].p, nx_exits.kept[id % NX_EXITS].n);
+    else s = nx_str_lit("el programa termina con su propio código");
+    nx_gate_open();
+    return s;
 }
 
 /* ---- Texto ---- */
@@ -186,6 +212,7 @@ static inline bool nx_boundary(const nx_str *s, int64_t at) {
     int64_t n = nx_str_n(s);
     return at == 0 || at == n || (at > 0 && at < n && (nx_str_p(s)[at] & 0xC0) != 0x80);
 }
+static inline bool nx_text_is_utf8(nx_part bytes) { return nx_utf8_valid((const char *)bytes.p, bytes.n); }
 static inline int64_t nx_text_byte_len(const nx_str *s) { return nx_str_n(s); }
 NX_INLINE int64_t nx_byte_at(const char *p, int64_t n, int64_t at) { return (uint64_t)at < (uint64_t)n ? (unsigned char)p[at] : -1; }
 static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) { return nx_byte_at(nx_str_p(s), nx_str_n(s), at); }
@@ -711,6 +738,15 @@ static inline int64_t nx_console_write(const nx_str *s, bool line) {
     if (nx_interactive()) nx_out_flush();
     return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
 }
+static inline int64_t nx_console_write_bytes(nx_part bytes) {
+    nx_out_bytes((const char *)bytes.p, bytes.n);
+    if (nx_interactive()) nx_out_flush();
+    return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
+}
+static inline int64_t nx_console_flush(void) {
+    nx_out_flush();
+    return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
+}
 /* Una línea sale de una vez: así no se mezcla con la de otro hilo ni con la de otro programa que escriba en el mismo sitio. */
 static inline int64_t nx_console_write_error(const nx_str *s) {
     char line[1024];
@@ -727,12 +763,16 @@ static inline int64_t nx_console_write_error(const nx_str *s) {
 }
 /* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
 static inline int nx_app_finish(int64_t code) {
-    if (code != NX_EXIT || nx_last.code != code) return -1;
-    if (nx_str_n(&nx_last.detail)) {
-        if (nx_exit.out) nx_console_write(&nx_last.detail, true);
-        else nx_console_write_error(&nx_last.detail);
+    int64_t what = nx_exit_of(code);
+    nx_str text;
+    if (what < 0) return -1;
+    text = nx_app_exit_text(code);
+    if (nx_str_n(&text)) {
+        if (what % 10) nx_console_write(&text, true);
+        else nx_console_write_error(&text);
     }
-    return (int)nx_exit.status;
+    nx_str_drop(&text);
+    return (int)(what / 10);
 }
 /* Lo que se ha leído y aún no se ha pedido: `p[at..n]`. En una recarga sigue siendo lo mismo. Cada byte se nombra por su sitio en toda la
    entrada, y así quien vuelve sabe si otro hilo se lo ha llevado. `turn` lo tiene quien lee del sistema, y solo él mueve `p`. */
@@ -871,6 +911,18 @@ static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {
 /* Un número distinto para cada arena. */
 static inline int64_t nx_arena_tag(void) { static int64_t n; return NX_ADD(&n, 1); }
 static inline int64_t nx_time_ticks(void) { return nx_clock(); }
+/* Nanosegundos de procesador que ha gastado el programa, con lo que el sistema ha hecho por él y con todos sus hilos. */
+static inline int64_t nx_time_cpu_ticks(void) {
+#ifdef _WIN32
+    FILETIME a, b, own, os;
+    if (!GetProcessTimes(GetCurrentProcess(), &a, &b, &os, &own)) return 0;
+    return (int64_t)(((uint64_t)own.dwHighDateTime << 32 | own.dwLowDateTime) + ((uint64_t)os.dwHighDateTime << 32 | os.dwLowDateTime)) * 100;
+#else
+    struct timespec t;
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t)) return 0;
+    return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
+#endif
+}
 
 /* ---- Archivos: una llamada al sistema cada función ----
    Una ruta llega con los bytes que tiene para el sistema. Lo demás (probar otra vez, juntar trozos, quitar el BOM, ordenar,
@@ -974,6 +1026,14 @@ static inline int64_t nx_file_put(const nx_res *r, const char *p, int64_t n, int
     return put < 0 ? nx_os_error() : put;
 }
 static inline int64_t nx_file_write(const nx_res *r, nx_part bytes) { return nx_file_put(r, (const char *)bytes.p, bytes.n, 0); }
+/* Lo que se escribió tarde y no se pudo, que algunos sistemas de archivos solo dicen al cerrar: se cierra una copia. El fallo, o 0. */
+static inline int64_t nx_file_finish(const nx_res *r) {
+    if (!r->id) return NX_CLOSED;
+#ifndef _WIN32
+    { int copy = dup((int)(r->id - 1)); if (copy < 0 || (close(copy) && errno != EINTR)) return nx_os_error(); }
+#endif
+    return 0;
+}
 static inline int64_t nx_file_write_text(const nx_res *r, const nx_str *text, int64_t from) { return nx_file_put(r, nx_str_p(text), nx_str_n(text), from); }
 
 static inline void nx_drop_RawDir(nx_res r) {

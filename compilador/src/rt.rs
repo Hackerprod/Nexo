@@ -35,7 +35,6 @@ pub mod code {
     /// `app.Fail(mensaje)`.
     pub const APP: i64 = -1;
     /// `cli.Exit` y lo que escribe `cli`: el programa acaba con su propio código.
-    pub const EXIT: i64 = -9300;
     pub const CONSOLE_READ: i64 = -9001;
     pub const CONSOLE_WRITE: i64 = -9002;
     pub const PARSE_SYNTAX: i64 = -9101;
@@ -88,6 +87,7 @@ macro_rules! externs {
 
 externs! {
     // Texto. Los índices son bytes; std/text.n comprueba rangos y fronteras.
+    "text_is_utf8" => |a, _| { let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") }; Ext::Bool(std::str::from_utf8(bytes).is_ok()) };
     "text_byte_len" => |a, _| Ext::Int(s(a, 0).len() as i64);
     "text_byte_at" => |a, _| {
         let at = usize::try_from(i(a, 1)).ok();
@@ -210,10 +210,13 @@ externs! {
     "app_note" => |a, h| h.note(s(a, 0), i(a, 1));
     // Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
     "app_interrupt" => |a, _| Ext::Bool(interrupt(i(a, 0)));
-    "app_exit" => |a, h| { h.tasks.exit = (i(a, 1), b(a, 2)); h.note(s(a, 0), code::EXIT) };
-    "app_exit_status" => |a, h| Ext::Int(h.status(i(a, 0)));
+    "app_exit" => |a, h| Ext::Int(hold(&h.world.exits).put(s(a, 0), i(a, 1), b(a, 2)));
+    "app_exit_status" => |a, _| Ext::Int(Exits::what(i(a, 0)).map_or(-1, |w| w.0));
+    "app_exit_text" => |a, h| string(&hold(&h.world.exits).text(i(a, 0)));
     // Consola, argumentos y reloj.
     "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
+    "console_write_bytes" => |a, h| { let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") }; status(h.world.write(bytes, false)) };
+    "console_flush" => |_, h| Ext::Int(if h.flush() { 0 } else { code::CONSOLE_WRITE });
     "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
     // La entrada: `rt/nx_std.h`, «Lo que se ha leído y aún no se ha pedido».
     "console_find" => |a, h| {
@@ -270,6 +273,7 @@ externs! {
     "task_alarm" => |a, h| { h.tasks.alarm(i(a, 0)); Ext::Unit };
     "task_clock" => |_, h| Ext::Int(h.tasks.clock());
     "time_ticks" => |_, h| Ext::Int(h.world.started.elapsed().as_nanos() as i64);
+    "time_cpu_ticks" => |_, _| Ext::Int(cpu());
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_kind" => |a, _| Ext::Int(match path(a, 0).and_then(|p| fs::metadata(p).map_err(|e| failure(&e))) {
         Ok(data) => { a[1] = Ext::Int(data.len() as i64); if data.is_dir() { 2 } else { 1 } }
@@ -301,6 +305,11 @@ externs! {
         }
     };
     "file_write" => |a, h| { let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") }; h.put(res(a, 0), bytes, 0) };
+    "file_finish" => |a, h| {
+        let Some(open) = h.world.open.get(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        let Open::File(f) = &mut *hold(&open) else { return Ext::Int(code::CLOSED) };
+        Ext::Int(finish(f).map_or_else(|e| failure(&e), |()| 0))
+    };
     "file_write_text" => |a, h| h.put(res(a, 0), s(a, 1).as_bytes(), i(a, 2));
     "dir_open" => |a, h| {
         let r = path(a, 0).and_then(|p| fs::read_dir(p).map_err(|e| failure(&e)));
@@ -561,8 +570,35 @@ struct World {
     open: Table<Open>,
     sockets: Table<net::Socket>,
     mocks: Mutex<Mocks>,
+    exits: Mutex<Exits>,
     started: Instant,
     arenas: AtomicI64,
+}
+/// Los errores de `cli.Exit`: cada uno es distinto y lleva dentro con qué código sale. Como `nx_app_exit` en rt/nx_std.h.
+#[derive(Default)]
+struct Exits { made: i64, kept: std::collections::HashMap<i64, (i64, String)> }
+impl Exits {
+    const ID: i64 = 1_000_000_000;
+    const KEPT: i64 = 256;
+    fn put(&mut self, text: &str, status: i64, out: bool) -> i64 {
+        let mut id = 0;
+        if !text.is_empty() {
+            id = self.made % (Self::ID - 1) + 1;
+            self.made += 1;
+            self.kept.insert(id % Self::KEPT, (id, text.to_owned()));
+        }
+        -((93_000_000 + status * 10 + out as i64) * Self::ID + id)
+    }
+    /// Con qué código sale y si el mensaje va a la salida normal.
+    fn what(code: i64) -> Option<(i64, bool)> {
+        let what = code.checked_neg().filter(|c| *c > 0)? / Self::ID - 93_000_000;
+        ((0..2560).contains(&what) && what % 10 < 2).then_some((what / 10, what % 10 == 1))
+    }
+    fn text(&self, code: i64) -> String {
+        let id = -(code % Self::ID);
+        if Self::what(code).is_none() || id == 0 { return String::new(); }
+        self.kept.get(&(id % Self::KEPT)).filter(|k| k.0 == id).map_or("el programa termina con su propio código".into(), |k| k.1.clone())
+    }
 }
 /// Dónde está el primer `byte`: con lo que tiene la biblioteca de Rust para saltárselo, que mira muchos a la vez.
 fn seek(mut rest: &[u8], byte: u8) -> Option<usize> {
@@ -616,10 +652,11 @@ impl<X> Table<X> {
 }
 
 impl World {
-    fn print(&self, text: &str, line: bool) -> Result<(), i64> {
+    fn print(&self, text: &str, line: bool) -> Result<(), i64> { self.write(text.as_bytes(), line) }
+    fn write(&self, bytes: &[u8], line: bool) -> Result<(), i64> {
         let out = &mut hold(&self.output).normal;
         let mut write = || {
-            out.write_all(text.as_bytes())?;
+            out.write_all(bytes)?;
             if line { out.write_all(b"\n")?; }
             if self.interactive { out.flush()?; }
             io::Result::Ok(())
@@ -682,6 +719,7 @@ impl Host {
             open: Table(Mutex::default()),
             sockets: Table(Mutex::default()),
             mocks: Mutex::default(),
+            exits: Mutex::default(),
             started: Instant::now(),
             arenas: AtomicI64::new(0),
         };
@@ -756,20 +794,17 @@ impl Host {
         Ext::Int(failed)
     }
 
-    /// Si `failed` es el error de `cli.Exit` y no otro anterior con el mismo código.
-    pub fn exits(&self, failed: i64) -> bool { failed == code::EXIT && self.tasks.last.0 == failed }
-
-    /// El código con que acaba el programa si `Main` devuelve `Err(failed)`.
-    pub fn status(&self, failed: i64) -> i64 { if self.exits(failed) { self.tasks.exit.0 } else { 1 } }
+    /// Si `failed` es un error de `cli.Exit`.
+    pub fn exits(&self, failed: i64) -> bool { Exits::what(failed).is_some() }
 
     /// `Main` devolvió `Err(failed)`: si es de `cli.Exit`, escribe su mensaje tal cual y da su código.
     pub fn finish(&mut self, failed: i64) -> Option<i32> {
-        if !self.exits(failed) { return None; }
-        let text = std::mem::take(&mut self.tasks.last.1);
+        let (status, out) = Exits::what(failed)?;
+        let text = hold(&self.world.exits).text(failed);
         if !text.is_empty() {
-            let _ = if self.tasks.exit.1 { self.print(&text, true) } else { self.print_error(&text) };
+            let _ = if out { self.print(&text, true) } else { self.print_error(&text) };
         }
-        Some(self.tasks.exit.0 as i32)
+        Some(status as i32)
     }
 
     /// Como en el ejecutable: el programa acaba aquí.
@@ -834,6 +869,39 @@ fn failure(error: &io::Error) -> i64 {
         _ => code::OTHER_FILE,
     }
 }
+
+/// Nanosegundos de procesador gastados por este proceso, con lo del sistema y con todos sus hilos.
+#[cfg(unix)]
+fn cpu() -> i64 {
+    #[repr(C)]
+    struct Time { s: i64, ns: std::ffi::c_long }
+    unsafe extern "C" { fn clock_gettime(which: i32, out: *mut Time) -> i32; }
+    let mut t = Time { s: 0, ns: 0 };
+    // SAFETY: escribe un `timespec`, que en los sistemas de 64 bits son esos dos números.
+    if unsafe { clock_gettime(if cfg!(target_os = "macos") { 12 } else { 2 }, &mut t) } != 0 { return 0; }
+    t.s * 1_000_000_000 + t.ns as i64
+}
+#[cfg(windows)]
+fn cpu() -> i64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn GetCurrentProcess() -> isize; fn GetProcessTimes(p: isize, made: *mut u64, gone: *mut u64, os: *mut u64, own: *mut u64) -> i32; }
+    let mut t = [0u64; 4];
+    let [made, gone, os, own] = &mut t;
+    // SAFETY: escribe cuatro `FILETIME`: dos números de 32 bits, con el bajo delante.
+    if unsafe { GetProcessTimes(GetCurrentProcess(), made, gone, os, own) } == 0 { return 0; }
+    (t[2] + t[3]) as i64 * 100
+}
+/// Lo que algunos sistemas de archivos solo dicen al cerrar: se cierra una copia.
+#[cfg(unix)]
+fn finish(f: &fs::File) -> io::Result<()> {
+    use std::os::fd::IntoRawFd;
+    unsafe extern "C" { fn close(f: i32) -> i32; }
+    // SAFETY: la copia es de aquí y nadie más la tiene.
+    if unsafe { close(f.try_clone()?.into_raw_fd()) } != 0 { let e = io::Error::last_os_error(); if e.kind() != io::ErrorKind::Interrupted { return Err(e); } }
+    Ok(())
+}
+#[cfg(windows)]
+fn finish(_: &fs::File) -> io::Result<()> { Ok(()) }
 
 static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 #[cfg(unix)]

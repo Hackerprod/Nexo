@@ -703,6 +703,7 @@ extend Slice<U8> {
 
 // Copia de una vez lo que mira `items` al final de `to`.
 @extern("list_room") fn ListRoom<T>(to: edit List<T>, count: view I64) -> Bool;
+@extern("mem_try_room") fn ListTry<T>(to: edit List<T>, count: view I64) -> Bool;
 @extern("list_append") fn AddAll<T: Copy>(to: edit List<T>, items: view Slice<T>) retains(items, in: to);
 
 extend List<T> {
@@ -715,6 +716,12 @@ extend List<T> {
 
     // Guarda sitio de una vez para `count` elementos más. No cambia lo que hay ni cuántos son: solo ahorra pedirlo poco a poco.
     pub fn Reserve(self: edit, count: view I64) with no_block, no_suspend, no_io { Drop(ListRoom(edit self, count)); }
+
+    // Lo mismo, pero si no queda memoria da Err(-9901) en vez de parar el programa, y la lista queda como estaba: `edit xs.TryReserve(n)?`.
+    // Solo dice lo que contesta el sistema al pedirla: puede darla y no tenerla luego.
+    pub fn TryReserve(self: edit, count: view I64) -> Result<(), I64> with no_block, no_suspend, no_io {
+        return if ListTry(edit self, count) then Ok(()) else Err(-9901);
+    }
 
     // Para cuántos elementos tiene sitio sin pedir más memoria: nunca menos que los que hay. `Reserve` y añadir lo amplían; `Pop` y `Clear`
     // lo dejan como está, una copia tiene el suyo, y `xs = []` lo devuelve. Cuánto crece de una vez no está dicho, y puede cambiar de
@@ -1169,6 +1176,9 @@ extend Map<K, V> {
 @extern("app_note") fn Note(detail: view String, code: view I64) -> I64;
 @extern("app_last") fn LastCode() -> I64;
 @extern("app_detail") fn LastDetail() -> String;
+// De un error de `cli.Exit`, el código con que termina el programa, o -1 si no es de esos; y su mensaje.
+@extern("app_exit_status") fn ExitStatus(code: view I64) -> I64;
+@extern("app_exit_text") fn ExitText(code: view I64) -> String;
 @extern("console_write_error") fn RawWriteError(text: view String) -> I64;
 
 // Qué significa un código de la biblioteca, o un texto vacío.
@@ -1197,7 +1207,6 @@ fn Explain(code: view I64) -> String {
         -9211 => { return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos"; },
         -9212 => { return "hay que pedir al menos un byte"; },
         -9299 => { return "falló la operación de archivo"; },
-        -9300 => { return "el programa termina con su propio código"; },
         -9301 => { return "falta un argumento"; },
         -9401 => { return "JSON mal escrito"; },
         -9402 => { return "JSON no admite números infinitos ni NaN"; },
@@ -1238,7 +1247,8 @@ fn Explain(code: view I64) -> String {
 fn ReportOf(code: view I64) -> String {
     let last = code != 0 and LastCode() == code;
     // El de `app.Fail` y el de `cli.Exit` ya lo dicen todo.
-    if last and (code == -1 or code == -9300) { return LastDetail(); }
+    if last and code == -1 { return LastDetail(); }
+    if ExitStatus(code) >= 0 { return ExitText(code); }
     let text = Explain(code);
     if text.IsEmpty() { return "{code}"; }
     return if last then "{text}: {Shown(LastDetail(), false)} ({code})" else "{text} ({code})";

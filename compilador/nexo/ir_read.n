@@ -354,6 +354,9 @@ extend Reader {
             24 => {
                 value: RawOp.AtomSub;
             },
+            25 => {
+                value: RawOp.TryRoom;
+            },
             _ => {
                 value: RawOp.Fence;
             }

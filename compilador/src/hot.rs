@@ -132,7 +132,7 @@ pub fn watch(p: Program, json: bool, load: impl Fn() -> Result<Program, crate::c
     let hot = Arc::new(Hot { gate: Default::default(), turn: AtomicU64::new(0), now: Mutex::new(Version::new(p.clone(), BTreeMap::new())), told: Mutex::default(), json });
     // Sin hilo no hay recarga, y el programa va igual.
     let h = hot.clone();
-    let _ = std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { sink: h, json, base: Err(p) }.run(&load));
+    let _ = crate::stack::deep(move || Watcher { sink: h, json, base: Err(p) }.run(&load));
     hot
 }
 

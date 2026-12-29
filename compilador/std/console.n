@@ -1,5 +1,7 @@
 // Consola: salida, errores y entrada por líneas.
 @extern("console_write") fn RawWrite(s: view String, line: view Bool) -> I64;
+@extern("console_write_bytes") fn RawWriteBytes(bytes: view Slice<U8>) -> I64;
+@extern("console_flush") fn RawFlush() -> I64;
 // La entrada. Cada byte se nombra por su sitio en todo lo que ha entrado, para que varios hilos puedan pedir líneas a la vez.
 // Dónde está el primer `byte` sin pedir, sin volver a mirar antes de `seen`. Si no está, `-1 - fin` de lo leído. Deja en `start` dónde
 // empieza lo que nadie ha pedido, y en `before`, el byte que va delante del encontrado, o -1.
@@ -24,6 +26,14 @@ pub fn Println(s: view String) -> Result<(), I64> with no_alloc, no_suspend { re
 
 // Sin salto de línea: sirve para preguntar antes de leer.
 pub fn Print(s: view String) -> Result<(), I64> with no_alloc, no_suspend { return Done(RawWrite(s, false)); }
+
+// Esos bytes tal cual, sin salto de línea: datos comprimidos, una imagen. Valen también los de `list[a..<b]`, sin copiarlos.
+// Van detrás de lo que se haya escrito con `Print` y `Println`, y esperan con ello: `Flush` lo saca.
+pub fn WriteBytes(bytes: view Slice<U8>) -> Result<(), I64> with no_alloc, no_suspend { return Done(RawWriteBytes(bytes)); }
+
+// Saca ya todo lo escrito en la salida, también con el `Print` del lenguaje. Sin ella sale cuando se junta bastante, antes de esperar a que
+// llegue entrada y al acabar el programa; en una terminal, al momento. Hace falta para avisar a otro programa que está esperando una línea.
+pub fn Flush() -> Result<(), I64> with no_alloc, no_suspend { return Done(RawFlush()); }
 
 pub fn PrintError(s: view String) -> Result<(), I64> with no_alloc, no_suspend { return Done(RawWriteError(s)); }
 

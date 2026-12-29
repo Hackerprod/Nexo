@@ -1,0 +1,54 @@
+// `List.TryReserve`: lo mismo que `Reserve`, pero sin memoria lo dice y la lista sigue como estaba (issue 70).
+struct Punto {
+    x: I64;
+    y: F64;
+    nombre: String;
+}
+
+fn Llenar(n: view I64) -> Result<List<I64>, I64> with no_block, no_suspend, no_io {
+    var xs: List<I64> = [];
+    edit xs.TryReserve(n)?;
+    let sitio = xs.Capacity();
+    for i in 0..<n {
+        edit xs.Push(i);
+    }
+    // No ha hecho falta pedir más.
+    AssertEq(xs.Capacity(), sitio);
+    return Ok(xs);
+}
+
+fn Contar() -> I64 {
+    var xs = [1, 2];
+    let bien = (edit xs.TryReserve(100)).IsOk() and (edit xs.TryReserve(-4)).IsOk();
+    return if bien then xs.Len() else -1;
+}
+
+const contados: I64 = comptime Contar();
+
+fn Main() -> Result<(), I64> {
+    var datos: Bytes = [1, 2, 3];
+    edit datos.TryReserve(0)?;
+    edit datos.TryReserve(-1)?;
+    edit datos.TryReserve(-9223372036854775807)?;
+    edit datos.TryReserve(1000)?;
+    Print("{datos} {datos.Capacity() >= 1003}");
+    let antes = datos.Capacity();
+    for cuantos in [9223372036854775807, 9223372036854775804, 4611686018427387904, 2305843009213693952, 1152921504606846976] {
+        Print(edit datos.TryReserve(cuantos));
+        AssertEq(datos.Capacity(), antes);
+    }
+    AssertEq(datos, [1, 2, 3]);
+    var puntos = [Punto(1, 2.5, "uno"), Punto(2, 3.5, "el segundo, que es más largo de lo que cabe dentro")];
+    for cuantos in [9223372036854775807, 1152921504606846976, 288230376151711744, 288230376151711743] {
+        Print(edit puntos.TryReserve(cuantos));
+    }
+    edit puntos.TryReserve(10)?;
+    edit puntos.Push(Punto(3, 0.0, puntos[1].nombre));
+    Print("{puntos.Len()} {puntos[0].nombre} {puntos[2].nombre}");
+    // Ya hay sitio: no se pide.
+    edit datos.TryReserve(5)?;
+    AssertEq(datos.Capacity(), antes);
+    edit datos.Push(4);
+    Print("{datos} {Llenar(1000)?.Len()} {contados}");
+    return Ok(());
+}

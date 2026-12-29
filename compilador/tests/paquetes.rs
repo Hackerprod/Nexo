@@ -104,6 +104,33 @@ fn a_loose_program_is_left_alone() {
     assert!(!dir.join("nexo.lock").exists());
 }
 
+/// Un `nexo.lock` con las tablas mal puestas no vale, aunque dentro diga lo mismo: se señala, y no se toca (issue 74).
+#[test]
+fn the_lock_has_its_exact_shape() {
+    let dir = shop("forma");
+    let shop = dir.join("tienda");
+    nexo(&shop, &["check"]);
+    let good = read(&shop, "nexo.lock");
+    assert_eq!(good.matches("[[package]]").count(), 2);
+    let second = good.rfind("[[package]]").unwrap();
+    let mut bad: Vec<(String, String)> = ["[[packages]]", "[package]", "[[ui.package]]", "[[package.ui]]", "[[other]]", "[[Package]]"].iter()
+        .flat_map(|h| [(good.replacen("[[package]]", h, 1), "nexo.lock:4:1".to_owned()), (format!("{}{}", &good[..second], good[second..].replacen("[[package]]", h, 1)), "nexo.lock:10:1".to_owned())]).collect();
+    bad.push((good.replacen("name =", "nombre = 1\nname =", 1), "nexo.lock:5:1".into()));
+    bad.push((good.replacen("format = 1", "format = 1\notro = 2", 1), "nexo.lock:3:1".into()));
+    bad.push((format!("{good}\n{}", &good[second..]), "nexo.lock:".into()));
+    for (text, at) in &bad {
+        write(&shop, "nexo.lock", text);
+        for order in [&["lock", "--check"][..], &["check"], &["run"]] {
+            let (code, out, err) = nexo(&shop, order);
+            assert!(code == 1 && out.is_empty() && err.contains("este archivo no lo escribió Nexo") && err.contains(at.as_str()), "{order:?} {code}\n{out}{err}\n{text}");
+        }
+        assert_eq!(&read(&shop, "nexo.lock"), text);
+    }
+    // `nexo lock` lo vuelve a hacer.
+    assert_eq!(nexo(&shop, &["lock"]).0, 0);
+    assert_eq!(read(&shop, "nexo.lock"), good);
+}
+
 #[test]
 fn the_lock_changes_only_when_asked() {
     let dir = shop("fijadas");

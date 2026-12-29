@@ -11,7 +11,11 @@ mod ayuda;
 
 fn root() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
 
-fn sources() -> Vec<PathBuf> {
+fn sources() -> &'static [PathBuf] {
+    static ALL: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    ALL.get_or_init(find)
+}
+fn find() -> Vec<PathBuf> {
     let old = ayuda::migrated(&root().join("../corpus/objetivo"), "corpus-costes");
     let mut found: Vec<_> = ["../corpus/pass", "ejemplos", "tests/programas", "tests/biblioteca", "contrato/valido"].iter().map(|d| root().join(d)).chain([old])
         .filter_map(|dir| std::fs::read_dir(dir).ok())
@@ -65,6 +69,23 @@ fn every_claim_holds_when_running() {
     eprintln!("{} programas cumplen lo que se dijo de ellos, {} no", done.load(Ordering::Relaxed), wrong.len());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     assert!(done.load(Ordering::Relaxed) > 100);
+}
+
+/// Si se dice que una función no reserva, tampoco con ninguno de los tipos con que se usa, y puede prometer `no_alloc` (issue 73).
+#[test]
+fn no_summary_contradicts_itself() { std::thread::Builder::new().stack_size(1 << 28).spawn(summaries).unwrap().join().unwrap(); }
+fn summaries() {
+    let (mut generic, mut wrong) = (0, vec![]);
+    for source in sources() {
+        let text = std::fs::read_to_string(source).unwrap();
+        let Some(r) = nexo::cost::compile(&source.to_string_lossy(), &text, true).1 else { continue };
+        for c in &r.costs {
+            let never = !c.points.iter().any(|p| !p.cause.kind.starts_with("region_"));
+            generic += !c.uses.is_empty() as usize;
+            if never != c.keeps.iter().any(|k| *k == "no_alloc" || *k == "no_heap_alloc") || never && c.uses.iter().any(|u| u.1) { wrong.push(format!("{}: {}", source.display(), c.name)); }
+        }
+    }
+    assert!(wrong.is_empty() && generic > 100, "{generic} genéricas\n{}", wrong.join("\n"));
 }
 
 fn nexo(folder: &Path, args: &[&str]) -> String {

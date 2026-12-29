@@ -1,0 +1,5 @@
+// D11. Con una closure sabida y otra recibida, de la recibida vale lo que no promete.
+//! NX-E0415 `no_io`
+fn Dos<T, F: Call() -> I64 with {call(unrestricted)}, G: Call(view I64) -> I64 with {call(unrestricted)}>(x: view T, f: view F, g: view G) -> I64 { return f() + g(1); }
+fn Pasa<T, H: Call(view I64) -> I64 with {call(unrestricted)}>(x: view T, h: view H) -> I64 with no_io { return Dos(x, fn() -> I64 { return 1; }, h); }
+fn Main() { Print(Pasa(1, fn(n: view I64) -> I64 { return n; })); }

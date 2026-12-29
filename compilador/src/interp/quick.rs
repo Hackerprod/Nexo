@@ -1,18 +1,27 @@
-//! Atajos del intérprete para las funciones de texto más usadas de `std/prelude.n`. Lo que hacen lo dice su código en Nexo, que es
+//! Atajos del intérprete: para una función de quien sea que solo da siempre el mismo número o el mismo `Bool`, que se contesta sin entrar en
+//! ella, y para las de texto más usadas de `std/prelude.n`. Lo que hacen lo dice su código en Nexo, que es
 //! el que lleva un ejecutable: interpretarlo letra a letra cuesta cien veces más que hacerlo aquí. Un atajo que no sabe contestar
 //! da `None` y se interpreta la función. `tests/biblioteca.rs` y `tests/comparar.rs` comprueban que los dos motores dicen lo mismo.
 use super::V;
-use crate::ir::Program;
+use crate::ir::{Const, Func, Inst, Opnd, Program, TyDef};
 use crate::share::Rc;
 
 #[derive(Clone, Copy)]
-pub enum Quick { ScalarLen, IsAt, Find, FindLast, StartsWith, EndsWith, Replace, Upper, Lower, Trim, TrimStart, TrimEnd, Words, Split, Lines, ReadI64 }
+pub enum Quick { /** Da siempre esto. */ Same(i64), ScalarLen, IsAt, Find, FindLast, StartsWith, EndsWith, Replace, Upper, Lower, Trim, TrimStart, TrimEnd, Words, Split, Lines, ReadI64 }
 
+/// Lo que da siempre, si no hace nada más. Sus argumentos son números o lugares prestados: lo que se le entrega hay que soltarlo.
+fn same(p: &Program, f: &Func) -> Option<i64> {
+    let [Inst::Ret(Opnd::Const(k)), ..] = f.code.as_slice() else { return None };
+    let whole = f.generator.is_none() && f.task.is_none() && f.params <= 3;
+    if !whole || !f.locals[..f.params as usize].iter().all(|l| l.is_ref || matches!(p.types[l.ty as usize], TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64)) { return None; }
+    match k { Const::Int(x) if matches!(p.types[f.ret as usize], TyDef::Int(_)) => Some(*x as i64), Const::Bool(x) => Some(i64::from(*x)), _ => None }
+}
 /// Qué funciones de este programa lo tienen.
 pub fn find(p: &Program) -> Vec<Option<Quick>> {
     use Quick::*;
     let library: Vec<bool> = p.files.iter().map(|(name, src)| name == "std/prelude.n" && crate::stdlib::MODULES.iter().any(|m| m.0 == "prelude" && src == m.1)).collect();
     p.funcs.iter().map(|f| {
+        if let Some(x) = same(p, f) { return Some(Same(x)); }
         if !f.locs.first().is_some_and(|l| library.get(l.file as usize) == Some(&true)) { return None; }
         Some(match f.name.as_str() {
             "String.ScalarLen" => ScalarLen, "String.IsAt" => IsAt, "String.Find" => Find, "String.FindLast" => FindLast,
@@ -61,9 +70,11 @@ fn read(s: &str) -> V {
 }
 
 pub fn call(q: Quick, a: Option<&V>, b: Option<&V>, c: Option<&V>) -> Option<V> {
+    if let Quick::Same(x) = q { return Some(V::I(x)); }
     let s = text(a)?;
     let truth = |x: bool| V::I(i64::from(x));
     Some(match q {
+        Quick::Same(_) => return None,
         Quick::ScalarLen => V::I(s.bytes().filter(|b| b & 0xC0 != 0x80).count() as i64),
         // Quien llama sabe que cabe.
         Quick::IsAt => truth(s.as_bytes().get(usize::try_from(int(c)?).ok()?..)?.starts_with(text(b)?.as_bytes())),

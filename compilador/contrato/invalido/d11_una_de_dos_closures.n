@@ -1,0 +1,5 @@
+// D11. De dos, basta con que una lo haga.
+//! NX-E0412 `no_alloc`
+fn Dos<T, F: Call() -> I64 with {call(unrestricted)}, G: Call(view I64) -> I64 with {call(unrestricted)}>(x: view T, f: view F, g: view G) -> I64 { return f() + g(1); }
+fn Junta<T>(x: view T) -> I64 with no_alloc { return Dos(x, fn() -> I64 { return 1; }, fn(n: view I64) -> I64 { return "{n}".ByteLen(); }); }
+fn Main() { Print(Junta(1)); }
