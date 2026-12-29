@@ -242,3 +242,27 @@ fn Main() {
     let tight = |what: &str| said(Command::new("sh").current_dir(&dir).args(["-c", &format!("ulimit -v {what}")]));
     assert_eq!(tight("1000000; ./x"), (0, "bien\n".into(), String::new()));
 }
+
+/// Con un límite de memoria `nexo` pide menos pila, y si ni así puede empezar lo dice, sin que se note en lo que no compila nada (issue 67).
+#[cfg(target_os = "linux")]
+#[test]
+fn it_starts_with_little_room() {
+    let dir = folder("poco_sitio", &[("nexo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nroot = \"main.n\"\n\n[dependencies]\nui = { path = \"ui\" }\n"),
+        ("main.n", "use ui;\n\nfn Main() {\n    Print(ui.Uno());\n}\n"),
+        ("ui/nexo.toml", "[package]\nname = \"ui\"\nversion = \"0.1.0\"\nroot = \"ui.n\"\n"),
+        ("ui/ui.n", "pub fn Uno() -> I64 with no_alloc, no_io, no_block, no_suspend {\n    return 1;\n}\n")]);
+    let tight = |limit: u32, args: &str| said(Command::new("sh").current_dir(&dir).args(["-c", &format!("ulimit -v {limit}; exec \"$0\" {args}"), env!("CARGO_BIN_EXE_nexo")]));
+    for limit in [600_000, 1 << 20, 3 << 19] {
+        let _ = std::fs::remove_file(dir.join("nexo.lock"));
+        let (code, out, err) = tight(limit, "lock --check");
+        assert_eq!((code, err.as_str()), (1, ""), "{limit}: {out}");
+        assert_eq!(tight(limit, "lock").0, 0);
+        assert_eq!(tight(limit, "lock --check"), (0, "todo está como en nexo.lock\n".into(), String::new()), "{limit}");
+        assert_eq!(tight(limit, "run"), (0, "1\n".into(), String::new()), "{limit}");
+        assert_eq!(tight(limit, "run --no-hot"), (0, "1\n".into(), String::new()), "{limit}");
+    }
+    assert_eq!(tight(60_000, "--version"), (0, format!("nexo {}\n", env!("CARGO_PKG_VERSION")), String::new()));
+    assert_eq!(tight(60_000, "help check").0, 0);
+    let (code, out, err) = tight(60_000, "lock --check");
+    assert!(code == 2 && out.is_empty() && err.starts_with("error: no queda memoria para empezar") && !err.contains("panicked"), "{code} {out}{err}");
+}

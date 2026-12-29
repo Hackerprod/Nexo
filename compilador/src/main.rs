@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, migrate, naming, package, python, rename, repl, rt, testing, times, trust, toolchain, vivo};
+use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, migrate, naming, package, python, rename, repl, rt, stack, testing, times, trust, toolchain, vivo};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -76,9 +76,12 @@ fn asks_help(order: &str, args: &[String]) -> bool {
 }
 
 fn main() -> ExitCode {
-    // El comprobador es recursivo: le damos pila de sobra.
-    let t = std::thread::Builder::new().stack_size(1 << 30).spawn(real_main).expect("no se pudo crear el hilo principal");
-    ExitCode::from(t.join().unwrap_or(70))
+    // Lo que no compila nada no necesita más pila que la suya.
+    if std::env::args_os().nth(1).is_none_or(|a| ["version", "--version", "help", "--help", "-h"].iter().any(|x| a == *x)) { return ExitCode::from(order()); }
+    match stack::deep(real_main) {
+        Ok(t) => ExitCode::from(t.join().unwrap_or(70)),
+        Err(e) => { eprintln!("error: no queda memoria para empezar: hacen falta 128 MiB de direcciones libres ({e})\n  = ayuda: si hay un límite de memoria, súbelo: con `ulimit -v` cuenta lo que se reserva, no lo que se gasta"); ExitCode::from(2) }
+    }
 }
 
 fn read(path: &str) -> Result<String, u8> {

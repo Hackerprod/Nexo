@@ -43,6 +43,7 @@ mod tasks;
 mod tls;
 pub mod session;
 pub mod share;
+pub mod stack;
 pub mod stdlib;
 pub mod testing;
 pub mod times;
