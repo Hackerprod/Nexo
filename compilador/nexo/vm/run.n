@@ -425,34 +425,33 @@ pub fn Convert(st: edit State, whole: view Shared<Whole>, m: view I64, at: view 
     while st.fixed.Len() < whole.Value.Code.Funcs.Len() {
         edit st.fixed.Push(0);
     }
-    let s = whole.Value.Shapes;
-    let p = whole.Value.Program.Value;
-    let made = whole.Value.Code.Funcs[m];
-    let f = p.Funcs[made.Func];
+    // Sin guardar en un nombre las formas ni el programa: se llama una vez por valor, y sería copiarlos.
+    let id = whole.Value.Code.Funcs[m].Func;
+    let ret = whole.Value.Program.Value.Funcs[id].Ret;
     let out = st.base;
-    let top = out + (s.All[f.Ret].Size + 15) / 16 * 16;
-    if not Fits(edit st, top + made.Size) {
+    let top = out + (whole.Value.Shapes.All[ret].Size + 15) / 16 * 16;
+    if not Fits(edit st, top + whole.Value.Code.Funcs[m].Size) {
         return Err("se agotó la pila de llamadas");
     }
-    Push(top, made, -1, 0, out, m);
-    let there = top + p.Laid(made.Func)[0];
-    if f.Locals[0].IsRef {
+    Push(top, whole.Value.Code.Funcs[m], -1, 0, out, m);
+    let there = top + whole.Value.Program.Value.Laid(id)[0];
+    if whole.Value.Program.Value.Funcs[id].Locals[0].IsRef {
         raw.PutI64(there, 0, at);
     } else {
         raw.Copy(there, at, size);
     }
-    Drive(edit st, made.Entry, top)?;
-    if s.TagOf(f.Ret, out) == 0 {
-        match p.Types[f.Ret] {
+    Drive(edit st, whole.Value.Code.Funcs[m].Entry, top)?;
+    if whole.Value.Shapes.TagOf(ret, out) == 0 {
+        match whole.Value.Program.Value.Types[ret] {
             TyDef.Enum(_, cases, _) => {
-                raw.Copy(to, out + s.All[f.Ret].Offs[0][0], s.All[cases[0].Parts[0]].Size);
+                raw.Copy(to, out + whole.Value.Shapes.All[ret].Offs[0][0], whole.Value.Shapes.All[cases[0].Parts[0]].Size);
             },
             _ => {}
         }
         return Ok(());
     }
-    let said = raw.Text(out + s.All[f.Ret].Offs[1][0]);
-    raw.DropText(out + s.All[f.Ret].Offs[1][0]);
+    let said = raw.Text(out + whole.Value.Shapes.All[ret].Offs[1][0]);
+    raw.DropText(out + whole.Value.Shapes.All[ret].Offs[1][0]);
     return Err(said);
 }
 
