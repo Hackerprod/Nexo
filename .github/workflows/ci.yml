@@ -13,7 +13,7 @@ on:
         description: linux-arm, mac-arm, mac-arm-26, linux, windows
         default: linux-arm mac-arm linux windows
       pruebas:
-        description: solo estas (nombres de compilador/tests, y `nexo` para las de src); vacío, todas
+        description: solo estas (nombres de compilador/tests, con `_nexo` detrás en recarga y tipos para el compilador en Nexo, y `nexo` para las de src); vacío, todas
         default: ""
       vueltas:
         description: cuántas veces, desde la segunda con otra semilla para lo que va al azar
@@ -48,7 +48,7 @@ jobs:
           maquina = {"linux-arm": "ubuntu-24.04-arm", "mac-arm": "macos-15", "mac-arm-26": "macos-26", "linux": "ubuntu-24.04", "windows": "windows-2025"}
           # Lo que más tarda, repartido.
           grupos = ["contrato visibilidad cli paquetes documentacion guia tablas sistema", "fuzz nexo nexo_orden red librerias_c biblioteca aplicaciones", "costes comparar escala errores formato derivacion",
-                    "consola salida lineas entrada ordenes confianza bucles pruebas python compatibilidad autoalojamiento", "recarga tipos", "carreras"]
+                    "consola salida lineas entrada ordenes confianza bucles pruebas python compatibilidad autoalojamiento", "recarga tipos", "recarga_nexo tipos_nexo", "carreras"]
           solo = os.environ["PRUEBAS"].split()
           if solo: grupos = [g for g in (" ".join(t for t in g.split() if t in solo) for g in grupos) if g]
           equipos = [{"equipo": e, "maquina": maquina[e]} for e in os.environ["EQUIPOS"].split()]
@@ -131,12 +131,19 @@ jobs:
           VUELTAS: ${{ inputs.vueltas }}
           RUST_BACKTRACE: "1"
         run: |
+          # `recarga_nexo` y `tipos_nexo`: las mismas pruebas, con el compilador escrito en Nexo en lugar del de Rust.
+          probar() {
+            case $1 in *_nexo) ;; *) "$PWD/target/listo/$1"; return ;; esac
+            local aqui; aqui=$(cygpath -m "$PWD" 2>/dev/null || pwd)
+            [ -f hecho/en-nexo.exe ] || NEXO_INTERNO=1 "$PWD/target/release/nexo" build --no-hot nexo/main.n -o hecho/en-nexo.exe || return 1
+            NEXO_EN_NEXO="$aqui/hecho/en-nexo.exe" "$PWD/target/listo/${1%_nexo}"
+          }
           mal=
           for v in $(seq "$VUELTAS"); do
           [ "$v" = 1 ] || export NEXO_SEMILLA=$((v * 7919))
           for t in $PRUEBAS; do
             echo "::group::$t"; s=$SECONDS
-            if "$PWD/target/listo/$t" 2>&1; then r=bien; else r=MAL; mal="$mal $t"; fi
+            if probar "$t" 2>&1; then r=bien; else r=MAL; mal="$mal $t"; fi
             echo "::endgroup::"; echo "$t: $r, $((SECONDS - s)) s"
           done
           done
