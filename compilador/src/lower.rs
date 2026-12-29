@@ -1817,6 +1817,9 @@ impl<'c> Lower<'c> {
             let o = self.scalar(v);
             self.emit(Inst::Store(Place::local(d), o));
             self.end_temps(cm);
+            // Lo que acaba ahí es lo del segundo lado: el resultado sigue.
+            self.facts.lives[d as usize].1 = u32::MAX;
+            self.brief.push((d, self.nest));
             self.dead = dead;
             self.patch(skip);
             return Ok(self.val(BOOL, d));
