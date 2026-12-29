@@ -1,0 +1,50 @@
+// Ctrl+C en `nexo repl`, con un teclado de verdad. Recibe `nexo` y algo que no acaba: lo teclea, lo corta y sigue. Escribe lo que dice la consola, y acaba con
+// su código.
+@link("teclado.c") unsafe mod teclado;
+
+use std.cli;
+use std.console;
+use std.process;
+use std.task;
+use std.time;
+
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    AssertEq(teclado.Abrir(), true);
+    var c = process.New(args[0]);
+    edit c.Arg("repl");
+    AssertEq(teclado.Atender(true), true);
+    var p = c.StartPiped()?;
+    AssertEq(teclado.Atender(false), true);
+    AssertEq(teclado.Teclear("var n = 0\n"), true);
+    let end = time.Ticks() + 60000000000;
+    var out: Bytes = [];
+    var err: Bytes = [];
+    // 0: espera a que conteste; 1: trabaja; 2: ya cortado.
+    var step = 0;
+    while true {
+        match edit p.Read(if step == 1 then 1500 else (end - time.Ticks()) / 1000000)? {
+            process.Said.Out(b) => {
+                edit out.Append(b);
+                if step == 0 and out.ToText().Or("").Contains("n : I64") {
+                    AssertEq(teclado.Teclear("{args[1]}\n"), true);
+                    step = 1;
+                }
+            },
+            process.Said.Err(b) => { edit err.Append(b); },
+            process.Said.Quiet => {
+                if step != 1 {
+                    edit p.Stop()?;
+                    Fail("no contesta: {out.ToText()} {err.ToText()}");
+                }
+                AssertEq(teclado.Cortar(p.Id()), true);
+                AssertEq(teclado.Teclear("n >= 0\n:quit\n"), true);
+                step = 2;
+            },
+            process.Said.End => { break; }
+        }
+    }
+    Print(out.ToText()?);
+    console.PrintError(err.ToText()?)?;
+    return Err(cli.Exit(edit p.Wait()?));
+}

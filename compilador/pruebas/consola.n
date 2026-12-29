@@ -1,0 +1,228 @@
+// `nexo repl`. Lo principal: escribir un programa sentencia a sentencia da lo mismo que ejecutarlo.
+use package.ayuda;
+use package.ayuda.Ended;
+use package.generadores;
+use std.atomic;
+use std.env;
+use std.fs;
+use std.test;
+use std.text;
+
+// Lo que se ve en la pantalla al escribir `input`, con lo escrito incluido y sin el saludo.
+fn Talked(input: view String) -> String {
+    let nexo = ayuda.Nexo();
+    var c = if ayuda.System() == "windows" then ayuda.Program("cmd", ["/c", nexo, "interno", "consola", "2>&1"]) else ayuda.Program("sh", ["-c", "exec \"$0\" interno consola 2>&1", nexo]);
+    edit c.Env("NEXO_INTERNO", "1");
+    edit c.Input(input.ToBytes());
+    let r = ayuda.Ran(c);
+    AssertEq(r.Code, 0);
+    var rest = r.Out.SliceBytes(r.Out.IndexOf("\n").Or(0) + 1, r.Out.ByteLen()).Or("");
+    let typed = input.RemoveSuffix("\n").Split("\n");
+    var next = 0;
+    var out = "";
+    // Lo que lee el programa con `ReadLine` no lleva delante ningún indicador: no se ve aquí.
+    while true {
+        let a = rest.IndexOf("nexo> ").Or(rest.ByteLen());
+        let b = rest.IndexOf("  ... ").Or(rest.ByteLen());
+        let at = if a < b then a else b;
+        if at == rest.ByteLen() {
+            break;
+        }
+        edit out.Append(rest.SliceBytes(0, at + 6).Or(""));
+        rest = rest.SliceBytes(at + 6, rest.ByteLen()).Or("");
+        if next == typed.Len() {
+            break;
+        }
+        edit out.Append("{typed[next]}\n");
+        next += 1;
+    }
+    while out.EndsWith("nexo> ") {
+        out = out.RemoveSuffix("nexo> ");
+    }
+    return "{out}{rest.RemovePrefix("\n")}";
+}
+
+// Lo escrito en una sesión copiada de la pantalla.
+fn Typed(session: view String) -> String {
+    var out = "";
+    for l in session.Lines() {
+        if l.StartsWith("nexo> ") or l.StartsWith("  ... ") {
+            edit out.Append("{l.SliceBytes(6, l.ByteLen()).Or("")}\n");
+        } else if l == "nexo>" or l == "  ..." {
+            edit out.Append("\n");
+        }
+    }
+    return out;
+}
+
+fn Sessions() -> List<String> {
+    return ayuda.Listed("consola").Filter(fn(n: view) {
+        return n.EndsWith(".txt");
+    });
+}
+
+// `consola/*.txt`, y las de la guía, son sesiones tal como se ven. Con `NEXO_CONSOLA=escribir` se vuelven a copiar de la pantalla: mira el diff antes de darlas
+// por buenas.
+fn TestLasSesionesSeVenIgual() {
+    let folder = ayuda.Here("pruebas/consola");
+    let files = Sessions();
+    test.Check(files.Len() >= 6);
+    var all = files.Map(fn(n: view) {
+        return ayuda.Read("consola/{n}");
+    });
+    let guide = ayuda.Read(ayuda.Here("GUIA.md")).Split("```consola\n");
+    for i in 1..<guide.Len() {
+        edit all.Push(guide[i].Split("```")[0]);
+    }
+    ayuda.NoneWrong(ayuda.Wrong(all.Len(), fn [copy all, copy files, copy folder](k: view I64) -> String {
+        // Con lo interno a la vista se ve un módulo más de la biblioteca.
+        let got = Talked(Typed(all[k]).Replace("CARPETA", folder)).Replace(folder, "CARPETA").Replace(" raw, ", " ");
+        if got == all[k] {
+            return "";
+        }
+        if k < files.Len() and env.Get("NEXO_CONSOLA") == Some("escribir") {
+            test.Value(fs.WriteText("consola/{files[k]}", got));
+            return "";
+        }
+        return "{if k < files.Len() then files[k] else "GUIA.md"}\n-- se esperaba\n{all[k]}\n-- hay\n{got}";
+    }), all.Len());
+}
+
+// Una línea que lee el programa sale de la misma entrada, en su orden, y sin terminal no hay indicadores.
+fn TestElProgramaLeeDeLaMismaEntrada() {
+    var c = ayuda.Order(["repl"]);
+    var input: Bytes = [239, 187, 191];
+    edit input.Append("use std.console\r\nlet línea = 1\r\nlet l = console.ReadLine()?\r\nÑandú y café\r\nl\r\n1 / 0\r\n2 + 2".ToBytes());
+    edit c.Input(input);
+    AssertEq(ayuda.Ran(c), Ended(0, "l : Option<String>\nSome(Ñandú y café) : Option<String>\n4 : I64\n", "error[NX-E0001]: carácter no válido `í`\n  --> entrada 2:1:6\n  |\n1 | let línea = 1\n  |      ^\n  = ayuda: los nombres llevan letras sin acento, números y `_`\nfallo: división por cero en entrada 5:1:1\n"));
+}
+
+// Ctrl+C deja lo que se está ejecutando, un bucle o una función que se llama a sí misma, y la sesión sigue con sus variables.
+@test(timeout: 200)
+fn TestCtrlCSoloParaLaEntrada() {
+    let exe = ayuda.Built("consola/teclado/main.n", "{test.TempDir()}/teclado", ["--no-hot"]);
+    for busy in ["while true {{ n += 1; }}", "fn F(n: view I64) -> I64 {{ return if n == 0 then 0 else F(n - 1) + F(n - 1); }} Print(F(70));"] {
+        let r = ayuda.Ran(ayuda.Program(exe, [ayuda.Nexo(), busy]));
+        test.Check(r.Code == 0 and r.Out.Contains("true : Bool") and r.Err.StartsWith("fallo: interrumpido en entrada 2:1:"), "{busy}: {r}");
+    }
+}
+
+// Cuántas veces dice que hace eso con cada recurso.
+fn Times(shown: view String, what: view String) -> List<String> {
+    var out: List<String> = [];
+    for l in shown.Lines() {
+        let parts = l.Split("mock-resource:{what}:");
+        if parts.Len() > 1 {
+            edit out.Push(parts[1]);
+        }
+    }
+    edit out.Sort();
+    return out;
+}
+
+// Ninguna línea estropeada tira la sesión, y siempre se puede seguir.
+@test(timeout: 300)
+fn TestLasLineasEstropeadasNoAcabanLaSesion() {
+    var lines: List<String> = [];
+    for n in Sessions() {
+        for l in Typed(ayuda.Read("consola/{n}")).Lines() {
+            // Que no se quede esperando para siempre.
+            if not l.StartsWith(":") and not l.Contains("while true") {
+                edit lines.Push(l);
+            }
+        }
+    }
+    let seed = ayuda.Number("NEXO_SEMILLA", 7);
+    let rounds = ayuda.Number("NEXO_FUZZ", 60);
+    ayuda.NoneWrong(ayuda.Wrong(rounds, fn [copy lines, copy seed](k: view I64) -> String {
+        var r = generadores.NewRng(seed * 1000 + k, 77);
+        var content = "";
+        for _ in 0..<40 {
+            var l = edit r.Pick(lines);
+            if edit r.Below(3) == 0 and not l.IsEmpty() {
+                let letters = l.Graphemes();
+                var a = edit r.Below(letters.Len());
+                var b = edit r.Below(letters.Len());
+                if b < a {
+                    let c = a;
+                    a = b;
+                    b = c;
+                }
+                let new = edit r.Pick(["", "(", "}}", "move ", "edit ", "\"", "0"]);
+                l = "{text.Join(letters[0..<a].ToList(), "")}{new}{text.Join(letters[b..<letters.Len()].ToList(), "")}";
+            }
+            edit content.Append("{l}\n");
+        }
+        edit content.Append(":cancel\n40 + 2\n");
+        let shown = Talked(content);
+        if not shown.Contains("nexo> 40 + 2\n42 : I64\n") {
+            return "vuelta {k}:\n{content}\n---\n{shown}";
+        }
+        // Cada recurso se cierra una vez, y ninguno queda abierto.
+        return if Times(shown, "open") == Times(shown, "close") then "" else "vuelta {k}, recursos:\n{content}\n---\n{shown}";
+    }), rounds);
+}
+
+fn Alone(args: view List<String>, input: view Bytes) -> Ended {
+    var c = ayuda.Order(args);
+    edit c.Env("NEXO_INTERNO", "1");
+    edit c.Input(input);
+    return ayuda.Ran(c);
+}
+
+// Las declaraciones en una entrada y cada sentencia de `Main` en la suya.
+@test(timeout: 600)
+fn TestEntradaAEntradaEsLoMismoQueEjecutar() {
+    var all: List<String> = [];
+    for dir in ["pruebas/programas", "pruebas/pasan", "contrato/valido", "pruebas/biblioteca", "ejemplos"] {
+        for n in ayuda.Listed(ayuda.Here(dir)) {
+            let path = ayuda.Here("{dir}/{n}");
+            if n.EndsWith(".n") {
+                let s = ayuda.Read(path);
+                var good = true;
+                for x in ["std.time", "std.random", "std.net", "std.http", "Write", "Append(", "Delete"] {
+                    good = good and not s.Contains(x);
+                }
+                if good {
+                    edit all.Push(path);
+                }
+            }
+        }
+    }
+    let count = atomic.New(0);
+    ayuda.NoneWrong(ayuda.Wrong(all.Len(), fn [copy all, copy count](k: view I64) -> String {
+        let path = all[k];
+        let from = ayuda.With(path, ".in");
+        let input = if fs.Exists(from) then test.Value(fs.ReadBytes(from)) else [];
+        let typed = Alone(["interno", "entradas", path], input);
+        if typed.Code == 3 {
+            return "";
+        }
+        Drop(count.FetchAdd(1));
+        let run = Alone(["run", "--no-hot", path], input);
+        // Acabar con un código propio tampoco es un fallo.
+        if typed.Code == 0 or (typed.Out == run.Out and typed.Err.Trim() == run.Err.Trim()) {
+            return if run.Out == typed.Out and run.Err.Trim() == typed.Err.Trim() then "" else "\n== {path}:\n-- run\n{run}\n-- consola\n{typed}";
+        }
+        // Lo que la consola dice que no guarda, un trabajo entre dos entradas, no se puede comparar entero: solo lo de antes.
+        if typed.Err.Contains("NX-E0006") and run.Out.StartsWith(typed.Out) {
+            return "";
+        }
+        // Un fallo cierra cada vez cosas distintas, y su posición ya no es la del archivo.
+        let why = "\n{typed.Err}".Split("\nfallo: ");
+        let same = typed.Code == 101 and run.Err.Contains(why[why.Len() - 1].Split(" en ")[0]) and run.Out.StartsWith(typed.Out.Split("mock-resource:close")[0]);
+        return if same then "" else "\n== {path}:\n-- run\n{run}\n-- consola\n{typed}";
+    }), all.Len());
+    Print("{count.Load()} programas");
+    test.Check(count.Load() >= 150, "solo {count.Load()}");
+}
+
+// Un trabajo repartido entre hilos que falla no deja nada andando, y la consola sigue.
+fn TestLosHilosQueFallanDejanVivaLaConsola() {
+    var c = ayuda.Order(["repl"]);
+    let head = "use std.task;\nasync fn Partir(a: move I64, b: move I64) -> I64 {{ for i in 0..<50 {{ await task.Yield(); }} return a / b; }}\nasync fn Siempre() {{ while true {{ await task.Yield(); }} }}\nasync fn Dos(b: move I64) -> I64 {{\n    region r(capacity: 0, executor: migrable) {{\n        let otra = r.Spawn(Siempre());\n        let h = r.Spawn(Partir(10, b));\n        return match await move h {{ Completed(n) => {{ value: n; }}, Cancelled => {{ value: 0; }} }};\n    }}\n}}\n";
+    edit c.Input("{head}{"Print(task.Run(Dos(5)));\nPrint(task.Run(Dos(0)));\n".Repeat(30)}".ToBytes());
+    let r = ayuda.Ran(c);
+    AssertEq(r.Out, "2\n".Repeat(30));
+    AssertEq(r.Err.Split("fallo: división por cero").Len(), 31);
+}

@@ -5,21 +5,26 @@
 //   c PROGRAMA           su C en un solo archivo, sin recarga: para comparar dos compiladores
 //   auditado PROGRAMA EXE   un ejecutable que cuenta sus reservas y se para, con código 99, donde `nexo check --costs` no diga la verdad;
 //                           o su C, si acaba en `.c`
+//   consola              la consola tal como se ve en una terminal, aunque no la haya
+//   entradas PROGRAMA    lo escribe en la consola: sus declaraciones y luego cada sentencia de `Main`. Con código 3 si no se puede partir así
 use package.ast.{Decl, FnDecl, Mode, Type, TypeKind};
 use package.cgen;
 use package.lex;
 use package.load;
 use package.parse;
 use package.rename;
+use package.repl;
 use package.runtime;
+use package.session;
 use package.toolchain;
 use std.console;
 use std.fs;
+use std.raw;
 use std.shared.Shared;
 
 const from: String = comptime "/* De `std/`: lo escribe `nexo interno externas` */\n";
 const to: String = comptime "/* Hasta aquí */\n";
-const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | renombrar PROGRAMA… | c PROGRAMA | auditado PROGRAMA EXE";
+const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | renombrar PROGRAMA… | c PROGRAMA | auditado PROGRAMA EXE | consola | entradas PROGRAMA";
 
 pub fn Order(args: view List<String>) -> I64 with unrestricted {
     if args.IsEmpty() {
@@ -87,11 +92,96 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
         },
+        "consola" => {
+            return repl.AsPerson();
+        },
+        "entradas" => {
+            return if rest.Len() == 1 then Entries(rest[0]) else 2;
+        },
         _ => {
             Print(usage);
             return 2;
         }
     }
+}
+
+// ---- Un programa, en la consola ----
+
+fn Entries(path: view String) -> I64 {
+    let src = (fs.ReadText(path)).Or("").Replace("\r", "");
+    let whole = match load.CompileFor(path, src, package.check.Want.Main) {
+        Ok(p) => {
+            value: p.Foreign.IsEmpty();
+        },
+        Err(_) => {
+            value: false;
+        }
+    };
+    let toks = match lex.LexAll(0, src) {
+        Ok(move t) => {
+            value: move t;
+        },
+        Err(_) => {
+            return 3;
+        }
+    };
+    var body: List<String> = [];
+    for d in parse.ParseAll(0, move toks).Decls {
+        match d {
+            Decl.Fn(f) => {
+                if f.Name.Name == "Main" {
+                    match f.Body {
+                        Some(b) => {
+                            body = b.Stmts.Map(fn [view src](s: view) {
+                                return (src.SliceBytes(I64(s.Span.Start), I64(s.Span.End))).Or("");
+                            });
+                        },
+                        None => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    if not whole {
+        return 3;
+    }
+    // Con `return` a mitad no hay sentencias sueltas que valgan.
+    if not body.IsEmpty() and ["return Ok(())", "return Ok(());"].Contains(body[body.Len() - 1]) {
+        Drop(edit body.Pop());
+    }
+    for t in body {
+        if t.Contains("return") and (t.StartsWith("return") or not t.Contains("fn")) {
+            return 3;
+        }
+    }
+    var all = [src];
+    for t in body {
+        edit all.Push(if t.EndsWith(";") or t.EndsWith("}}") then t else "{t};");
+    }
+    // El programa no ve los de `nexo`.
+    raw.Args(3);
+    var s = session.NewSession([]);
+    for i in 0..<all.Len() {
+        match edit s.Run([], if i == 0 then path else "entrada", all[i]) {
+            Ok(r) => {
+                if r.Failed {
+                    console.PrintError(r.Text).Or(());
+                    return 101;
+                }
+            },
+            Err(bad) => {
+                console.PrintError("no entra `{all[i]}`: {bad.Errors[0].Code}: {bad.Errors[0].Msg}").Or(());
+                return 102;
+            }
+        }
+    }
+    let end = edit s.Close();
+    if not end.IsEmpty() {
+        console.PrintError(end).Or(());
+        return 101;
+    }
+    return 0;
 }
 
 // ---- Lo de fuera ----

@@ -1,0 +1,160 @@
+// `nexo build --python`: el módulo, con cada Python que haya en el equipo, y lo que se rechaza. Los intérpretes se buscan por su nombre. `NEXO_PYTHON` da otros,
+// separados como en `PATH`.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.env;
+use std.fs;
+use std.process;
+use std.test;
+
+fn Folder(from: view String) -> String {
+    let dir = test.TempDir();
+    for n in ayuda.Listed(ayuda.Here(from)) {
+        let path = ayuda.Here("{from}/{n}");
+        if not fs.IsDir(path) {
+            test.Value(fs.WriteBytes("{dir}/{n}", test.Value(fs.ReadBytes(path))));
+        }
+    }
+    return dir;
+}
+
+struct Python {
+    version: String;
+    path: String;
+}
+
+// Los Python de 3.11 en adelante con GIL, uno por versión.
+fn Pythons() -> List<Python> {
+    var tries: List<process.Command> = [];
+    for p in env.Paths("NEXO_PYTHON") {
+        edit tries.Push(process.FromPath(p));
+    }
+    for minor in 11..<16 {
+        edit tries.Push(process.New("python3.{minor}"));
+        if env.IsWindows() {
+            var c = process.New("py");
+            edit c.Arg("-3.{minor}");
+            edit tries.Push(c);
+        }
+    }
+    edit tries.Push(process.New("python3"));
+    edit tries.Push(process.New("python"));
+    var found: List<Python> = [];
+    for t in tries {
+        var c = t;
+        edit c.Args(["-c", "import sys, sysconfig; print('%d.%d' % sys.version_info[:2], int(sys.version_info >= (3, 11) and sys.maxsize > 2**32 and not sysconfig.get_config_var('Py_GIL_DISABLED')), sys.executable)"]);
+        edit c.NoInput();
+        match c.Output() {
+            Ok(o) => {
+                let said = o.Out.ToText().Or("").Trim();
+                let words = said.Split(" ");
+                if o.Code == 0 and words.Len() > 2 and words[1] == "1" and not found.Map(fn(p: view) { return p.version; }).Contains(words[0]) {
+                    edit found.Push(Python(words[0], said.RemovePrefix("{words[0]} 1 ")));
+                }
+            },
+            Err(_) => {}
+        }
+    }
+    Print("Python: {found.Map(fn(p: view) { return p.version; })}");
+    return found;
+}
+
+fn Run(python: view Python, dir: view String, args: view List<String>) -> Ended {
+    var c = ayuda.Program(python.path, args);
+    ayuda.Within(edit c, dir);
+    edit c.Env("PYTHONIOENCODING", "utf-8");
+    edit c.Env("PYTHONDONTWRITEBYTECODE", "1");
+    return ayuda.Ran(c);
+}
+
+fn TestLosValoresCruzan() {
+    let dir = Folder("pruebas/python");
+    let r = ayuda.Said(dir, ["build", "--python", "cruce.n"]);
+    AssertEq(r, Ended(0, "módulo `cruce` para Python: cruce.{if env.IsWindows() then "pyd" else "abi3.so"} y cruce.pyi\n", ""));
+    for p in Pythons() {
+        let e = Run(p, dir, ["comprobar.py"]);
+        test.Check(e.Code == 0 and e.Out.EndsWith("todo bien\n"), "Python {p.version}: {e}");
+    }
+}
+
+// Un fallo para el proceso, y dice dónde en los dos lenguajes.
+fn TestUnFalloDiceQuienLlamo() {
+    let dir = test.TempDir();
+    Drop(ayuda.Put(dir, "m.n", "pub fn Dividir(a: view I64, b: view I64) -> I64 with unrestricted {{ Print(\"va\"); return a / b; }}\npub fn Hondo(n: view I64) -> I64 with unrestricted {{ return 1 + Hondo(n + 1); }}\n"));
+    Drop(ayuda.Put(dir, "usa.py", "import sys, threading, m\nif sys.argv[1] == 'a':\n    print('antes')\n    m.Dividir(1, 0)\nif sys.argv[1] == 'b': m.Hondo(0)\nthreading.stack_size(1 << 20)\nt = threading.Thread(target=m.Hondo, args=(0,)); t.start(); t.join()\n"));
+    Drop(ayuda.Good(dir, ["build", "--python", "m.n"]));
+    for p in Pythons() {
+        var r = Run(p, dir, ["usa.py", "a"]);
+        test.Check(r.Code == 101 and r.Out == "antes\nva\n" and r.Err.StartsWith("fallo: división por cero en m.n:1:"), "Python {p.version}: {r}");
+        ayuda.Has(r.Err, ["usa.py\", line 4, in <module>\n    m.Dividir(1, 0)", "devolver un `Result`"]);
+        for stack in ["b", "c"] {
+            r = Run(p, dir, ["usa.py", stack]);
+            test.Check(r.Code == 101 and r.Err.StartsWith("fallo: se agotó la pila de llamadas en m.n:2:"), "Python {p.version}, {stack}: {r}");
+        }
+    }
+}
+
+// `executor: migrable` reparte también aquí: lo que escriben los hilos sale entero, y si uno falla se dice quién llamó.
+fn TestElTrabajoSeReparteEntreHilos() {
+    let dir = Folder("pruebas/python");
+    Drop(ayuda.Good(dir, ["build", "--python", "hilos.n"]));
+    for p in Pythons() {
+        var r = Run(p, dir, ["hilos.py"]);
+        test.Check(r.Code == 0 and r.Out == "todo bien\n", "Python {p.version}: {r}");
+        r = Run(p, dir, ["hilos.py", "falla"]);
+        test.Check(r.Code == 101 and r.Err.StartsWith("fallo: división por cero en hilos.n:") and r.Err.Contains("hilos.Falla()"), "Python {p.version}: {r}");
+    }
+}
+
+fn TestElEjemploFunciona() {
+    let dir = Folder("ejemplos/python");
+    Drop(ayuda.Good(dir, ["build", "--python", "parecidos.n"]));
+    for p in Pythons() {
+        AssertEq(Run(p, dir, ["usar.py"]), Ended(0, "1\nMontevideo\nNone\nTrue\nerror: `tope` no puede ser negativo, y es -1\nerror: Adler32(): `datos` espera bytes y hay bytearray; pásale una copia, con bytes(x) o x.tobytes()\n", ""));
+    }
+}
+
+fn TestSeEscribenLasFirmas() {
+    let dir = Folder("pruebas/python");
+    let r = ayuda.Said(dir, ["build", "--python", "cruce.n", "-o", "fuera/otro.so", "--json"]);
+    test.Check(r.Code == 0 and r.Out.StartsWith("{{\"module\":\"otro\",\"files\":[\"fuera"), "{r}");
+    ayuda.Has(r.Out, ["{{\"name\":\"Media\",\"params\":\"datos: list[float] | tuple[float, ...]\",\"returns\":\"float\",\"raises\":\"NexoError\",\"nexo\":\"pub fn Media(datos: view List<F64>) -> Result<F64, Fallo> with no_alloc, no_block, no_suspend, no_io\"}}"]);
+    let stub = ayuda.Read("{dir}/fuera/otro.pyi");
+    ayuda.Has(stub, [
+        "class NexoError(Exception):", "def Sumar(a: int, b: int = 10) -> int:\n    \"\"\"Suma dos enteros.\n    Falla si se desborda.\n",
+        "def Saludo(nombre: str, veces: int = 1, from_: bool = False) -> str:", "def Bytes(d: bytes | memoryview) -> bytes:",
+        "def Buscar(xs: list[str] | tuple[str, ...], x: str) -> int | None:", "def Decir(x: str | None = None) -> None:"
+    ]);
+    test.Check(not stub.Contains("Privada"));
+    for p in Pythons() {
+        let e = Run(p, dir, ["-c", "import ast; ast.parse(open('fuera/otro.pyi', encoding='utf-8').read())"]);
+        test.Check(e.Code == 0, "Python {p.version}: {e}");
+    }
+}
+
+fn Refused(dir: view String, code: view String, says: view List<String>) {
+    Drop(ayuda.Put(dir, "m.n", code));
+    let r = ayuda.Said(dir, ["build", "--python", "m.n"]);
+    test.Check(r.Code == 1 and r.Out.IsEmpty() and not fs.Exists("{dir}/m.pyi"), "{code}\n{r}");
+    ayuda.Has(r.Err, says);
+}
+
+fn TestLoQueNoPuedeCruzarSeExplica() {
+    let dir = test.TempDir();
+    Refused(dir, "fn F() {{}}\n", ["NX-E1603", "ninguna función pública", "pon `pub`"]);
+    Refused(dir, "pub struct P {{ x: I64; }}\npub fn F(p: view P) with unrestricted {{}}\n", ["NX-E1603", "m.n:2:18", "`P` no puede venir de Python", "quítale el `pub`"]);
+    Refused(dir, "pub struct P {{ x: I64; }}\npub fn F() -> P with unrestricted {{ return P(1); }}\npub fn G(x: edit I64) with unrestricted {{}}\n", ["m.n:2:15", "`P` no puede ir a Python", "m.n:3:18", "se pasa con `edit`", "2 errores"]);
+    Refused(dir, "pub fn F<T: Format>(x: view T) with unrestricted {{}}\n", ["genérica"]);
+    Refused(dir, "pub gen fn F() -> I64 with unrestricted {{ yield 1; }}\n", ["generador"]);
+    Refused(dir, "pub enum E {{ A }}\npub fn F() -> Result<I64, E> with unrestricted {{ return Err(E.A); }}\n", ["el error `E`", "@derive(Format)"]);
+    Refused(dir, "pub fn F() -> Option<Option<I64>> with unrestricted {{ return None; }}\n", ["no puede ir a Python"]);
+    Refused(dir, "pub fn NexoError() with unrestricted {{}}\n", ["necesita otro nombre"]);
+    Refused(dir, "pub fn F() -> I64 with unrestricted {{ return \"a\"; }}\n", ["NX-E0102"]);
+    Drop(ayuda.Put(dir, "m.n", "fn F() {{}}\n"));
+    let r = ayuda.Said(dir, ["build", "--python", "m.n", "--json"]);
+    test.Check(r.Code == 1 and r.Err.IsEmpty() and r.Out.StartsWith("[{{\"code\":\"NX-E1603\""), "{r}");
+    for name in ["mi-modulo", "año", "class", "3d"] {
+        let e = ayuda.Said(dir, ["build", "--python", "m.n", "-o", name]);
+        test.Check(e.Code == 2 and e.Err.Contains("Python no puede importar"), "{name}: {e}");
+    }
+}

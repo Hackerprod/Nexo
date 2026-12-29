@@ -72,6 +72,11 @@ pub fn Start(args: view List<String>, given: view I64) -> I64 with unrestricted 
     return Talk(person, graph);
 }
 
+// Como si hubiera alguien delante, venga la entrada de donde venga: para las pruebas.
+pub fn AsPerson() -> I64 with unrestricted {
+    return Talk(true, []);
+}
+
 // Lee hasta el final de la entrada o `:quit`. `person`: hay alguien delante.
 fn Talk(person: view Bool, graph: view List<Package>) -> I64 {
     var r = Repl(NewSession(graph), 0);

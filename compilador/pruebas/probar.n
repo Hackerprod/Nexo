@@ -1,0 +1,170 @@
+// `nexo test`: qué funciones encuentra, qué dice de cada fallo y cómo aísla cada prueba.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.test;
+use std.text;
+
+fn Folder(name: view String) -> String {
+    let dir = test.TempDir();
+    ayuda.Lay(dir, Text(name));
+    return dir;
+}
+
+fn Text(name: view String) -> String {
+    return ayuda.TextOf("probar", name);
+}
+
+// Código, salida sin el tiempo que tardó y salida de errores.
+fn Nexo(dir: view String, args: view List<String>) -> Ended {
+    var all = ["test"];
+    edit all.Append(args);
+    var c = ayuda.Order(all);
+    ayuda.Within(edit c, dir);
+    let r = ayuda.Ran(c);
+    let lines = r.Out.Split("\n").Map(fn(l: view) {
+        let parts = l.Split(" (");
+        let last = parts[parts.Len() - 1];
+        return if parts.Len() > 1 and last.EndsWith(" s)") then l.RemoveSuffix(" ({last}") else l;
+    });
+    return Ended(r.Code, text.Join(lines, "\n").Replace("red\\", "red/"), r.Err);
+}
+
+// Las líneas con ese sangrado, de `from` a `to` espacios, que no dicen `without`; sin sus espacios.
+fn Lines(out: view String, from: view I64, to: view I64, without: view String = "\n") -> List<String> {
+    var all: List<String> = [];
+    for l in out.Lines() {
+        let depth = l.ByteLen() - l.TrimStart().ByteLen();
+        if depth >= from and depth <= to and not l.Trim().IsEmpty() and not l.Contains(without) {
+            edit all.Push(l.Trim());
+        }
+    }
+    return all;
+}
+
+fn Same(got: view List<String>, name: view String, r: view Ended) {
+    let want = Text(name).Lines().Map(fn(l: view) { return l.Trim(); });
+    test.Check(got == want, "{text.Join(got, "\n")}\n---\n{r}");
+}
+
+fn TestLosFallosDicenDondeYPorQue() {
+    let dir = Folder("fallos");
+    var r = Nexo(dir, ["suma.n"]);
+    AssertEq(r.Out, Text("fallos sale"));
+    test.Check(r.Code == 1 and r.Err.StartsWith("aviso: suma.n:34:4: `TestConDato` no se ejecuta"), "{r}");
+    r = Nexo(dir, ["--filter", "Suma"]);
+    test.Check(r.Code == 0 and r.Out == "suma.n\n  bien   TestSuma\n\n1 prueba: 1 bien\n", "{r}");
+}
+
+fn TestFallosQueSeEsperanYLimitesPropios() {
+    var dir = Folder("opciones");
+    // El límite de cada prueba manda sobre el de la orden, que aquí no daría tiempo a nada.
+    var r = Nexo(dir, ["--timeout", "0.3"]);
+    Same(Lines(r.Out, 0, 9), "opciones sale", r);
+    AssertEq(r.Code, 1);
+    ayuda.Has(Nexo(dir, ["--json", "--filter", "NoFalla"]).Out, ["\"fails\":\"nada\",\"passed\":false,\"failure\":{{\"kind\":\"expected\","]);
+    ayuda.Has(Nexo(dir, ["--json", "--filter", "Cero"]).Out, ["\"fails\":\"división por cero\",\"passed\":true,\"failure\":null"]);
+    // Con una librería de C son otros procesos, y vale lo mismo.
+    dir = Folder("opciones_c");
+    ayuda.Has(Nexo(dir, ["a.n"]).Out, ["bien   TestCero", "no acaba en 0.3 s"]);
+}
+
+fn TestLasFuncionesQueNoPuedenSerPruebasSeDicen() {
+    let r = Nexo(Folder("no_pruebas"), ["--filter", "TestF"]);
+    test.Check(r.Code == 0 and r.Out == "a.n\n  bien   TestF\n\n1 prueba: 1 bien\n", "{r}");
+    Same(r.Err.Lines().Map(fn(l: view) { return l.Split(". Una prueba")[0]; }), "no_pruebas sale", r);
+}
+
+fn TestJsonDiceLoMismo() {
+    let r = Nexo(Folder("json"), ["--json", "--filter", "TestR"]);
+    AssertEq(r.Code, 1);
+    ayuda.Has(r.Out, [
+        "{{\"passed\":0,\"failed\":1,\"ms\":",
+        "\"tests\":[{{\"name\":\"TestResta\",\"file\":\"suma.n\",\"line\":12,\"column\":4,\"fails\":null,\"passed\":false,\"failure\":{{\"kind\":\"failure\",\"message\":\"AssertEq: -1 no es igual a 1\",\"file\":\"suma.n\",\"line\":14,\"column\":5}},\"stdout\":\"antes\\n\",\"stderr\":\"\",\"ms\":",
+        "\"errors\":[{{\"code\":\"NX-E0102\",",
+        "\"warnings\":[\"suma.n:34:4: "
+    ]);
+}
+
+fn TestSiNoHayNadaQueProbarNoEstaBien() {
+    let dir = Folder("nada");
+    var r = Nexo(dir, []);
+    test.Check(r.Code == 2 and r.Out.IsEmpty() and r.Err.Contains("no hay ninguna prueba"), "{r}");
+    AssertEq(Nexo(dir, ["no_esta.n"]).Code, 2);
+    AssertEq(Nexo(dir, ["--timeout", "0"]).Code, 2);
+    AssertEq(Nexo(dir, ["--otra"]).Code, 2);
+    // Un programa con pruebas que no compila cuenta como fallo, y los demás se prueban igual.
+    r = Nexo(Folder("a_medias"), []);
+    test.Check(r.Code == 1 and r.Out == "b.n\n  bien   TestB\n\n1 prueba: 1 bien, 1 programa no compila\n" and r.Err.Contains("NX-E0101"), "{r}");
+}
+
+fn TestLosModulosSePruebanUnaVezDesdeSuPrograma() {
+    let dir = Folder("modulos");
+    for x in [["TestMain red.TestRed red.http.TestHttp TestOtro"], ["red.http.TestHttp", "red/http.n"], ["red.http.TestHttp", "red"], ["red.TestRed red.http.TestHttp", "red.n"], ["TestOtro red.TestRed red.http.TestHttp", "otro.n"]] {
+        let r = Nexo(dir, x[1..<x.Len()].ToList());
+        AssertEq(r.Code, 0);
+        AssertEq(text.Join(Lines(r.Out, 2, 2).Map(fn(l: view) { return l.RemovePrefix("bien   "); }), " "), x[0]);
+    }
+}
+
+fn TestCadaPruebaEstaSola() {
+    let dir = Folder("aisladas");
+    Drop(ayuda.Put(dir, "sub/dato.txt", "dato"));
+    var r = Nexo(dir, ["sub", "--timeout", "2"]);
+    Same(Lines(r.Out, 2, 2), "aisladas sale", r);
+    AssertEq(r.Code, 1);
+    ayuda.Has(r.Out, ["no acaba en 2 s", "se agotó la pila de llamadas"]);
+    // Con la red abierta, escuchar va bien y la prueba que esperaba el error falla.
+    ayuda.Has(Nexo(dir, ["sub", "--net", "--filter", "TestRed"]).Out, ["se esperaba un error y hay un valor: 1"]);
+    ayuda.Has(Nexo(dir, ["m.n", "--memory", "100"]).Out, ["usa más de 100 MB de memoria"]);
+}
+
+fn TestLasComprobacionesDeLaBiblioteca() {
+    let r = Nexo(Folder("std_test"), []);
+    Same(Lines(r.Out, 9, 9), "std_test sale", r);
+}
+
+fn TestLosProgramasConCTambienSePrueban() {
+    let r = Nexo(Folder("con_c"), ["a.n"]);
+    var lines = Lines(r.Out, 2, 12, "a.n:");
+    // Cómo lo dice cada sistema.
+    if lines.Len() > 7 {
+        lines[7] = "*";
+    }
+    Same(lines, "con_c sale", r);
+    AssertEq(r.Code, 1);
+    ayuda.Has(r.Out, ["se cerró de golpe", "--> a.n:6:5"]);
+}
+
+fn TestLosEjemplosDeLaDocumentacionSeEjecutan() {
+    let r = Nexo(Folder("guia"), ["--doc"]);
+    Same(Lines(r.Out, 0, 9), "guia sale", r);
+    AssertEq(r.Code, 1);
+}
+
+// Los ejemplos llevan sus propias pruebas.
+@test(timeout: 200)
+fn TestLosEjemplosPasanSusPruebas() {
+    let r = Nexo(ayuda.Here("ejemplos"), []);
+    test.Check(r.Code == 0 and r.Out.Split("  bien   ").Len() > 29, "{r}");
+}
+
+fn TestLosParametrosSePreparan() {
+    let dir = Folder("preparadas");
+    let r = Nexo(dir, []);
+    AssertEq(r.Out, Text("preparadas sale"));
+    AssertEq(r.Code, 1);
+    // Cada prueba tiene lo suyo: lo que cambió la primera no lo ve la segunda, y al acabar se recoge.
+    ayuda.Has(Nexo(dir, ["--json", "--filter", "TestCrece"]).Out, ["\"stdout\":\"recoge 3\\n\""]);
+}
+
+fn TestLosProgramasQueNoDebenCompilar() {
+    let r = Nexo(Folder("no_compilan"), []);
+    AssertEq(r.Out, Text("no_compilan sale"));
+    AssertEq(r.Code, 1);
+}
+
+fn TestLasPruebasAsyncEjecutanSusTareas() {
+    let r = Nexo(Folder("async"), []);
+    Same(Lines(r.Out, 2, 12, "-->"), "async sale", r);
+    AssertEq(r.Code, 1);
+}

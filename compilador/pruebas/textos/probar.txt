@@ -1,0 +1,489 @@
+=== fallos
+-- suma.n
+use std.test;
+
+fn Suma(a: view I64, b: view I64) -> I64 {
+    return a + b;
+}
+
+fn TestSuma() {
+    Print("no se ve");
+    AssertEq(Suma(1, 2), 3);
+}
+
+fn TestResta() {
+    Print("antes");
+    AssertEq(Suma(1, -2), 1);
+}
+
+fn TestCondicion() {
+    test.Check(Suma(1, 1) == 3, "uno y uno");
+}
+
+fn TestDevuelve() -> Result<(), I64> {
+    return Err(-9201);
+}
+
+fn TestIndice() {
+    let xs = [1];
+    Print(xs[Suma(1, 1)]);
+}
+
+fn Testigo() {
+    Fail("no es una prueba");
+}
+
+fn TestConDato(n: view I64) {
+}
+=== opciones
+-- a.n
+@derive(Format)
+enum Fallo { Vacio, Largo(I64) }
+fn Div(a: view I64, b: view I64) -> I64 { return a / b; }
+@test(fails: "división por cero")
+fn TestCero() { Print(Div(1, 0)); }
+@test(fails: "Largo(3)", timeout: 5)
+fn TestError() -> Result<(), Fallo> { return Err(Fallo.Largo(3)); }
+@test(fails: "división por cero")
+fn TestOtroMotivo() { Print([1][Div(4, 2)]); }
+@test(fails: "error")
+fn TestOtroError() -> Result<(), Fallo> { return Err(Fallo.Vacio); }
+@test(fails: "nada")
+fn TestNoFalla() { }
+@test(fails: "acaba", timeout: 0.3)
+fn TestLenta() { while true { } }
+@test(timeout: 5)
+fn TestDeSobra() { }
+=== opciones_c
+-- a.n
+@link("c.c") unsafe mod c;
+@test(fails: "por cero")
+fn TestCero() { Print(1 / c.Cero()); }
+@test(timeout: 0.3)
+fn TestLenta() { while c.Cero() == 0 { } }
+-- c.n
+@extern("cero") pub fn Cero() -> I64 with unrestricted;
+-- c.c
+long long cero(void) { return 0; }
+=== no_pruebas
+-- a.n
+struct Mudo { x: I64; }
+fn TestA(n: view I64) { }
+fn TestB<T>() { }
+fn TestC() -> I64 { return 1; }
+fn TestD() -> Result<(), Mudo> { return Ok(()); }
+gen fn TestE() -> I64 { yield 1; }
+fn TestF() { }
+=== json
+-- suma.n
+use std.test;
+
+fn Suma(a: view I64, b: view I64) -> I64 {
+    return a + b;
+}
+
+fn TestSuma() {
+    Print("no se ve");
+    AssertEq(Suma(1, 2), 3);
+}
+
+fn TestResta() {
+    Print("antes");
+    AssertEq(Suma(1, -2), 1);
+}
+
+fn TestCondicion() {
+    test.Check(Suma(1, 1) == 3, "uno y uno");
+}
+
+fn TestDevuelve() -> Result<(), I64> {
+    return Err(-9201);
+}
+
+fn TestIndice() {
+    let xs = [1];
+    Print(xs[Suma(1, 1)]);
+}
+
+fn Testigo() {
+    Fail("no es una prueba");
+}
+
+fn TestConDato(n: view I64) {
+}
+-- mal.n
+fn TestX() { AssertEq(1, "a"); }
+=== nada
+-- a.n
+fn Main() {
+}
+-- roto.n
+fn (
+=== a_medias
+-- a.n
+fn TestA() { Print(z); }
+-- b.n
+fn TestB() { }
+=== modulos
+-- main.n
+mod red;
+fn Main() { }
+fn TestMain() { }
+-- otro.n
+mod red;
+fn TestOtro() { }
+-- red.n
+pub mod http;
+fn TestRed() { }
+-- red/http.n
+use package.red;
+fn TestHttp() { }
+-- .oculta/x.n
+fn TestOculta() { }
+=== aisladas
+-- sub/a.n
+use std.app;
+use std.console;
+use std.fs;
+use std.net;
+use std.test;
+fn TestEscribe() -> Result<(), app.Error> {
+    let f = "{test.TempDir()}/x.txt";
+    fs.WriteText(f, "hola")?;
+    AssertEq(fs.ReadText(f)?, "hola");
+    AssertEq(fs.ReadText("dato.txt")?, "dato");
+    return Ok(());
+}
+fn TestVacia() -> Result<(), app.Error> {
+    AssertEq(Len(fs.ListDir(test.TempDir())?), 0);
+    AssertEq(console.ReadLine()?, None);
+    return Ok(());
+}
+fn TestRed() { AssertEq(test.Error(Escuchar()), -9511); }
+fn Escuchar() -> Result<I64, app.Error> { let l = net.Listen("127.0.0.1:0")?; return Ok(1); }
+fn TestBucle() { Print("empieza"); while true { } }
+fn TestPila() { Print(Abajo(0)); }
+fn Abajo(n: view I64) -> I64 { return Abajo(n + 1) + 1; }
+fn TestDespues() { }
+-- sub/dato.txt
+dato
+-- m.n
+fn TestMemoria() {
+    var xs: List<String> = [];
+    while true { edit xs.Push("x".Repeat(10000)); }
+}
+=== std_test
+-- a.n
+use std.test;
+fn TestBien() {
+    test.Check(true);
+    test.NotEqual(1, 2);
+    test.Near(0.1 + 0.2, 0.3);
+    test.Near(10.0, 11.0, 1.5);
+    test.Contains("hola", "ol");
+    let bien: Result<I64, String> = Ok(1);
+    let mal: Result<I64, String> = Err("no");
+    AssertEq(test.Value(bien), 1);
+    AssertEq(test.Error(mal), "no");
+}
+fn TestA() { test.Check(false); }
+fn TestB() { test.NotEqual("a", "a"); }
+fn TestC() { test.Near(1.0, 1.1, 0.01); }
+fn TestD() { test.Contains("hola", "x"); }
+fn TestE() { let r: Result<I64, String> = Err("no"); Print(test.Value(r)); }
+fn TestF() { let r: Result<I64, String> = Ok(4); Print(test.Error(r)); }
+fn TestG() { test.Near(0.0 / 0.0, 1.0); }
+=== con_c
+-- a.n
+@link("doble.c") unsafe mod doble;
+use std.net;
+use std.test;
+fn TestDoble() { AssertEq(doble.Doble(4), 8); }
+fn TestMal() {
+    test.Check(doble.Doble(4) == 9);
+}
+fn TestError() -> Result<(), String> { return Err("vaya"); }
+fn TestRed() { AssertEq(net.Listen("127.0.0.1:0").IsOk(), false); }
+fn TestGolpe() { Print(doble.Caer()); }
+fn TestCarpeta() { test.Check(not test.TempDir().IsEmpty()); }
+-- doble.n
+@extern("doble") pub fn Doble(n: view I64) -> I64 with unrestricted;
+@extern("caer") pub fn Caer() -> I64 with unrestricted;
+-- doble.c
+#include <stdint.h>
+#include <stdlib.h>
+int64_t doble(int64_t n) { return n * 2; }
+int64_t caer(void) { _Exit(7); }
+=== guia
+-- guia.md
+# Guía
+```nexo
+fn Main() {
+    Print(1);
+    Print(2);
+}
+```
+```salida
+1
+3
+```
+```nexo compile_fail NX-E0102
+fn Main() { let x: I64 = "a"; }
+```
+```nexo compile_fail NX-E0101
+fn Main() { let x: I64 = "a"; }
+```
+```nexo compile_fail NX-E0101
+fn Main() { }
+```
+```nexo compile_fail
+fn Main() { }
+```
+- lista:
+  ```nexo
+  fn Main() { let y: I64 = "a"; }
+  ```
+```nexo no_run
+fn Main() { while true { } }
+```
+```nexo timeout=0.5
+fn Main() { while true { } }
+```
+```nexo norun
+fn Main() { }
+```
+```nexo
+struct SinMain {
+    x: I64;
+}
+```
+```nexo
+fn Main() { Fail("adrede"); }
+```
+```
+no es nexo
+```
+-- suma.n
+// Suma.
+//
+// ```nexo
+// mod suma;
+// fn Main() { Print(suma.Suma(1, 2)); }
+// ```
+// ```salida
+// 3
+// ```
+pub fn Suma(a: view I64, b: view I64) -> I64 with unrestricted { return a + b; }
+=== preparadas
+-- a.n
+use std.app;
+use std.test;
+
+struct Base { filas: List<I64>; }
+impl test.Fixture for Base {
+    fn Prepare() -> Result<Base, app.Error> { return Ok(Base([1, 2])); }
+}
+impl Resource for Base {
+    fn Close(self: edit) { Print("recoge {self.filas.Len()}"); }
+}
+struct Rota { }
+impl test.Fixture for Rota {
+    fn Prepare() -> Result<Rota, app.Error> { return Err(app.Fail("no hay conexión")); }
+}
+fn TestCrece(b: edit Base) {
+    edit b.filas.Push(3);
+    AssertEq(b.filas.Len(), 3);
+}
+fn TestOtraVez(b: view Base, c: move Base) {
+    AssertEq(b.filas.Len() + c.filas.Len(), 4);
+}
+fn TestRota(r: view Rota) { }
+fn TestFalla(b: edit Base) {
+    edit b.filas.Push(9);
+    Fail("adrede");
+}
+=== no_compilan
+-- bien.n
+// compile_fail NX-E0412
+fn Rapida() with no_alloc { let x = [1]; }
+fn Main() { }
+-- compila.n
+// compile_fail NX-E0412
+fn Main() { }
+-- otro.n
+// compile_fail NX-E0412
+fn Main() { let x: I64 = "a"; }
+=== async
+-- a.n
+use std.task;
+use std.test;
+
+struct Base { n: I64 }
+impl test.Fixture for Base {
+    fn Prepare() -> Result<Base, I64> { return Ok(Base(3)); }
+}
+async fn Doble(x: view I64) -> I64 { await task.Sleep(1); return x * 2; }
+async fn TestTareas() {
+    region r(capacity: 0) {
+        let a = r.Spawn(Doble(2));
+        let b = r.Spawn(Doble(3));
+        match await move a { Completed(n) => { AssertEq(n, 4); }, Cancelled => { Fail("a"); } }
+        match await move b { Completed(n) => { AssertEq(n, 5); }, Cancelled => { Fail("b"); } }
+    }
+}
+async fn TestError() -> Result<(), I64> { await task.Yield(); return Err(-9201); }
+async fn TestPreparada(b: edit Base) { b.n += await Doble(1); AssertEq(b.n, 5); }
+@test(timeout: 1)
+async fn TestSinFin() { while true { await task.Sleep(10); } }
+async fn TestNadie() { let c = task.NewChannel<I64>(1); await c.Receive(); }
+=== fallos sale
+suma.n
+  bien   TestSuma
+  FALLA  TestResta
+         AssertEq: -1 no es igual a 1
+         --> suma.n:14:5
+             AssertEq(Suma(1, -2), 1);
+         salida:
+           antes
+  FALLA  TestCondicion
+         uno y uno
+         --> suma.n:18:5
+             test.Check(Suma(1, 1) == 3, "uno y uno");
+  FALLA  TestDevuelve
+         devuelve un error: no existe el archivo o la carpeta (-9201)
+         --> suma.n:21:4
+             fn TestDevuelve() -> Result<(), I64> {
+  FALLA  TestIndice
+         índice 2 fuera de rango (longitud 1)
+         --> suma.n:27:5
+             Print(xs[Suma(1, 1)]);
+
+5 pruebas: 1 bien, 4 fallan
+=== preparadas sale
+a.n
+  bien   TestCrece
+  bien   TestOtraVez
+  FALLA  TestRota
+         no se pudo preparar `r`: no hay conexión
+         --> a.n:22:21
+             fn TestRota(r: view Rota) { }
+  FALLA  TestFalla
+         adrede
+         --> a.n:25:5
+             Fail("adrede");
+
+4 pruebas: 2 bien, 2 fallan
+=== no_compilan sale
+bien.n
+  bien   compile_fail NX-E0412
+compila.n
+  FALLA  compile_fail NX-E0412
+         se esperaba el error NX-E0412 y compila
+         --> compila.n:1:1
+             // compile_fail NX-E0412
+otro.n
+  FALLA  compile_fail NX-E0412
+         se esperaba el error NX-E0412 y hay NX-E0102: se esperaba `I64` y hay `String`
+         --> otro.n:2:26
+             fn Main() { let x: I64 = "a"; }
+
+3 pruebas: 1 bien, 2 fallan
+=== opciones sale
+a.n
+bien   TestCero
+bien   TestError
+FALLA  TestOtroMotivo
+tenía que fallar con `división por cero` y falla con otro motivo: índice 2 fuera de rango (longitud 1)
+--> a.n:9:23
+FALLA  TestOtroError
+tenía que fallar con `error` y devuelve un error: Fallo.Vacio
+--> a.n:11:4
+FALLA  TestNoFalla
+tenía que fallar con `nada` y acaba bien
+--> a.n:13:4
+FALLA  TestLenta
+no acaba en 0.3 s
+--> a.n:15:4
+bien   TestDeSobra
+7 pruebas: 3 bien, 4 fallan
+=== no_pruebas sale
+aviso: a.n:2:4: `TestA` no se ejecuta: lleva parámetros que no implementan `test.Fixture`
+aviso: a.n:3:4: `TestB` no se ejecuta: es genérica
+aviso: a.n:4:4: `TestC` no se ejecuta: devuelve otra cosa
+aviso: a.n:5:4: `TestD` no se ejecuta: su error no se puede imprimir; ponle `@derive(Format)`
+aviso: a.n:6:8: `TestE` no se ejecuta: es un generador
+=== aisladas sale
+  bien   TestEscribe
+  bien   TestVacia
+  bien   TestRed
+  FALLA  TestBucle
+  FALLA  TestPila
+  bien   TestDespues
+=== std_test sale
+la condición no se cumple
+--> a.n:13:14
+los dos valores son a
+--> a.n:14:14
+1.0 y 1.1 se separan más de 0.01
+--> a.n:15:14
+no contiene "x": hola
+--> a.n:16:14
+se esperaba un valor y hay un error: no
+--> a.n:17:60
+se esperaba un error y hay un valor: 4
+--> a.n:18:56
+NaN y 1.0 se separan más de 1e-9
+--> a.n:19:14
+=== con_c sale
+bien   TestDoble
+FALLA  TestMal
+la condición no se cumple
+FALLA  TestError
+devuelve un error: vaya
+bien   TestRed
+FALLA  TestGolpe
+*
+bien   TestCarpeta
+=== guia sale
+guia.md
+FALLA  línea 2
+no escribe la salida del ejemplo: se esperaba `3` y escribe `2`
+--> guia.md:10:1
+salida:
+bien   línea 12
+FALLA  línea 15
+se esperaba el error NX-E0101 y hay NX-E0102: se esperaba `I64` y hay `String`
+--> guia.md:16:26
+FALLA  línea 18
+se esperaba el error NX-E0101 y el ejemplo no tiene ninguno
+--> guia.md:18:1
+FALLA  línea 21
+`compile_fail` necesita el código del error que se espera, como `compile_fail NX-E0102`
+--> guia.md:21:1
+FALLA  línea 25
+NX-E0102: se esperaba `I64` y hay `String`
+--> guia.md:26:28
+bien   línea 28
+FALLA  línea 31
+no acaba en 0.5 s
+--> guia.md:31:1
+FALLA  línea 34
+no conozco `norun` detrás de ```nexo; valen `compile_fail NX-E…`, `no_run`, `net`, `timeout=SEGUNDOS` y `memory=MB`
+--> guia.md:34:1
+bien   línea 37
+FALLA  línea 42
+adrede
+--> guia.md:43:13
+suma.n
+bien   línea 3
+12 pruebas: 4 bien, 8 fallan
+=== async sale
+  FALLA  TestTareas
+         AssertEq: 6 no es igual a 5
+  FALLA  TestError
+         devuelve un error: no existe el archivo o la carpeta (-9201)
+  bien   TestPreparada
+  FALLA  TestSinFin
+         no acaba en 1 s
+  FALLA  TestNadie
+         todas las tareas esperan algo y nadie puede despertarlas
