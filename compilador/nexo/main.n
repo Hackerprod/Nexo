@@ -7,7 +7,7 @@
 //   mirar PROGRAMA   solo sus errores
 //   compilar PROGRAMA   su C, entero
 //   ejecutar PROGRAMA   lo ejecuta
-//   recarga LISTA   de cada línea `programa<tabulador>otro<tabulador>…<tabulador>destino`: qué pasa al cambiar en marcha cada uno por el siguiente
+//   recarga LISTA   de cada línea `programa<tabulador>texto<tabulador>texto<tabulador>…<tabulador>destino`: qué pasa al cambiar en marcha cada texto por el siguiente
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
 mod cgen;
@@ -146,6 +146,11 @@ const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "ato
 
 // La IR del programa, con sus constantes calculadas, o sus errores.
 fn Checked(path: view String) -> Result<ir.Program, String> {
+    return CheckedAs(path, path);
+}
+
+// Lo mismo con el texto de otro archivo.
+fn CheckedAs(path: view String, text: view String) -> Result<ir.Program, String> {
     var std: List<check.Source> = [];
     for n in library {
         // Solo del propio compilador: para los demás no existe.
@@ -155,7 +160,7 @@ fn Checked(path: view String) -> Result<ir.Program, String> {
         edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or("")));
     }
     var c = check.New(move std);
-    match edit c.Run(path, (fs.ReadText(path)).Or("")) {
+    match edit c.Run(path, (fs.ReadText(text)).Or("")) {
         Ok(_) => {},
         Err(move e) => {
             edit c.Fail(move e);
@@ -178,21 +183,21 @@ fn Checked(path: view String) -> Result<ir.Program, String> {
     return Err(out.Text);
 }
 
-// Lo que pasa al cambiar en marcha un programa por el siguiente, uno detrás de otro. El último no es un programa.
+// Lo que pasa al cambiar en marcha un programa por el siguiente, uno detrás de otro: el primero es su nombre, y el último, dónde va esto.
 fn Reloads(paths: view List<String>) -> String {
-    match Checked(paths[0]) {
+    match CheckedAs(paths[0], paths[1]) {
         Ok(move p) => {
             var unit = hot.NewUnit(Shared(Value: move p));
             var out = "";
-            for i in 1..<paths.Len() - 1 {
-                match Checked(paths[i]) {
+            for i in 2..<paths.Len() - 1 {
+                match CheckedAs(paths[0], paths[i]) {
                     Ok(p) => {
                         let bad = hot.Refusals(unit.Files, p.Files);
                         for r in bad {
                             edit out.Append("no {r.Cause} {r.Field} {r.Name}: {r.Text}\n");
                         }
                         if bad.IsEmpty() {
-                            let next = hot.Merge(unit, p, i % 2 == 1);
+                            let next = hot.Merge(unit, p, i % 2 == 0);
                             edit out.Append(hot.tell.Tell(next));
                             unit = next.Unit;
                         }

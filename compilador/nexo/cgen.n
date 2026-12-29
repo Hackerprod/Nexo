@@ -1,10 +1,12 @@
-// Generador nativo: de la IR a un único `.c` autocontenido. Es `src/cgen.rs`, sin la recarga en marcha y sin las entradas de Python y de las
-// pruebas.
+// Generador nativo: de la IR a un único `.c` autocontenido. Es `src/cgen.rs`, sin las entradas de Python y de las pruebas.
 //
 // Cada función de Nexo es una función de C, cada local una variable y cada instrucción unas pocas sentencias; optimizar es trabajo del
 // compilador de C. Mover un valor vacía su origen, así que soltarlo después no hace nada y no hacen falta banderas.
+mod alive;
+pub mod change;
 mod fast;
 mod flow;
+pub mod hot;
 mod inst;
 mod loops;
 mod types;
@@ -12,9 +14,12 @@ pub mod units;
 use super.ir.{Func, Inst, IntKind, Loc, Num, Opnd, Program, TyDef, Value};
 use super.ir.Arg;
 use extension package.cgen.fast.Gen;
+use extension package.cgen.hot.Gen;
 use extension package.cgen.inst.Gen;
 use extension package.cgen.types.Gen;
+use std.core;
 use std.math;
+use std.shared.Shared;
 use std.text;
 
 pub enum Helper {
@@ -113,23 +118,50 @@ pub struct Gen {
     pub Copied: fast.Copied;
     // Los bucles de pocas vueltas de la función: dónde vuelven, o -1.
     pub Few: List<I64>;
+    // Dónde se mira si hay código nuevo (`hot.n`), y las funciones que siguen con locales de otra.
+    pub Hot: Option<Shared<hot.Plan>>;
+    pub Copies: Map<I64, hot.Copy>;
+    // Qué locales de la función en curso son de otra: aquí solo está dónde. Nada, si ninguno.
+    pub Borrowed: List<Bool>;
+    // A qué locales puede apuntar cada uno, en bits, y de qué función es eso.
+    pub Roots: List<List<U64>>;
+    pub RootsOf: I64;
 }
 
 // De `nx_vm.h`: lo que solo está si alguien lo pide.
-const all: List<String> = comptime ["nx_app_interrupt", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
+const always: List<String> = comptime ["nx_app_interrupt", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
 
 // Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
 pub fn Generate(p: view Program, core: view String, rest: view String) -> String with no_io {
-    let q = PiecesOf(p, quick: true);
+    return Write(p, core, rest, "", "", None);
+}
+
+// Lo mismo, para un ejecutable que se puede cambiar en marcha. `id`: con qué nombre se encuentra lo que hace falta para eso. `runtime`: `nx_hot.h`.
+pub fn GenerateHot(p: view Program, core: view String, rest: view String, runtime: view String, id: view String) -> String with no_io {
+    return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))));
+}
+
+fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>) -> String {
+    let q = PiecesOf(p, true, plan);
     // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
     var out = "#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n";
-    edit out.Append(q.Files);
+    if plan.IsSome() {
+        edit out.Append("static const char* const nx_files0{q.Files.RemovePrefix("static const char* const nx_files")}{hot.Before}static const char* const* nx_files=nx_files0;\n");
+    } else {
+        edit out.Append(q.Files);
+    }
     // Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos.
     if q.Externs.Contains("nx_task_send") {
         edit out.Append("#define NX_THREADS\n");
     }
     edit out.Append(core);
     edit out.Append("static NX_LOCAL nx_u64 nx_caller;\n");
+    match plan {
+        Some(h) => {
+            edit out.Append(hot.Sites(h.Value, q.Funcs, "static "));
+        },
+        None => {}
+    }
     for x in q.Externs {
         edit out.Append("#define NX_USE_{x.RemovePrefix("nx_")}\n");
     }
@@ -169,7 +201,14 @@ pub fn Generate(p: view Program, core: view String, rest: view String) -> String
         edit out.Append(q.Funcs[i].Signature);
         edit out.Append(q.Funcs[i].Body);
     }
-    edit out.Append("static int nx_program(void){{{q.Entry}}}\n");
+    match plan {
+        Some(h) => {
+            edit out.Append(hot.Table(p, h.Value, q.Funcs, id, "static "));
+            edit out.Append(hot.Host(p, q.Externs, runtime));
+        },
+        None => {}
+    }
+    edit out.Append("static int nx_program(void){{{if plan.IsSome() then hot.Start else ""}{q.Entry}}}\n");
     return out;
 }
 
@@ -192,41 +231,54 @@ fn Small(i: view I64, f: view Func) -> Bool {
 }
 
 // `quick`: si los bucles que cuentan llevan delante su copia rápida.
-pub fn PiecesOf(p: view Program, quick: view Bool) -> Pieces with no_io {
+pub fn PiecesOf(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>) -> Pieces with no_io {
     var g = New(p, quick);
+    g.Hot = plan;
+    let funcs = edit g.Functions(p);
+    let entry = edit g.Entry(p, p.Main);
+    return edit g.Finish(p, funcs, entry);
+}
+
+extend Gen {
+// Todas, y detrás, quien suelta el marco de cada función `async`.
+pub fn Functions(self: edit, p: view Program) -> List<Function> with no_io {
     var funcs: List<Function> = [];
     for f in 0..<p.Funcs.Len() {
-        let sign = g.Signature(p, f);
-        edit funcs.Push(Function(g.Funcs[f], sign, edit g.Function(p, f)));
+        let sign = self.Signature(p, f);
+        edit funcs.Push(Function(self.Funcs[f], sign, edit self.Function(p, f)));
     }
-    // Quien suelta el marco de cada función `async`.
     for f in 0..<p.Funcs.Len() {
         if p.Funcs[f].Result >= 0 {
-            edit funcs.Push(Function("e{f}", "void e{f}(void* z)", "{{G{f}* s=(G{f}*)z;{g.Funcs[p.Funcs[f].Closer]}(&s);}}\n"));
+            edit funcs.Push(Function("e{f}", "void e{f}(void* z)", "{{G{f}* s=(G{f}*)z;{self.Funcs[p.Funcs[f].Closer]}(&s);}}\n"));
         }
     }
-    let entry = edit g.Entry(p, p.Main);
-    let foreign = g.ForeignCode(p, edit funcs);
-    let helpers = edit g.HelperCode(p);
+    return move funcs;
+}
+// Todo lo demás. `entry`: por dónde se empieza.
+pub fn Finish(self: edit, p: view Program, all: view List<Function>, entry: view String) -> Pieces with no_io {
+    var funcs = all;
+    let foreign = self.ForeignCode(p, edit funcs);
+    let helpers = edit self.HelperCode(p);
     var files = "static const char* const nx_files[]={{";
     for x in p.Files {
         edit files.Append("{CString(x.Name)},");
     }
     edit files.Append("0}};\n");
     // El intérprete puede llamar a todo.
-    if g.Externs.Has("nx_spot_find") {
-        for x in all {
-            edit g.Externs.Set(x, true);
+    if self.Externs.Has("nx_spot_find") {
+        for x in always {
+            edit self.Externs.Set(x, true);
         }
     }
-    var externs = g.Externs.Keys();
+    var externs = self.Externs.Keys();
     edit externs.Sort();
-    var out = Pieces(files, [], [], "", g.Strings, foreign, helpers, move funcs, externs, entry);
-    g.TypeCode(p, edit out);
+    var out = Pieces(files, [], [], "", self.Strings, foreign, helpers, move funcs, externs, entry);
+    self.TypeCode(p, edit out);
     return move out;
 }
+}
 
-fn New(p: view Program, quick: view Bool) -> Gen {
+pub fn New(p: view Program, quick: view Bool) -> Gen with no_io {
     var names: List<String> = [];
     var drops: List<Bool> = [];
     var wanted: List<Bool> = [];
@@ -358,7 +410,7 @@ fn New(p: view Program, quick: view Bool) -> Gen {
         edit funcs.Push("f{i}_{if name.ByteLen() > 48 then (name.SliceBytes(0, 48)).Or("") else name}");
         edit inner.Push(not p.Funcs[i].Locs.IsEmpty() and InLibrary(p, p.Funcs[i].Locs[0]));
     }
-    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], if quick then flow.SteadyTexts(p) else [], quick, [], [], fast.NoCopy(), []);
+    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], if quick then flow.SteadyTexts(p) else [], quick, [], [], fast.NoCopy(), [], None, NewMap(), [], [], -1);
 }
 
 fn InLibrary(p: view Program, l: view Loc) -> Bool {
@@ -846,6 +898,9 @@ extend Gen {
         if p.Funcs[f].Item >= 0 {
             return "nx_bool {self.Funcs[f]}(G{f}* s,{self.Names[p.Funcs[f].Item]}* out)";
         }
+        if self.Copies.Has(f) {
+            return "void {self.Funcs[f]}(void** z,void* o)";
+        }
         var params = "";
         for i in 0..<p.Funcs[f].Params {
             edit params.Append("{if i > 0 then "," else ""}{self.Declared(p, f, i)} l{i}");
@@ -859,22 +914,63 @@ extend Gen {
     fn Function(self: edit, p: view Program, f: view I64) -> String {
         let live = flow.Live(p.Funcs[f].Code);
         let n = p.Funcs[f].Code.Len();
-        let targets = flow.Targets(p.Funcs[f].Code, live);
+        var targets = flow.Targets(p.Funcs[f].Code, live);
+        // Dónde se mira si ha cambiado, si es que se mira; y si sigue a otra, cómo.
+        let plan = self.Hot;
+        let copied = self.Copies.Has(f);
+        let copy = self.Copies.GetOr(f, hot.NoCopy());
+        let whole = copy.Into.Or([]);
+        self.Borrowed = [];
+        if copied {
+            for l in 0..<p.Funcs[f].Locals.Len() {
+                edit self.Borrowed.Push(copy.Lends(l));
+            }
+        }
         self.Func = f;
         self.Framed = p.Funcs[f].Item >= 0;
         self.O = "{{\n";
         self.Postponed = if self.Framed then [] else flow.Postponed(p, p.Funcs[f], targets, self.Drops);
-        self.Lent = flow.Lent(p, p.Funcs[f], targets);
+        self.Lent = flow.Lent(p, p.Funcs[f], targets, plan);
+        // A una copia se entra por en medio.
+        for i in whole {
+            targets[i] += 1;
+        }
         if p.Funcs[f].Result >= 0 {
             edit self.O.Append(" G{f}* s=(G{f}*)z;\n");
+        }
+        let turns = match plan {
+            Some(h) => {
+                value: not h.Value.Heads[f].IsEmpty();
+            },
+            None => {
+                value: false;
+            }
+        };
+        let stops = match plan {
+            Some(h) => {
+                value: h.Value.Stops(f);
+            },
+            None => {
+                value: false;
+            }
+        };
+        if turns {
+            edit self.O.Append(" nx_bool nx_did=1;\n");
         }
         self.From = if self.Inner[f] then "nx_from" else "nx_caller";
         if self.Inner[f] {
             edit self.O.Append(" const nx_u64 nx_from=nx_caller;\n");
         }
-        if not self.Framed {
+        if copy.Into.IsSome() and not self.Framed {
+            edit self.O.Append(hot.Resume(self, p, f, whole));
+        } else if not self.Framed {
             let unset = flow.Unset(p.Funcs[f], live);
             for i in p.Funcs[f].Params..<p.Funcs[f].Locals.Len() {
+                let from = copy.Where(i);
+                if from >= 0 {
+                    edit self.O.Append(" {self.Declared(p, f, i)}* l{i}=({self.Declared(p, f, i)}*)z[{from}];");
+                    continue;
+                }
                 let zero = if unset[i] and not p.Funcs[f].Locals[i].IsRef and self.Drops[p.Funcs[f].Locals[i].Type] then "={{0}}" else "";
                 edit self.O.Append(" {self.Declared(p, f, i)} l{i}{zero};");
             }
@@ -883,6 +979,12 @@ extend Gen {
             }
             edit self.O.Append(Cells(p.Funcs[f]));
             edit self.O.Append("\n");
+        }
+        match plan {
+            Some(h) => {
+                edit self.O.Append(self.Enter(p, h.Value, f));
+            },
+            None => {}
         }
         var calls = false;
         for i in 0..<n {
@@ -911,11 +1013,14 @@ extend Gen {
                     }
                 }
             }
+            for i in whole {
+                edit self.O.Append("case {-2 - i}:goto B{i};");
+            }
             edit self.O.Append("default:return 0;}}\n");
         }
         self.Texts = [];
         let quick = self.Quick and not self.Framed;
-        if quick {
+        if quick and not copied and not stops {
             for l in 0..<p.Funcs[f].Params {
                 if self.Steady[f][l] and ReadsLetters(p.Funcs[f], live, l) {
                     edit self.Texts.Push(l);
@@ -972,6 +1077,14 @@ extend Gen {
             }
             if targets[i] > 0 {
                 edit self.O.Append("B{i}:;\n");
+                if turns {
+                    match plan {
+                        Some(h) => {
+                            edit self.Turn(p, h.Value, i);
+                        },
+                        None => {}
+                    }
+                }
             }
             if ends[i] {
                 edit self.O.Append(" }}\n");
@@ -986,6 +1099,16 @@ extend Gen {
                 None => {
                     // Lo que devuelve `Inst` va detrás de las comprobaciones que haya escrito.
                     edit self.O.Append(" ");
+                    if turns {
+                        match plan {
+                            Some(h) => {
+                                if h.Value.Does(f, i) {
+                                    edit self.O.Append("nx_did=1;");
+                                }
+                            },
+                            None => {}
+                        }
+                    }
                     let said = edit self.Inst(p, i, p.Funcs[f].Code[i], self.At(p, p.Funcs[f].Locs[i]));
                     edit self.O.Append(said);
                     edit self.O.Append("\n");

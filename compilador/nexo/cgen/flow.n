@@ -1,6 +1,8 @@
 // Lo que el emisor quiere saber de una función antes de escribirla: a qué instrucciones se llega, qué locales hay que vaciar y qué copias sobran.
+use package.cgen.hot;
 use package.ir.{Arg, Bin, Func, Inst, IntKind, Opnd, Place, Program, Proj, TyDef, Use, Value};
 use std.core;
+use std.shared.Shared;
 
 // Instrucciones a las que se puede llegar. El resto no se traduce: tras un `return` puede quedar código cuyos tipos ya no significan nada.
 pub fn Live(code: view List<Inst>) -> List<Bool> with no_io {
@@ -401,7 +403,8 @@ pub fn Gathered(f: view Func) -> List<I64> with no_io {
 
 // `F(xs[a..<b])` donde se espera una lista: `F` solo la mira, así que no hace falta copiar el trozo. Se le da una cabecera de lista que
 // apunta a los elementos de `xs` y que nadie suelta. Se hace solo si nada puede notarlo: `src/cgen/lent.rs` dice por qué.
-pub fn Lent(p: view Program, f: view Func, targets: view List<I64>) -> List<I64> with no_io {
+// `plan`: si el programa se puede cambiar, en una llamada que tarda cada uno tiene que tener lo suyo.
+pub fn Lent(p: view Program, f: view Func, targets: view List<I64>, plan: view Option<Shared<hot.Plan>>) -> List<I64> with no_io {
     var found: List<I64> = [];
     if f.Item >= 0 {
         return found;
@@ -409,7 +412,7 @@ pub fn Lent(p: view Program, f: view Func, targets: view List<I64>) -> List<I64>
     for i in 0..<f.Code.Len() {
         match f.Code[i] {
             Inst.Extend(to, part) => {
-                if to.Proj.IsEmpty() and part.Proj.IsEmpty() and to.Base >= f.Params and IsList(p, f.Locals[to.Base].Type) and ReachesCall(p, f, targets, i, to.Base, part.Base) and OnlyThere(f, to.Base) {
+                if to.Proj.IsEmpty() and part.Proj.IsEmpty() and to.Base >= f.Params and IsList(p, f.Locals[to.Base].Type) and ReachesCall(p, f, targets, i, to.Base, part.Base, plan) and OnlyThere(f, to.Base) {
                     edit found.Push(to.Base);
                 }
             },
@@ -494,7 +497,7 @@ fn Plain(p: view Program, f: view Func, l: view I64) -> Bool {
     });
 }
 
-fn ReachesCall(p: view Program, f: view Func, targets: view List<I64>, from: view I64, l: view I64, part: view I64) -> Bool {
+fn ReachesCall(p: view Program, f: view Func, targets: view List<I64>, from: view I64, l: view I64, part: view I64, plan: view Option<Shared<hot.Plan>>) -> Bool {
     // De dónde es el trozo: lo último que se hizo antes con `part`.
     var source = -1;
     for k in 0..<from {
@@ -523,7 +526,15 @@ fn ReachesCall(p: view Program, f: view Func, targets: view List<I64>, from: vie
                 }
             },
             Inst.Ref(_, _) => {},
-            Inst.Call(d, _, args) => {
+            Inst.Call(d, g, args) => {
+                match plan {
+                    Some(h) => {
+                        if h.Value.Long(g) {
+                            return false;
+                        }
+                    },
+                    None => {}
+                }
                 // Un local propio que no es el del trozo está en otra memoria, si el del trozo no es a su vez una vista. Lo que llega por un
                 // parámetro no mira locales de aquí.
                 let known = source < f.Params or (not f.Locals[source].IsRef and not Borrows(p, f.Locals[source].Type));

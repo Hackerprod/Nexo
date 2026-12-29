@@ -2,7 +2,10 @@
 // el porqué de cada nombre: el texto de cada uno es la clave de lo ya compilado, así que no puede cambiar porque cambie otra cosa.
 use package.cgen;
 use package.cgen.{Mangle, Pieces};
+use package.cgen.hot;
 use package.ir.{Func, Inst, Program, TyDef};
+use std.core;
+use std.shared.Shared;
 
 // Qué es cada nombre: la clase y su número en `Pieces`, todo en uno para que ordenarlos sea ordenar por clase.
 const span: I64 = comptime 1000000000;
@@ -14,7 +17,7 @@ const helper: I64 = comptime 4;
 const func: I64 = comptime 5;
 const extern: I64 = comptime 6;
 
-struct Split {
+pub struct Split {
     // Nombre escrito por `cgen.n` -> qué es.
     names: Map<String, I64>;
     // De cada `typedef`, su definición, o -1.
@@ -33,7 +36,16 @@ struct Part {
 
 // Todos los `.c`, el principal delante. `None`: es pequeño y va mejor en uno.
 pub fn Units(p: view Program, limit: view I64, core: view String, rest: view String) -> Option<List<String>> with no_io {
-    let q = cgen.PiecesOf(p, quick: false);
+    return Several(p, limit, core, rest, "", "", None);
+}
+
+// Lo mismo, para un ejecutable que se puede cambiar en marcha (`cgen.GenerateHot`).
+pub fn UnitsHot(p: view Program, limit: view I64, core: view String, rest: view String, runtime: view String, id: view String) -> Option<List<String>> with no_io {
+    return Several(p, limit, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))));
+}
+
+fn Several(p: view Program, limit: view I64, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>) -> Option<List<String>> {
+    let q = cgen.PiecesOf(p, false, plan);
     var total = 0;
     for f in q.Funcs {
         total += f.Body.ByteLen();
@@ -90,7 +102,8 @@ pub fn Units(p: view Program, limit: view I64, core: view String, rest: view Str
     }
     edit parts.Sort();
     let threads = if q.Externs.Contains("nx_task_send") then "#define NX_THREADS\n" else "";
-    var out = [s.Main(q, threads, core, lines)];
+    let before = if plan.IsSome() then "#define NX_UNIT\n{hot.Before}{threads}extern const char* const* nx_files;\n" else "#define NX_UNIT\n{threads}extern const char* const nx_files[];\n";
+    var out = [s.Main(p, q, plan, threads, core, lines, runtime)];
     var from = 0;
     while from < parts.Len() {
         var funcs: List<I64> = [];
@@ -100,9 +113,28 @@ pub fn Units(p: view Program, limit: view I64, core: view String, rest: view Str
             k += 1;
         }
         from = k;
-        edit out.Push("#define NX_UNIT\n{threads}extern const char* const nx_files[];\n#include <stdbool.h>\n{core}extern NX_LOCAL nx_u64 nx_caller;\n{s.Emit(q, funcs, "")}");
+        edit out.Push("{before}#include <stdbool.h>\n{core}extern NX_LOCAL nx_u64 nx_caller;\n{s.Emit(q, funcs, "", plan)}");
+    }
+    // Aparte, porque el nombre cambia con cada letra del programa.
+    match plan {
+        Some(h) => {
+            var w = NewWriter("{before}{core}");
+            s.Line(edit w, "{hot.Sites(h.Value, q.Funcs, "extern ")}{hot.Table(p, h.Value, q.Funcs, id, "")}", "");
+            edit out.Push(w.Out);
+        },
+        None => {}
     }
     return Some(out);
+}
+
+// La declaración `said` de `name`, como la de un puntero que se llama `to`.
+fn Pointed(said: view String, name: view String, to: view String) -> String {
+    let call = "{name}(";
+    var at = 0;
+    while at < said.ByteLen() and (said.SliceBytes(at, at + call.ByteLen())).Or("") != call {
+        at += 1;
+    }
+    return "{(said.SliceBytes(0, at)).Or("")}(*{to})({(said.SliceBytes(at + call.ByteLen(), said.ByteLen())).Or("")}";
 }
 
 fn PowerOver(n: view I64) -> U64 {
@@ -266,7 +298,7 @@ struct Words {
     to: I64;
 }
 
-fn IsWord(c: view U8) -> Bool {
+pub fn IsWord(c: view U8) -> Bool with no_io {
     return (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 95 or (c >= 65 and c <= 90);
 }
 
@@ -315,9 +347,40 @@ struct Wanted {
 }
 
 // Escribe trozos de C cambiando los nombres del programa por los de esta unidad.
-struct Writer {
-    out: String;
+pub struct Writer {
+    pub Out: String;
     names: Map<String, I64>;
+    // De la biblioteca de C, las que presta el ejecutable (`hot.n`).
+    pub Lent: Map<I64, Bool>;
+}
+
+pub fn NewWriter(out: move String) -> Writer with no_io {
+    return Writer(move out, NewMap(), NewMap());
+}
+
+// Lo que hace falta para un cambio: los números de todo, en orden, y aparte los de la biblioteca de C, los de otras librerías y las funciones.
+pub struct Need {
+    ids: List<I64>;
+    pub Externs: List<I64>;
+    pub Foreign: List<I64>;
+    pub Funcs: List<Bool>;
+}
+
+// Los nombres de un cambio: las funciones conservan el suyo. Nada, si falta alguna de la biblioteca de C.
+pub fn Known(q: view Pieces, lines: view List<String>) -> Option<Split> with no_io {
+    var s = Split(NewMap(), [], [], []);
+    for f in q.Funcs {
+        edit s.stable.Push(f.Name);
+    }
+    for x in q.Externs {
+        let said = Declaration(lines, x);
+        if said.IsEmpty() {
+            return None;
+        }
+        edit s.externs.Push(said);
+    }
+    edit s.Know(q);
+    return Some(move s);
 }
 
 extend Split {
@@ -359,7 +422,7 @@ extend Split {
             }
         }
     }
-    fn Line(self: view, w: edit Writer, s: view String, end: view String) {
+    pub fn Line(self: view, w: edit Writer, s: view String, end: view String) with no_io {
         var from = 0;
         var x = Words(0, 0);
         while edit x.Next(s) {
@@ -368,36 +431,32 @@ extend Split {
             if id < 0 {
                 continue;
             }
-            edit w.out.Append((s.SliceBytes(from, x.from)).Or(""));
+            edit w.Out.Append((s.SliceBytes(from, x.from)).Or(""));
             from = x.to;
             let kind = id / span;
             if kind == func {
-                edit w.out.Append(self.stable[id % span]);
+                edit w.Out.Append(self.stable[id % span]);
+            } else if kind == extern and w.Lent.Has(id % span) {
+                edit w.Out.Append("nxh_{name.RemovePrefix("nx_")}");
             } else if kind == extern or kind == foreign {
-                edit w.out.Append(name);
+                edit w.Out.Append(name);
             } else {
                 var n = w.names.GetOr(name, -1);
                 if n < 0 {
                     n = w.names.Len();
                     edit w.names.Set(name, n);
                 }
-                edit w.out.Append("nu_{n}");
+                edit w.Out.Append("nu_{n}");
             }
         }
-        edit w.out.Append((s.SliceBytes(from, s.ByteLen())).Or(""));
-        edit w.out.Append(end);
-        if not w.out.EndsWith("\n") {
-            edit w.out.Append("\n");
+        edit w.Out.Append((s.SliceBytes(from, s.ByteLen())).Or(""));
+        edit w.Out.Append(end);
+        if not w.Out.EndsWith("\n") {
+            edit w.Out.Append("\n");
         }
     }
-    // Lo que se copia en la unidad que lleva esas funciones y, si es la principal, ese texto.
-    fn Emit(self: view, q: view Pieces, funcs: view List<I64>, extra: view String) -> String {
-        var need = Wanted(NewMap(), []);
-        for f in funcs {
-            self.Ask(q.Funcs[f].Signature, edit need);
-            self.Ask(q.Funcs[f].Body, edit need);
-        }
-        self.Ask(extra, edit need);
+    // Todo lo que nombra lo que ya está pedido. `whole`: también lo que llaman las funciones, y no solo cómo se declaran.
+    fn Rest(self: view, q: view Pieces, need: edit Wanted, whole: view Bool) {
         while not need.todo.IsEmpty() {
             let id = (edit need.todo.Pop()).Or(0);
             let i = id % span;
@@ -421,13 +480,26 @@ extend Split {
                 },
                 5 => {
                     self.Ask(q.Funcs[i].Signature, edit need);
+                    if whole {
+                        self.Ask(q.Funcs[i].Body, edit need);
+                    }
                 },
                 _ => {}
             }
         }
+    }
+    // Lo que se copia en la unidad que lleva esas funciones y, si es la principal, ese texto. `plan`: si el programa se puede cambiar.
+    fn Emit(self: view, q: view Pieces, funcs: view List<I64>, extra: view String, plan: view Option<Shared<hot.Plan>>) -> String {
+        var need = Wanted(NewMap(), []);
+        for f in funcs {
+            self.Ask(q.Funcs[f].Signature, edit need);
+            self.Ask(q.Funcs[f].Body, edit need);
+        }
+        self.Ask(extra, edit need);
+        self.Rest(q, edit need, false);
         var ids = need.seen.Keys();
         edit ids.Sort();
-        var w = Writer("", NewMap());
+        var w = NewWriter("");
         for id in ids {
             let i = id % span;
             match id / span {
@@ -461,14 +533,114 @@ extend Split {
             }
         }
         for f in funcs {
+            match plan {
+                Some(h) => {
+                    if f < h.Value.Len() and h.Value.Looks(f) {
+                        self.Line(edit w, "nx_hot_slot NX_SLOT({q.Funcs[f].Name});", "");
+                    }
+                },
+                None => {}
+            }
             self.Line(edit w, q.Funcs[f].Signature, "");
             self.Line(edit w, q.Funcs[f].Body, "");
         }
         self.Line(edit w, extra, "");
-        return w.out;
+        return w.Out;
     }
-    fn Main(self: view, q: view Pieces, threads: view String, core: view String, lines: view List<String>) -> String {
-        var out = "#define NX_UNITS\n{threads}{q.Files.RemovePrefix("static ")}{core}NX_LOCAL nx_u64 nx_caller;\n";
+    // El número de la función que se llama así, o -1.
+    pub fn Func(self: view, name: view String) -> I64 with no_io {
+        let id = self.names.GetOr(name, -1);
+        return if id / span == func then id % span else -1;
+    }
+    // Lo que hace falta para las funciones de `from` a `to` y ese texto.
+    pub fn Need(self: view, q: view Pieces, from: view I64, to: view I64, extra: view String) -> Need with no_io {
+        var all = Wanted(NewMap(), []);
+        for f in from..<to {
+            edit all.seen.Set(func * span + f, true);
+            edit all.todo.Push(func * span + f);
+        }
+        self.Ask(extra, edit all);
+        self.Rest(q, edit all, true);
+        var ids = all.seen.Keys();
+        edit ids.Sort();
+        var out = Need([], [], [], core.FillList(false, q.Funcs.Len()));
+        for id in ids {
+            match id / span {
+                3 => {
+                    edit out.Foreign.Push(id % span);
+                },
+                5 => {
+                    out.Funcs[id % span] = true;
+                },
+                6 => {
+                    edit out.Externs.Push(id % span);
+                },
+                _ => {}
+            }
+        }
+        out.ids = move ids;
+        return out;
+    }
+    // Cómo se declara todo eso en la biblioteca de un cambio: lo que presta el ejecutable, como un puntero que se rellena al cargarla.
+    pub fn Declare(self: view, w: edit Writer, q: view Pieces, need: view Need) with no_io {
+        for id in need.ids {
+            let i = id % span;
+            match id / span {
+                0 => {
+                    self.Line(edit w, q.Forwards[i].Text, "");
+                },
+                1 => {
+                    self.Line(edit w, q.Types[i].Text, "");
+                },
+                2 => {
+                    self.Line(edit w, q.Strings[i].Text, "");
+                },
+                3 => {
+                    let line = (q.Foreign[i].Text.Lines())[0].RemovePrefix("extern ");
+                    let said = (line.SliceBytes(0, (line.LastIndexOf(" NX_SYMBOL(")).Or(line.ByteLen()))).Or("");
+                    let name = q.Foreign[i].Name;
+                    self.Line(edit w, "static {Pointed(said, name, name)}", ";");
+                },
+                4 => {
+                    self.Line(edit w, "static {q.Helpers[i].Signature}", ";");
+                },
+                5 => {
+                    self.Line(edit w, "static {q.Funcs[i].Signature}", ";");
+                },
+                _ => {
+                    if w.Lent.Has(i) {
+                        self.Line(edit w, "static {Pointed(self.externs[i], q.Externs[i], "nxh_{q.Externs[i].RemovePrefix("nx_")}")}", ";");
+                    }
+                }
+            }
+        }
+    }
+    pub fn Bodies(self: view, w: edit Writer, q: view Pieces, need: view Need) with no_io {
+        for id in need.ids {
+            if id / span == helper {
+                self.Line(edit w, "static {q.Helpers[id % span].Signature}", "");
+                self.Line(edit w, q.Helpers[id % span].Body, "");
+            }
+        }
+        for i in 0..<need.Funcs.Len() {
+            if need.Funcs[i] {
+                self.Line(edit w, "static {q.Funcs[i].Signature}", "");
+                self.Line(edit w, q.Funcs[i].Body, "");
+            }
+        }
+    }
+    // `runtime`: `nx_hot.h`, si el programa se puede cambiar.
+    fn Main(self: view, p: view Program, q: view Pieces, plan: view Option<Shared<hot.Plan>>, threads: view String, core: view String, lines: view List<String>, runtime: view String) -> String {
+        let changes = plan.IsSome();
+        let files = q.Files.RemovePrefix("static ");
+        var out = "#define NX_UNITS\n{if changes then hot.Before else ""}{threads}";
+        if changes {
+            edit out.Append("const char* const nx_files0{files.RemovePrefix("const char* const nx_files")}const char* const* nx_files=nx_files0;\n");
+        } else {
+            edit out.Append(files);
+        }
+        edit out.Append(core);
+        edit out.Append("NX_LOCAL nx_u64 nx_caller;\n");
         for x in q.Externs {
             edit out.Append("#define NX_USE_{x.RemovePrefix("nx_")}\n");
         }
@@ -492,7 +664,12 @@ extend Split {
             edit out.Append(if from == 0 then l else (l.SliceBytes(from, l.ByteLen())).Or(""));
             edit out.Append("\n");
         }
-        edit out.Append(self.Emit(q, [], "{q.Checks}static int nx_program(void){{{q.Entry}}}"));
+        if plan.IsSome() {
+            edit out.Append("extern nx_hot_slot* const nx_hot_all[];extern const nx_hot_run nx_hot_mine[];extern const char nx_hot_id[];\n");
+        }
+        // Con lo demás, para que antes vaya declarado lo que nombra de las librerías de C.
+        let host = if plan.IsSome() then hot.Host(p, q.Externs, runtime) else "";
+        edit out.Append(self.Emit(q, [], "{host}{q.Checks}static int nx_program(void){{{if plan.IsSome() then hot.Start else ""}{q.Entry}}}", plan));
         return out;
     }
 }

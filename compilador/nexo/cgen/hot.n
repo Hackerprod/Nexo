@@ -1,0 +1,1108 @@
+// El C de un programa que se puede cambiar en marcha, y el de cada cambio. Es `src/cgen/hot.rs`, que explica por qué se hace así; la parte
+// escrita en C está en `rt/nx_hot.h`.
+use package.cgen;
+use package.cgen.{Function, Gen};
+use package.cgen.flow;
+use package.hot;
+use package.hot.Pair;
+use package.ir.{Arg, Func, Inst, Opnd, Place, Program, Proj, TyDef, Value};
+use extension package.cgen.inst.Gen;
+use extension package.cgen.types.Gen;
+use std.core;
+use std.text;
+
+// Qué es, en un sitio donde una función espera a otra, cada local del que se da cuenta: se usa después; solo se suelta después; no se usa, pero
+// alguien lo mira; o donde quedará lo que da la llamada.
+@derive(PartialEq)
+pub enum Role {
+    Value,
+    Drop,
+    Held,
+    Into
+}
+
+// `There`: se da dónde está, y no una copia.
+pub struct Given {
+    pub Local: I64;
+    pub Role: Role;
+    pub There: Bool;
+}
+
+// Un principio de bucle, y los locales que se dan a la nueva.
+pub struct Head {
+    pub At: I64;
+    pub Given: List<I64>;
+}
+
+// Una llamada que puede tardar, y lo que hay mientras.
+pub struct Wait {
+    pub At: I64;
+    pub Given: List<Given>;
+}
+
+// Dónde se mira en cada función: su sitio, sus principios de bucle, y sus llamadas que pueden tardar. `at`: qué sitio es el de cada función, o -1.
+pub struct Plan {
+    pub Slots: List<I64>;
+    pub At: List<I64>;
+    pub Heads: List<List<Head>>;
+    pub Calls: List<List<Wait>>;
+    long: List<Bool>;
+    // En las que miran, qué instrucciones leen, escriben o esperan.
+    does: List<List<Bool>>;
+}
+
+// Una copia de una función que empieza en uno de sus bucles. `From`: los locales que vienen de fuera, y en qué sitio (`Old`). `Into`: si vienen
+// todos, cada uno en el suyo, por dónde se puede entrar. `Apart`: el resultado es de un tipo que ha cambiado.
+pub struct Copy {
+    pub From: List<Pair>;
+    pub Into: Option<List<I64>>;
+    pub Apart: Bool;
+}
+
+pub fn NoCopy() -> Copy with no_io {
+    return Copy([], None, false);
+}
+
+extend Copy {
+    // ¿Es de otra función este local? Entonces aquí solo está dónde.
+    pub fn Lends(self: view, l: view I64) -> Bool with no_io {
+        return self.Into.IsSome() or self.Where(l) >= 0;
+    }
+    pub fn Where(self: view, l: view I64) -> I64 with no_io {
+        for x in self.From {
+            if x.New == l {
+                return x.Old;
+            }
+        }
+        return -1;
+    }
+}
+
+const acting: List<String> = comptime ["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_", "task_"];
+
+// ¿Lee, escribe o espera?
+fn Acts(p: view Program, f: view Func, i: view Inst, does: view List<Bool>) -> Bool {
+    match i {
+        Inst.Print(_) or Inst.Poll(_, _) or Inst.CallC(_, _, _) => {
+            return true;
+        },
+        Inst.Yield(_) => {
+            return f.Result >= 0;
+        },
+        Inst.CallExt(_, n, _) => {
+            for x in acting {
+                if n.StartsWith(x) {
+                    return true;
+                }
+            }
+            return false;
+        },
+        Inst.Call(_, g, _) => {
+            return does[g];
+        },
+        Inst.Next(_, q) => {
+            let g = GenOf(p.Types, f.Locals[q.Base].Type, q);
+            return g < 0 or does[g];
+        },
+        _ => {
+            return false;
+        }
+    }
+}
+
+// El número de un sitio donde se está haciendo la instrucción `i`. El de un principio de bucle es el suyo.
+pub fn After(i: view I64) -> I64 with no_io {
+    return -(i + 2);
+}
+
+const waiting: List<String> = comptime ["console_fill", "net_find", "net_open", "net_accept", "net_wait", "net_any", "net_receive", "net_send", "net_send_text", "net_agree", "process_wait", "process_read"];
+
+// ¿Puede quedarse esperando ahí a algo de fuera? Mientras, el programa se puede cambiar.
+pub fn Waits(name: view String) -> Bool with no_io {
+    return waiting.Contains(name);
+}
+
+// ¿Puede pasar ahí mucho tiempo, o empezar una vuelta de un bucle de los que se miran?
+fn Lasts(p: view Program, f: view Func, i: view Inst, long: view List<Bool>) -> Bool {
+    match i {
+        Inst.Poll(_, _) => {
+            return true;
+        },
+        Inst.CallExt(_, n, _) => {
+            return Waits(n);
+        },
+        Inst.Call(_, g, _) => {
+            return long[g];
+        },
+        Inst.Next(_, q) => {
+            let g = GenOf(p.Types, f.Locals[q.Base].Type, q);
+            return g < 0 or long[g];
+        },
+        // C puede llamar a una closure de aquí.
+        Inst.CallC(_, k, _) => {
+            for x in p.Foreign[k].Params {
+                match p.Types[x.Type] {
+                    TyDef.Closure(g, _) => {
+                        if long[g] {
+                            return true;
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            return false;
+        },
+        _ => {
+            return false;
+        }
+    }
+}
+
+// De qué función es el generador de `q`, si se ve, o -1.
+pub fn GenOf(types: view List<TyDef>, first: view I64, q: view Place) -> I64 with no_io {
+    var t = first;
+    for x in q.Proj {
+        t = match x {
+            Proj.Field(i) => {
+                value: match types[t] {
+                    TyDef.Struct(_, fields, _) => {
+                        value: fields[i].Type;
+                    },
+                    _ => {
+                        return -1;
+                    }
+                };
+            },
+            Proj.Payload(v, i) => {
+                value: match types[t] {
+                    TyDef.Enum(_, cases, _) => {
+                        value: cases[v].Parts[i];
+                    },
+                    _ => {
+                        return -1;
+                    }
+                };
+            },
+            _ => {
+                return -1;
+            }
+        };
+    }
+    return match types[t] {
+        TyDef.Gen(f, _) => {
+            value: f;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+pub fn NewPlan(p: view Program) -> Plan with no_io {
+    let n = p.Funcs.Len();
+    var does = core.FillList(false, n);
+    // A lo que llama C se entra por aquí o no se entra.
+    for f in p.Foreign {
+        for x in f.Params {
+            match p.Types[x.Type] {
+                TyDef.Closure(g, _) => {
+                    does[g] = true;
+                },
+                _ => {}
+            }
+        }
+    }
+    var again = true;
+    while again {
+        again = false;
+        for i in 0..<n {
+            if does[i] {
+                continue;
+            }
+            for x in p.Funcs[i].Code {
+                if Acts(p, p.Funcs[i], x, does) {
+                    does[i] = true;
+                    again = true;
+                    break;
+                }
+            }
+        }
+    }
+    var plan = Plan([], core.FillList(-1, n), [], [], [], []);
+    for i in 0..<n {
+        edit plan.Heads.Push([]);
+        edit plan.Calls.Push([]);
+        edit plan.does.Push([]);
+        // Un generador acaba con el código con el que empezó.
+        if (p.Funcs[i].Item >= 0 and p.Funcs[i].Result < 0) or not (does[i] or p.Funcs[i].Result >= 0) {
+            continue;
+        }
+        plan.At[i] = plan.Slots.Len();
+        edit plan.Slots.Push(i);
+        let live = flow.Live(p.Funcs[i].Code);
+        var mine: List<Bool> = [];
+        for k in 0..<p.Funcs[i].Code.Len() {
+            edit mine.Push(Acts(p, p.Funcs[i], p.Funcs[i].Code[k], does));
+        }
+        var list: List<I64> = [];
+        for l in hot.Loops(p.Funcs[i]) {
+            if not live[l.From] {
+                continue;
+            }
+            for k in l.From..=l.To {
+                if live[k] and mine[k] {
+                    edit list.Push(l.From);
+                    break;
+                }
+            }
+        }
+        if not list.IsEmpty() {
+            plan.Heads[i] = Handed(p, p.Funcs[i], list);
+            plan.does[i] = move mine;
+        }
+    }
+    for i in 0..<n {
+        edit plan.long.Push(not plan.Heads[i].IsEmpty());
+    }
+    again = true;
+    while again {
+        again = false;
+        for i in 0..<n {
+            if plan.long[i] {
+                continue;
+            }
+            for x in p.Funcs[i].Code {
+                if Lasts(p, p.Funcs[i], x, plan.long) {
+                    plan.long[i] = true;
+                    again = true;
+                    break;
+                }
+            }
+        }
+    }
+    for i in 0..<n {
+        if not plan.long[i] {
+            continue;
+        }
+        let live = flow.Live(p.Funcs[i].Code);
+        var list: List<I64> = [];
+        for k in 0..<p.Funcs[i].Code.Len() {
+            if live[k] and Lasts(p, p.Funcs[i], p.Funcs[i].Code[k], plan.long) {
+                edit list.Push(k);
+            }
+        }
+        if plan.At[i] >= 0 and not list.IsEmpty() {
+            plan.Calls[i] = During(p, p.Funcs[i], list);
+        } else {
+            for k in list {
+                edit plan.Calls[i].Push(Wait(k, []));
+            }
+        }
+    }
+    return plan;
+}
+
+extend Plan {
+    pub fn Len(self: view) -> I64 with no_io {
+        return self.At.Len();
+    }
+    pub fn Looks(self: view, f: view I64) -> Bool with no_io {
+        return self.At[f] >= 0;
+    }
+    pub fn Does(self: view, f: view I64, i: view I64) -> Bool with no_io {
+        return not self.does[f].IsEmpty() and self.does[f][i];
+    }
+    pub fn Slot(self: view, f: view I64) -> I64 with no_io {
+        return self.At[f];
+    }
+    // ¿Puede tardar una llamada a `f`?
+    pub fn Long(self: view, f: view I64) -> Bool with no_io {
+        return self.long[f];
+    }
+    // ¿Puede parar a mitad de `f` para seguir en otra?
+    pub fn Stops(self: view, f: view I64) -> Bool with no_io {
+        return not self.Heads[f].IsEmpty() or not self.Calls[f].IsEmpty();
+    }
+}
+
+fn IsNumber(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Unit or TyDef.Bool or TyDef.Int(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Lo que recibe una llamada de las que pueden tardar.
+fn ArgsOf(x: view Inst) -> List<Arg> {
+    return match x {
+        Inst.Call(_, _, a) or Inst.CallExt(_, _, a) or Inst.CallC(_, _, a) => {
+            value: a;
+        },
+        _ => {
+            value: [];
+        }
+    };
+}
+
+// Lo que hay mientras se hacen esas llamadas: lo que se usa detrás, lo que alguien mira, y dónde quedará el resultado.
+fn During(p: view Program, f: view Func, list: view List<I64>) -> List<Wait> {
+    var after: List<I64> = [];
+    for i in list {
+        edit after.Push(i + 1);
+    }
+    let need = hot.Needed(f, after);
+    let sure = Known(f, list);
+    let n = f.Locals.Len();
+    let all = if f.Item < 0 then Roots(p, f) else [];
+    // Un local que C puede tener guardado va siempre donde está.
+    var given = core.FillList(false, n);
+    for l in 0..<n {
+        if f.Locals[l].IsRef {
+            continue;
+        }
+        given[l] = (p.Layout(f.Locals[l].Type)).Size > 64;
+        match p.Types[f.Locals[l].Type] {
+            TyDef.Closure(_, _) => {
+                for x in p.Foreign {
+                    for q in x.Params {
+                        if q.Type == f.Locals[l].Type {
+                            given[l] = true;
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    var out: List<Wait> = [];
+    for k in 0..<list.Len() {
+        let i = list[k];
+        let d = f.Code[i].Dst();
+        let args = ArgsOf(f.Code[i]);
+        let into = d >= 0 and (need[k].Reads[d] or need[k].Drops[d] or not IsNumber(p, f.Locals[d].Type));
+        // Los locales, con lo que es cada uno: 0 nada; 1, 2, 3 y 4, como `Role`.
+        var roles = core.FillList(0, n);
+        for l in 0..<n {
+            roles[l] = if need[k].Reads[l] then 1 else if need[k].Drops[l] then 2 else 0;
+        }
+        if f.Result >= 0 {
+            roles[f.Result] = 1;
+        }
+        var held = core.FillList(false, n);
+        if f.Item < 0 {
+            for l in 0..<n {
+                if roles[l] > 0 and l != d {
+                    Hold(edit held, all[l]);
+                }
+            }
+            for a in args {
+                match a {
+                    Arg.Val(Opnd.Local(l)) => {
+                        Hold(edit held, all[l]);
+                    },
+                    Arg.Ref(q) => {
+                        Hold(edit held, all[q.Base]);
+                        if not f.Locals[q.Base].IsRef {
+                            held[q.Base] = true;
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            for l in 0..<n {
+                if held[l] and sure[k][l] and roles[l] == 0 {
+                    roles[l] = 3;
+                }
+            }
+        }
+        // Lo que se entrega ya es de la otra.
+        for a in args {
+            match a {
+                Arg.Val(Opnd.Local(l)) => {
+                    if not f.Locals[l].IsRef and p.NeedsDrop(f.Locals[l].Type) {
+                        roles[l] = 0;
+                    }
+                },
+                _ => {}
+            }
+        }
+        if d >= 0 {
+            roles[d] = if into then 4 else 0;
+        }
+        var mine: List<Given> = [];
+        for l in 0..<n {
+            if roles[l] > 0 {
+                edit mine.Push(Given(l, if roles[l] == 1 then Role.Value else if roles[l] == 2 then Role.Drop else if roles[l] == 3 then Role.Held else Role.Into, held[l] or given[l]));
+            }
+        }
+        edit out.Push(Wait(i, move mine));
+    }
+    return out;
+}
+
+fn Hold(held: edit List<Bool>, set: view List<U64>) {
+    for l in 0..<held.Len() {
+        if In(set, l) {
+            held[l] = true;
+        }
+    }
+}
+
+// Lo que se da en cada principio de bucle: lo que el bucle o lo que va detrás necesita, y las variables con nombre que seguro que ya tienen valor.
+fn Handed(p: view Program, f: view Func, heads: view List<I64>) -> List<Head> {
+    let sure = Sure(f, heads);
+    let need = hot.Needed(f, heads);
+    var out: List<Head> = [];
+    for k in 0..<heads.Len() {
+        var all: List<I64> = [];
+        for l in 0..<f.Locals.Len() {
+            if need[k].Reads[l] or need[k].Drops[l] or l == f.Result or (sure[k][l] and not p.NeedsDrop(f.Locals[l].Type)) {
+                edit all.Push(l);
+            }
+        }
+        edit out.Push(Head(heads[k], move all));
+    }
+    return out;
+}
+
+// Los locales con nombre que tienen valor en cada principio de bucle, se llegue por donde se llegue.
+pub fn Sure(f: view Func, heads: view List<I64>) -> List<List<Bool>> with no_io {
+    var all = Known(f, heads);
+    for edit v in all {
+        for l in 0..<v.Len() {
+            if f.Locals[l].Name.IsNone() {
+                v[l] = false;
+            }
+        }
+    }
+    return all;
+}
+
+// Los que seguro que tienen valor en esos sitios.
+pub fn Known(f: view Func, heads: view List<I64>) -> List<List<Bool>> with no_io {
+    let n = f.Code.Len();
+    let m = (f.Locals.Len() + 63) / 64;
+    // De cada sitio al que se llega, los locales con valor, en bits.
+    var there = core.FillList(false, n + 1);
+    var at: List<U64> = core.FillList(U64(0), (n + 1) * m);
+    for l in 0..<f.Params {
+        at[l / 64] = at[l / 64].BitOr(U64(1).ShiftLeft(l % 64));
+    }
+    there[0] = true;
+    var todo = [0];
+    var s = core.FillList(U64(0), m);
+    while not todo.IsEmpty() {
+        let i = (edit todo.Pop()).Or(0);
+        if i >= n {
+            continue;
+        }
+        for w in 0..<m {
+            s[w] = at[i * m + w];
+        }
+        let l = Sets(f.Code[i]);
+        if l >= 0 {
+            s[l / 64] = s[l / 64].BitOr(U64(1).ShiftLeft(l % 64));
+        }
+        for t in Nexts(f.Code[i], i) {
+            var less = not there[t];
+            for w in 0..<m {
+                let c = if there[t] then at[t * m + w].BitAnd(s[w]) else s[w];
+                if c != at[t * m + w] {
+                    less = true;
+                    at[t * m + w] = c;
+                }
+            }
+            there[t] = true;
+            if less {
+                edit todo.Push(t);
+            }
+        }
+    }
+    var out: List<List<Bool>> = [];
+    for h in heads {
+        var row: List<Bool> = [];
+        for l in 0..<f.Locals.Len() {
+            edit row.Push(there[h] and at[h * m + l / 64].ShiftRight(l % 64).BitAnd(1) == 1);
+        }
+        edit out.Push(move row);
+    }
+    return out;
+}
+
+// El local que queda con valor detrás de `x`, o -1.
+fn Sets(x: view Inst) -> I64 {
+    return match x {
+        Inst.Store(q, _) => {
+            value: if q.Proj.IsEmpty() then q.Base else -1;
+        },
+        _ => {
+            value: x.Dst();
+        }
+    };
+}
+
+// A dónde se va detrás de una instrucción.
+pub fn Nexts(x: view Inst, i: view I64) -> List<I64> with no_io {
+    return match x {
+        Inst.Jump(t) => {
+            value: [t];
+        },
+        Inst.Br(_, a, b) => {
+            value: [a, b];
+        },
+        Inst.Ret(_) or Inst.Fault(_) => {
+            value: [];
+        },
+        _ => {
+            value: [i + 1];
+        }
+    };
+}
+
+// ¿Puede un valor de este tipo apuntar a un local? Lo de una región apunta a su memoria, que está aparte.
+pub fn Points(p: view Program, t: view I64) -> Bool with no_io {
+    var seen = core.FillList(false, p.Types.Len());
+    var left = [t];
+    while not left.IsEmpty() {
+        let t = (edit left.Pop()).Or(0);
+        if seen[t] {
+            continue;
+        }
+        seen[t] = true;
+        match p.Types[t] {
+            TyDef.Slice(_) or TyDef.Gen(_, _) or TyDef.Future(_) or TyDef.Held(_) => {
+                return true;
+            },
+            TyDef.Closure(_, caps) => {
+                for c in caps {
+                    if c.Ref {
+                        return true;
+                    }
+                }
+            },
+            _ => {}
+        }
+        edit left.Append(hot.Parts(p.Types[t]));
+    }
+    return false;
+}
+
+// Un conjunto de locales, en bits.
+fn In(s: view List<U64>, l: view I64) -> Bool {
+    return s[l / 64].ShiftRight(l % 64).BitAnd(1) == 1;
+}
+
+fn Include(s: edit List<U64>, l: view I64) {
+    s[l / 64] = s[l / 64].BitOr(U64(1).ShiftLeft(l % 64));
+}
+
+fn Join(s: edit List<U64>, o: view List<U64>) {
+    for w in 0..<s.Len() {
+        s[w] = s[w].BitOr(o[w]);
+    }
+}
+
+// Los locales de `f` a los que puede apuntar un lugar: en un local, o en lo que apunta uno.
+fn At(p: view Program, f: view Func, all: view List<List<U64>>, q: view Place, more: edit List<U64>) {
+    let own = not f.Locals[q.Base].IsRef;
+    var t = f.Locals[q.Base].Type;
+    for x in q.Proj {
+        t = match p.Types[t] {
+            TyDef.Shared(_) or TyDef.Regional(_) => {
+                return;
+            },
+            TyDef.Struct(_, fields, _) => {
+                value: match x {
+                    Proj.Field(i) => {
+                        value: fields[i].Type;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            },
+            TyDef.Enum(_, cases, _) => {
+                value: match x {
+                    Proj.Payload(v, i) => {
+                        value: cases[v].Parts[i];
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            },
+            TyDef.Array(e, _) => {
+                value: match x {
+                    Proj.Index(_) or Proj.At(_) => {
+                        value: e;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            },
+            TyDef.List(_) or TyDef.Raw(_) => {
+                match x {
+                    Proj.Index(_) or Proj.At(_) => {
+                        return;
+                    },
+                    _ => {}
+                }
+                value: -1;
+            },
+            TyDef.Slice(_) => {
+                match x {
+                    Proj.Index(_) or Proj.At(_) => {
+                        Join(edit more, all[q.Base]);
+                        return;
+                    },
+                    _ => {}
+                }
+                value: -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if t < 0 {
+            // Lo demás mira lo de otro: puede ser cualquiera de los que conoce.
+            Join(edit more, all[q.Base]);
+            if own {
+                Include(edit more, q.Base);
+            }
+            return;
+        }
+    }
+    if own {
+        Include(edit more, q.Base);
+    } else {
+        Join(edit more, all[q.Base]);
+    }
+}
+
+fn Taken(all: view List<List<U64>>, o: view Opnd, more: edit List<U64>) {
+    match o {
+        Opnd.Local(l) => {
+            Join(edit more, all[l]);
+        },
+        _ => {}
+    }
+}
+
+// Los locales de `f` a los que puede apuntar lo que guarda cada local. Lo que está en la memoria de una lista no es de un local: no se mueve.
+pub fn Roots(p: view Program, f: view Func) -> List<List<U64>> with no_io {
+    let words = (f.Locals.Len() + 63) / 64;
+    var all: List<List<U64>> = [];
+    var lends: List<Bool> = [];
+    for l in f.Locals {
+        edit all.Push(core.FillList(U64(0), words));
+        edit lends.Push(Points(p, l.Type));
+    }
+    var again = true;
+    while again {
+        again = false;
+        for i in f.Code {
+            var more = core.FillList(U64(0), words);
+            var into: List<I64> = [];
+            let d = i.Dst();
+            if d >= 0 {
+                edit into.Push(d);
+            }
+            match i {
+                Inst.Ref(_, q) or Inst.Peek(_, q) or Inst.Wrap(_, _, q) or Inst.Lock(_, q) => {
+                    At(p, f, all, q, edit more);
+                    Join(edit more, all[q.Base]);
+                },
+                Inst.Slice(_, q, _, _) => {
+                    Join(edit more, all[q.Base]);
+                    var whole = q;
+                    edit whole.Proj.Push(Proj.At(Opnd.Const(Value.Unit)));
+                    At(p, f, all, whole, edit more);
+                },
+                Inst.Gather(_, v) => {
+                    for q in v {
+                        At(p, f, all, q, edit more);
+                        Join(edit more, all[q.Base]);
+                    }
+                },
+                Inst.Copy(_, q) or Inst.Take(_, q) => {
+                    Join(edit more, all[q.Base]);
+                },
+                Inst.Store(q, o) or Inst.Push(q, o) => {
+                    Taken(all, o, edit more);
+                    edit into.Push(q.Base);
+                },
+                Inst.Extend(q, x) => {
+                    Join(edit more, all[x.Base]);
+                    edit into.Push(q.Base);
+                },
+                Inst.MakeStruct(_, v) or Inst.MakeEnum(_, _, v) or Inst.MakeList(_, v) => {
+                    for o in v {
+                        Taken(all, o, edit more);
+                    }
+                },
+                Inst.Raw(_, _, q, v) => {
+                    for o in v {
+                        Taken(all, o, edit more);
+                    }
+                    match q {
+                        Some(x) => {
+                            Join(edit more, all[x.Base]);
+                            edit into.Push(x.Base);
+                        },
+                        None => {}
+                    }
+                },
+                Inst.MakeClosure(_, args) or Inst.MakeGen(_, args) or Inst.MakeFuture(_, _, args, _) => {
+                    into = Called(p, f, all, lends, args, d, true, edit more);
+                },
+                Inst.Call(_, _, args) or Inst.CallExt(_, _, args) or Inst.CallC(_, _, args) => {
+                    into = Called(p, f, all, lends, args, d, false, edit more);
+                },
+                _ => {}
+            }
+            for x in into {
+                for w in 0..<words {
+                    let c = all[x][w].BitOr(more[w]);
+                    if c != all[x][w] {
+                        all[x][w] = c;
+                        again = true;
+                    }
+                }
+            }
+        }
+    }
+    return all;
+}
+
+// Una llamada puede dejar lo que recibe en lo que da, o en lo que se le presta, si es de un tipo que guarda lo de otro.
+fn Called(p: view Program, f: view Func, all: view List<List<U64>>, lends: view List<Bool>, args: view List<Arg>, d: view I64, made: view Bool, more: edit List<U64>) -> List<I64> {
+    var keep: List<I64> = [];
+    if made or lends[d] or f.Locals[d].IsRef {
+        edit keep.Push(d);
+    }
+    for a in args {
+        match a {
+            Arg.Ref(q) => {
+                if lends[q.Base] {
+                    edit keep.Push(q.Base);
+                }
+            },
+            _ => {}
+        }
+    }
+    if keep.IsEmpty() {
+        return keep;
+    }
+    for a in args {
+        match a {
+            Arg.Val(o) => {
+                Taken(all, o, edit more);
+            },
+            Arg.Ref(q) => {
+                At(p, f, all, q, edit more);
+                Join(edit more, all[q.Base]);
+            }
+        }
+    }
+    return keep;
+}
+
+struct Passed {
+    copies: String;
+    at: String;
+    back: String;
+}
+
+extend Gen {
+    fn Site(self: view, f: view I64) -> String {
+        return "NX_SLOT({self.Funcs[f]})";
+    }
+    // Al entrar en `f`: si ya hay otra, se llama a esa. En una copia no: a esa se entra una vez, para seguir.
+    pub fn Enter(self: view, p: view Program, h: view Plan, f: view I64) -> String with no_io {
+        if not h.Looks(f) or self.Copies.Has(f) {
+            return "";
+        }
+        let k = self.Site(f);
+        if p.Funcs[f].Result >= 0 {
+            var list = "";
+            for l in 0..<p.Funcs[f].Params {
+                edit list.Append("(void*)&{self.Variable(l)},");
+            }
+            return " if(NX_UNLIKELY(NX_SEE({k}.to)!=0)&&!s->at){{void* z0[]={{{list}(void*)&{self.Variable(p.Funcs[f].Result)},0}};if(NX_SEE({k}.way)(-1,z0,s,&{k}))return s->head.run(s);}}\n";
+        }
+        var types: List<String> = [];
+        var given: List<String> = [];
+        for l in 0..<p.Funcs[f].Params {
+            edit types.Push(self.Declared(p, f, l));
+            edit given.Push("l{l}");
+        }
+        return " if(NX_UNLIKELY(NX_SEE({k}.to)!=0))return (({self.Names[p.Funcs[f].Ret]}(*)({if types.IsEmpty() then "void" else text.Join(types, ",")}))NX_SEE({k}.to))({text.Join(given, ",")});\n";
+    }
+    // Los locales de `list` para otra función: las copias, y dónde está cada uno. Y cómo se recogen después los que pueden apuntar a algo que
+    // mientras ha cambiado de sitio.
+    fn Hand(self: view, p: view Program, list: view List<Given>) -> Passed {
+        var out = Passed("", "", "");
+        for x in list {
+            let v = self.Variable(x.Local);
+            if x.There {
+                edit out.at.Append("(void*)&{v},");
+                continue;
+            }
+            edit out.copies.Append("{self.Declared(p, self.Func, x.Local)} c{x.Local}={v};");
+            edit out.at.Append("(void*)&c{x.Local},");
+            if p.Funcs[self.Func].Locals[x.Local].IsRef or Points(p, p.Funcs[self.Func].Locals[x.Local].Type) {
+                edit out.back.Append("{v}=c{x.Local};");
+            }
+        }
+        return out;
+    }
+    // Sigue en `g` con lo que hay en `z`, y da lo que dé ella.
+    fn GoOn(self: view, p: view Program, g: view String) -> String {
+        return "{{{self.Names[p.Funcs[self.Func].Ret]} y={{0}};((void(*)(void**,void*)){g})(z,&y);{self.Leave(p, "y")}}}";
+    }
+    // Sale de la función con ese valor.
+    pub fn Leave(self: view, p: view Program, v: view String) -> String with no_io {
+        if not self.Copies.Has(self.Func) {
+            return "return {v};";
+        }
+        // La que sigue por otra deja el resultado donde le dicen. Si es de un tipo que ha cambiado, no es donde lo esperaba la otra.
+        let o = if self.Copies.GetOr(self.Func, NoCopy()).Apart then "z[{p.Funcs[self.Func].Locals.Len()}]" else "o";
+        return "{{*({self.Names[p.Funcs[self.Func].Ret]}*){o}={v};return;}}";
+    }
+    // Al empezar una vuelta: si ya hay otra función, se sigue en ella con los locales de esta. Si se está cambiando algo, se espera.
+    // Solo después de haber leído, escrito o esperado (`nx_did`): así un bucle que casi siempre calcula sigue siendo del compilador de C.
+    pub fn Turn(self: edit, p: view Program, h: view Plan, i: view I64) with no_io {
+        for x in h.Heads[self.Func] {
+            if x.At != i {
+                continue;
+            }
+            let k = self.Site(self.Func);
+            // De un local al que apunta algo que sigue se da dónde está. De los demás, una copia, y así pueden ir en registros.
+            var held = core.FillList(self.Framed, p.Funcs[self.Func].Locals.Len());
+            if not self.Framed {
+                if self.RootsOf != self.Func {
+                    self.Roots = Roots(p, p.Funcs[self.Func]);
+                    self.RootsOf = self.Func;
+                }
+                for l in x.Given {
+                    Hold(edit held, self.Roots[l]);
+                }
+            }
+            var list: List<Given> = [];
+            for l in x.Given {
+                edit list.Push(Given(l, Role.Value, held[l]));
+            }
+            let z = self.Hand(p, list);
+            let follow = if self.Framed then "if(NX_SEE({k}.way)({i},z,s,&{k}))return s->head.run(s);" else "void* g=NX_SEE({k}.way)({i},z,0,&{k});if(g){self.GoOn(p, "g")}{z.back}";
+            edit self.O.Append(" if(nx_did){{nx_did=0;if(NX_UNLIKELY(NX_SEE({k}.way)!=0)){{{z.copies}void* z[]={{{z.at}0}};{follow}}}}}\n");
+        }
+    }
+    // Una llamada que puede tardar, `said`: mientras dura, está apuntado qué hay aquí, y al volver se mira si ha cambiado.
+    pub fn Meanwhile(self: view, p: view Program, h: view Plan, i: view I64, said: view String) -> String with no_io {
+        for x in h.Calls[self.Func] {
+            if x.At != i {
+                continue;
+            }
+            // Las que esperan lo dicen ellas (`nx_hot_rest`), y solo mientras espera el sistema: antes y después piden memoria y tocan lo suyo.
+            // Un generador no se puede cambiar a medias, pero hay que saber que está ahí.
+            if self.Framed and p.Funcs[self.Func].Result < 0 {
+                return "{{nx_hot_call q;NX_HOT_IN(q,0,0,0);{said}NX_HOT_OUT(q);}}";
+            }
+            let k = "&{self.Site(self.Func)}";
+            if self.Framed {
+                return "{{nx_hot_call q;NX_HOT_IN(q,{k},{After(i)},(void**)s);{said}NX_HOT_OUT(q);if(NX_UNLIKELY(q.go!=0))return s->head.run(s);}}";
+            }
+            var list: List<Given> = [];
+            var keep = "";
+            for g in x.Given {
+                if g.Role == Role.Into {
+                    keep = "if(q.out)*({self.Declared(p, self.Func, g.Local)}*)q.out={self.Variable(g.Local)};";
+                } else {
+                    edit list.Push(g);
+                }
+            }
+            let z = self.Hand(p, list);
+            return "{{{z.copies}void* z[]={{{z.at}0}};nx_hot_call q;NX_HOT_IN(q,{k},{After(i)},z);{said}NX_HOT_OUT(q);if(NX_UNLIKELY(q.go!=0)){{if(q.go!=NX_HOT_BACK){{{keep}{self.GoOn(p, "q.go")}}}{z.back}}}}}";
+        }
+        return said;
+    }
+    // ¿No queda en `e` nada que cerrar? Lo demás se puede soltar siempre.
+    pub fn Calm(self: view, p: view Program, t: view I64, e: view String) -> String with no_io {
+        if not hot.Closes(p.Types, t) {
+            return "1";
+        }
+        match p.Types[t] {
+            TyDef.Resource(_) => {
+                return "!{e}.id";
+            },
+            TyDef.Struct(_, _, true) or TyDef.Enum(_, _, true) => {
+                return "!{e}.vivo";
+            },
+            TyDef.Struct(_, fields, _) => {
+                var all: List<String> = [];
+                for i in 0..<fields.Len() {
+                    edit all.Push(self.Calm(p, fields[i].Type, "{e}.f{i}"));
+                }
+                return AllOf(all);
+            },
+            TyDef.Enum(_, cases, _) => {
+                var all: List<String> = [];
+                for v in 0..<cases.Len() {
+                    var own: List<String> = [];
+                    for i in 0..<cases[v].Parts.Len() {
+                        edit own.Push(self.Calm(p, cases[v].Parts[i], "{e}.u.v{v}.f{i}"));
+                    }
+                    let c = AllOf(own);
+                    edit all.Push(if c == "1" then c else "({e}.tag!={v}||{c})");
+                }
+                return AllOf(all);
+            },
+            TyDef.Closure(_, caps) => {
+                var all: List<String> = [];
+                for i in 0..<caps.Len() {
+                    if not caps[i].Ref {
+                        edit all.Push(self.Calm(p, caps[i].Type, "{e}.c{i}"));
+                    }
+                }
+                return AllOf(all);
+            },
+            TyDef.List(_) => {
+                return "!{e}.n";
+            },
+            TyDef.Gen(_, _) or TyDef.Future(_) or TyDef.Handle(_, _) or TyDef.Shared(_) or TyDef.Common(_) or TyDef.Held(_) => {
+                return "!{e}";
+            },
+            _ => {
+                return "0";
+            }
+        }
+    }
+}
+
+fn AllOf(v: view List<String>) -> String {
+    var some: List<String> = [];
+    for x in v {
+        if x != "1" {
+            edit some.Push(x);
+        }
+    }
+    return if some.IsEmpty() then "1" else "({text.Join(some, "&&")})";
+}
+
+// Lo primero que hace una copia en la que se entra por varios sitios: todos sus locales están en `z`, y detrás, por dónde se sigue.
+pub fn Resume(g: view Gen, p: view Program, f: view I64, into: view List<I64>) -> String with no_io {
+    let n = p.Funcs[f].Locals.Len();
+    var out = " z=(void**)z[0];";
+    for i in 0..<n {
+        let c = g.Declared(p, f, i);
+        edit out.Append(" {c} y{i}={{0}};{c}* l{i}=z[{i}]?({c}*)z[{i}]:&y{i};");
+    }
+    for l in flow.Gathered(p.Funcs[f]) {
+        edit out.Append(" {g.Names[p.Funcs[f].Locals[l].Type]} b{l};");
+    }
+    edit out.Append("{cgen.Cells(p.Funcs[f])}switch((int)(intptr_t)z[{n + 1}]){{");
+    for i in into {
+        edit out.Append("case {i}:goto B{i};");
+    }
+    return "{out}default:break;}}\n";
+}
+
+// ---- Lo que lleva un ejecutable que se puede cambiar ----
+// Delante de la biblioteca de C, y al empezar el programa.
+pub const Before: String = comptime "#define NX_HOT\n";
+pub const Start: String = comptime "nx_hot_start();";
+
+// Las funciones de librerías de C, por su nombre de verdad, y la última forma de nombrarlas aquí.
+pub struct Symbol {
+    pub Name: String;
+    pub Symbol: String;
+}
+
+pub fn Symbols(p: view Program) -> List<Symbol> with no_io {
+    var out: List<Symbol> = [];
+    for i in 0..<p.Foreign.Len() {
+        edit out.Push(Symbol("nxc_{i}", p.Foreign[i].Symbol));
+        match p.Foreign[i].Free {
+            Some(free) => {
+                edit out.Push(Symbol("nxf_{i}", free));
+            },
+            None => {}
+        }
+    }
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.Handle(_, Some(close)) => {
+                edit out.Push(Symbol("nxd_{t}", close));
+            },
+            _ => {}
+        }
+    }
+    return out;
+}
+
+// Una vez cada una, por orden.
+pub fn BySymbol(p: view Program) -> List<Symbol> with no_io {
+    var last = NewMap<String, String>();
+    for x in Symbols(p) {
+        edit last.Set(x.Symbol, x.Name);
+    }
+    var keys = last.Keys();
+    edit keys.Sort();
+    var out: List<Symbol> = [];
+    for k in keys {
+        edit out.Push(Symbol(last.GetOr(k, ""), k));
+    }
+    return out;
+}
+
+// Detrás de la biblioteca de C. `runtime`: `rt/nx_hot.h`.
+pub fn Host(p: view Program, externs: view List<String>, runtime: view String) -> String with no_io {
+    var list = "";
+    for n in externs {
+        edit list.Append("(void*){n},");
+    }
+    for s in BySymbol(p) {
+        edit list.Append("(void*){s.Name},");
+    }
+    return "static void* const nx_hot_ext[]={{{list}0}};\n{runtime}";
+}
+
+// La lista de los sitios, y con qué nombre se encuentra lo que hace falta para cambiarlo. Si las funciones están en otro archivo, aquí solo se
+// nombran: `how` está vacío.
+pub fn Table(p: view Program, h: view Plan, funcs: view List<Function>, id: view String, how: view String) -> String with no_io {
+    var list = "";
+    var names = "";
+    for f in h.Slots {
+        edit list.Append("&NX_SLOT({funcs[f].Name}),");
+        if how.IsEmpty() and p.Funcs[f].Result >= 0 {
+            edit names.Append("nx_bool {funcs[f].Name}(void*);void e{f}(void*);\n");
+        }
+    }
+    return "{names}{how}nx_hot_slot* const nx_hot_all[]={{{list}0}};\n{how}const nx_hot_run nx_hot_mine[]={{{Runs(p, h, funcs, [])}{{0,0,0}}}};\n{how}const char nx_hot_id[]=\"{id}\";\n";
+}
+
+// De quién es cada marco. `has`: de qué funciones; nada, si de todas.
+pub fn Runs(p: view Program, h: view Plan, funcs: view List<Function>, has: view List<Bool>) -> String with no_io {
+    var out = "";
+    for i in 0..<h.Slots.Len() {
+        let f = h.Slots[i];
+        if p.Funcs[f].Result >= 0 and (has.IsEmpty() or has[f]) {
+            edit out.Append("{{{i},(void*){funcs[f].Name},(void*)e{f}}},");
+        }
+    }
+    return out;
+}
+
+// Lo que declara cada sitio.
+pub fn Sites(h: view Plan, funcs: view List<Function>, how: view String) -> String with no_io {
+    var out = "";
+    for f in h.Slots {
+        edit out.Append("{how}nx_hot_slot NX_SLOT({funcs[f].Name});\n");
+    }
+    return out;
+}

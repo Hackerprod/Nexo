@@ -1,0 +1,855 @@
+// La biblioteca con la que cambia un ejecutable en marcha: qué funciones hacen falta, por dónde se sigue desde cada una que ha quedado vieja, y qué
+// se recuerda de lo que ya está cargado. Es la segunda mitad de `src/cgen/hot.rs`.
+use package.cgen;
+use package.cgen.{CString, Function, Gen};
+use package.cgen.alive;
+use package.cgen.hot.{Copy, GenOf, Head, NewPlan, NoCopy, Plan, Runs, Sure, Symbols, BySymbol, Wait};
+use package.cgen.types.ShortName;
+use package.cgen.units;
+use package.hot;
+use package.hot.morph;
+use package.hot.Pair;
+use package.ir.{Func, Inst, Loc, Program, TyDef};
+use extension package.cgen.hot.Gen;
+use std.core;
+use std.shared.Shared;
+use std.text;
+
+// Lo que va delante de una biblioteca que se carga.
+const guest: String = comptime "#define NX_HOT\n#define NX_GUEST\n#ifdef _WIN32\n#define NX_EXPORT __declspec(dllexport)\n#else\n#define NX_EXPORT __attribute__((visibility(\"default\")))\n#endif\n#include <stdbool.h>\n";
+const caller: String = comptime "#define nx_caller NX_OF(19, nx_u64)\n";
+
+// Una de las que lleva una parte y tiene sitio, y cuál.
+pub struct Slot {
+    pub At: I64;
+    pub Func: I64;
+}
+
+// Una parte del programa en marcha: el ejecutable o lo que trajo un cambio. De cada una se guarda solo lo que lleva, porque un programa que se está
+// escribiendo cambia cientos de veces. Sus funciones y sus tipos tienen el número del programa que había entonces, y detrás van las funciones que se
+// escribieron para seguir en un bucle, con sus tipos.
+pub struct Part {
+    // Con las que llaman, aunque no hayan hecho falta: el valor de una constante, por ejemplo, ya está puesto.
+    pub Funcs: Map<I64, Shared<Func>>;
+    order: List<I64>;
+    pub Slots: List<Slot>;
+    pub Heads: Map<I64, List<Head>>;
+    pub Calls: Map<I64, List<Wait>>;
+    // De las de detrás: de cuál son copia.
+    of: Map<I64, I64>;
+    pub Copies: Map<I64, Copy>;
+    // Cuántas funciones había, y cuántos tipos son del programa; los de detrás, de esas copias.
+    pub Count: I64;
+    pub Limit: I64;
+    // Los tipos que usan sus funciones, con otro número: el que dice `small`. No tiene nada más.
+    pub Defs: Program;
+    small: Map<I64, I64>;
+}
+
+// Lo mismo, salvo en qué línea está escrito.
+fn Like(a: view Func, b: view Func) -> Bool {
+    if a.Params != b.Params or a.Ret != b.Ret or a.Item != b.Item or a.Result != b.Result or a.Closer != b.Closer or a.Locals.Len() != b.Locals.Len() or a.Code != b.Code {
+        return false;
+    }
+    for i in 0..<a.Locals.Len() {
+        if a.Locals[i].Type != b.Locals[i].Type or a.Locals[i].IsRef != b.Locals[i].IsRef or a.Locals[i].Name != b.Locals[i].Name {
+            return false;
+        }
+    }
+    return true;
+}
+
+// `has`: si la lleva. Las que ya están en otra de `before` no se guardan dos veces.
+fn NewPart(p: view Program, limit: view I64, plan: view Plan, before: view List<Part>, has: view List<Bool>, of: view Map<I64, I64>, copies: view Map<I64, Copy>) -> Part {
+    var funcs: Map<I64, Shared<Func>> = NewMap();
+    var todo: List<I64> = [];
+    for f in 0..<p.Funcs.Len() {
+        if has[f] {
+            edit todo.Push(f);
+        }
+    }
+    while not todo.IsEmpty() {
+        let i = (edit todo.Pop()).Or(0);
+        if funcs.Has(i) {
+            continue;
+        }
+        for x in p.Funcs[i].Code {
+            match x {
+                Inst.Call(_, g, _) or Inst.Static(_, g) => {
+                    edit todo.Push(g);
+                },
+                _ => {}
+            }
+        }
+        var known: Option<Shared<Func>> = None;
+        for k in 0..<before.Len() {
+            match before[k].Funcs.Get(i) {
+                Some(g) => {
+                    known = if Like(g.Value, p.Funcs[i]) then Some(g) else None;
+                },
+                None => {}
+            }
+        }
+        edit funcs.Set(i, match known {
+            Some(g) => {
+                value: g;
+            },
+            None => {
+                value: Shared(Value: Bare(p.Funcs[i]));
+            }
+        });
+    }
+    var order = funcs.Keys();
+    edit order.Sort();
+    var small: Map<I64, I64> = NewMap();
+    var list: List<I64> = [];
+    for i in order {
+        for l in p.Funcs[i].Locals {
+            Number(edit small, edit list, l.Type);
+        }
+    }
+    var at = 0;
+    while at < list.Len() {
+        for t in hot.Parts(p.Types[list[at]]) {
+            Number(edit small, edit list, t);
+        }
+        at += 1;
+    }
+    var defs: List<TyDef> = [];
+    let to = Lists(small, p.Types.Len());
+    for t in list {
+        edit defs.Push(hot.Moved(p.Types[t], to));
+    }
+    var out = Part(move funcs, move order, [], NewMap(), NewMap(), of, NewMap(), p.Funcs.Len(), limit, Program([], move defs, [], 0, 0, [], [], []), move small);
+    for k in 0..<plan.Slots.Len() {
+        if has[plan.Slots[k]] {
+            edit out.Slots.Push(Slot(k, plan.Slots[k]));
+        }
+    }
+    for f in 0..<p.Funcs.Len() {
+        if not has[f] {
+            continue;
+        }
+        if not plan.Heads[f].IsEmpty() {
+            edit out.Heads.Set(f, plan.Heads[f]);
+        }
+        if not plan.Calls[f].IsEmpty() {
+            edit out.Calls.Set(f, plan.Calls[f]);
+        }
+        if copies.Has(f) {
+            edit out.Copies.Set(f, copies.GetOr(f, NoCopy()));
+        }
+    }
+    return move out;
+}
+
+fn Bare(f: view Func) -> Func {
+    var g = f;
+    g.Locs = [];
+    return g;
+}
+
+fn Number(small: edit Map<I64, I64>, list: edit List<I64>, t: view I64) {
+    if not small.Has(t) {
+        edit small.Set(t, list.Len());
+        edit list.Push(t);
+    }
+}
+
+// Lo mismo, para buscarlo por su sitio. -1: no está.
+fn Lists(m: view Map<I64, I64>, n: view I64) -> List<I64> {
+    var out = core.FillList(-1, n);
+    for k in m.Keys() {
+        out[k] = m.GetOr(k, -1);
+    }
+    return out;
+}
+
+extend Part {
+    pub fn Origin(self: view, f: view I64) -> I64 with no_io {
+        return self.of.GetOr(f, f);
+    }
+    // El número en `Defs` de un tipo de los locales de sus funciones.
+    pub fn Def(self: view, t: view I64) -> I64 with no_io {
+        return self.small.GetOr(t, -1);
+    }
+    // Cuál es hoy cada una de sus funciones.
+    pub fn Today(self: view, past: view List<I64>) -> List<I64> with no_io {
+        var out: List<I64> = [];
+        for f in 0..<self.Count {
+            edit out.Push(Last(past, self.Origin(f)));
+        }
+        return out;
+    }
+    // Las funciones que ya no son lo que hacen: porque han cambiado, o porque llaman a una así que no tiene sitio donde mirarlo.
+    fn Stale(self: view, past: view List<I64>) -> List<Bool> {
+        var old = core.FillList(false, self.Count);
+        var looks = core.FillList(false, self.Count);
+        for f in self.order {
+            let g = self.Origin(f);
+            old[f] = g < past.Len() and past[g] >= 0;
+        }
+        for x in self.Slots {
+            looks[x.Func] = true;
+        }
+        var again = true;
+        while again {
+            again = false;
+            for i in self.order {
+                if old[i] {
+                    continue;
+                }
+                match self.Funcs.Get(i) {
+                    Some(f) => {
+                        for x in f.Value.Code {
+                            let g = match x {
+                                Inst.Call(_, g, _) => {
+                                    value: if looks[g] then -1 else g;
+                                },
+                                Inst.Static(_, g) => {
+                                    value: g;
+                                },
+                                Inst.MakeGen(l, _) => {
+                                    value: match self.Defs.Types[self.Def(f.Value.Locals[l].Type)] {
+                                        TyDef.Gen(g, _) => {
+                                            value: g;
+                                        },
+                                        _ => {
+                                            value: -1;
+                                        }
+                                    };
+                                },
+                                Inst.Next(_, q) => {
+                                    value: GenOf(self.Defs.Types, self.Def(f.Value.Locals[q.Base].Type), q);
+                                },
+                                _ => {
+                                    value: -1;
+                                }
+                            };
+                            if g >= 0 and old[g] {
+                                old[i] = true;
+                                again = true;
+                                break;
+                            }
+                        }
+                    },
+                    None => {}
+                }
+            }
+        }
+        return old;
+    }
+}
+
+pub fn Last(past: view List<I64>, f: view I64) -> I64 with no_io {
+    return if f < past.Len() and past[f] >= 0 then past[f] else f;
+}
+
+// Escribe en `p` una copia de `f` que empieza en `at`, con su propio marco si es `async`. `-1`: se podrá entrar por varios sitios. Apunta de cuál es
+// copia, y que lo que suelta su marco es copia de lo que suelta el de `f`: un marco es igual al otro. Con su propio número se confundiría con la
+// función del programa siguiente que lo tenga.
+pub fn Follow(p: edit Program, of: edit Map<I64, I64>, f: view I64, at: view I64) -> I64 with no_io {
+    let g = p.Funcs.Len();
+    var new = p.Funcs[f];
+    edit new.Name.Append(" (sigue)");
+    if at >= 0 {
+        var code = [Inst.Jump(at + 1)];
+        for x in new.Code {
+            edit code.Push(match x {
+                Inst.Jump(t) => {
+                    value: Inst.Jump(t + 1);
+                },
+                Inst.Br(c, a, b) => {
+                    value: Inst.Br(c, a + 1, b + 1);
+                },
+                _ => {
+                    value: x;
+                }
+            });
+        }
+        var locs = [if at < new.Locs.Len() then new.Locs[at] else Loc(0, 0, 0)];
+        edit locs.Append(new.Locs);
+        new.Code = move code;
+        new.Locs = move locs;
+    }
+    if new.Result < 0 {
+        new.Params = 0;
+    }
+    let closer = new.Closer;
+    if closer >= 0 {
+        new.Closer = g + 1;
+    }
+    edit p.Funcs.Push(move new);
+    edit of.Set(g, f);
+    if closer >= 0 {
+        var c = p.Funcs[closer];
+        var own: Map<I64, I64> = NewMap();
+        for l in 0..<c.Locals.Len() {
+            let t = c.Locals[l].Type;
+            match p.Types[t] {
+                TyDef.Gen(x, item) => {
+                    if x == f {
+                        if not own.Has(t) {
+                            edit own.Set(t, p.Types.Len());
+                            edit p.Types.Push(TyDef.Gen(g, item));
+                        }
+                        c.Locals[l].Type = own.GetOr(t, t);
+                    }
+                },
+                _ => {}
+            }
+        }
+        edit p.Funcs.Push(move c);
+        edit of.Set(g + 1, closer);
+    }
+    return g;
+}
+
+// Lo que está escrito en C, de `rt/`: lo que va delante de los tipos, lo que va detrás, y `nx_alive.h`.
+pub struct Runtime {
+    pub Core: String;
+    pub Rest: String;
+    pub Alive: String;
+}
+
+// Lo que hace falta para escribir el siguiente cambio.
+pub struct Session {
+    parts: List<Part>;
+    // Las funciones de la biblioteca de C que lleva el ejecutable. Y las de otras librerías de C, detrás.
+    externs: List<String>;
+    symbols: List<String>;
+    threads: Bool;
+    runtime: Runtime;
+    // Las de la biblioteca de C que guardan algo entre una llamada y otra.
+    state: Map<String, Bool>;
+}
+
+// La biblioteca que pone en marcha un cambio, y lo que habrá que recordar de ella si se carga.
+pub struct Change {
+    pub Code: String;
+    pub Part: Part;
+}
+
+// El programa de un ejecutable, que se construyó con el mismo.
+pub fn NewSession(p: view Program, runtime: view Runtime) -> Session with no_io {
+    let q = cgen.PiecesOf(p, false, None);
+    var symbols: List<String> = [];
+    for x in BySymbol(p) {
+        edit symbols.Push(x.Symbol);
+    }
+    let part = NewPart(p, p.Types.Len(), NewPlan(p), [], core.FillList(true, p.Funcs.Len()), NewMap(), NewMap());
+    return Session([part], q.Externs, move symbols, q.Externs.Contains("nx_task_send"), runtime, State(runtime.Rest));
+}
+
+// De un sitio, cuando se llega con ese número: lo que se da, y a qué copia se va o por qué no se puede. El que no es un bucle: `-1`.
+struct Way {
+    h: I64;
+    given: List<I64>;
+    to: Result<I64, String>;
+}
+
+struct Link {
+    part: I64;
+    slot: I64;
+    func: I64;
+    to: I64;
+    ways: List<Way>;
+}
+
+struct Making {
+    p: Program;
+    copies: Map<I64, Copy>;
+    of: Map<I64, I64>;
+    seen: Map<String, I64>;
+}
+
+extend Making {
+    // Muchos cambios dejan muchas versiones en marcha, y casi todas siguen en el mismo sitio y con lo mismo.
+    fn Make(self: edit, to: view I64, at: view I64, pairs: view List<Pair>) -> I64 {
+        var key = "{to} {at}";
+        for x in pairs {
+            edit key.Append(" {x.Old} {x.New}");
+        }
+        let old = self.seen.GetOr(key, -1);
+        if old >= 0 {
+            return old;
+        }
+        let g = Follow(edit self.p, edit self.of, to, at);
+        edit self.seen.Set(key, g);
+        edit self.copies.Set(g, Copy(pairs, None, false));
+        return g;
+    }
+}
+
+struct Notes {
+    list: List<String>;
+    json: Bool;
+}
+
+extend Notes {
+    // Si pasa eso, sigue con lo de antes y se avisa. Cada aviso, una vez.
+    fn Stop(self: edit, name: view String, when: view String, why: view String) -> String {
+        let said = hot.Kept(self.json, name, why);
+        return "if({when}){{nx_host->keeps(nx_note{Place(edit self.list, said)});return 0;}}";
+    }
+}
+
+// Dónde está en la lista, que lo añade si no estaba.
+fn Place(v: edit List<String>, s: view String) -> I64 {
+    let at = (v.IndexOf(s)).Or(-1);
+    if at < 0 {
+        edit v.Push(s);
+        return v.Len() - 1;
+    }
+    return at;
+}
+
+extend Session {
+    // Ya está cargada.
+    pub fn Loaded(self: edit, part: move Part) with no_io {
+        edit self.parts.Push(move part);
+    }
+    // La biblioteca que pone en marcha `new`. `past`: cuál es ahora cada función que ya no es la última. `types`: los que cambian, y qué se hace con
+    // sus valores. `json`: cómo se escriben los avisos. `None`: en lo que hay en marcha no cambia nada.
+    pub fn Next(self: view, new: view Program, past: view List<I64>, types: view Option<morph.Plan>, json: view Bool) -> Result<Option<Change>, String> with no_io {
+        var m = Making(new, NewMap(), NewMap(), NewMap());
+        var links: List<Link> = [];
+        for n in 0..<self.parts.Len() {
+            self.Links(n, new, past, types, edit m, edit links);
+        }
+        var points: Option<alive.Points> = None;
+        match types {
+            Some(c) => {
+                points = Some(alive.PointsOf(self.parts, c, new, past, edit m.p, edit m.copies, edit m.of));
+            },
+            None => {
+                if links.IsEmpty() {
+                    return Ok(None);
+                }
+            }
+        }
+
+        // Las que ya son otras no van.
+        var plan = NewPlan(m.p);
+        var slots: List<I64> = [];
+        for f in plan.Slots {
+            let gone = f < past.Len() and past[f] >= 0;
+            plan.At[f] = if gone then -1 else slots.Len();
+            if not gone {
+                edit slots.Push(f);
+            }
+        }
+        plan.Slots = move slots;
+        let shared = Shared(Value: move plan);
+        var g = cgen.New(m.p, false);
+        g.Copies = m.copies;
+        g.Hot = Some(shared);
+        var funcs = edit g.Functions(m.p);
+        let from = funcs.Len();
+        var ways = NewMap<String, String>();
+        var notes = Notes([], json);
+        var list = "";
+        var ends: List<String> = [];
+        for link in links {
+            let body = edit self.Step(m, edit g, link, edit notes);
+            if not ways.Has(body) {
+                let name = "nw{funcs.Len() - from}";
+                edit funcs.Push(Function(name, "void* {name}(int h,void** z,void* s,nx_hot_slot* k)", body));
+                edit ways.Set(body, name);
+            }
+            let to = Place(edit ends, "(void*){g.Funcs[link.to]}");
+            let way = Place(edit ends, "(void*){ways.GetOr(body, "")}");
+            edit list.Append("{{{link.part},{link.slot},{to},{way}}},");
+        }
+        let joined = text.Join(ends, ",");
+        let tables = match points {
+            Some(x) => {
+                value: match types {
+                    Some(c) => {
+                        value: alive.Tables(m.p, edit g, edit funcs, x, c, shared.Value);
+                    },
+                    None => {
+                        value: "";
+                    }
+                };
+            },
+            None => {
+                value: "";
+            }
+        };
+        let changes = points.IsSome();
+        let to = funcs.Len();
+        let q = edit g.Finish(m.p, funcs, "");
+        let threads = q.Externs.Contains("nx_task_send");
+        if threads and not self.threads {
+            return Err("ahora reparte tareas entre hilos, y el ejecutable se hizo sin eso");
+        }
+        let split = match units.Known(q, self.runtime.Rest.Lines()) {
+            Some(s) => {
+                value: s;
+            },
+            None => {
+                return Err("falta una función de la biblioteca de C");
+            }
+        };
+
+        // Lo que hace falta: los pasos, las nuevas de cada sitio y todo lo que llaman.
+        let need = split.Need(q, from, to, "{joined}\n{tables}");
+        var lent: List<Pair> = [];
+        var own: List<I64> = [];
+        for i in need.Externs {
+            let k = (self.externs.IndexOf(q.Externs[i])).Or(-1);
+            if k >= 0 and (not changes or self.Keeps(q.Externs[i])) {
+                edit lent.Push(Pair(i, k));
+            } else {
+                edit own.Push(i);
+            }
+        }
+        for i in own {
+            if self.Keeps(q.Externs[i]) {
+                return Err("ahora usa `{q.Externs[i].RemovePrefix("nx_")}` de la biblioteca, que este ejecutable no lleva");
+            }
+        }
+
+        // Las de otras librerías de C, que ya están en el programa.
+        var names = NewMap<String, String>();
+        for x in Symbols(m.p) {
+            edit names.Set(x.Name, x.Symbol);
+        }
+        var take = "";
+        for x in lent {
+            edit take.Append("*(void**)&nxh_{q.Externs[x.Old].RemovePrefix("nx_")}=h->ext[{x.New}];");
+        }
+        for i in need.Foreign {
+            let symbol = names.GetOr(q.Foreign[i].Name, "");
+            let k = (self.symbols.IndexOf(symbol)).Or(-1);
+            if k < 0 {
+                return Err("ahora llama a `{symbol}` de una librería de C, que este ejecutable no lleva");
+            }
+            edit take.Append("*(void**)&{q.Foreign[i].Name}=h->ext[{self.externs.Len() + k}];");
+        }
+
+        // Con valores que convertir, un fallo no puede ir a parar al programa: lo que se puede, va aquí.
+        var out = "{guest}{if changes then "#define NX_ALIVE\n" else ""}{if threads then "#define NX_THREADS\n" else ""}static const char* const* nx_files;\n";
+        edit out.Append(self.runtime.Core);
+        edit out.Append(caller);
+        if not own.IsEmpty() {
+            for x in q.Externs {
+                edit out.Append("#define NX_USE_{x.RemovePrefix("nx_")}\n");
+            }
+            edit out.Append(self.runtime.Rest);
+        }
+        var w = units.NewWriter(move out);
+        for x in lent {
+            edit w.Lent.Set(x.Old, true);
+        }
+        split.Declare(edit w, q, need);
+        // El sitio de una que no va aquí no se usa.
+        var all = "";
+        for f in shared.Value.Slots {
+            if need.Funcs[f] {
+                split.Line(edit w, "static nx_hot_slot NX_SLOT({q.Funcs[f].Name});", "");
+                edit all.Append("&NX_SLOT({q.Funcs[f].Name}),");
+            } else {
+                edit all.Append("&nx_hot_none,");
+            }
+        }
+        split.Line(edit w, "static nx_hot_slot nx_hot_none;static nx_hot_slot* const nx_hot_all[]={{{all}0}};", "");
+        var runs = core.FillList(false, m.p.Funcs.Len());
+        for f in 0..<m.p.Funcs.Len() {
+            let e = split.Func("e{f}");
+            runs[f] = need.Funcs[f] and e >= 0 and need.Funcs[e];
+        }
+        split.Line(edit w, "static const nx_hot_run nx_hot_mine[]={{{Runs(m.p, shared.Value, q.Funcs, runs)}{{0,0,0}}}};", "");
+        // Las tablas van en medio de `nx_alive.h`.
+        let mark = if changes then (self.runtime.Alive.IndexOf("/* ---- Aquí van las tablas ---- */\n")).Or(0) else 0;
+        if changes {
+            edit w.Out.Append((self.runtime.Alive.SliceBytes(0, mark)).Or(""));
+        }
+        for k in 0..<notes.list.Len() {
+            edit w.Out.Append("static const char nx_note{k}[]={CString(notes.list[k])};\n");
+        }
+        split.Bodies(edit w, q, need);
+        split.Line(edit w, "static const nx_hot_link nx_links[]={{{list}{{0,0,0,0}}}};", "");
+        split.Line(edit w, "static void* const nx_ends[]={{{joined}{if joined.IsEmpty() then "" else ","}0}};", "");
+        split.Line(edit w, tables, "");
+        if changes {
+            edit w.Out.Append((self.runtime.Alive.SliceBytes(mark, self.runtime.Alive.ByteLen())).Or(""));
+        }
+        edit w.Out.Append(q.Files.Replace("nx_files[]", "nx_names[]"));
+        edit w.Out.Append("static const nx_hot_gen nx_gen={{nx_names,{{nx_hot_all,nx_hot_mine}},nx_links,nx_ends,{links.Len()},{if changes then "na_change" else "0"}}};\nNX_EXPORT const nx_hot_gen* nx_hot_begin(const nx_hot_host* h){{nx_host=h;nx_files=nx_names;{take}return &nx_gen;}}\n");
+        let part = NewPart(m.p, new.Types.Len(), shared.Value, self.parts, need.Funcs, m.of, m.copies);
+        return Ok(Some(Change(w.Out, part)));
+    }
+    // ¿Guarda algo entre una llamada y otra esa función de la biblioteca de C? Entonces no puede haber dos copias.
+    fn Keeps(self: view, name: view String) -> Bool {
+        return self.state.GetOr(name, true);
+    }
+    // Por dónde sigue cada función de una parte que ha quedado vieja.
+    fn Links(self: view, n: view I64, new: view Program, past: view List<I64>, types: view Option<morph.Plan>, m: edit Making, links: edit List<Link>) {
+        let old = self.parts[n].Stale(past);
+        var today: List<I64> = [];
+        for s in self.parts[n].Slots {
+            if not old[s.Func] {
+                continue;
+            }
+            if today.IsEmpty() {
+                today = self.parts[n].Today(past);
+            }
+            let to = today[s.Func];
+            var ways: List<Way> = [];
+            match self.parts[n].Funcs.Get(s.Func) {
+                Some(f) => {
+                    // Una que tiene valores de los que cambian no sigue así: pasa con ellos, o no pasa nada.
+                    var moved: List<Bool> = [];
+                    for l in f.Value.Locals {
+                        edit moved.Push(match types {
+                            Some(c) => {
+                                value: l.Type < self.parts[n].Limit and l.Type < c.Touched.Len() and c.Touched[l.Type];
+                            },
+                            None => {
+                                value: false;
+                            }
+                        });
+                    }
+                    if f.Value.Result >= 0 and new.Funcs[to].Result >= 0 {
+                        var given: List<I64> = [];
+                        var pairs: List<Pair> = [];
+                        var bad = moved[f.Value.Result];
+                        for l in 0..<f.Value.Params {
+                            bad = bad or moved[l];
+                            edit given.Push(l);
+                            edit pairs.Push(Pair(l, l));
+                        }
+                        edit given.Push(f.Value.Result);
+                        edit pairs.Push(Pair(f.Value.Params, new.Funcs[to].Result));
+                        if not bad {
+                            edit ways.Push(Way(-1, given, Ok(edit m.Make(to, 0, pairs))));
+                        }
+                    }
+                    let heads = self.parts[n].Heads.GetOr(s.Func, []);
+                    if not heads.IsEmpty() and not moved.Contains(true) {
+                        self.Loops(f.Value, new.Funcs[to], today, to, heads, edit m, edit ways);
+                    }
+                },
+                None => {}
+            }
+            edit links.Push(Link(n, s.At, s.Func, to, ways));
+        }
+    }
+    fn Loops(self: view, f: view Func, new: view Func, today: view List<I64>, to: view I64, heads: view List<Head>, m: edit Making, ways: edit List<Way>) {
+        var at: List<I64> = [];
+        for h in heads {
+            edit at.Push(h.At);
+        }
+        let sure = Sure(f, at);
+        // A quién llama, visto desde hoy: así se sabe si lo de antes del bucle es lo mismo.
+        let found = hot.Entries(hot.Seen(f, today), new);
+        for k in 0..<heads.Len() {
+            var way: Result<I64, String> = Err("no se sabe por dónde seguir");
+            for x in found {
+                if x.Head != heads[k].At {
+                    continue;
+                }
+                match x.To {
+                    Err(why) => {
+                        way = Err(why);
+                    },
+                    Ok(e) => {
+                        var bad = "";
+                        for q in e.Musts {
+                            if bad.IsEmpty() and (not sure[k][q.Old] or not heads[k].Given.Contains(q.Old)) {
+                                bad = "el bucle usa `{q.Name}`, que se crea antes de entrar en él";
+                            }
+                        }
+                        if bad.IsEmpty() {
+                            var pairs: List<Pair> = [];
+                            for q in e.Pairs {
+                                let i = (heads[k].Given.IndexOf(q.Old)).Or(-1);
+                                if i >= 0 {
+                                    edit pairs.Push(Pair(i, q.New));
+                                }
+                            }
+                            edit pairs.SortBy(fn(x: view Pair) -> I64 {
+                                return x.New;
+                            });
+                            way = Ok(edit m.Make(to, e.To, pairs));
+                        } else {
+                            way = Err(bad);
+                        }
+                    }
+                }
+            }
+            edit ways.Push(Way(heads[k].At, heads[k].Given, way));
+        }
+    }
+    // La función que dice por dónde se sigue desde un sitio.
+    fn Step(self: view, m: view Making, g: edit Gen, link: view Link, notes: edit Notes) -> String {
+        var o = "{{(void)z;(void)s;(void)k;switch(h){{";
+        match self.parts[link.part].Funcs.Get(link.func) {
+            Some(f) => {
+                let short = Named(f.Value.Name);
+                for way in link.ways {
+                    edit o.Append("case {way.h}:{{");
+                    match way.to {
+                        Err(why) => {
+                            edit o.Append("{edit notes.Stop(short, "1", why)}}}");
+                        },
+                        Ok(to) => {
+                            let copy = m.copies.GetOr(to, NoCopy());
+                            for i in 0..<way.given.Len() {
+                                let l = way.given[i];
+                                let t = f.Value.Locals[l].Type;
+                                if f.Value.Locals[l].IsRef or not g.Drops[t] or copy.Takes(i) {
+                                    continue;
+                                }
+                                let c = g.Calm(m.p, t, "(*({g.Names[t]}*)z[{i}])");
+                                if c != "1" {
+                                    edit o.Append(edit notes.Stop(short, "!{c}", match f.Value.Locals[l].Name {
+                                        Some(n) => {
+                                            value: "la función nueva no tiene `{n}`, y hay que cerrarlo";
+                                        },
+                                        None => {
+                                            value: "el bucle tiene a medias algo que hay que cerrar";
+                                        }
+                                    }));
+                                }
+                            }
+                            if m.p.Funcs[to].Result >= 0 {
+                                edit o.Append("G{to}* g=(G{to}*)nx_zalloc(sizeof(G{to}));");
+                                for x in copy.From {
+                                    edit o.Append("g->l{x.New}=({g.Declared(m.p, to, x.New)}*)z[{x.Old}];");
+                                }
+                                edit o.Append("g->head.run={g.Funcs[to]};g->head.drop=e{to};return nx_host->wrap(s,&g->head,0);}}");
+                            } else {
+                                edit o.Append("return (void*){g.Funcs[to]};}}");
+                            }
+                        }
+                    }
+                }
+            },
+            None => {}
+        }
+        return "{o}default:return 0;}}}}\n";
+    }
+}
+
+extend Copy {
+    // ¿Es de alguno de sus locales lo que se da en ese sitio?
+    fn Takes(self: view, i: view I64) -> Bool {
+        for x in self.From {
+            if x.Old == i {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+// Cómo se llama para quien lo lee.
+pub fn Named(name: view String) -> String with no_io {
+    var out = ShortName(name);
+    while out.EndsWith(" (sigue)") {
+        out = out.RemoveSuffix(" (sigue)");
+    }
+    return out;
+}
+
+// Cada trozo de `nx_*.h` que empieza en la primera columna: la función que declara y lo que nombra.
+struct Chunk {
+    name: String;
+    words: List<String>;
+}
+
+fn WordsOf(s: view String, from: view I64, to: view I64, out: edit List<String>) {
+    var i = from;
+    while i < to {
+        if not units.IsWord(s.ByteAt(i)) {
+            i += 1;
+            continue;
+        }
+        let a = i;
+        while i < to and units.IsWord(s.ByteAt(i)) {
+            i += 1;
+        }
+        if i - a > 3 and s.ByteAt(a) == 110 and s.ByteAt(a + 1) == 120 and s.ByteAt(a + 2) == 95 {
+            edit out.Push((s.SliceBytes(a, i)).Or(""));
+        }
+    }
+}
+
+// El primer byte de `s` desde `from` que es `c`, o `end`.
+fn Seek(s: view String, c: view U8, from: view I64, end: view I64) -> I64 {
+    var i = from;
+    while i < end and s.ByteAt(i) != c {
+        i += 1;
+    }
+    return i;
+}
+
+fn State(rest: view String) -> Map<String, Bool> {
+    var starts: List<I64> = [];
+    let n = rest.ByteLen();
+    var i = Seek(rest, 10, 0, n);
+    while i < n {
+        if (rest.SliceBytes(i + 1, if i + 8 < n then i + 8 else n)).Or("") == "static " {
+            edit starts.Push(i + 1);
+        }
+        i = Seek(rest, 10, i + 1, n);
+    }
+    edit starts.Push(n);
+    var chunks: List<Chunk> = [];
+    var kept = NewMap<String, Bool>();
+    for k in 0..<starts.Len() - 1 {
+        let from = starts[k];
+        let end = starts[k + 1];
+        // Hasta `(`, `=`, `;` o `{`.
+        var at = from;
+        while at < end and rest.ByteAt(at) != 40 and rest.ByteAt(at) != 61 and rest.ByteAt(at) != 59 and rest.ByteAt(at) != 123 {
+            at += 1;
+        }
+        if at < end and rest.ByteAt(at) == 40 {
+            var to = at;
+            while to > from and rest.ByteAt(to - 1) == 32 {
+                to -= 1;
+            }
+            var a = to;
+            while a > from and units.IsWord(rest.ByteAt(a - 1)) {
+                a -= 1;
+            }
+            var words: List<String> = [];
+            WordsOf(rest, from, end, edit words);
+            edit chunks.Push(Chunk((rest.SliceBytes(a, to)).Or(""), move words));
+        } else if not (rest.SliceBytes(from, at)).Or("").Contains("const ") {
+            // Una variable. Las que comparte el ejecutable van con `NX_OWN`.
+            var words: List<String> = [];
+            WordsOf(rest, from, Seek(rest, 10, from, end), edit words);
+            let close = Seek(rest, 125, from, end);
+            WordsOf(rest, close, Seek(rest, 10, close, end), edit words);
+            for w in words {
+                edit kept.Set(w, true);
+            }
+        }
+    }
+    var bad = NewMap<String, Bool>();
+    for c in chunks {
+        edit bad.Set(c.name, false);
+    }
+    var again = true;
+    while again {
+        again = false;
+        for c in chunks {
+            if bad.GetOr(c.name, false) {
+                continue;
+            }
+            for w in c.words {
+                if kept.Has(w) or (w != c.name and bad.GetOr(w, false)) {
+                    edit bad.Set(c.name, true);
+                    again = true;
+                    break;
+                }
+            }
+        }
+    }
+    return bad;
+}

@@ -3,6 +3,7 @@ use package.ast.Mode;
 use package.cgen;
 use package.cgen.flow;
 use extension package.cgen.fast.Gen;
+use extension package.cgen.hot.Gen;
 use package.cgen.{CString, FloatLiteral, Function, Gen, IntC, IntLiteral, Named, Wait};
 use package.ir.{Arg, Bin, Func, Inst, IntKind, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
 use package.cgen.types.ShortName;
@@ -153,7 +154,8 @@ extend Gen {
         return p.Funcs[self.Func].Locals[l].IsRef;
     }
     pub fn Variable(self: view, l: view I64) -> String with no_io {
-        return if self.Framed then "s->l{l}" else "l{l}";
+        let at = if self.Framed then "s->l{l}" else "l{l}";
+        return if not self.Borrowed.IsEmpty() and self.Borrowed[l] then "(*{at})" else at;
     }
     // Lugar que nombra un local, siguiendo su puntero si es una referencia.
     pub fn Base(self: view, p: view Program, l: view I64) -> String with no_io {
@@ -398,6 +400,17 @@ extend Gen {
     }
 
     pub fn Inst(self: edit, p: view Program, index: view I64, x: view Inst, at: view String) -> String with no_io {
+        let said = edit self.Said(p, index, x, at);
+        return match self.Hot {
+            Some(h) => {
+                value: self.Meanwhile(p, h.Value, index, said);
+            },
+            None => {
+                value: said;
+            }
+        };
+    }
+    fn Said(self: edit, p: view Program, index: view I64, x: view Inst, at: view String) -> String {
         // `d` es el destino, ya vacío.
         let l = x.Dst();
         let d = if l >= 0 then self.Base(p, l) else "";
@@ -824,7 +837,8 @@ extend Gen {
                 if self.Framed {
                     return "s->at=-1;return 0;";
                 }
-                return "return {(edit self.Val(p, o, p.Funcs[self.Func].Ret)).Text};";
+                let v = (edit self.Val(p, o, p.Funcs[self.Func].Ret)).Text;
+                return self.Leave(p, v);
             },
             Inst.Yield(o) => {
                 if p.Funcs[self.Func].Result >= 0 {

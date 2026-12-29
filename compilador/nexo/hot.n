@@ -12,6 +12,7 @@ use super.lex;
 use super.parse;
 use std.math;
 use std.shared.Shared;
+use std.text;
 
 // ---- Qué cambios caben ----
 
@@ -473,7 +474,7 @@ pub fn Parts(d: view TyDef) -> List<I64> with no_io {
 }
 
 // El mismo tipo con otros números para sus partes y su función.
-fn Moved(d: view TyDef, to: view List<I64>) -> TyDef {
+pub fn Moved(d: view TyDef, to: view List<I64>) -> TyDef with no_io {
     return match d {
         TyDef.List(t) => {
             value: TyDef.List(to[t]);
@@ -2118,4 +2119,40 @@ extend Link {
         let nl = Needed(new, [to]);
         return self.Join(old, new, h, to, ol[0], nl[0], into);
     }
+}
+
+// La misma función, si las que llama tuvieran estos números.
+pub fn Seen(f: view Func, funcs: view List<I64>) -> Func with no_io {
+    var out = f;
+    var k = NewRenumber([], funcs, false);
+    for i in 0..<out.Code.Len() {
+        out.Code[i] = edit k.Inst(f.Code[i]);
+    }
+    return out;
+}
+
+// Entre comillas, como en JSON.
+fn Quote(s: view String) -> String {
+    var out = "\"";
+    for c in s.Scalars() {
+        if c == 34 or c == 92 {
+            edit out.Append("\\");
+        }
+        if c < 32 {
+            edit out.Append(if c == 10 then "\\n" else if c == 13 then "\\r" else if c == 9 then "\\t" else "\\u00{c / 16}{("0123456789abcdef".SliceBytes(c % 16, c % 16 + 1)).Or("")}");
+        } else {
+            edit out.Append((text.FromScalars([c])).Or(""));
+        }
+    }
+    return "{out}\"";
+}
+
+// Una función en marcha sigue como estaba.
+pub fn Kept(json: view Bool, name: view String, why: view String) -> String with no_io {
+    let who = if name.StartsWith("closure#") then "una closure" else name;
+    let said = "recarga: `{who}` está en marcha y sigue con su código de antes hasta que acabe: {why}";
+    if not json {
+        return said;
+    }
+    return "{{\"reload\":\"kept\",\"message\":{Quote(said)},\"function\":{Quote(who)},\"reason\":{Quote(why)}}}";
 }

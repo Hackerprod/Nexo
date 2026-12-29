@@ -674,11 +674,17 @@ extend Gen {
             }
         }
         var out = "struct G{i}{{{if p.Funcs[i].Result >= 0 then "nx_future head;" else ""}int at;";
+        let copy = self.Copies.GetOr(i, cgen.hot.NoCopy());
         for l in 0..<p.Funcs[i].Locals.Len() {
-            edit out.Append("{self.Declared(p, i, l)} l{l};");
+            edit out.Append("{self.Declared(p, i, l)}{if copy.Lends(l) then "*" else ""} l{l};");
         }
         for l in cgen.flow.Gathered(p.Funcs[i]) {
             edit out.Append("{self.Names[p.Funcs[i].Locals[l].Type]} b{l};");
+        }
+        if copy.Into.IsSome() {
+            for l in 0..<p.Funcs[i].Locals.Len() {
+                edit out.Append("{self.Declared(p, i, l)} y{l};");
+            }
         }
         edit to.Types.Push(Named("G{i}", "{out}{cgen.Cells(p.Funcs[i])}}};\n"));
     }
