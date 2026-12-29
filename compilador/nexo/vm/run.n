@@ -668,18 +668,22 @@ fn Fits(st: edit State, to: view I64) -> Bool {
 }
 
 fn Said(p: view Program, code: view Code, msg: view String, at: view I64, fp: view I64) -> String {
-    return if msg.StartsWith("fallo: ") then msg else if msg == "no queda memoria" then "fallo: no queda memoria" else "fallo: {msg} en {Whence(p, code, at - 1, fp)}";
+    return if msg.StartsWith("fallo: ") then msg else if msg == "no queda memoria" then "fallo: no queda memoria" else "fallo: {msg} en {Whence(p, code, at - 1, fp, msg == "interrumpido")}";
 }
 
-// El sitio de un fallo: donde pasó, o quien llamó a la biblioteca.
-fn Whence(p: view Program, code: view Code, now: view I64, frame: view I64) -> String {
+fn Inside(p: view Program, at: view Loc, all: view Bool) -> Bool {
+    return p.Files[I64(at.File)].Library or all and p.Files[I64(at.File)].Name == "std/prelude.n";
+}
+
+// El sitio de un fallo: donde pasó, o quien llamó a la biblioteca. El del preámbulo es el suyo, como en un ejecutable, salvo con `all`.
+fn Whence(p: view Program, code: view Code, now: view I64, frame: view I64, all: view Bool) -> String {
     var pc = now;
     var fp = frame;
-    while pc >= 0 and p.Files[I64(code.Locs[pc].File)].Library and raw.GetI64(fp, 0) >= 0 {
+    while pc >= 0 and Inside(p, code.Locs[pc], all) and raw.GetI64(fp, 0) >= 0 {
         pc = raw.GetI64(fp, 0) - 1;
         fp = raw.GetI64(fp, 8);
     }
-    let l = if pc >= 0 and not p.Files[I64(code.Locs[pc].File)].Library then code.Locs[pc] else code.Locs[now];
+    let l = if pc >= 0 and not Inside(p, code.Locs[pc], all) then code.Locs[pc] else code.Locs[now];
     let file = p.Files[I64(l.File)];
     var line = 1;
     var column = 1;

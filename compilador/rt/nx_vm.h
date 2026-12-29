@@ -535,7 +535,7 @@ static int64_t nx_spot_cut(int64_t how){
 #else
     signal(SIGINT,nx_vm_break);
 #endif
-  }else if(how==1){NX_SHOW(nx_vm_cut,0);NX_SHOW(nx_vm_busy,1);}else if(how==2)NX_SHOW(nx_vm_busy,0);
+  }else if(how==1){NX_SHOW(nx_vm_cut,0);NX_SHOW(nx_vm_busy,1);}else if(how==2){NX_SHOW(nx_vm_busy,0);NX_SHOW(nx_vm_cut,0);}
   else if(how==3){r=NX_SEE(nx_vm_gone);NX_SHOW(nx_vm_gone,0);}else r=(int64_t)(intptr_t)&nx_vm_cut;
   return r;
 }
