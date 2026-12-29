@@ -246,42 +246,42 @@ pub fn PiecesOf(p: view Program, quick: view Bool, plan: view Option<Shared<hot.
 }
 
 extend Gen {
-// Todas, y detrás, quien suelta el marco de cada función `async`.
-pub fn Functions(self: edit, p: view Program) -> List<Function> with no_io {
-    var funcs: List<Function> = [];
-    for f in 0..<p.Funcs.Len() {
-        let sign = self.Signature(p, f);
-        edit funcs.Push(Function(self.Funcs[f], sign, edit self.Function(p, f)));
-    }
-    for f in 0..<p.Funcs.Len() {
-        if p.Funcs[f].Result >= 0 {
-            edit funcs.Push(Function("e{f}", "void e{f}(void* z)", "{{G{f}* s=(G{f}*)z;{self.Funcs[p.Funcs[f].Closer]}(&s);}}\n"));
+    // Todas, y detrás, quien suelta el marco de cada función `async`.
+    pub fn Functions(self: edit, p: view Program) -> List<Function> with no_io {
+        var funcs: List<Function> = [];
+        for f in 0..<p.Funcs.Len() {
+            let sign = self.Signature(p, f);
+            edit funcs.Push(Function(self.Funcs[f], sign, edit self.Function(p, f)));
         }
-    }
-    return move funcs;
-}
-// Todo lo demás. `entry`: por dónde se empieza.
-pub fn Finish(self: edit, p: view Program, all: view List<Function>, entry: view String) -> Pieces with no_io {
-    var funcs = all;
-    let foreign = self.ForeignCode(p, edit funcs);
-    let helpers = edit self.HelperCode(p);
-    var files = "static const char* const nx_files[]={{";
-    for x in p.Files {
-        edit files.Append("{CString(x.Name)},");
-    }
-    edit files.Append("0}};\n");
-    // El intérprete puede llamar a todo.
-    if self.Externs.Has("nx_spot_find") {
-        for x in always {
-            edit self.Externs.Set(x, true);
+        for f in 0..<p.Funcs.Len() {
+            if p.Funcs[f].Result >= 0 {
+                edit funcs.Push(Function("e{f}", "void e{f}(void* z)", "{{G{f}* s=(G{f}*)z;{self.Funcs[p.Funcs[f].Closer]}(&s);}}\n"));
+            }
         }
+        return move funcs;
     }
-    var externs = self.Externs.Keys();
-    edit externs.Sort();
-    var out = Pieces(files, [], [], "", self.Strings, foreign, helpers, move funcs, externs, entry);
-    self.TypeCode(p, edit out);
-    return move out;
-}
+    // Todo lo demás. `entry`: por dónde se empieza.
+    pub fn Finish(self: edit, p: view Program, all: view List<Function>, entry: view String) -> Pieces with no_io {
+        var funcs = all;
+        let foreign = self.ForeignCode(p, edit funcs);
+        let helpers = edit self.HelperCode(p);
+        var files = "static const char* const nx_files[]={{";
+        for x in p.Files {
+            edit files.Append("{CString(x.Name)},");
+        }
+        edit files.Append("0}};\n");
+        // El intérprete puede llamar a todo.
+        if self.Externs.Has("nx_spot_find") {
+            for x in always {
+                edit self.Externs.Set(x, true);
+            }
+        }
+        var externs = self.Externs.Keys();
+        edit externs.Sort();
+        var out = Pieces(files, [], [], "", self.Strings, foreign, helpers, move funcs, externs, entry);
+        self.TypeCode(p, edit out);
+        return move out;
+    }
 }
 
 pub fn New(p: view Program, quick: view Bool) -> Gen with no_io {

@@ -50,6 +50,8 @@ enum Why {
     Called,
     // Antes de una llamada, que está sin hacer.
     Before,
+    // Antes de una llamada que no cabe, o de cualquiera si le han llamado.
+    Full,
     Loop
 }
 
@@ -154,12 +156,61 @@ fn Drive(st: edit State, at: view I64, fp: view I64) -> Result<(), String> {
             raw.PutI64(st.word, 40, st.depth);
             return Ok(());
         }
+        if st.why == Why.Full {
+            match Entering(edit st, whole.Value, edit at, edit fp) {
+                Ok(_) => {},
+                Err(msg) => {
+                    st.depth -= 1;
+                    raw.PutI64(st.word, 40, st.depth);
+                    return Err(Said(whole.Value.Program.Value, whole.Value.Code, msg, at, fp));
+                }
+            }
+        }
         if st.why == Why.Loop {
             Cross(edit st, edit at, edit fp);
-        } else {
+        } else if st.why != Why.Full {
             Renew(edit st, edit at, edit fp);
         }
     }
+    return Ok(());
+}
+
+// Hace la llamada de `at`, si cabe y no hay que parar. Aparte de `Run`, para que lo que casi nunca pasa no le quite registros a lo demás.
+fn Entering(st: edit State, w: view Whole, at: edit I64, fp: edit I64) -> Result<(), String> {
+    let from = fp + w.Code.Funcs[raw.GetI64(fp, 24)].Size;
+    var next = from;
+    var g = 0;
+    var to = 0;
+    var last = 0;
+    match w.Code.Ops[at] {
+        Op.Call(x, d) => {
+            g = I64(x);
+            to = raw.At(fp, I64(d));
+        },
+        Op.CallFar(x, d, n) => {
+            g = I64(x);
+            to = raw.At(fp, I64(d));
+            next = raw.GetI64(fp, 32);
+            last = I64(n);
+        },
+        _ => {}
+    }
+    let made = w.Code.Funcs[g];
+    if not Fits(edit st, next + made.Size) {
+        at = Entered(w.Program.Value, w.Code, g, at + 1);
+        return Err("se agotó la pila de llamadas");
+    }
+    if st.depth == 1 and raw.See(st.word) == 0 and Halts(w.Code, edit st, g) {
+        at = Undone(w, at, fp);
+        st.why = Why.Before;
+        return Ok(());
+    }
+    if last > 0 {
+        raw.Copy(next, from, last);
+    }
+    Push(next, made, at + 1, fp, to, g);
+    fp = next;
+    at = made.Entry;
     return Ok(());
 }
 
@@ -546,6 +597,11 @@ fn Entered(p: view Program, code: view Code, g: view I64, pc: view I64) -> I64 {
     return if p.Files[I64(code.Locs[at].File)].Library then pc else at + 1;
 }
 
+// Lo mismo, si aún no se ha mirado: `top` es entonces la llamada, en negativo. Casi nada de lo que se suelta llama a nadie.
+fn Room(code: view Code, top: view I64) -> I64 {
+    return if top < 0 then Top(code, -top) else top;
+}
+
 // Dónde está libre la pila mientras se ejecuta esa llamada.
 fn Top(code: view Code, fp: view I64) -> I64 {
     let made = code.Funcs[raw.GetI64(fp, 24)];
@@ -559,8 +615,7 @@ fn Outside(i: view I64, n: view I64) -> String {
 fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.Shapes, st: edit State, where_: edit I64, frame: edit I64) -> Result<(), String> {
     var pc = where_;
     var fp = frame;
-    let word = st.word;
-    let outer = st.depth == 1;
+    // Ni la dirección del límite ni si esta es la vuelta de fuera se guardan en un nombre: ocuparían un registro en todas las instrucciones.
     while true {
         let now = pc;
         pc = pc.WrappingAdd(1);
@@ -874,21 +929,14 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 }
             },
             Op.Call(g, d) => {
-                let from = code.Funcs[I64(raw.GetI64(fp, 24))].Size;
+                let from = code.Doors[raw.GetI64(fp, 24)].Size;
                 let next = raw.At(fp, from);
-                let made = code.Funcs[I64(g)];
-                if next + made.Size + 65536 > raw.See(word) {
-                    if not Fits(edit st, next + made.Size) {
-                        where_ = Entered(p, code, I64(g), pc);
-                        frame = fp;
-                        return Err("se agotó la pila de llamadas");
-                    }
-                    if outer and raw.See(word) == 0 and Halts(code, edit st, I64(g)) {
-                        where_ = Undone(st.whole.Value, now, fp);
-                        frame = fp;
-                        st.why = Why.Before;
-                        return Ok(());
-                    }
+                let made = code.Doors[I64(g)];
+                if next + made.Size + 65536 > raw.See(st.word) {
+                    where_ = now;
+                    frame = fp;
+                    st.why = Why.Full;
+                    return Ok(());
                 }
                 raw.PutI64(next, 0, pc);
                 raw.PutI64(next, 8, fp);
@@ -958,7 +1006,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 shapes.Hold(p, I64(t), to);
             },
             Op.Drop(a, t) => {
-                match Drop(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), Top(code, fp)) {
+                match Drop(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), -fp) {
                     Ok(_) => {},
                     Err(e) => {
                         where_ = pc;
@@ -987,7 +1035,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     raw.PutI64(at, 0, own);
                     // Mientras se copiaba, los demás han podido soltar el suyo.
                     if raw.Add(s, -1) == 0 {
-                        match Drop(p, code, shapes, edit st, e, s + 8, Top(code, fp)) {
+                        match Drop(p, code, shapes, edit st, e, s + 8, -fp) {
                             Ok(_) => {},
                             Err(e) => {
                                 where_ = pc;
@@ -1029,19 +1077,14 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
             },
             Op.CallFar(g, d, last) => {
                 let next = raw.GetI64(fp, 32);
-                let made = code.Funcs[I64(g)];
-                if next + made.Size + 65536 > raw.See(word) and not Fits(edit st, next + made.Size) {
-                    where_ = Entered(p, code, I64(g), pc);
+                let made = code.Doors[I64(g)];
+                if next + made.Size + 65536 > raw.See(st.word) {
+                    where_ = now;
                     frame = fp;
-                    return Err("se agotó la pila de llamadas");
-                }
-                if outer and raw.See(word) == 0 and Halts(code, edit st, I64(g)) {
-                    where_ = Undone(st.whole.Value, now, fp);
-                    frame = fp;
-                    st.why = Why.Before;
+                    st.why = Why.Full;
                     return Ok(());
                 }
-                let from = code.Funcs[raw.GetI64(fp, 24)].Size;
+                let from = code.Doors[raw.GetI64(fp, 24)].Size;
                 raw.Copy(next, fp + from, I64(last));
                 raw.PutI64(next, 0, pc);
                 raw.PutI64(next, 8, fp);
@@ -1076,7 +1119,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     raw.PutI64(s, 32, top);
                     pc = raw.GetI64(s, 40);
                     fp = s;
-                    if outer and raw.See(word) == 0 {
+                    if st.depth == 1 and raw.See(st.word) == 0 {
                         where_ = pc;
                         frame = fp;
                         st.why = Why.Called;
@@ -1125,10 +1168,10 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     let to = raw.New(shapes.All[p.Funcs[made.Func].Ret].Size);
                     st.fixed[g] = to;
                     let seen = raw.New(24);
-                    raw.PutI64(seen, 0, raw.GetI64(word, 72));
+                    raw.PutI64(seen, 0, raw.GetI64(st.word, 72));
                     raw.PutI64(seen, 8, p.Funcs[made.Func].Ret);
                     raw.PutI64(seen, 16, to);
-                    raw.PutI64(word, 72, seen);
+                    raw.PutI64(st.word, 72, seen);
                     raw.PutI64(next, 0, now);
                     raw.PutI64(next, 8, fp);
                     raw.PutI64(next, 16, to);
@@ -1179,14 +1222,14 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
             },
             Op.Extern(a, b, n) => {
                 // Mientras espera, otro hilo puede mirar por dónde va.
-                raw.PutI64(word, 8, fp);
-                raw.PutI64(word, 16, pc);
+                raw.PutI64(st.word, 8, fp);
+                raw.PutI64(st.word, 16, pc);
                 if not raw.Try(I64(n), raw.At(fp, I64(a)), raw.At(fp, I64(b))) {
                     where_ = pc;
                     frame = fp;
                     return Err(raw.Said());
                 }
-                if outer and raw.See(word) == 0 {
+                if st.depth == 1 and raw.See(st.word) == 0 {
                     where_ = pc;
                     frame = fp;
                     st.why = Why.Called;
@@ -1194,7 +1237,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 }
             },
             Op.Look(i) => {
-                if outer and st.stuck[I64(i)] != st.turn {
+                if st.depth == 1 and st.stuck[I64(i)] != st.turn {
                     where_ = now;
                     frame = fp;
                     st.look = I64(i);
@@ -1310,7 +1353,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Raw(e) => {
             let from = raw.GetI64(at, 0);
             if from != 0 {
-                let args = top;
+                let args = Room(code, top);
                 raw.PutI64(args, 0, at);
                 if shapes.All[e].Drop {
                     let size = shapes.All[e].Size;
@@ -1378,14 +1421,14 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Held(_) => {
             let s = raw.GetI64(at, 0);
             if s != 0 {
-                let args = top;
+                let args = Room(code, top);
                 raw.PutI64(args, 0, s + 8);
                 raw.Call(raw.Find("unlock"), args, args);
             }
         },
         TyDef.Region => {
             if raw.GetI64(at, 0) != 0 {
-                let args = top;
+                let args = Room(code, top);
                 raw.PutI64(args, 0, raw.GetI64(at, 0));
                 raw.Call(raw.Find("area_close"), args, args);
             }
@@ -1395,7 +1438,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
             if n < 0 {
                 return Err("sin hacer: soltar {name}");
             }
-            let args = top;
+            let args = Room(code, top);
             raw.PutI64(args, 0, at);
             raw.Call(n, args + 8, args);
         },
@@ -1418,7 +1461,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
         TyDef.Future(_) => {
             let s = raw.GetI64(at, 0);
             if s != 0 {
-                return Forget(edit st, s, top);
+                return Forget(edit st, s, Room(code, top));
             }
         },
         _ => {

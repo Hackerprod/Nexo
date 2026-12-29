@@ -193,11 +193,20 @@ pub struct Look {
     pub Area: I64;
 }
 
+// Lo que hace falta para llamar a cada una, que está también en `Made`: junto y pequeño, porque se mira dos veces en cada llamada.
+pub struct Door {
+    pub Entry: I64;
+    pub Size: I64;
+    pub ZeroAt: I64;
+    pub ZeroLen: I64;
+}
+
 // El programa entero, traducido.
 pub struct Code {
     pub Ops: List<Op>;
     pub Locs: List<Loc>;
     pub Funcs: List<Made>;
+    pub Doors: List<Door>;
     pub Sums: List<Sum>;
     pub Names: List<String>;
     // El número de `raw_spot`.
