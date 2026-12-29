@@ -13,13 +13,10 @@ pub fn Moved(p: view Program, shapes: view shape.Shapes, t: view I64, now: view 
     if not shapes.All[t].Drop {
         return false;
     }
-    if shapes.All[t].Close and raw.GetU8(now, 0) == 0 {
-        return raw.GetU8(old, 0) != 0;
+    if AllZero(now, shapes.All[t].Size) {
+        return not AllZero(old, shapes.All[t].Size);
     }
     match p.Types[t] {
-        TyDef.String => {
-            return AllZero(now, 24) and not AllZero(old, 24);
-        },
         TyDef.Array(e, n) => {
             for i in 0..<I64(n) {
                 if Moved(p, shapes, e, now + i * shapes.All[e].Size, old + i * shapes.All[e].Size) {
@@ -49,16 +46,14 @@ pub fn Moved(p: view Program, shapes: view shape.Shapes, t: view I64, now: view 
                 }
             }
         },
-        _ => {
-            return raw.GetI64(now, 0) == 0 and raw.GetI64(old, 0) != 0;
-        }
+        _ => {}
     }
     return false;
 }
 
 fn AllZero(at: view I64, n: view I64) -> Bool {
-    for i in 0..<n / 8 {
-        if raw.GetI64(at, i * 8) != 0 {
+    for i in 0..<n {
+        if raw.GetU8(at, i) != 0 {
             return false;
         }
     }

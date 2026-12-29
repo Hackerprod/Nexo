@@ -248,7 +248,7 @@ extend Maker {
             edit landed.Push(false);
         }
         edit landed.Push(false);
-        var heads: List<I64> = [];
+        var heads: List<I64> = [0];
         for k in 0..<p.Funcs[f].Code.Len() {
             match p.Funcs[f].Code[k] {
                 Inst.Jump(t) => {
@@ -270,7 +270,7 @@ extend Maker {
             edit self.starts.Push(self.out.Ops.Len());
             self.used = 0;
             self.from = p.Funcs[f].Locs[pc];
-            if heads.Contains(pc) {
+            if self.out.Hears and heads.Contains(pc) {
                 edit self.Put(Op.Look(-1));
             }
             var joined = false;

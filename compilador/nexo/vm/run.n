@@ -521,6 +521,11 @@ pub fn Ground(st: view State) -> I64 with no_io {
     return st.base;
 }
 
+// El código que viene es otro: las constantes que ya había calculado no son las suyas. No se sueltan, porque alguna variable puede mirarlas.
+pub fn Anew(st: edit State) with no_io {
+    st.fixed = [];
+}
+
 // Sigue por la instrucción `from` de la IR en la función `m` de `Code.Funcs`, que es el `Main` de la sesión, hasta su próximo `return`.
 pub fn Resume(st: edit State, whole: view Shared<Whole>, m: view I64, from: view I64) -> Result<(), String> with unrestricted {
     st.whole = whole;

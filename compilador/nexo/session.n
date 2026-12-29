@@ -3,8 +3,8 @@
 // Cada entrada se comprueba junto con todas las anteriores, como un programa que crece, y se ejecuta una sola vez. Si no pasa la comprobación no se
 // ejecuta nada. Si falla a mitad, lo que ya hizo queda hecho, sus variables desaparecen y se pierden las que dejó a medias.
 //
-// Lo que se ejecuta también crece: el programa de cada entrada va detrás de los de antes, con otros números. Así un generador o una closure que
-// siguen vivos tienen su código donde estaba.
+// El programa de cada entrada sustituye al de antes, porque un valor no dice de qué programa es. Solo un generador que sigue vivo sabe qué código es
+// el suyo: mientras haya uno, el programa nuevo va detrás de los que había, con otros números, y todo sigue donde estaba.
 use package.check;
 use package.check.{Checker, ModDecl, Want};
 use package.check.dynamic;
@@ -486,7 +486,6 @@ fn Holds(p: view Program, t: view I64, which: view List<I64>, seen: edit List<I6
                 }
             }
         },
-        TyDef.Shared(_) or TyDef.Common(_) => {},
         d => {
             for x in hot.Parts(d) {
                 if Holds(p, x, which, edit seen) {
@@ -636,25 +635,21 @@ extend Session {
             }
         }
         // Si la entrada falla, sus sentencias se olvidan, y con ellas los tipos que solo aparecen ahí.
-        let old = match self.whole {
+        var types = 0;
+        var program = Shared(Value: built.program);
+        var code = flat.Blank();
+        match self.whole {
             Some(w) => {
-                value: w.Value.Program.Value;
+                if self.Runs(w.Value.Program.Value) {
+                    types = w.Value.Program.Value.Types.Len();
+                    program = Shared(Value: Joins(w.Value.Program.Value, built.program));
+                    code = w.Value.Code;
+                }
             },
-            None => {
-                value: Program([], [], [], 0, -1, [], [], [], []);
-            }
-        };
-        let types = old.Types.Len();
-        let funcs = old.Funcs.Len();
-        let program = Shared(Value: Joins(old, built.program));
-        let code = match self.whole {
-            Some(w) => {
-                value: flat.Grow(w.Value.Code, program.Value, []);
-            },
-            None => {
-                value: flat.Grow(flat.Blank(), program.Value, []);
-            }
-        };
+            None => {}
+        }
+        let fresh = types == 0;
+        code = flat.Grow(code, program.Value, []);
         ready.main = code.Of[program.Value.Main];
         for i in 0..<ready.vars.Len() {
             ready.vars[i] += types;
@@ -675,6 +670,7 @@ extend Session {
             }
         }
         let whole = Shared(Value: Whole(program, code, shape.Of(program.Value)));
+        let past = self.whole;
         self.whole = Some(whole);
         if self.state.IsNone() {
             self.state = Some(run.NewState(whole, None));
@@ -683,6 +679,9 @@ extend Session {
         var report = Report([], built.again, false, "", []);
         match edit self.state {
             Some(edit st) => {
+                if fresh {
+                    run.Anew(edit st);
+                }
                 let base = run.Ground(st);
                 let all = whole.Value.Shapes.All;
                 // Lo que había, por si falla; y las variables nuevas, vacías.
@@ -712,18 +711,23 @@ extend Session {
                         report.Failed = true;
                         report.Text = stop.text;
                         let main = program.Value.Funcs[program.Value.Main];
-                        let touched = match stop.wreck {
+                        // Lo que se les prestó a las llamadas a medias, y lo que se movió. Lo demás está entero.
+                        var torn = false;
+                        var touched: List<I64> = [];
+                        var until = ready.end;
+                        match stop.wreck {
                             Some(w) => {
-                                value: if w.Torn then Touched(main.Code, main.Locals.Len(), ready.from, w.At) else [];
+                                torn = w.Torn;
+                                touched = Touched(main.Code, main.Locals.Len(), ready.from, w.At);
+                                until = w.At;
                             },
-                            None => {
-                                value: [];
-                            }
-                        };
+                            None => {}
+                        }
+                        let taken = Taken(main.Code, ready.from, until);
                         for i in 0..<ready.before {
                             let t = ready.vars[i];
                             let at = there[i + 2];
-                            let lost = Within(program.Value, t, risky) or all[t].Drop and (touched.Contains(i + 2) or keep.Moved(program.Value, whole.Value.Shapes, t, raw.At(base, at), raw.At(was, at)));
+                            let lost = Within(program.Value, t, risky) or all[t].Drop and (torn and touched.Contains(i + 2) or (touched.Contains(i + 2) or taken.Contains(i + 2)) and keep.Moved(program.Value, whole.Value.Shapes, t, raw.At(base, at), raw.At(was, at)));
                             if lost {
                                 edit cell.lost.Push(i);
                                 raw.Zero(raw.At(base, at), all[t].Size);
@@ -736,6 +740,11 @@ extend Session {
                             raw.Quit(stop.text, 101);
                         }
                         cell.failed = true;
+                        if fresh {
+                            // Lo que sigue vivo es de la última que acabó bien: se cerrará con su programa.
+                            self.whole = past;
+                            run.Anew(edit st);
+                        }
                         for i in cell.lost {
                             if ready.names[i].Name != "_" and not Hides(ready.names, i, ready.before) {
                                 edit report.Lost.Push(ready.names[i].Name);
@@ -749,6 +758,31 @@ extend Session {
         }
         edit self.cells.Push(cell);
         return Ok(report);
+    }
+
+    // ¿Hay algún generador vivo?
+    fn Runs(self: view, p: view Program) -> Bool {
+        var which: List<I64> = [];
+        for t in 0..<p.Types.Len() {
+            match p.Types[t] {
+                TyDef.Gen(_, _) or TyDef.Future(_) => {
+                    edit which.Push(t);
+                },
+                _ => {}
+            }
+        }
+        return match self.last {
+            Some(r) => {
+                var any = false;
+                for t in r.vars {
+                    any = any or Within(p, t, which);
+                }
+                value: any;
+            },
+            None => {
+                value: false;
+            }
+        };
     }
 
     // Lo primero que se intenta en una consola y Nexo no hace: usar una variable dentro de una función.
@@ -883,6 +917,20 @@ fn Hides(names: view List<Shown>, i: view I64, before: view I64) -> Bool {
         }
     }
     return false;
+}
+
+// Los locales de los que saca algo una entrada.
+fn Taken(code: view List<Inst>, from: view I64, to: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    for i in from..<to {
+        match code[i] {
+            Inst.Take(_, p) => {
+                edit out.Push(p.Base);
+            },
+            _ => {}
+        }
+    }
+    return out;
 }
 
 // Los locales que pudo tocar la instrucción `at` de una entrada que empieza en `from`: los que nombra, y de los que salieron esos.
