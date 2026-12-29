@@ -1,0 +1,48 @@
+// Programas a los que se les cambia un tipo una y otra vez, cada vez otro, mientras les siguen llegando líneas.
+use package.ayuda;
+use package.en_marcha;
+use std.task;
+use std.test;
+
+// Lo mismo con `N` de otra forma: gana un campo o lo pierde.
+fn Turned(old: view String, turn: view I64) -> String {
+    let more = turn % 2 == 0;
+    let few = "v: I64; n: String;";
+    let all = "v: I64; n: String; z: String;";
+    let made = if more then "N(old.v, old.n, \"{{old.n}}.\")" else "N(old.v, \"{{old.n}}{{old.z}}\")";
+    let cut = if old.Contains("async fn Suma") then "async fn Suma" else "fn Main";
+    let head = ayuda.SplitAt(old, "struct ")[0];
+    var rest = "{cut}{ayuda.SplitAt(old, cut)[1]}";
+    for x in ["en el valor\")", "\"{{i}}\")", "número {{i}}\")"] {
+        if more {
+            rest = rest.Replace(x, "{x.RemoveSuffix(")")}, \"\")");
+        }
+    }
+    if not more {
+        rest = rest.Replace(", \"\")", ")");
+    }
+    return "{head}struct NV{turn} {{ {if more then few else all} }}\nstruct N {{ {if more then all else few} }}\nimpl reload.Upgrade<NV{turn}> for N {{ fn Upgrade(old: view NV{turn}) -> Result<N, String> with no_block, no_suspend, no_io {{ return Ok({made}); }} }}\n{rest}";
+}
+
+// `n` cambios seguidos, con doscientas líneas en cada uno: entran todos, no se pierde ninguna línea, y acaba.
+pub fn Turns(dir: view String, src: view String, engine: view String, n: view I64) with unrestricted {
+    TurnsWith(dir, src, engine, n, []);
+}
+
+// Lo mismo, con esas variables de entorno: nombre, valor, nombre, valor…
+pub fn TurnsWith(dir: view String, src: view String, engine: view String, n: view I64, more: view List<String>) with unrestricted {
+    var p = en_marcha.StartWith(dir, src, engine, more);
+    Drop(edit p.Ask("a"));
+    for turn in 0..<n {
+        for _ in 0..<200 {
+            edit p.Send("b");
+        }
+        let said = edit p.Change(Turned(p.Src, turn));
+        test.Check(said.Contains("\"applied\"") and said.Contains("\"converted\""), "{turn}: {said}");
+        task.Run(task.Sleep(20));
+    }
+    for _ in 0..<200 * n {
+        AssertEq(edit p.Line(), "true b");
+    }
+    AssertEq(edit p.End(), ["fin"]);
+}

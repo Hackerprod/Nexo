@@ -1,6 +1,7 @@
 // Lanzar otros programas, el entorno y lo que falta de los archivos: `std.process`, `std.env` y `std.fs`, con programas de verdad, con `nexo run` y como
 // ejecutable. El programa lanzado es otro de Nexo, y así vale en todos los sistemas.
 use package.ayuda;
+use std.env;
 use std.test;
 
 fn TestUnProgramaLanzaOtros() {
@@ -20,4 +21,22 @@ fn TestUnProgramaLanzaOtros() {
         AssertEq("{engine[0]} {r.Out}", "{engine[0]} {ayuda.TextOf("sistema", "sale")}");
         AssertEq(r.Code, 0);
     }
+}
+
+fn TestVariosHilosLanzanLoQueAcabanDeEscribir() {
+    // En Windows no se puede escribir encima de un ejecutable hasta que el sistema suelta el que acaba de terminar.
+    if env.IsWindows() {
+        return;
+    }
+    let tmp = test.TempDir();
+    let kid = "{tmp}/hijo";
+    Drop(ayuda.Good(".", ["build", "sistema/hijo.n", "-o", kid]));
+    var paths = [kid];
+    for k in 0..<4 {
+        let copy = "{tmp}/copia{k}";
+        AssertEq(ayuda.Ran(ayuda.Program("cp", ["-p", kid, copy])).Code, 0);
+        edit paths.Push(copy);
+    }
+    let r = ayuda.Both(ayuda.Engines("sistema/ocupado.n", tmp), paths);
+    AssertEq("{r}", "{ayuda.Ended(0, "Ok(())\n".Repeat(4), "")}");
 }

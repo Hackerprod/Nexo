@@ -16,6 +16,16 @@ código 7 me voy
 
 sin entrada fin
 
+con entrada [una]
+[dos ñ]
+fin
+
+mucha entrada 650004
+sin leerla 3
+contesta [hola]
+contesta []
+contesta [adiós]
+se despide 9
 antes
 <dice>
 <en medio>

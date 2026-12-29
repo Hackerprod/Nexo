@@ -62,6 +62,34 @@ fn Main() -> Result<(), I64> {
     let end = Kid(kid, ["acaba", "1234567"]).Output()?;
     Print("código {end.Code} {end.Err.ToText()?}");
     Print("sin entrada {Kid(kid, ["lee"]).Output()?.Out.ToText()?}");
+    c = Kid(kid, ["lee"]);
+    edit c.Input("una\ndos ñ".ToBytes());
+    Print("con entrada {c.Output()?.Out.ToText()?}");
+    // Mucho de ida y mucho de vuelta: ninguno de los dos se queda esperando al otro.
+    edit c.Input("0123456789\n".Repeat(50000).ToBytes());
+    Print("mucha entrada {c.Output()?.Out.Len()}");
+    // Se va, sin leerla: no es un fallo.
+    c = Kid(kid, ["acaba", "xyz"]);
+    edit c.Input("0123456789\n".Repeat(50000).ToBytes());
+    Print("sin leerla {c.Output()?.Code}");
+    // Y según se va hablando con él.
+    c = Kid(kid, ["contesta"]);
+    edit c.PipeInput();
+    var talk = c.StartPiped()?;
+    for word in ["hola", "", "adiós"] {
+        edit talk.Write(word.ToBytes())?;
+        edit talk.Write([10])?;
+        var heard: Bytes = [];
+        while heard.IsEmpty() or heard[heard.Len() - 1] != 10 {
+            match edit talk.Read(-1)? {
+                process.Said.Out(b) => { edit heard.Append(b); },
+                _ => { break; }
+            }
+        }
+        Print("contesta {heard.ToText()?.Trim()}");
+    }
+    edit talk.EndInput()?;
+    Print("se despide {edit talk.Wait()?}");
     // Lo suyo sale en su sitio, entre lo de antes y lo de después.
     Print("antes");
     Print(Kid(kid, ["dice", "en medio"]).Run()?);

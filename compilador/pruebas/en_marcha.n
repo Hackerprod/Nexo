@@ -1,0 +1,385 @@
+// Un programa en marcha, cambios en su archivo, y lo que dice antes y después. Va con `nexo run` y como ejecutable.
+//
+// Un guion (`textos/recarga.txt`, `textos/tipos.txt`) es un programa y lo que se hace con él. Cada paso empieza en `>>> `:
+//
+//   programa | archivo RUTA   lo que sigue, hasta el paso siguiente, es el programa u otro archivo de su carpeta
+//   solo MOTOR                `run` o `exe`: con el otro no va
+//   di LÍNEA                  se le manda
+//   oye LÍNEA                 lo siguiente que escribe; `…` vale por lo que sea
+//   sigue                     se le manda una línea y contesta cualquier cosa: la vuelta del bucle en que estaba acaba con lo de antes
+//   cambia … por …            un trozo del programa por otro; se juntan los que vayan seguidos
+//   aviso QUÉ | TROZO | …     se guardan los cambios, y ese es el aviso, con esos trozos
+//   dice TROZO                el último aviso lo lleva
+//   luego QUÉ | TROZO | …     llega otro aviso
+//   vuelve                    el programa se deja como estaba antes de los últimos cambios, sin guardarlo todavía
+//   espera MS
+//   fin                       se le cierra la entrada. Detrás va lo que escriba aún: nada más, y acaba bien
+use package.ayuda;
+use std.env;
+use std.parse;
+use std.process;
+use std.task;
+use std.test;
+use std.time;
+
+pub const Engines: List<String> = comptime ["run", "exe"];
+
+pub struct Live {
+    child: process.Process;
+    // Lo que ha llegado y no se ha leído: por la salida, y los avisos.
+    out: List<String>;
+    notes: List<String>;
+    outRest: Bytes;
+    noteRest: Bytes;
+    over: Bool;
+    dir: String;
+    // Lo que hay escrito, y lo que había antes del último cambio.
+    pub Src: String;
+    pub Before: String;
+    // El último aviso.
+    pub Status: String;
+}
+
+// `more`: otras variables de entorno: nombre, valor, nombre, valor…
+pub fn Set(c: edit process.Command, dir: view String, more: view List<String> = []) with unrestricted {
+    ayuda.Within(edit c, dir);
+    edit c.Env("NEXO_CACHE", "{dir}/cache");
+    for k in 0..<more.Len() / 2 {
+        edit c.Env(more[k * 2], more[k * 2 + 1]);
+    }
+}
+
+// Cómo se ejecuta el `p.n` de esa carpeta. Con `NEXO_UNIT`, el ejecutable va sin optimizar y por partes, como un programa grande.
+pub fn Command(dir: view String, engine: view String, more: view List<String> = []) -> process.Command with unrestricted {
+    if engine == "run" {
+        var c = ayuda.Order(["run", "--json", "p.n"]);
+        Set(edit c, dir, more);
+        return c;
+    }
+    var o = ayuda.Order(if env.Get("NEXO_UNIT").IsSome() then ["build", "p.n", "-o", "p.exe", "--debug"] else ["build", "p.n", "-o", "p.exe"]);
+    Set(edit o, dir, more);
+    let r = ayuda.Ran(o);
+    test.Check(r.Code == 0, "{r}");
+    var c = ayuda.Program("{dir}/p.exe", []);
+    Set(edit c, dir, more);
+    edit c.Env("NEXO_RELOAD", "json");
+    return c;
+}
+
+pub fn Open(c: view process.Command, dir: view String, src: view String) -> Live with unrestricted {
+    var mine = c;
+    edit mine.PipeInput();
+    return Live(test.Value(mine.StartPiped()), [], [], [], [], false, dir, src, src, "");
+}
+
+pub fn Start(dir: view String, src: view String, engine: view String) -> Live with unrestricted {
+    return StartWith(dir, src, engine, []);
+}
+
+pub fn StartWith(dir: view String, src: view String, engine: view String, more: view List<String>) -> Live with unrestricted {
+    Drop(ayuda.Put(dir, "p.n", src));
+    return Open(Command(dir, engine, more), dir, src);
+}
+
+fn Split(rest: edit Bytes, more: view Bytes, to: edit List<String>) {
+    edit rest.Append(more);
+    var at = 0;
+    for i in 0..<rest.Len() {
+        if rest[i] == 10 {
+            edit to.Push(ayuda.Clean(rest[at..<i].ToList()));
+            at = i + 1;
+        }
+    }
+    if at > 0 {
+        rest = rest[at..<rest.Len()].ToList();
+    }
+}
+
+extend Live {
+    // Recoge lo que haya llegado; si no hay nada, espera como mucho esos milisegundos.
+    fn Fetch(self: edit, ms: view I64) {
+        if self.over {
+            return;
+        }
+        match test.Value(edit self.child.Read(ms)) {
+            process.Said.Out(b) => {
+                Split(edit self.outRest, b, edit self.out);
+            },
+            process.Said.Err(b) => {
+                Split(edit self.noteRest, b, edit self.notes);
+            },
+            process.Said.Quiet => {},
+            process.Said.End => {
+                self.over = true;
+            }
+        }
+    }
+
+    // La siguiente línea, si llega antes de ese tiempo.
+    pub fn Early(self: edit, ms: view I64) -> Option<String> with unrestricted {
+        let end = time.Ticks() + ms * 1000000;
+        while self.out.IsEmpty() and not self.over {
+            let left = (end - time.Ticks()) / 1000000;
+            if left < 0 {
+                break;
+            }
+            edit self.Fetch(left);
+        }
+        return if self.out.IsEmpty() then None else edit self.out.RemoveAt(0);
+    }
+
+    // La primera puede tardar más: antes se compila, y una máquina recién encendida lo hace despacio.
+    pub fn Line(self: edit) -> String with unrestricted {
+        match edit self.Early(60000) {
+            Some(l) => {
+                return l;
+            },
+            None => {
+                Fail("no escribe nada; avisos: {self.notes}");
+                return "";
+            }
+        }
+    }
+
+    pub fn Send(self: edit, line: view String) with unrestricted {
+        test.Value(edit self.child.Write("{line}\n".ToBytes()));
+    }
+
+    pub fn Ask(self: edit, line: view String) -> String with unrestricted {
+        edit self.Send(line);
+        return edit self.Line();
+    }
+
+    // El siguiente aviso.
+    pub fn Note(self: edit) -> String with unrestricted {
+        let end = time.Ticks() + 30000000000;
+        while self.notes.IsEmpty() {
+            let left = (end - time.Ticks()) / 1000000;
+            if left <= 0 or self.over {
+                Fail("sin aviso; lo escrito: {self.out}\n{self.Src}");
+            }
+            edit self.Fetch(left);
+        }
+        self.Status = (edit self.notes.RemoveAt(0)).Or("");
+        return self.Status;
+    }
+
+    // Recoge lo que haya llegado, sin leerlo todavía.
+    pub fn Pump(self: edit) with unrestricted {
+        edit self.Fetch(1);
+    }
+
+    // ¿Ha llegado ya algún aviso?
+    pub fn Told(self: view) -> Bool with unrestricted {
+        return not self.notes.IsEmpty();
+    }
+
+    // Guarda otro programa.
+    pub fn Save(self: edit, new: view String) with unrestricted {
+        self.Before = self.Src;
+        self.Src = new;
+        Drop(ayuda.Put(self.dir, "p.n", new));
+    }
+
+    // Guarda otro programa y espera a que diga qué pasa.
+    pub fn Change(self: edit, new: view String) -> String with unrestricted {
+        edit self.Save(new);
+        return edit self.Note();
+    }
+
+    pub fn Edit(self: edit, old: view String, new: view String) -> String with unrestricted {
+        test.Check(self.Src.Contains(old), "no está: {old}");
+        return edit self.Change(self.Src.Replace(old, new));
+    }
+
+    // El cambio entra, sin que el programa tenga que hacer nada. La vuelta del bucle en la que está acaba con lo de antes.
+    pub fn Applied(self: edit, old: view String, new: view String) with unrestricted {
+        let n = edit self.Edit(old, new);
+        test.Check(n.StartsWith("{{\"reload\":\"applied\""), n);
+        Drop(edit self.Ask("nada"));
+    }
+
+    pub fn Close(self: edit) with unrestricted {
+        test.Value(edit self.child.EndInput());
+    }
+
+    // Cierra la entrada y da lo último que escribe.
+    pub fn End(self: edit) -> List<String> with unrestricted {
+        edit self.Close();
+        while not self.over {
+            edit self.Fetch(-1);
+        }
+        let code = test.Value(edit self.child.Wait());
+        test.Check(code == 0, "{code} {self.out} {self.notes}");
+        return self.out;
+    }
+
+    // Todos los avisos que haya habido, ya acabado.
+    pub fn Notes(self: view) -> List<String> with unrestricted {
+        return self.notes;
+    }
+}
+
+// ---- Guiones ----
+
+struct Step {
+    line: I64;
+    what: String;
+    // Lo que va detrás en su línea, y las que siguen.
+    rest: String;
+    body: String;
+}
+
+fn Steps(script: view String) -> List<Step> {
+    var out: List<Step> = [];
+    var n = 0;
+    for l in script.RemoveSuffix("\n").Split("\n") {
+        n += 1;
+        if l.StartsWith(">>> ") {
+            let two = ayuda.SplitAt(l.RemovePrefix(">>> "), " ");
+            edit out.Push(Step(n, two[0], (two.Get(1)).Or(""), ""));
+        } else {
+            let k = out.Len() - 1;
+            out[k].body = "{out[k].body}{l}\n";
+        }
+    }
+    return out;
+}
+
+// ¿Es eso lo que se esperaba? `…` vale por lo que sea.
+fn Fits(got: view String, want: view String) -> Bool {
+    let parts = want.Split("…");
+    if parts.Len() == 1 {
+        return got == want;
+    }
+    if not got.StartsWith(parts[0]) {
+        return false;
+    }
+    var left = got.RemovePrefix(parts[0]);
+    for k in 1..<parts.Len() - 1 {
+        match left.IndexOf(parts[k]) {
+            Some(at) => {
+                left = (left.SliceBytes(at + parts[k].ByteLen(), left.ByteLen())).Or("");
+            },
+            None => {
+                return false;
+            }
+        }
+    }
+    return left.EndsWith(parts[parts.Len() - 1]);
+}
+
+fn Told(status: view String, want: view String) -> Bool {
+    let parts = want.Split(" | ");
+    if not status.StartsWith("{{\"reload\":\"{parts[0]}\"") {
+        return false;
+    }
+    for k in 1..<parts.Len() {
+        if not status.Contains(parts[k]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Hace un guion con un motor. Lo que haya ido mal, o nada.
+pub fn Played(name: view String, script: view String, engine: view String, tmp: view String) -> String with unrestricted {
+    let steps = Steps(script);
+    let dir = "{tmp}/{name.Replace(" ", "-")}-{engine}";
+    ayuda.MakeDir(dir);
+    var first = "";
+    // Los archivos que van antes de arrancar.
+    var k = 0;
+    while steps[k].what == "programa" or steps[k].what == "archivo" or steps[k].what == "solo" {
+        if steps[k].what == "solo" and steps[k].rest != engine {
+            return "";
+        }
+        if steps[k].what == "programa" {
+            first = steps[k].body;
+        } else if steps[k].what == "archivo" {
+            Drop(ayuda.Put(dir, steps[k].rest, steps[k].body));
+        }
+        k += 1;
+    }
+    var p = Start(dir, first, engine);
+    // Lo que se va a guardar, lo último guardado, y lo de antes de eso.
+    var next = first;
+    var start = first;
+    var was = first;
+    while k < steps.Len() {
+        let s = steps[k];
+        var bad = "";
+        match s.what {
+            "di" => {
+                edit p.Send(s.rest);
+            },
+            "oye" => {
+                bad = match edit p.Early(60000) {
+                    Some(l) => {
+                        value: if Fits(l, s.rest) then "" else "escribe «{l}»";
+                    },
+                    None => {
+                        value: "no escribe nada; avisos: {p.notes}";
+                    }
+                };
+            },
+            "sigue" => {
+                edit p.Send("nada");
+                bad = if (edit p.Early(60000)).IsSome() then "" else "no contesta; avisos: {p.notes}";
+            },
+            "cambia" => {
+                let old = s.body.RemoveSuffix("\n");
+                k += 1;
+                bad = if next.Contains(old) then "" else "no está: {old}";
+                next = next.Replace(old, steps[k].body.RemoveSuffix("\n"));
+            },
+            "archivo" => {
+                Drop(ayuda.Put(dir, s.rest, s.body));
+            },
+            "aviso" => {
+                was = start;
+                start = next;
+                let n = edit p.Change(next);
+                bad = if Told(n, s.rest) then "" else "avisa {n}";
+            },
+            "dice" => {
+                bad = if p.Status.Contains(s.rest) then "" else "avisó {p.Status}";
+            },
+            "luego" => {
+                let n = edit p.Note();
+                bad = if Told(n, s.rest) then "" else "avisa {n}";
+            },
+            "vuelve" => {
+                next = was;
+                start = was;
+            },
+            "espera" => {
+                task.Run(task.Sleep((parse.I64(s.rest)).Or(0)));
+            },
+            "fin" => {
+                edit p.Close();
+            },
+            _ => {
+                bad = "no entiendo el paso";
+            }
+        }
+        if not bad.IsEmpty() {
+            return "{name} con {engine}, en `{s.what} {s.rest}` de la línea {s.line}: {bad}";
+        }
+        k += 1;
+    }
+    let rest = edit p.End();
+    return if rest.IsEmpty() then "" else "{name} con {engine}: escribe además {rest}";
+}
+
+// Todos los guiones de un archivo, con los dos motores. Con `NEXO_GUION`, solo los que lleven eso en el nombre.
+pub fn Play(group: view String) with unrestricted {
+    let only = env.Get("NEXO_GUION").Or("");
+    let all = ayuda.Cases(group).Filter(fn [view only](c: view) { return c.Name.Contains(only); });
+    let tmp = test.TempDir();
+    let count = all.Len() * 2;
+    let wrong = ayuda.Wrong(count, fn [copy all, copy tmp](k: view I64) -> String {
+        return Played(all[k / 2].Name, all[k / 2].Text, Engines[k % 2], tmp);
+    });
+    ayuda.NoneWrong(wrong, count);
+}

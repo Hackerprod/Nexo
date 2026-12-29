@@ -17,6 +17,7 @@ fn Main() -> Result<(), I64> {
         "acaba" => { console.PrintError("me voy")?; return Err(cli.Exit(cli.Get(1).Or("0").ByteLen())); },
         "espera" => { let start = time.Ticks(); while time.Ticks() - start < 20000000000 { } },
         "lee" => { while true { match console.ReadLine()? { Some(line) => { Print("[{line}]"); }, None => { break; } } } Print("fin"); },
+        "contesta" => { while true { match console.ReadLine()? { Some(line) => { Print("[{line}]"); console.Flush()?; }, None => { break; } } } return Err(cli.Exit(9)); },
         _ => { Print("?"); }
     }
     return Ok(());

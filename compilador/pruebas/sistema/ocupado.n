@@ -1,0 +1,33 @@
+// Varios hilos escriben un ejecutable y lo lanzan enseguida. Mientras un hilo lanza el suyo, el hijo de otro puede tener abierto lo que se acaba de
+// escribir, y el sistema no lo dejaría empezar. Recibe un ejecutable y copias suyas.
+use std.cli;
+use std.fs;
+use std.process;
+use std.task;
+
+async fn Work(from: move fs.Path, to: move fs.Path) -> Result<(), I64> {
+    let bytes = from.ReadBytes()?;
+    for _ in 0..<200 {
+        to.WriteBytes(bytes)?;
+        var c = process.FromPath(to);
+        edit c.Args(["dice"]);
+        edit c.NoInput();
+        let r = c.Output()?;
+        if r.Code != 0 { return Err(r.Code); }
+        await task.Yield();
+    }
+    return Ok(());
+}
+
+async fn All(paths: move List<fs.Path>) {
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<Result<(), I64>>> = [];
+        for k in 1..<paths.Len() { edit hands.Push(r.Spawn(Work(paths[0], paths[k]))); }
+        for x in await task.All(move hands) { match x { Completed(n) => { Print(n); }, Cancelled => {} } }
+    }
+}
+
+fn Main() -> Result<(), I64> {
+    task.Run(All(cli.Paths()?));
+    return Ok(());
+}

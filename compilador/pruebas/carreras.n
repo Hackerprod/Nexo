@@ -1,0 +1,101 @@
+// Que dos hilos no toquen lo mismo a la vez sin ponerse de acuerdo. Lo mira ThreadSanitizer en el C de los programas que reparten tareas entre hilos y en
+// el de los que cambian en marcha. Una carrera casi nunca se nota en x86, donde el procesador respeta el orden de lo que se escribe, y en ARM estropea
+// datos de vez en cuando: aquí se ve siempre, en cualquiera de los dos.
+//
+// Hace falta gcc o clang con esa vigilancia. Sin ella, como con Visual C++, se dice y no se mira.
+use package.ayuda;
+use package.vueltas;
+use std.env;
+use std.fs;
+use std.test;
+
+// Un compilador de C que vigila, si lo hay: un guion que llama al de verdad.
+fn Watcher(dir: view String) -> Option<String> {
+    let c = ayuda.Put(dir, "a.c", "#include <pthread.h>\nstatic void* f(void* x) {{ return x; }}\nint main(void) {{ pthread_t t; pthread_create(&t, 0, f, 0); return pthread_join(t, 0); }}\n");
+    for cc in ["gcc", "clang"] {
+        // Por su nombre se sabe qué opciones entiende.
+        let to = ayuda.Put(dir, "vigila-gcc", "#!/bin/sh\nexec {cc} -fsanitize=thread -g -w \"$@\"\n");
+        AssertEq(ayuda.Ran(ayuda.Program("chmod", ["+x", to])).Code, 0);
+        if ayuda.Ran(ayuda.Program(to, [c, "-o", "{dir}/a", "-pthread"])).Code == 0 and ayuda.Ran(ayuda.Program("{dir}/a", [])).Code == 0 {
+            return Some(to);
+        }
+    }
+    return None;
+}
+
+// Lo que haya visto ThreadSanitizer, que lo deja en archivos.
+fn Seen(dir: view String, what: view String) {
+    for n in ayuda.Listed(dir) {
+        if n.StartsWith("visto") {
+            Fail("{what}:\n{ayuda.Short(ayuda.Read("{dir}/{n}"), 6000)}");
+        }
+    }
+}
+
+@test(timeout: 1800, memory: 8000)
+fn TestNadieTocaLoMismoALaVez() {
+    let dir = test.TempDir();
+    if env.IsWindows() {
+        return;
+    }
+    let cc = match Watcher(dir) {
+        Some(cc) => {
+            value: cc;
+        },
+        None => {
+            Print("sin mirar: ni gcc ni clang tienen aquí ThreadSanitizer");
+            return;
+        }
+    };
+    let options = "log_path={dir}/visto exitcode=0";
+    // Los programas del contrato que reparten entre hilos.
+    var all = [ayuda.Here("pruebas/programas/memoria_hilos.n"), ayuda.Here("pruebas/programas/lineas_hilos.n")];
+    for n in ayuda.Listed("../contrato/valido") {
+        let path = ayuda.Here("contrato/valido/{n}");
+        let whole = fs.IsDir(path);
+        for f in (if whole then ayuda.Listed(path) else [""]) {
+            if (whole and fs.IsDir("{path}/{f}")) or not (whole or n.EndsWith(".n")) {
+                continue;
+            }
+            if ayuda.Read(if whole then "{path}/{f}" else path).Contains("executor: migrable") {
+                edit all.Push(if whole then "{path}/raiz.n" else path);
+                break;
+            }
+        }
+    }
+    test.Check(all.Len() >= 18, "solo hay {all.Len()}");
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy dir, copy cc, copy options](k: view I64) -> String {
+        let made = ayuda.Ran(ayuda.Order(["build", all[k], "--cc", cc, "-o", "{dir}/p{k}"]));
+        if made.Code != 0 {
+            return "{all[k]}: {made}";
+        }
+        var c = ayuda.Program("{dir}/p{k}", []);
+        ayuda.Within(edit c, ayuda.FolderOf(all[k]));
+        edit c.Env("TSAN_OPTIONS", options);
+        let input = ayuda.With(all[k], ".in");
+        Drop(ayuda.Fed(c, if fs.Exists(input) then test.Value(fs.ReadBytes(input)) else []));
+        return "";
+    });
+    ayuda.NoneWrong(wrong, all.Len());
+    Seen(dir, "programas con hilos");
+}
+
+// Y cambiar un tipo con los hilos en marcha y las líneas llegando.
+@test(timeout: 1800, memory: 8000)
+fn TestNiMientrasCambiaUnTipo() {
+    let dir = test.TempDir();
+    if env.IsWindows() {
+        return;
+    }
+    match Watcher(dir) {
+        Some(cc) => {
+            for name in ["vueltas hilos", "vueltas solo"] {
+                vueltas.TurnsWith("{dir}/{name.Replace(" ", "-")}", ayuda.TextOf("recarga_programas", name), "exe", 4, ["NEXO_CC", cc, "TSAN_OPTIONS", "log_path={dir}/visto exitcode=0"]);
+                Seen(dir, name);
+            }
+        },
+        None => {
+            Print("sin mirar: ni gcc ni clang tienen aquí ThreadSanitizer");
+        }
+    }
+}

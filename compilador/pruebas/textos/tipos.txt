@@ -1,0 +1,938 @@
+=== campo
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct N { v: I64; }
+fn Main() {
+    var xs: List<N> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { if line == "mas" { edit xs.Push(N(7)); } if line == "fuera" { xs = []; } Print("{Len(xs)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye 0
+>>> cambia
+{ v: I64; }
+>>> por
+{ v: I64; w: Bool; }
+>>> cambia
+N(7)
+>>> por
+N(7, true)
+>>> aviso applied | "converted":0
+>>> di mas
+>>> oye 1
+>>> cambia
+w: Bool; }
+>>> por
+w: Bool; z: I64; }
+>>> cambia
+N(7, true)
+>>> por
+N(7, true, 0)
+>>> aviso restart | "cause":"frame_layout_changed"
+>>> dice `z` es un campo nuevo
+>>> dice struct NV1 { v: I64; w: Bool; }
+>>> dice impl reload.Upgrade<NV1> for N
+>>> vuelve
+>>> cambia
+struct N { v: I64; w: Bool; }
+>>> por
+struct NV1 { w: Bool; v: I64; }
+struct N { v: I64; w: Bool; z: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v, old.w, 0)); } }
+>>> cambia
+N(7, true)
+>>> por
+N(7, true, 0)
+>>> aviso restart | "cause":"frame_layout_changed"
+>>> dice `NV1` no es igual al `N` que está en marcha: donde tiene `w` va `v`
+>>> vuelve
+>>> di fuera
+>>> oye 0
+>>> cambia
+w: Bool; }
+>>> por
+w: Bool; z: I64; }
+>>> cambia
+N(7, true)
+>>> por
+N(7, true, 0)
+>>> aviso applied | "converted":0
+>>> fin
+>>> oye fin
+=== claves
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(PartialEq, Hash)
+struct K { a: I64; b: I64; }
+fn Main() {
+    var m: Map<K, I64> = NewMap(); edit m.Set(K(1, 2), 3);
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{m.Get(K(1, 2)).Or(0)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye 3
+>>> cambia
+a: I64; b: I64;
+>>> por
+b: I64; a: I64;
+>>> cambia
+K(1, 2)
+>>> por
+K(2, 1)
+>>> aviso restart | "cause":"frame_layout_changed"
+>>> dice clave de un `Map`
+>>> vuelve
+>>> di a
+>>> oye 3
+>>> fin
+>>> oye fin
+=== constantes-vista
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+@derive(Format)
+enum Forma { Punto, Caja(I64, String), Varias(List<Forma>) }
+struct Fila { nombre: String; uno: I64; dos: I64; formas: List<Forma>; }
+const filas: List<Fila> = comptime [Fila(nombre: "a", uno: 1, dos: 2, formas: []), Fila(nombre: "un nombre bastante largo", uno: 3, dos: 4, formas: [Forma.Punto, Forma.Varias([Forma.Caja(7, "dentro de una caja")])])];
+const sola: Fila = comptime Fila(nombre: "sola", uno: 8, dos: 9, formas: [Forma.Punto]);
+fn Mira(f: view Fila) -> String { return "{f.nombre} {f.uno} {f.dos}"; }
+fn Formas(f: view Fila) -> String { return "{f.formas}"; }
+fn Recorre(todas: view Slice<Fila>) { for f in todas { for g in f.formas { while true { match console.ReadLine() { Ok(Some(x)) => { if x == "sal" { return; } Print("{Mira(f)} {Formas(f)} {g} {Mira(todas[0])}"); }, _ => { return; } } } } } }
+fn Main() {
+    var mia = filas[1];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { if line == "ve" { Recorre(filas[0..<2]); } mia.uno += 1; Print("{Mira(mia)} {Mira(filas[1])} {Mira(sola)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye un nombre bastante largo 4 4 un nombre bastante largo 3 4 sola 8 9
+>>> di ve
+>>> di a
+>>> oye un nombre bastante largo 3 4 [Forma.Punto, Forma.Varias([Forma.Caja(7, dentro de una caja)])] Forma.Punto a 1 2
+>>> cambia
+uno: I64; dos: I64;
+>>> por
+dos: I64; uno: I64;
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye un nombre bastante largo 3 4 [Forma.Punto, Forma.Varias([Forma.Caja(7, dentro de una caja)])] Forma.Punto a 1 2
+>>> cambia
+Punto, Caja(I64, String), Varias(List<Forma>)
+>>> por
+Caja(I64, String), Varias(List<Forma>), Punto
+>>> aviso applied | "converted":3
+>>> di a
+>>> oye un nombre bastante largo 3 4 [Forma.Punto, Forma.Varias([Forma.Caja(7, dentro de una caja)])] Forma.Punto a 1 2
+>>> cambia
+{ nombre: String; dos: I64; uno: I64; formas: List<Forma>; }
+>>> por
+{ uno: I64; formas: List<Forma>; nombre: String; }
+>>> cambia
+dos: 2, 
+>>> por
+
+>>> cambia
+dos: 4, 
+>>> por
+
+>>> cambia
+dos: 9, 
+>>> por
+
+>>> cambia
+ {f.dos}
+>>> por
+
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye un nombre bastante largo 3 [Forma.Punto, Forma.Varias([Forma.Caja(7, dentro de una caja)])] Forma.Punto a 1
+>>> di sal
+>>> oye un nombre bastante largo 5 un nombre bastante largo 3 sola 8
+>>> cambia
+struct Fila { uno: I64; formas: List<Forma>; nombre: String; }
+>>> por
+struct FilaV1 { uno: I64; formas: List<Forma>; nombre: String; }
+struct Fila { nombre: String; uno: F64; formas: List<Forma>; }
+impl reload.Upgrade<FilaV1> for Fila { fn Upgrade(old: view FilaV1) -> Result<Fila, String> with no_block, no_suspend, no_io { return Ok(Fila("{old.nombre}!", F64(old.uno) + 0.5, old.formas)); } }
+>>> cambia
+uno: 1
+>>> por
+uno: 1.0
+>>> cambia
+uno: 3
+>>> por
+uno: 3.0
+>>> cambia
+uno: 8
+>>> por
+uno: 8.0
+>>> cambia
+mia.uno += 1
+>>> por
+mia.uno += 1.0
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye un nombre bastante largo! 6.5 un nombre bastante largo 3.0 sola 8.0
+>>> fin
+>>> oye fin
+=== dentro
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct D { calle: String; }
+struct U { n: I64; ds: List<D>; }
+struct Par<A> { a: A; b: A; }
+fn Main() {
+    var us: List<U> = [U(1, [D("x"), D("y")])]; let q = Par(1, 2); let r = Par("s", "t");
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { us[0].n += 1; Print("{us[0].n} {us[0].ds[1].calle} {q.a}{q.b} {r.a}{r.b}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye 2 y 12 st
+>>> cambia
+struct D { calle: String; }
+struct U { n: I64; ds: List<D>; }
+>>> por
+struct DV1 { calle: String; }
+struct UV1 { n: I64; ds: List<DV1>; }
+struct D { calle: String; num: I64; }
+struct U { n: F64; ds: List<D>; }
+impl reload.Upgrade<DV1> for D { fn Upgrade(old: view DV1) -> Result<D, String> with no_block, no_suspend, no_io { return Ok(D("{old.calle}{old.calle}", 9)); } }
+impl reload.Upgrade<UV1> for U { fn Upgrade(old: view UV1) -> Result<U, String> with no_block, no_suspend, no_io { var ds: List<D> = []; for d in old.ds { edit ds.Push(D.Upgrade(d)?); } return Ok(U(F64(old.n), move ds)); } }
+>>> cambia
+U(1, [D("x"), D("y")])
+>>> por
+U(1.0, [D("x", 1), D("y", 2)])
+>>> cambia
+us[0].n += 1
+>>> por
+us[0].n += 1.0
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye 3.0 yy 12 st
+>>> cambia
+struct Par<A> { a: A; b: A; }
+>>> por
+struct ParV1<A> { a: A; b: A; }
+struct Par<A> { xs: List<A>; }
+impl<A: Copy> reload.Upgrade<ParV1<A>> for Par<A> { fn Upgrade(old: view ParV1<A>) -> Result<Par<A>, String> with no_block, no_suspend, no_io { return Ok(Par([old.a, old.b])); } }
+>>> cambia
+Par(1, 2)
+>>> por
+Par([1, 2])
+>>> cambia
+Par("s", "t")
+>>> por
+Par(["s", "t"])
+>>> cambia
+{q.a}{q.b} {r.a}{r.b}
+>>> por
+{q.xs} {r.xs}
+>>> aviso applied | "converted":2
+>>> di a
+>>> oye 4.0 yy [1, 2] [s, t]
+>>> fin
+>>> oye fin
+=== falla
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct N { v: I64; }
+fn Suma(xs: view List<N>) -> I64 { var s = 0; for x in xs { s += x.v; } return s; }
+fn Main() {
+    var xs: List<N> = []; for i in 0..<1000 { edit xs.Push(N(i)); }
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { xs[0].v += 1; Print("{Suma(xs)} {Len(xs)} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye 499501 1000 a
+>>> cambia
+struct N { v: I64; }
+>>> por
+struct NV1 { v: I64; }
+struct N { v: I64; w: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { if old.v == 900 { return Err("no quiero el {old.v}"); } return Ok(N(old.v, 1)); } }
+>>> cambia
+Push(N(i))
+>>> por
+Push(N(i, 0))
+>>> cambia
+s += x.v;
+>>> por
+s += x.v + x.w;
+>>> aviso restart | "cause":"upgrade_failed"
+>>> dice no quiero el 900
+>>> vuelve
+>>> di b
+>>> oye 499502 1000 b
+>>> cambia
+struct N { v: I64; }
+>>> por
+struct NV1 { v: I64; }
+struct N { v: I64; w: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v, 100 / (old.v - 998))); } }
+>>> cambia
+Push(N(i))
+>>> por
+Push(N(i, 0))
+>>> cambia
+s += x.v;
+>>> por
+s += x.v + x.w;
+>>> aviso restart | "cause":"upgrade_failed"
+>>> dice división por cero
+>>> vuelve
+>>> di b
+>>> oye 499503 1000 b
+>>> cambia
+struct N { v: I64; }
+>>> por
+struct NV1 { v: I64; }
+struct N { v: I64; w: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { let l: List<I64> = [1]; return Ok(N(old.v, l[old.v - old.v / 999 * 998])); } }
+>>> cambia
+Push(N(i))
+>>> por
+Push(N(i, 0))
+>>> cambia
+s += x.v;
+>>> por
+s += x.v + x.w;
+>>> aviso restart | "cause":"upgrade_failed"
+>>> dice fuera de rango
+>>> vuelve
+>>> di b
+>>> oye 499504 1000 b
+>>> cambia
+struct N { v: I64; }
+>>> por
+struct NV1 { v: I64; }
+struct N { v: I64; w: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v, 1)); } }
+>>> cambia
+Push(N(i))
+>>> por
+Push(N(i, 0))
+>>> cambia
+s += x.v;
+>>> por
+s += x.v + x.w;
+>>> aviso applied | "converted":1000
+>>> di c
+>>> oye 500505 1000 c
+>>> fin
+>>> oye fin
+=== nombres
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+enum F { Punto, Caja(I64, I64) }
+fn Dice(f: view F) -> String { return match f { F.Punto => { value: "punto"; }, F.Caja(a, b) => { value: "{a}x{b}"; } }; }
+fn Main() {
+    let fs: List<F> = [F.Punto, F.Caja(2, 3)];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Dice(fs[0])} {Dice(fs[1])} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye punto 2x3 a
+>>> cambia
+Caja(I64, I64)
+>>> por
+Caja(ancho: I64, alto: I64)
+>>> cambia
+F.Caja(2, 3)
+>>> por
+F.Caja(alto: 3, ancho: 2)
+>>> aviso applied | "converted":0
+>>> di b
+>>> oye punto 2x3 b
+>>> cambia
+ancho: I64, alto: I64
+>>> por
+alto: I64, ancho: I64
+>>> aviso restart | "cause":"frame_layout_changed"
+>>> dice en la variante `Caja`, donde iba `ancho` va `alto`
+>>> vuelve
+>>> cambia
+alto: I64
+>>> por
+largo: I64
+>>> cambia
+alto: 3
+>>> por
+largo: 3
+>>> aviso restart | "cause":"frame_layout_changed"
+>>> dice en la variante `Caja`, donde iba `alto` va `largo`
+>>> vuelve
+>>> di c
+>>> oye punto 2x3 c
+>>> cambia
+enum F { Punto, Caja(ancho: I64, alto: I64) }
+>>> por
+enum FV1 { Punto, Caja(ancho: I64, alto: I64) }
+enum F { Punto, Caja(alto: I64, ancho: I64) }
+impl reload.Upgrade<FV1> for F { fn Upgrade(old: view FV1) -> Result<F, String> with no_block, no_suspend, no_io { return Ok(match old { FV1.Punto => { value: F.Punto; }, FV1.Caja(a, b) => { value: F.Caja(ancho: a, alto: b); } }); } }
+>>> aviso applied | "converted":2
+>>> di d
+>>> oye punto 3x2 d
+>>> fin
+>>> oye fin
+=== prestados
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct N { v: I64; nombre: String; dentro: List<I64>; }
+fn Lee() -> Option<String> { return match console.ReadLine() { Ok(Some(x)) => { value: Some(x); }, _ => { value: None; } }; }
+fn Entero(n: edit N) { while true { match Lee() { Some(x) => { if x == "sal" { return; } n.v += 1; Print("entero {n.v} {n.nombre}"); }, None => { return; } } } }
+fn Campo(s: edit List<I64>) { while true { match Lee() { Some(x) => { if x == "sal" { return; } edit s.Push(1); Print("campo {Len(s)}"); }, None => { return; } } } }
+fn Main() {
+    var n = N(0, "n", []);
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { if line == "entero" { Entero(edit n); } if line == "campo" { Campo(edit n.dentro); } Print("{n.v} {n.nombre} {Len(n.dentro)}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di entero
+>>> di a
+>>> oye entero 1 n
+>>> cambia
+struct N { v: I64; nombre: String; dentro: List<I64>; }
+>>> por
+struct NV1 { v: I64; nombre: String; dentro: List<I64>; }
+struct N { v: I64; mas: I64; nombre: String; dentro: List<I64>; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v + 100, 5, "{old.nombre}!", old.dentro)); } }
+>>> cambia
+N(0, "n", [])
+>>> por
+N(0, 0, "n", [])
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye entero 102 n!
+>>> di sal
+>>> oye 102 n! 0
+>>> di campo
+>>> di a
+>>> oye campo 1
+>>> cambia
+struct N { v: I64; mas: I64; nombre: String; dentro: List<I64>; }
+>>> por
+struct N { dentro: List<I64>; v: I64; mas: I64; nombre: String; }
+>>> cambia
+N(old.v + 100, 5, "{old.nombre}!", old.dentro)
+>>> por
+N(old.dentro, old.v + 100, 5, "{old.nombre}!")
+>>> cambia
+N(0, 0, "n", [])
+>>> por
+N([], 0, 0, "n")
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye campo 2
+>>> cambia
+struct NV1 { v: I64; nombre: String; dentro: List<I64>; }
+
+>>> por
+
+>>> cambia
+struct N { dentro: List<I64>; v: I64; mas: I64; nombre: String; }
+>>> por
+struct NV1 { dentro: List<I64>; v: I64; mas: I64; nombre: String; }
+struct N { dentro: List<I64>; v: I64; }
+>>> cambia
+N(old.dentro, old.v + 100, 5, "{old.nombre}!")
+>>> por
+N(old.dentro, old.v + 1000)
+>>> cambia
+N([], 0, 0, "n")
+>>> por
+N([], 0)
+>>> cambia
+ {n.nombre}
+>>> por
+
+>>> aviso waiting | mirando dentro
+>>> di a
+>>> oye campo 3
+>>> di sal
+>>> oye …102… 3
+>>> luego applied
+>>> di a
+>>> oye 1102 3
+>>> fin
+>>> oye fin
+=== recursos
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+use std.net;
+struct Puerta { puerto: net.Listener; n: I64; nombre: String; }
+fn Abre(x: view String) -> Bool { return match net.Listen("127.0.0.1:{x}") { Ok(l) => { value: true; }, Err(e) => { value: false; } }; }
+fn Main() {
+    var ps: List<Puerta> = []; match net.Listen("127.0.0.1:0") { Ok(move l) => { edit ps.Push(Puerta(move l, 1, "p")); }, Err(e) => { Fail("no hay puerto"); } }
+    let puerto = ps[0].puerto.Port();
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Abre("{puerto}")} {ps[0].n}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye false 1
+>>> cambia
+struct Puerta { puerto: net.Listener; n: I64; nombre: String; }
+>>> por
+struct PuertaV1 { puerto: net.Listener; n: I64; nombre: String; }
+struct Puerta { puerto: net.Listener; n: F64; nombre: String; }
+impl reload.Upgrade<PuertaV1> for Puerta { fn Upgrade(old: view PuertaV1) -> Result<Puerta, String> with no_block, no_suspend, no_io { return Err("no"); } }
+>>> cambia
+move l, 1,
+>>> por
+move l, 1.0,
+>>> aviso restart | "cause":"frame_layout_changed"
+>>> dice hay que cerrar
+>>> vuelve
+>>> di a
+>>> oye false 1
+>>> cambia
+puerto: net.Listener; n: I64; nombre: String;
+>>> por
+nombre: String; puerto: net.Listener; n: I64;
+>>> cambia
+Puerta(move l, 1, "p")
+>>> por
+Puerta("p", move l, 1)
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye false 1
+>>> cambia
+puerto: net.Listener; n: I64;
+>>> por
+n: I64;
+>>> cambia
+Puerta("p", move l, 1)
+>>> por
+Puerta("p", 1)
+>>> cambia
+ps[0].puerto.Port()
+>>> por
+0
+>>> aviso applied | "converted":1
+>>> sigue
+>>> di a
+>>> oye true 1
+>>> fin
+>>> oye fin
+=== sitios
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct U { n: String; k: I64; }
+struct Caja<T> { dentro: T; otra: List<T>; }
+enum Forma { Nada, Una(U), Dos(U, U) }
+fn Main() {
+    var xs: List<U> = [U("a", 1), U("b", 2)]; var m: Map<String, U> = NewMap(); edit m.Set("c", U("c", 3)); let o: Option<U> = Some(U("d", 4)); let c = Caja(U("e", 5), [U("f", 6)]);
+    let f = Forma.Dos(U("g", 7), U("h", 8)); let s = Shared(U("i", 9)); let s2 = s; let u = U("j", 10); let g = fn [move u]() -> String { return "{u.n}{u.k}"; };
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { var t = ""; for x in xs { t = "{t}{x.n}{x.k} "; } match m.Get("c") { Some(x) => { t = "{t}{x.n}{x.k} "; }, None => {} } match o { Some(x) => { t = "{t}{x.n}{x.k} "; }, None => {} } t = "{t}{c.dentro.n}{c.dentro.k} {c.otra[0].n}{c.otra[0].k} "; match f { Forma.Dos(a, b) => { t = "{t}{a.n}{a.k} {b.n}{b.k} "; }, _ => {} } Print("{t}{s.Value.n}{s.Value.k} {s2.Value.k} {g()} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di x
+>>> oye a1 b2 c3 d4 e5 f6 g7 h8 i9 9 j10 x
+>>> cambia
+struct U { n: String; k: I64; }
+>>> por
+struct UV1 { n: String; k: I64; }
+struct U { n: String; z: Bool; k: String; }
+impl reload.Upgrade<UV1> for U { fn Upgrade(old: view UV1) -> Result<U, String> with no_block, no_suspend, no_io { return Ok(U(old.n, true, "<{old.k}>")); } }
+>>> cambia
+U("a", 1)
+>>> por
+U("a", true, "1")
+>>> cambia
+U("b", 2)
+>>> por
+U("b", true, "2")
+>>> cambia
+U("c", 3)
+>>> por
+U("c", true, "3")
+>>> cambia
+U("d", 4)
+>>> por
+U("d", true, "4")
+>>> cambia
+U("e", 5)
+>>> por
+U("e", true, "5")
+>>> cambia
+U("f", 6)
+>>> por
+U("f", true, "6")
+>>> cambia
+U("g", 7)
+>>> por
+U("g", true, "7")
+>>> cambia
+U("h", 8)
+>>> por
+U("h", true, "8")
+>>> cambia
+U("i", 9)
+>>> por
+U("i", true, "9")
+>>> cambia
+U("j", 10)
+>>> por
+U("j", true, "10")
+>>> aviso applied | "converted":10
+>>> di y
+>>> oye a<1> b<2> c<3> d<4> e<5> f<6> g<7> h<8> i<9> <9> j<10> y
+>>> fin
+>>> oye fin
+=== solos
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct P { x: I64; y: I64; nombre: String; }
+enum Color { Rojo, Verde(I64), Azul }
+fn Dice(c: view Color) -> String { return match c { Color.Rojo => { value: "rojo"; }, Color.Verde(n) => { value: "verde{n}"; }, Color.Azul => { value: "azul"; } }; }
+fn Main() {
+    var ps: List<P> = [P(1, 2, "p"), P(3, 4, "q")]; let cs: List<Color> = [Color.Rojo, Color.Verde(5), Color.Azul];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { ps[0].x += 1; Print("{ps[0].x} {ps[1].y} {ps[1].nombre} {Dice(cs[0])} {Dice(cs[1])} {Dice(cs[2])}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye 2 4 q rojo verde5 azul
+>>> cambia
+x: I64; y: I64; nombre: String;
+>>> por
+nombre: String; y: I64; x: I64;
+>>> cambia
+P(1, 2, "p"), P(3, 4, "q")
+>>> por
+P("p", 2, 1), P("q", 4, 3)
+>>> aviso applied | "converted":2
+>>> di a
+>>> oye 3 4 q rojo verde5 azul
+>>> cambia
+nombre: String; y: I64;
+>>> por
+nombre: String;
+>>> cambia
+"p", 2, 1
+>>> por
+"p", 1
+>>> cambia
+"q", 4, 3
+>>> por
+"q", 3
+>>> cambia
+{ps[1].y}
+>>> por
+{ps[1].x}
+>>> aviso applied | "converted":2
+>>> di a
+>>> oye 4 3 q rojo verde5 azul
+>>> cambia
+Rojo, Verde(I64), Azul
+>>> por
+Gris, Verde(I64), Azul, Rojo
+>>> cambia
+match c { 
+>>> por
+match c { Color.Gris => { value: "gris"; }, 
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye 5 3 q rojo verde5 azul
+>>> fin
+>>> oye fin
+=== tareas
+>>> programa
+use std.console;
+use std.reload;
+use std.task;
+struct N { v: I64; }
+async fn Suma(all: move task.Mutex<List<N>>, me: move I64) -> N {
+    var mio = N(me);
+    while mio.v < 1000000 { mio.v += 1; with all.Lock() as l { l[me].v = mio.v; } await task.Sleep(1); with all.Lock() as l { if l[me].v < 0 { return move mio; } } }
+    return move mio;
+}
+async fn Lector(all: view task.Mutex<List<N>>) {
+    while true { match console.ReadLine() {
+        Ok(Some(line)) => { var ok = true; var t = ""; with all.Lock() as l { for x in l { if x.v <= 0 { ok = false; } t = "{t} {x.v}"; } } Print("{ok}{t}"); }
+        _ => { with all.Lock() as l { for i in 0..<Len(l) { l[i].v = -1; } } return; }
+    } await task.Sleep(3); }
+}
+async fn Todo() {
+    var start: List<N> = [];
+    for i in 0..<5 { edit start.Push(N(i + 1)); }
+    let all = task.NewMutex(move start);
+    region r(capacity: 0) {
+        var hands: List<TaskHandle<N>> = [];
+        for i in 0..<5 { edit hands.Push(r.Spawn(Suma(all, i))); }
+        await Lector(all);
+        for i in 0..<20 { with all.Lock() as l { for k in 0..<Len(l) { l[k].v = -1; } } await task.Sleep(1); }
+        for h in hands { r.RequestCancel(h); }
+    }
+}
+fn Main() { task.Run(Todo()); Print("fin"); }
+>>> di a
+>>> oye true …
+>>> espera 30
+>>> sigue
+>>> cambia
+struct N { v: I64; }
+>>> por
+struct NV1 { v: I64; }
+struct N { s: String; v: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N("!", old.v + 500000)); } }
+>>> cambia
+N(i + 1)
+>>> por
+N("", i + 1)
+>>> cambia
+N(me)
+>>> por
+N("", me)
+>>> cambia
+{t} {x.v}
+>>> por
+{t} {x.v}{x.s}
+>>> aviso applied | "converted":10
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> fin
+>>> oye fin
+=== tareas-hilos
+>>> programa
+use std.console;
+use std.reload;
+use std.task;
+struct N { v: I64; }
+async fn Suma(all: move task.Mutex<List<N>>, me: move I64) -> N {
+    var mio = N(me);
+    while mio.v < 1000000 { mio.v += 1; with all.Lock() as l { l[me].v = mio.v; } await task.Sleep(1); with all.Lock() as l { if l[me].v < 0 { return move mio; } } }
+    return move mio;
+}
+async fn Lector(all: view task.Mutex<List<N>>) {
+    while true { match console.ReadLine() {
+        Ok(Some(line)) => { var ok = true; var t = ""; with all.Lock() as l { for x in l { if x.v <= 0 { ok = false; } t = "{t} {x.v}"; } } Print("{ok}{t}"); }
+        _ => { with all.Lock() as l { for i in 0..<Len(l) { l[i].v = -1; } } return; }
+    } await task.Sleep(3); }
+}
+async fn Todo() {
+    var start: List<N> = [];
+    for i in 0..<5 { edit start.Push(N(i + 1)); }
+    let all = task.NewMutex(move start);
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<N>> = [];
+        for i in 0..<5 { edit hands.Push(r.Spawn(Suma(all, i))); }
+        await Lector(all);
+        for i in 0..<20 { with all.Lock() as l { for k in 0..<Len(l) { l[k].v = -1; } } await task.Sleep(1); }
+        for h in hands { r.RequestCancel(h); }
+    }
+}
+fn Main() { task.Run(Todo()); Print("fin"); }
+>>> di a
+>>> oye true …
+>>> espera 30
+>>> sigue
+>>> cambia
+struct N { v: I64; }
+>>> por
+struct NV1 { v: I64; }
+struct N { s: String; v: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N("!", old.v + 500000)); } }
+>>> cambia
+N(i + 1)
+>>> por
+N("", i + 1)
+>>> cambia
+N(me)
+>>> por
+N("", me)
+>>> cambia
+{t} {x.v}
+>>> por
+{t} {x.v}{x.s}
+>>> aviso applied | "converted":10
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> sigue
+>>> di b
+>>> oye true 5…! 5…! 5…! 5…! 5…!
+>>> fin
+>>> oye fin
+=== versiones
+>>> programa
+use std.console;
+use std.reload;
+use std.shared.Shared;
+use std.task;
+struct N { v: I64; }
+fn Main() {
+    var x = N(1);
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { x.v += 1; Print("{x.v}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin");
+}
+>>> di a
+>>> oye 2
+>>> cambia
+struct N { v: I64; }
+>>> por
+struct NV1 { v: I64; }
+struct N { v: I64; s: String; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v, "s{old.v}")); } }
+>>> cambia
+N(1)
+>>> por
+N(1, "")
+>>> cambia
+{x.v}
+>>> por
+{x.v} {x.s}
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye 3 s2
+>>> cambia
+struct NV1 { v: I64; }
+struct N { v: I64; s: String; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.v, "s{old.v}")); } }
+>>> por
+struct N { v: I64; s: String; }
+>>> aviso unchanged
+>>> cambia
+struct N { v: I64; s: String; }
+>>> por
+struct NV1 { v: I64; s: String; }
+struct N { s: String; v: F64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.s, F64(old.v) / 2.0)); } }
+>>> cambia
+N(1, "")
+>>> por
+N("", 1.0)
+>>> cambia
+x.v += 1
+>>> por
+x.v += 1.0
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye 2.5 s2
+>>> cambia
+struct NV1 { v: I64; s: String; }
+struct N { s: String; v: F64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(old.s, F64(old.v) / 2.0)); } }
+>>> por
+struct NV1 { s: String; v: F64; }
+struct N { v: I64; }
+impl reload.Upgrade<NV1> for N { fn Upgrade(old: view NV1) -> Result<N, String> with no_block, no_suspend, no_io { return Ok(N(I64(old.v * 10.0))); } }
+>>> cambia
+N("", 1.0)
+>>> por
+N(1)
+>>> cambia
+x.v += 1.0
+>>> por
+x.v += 1
+>>> cambia
+ {x.s}
+>>> por
+
+>>> aviso applied | "converted":1
+>>> di a
+>>> oye 26
+>>> fin
+>>> oye fin

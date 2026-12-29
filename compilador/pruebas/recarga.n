@@ -1,0 +1,256 @@
+// Recarga en caliente: un programa que lee órdenes, cambios en su archivo mientras está en marcha, y lo que contesta antes y después.
+use package.ayuda;
+use package.ayuda.Ended;
+use package.en_marcha;
+use std.env;
+use std.fs;
+use std.parse;
+use std.task;
+use std.test;
+use std.text;
+use std.time;
+
+fn Program(name: view String) -> String {
+    return ayuda.TextOf("recarga_programas", name);
+}
+
+fn Number(line: view String, k: view I64) -> I64 {
+    return test.Value(parse.I64(line.Split(" ")[k]));
+}
+
+@test(timeout: 300)
+fn TestLosGuiones() {
+    en_marcha.Play("recarga");
+}
+
+// H1: el cuerpo de una función que no está en marcha, con el estado como estaba.
+fn TestUnCuerpoCambiaYElEstadoSigue() {
+    for engine in en_marcha.Engines {
+        var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("contador"), engine);
+        AssertEq(edit p.Ask("a"), "hola 1 1 1");
+        // Ni siquiera acaba la vuelta: la siguiente llamada ya es a la nueva.
+        let n = edit p.Edit("n + 1;", "n + 100;");
+        test.Check(n.Contains("\"applied\"") and n.Contains("\"functions\":[\"Step\"]"), n);
+        // En un ejecutable, `Step` solo calcula y va dentro de la vuelta: cambia con ella.
+        AssertEq(edit p.Ask("a"), if engine == "exe" then "hola 2 2 1" else "hola 101 2 1");
+        let now = Number(edit p.Ask("a"), 1);
+        AssertEq(Number(edit p.Ask("a"), 1) - now, 100);
+        let last = edit p.End();
+        test.Check(last.Len() == 1 and last[0].StartsWith("fin "), "{last}");
+    }
+}
+
+// Quien guarda vacía el archivo y luego lo escribe. Si tarda entre lo uno y lo otro, no es un programa con errores.
+fn TestGuardarDespacioEsUnSoloCambio() {
+    for engine in en_marcha.Engines {
+        let dir = "{test.TempDir()}/{engine}";
+        var p = en_marcha.Start(dir, Program("contador"), engine);
+        Drop(edit p.Ask("a"));
+        Drop(ayuda.Put(dir, "p.n", ""));
+        task.Run(task.Sleep(400));
+        edit p.Applied("\"hola\"", "\"adiós\"");
+        test.Check((edit p.Ask("a")).StartsWith("adiós "));
+        Drop(edit p.End());
+    }
+}
+
+// Varios hilos con tareas que no acaban, mientras el código cambia muchas veces: cada una sigue en la función nueva con lo que llevaba.
+@test(timeout: 300)
+fn TestLasTareasSinFinTomanCadaCambio() {
+    for engine in en_marcha.Engines {
+        var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("servidor"), engine);
+        Drop(edit p.Ask("x"));
+        var turns = 0;
+        for n in 1..=12 {
+            if n % 2 == 1 {
+                edit p.Applied("return {n - 1}; }}\nfn Note", "return {n + 1}; }}\nfn Note");
+            } else {
+                edit p.Applied("* 10 + {n - 2}", "* 10 + {n}");
+            }
+            let want = " {(n + n % 2) * 10 + n - n % 2}".Repeat(6);
+            let end = time.Ticks() + 30000000000;
+            while true {
+                let s = edit p.Ask("x");
+                if s.EndsWith(want) and s.Split(" ").Len() == 7 {
+                    let least = Number(s, 0);
+                    test.Check(least >= turns);
+                    turns = least;
+                    break;
+                }
+                test.Check(time.Ticks() < end, "{s} en vez de {want}");
+                task.Run(task.Sleep(2));
+            }
+        }
+        test.Check(turns > 12);
+        Drop(edit p.End());
+    }
+}
+
+// Un `Mutex` que se disputan varios hilos todo el tiempo: el cambio llega también mientras se espera a que lo suelte otro.
+@test(timeout: 300)
+fn TestUnCerrojoDisputadoTomaElCambio() {
+    for engine in en_marcha.Engines {
+        var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("disputa"), engine);
+        Drop(edit p.Ask("x"));
+        for n in 0..<(if engine == "exe" then 5 else 60) {
+            edit p.Applied("return {n};", "return {n + 1};");
+            let end = time.Ticks() + 30000000000;
+            while (edit p.Ask("x")) != "[{n + 1}, {n + 1}, {n + 1}, {n + 1}]" {
+                test.Check(time.Ticks() < end);
+            }
+        }
+        Drop(edit p.End());
+    }
+}
+
+// En otro equipo, o sin lo que dejó `nexo build`, un ejecutable no mira nada; y con `--no-hot`, `nexo run` tampoco.
+fn TestSinRecargaNadaCambia() {
+    for way in ["solo", "apagado"] {
+        let dir = "{test.TempDir()}/{way}";
+        let src = Program("contador");
+        Drop(ayuda.Put(dir, "p.n", src));
+        var c = ayuda.Order(["run", "--no-hot", "p.n"]);
+        en_marcha.Set(edit c, dir);
+        if way == "solo" {
+            c = en_marcha.Command(dir, "exe");
+            ayuda.Remove("{dir}/cache/vivo");
+        }
+        var p = en_marcha.Open(c, dir, src);
+        AssertEq(edit p.Ask("a"), "hola 1 1 1");
+        Drop(ayuda.Put(dir, "p.n", src.Replace("hola", "adiós")));
+        task.Run(task.Sleep(600));
+        AssertEq(edit p.Ask("a"), "hola 2 2 1");
+        AssertEq(edit p.End(), ["fin 2 2"]);
+        AssertEq(p.Notes(), []);
+    }
+}
+
+// Una función que solo lee un texto `edit` se queda con dónde están sus letras. Si mientras calcula cambia otra a la que se lo pasa, y ahora escribe en
+// él, tiene que volver a mirarlo.
+@test(timeout: 300)
+fn TestUnTextoSeVuelveAMirarTrasUnCambio() {
+    let old = "Print(\"nota {{s.ByteLen()}}\");";
+    let new = "edit s.Append(\"{"b".Repeat(40)}\"); {old}";
+    for engine in en_marcha.Engines {
+        var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("texto"), engine);
+        // Cuántas vueltas duran más que preparar el cambio depende de la máquina: si contesta antes de que entre, se deshace y se repite con más.
+        var turns = 20000;
+        var took = 0;
+        while took < 1000000000 {
+            turns *= 4;
+            let start = time.Ticks();
+            AssertEq(edit p.Ask("{turns}"), "nota 1");
+            AssertEq(edit p.Line(), "97 1");
+            took = time.Ticks() - start;
+        }
+        while true {
+            edit p.Send("{turns}");
+            let n = edit p.Edit(old, new);
+            test.Check(n.Contains("\"applied\""), n);
+            match edit p.Early(0) {
+                Some(l) => {
+                    AssertEq(l, "nota 1");
+                    AssertEq(edit p.Line(), "97 1");
+                    let back = edit p.Edit(new, old);
+                    test.Check(back.Contains("\"applied\""), back);
+                    turns *= 2;
+                },
+                None => {
+                    break;
+                }
+            }
+        }
+        AssertEq(edit p.Line(), "nota 41");
+        AssertEq(edit p.Line(), "{97 + 40 * 98} 41");
+        Drop(edit p.End());
+    }
+}
+
+// Sin cambiar nada, un ejecutable que se puede recargar hace lo mismo que `nexo run`: `comparar` lo mira con todos los programas, porque así se construyen.
+
+// ---- Al azar ----
+
+struct Dice {
+    s: U64;
+}
+
+extend Dice {
+    fn Roll(self: edit, n: view I64) -> I64 {
+        self.s = self.s.BitXor(self.s.ShiftLeft(13));
+        self.s = self.s.BitXor(self.s.ShiftRight(7));
+        self.s = self.s.BitXor(self.s.ShiftLeft(17));
+        return I64(self.s % U64(n));
+    }
+}
+
+// Con trozos del cuerpo del bucle: con textos, listas, closures, otro bucle, un `match` y llamadas.
+fn Random(d: edit Dice, frame: view String, pool: view List<String>) -> String {
+    let steps = ["n + by", "n * 3 % 1009 + by", "n - by * 2", "if n > 50 then n / 2 else n + 7"];
+    let keeps = ["self.PadEnd(1).Words()[0]", "self.ToUpper()"];
+    let names = ["ana", "eva", "un nombre bastante más largo"];
+    var body = "";
+    for _ in 0..<2 + (edit d.Roll(5)) {
+        edit body.Append("                {{ {pool[edit d.Roll(pool.Len())]} }}\n");
+    }
+    let name = names[edit d.Roll(3)];
+    let step = steps[edit d.Roll(4)];
+    let first = edit d.Roll(2);
+    let keep = keeps[edit d.Roll(2)];
+    return frame.Replace("NOMBRE", name).Replace("PASO", step).Replace("PRIMERO", "{first}").Replace("CORTO", keep).Replace("CUERPO\n", body);
+}
+
+// D17 R46: después de cada cambio al azar, el programa en marcha hace lo mismo que uno recién abierto con el código nuevo. La orden `r` pone las variables
+// como al principio, y así los dos parten del mismo estado.
+@test(timeout: 600)
+fn TestTrasCambiosAlAzarEsComoEmpezarDeNuevo() {
+    let frame = Program("azar");
+    let pool = Program("azar trozos").Trim().Split("\n");
+    for engine in en_marcha.Engines {
+        var d = Dice(U64(ayuda.Number("NEXO_SEMILLA", 0)).WrappingMul(2685821657736338717).BitXor(11400714819323198485));
+        let dir = "{test.TempDir()}/{engine}";
+        var p = en_marcha.Start(dir, Random(edit d, frame, pool), engine);
+        Drop(edit p.Ask("r"));
+        var entered = 0;
+        for k in 0..<12 {
+            let next = Random(edit d, frame, pool);
+            if next == p.Src {
+                continue;
+            }
+            let said = edit p.Change(next);
+            test.Check(said.Contains("\"applied\""), "{said}\n--- antes\n{p.Before}\n--- después\n{next}");
+            Drop(edit p.Ask("banana"));
+            entered += 1;
+            var clean = en_marcha.Start("{dir}/limpio{k}", next, engine);
+            for line in ["r", "hola", "casa azul", "x", "", "banana", "zz"] {
+                let a = edit p.Ask(line);
+                let b = edit clean.Ask(line);
+                test.Check(a == b, "con {line}: {a} y {b}\n--- antes\n{p.Before}\n--- después\n{next}");
+            }
+            Drop(edit clean.End());
+        }
+        test.Check(entered > 8);
+        Drop(edit p.End());
+    }
+}
+
+// Un programa grande, por partes, que reparte tareas entre hilos y usa una librería de C: todas las partes ven igual lo que es de cada hilo, y la que
+// lleva la lista de la recarga declara lo de C. gcc y clang no se quejan de lo mismo, así que se prueba con los dos.
+fn TestUnProgramaPorPartesConHilosYC() {
+    let dir = test.TempDir();
+    ayuda.Lay(dir, Program("partes"));
+    for cc in ["gcc", "clang"] {
+        if ayuda.Program(cc, ["--version"]).Output().IsErr() {
+            continue;
+        }
+        var c = ayuda.Order(["build", "p.n", "--debug", "--cc", cc, "-o", "p.exe"]);
+        ayuda.Within(edit c, dir);
+        edit c.Env("NEXO_UNIT", "800");
+        edit c.Env("NEXO_CACHE", "{dir}/{cc}");
+        let made = ayuda.Ran(c);
+        test.Check(made.Code == 0, "{cc}: {made}");
+        var run = ayuda.Program("{dir}/p.exe", []);
+        ayuda.Within(edit run, dir);
+        edit run.Env("NEXO_CACHE", "{dir}/{cc}");
+        AssertEq(ayuda.Ran(run), Ended(0, "hola 6\n", ""));
+    }
+}

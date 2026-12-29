@@ -1,12 +1,14 @@
 // Las pruebas del compilador: `nexo test pruebas --timeout 900 --memory 8000`, o las de un archivo.
 mod ayuda;
 mod bucles;
+mod carreras;
 mod cli;
 mod comparar;
 mod contrato;
 mod costes;
 mod derivacion;
 mod documentacion;
+mod en_marcha;
 mod entrada;
 mod errores;
 mod formato;
@@ -15,7 +17,10 @@ mod generadores;
 mod guia;
 mod librerias_c;
 mod lineas;
+mod recarga;
 mod salida;
 mod sistema;
 mod tablas;
+mod tipos;
 mod visibilidad;
+mod vueltas;

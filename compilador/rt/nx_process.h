@@ -287,6 +287,12 @@ static void nx_process_become(char **words, char **vars, const char *dir, const 
     signal(SIGPIPE, SIG_DFL);
     NX_ENVIRON = vars;
     execvp(words[0], words);
+    /* Otro hilo de este programa acaba de escribir ese archivo, y un hijo suyo que aún no ha empezado lo tiene abierto: se le espera medio segundo. */
+    for (int i = 0; i < 100 && errno == ETXTBSY; i++) {
+        struct timespec rest = { 0, 5000000 };
+        nanosleep(&rest, NULL);
+        execvp(words[0], words);
+    }
 failed:;
     int e = errno;
     while (write(tell, &e, sizeof e) < 0 && errno == EINTR) {}

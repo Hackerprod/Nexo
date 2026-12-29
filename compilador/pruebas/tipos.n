@@ -1,0 +1,499 @@
+// Recarga en caliente, H3: cambia un tipo con valores vivos. Un programa que lee órdenes, y lo que contesta antes y después.
+use package.ayuda;
+use package.en_marcha;
+use package.vueltas;
+use std.task;
+use std.test;
+use std.text;
+
+const contract: String = comptime "with no_block, no_suspend, no_io";
+
+@test(timeout: 300)
+fn TestLosGuiones() {
+    en_marcha.Play("tipos");
+}
+
+// Seis cambios seguidos, cada uno sobre lo que dejó el anterior, sin parar de hacer cosas.
+@test(timeout: 600)
+fn TestMuchasVersiones() {
+    for engine in en_marcha.Engines {
+        for name in ["vueltas hilos", "vueltas solo"] {
+            vueltas.Turns("{test.TempDir()}/{engine}-{name.Replace(" ", "-")}", ayuda.TextOf("recarga_programas", name), engine, 6);
+        }
+    }
+}
+
+// Un programa con un bucle que lee órdenes: `decls` fuera, `before` antes del bucle y `turn` en cada vuelta, con la orden en `line`.
+fn Program(decls: view String, before: view String, turn: view String) -> String {
+    return "use std.console;\nuse std.reload;\nuse std.shared.Shared;\nuse std.task;\n{decls}\nfn Main() {{\n    {before}\n    while true {{\n        match console.ReadLine() {{\n            Ok(Some(line)) => {{ {turn} }}\n            _ => {{ break; }}\n        }}\n    }}\n    Print(\"fin\");\n}}\n";
+}
+
+// ---- Líneas mientras cambian los valores ----
+
+// Una versión: `old` es cómo se llama la de antes, `a` y `b` lo que cambia, y `make` cómo se hace.
+fn Kind(old: view String, a: view String, b: view String, make: view String) -> String {
+    return "struct {old} {{ n: String; {a}; }}\nstruct U {{ n: String; {b}; }}\nimpl reload.Upgrade<{old}> for U {{ fn Upgrade(old: view {old}) -> Result<U, String> {contract} {{ return Ok(U(\"{{old.n}}.\", {make})); }} }}\n";
+}
+
+fn Names(kinds: view String, value: view String) -> String {
+    return Program(kinds, "var xs: List<U> = []; for i in 0..<20000 {{ edit xs.Push(U(\"nombre {{i}}\", {value})); }} var n = 0;", "n += 1; var k = \"\"; for i in 0..<1 + n % 9 {{ k = \"{{k}}{{xs[n * 7 % 20000].n.StartsWith(\"nombre {{n * 7 % 20000}}\")}}\"; }} Print(\"{{n}} {{line}} {{k == \"true\".Repeat(1 + n % 9)}}\");");
+}
+
+// Quien espera una línea está quieto mientras espera, y no después: si llega justo cuando se convierten los valores, la memoria que pide para ella no se
+// mezcla con la que se pide para ellos. Las líneas no paran de llegar en todos los cambios, y no se pierde ni se estropea ninguna.
+@test(timeout: 300)
+fn TestLleganLineasMientrasCambianLosValores() {
+    for engine in en_marcha.Engines {
+        var p = en_marcha.Start("{test.TempDir()}/{engine}", Names("struct U {{ n: String; k: I64; }}", "i"), engine);
+        Drop(edit p.Ask("0"));
+        var sent = 1;
+        for turn in 0..<4 {
+            let next = if turn % 2 == 0 then Names(Kind("UV1", "k: I64", "k: String", "\"<{{old.k}}>\""), "\"{{i}}\"") else Names(Kind("UV2", "k: String", "k: I64", "old.k.ByteLen()"), "i");
+            edit p.Save(next);
+            // Se manda sin parar hasta que avisa, y unas cuantas más.
+            var after = 0;
+            while after < 200 {
+                edit p.Send("{sent}{"ñ".Repeat(sent % 60)}");
+                sent += 1;
+                if sent % 8 == 0 {
+                    edit p.Pump();
+                }
+                if p.Told() {
+                    after += 1;
+                }
+            }
+            let said = edit p.Note();
+            test.Check(said.Contains("\"applied\"") and said.Contains("\"converted\":20000"), said);
+        }
+        let got = edit p.End();
+        AssertEq(got.Len(), sent);
+        for n in 1..<sent {
+            AssertEq(got[n - 1], "{n + 1} {n}{"ñ".Repeat(n % 60)} true");
+        }
+        AssertEq(got[sent - 1], "fin");
+    }
+}
+
+// ---- Al azar ----
+//
+// Tipos, valores y cambios al azar. Lo que escribe el programa cambiado en marcha tiene que ser lo que escribe uno que empieza ya con los valores
+// convertidos, que los calcula esta prueba por su cuenta.
+
+struct Dice {
+    s: U64;
+}
+
+extend Dice {
+    fn Roll(self: edit, n: view I64) -> I64 {
+        self.s = self.s.BitXor(self.s.ShiftLeft(13));
+        self.s = self.s.BitXor(self.s.ShiftRight(7));
+        self.s = self.s.BitXor(self.s.ShiftLeft(17));
+        return I64(self.s % U64(n));
+    }
+}
+
+@derive(PartialEq)
+enum Shape {
+    Whole,
+    Content,
+    Truth,
+    Real,
+    // Lo que lleva dentro, por su número.
+    One(I64),
+    Many(I64),
+    Maybe(I64),
+    Held(I64)
+}
+
+enum Val {
+    Whole(I64),
+    Content(String),
+    Truth(Bool),
+    Real(I64),
+    One(List<Val>),
+    Many(List<List<Val>>),
+    Maybe(List<List<Val>>),
+    Held(List<Val>)
+}
+
+@derive(PartialEq)
+struct Field {
+    name: String;
+    shape: Shape;
+}
+
+// El tipo que lleva dentro, o -1.
+fn Inside(t: view Shape) -> I64 {
+    return match t {
+        Shape.One(k) or Shape.Many(k) or Shape.Maybe(k) or Shape.Held(k) => {
+            value: k;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// Cómo se escribe. `old`: los que cambian se llaman como antes.
+fn Written(t: view Shape, old: view Bool, touched: view List<Bool>) -> String {
+    let k = Inside(t);
+    let n = if k >= 0 and old and touched[k] then "T{k}V1" else "T{k}";
+    return match t {
+        Shape.Whole => {
+            value: "I64";
+        },
+        Shape.Content => {
+            value: "String";
+        },
+        Shape.Truth => {
+            value: "Bool";
+        },
+        Shape.Real => {
+            value: "F64";
+        },
+        Shape.One(_) => {
+            value: n;
+        },
+        Shape.Many(_) => {
+            value: "List<{n}>";
+        },
+        Shape.Maybe(_) => {
+            value: "Option<{n}>";
+        },
+        Shape.Held(_) => {
+            value: "Shared<{n}>";
+        }
+    };
+}
+
+fn Make(d: edit Dice, types: view List<List<Field>>, k: view I64) -> List<Val> {
+    var out: List<Val> = [];
+    for f in types[k] {
+        edit out.Push(match f.shape {
+            Shape.Whole => {
+                value: Val.Whole(edit d.Roll(100));
+            },
+            Shape.Content => {
+                let n = edit d.Roll(100);
+                value: Val.Content("s{n}");
+            },
+            Shape.Truth => {
+                value: Val.Truth((edit d.Roll(2)) == 0);
+            },
+            Shape.Real => {
+                value: Val.Real(edit d.Roll(100));
+            },
+            Shape.One(j) => {
+                value: Val.One(Make(edit d, types, j));
+            },
+            Shape.Many(j) => {
+                var all: List<List<Val>> = [];
+                for _ in 0..<edit d.Roll(3) {
+                    edit all.Push(Make(edit d, types, j));
+                }
+                value: Val.Many(all);
+            },
+            Shape.Maybe(j) => {
+                value: Val.Maybe(if (edit d.Roll(2)) == 0 then [Make(edit d, types, j)] else []);
+            },
+            Shape.Held(j) => {
+                value: Val.Held(Make(edit d, types, j));
+            }
+        });
+    }
+    return out;
+}
+
+fn Literal(k: view I64, v: view List<Val>, types: view List<List<Field>>) -> String {
+    var all: List<String> = [];
+    for i in 0..<v.Len() {
+        let j = Inside(types[k][i].shape);
+        edit all.Push(match v[i] {
+            Val.Whole(n) => {
+                value: "{n}";
+            },
+            Val.Content(s) => {
+                value: "\"{s}\"";
+            },
+            Val.Truth(b) => {
+                value: "{b}";
+            },
+            Val.Real(n) => {
+                value: "{n}.0";
+            },
+            Val.One(x) => {
+                value: Literal(j, x, types);
+            },
+            Val.Many(xs) => {
+                value: "[{text.Join(xs.Map(fn [view types, copy j](x: view) { return Literal(j, x, types); }), ", ")}]";
+            },
+            Val.Maybe(xs) => {
+                value: if xs.IsEmpty() then "None" else "Some({Literal(j, xs[0], types)})";
+            },
+            Val.Held(x) => {
+                value: "Shared({Literal(j, x, types)})";
+            }
+        });
+    }
+    return "T{k}({text.Join(all, ", ")})";
+}
+
+// Lo que pasa de una versión a la siguiente. `how`: de qué campo sale cada uno del tipo nuevo; -1, uno nuevo con lo que lleva.
+struct Turn {
+    old: List<List<Field>>;
+    new: List<List<Field>>;
+    how: List<List<I64>>;
+}
+
+extend Turn {
+    // El valor convertido, sin mirar cómo lo hace Nexo.
+    fn Convert(self: view, k: view I64, v: view List<Val>) -> List<Val> {
+        var out: List<Val> = [];
+        for at in 0..<self.how[k].Len() {
+            let i = self.how[k][at];
+            let t = self.new[k][at].shape;
+            if i < 0 {
+                edit out.Push(if t == Shape.Whole then Val.Whole(-5) else if t == Shape.Content then Val.Content("nuevo") else if t == Shape.Truth then Val.Truth(true) else Val.Real(3));
+                continue;
+            }
+            let j = Inside(self.old[k][i].shape);
+            edit out.Push(match v[i] {
+                Val.Whole(n) => {
+                    value: if t == Shape.Real then Val.Real(n) else Val.Whole(n);
+                },
+                Val.One(x) => {
+                    value: Val.One(self.Convert(j, x));
+                },
+                Val.Held(x) => {
+                    value: Val.Held(self.Convert(j, x));
+                },
+                Val.Many(xs) => {
+                    value: Val.Many(self.All(j, xs));
+                },
+                Val.Maybe(xs) => {
+                    value: Val.Maybe(self.All(j, xs));
+                },
+                _ => {
+                    value: v[i];
+                }
+            });
+        }
+        return out;
+    }
+
+    fn All(self: view, k: view I64, xs: view List<List<Val>>) -> List<List<Val>> {
+        var out: List<List<Val>> = [];
+        for x in xs {
+            edit out.Push(self.Convert(k, x));
+        }
+        return out;
+    }
+
+    // El tipo de antes y cómo se pasa al nuevo.
+    fn Upgrade(self: view, k: view I64, touched: view List<Bool>) -> String {
+        let was = text.Join(self.old[k].Map(fn [view touched](f: view) { return "{f.name}: {Written(f.shape, true, touched)};"; }), " ");
+        var before = "";
+        var args: List<String> = [];
+        for at in 0..<self.how[k].Len() {
+            let i = self.how[k][at];
+            let t = self.new[k][at].shape;
+            if i < 0 {
+                edit args.Push(if t == Shape.Whole then "-5" else if t == Shape.Content then "\"nuevo\"" else if t == Shape.Truth then "true" else "3.0");
+                continue;
+            }
+            let n = self.old[k][i].name;
+            let j = Inside(self.old[k][i].shape);
+            let changes = j >= 0 and touched[j];
+            edit args.Push(match self.old[k][i].shape {
+                Shape.Whole => {
+                    value: if t == Shape.Real then "F64(old.{n})" else "old.{n}";
+                },
+                Shape.One(_) => {
+                    value: if changes then "T{j}.Upgrade(old.{n})?" else "old.{n}";
+                },
+                Shape.Many(_) => {
+                    if changes {
+                        edit before.Append("var l{at}: List<T{j}> = []; for x in old.{n} {{ edit l{at}.Push(T{j}.Upgrade(x)?); }} ");
+                    }
+                    value: if changes then "move l{at}" else "old.{n}";
+                },
+                Shape.Maybe(_) => {
+                    if changes {
+                        edit before.Append("var l{at}: Option<T{j}> = None; match old.{n} {{ Some(x) => {{ l{at} = Some(T{j}.Upgrade(x)?); }}, None => {{}} }} ");
+                    }
+                    value: if changes then "move l{at}" else "old.{n}";
+                },
+                _ => {
+                    value: "old.{n}";
+                }
+            });
+        }
+        return "struct T{k}V1 {{ {was} }}\nimpl reload.Upgrade<T{k}V1> for T{k} {{ fn Upgrade(old: view T{k}V1) -> Result<T{k}, String> {contract} {{ {before}return Ok(T{k}({text.Join(args, ", ")})); }} }}\n";
+    }
+}
+
+const kinds: I64 = comptime 5;
+
+fn Source(types: view List<List<Field>>, extra: view String, state: view List<List<Val>>) -> String {
+    var decls = "";
+    for k in 0..<types.Len() {
+        let fields = types[k].Map(fn(f: view) { return "{f.name}: {Written(f.shape, false, [])};"; });
+        edit decls.Append("@derive(Format)\nstruct T{k} {{ {text.Join(fields, " ")} }}\n");
+    }
+    let all = text.Join(state.Map(fn [view types](v: view) { return Literal(kinds - 1, v, types); }), ", ");
+    return Program("{decls}{extra}", "var s: List<T{kinds - 1}> = [{all}];", "for x in s {{ Print(\"{{x}}\"); }} Print(\".\");");
+}
+
+fn Read(p: edit en_marcha.Live) -> List<String> {
+    edit p.Send("x");
+    var all: List<String> = [];
+    while true {
+        let l = edit p.Line();
+        if l == "." {
+            break;
+        }
+        edit all.Push(l);
+    }
+    return all;
+}
+
+// Qué cambia en cada tipo, y cuáles hay que explicar.
+fn Mixed(d: edit Dice, types: view List<List<Field>>, name: view String, explicit: edit List<Bool>) -> Turn {
+    var next: List<List<Field>> = [];
+    var how: List<List<I64>> = [];
+    for k in 0..<kinds {
+        var f = types[k];
+        var c: List<I64> = [];
+        for i in 0..<f.Len() {
+            edit c.Push(i);
+        }
+        let what = edit d.Roll(5);
+        if what == 0 {
+            let i = edit d.Roll(c.Len());
+            let a = c[0];
+            c[0] = c[i];
+            c[i] = a;
+            let b = f[0];
+            f[0] = f[i];
+            f[i] = b;
+        } else if what == 1 and c.Len() > 1 {
+            let i = edit d.Roll(c.Len());
+            Drop(edit c.RemoveAt(i));
+            Drop(edit f.RemoveAt(i));
+        } else if what == 2 {
+            let i = edit d.Roll(c.Len() + 1);
+            let t = edit d.Roll(4);
+            edit c.Insert(i, -1);
+            edit f.Insert(i, Field(name, if t == 0 then Shape.Whole else if t == 1 then Shape.Content else if t == 2 then Shape.Truth else Shape.Real));
+            explicit[k] = true;
+        } else if what == 3 {
+            for i in 0..<f.Len() {
+                if f[i].shape == Shape.Whole {
+                    f[i].shape = Shape.Real;
+                    explicit[k] = true;
+                    break;
+                }
+            }
+        }
+        edit next.Push(f);
+        edit how.Push(c);
+    }
+    return Turn(types, next, how);
+}
+
+// ¿Lleva dentro algo compartido que cambia?
+fn Holds(types: view List<List<Field>>, k: view I64, touched: view List<Bool>) -> Bool {
+    for f in types[k] {
+        let i = Inside(f.shape);
+        if i >= 0 and ((f.shape == Shape.Held(i) and touched[i]) or Holds(types, i, touched)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn FirstTypes(d: edit Dice) -> List<List<Field>> {
+    var types: List<List<Field>> = [];
+    for k in 0..<kinds {
+        var fields: List<Field> = [];
+        for i in 0..<1 + (edit d.Roll(4)) {
+            let what = edit d.Roll(if k == 0 then 4 else 9);
+            let j = if what > 3 then edit d.Roll(k) else 0;
+            edit fields.Push(Field("f{i}", if what == 0 then Shape.Whole else if what == 1 then Shape.Content else if what == 2 then Shape.Truth else if what == 3 then Shape.Real else if what < 6 then Shape.One(j) else if what == 6 then Shape.Many(j) else if what == 7 then Shape.Maybe(j) else Shape.Held(j)));
+        }
+        edit types.Push(fields);
+    }
+    return types;
+}
+
+@test(timeout: 900)
+fn TestLosTiposAlAzarSonComoEmpezarDeNuevo() {
+    let seed = ayuda.Number("NEXO_SEMILLA", 1);
+    var done = 0;
+    for engine in en_marcha.Engines {
+        var d = Dice(U64(seed).WrappingMul(11400714819323198485).BitOr(1));
+        for round in 0..<6 {
+            var types = FirstTypes(edit d);
+            var state: List<List<Val>> = [];
+            for _ in 0..<3 {
+                edit state.Push(Make(edit d, types, kinds - 1));
+            }
+            let dir = "{test.TempDir()}/{engine}{round}";
+            var p = en_marcha.Start(dir, Source(types, "", state), engine);
+            Drop(Read(edit p));
+            for step in 0..<3 {
+                var explicit = [false, false, false, false, false];
+                let turn = Mixed(edit d, types, "n{round}{step}", edit explicit);
+                var touched: List<Bool> = [];
+                for k in 0..<kinds {
+                    var any = turn.new[k] != types[k];
+                    for f in types[k] {
+                        let i = Inside(f.shape);
+                        any = any or (i >= 0 and touched[i]);
+                    }
+                    edit touched.Push(any);
+                }
+                if not touched[kinds - 1] {
+                    continue;
+                }
+                // Con uno explícito, los que lleva dentro también; y lo compartido que cambia no puede ir dentro de uno explícito.
+                var fits = true;
+                for back in 0..<kinds {
+                    let k = kinds - 1 - back;
+                    if explicit[k] and touched[k] {
+                        for f in types[k] {
+                            let i = Inside(f.shape);
+                            if i >= 0 and touched[i] {
+                                explicit[i] = true;
+                            }
+                        }
+                    }
+                }
+                var extra = "";
+                for k in 0..<kinds {
+                    fits = fits and not (explicit[k] and Holds(types, k, touched));
+                    if touched[k] and explicit[k] {
+                        edit extra.Append(turn.Upgrade(k, touched));
+                    }
+                }
+                if not fits {
+                    continue;
+                }
+                state = state.Map(fn [view turn](v: view) { return turn.Convert(kinds - 1, v); });
+                types = turn.new;
+                let src = Source(types, extra, state);
+                let s = edit p.Change(src);
+                test.Check(s.StartsWith("{{\"reload\":\"applied\""), "semilla {seed}, {round}.{step}: {s}\n{src}");
+                Drop(Read(edit p));
+                var clean = en_marcha.Start("{dir}/limpio{step}", src, engine);
+                let a = Read(edit p);
+                let b = Read(edit clean);
+                test.Check(a == b, "semilla {seed}, {round}.{step}: {a}\n{b}\n{src}");
+                Drop(edit clean.End());
+                done += 1;
+            }
+            Drop(edit p.End());
+        }
+    }
+    test.Check(done > 8, "{done}");
+}

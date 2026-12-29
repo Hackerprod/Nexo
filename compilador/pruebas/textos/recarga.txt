@@ -1,0 +1,567 @@
+=== bucle
+>>> programa
+use std.console;
+const greeting: String = comptime "hola";
+const steps: List<I64> = comptime [1, 2, 3];
+struct Point { x: I64; y: I64; }
+fn Step(n: view I64) -> I64 with no_io, no_block, no_suspend, no_alloc { return n + 1; }
+fn Main() {
+    var n = 0;
+    var seen: List<String> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                n = Step(n);
+                edit seen.Push(line);
+                Print("{greeting} {n} {seen.Len()} {steps[0]}");
+            }
+            _ => { break; }
+        }
+    }
+    Print("fin {n} {seen.Len()}");
+}
+>>> di a
+>>> oye hola 1 1 1
+>>> cambia
+"hola"
+>>> por
+"adiós"
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye adiós 3 3 1
+>>> cambia
+comptime [1, 2, 3]
+>>> por
+comptime [7]
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye adiós 5 5 7
+>>> cambia
+Print("{greeting}
+>>> por
+let more = Twice(n); let text = "<{more}>"; for s in seen { if s == "zz" { Print("nunca"); } } Print("{text}{greeting}
+>>> aviso invalid | NX-E0101
+>>> cambia
+fn Main
+>>> por
+fn Twice(n: view I64) -> I64 { return n * 2; }
+fn Main
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye <14>adiós 7 7 7
+>>> cambia
+var n = 0;
+>>> por
+var n = 0; let extra = "e";
+>>> aviso applied
+>>> sigue
+>>> cambia
+Print("{text}
+>>> por
+Print("{extra}{text}
+>>> aviso applied
+>>> sigue
+>>> luego kept | `extra`
+>>> di a
+>>> oye <20>adiós 10 10 7
+>>> cambia
+Print("{extra}{text}
+>>> por
+Print("[]{text}
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye []<24>adiós 12 12 7
+>>> fin
+>>> oye fin 12 12
+=== rechazos
+>>> programa
+use std.console;
+const greeting: String = comptime "hola";
+const steps: List<I64> = comptime [1, 2, 3];
+struct Point { x: I64; y: I64; }
+fn Step(n: view I64) -> I64 with no_io, no_block, no_suspend, no_alloc { return n + 1; }
+fn Main() {
+    var n = 0;
+    var seen: List<String> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                n = Step(n);
+                edit seen.Push(line);
+                Print("{greeting} {n} {seen.Len()} {steps[0]}");
+            }
+            _ => { break; }
+        }
+    }
+    Print("fin {n} {seen.Len()}");
+}
+>>> di a
+>>> oye hola 1 1 1
+>>> cambia
+fn Step(n: view I64)
+>>> por
+fn Step(n: view I64, by: view I64 = 1)
+>>> aviso restart | "cause":"signature_changed" | "changed_fields":["signature"]
+>>> vuelve
+>>> cambia
+no_suspend, no_alloc
+>>> por
+no_suspend
+>>> aviso restart | "cause":"contracts_changed"
+>>> vuelve
+>>> cambia
+y: I64;
+>>> por
+y: I64; z: I64;
+>>> aviso unchanged
+>>> cambia
+y: I64; z: I64;
+>>> por
+y: I64;
+>>> aviso unchanged
+>>> cambia
+struct Point { x: I64; y: I64; }
+>>> por
+
+>>> aviso restart | "cause":"declaration_removed"
+>>> vuelve
+>>> cambia
+greeting: String = comptime "hola"
+>>> por
+greeting: I64 = comptime 5
+>>> aviso restart | "cause":"signature_changed"
+>>> vuelve
+>>> cambia
+fn Main
+>>> por
+trait Named { fn Name(self: view) -> String; }
+fn Main
+>>> aviso restart | "cause":"trait_reload_unsupported"
+>>> vuelve
+>>> cambia
+n + 1;
+>>> por
+n + "a";
+>>> aviso invalid | NX-E0102
+>>> vuelve
+>>> cambia
+n + 1;
+>>> por
+"{n}".Len();
+>>> aviso invalid | NX-E1402
+>>> di a
+>>> oye hola 2 2 1
+>>> vuelve
+>>> cambia
+n + 1;
+>>> por
+n + 2;
+>>> aviso applied
+>>> sigue
+>>> fin
+>>> oye fin … 3
+=== tareas
+>>> programa
+use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "a{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(1000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
+        await Serve();
+        r.RequestCancel(bell);
+    }
+}
+fn Main() { task.Run(Both()); }
+>>> di x
+>>> oye a1 guardado x
+>>> cambia
+"a{n}"
+>>> por
+"b{n}"
+>>> aviso applied
+>>> sigue
+>>> di x
+>>> oye b… guardado x
+>>> cambia
+{held} {line}"
+>>> por
+{held}, {line}"
+>>> aviso applied
+>>> sigue
+>>> di x
+>>> oye b… guardado, x
+>>> cambia
+return n; }
+async
+>>> por
+return n + 1000; }
+async
+>>> aviso applied
+>>> sigue
+>>> di x
+>>> oye b10… guardado, x
+>>> cambia
+Sleep(1000000)
+>>> por
+Sleep(2000000)
+>>> aviso applied
+>>> sigue
+>>> cambia
+"b{n}"
+>>> por
+"c{n}"
+>>> aviso applied
+>>> sigue
+>>> di x
+>>> oye c10… guardado, x
+>>> cambia
+fn Main
+>>> por
+// nada
+fn Main
+>>> aviso unchanged
+>>> fin
+>>> oye fin true
+=== prestamos
+>>> programa
+use std.console;
+use std.net;
+struct Log { text: String; n: I64; }
+fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
+fn Double(x: view I64) -> I64 { return x * 2; }
+gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+fn Loop(log: edit Log, items: edit List<I64>) -> Result<I64, I64> {
+    var s: Slice<I64> = edit items[0..<2];
+    let door = net.Listen("127.0.0.1:0")?;
+    let port = door.Port();
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                log.n = log.n + 1;
+                s[0] = s[0] + 1;
+                Print("{Shown(log)} {s[0]} {Double(s[1])} {door.Port() == port}");
+            }
+            _ => { break; }
+        }
+    }
+    return Ok(s[0]);
+}
+fn Main() -> Result<(), I64> {
+    var log = Log("n", 0);
+    var items = [10, 20, 30];
+    let r = Loop(edit log, edit items)?;
+    Print("fin {r - 10 == log.n} {items[0] == r}");
+    return Ok(());
+}
+>>> di x
+>>> oye n1 11 40 true
+>>> cambia
+x * 2
+>>> por
+x * 3
+>>> aviso applied
+>>> sigue
+>>> di x
+>>> oye n3 13 60 true
+>>> cambia
+{Shown(log)} {s[0]}
+>>> por
+{Shown(log)}, {s[0]}
+>>> aviso applied
+>>> sigue
+>>> cambia
+s[0] = s[0] + 1;
+>>> por
+let old = s[0]; s[0] = old + 1;
+>>> aviso applied
+>>> sigue
+>>> di x
+>>> oye n6, 16 60 true
+>>> cambia
+{door.Port() == port}
+>>> por
+true
+>>> aviso applied
+>>> cambia
+    let door = net.Listen("127.0.0.1:0")?;
+    let port = door.Port();
+
+>>> por
+
+>>> aviso applied
+>>> sigue
+>>> luego kept | `door`
+>>> fin
+>>> oye fin true true
+=== hilos
+>>> programa
+use std.console;
+use std.task;
+async fn Part(from: move I64) -> I64 {
+    var sum = 0;
+    for i in from..<from + 2000 { sum = sum + i % 7; }
+    return sum;
+}
+async fn All() -> I64 {
+    var sum = 0;
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<I64>> = [];
+        for i in 0..<8 { edit hands.Push(r.Spawn(Part(i * 2000))); }
+        for x in await task.All(move hands) { match x { Completed(n) => { sum = sum + n; }, Cancelled => {} } }
+    }
+    return sum;
+}
+fn Main() {
+    while true { match console.ReadLine() { Ok(Some(line)) => { Print("{task.Run(All())}"); }, _ => { return; } } }
+}
+>>> di x
+>>> oye 47995
+>>> cambia
+i % 7
+>>> por
+i % 5
+>>> aviso applied
+>>> sigue
+>>> di x
+>>> oye 32000
+>>> fin
+=== cancelar
+>>> programa
+use std.console;
+use std.task;
+struct Door { name: String; }
+impl Resource for Door { fn Close(self: edit) { Print("cierra {self.name}"); } }
+async fn Held(n: move I64) {
+    let first = "uno {n}";
+    let door = Door("puerta {n}");
+    await task.Sleep(1000000);
+    Print("{first} {door.name}");
+}
+async fn All() {
+    var turn = 0;
+    Print("listo");
+    while true {
+        match console.ReadLine() { Ok(Some(line)) => {
+            turn = turn + 1;
+            region r(capacity: 0) {
+                let h = r.Spawn(Held(turn));
+                await task.Sleep(1);
+                match console.ReadLine() { Ok(Some(x)) => { Print("dentro {x}"); }, _ => {} }
+                r.RequestCancel(h);
+            }
+            Print("fuera {line}");
+        }, _ => { break; } }
+    }
+}
+fn Main() { task.Run(All()); }
+>>> di a
+>>> oye listo
+>>> cambia
+let first = "uno {n}";
+    let door
+>>> por
+let list = [n, n]; let more = 1.5; let door
+>>> aviso invalid | NX-E0101
+>>> cambia
+Print("{first} {door.name}")
+>>> por
+Print("{list} {more} {door.name}")
+>>> aviso applied
+>>> di b
+>>> oye dentro b
+>>> oye cierra puerta 1
+>>> oye fuera a
+>>> di a
+>>> di b
+>>> oye dentro b
+>>> oye cierra puerta 2
+>>> oye fuera a
+>>> fin
+=== closures
+>>> programa
+use std.console;
+use std.task;
+struct Door { name: String; }
+impl Resource for Door { fn Close(self: edit) { Print("cierra {self.name}"); } }
+fn Say(s: view String) { Print("dice {s}"); }
+async fn All() {
+    Print("listo");
+    while true {
+        match console.ReadLine() { Ok(Some(line)) => {
+            region r(capacity: 0) {
+                let door = Door("puerta {line}");
+                let words = [line, "otra"];
+                let one = r.Spawn((async fn [move door]() { await task.Sleep(1000000); Print(door.name); })());
+                let two = r.Spawn((async fn [copy line, move words](n: view I64) { var all = [n]; while true { edit all.Push(all.Len()); await task.Sleep(1000000); Print("{line} {words} {all}"); } })(3));
+                let three = r.Spawn((async fn [copy line]() { while true { match console.ReadLine() { Ok(Some(x)) => { Say("{line}{x}"); if x == "z" { return; } }, _ => { return; } } } })());
+                match await move three { _ => {} }
+                r.RequestCancel(one);
+                r.RequestCancel(two);
+            }
+            Print("fuera {line}");
+        }, _ => { break; } }
+    }
+}
+fn Main() { task.Run(All()); }
+>>> di a
+>>> oye listo
+>>> di b
+>>> oye dice ab
+>>> cambia
+"dice {s}"
+>>> por
+"repite {s}"
+>>> aviso applied
+>>> sigue
+>>> di c
+>>> oye repite ac
+>>> cambia
+Say("{line}{x}")
+>>> por
+Say("{line}-{x}")
+>>> aviso applied
+>>> sigue
+>>> di z
+>>> oye repite a-z
+>>> oye cierra puerta a
+>>> oye fuera a
+>>> fin
+=== funciones
+>>> solo exe
+>>> programa
+use std.console;
+use std.fs;
+use std.math;
+use std.task;
+const greeting: String = comptime "hola";
+const steps: List<I64> = comptime [1, 2, 3];
+struct Point { x: I64; y: I64; }
+fn Step(n: view I64) -> I64 with no_io, no_block, no_suspend, no_alloc { return n + 1; }
+fn Main() {
+    var n = 0;
+    var seen: List<String> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                n = Step(n);
+                edit seen.Push(line);
+                Print("{greeting} {n} {seen.Len()} {steps[0]}");
+            }
+            _ => { break; }
+        }
+    }
+    Print("fin {n} {seen.Len()}");
+}
+>>> archivo dato.txt
+leído
+>>> di a
+>>> oye hola 1 1 1
+>>> cambia
+n = Step(n);
+>>> por
+n = Step(n); match fs.ReadText("dato.txt") { Ok(t) => { Print("{t.Trim()} {math.Sqrt(2.25)} {line.ToUpper()}"); }, Err(e) => { Print("error {e}"); } }
+>>> aviso applied
+>>> sigue
+>>> di ñu
+>>> oye leído 1.5 ÑU
+>>> oye hola …
+>>> cambia
+n + 1;
+>>> por
+n + 1; }
+async fn Wait() { await task.Sleep(1); }
+fn Other() { task.Run(Wait());
+>>> aviso applied
+>>> cambia
+edit seen.Push(line);
+>>> por
+edit seen.Push(line); Other();
+>>> aviso restart | task_
+>>> di b
+>>> oye leído 1.5 B
+>>> oye hola …
+>>> fin
+>>> oye fin …
+=== libreria
+>>> programa
+use std.console;
+@link("cuenta.c") unsafe mod lib;
+fn Main() {
+    let extra = 5;
+    lib.Avisa(fn [copy extra](x: view I32) { Print("aviso {x} {extra}"); });
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { lib.Llama(); Print("n {lib.Suma(1)} {line}"); }
+            _ => { break; }
+        }
+    }
+}
+>>> archivo lib.n
+@extern("suma") pub fn Suma(x: view I32) -> I32 with unrestricted;
+@extern("llama") pub fn Llama() with unrestricted;
+@extern("avisa") pub fn Avisa<F: CallMut(view I32) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(f: move F) with unrestricted;
+>>> archivo cuenta.c
+static int n; static void (*f)(int, void*); static void* u;
+int suma(int x) { return n += x; }
+int resta(int x) { return n -= x; }
+void avisa(void (*g)(int, void*), void* v) { f = g; u = v; }
+void llama(void) { if (f) f(n, u); }
+>>> di a
+>>> oye aviso 0 5
+>>> oye n 1 a
+>>> cambia
+"n {
+>>> por
+"m {
+>>> aviso applied
+>>> di b
+>>> oye aviso 1 5
+>>> oye n 2 b
+>>> di c
+>>> oye aviso 2 5
+>>> oye m 3 c
+>>> cambia
+"aviso {x}
+>>> por
+"dice {x + 1}
+>>> aviso applied
+>>> di d
+>>> oye dice 4 5
+>>> oye m 4 d
+>>> archivo lib.n
+@extern("suma") pub fn Suma(x: view I32) -> I32 with unrestricted;
+@extern("llama") pub fn Llama() with unrestricted;
+@extern("avisa") pub fn Avisa<F: CallMut(view I32) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(f: move F) with unrestricted;
+@extern("resta") pub fn Resta(x: view I32) -> I32 with unrestricted;
+>>> cambia
+lib.Suma(1)
+>>> por
+lib.Resta(1)
+>>> aviso restart | resta
+>>> di e
+>>> oye dice 5 5
+>>> oye m 5 e
+>>> fin
