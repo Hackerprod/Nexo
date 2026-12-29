@@ -169,7 +169,7 @@ static void nx_hot_cold(void* now) { (void)now; }
 /* Carga una biblioteca y pone lo suyo en su sitio. Da lo que se contesta a `nexo`: `a` y cuántos valores ha convertido, `e` y el fallo, `y` y por qué
    todavía no, o `n` y qué valor no se puede convertir. Se puede volver a intentar con la misma. */
 static const char* nx_hot_load(const char* path) {
-  static char bad[1024]; static nx_hot_host me; 
+  static char bad[1024]; static nx_hot_host me; static nx_hot_still* stills; 
   const nx_hot_gen* (*start)(const nx_hot_host*); const nx_hot_gen* g; int i; void* lib;
   if (nx_hot_n == NX_HOT_PARTS) return "e van demasiados cambios";
 #ifdef _WIN32
@@ -191,7 +191,7 @@ static const char* nx_hot_load(const char* path) {
     for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) { was[n++] = nx_hot_parts[i].slots[k]->way; NX_SHOW(nx_hot_parts[i].slots[k]->way, nx_hot_park); }
     nx_hot_fence();
     for (t = 0; t < 150 && !nx_hot_quiet(); t++) nx_hot_nap(200);
-    if (t < 150) { nx_hot_live all; all.seats = nx_hot_room.first; all.parts = nx_hot_parts; all.n = nx_hot_n; all.tasks = nx_hot_tasks; all.shell = nx_hot_inside; all.later = nx_hot_later; said = g->alive(&all); }
+    if (t < 150) { nx_hot_live all; all.seats = nx_hot_room.first; all.parts = nx_hot_parts; all.n = nx_hot_n; all.tasks = nx_hot_tasks; all.shell = nx_hot_inside; all.later = nx_hot_later; all.still = &stills; said = g->alive(&all); }
     for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) { NX_SHOW(nx_hot_parts[i].slots[k]->way, was[n]); n++; }
     if (*said == 'a') nx_hot_put(g);
     nx_hot_fence(); NX_SHOW(nx_hot_stop, nx_hot_ends ? 2 : 0); free(was);

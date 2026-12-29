@@ -64,7 +64,9 @@ typedef struct { int slot; void *run, *drop; } nx_hot_run;
 #define NX_SLOT_(f) f##_h
 typedef struct { nx_hot_slot* const* slots; const nx_hot_run* runs; } nx_hot_part;
 /* Con todos los hilos parados: lo que hay en marcha. `tasks` da los trabajos de todas las tareas. */
-typedef struct { nx_hot_seat* seats; const nx_hot_part* parts; int n; void (*tasks)(void (*each)(void*)); void* (*shell)(void*); void (*later)(void (*)(void)); } nx_hot_live;
+typedef struct { nx_hot_seat* seats; const nx_hot_part* parts; int n; void (*tasks)(void (*each)(void*)); void* (*shell)(void*); void (*later)(void (*)(void)); struct nx_hot_still** still; } nx_hot_live;
+/* Una copia de lo que alguien miraba de una constante cuando cambió su tipo. */
+typedef struct nx_hot_still { struct nx_hot_still* next; long long n; } nx_hot_still;
 /* `alive`: pone los valores vivos como los quiere lo nuevo. Da lo que se contesta a `nexo`, y si empieza por `a`, ya está hecho. */
 typedef struct { const char* const* files; nx_hot_part part; const nx_hot_link* links; void* const* ends; int n; const char* (*alive)(const nx_hot_live*); } nx_hot_gen;
 #endif

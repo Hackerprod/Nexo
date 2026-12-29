@@ -5,6 +5,21 @@
    piden. Si algo no va, se tira lo construido y el programa sigue como estaba. Lo segundo ya no puede fallar: lo que apuntaba a los valores viejos pasa a
    apuntar a los nuevos, y cada función a medias sigue en la nueva cuando le toque. */
 #include <setjmp.h>
+/* ¿Está en los datos del ejecutable o de lo que trajo un cambio? De un valor, eso solo es una constante: no es de nadie y nadie la suelta. */
+#ifdef __linux__
+#include <link.h>
+static int na_inside(struct dl_phdr_info* d, size_t n, void* at) {
+  int i; (void)n;
+  for (i = 0; i < d->dlpi_phnum; i++) if (d->dlpi_phdr[i].p_type == PT_LOAD && (uintptr_t)at - (d->dlpi_addr + d->dlpi_phdr[i].p_vaddr) < d->dlpi_phdr[i].p_memsz) return 1;
+  return 0;
+}
+static nx_bool na_constant(void* p) { return dl_iterate_phdr(na_inside, p) != 0; }
+#elif defined(_WIN32)
+static nx_bool na_constant(void* p) { MEMORY_BASIC_INFORMATION m; return VirtualQuery(p, &m, sizeof m) && m.Type == MEM_IMAGE; }
+#else
+#include <dlfcn.h>
+static nx_bool na_constant(void* p) { Dl_info i; return dladdr(p, &i) != 0; }
+#endif
 enum { NA_LEAF, NA_LIST, NA_SLICE, NA_ARRAY, NA_STRUCT, NA_ENUM, NA_SHARED, NA_COMMON, NA_HELD, NA_FUTURE, NA_OTHER, NA_STRING, NA_CLOSURE, NA_ID };
 enum { NA_REF = 1, NA_DROP = 2, NA_IDLE = 4 /* nadie lo usa después, pero lo miran */, NA_INTO = 8, NA_PIN = 16, NA_TORN = 32, NA_ALIAS = 64, NA_LATE = 128 /* hay que cerrarlo */ };
 /* Una parte de un valor: dónde está y dónde estará; -1, en ninguna parte. `t`: su tipo en `na_types`, o -1 si no lleva nada. */
@@ -44,15 +59,15 @@ static void** na_put(na_map* m, void* k, void* v) {
   i = na_spot(m, k); if (!m->k[i]) { m->k[i] = k; m->n++; } m->v[i] = v; return m->v + i;
 }
 
-typedef struct { void** slot; int t, flags; nx_i64 n; } na_loan;
+typedef struct { void** slot; int t, flags; nx_i64 n; void* now; /* si es de una constante */ } na_loan;
 typedef struct { char *old, *now; nx_i64 size; int t; } na_move; /* `t` -1: un trozo que va entero */
 typedef struct { char* p; nx_i64 n; } na_range;
 typedef struct { void (*drop)(void*); void* p; nx_bool own; } na_end;
 typedef struct { nx_hot_call* q; nx_future* f; const na_point* at; void** now; void** z; void* s; } na_frame;
 static struct {
   const nx_hot_live* live;
-  na_vec want, loans, moves, dead, fresh, freed, ends, late, made, zero, frames, queue, stack, targets; na_map seen, shares, counted, busy;
-  nx_i64 count; nx_bool ups; char said[900];
+  na_vec want, loans, moves, dead, fresh, freed, ends, late, made, zero, frames, queue, stack, targets, stills; na_map seen, shares, counted, busy;
+  nx_i64 count; nx_bool ups, still; /* lo que se copia es de una constante: lo viejo se queda */ char said[900];
 } na;
 static jmp_buf na_out;
 
@@ -76,8 +91,12 @@ static nx_bool na_refused(const nx_str* s) {
 }
 
 /* ---- Mirar ---- */
-static void* na_new(nx_i64 size) { void* p = nx_zalloc((size_t)size + 1); *NA_PUSH(na.fresh, void*) = p; return p; }
-static void na_loan_at(void** slot, int t, nx_i64 n, int flags) { na_loan* l = NA_PUSH(na.loans, na_loan); l->slot = slot; l->t = t; l->n = n; l->flags = flags; }
+static void* na_new(nx_i64 size) {
+  void* p;
+  if (na.still) { nx_hot_still* s = (nx_hot_still*)nx_zalloc((size_t)size + 1 + sizeof(nx_hot_still)); s->n = size; *NA_PUSH(na.fresh, void*) = s; *NA_PUSH(na.stills, void*) = s; return s + 1; }
+  p = nx_zalloc((size_t)size + 1); *NA_PUSH(na.fresh, void*) = p; return p;
+}
+static void na_loan_at(void** slot, int t, nx_i64 n, int flags) { na_loan* l = NA_PUSH(na.loans, na_loan); l->slot = slot; l->t = t; l->n = n; l->flags = flags; l->now = 0; }
 static void na_want(void* p) { *NA_PUSH(na.want, char*) = (char*)p; }
 static int na_order(const void* a, const void* b) { const char *x = *(char* const*)a, *y = *(char* const*)b; return x < y ? -1 : x > y; }
 /* ¿Apunta alguien ahí dentro? */
@@ -149,8 +168,8 @@ static nx_bool na_empty(int t, const char* p) {
 }
 
 /* ---- Hacer los nuevos ---- */
-static void na_moved(char* old, char* now, nx_i64 size, int t) { na_move* m; if (!na_wanted(old, t < 0 ? size : 1)) return; m = NA_PUSH(na.moves, na_move); m->old = old; m->now = now; m->size = size; m->t = t; }
-static void na_end_with(void (*drop)(void*), void* p, na_vec* list, nx_bool own) { na_end* e; if (!drop) return; e = (na_end*)na_push(list, sizeof(na_end)); e->drop = drop; e->p = p; e->own = own; }
+static void na_moved(char* old, char* now, nx_i64 size, int t) { na_move* m; if (na.still || !na_wanted(old, t < 0 ? size : 1)) return; m = NA_PUSH(na.moves, na_move); m->old = old; m->now = now; m->size = size; m->t = t; }
+static void na_end_with(void (*drop)(void*), void* p, na_vec* list, nx_bool own) { na_end* e; if (!drop || (na.still && list != &na.made)) return; e = (na_end*)na_push(list, sizeof(na_end)); e->drop = drop; e->p = p; e->own = own; }
 /* Los punteros de algo que se ha copiado entero a `p`. */
 static void na_slots(int t, char* p) {
   const na_type* d; int i; nx_i64 k;
@@ -204,16 +223,18 @@ static void na_turn(int t, char* p, char* to, nx_i64 size) {
     if (l->n) m->p = (uint8_t*)na_new(l->n * e->nsize);
     m->n = m->c = l->n;
     for (k = 0; k < l->n; k++) na_turn(d->elem, (char*)l->p + k * e->size, (char*)m->p + k * e->nsize, e->size);
-    *NA_PUSH(na.freed, void*) = l->p; return; }
+    if (!na.still) *NA_PUSH(na.freed, void*) = l->p;
+    return; }
   case NA_ARRAY: for (k = 0; k < d->n; k++) na_turn(d->elem, p + k * na_types[d->elem].size, to + k * na_types[d->elem].nsize, na_types[d->elem].size); return;
   case NA_SLICE: memcpy(to, p, (size_t)size); na_slots(t, to); return;
   case NA_STRUCT: case NA_CLOSURE: case NA_ENUM: {
     int from = d->from, n = d->parts;
     if (d->up) {
       na_range* r;
-      na_name = d->name; na.ups = 1; na.count++;
+      na_name = d->name; na.ups = 1; na.count += !na.still;
       if (!d->up(p, to)) na_yet("");
       na_end_with(d->undo, to, &na.made, 0); na_end_with(d->drop, p, &na.ends, 0);
+      if (na.still) return;
       if (na_wanted(p, d->size)) { r = NA_PUSH(na.dead, na_range); r->p = p; r->n = d->size; }
       if (na.want.n) na_inner(t, p);
       return;
@@ -221,11 +242,11 @@ static void na_turn(int t, char* p, char* to, nx_i64 size) {
     if (d->vivo) to[0] = p[0];
     if (d->kind == NA_ENUM) {
       const na_variant* v; nx_i64 g = na_tag(d, p), h; uint32_t w;
-      if (g >= d->parts) h = g; else { v = na_variants + d->from + g; if (v->bad) na_never(d, v->bad); h = v->tag; if (h != g) na.count++; }
+      if (g >= d->parts) h = g; else { v = na_variants + d->from + g; if (v->bad) na_never(d, v->bad); h = v->tag; if (h != g) na.count += !na.still; }
       if (d->noff < 0) { w = (uint32_t)h; memcpy(to + ~d->noff, &w, 4); } else to[d->noff] = (char)h;
       if (g >= d->parts) return;
       from = v->from; n = v->n;
-    } else if (d->counts) na.count++;
+    } else if (d->counts) na.count += !na.still;
     for (i = from; i < from + n; i++) {
       const na_part* x = na_parts + i;
       if (x->flags & NA_REF) { void** r = (void**)(void*)(to + x->to); *r = *(void**)(void*)(p + x->off); if (*r) na_loan_at(r, x->t, 1, 0); }
@@ -233,6 +254,7 @@ static void na_turn(int t, char* p, char* to, nx_i64 size) {
       else {
         /* Sobra. */
         char* q = p + x->off; na_range* r;
+        if (na.still) continue;
         if (na_wanted(q, x->size)) { r = NA_PUSH(na.dead, na_range); r->p = q; r->n = x->size; }
         if (na.want.n) na_inner(x->t, q);
         if (x->flags & NA_DROP) na_strip(x->t, q);
@@ -317,7 +339,7 @@ static void na_rest(void* v) {
 }
 
 static void na_clean(void) {
-  na_vec* all[] = {&na.want, &na.loans, &na.moves, &na.dead, &na.fresh, &na.freed, &na.ends, &na.made, &na.zero, &na.frames, &na.queue, &na.stack, &na.targets}; na_map* maps[] = {&na.seen, &na.shares, &na.counted, &na.busy}; size_t i;
+  na_vec* all[] = {&na.want, &na.loans, &na.moves, &na.dead, &na.fresh, &na.freed, &na.ends, &na.made, &na.zero, &na.frames, &na.queue, &na.stack, &na.targets, &na.stills}; na_map* maps[] = {&na.seen, &na.shares, &na.counted, &na.busy}; size_t i;
   for (i = 0; i < sizeof all / sizeof *all; i++) nx_free(all[i]->p);
   for (i = 0; i < sizeof maps / sizeof *maps; i++) { nx_free(maps[i]->k); nx_free(maps[i]->v); }
   nx_free(na_slots_by); nx_free(na_runs_by); nx_free(na_drops_by); na_slots_by = na_runs_by = na_drops_by = 0;
@@ -329,6 +351,7 @@ static int na_moves_by(const void* a, const void* b) { const na_move *x = (const
 /* A dónde ha ido lo que está en `p`. Donde estaba, si no se ha movido. */
 static void* na_now(char* p, const na_loan* l) {
   size_t a = 0, b = na.moves.n, i; nx_bool touched = l->t >= 0 && na_types[l->t].touched;
+  if (l->now) return l->now;
   while (a < b) { size_t m = (a + b) / 2; if (NA_AT(na.moves, na_move, m)->old <= p) a = m + 1; else b = m; }
   if (touched) {
     for (i = a; i-- > 0 && NA_AT(na.moves, na_move, i)->old == p;) if (NA_AT(na.moves, na_move, i)->t == l->t) return NA_AT(na.moves, na_move, i)->now;
@@ -339,13 +362,31 @@ static void* na_now(char* p, const na_loan* l) {
   return p;
 }
 
+/* Lo que alguien está mirando de una constante. Lo nuevo trae la suya, pero quien está a medias sigue con lo que miraba: una copia, ya convertida, que
+   se queda para siempre, como la constante. */
+static nx_bool na_of_constant(char* p) {
+  const nx_hot_still* s;
+  for (s = *na.live->still; s; s = s->next) if (p >= (const char*)(s + 1) && p < (const char*)(s + 1) + s->n) return 1;
+  return na_constant(p);
+}
+static void na_constants(void) {
+  size_t i; nx_i64 k;
+  na.still = 1;
+  for (i = 0; i < na.loans.n; i++) {
+    na_loan* l = NA_AT(na.loans, na_loan, i); const na_type* d = l->t < 0 ? 0 : na_types + l->t; char *p = (char*)*l->slot, *to;
+    if (!d || !d->touched || !na_of_constant(p)) continue;
+    to = (char*)na_new(l->n * d->nsize);
+    for (k = 0; k < l->n; k++) na_turn(l->t, p + k * d->size, to + k * d->nsize, d->size);
+    l->now = to;
+  }
+  na.still = 0;
+}
 static const char* na_change(const nx_hot_live* live) {
   nx_hot_seat* t; size_t i; char* limit = nx_stack_limit; void* ret = 0;
   memset(&na, 0, sizeof na); na.live = live;
   nx_stack_limit = nx_sp() - ((size_t)400 << 10);
   if (setjmp(na_out)) {
     for (i = na.made.n; i-- > 0;) { na_end* e = NA_AT(na.made, na_end, i); e->drop(e->p); }
-    nx_free(na.late.p);
     nx_free(na.late.p); for (i = 0; i < na.fresh.n; i++) nx_free(*NA_AT(na.fresh, void*, i));
     na_clean(); nx_stack_limit = limit; nx_catch = 0; return na.said;
   }
@@ -407,6 +448,7 @@ static const char* na_change(const nx_hot_live* live) {
     if (c && at->calm && (bad = at->calm(where)) != 0) na_yet(bad);
     *NA_AT(na.targets, void*, na.targets.n - 2) = z; *NA_AT(na.targets, void*, na.targets.n - 1) = cell;
   }
+  na_constants();
   for (i = 0; i < na.frames.n; i++) { const na_point* at = NA_AT(na.frames, na_frame, i)->at; if (at && at->busy && na.ups) na_yet("hay a medias una cuenta que puede mirar dentro de uno de sus valores"); }
   for (i = 0; i < na.shares.c; i++) if (na.shares.k[i]) { nx_i64 rc; memcpy(&rc, na.shares.k[i], sizeof rc); if ((nx_i64)(intptr_t)*na_get(&na.counted, na.shares.k[i]) != rc) na_yet("un valor compartido lo tiene también alguien que no se conoce"); }
   if (na.moves.n) qsort(na.moves.p, na.moves.n, sizeof(na_move), na_moves_by);
@@ -414,6 +456,7 @@ static const char* na_change(const nx_hot_live* live) {
   nx_catch = 0;
 
   /* Desde aquí nada falla. */
+  for (i = 0; i < na.stills.n; i++) { nx_hot_still* s = *NA_AT(na.stills, nx_hot_still*, i); s->next = *live->still; *live->still = s; }
   for (i = 0; i < na.loans.n; i++) *NA_AT(na.loans, na_loan, i)->slot = *NA_AT(na.stack, void*, i);
   for (i = 0; i < na.frames.n; i++) {
     const na_frame f = *NA_AT(na.frames, na_frame, i); const na_cross* c = f.at && f.at->cross >= 0 ? na_crosses + f.at->cross : 0; void** z = (void**)*NA_AT(na.targets, void*, 2 * i); void* cell = *NA_AT(na.targets, void*, 2 * i + 1);

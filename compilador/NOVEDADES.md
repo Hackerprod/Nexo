@@ -51,6 +51,9 @@
 **Más rápido, con el mismo programa**
 
 - Un `Map` ya no recalcula ningún hash al crecer, y quitar claves no lo deja más lento.
+- **Leer una constante no la crea**: ya no solo las listas de números y textos, también las de `struct` y `enum`, un `Map`, un `Array` o un `struct` con
+  todo eso dentro. Van hechas en el ejecutable, y `tabla[i].campo` cabe en una función `no_alloc`. Cambiar en marcha el tipo de una constante que alguien
+  está recorriendo también vale.
 - Sacar un elemento de una lista constante de textos ya no construye la lista: devolver uno de 119 no reserva nada.
 - Leer líneas de la consola tarda menos de la mitad en un ejecutable si son cortas, 35 ns en vez de 84, y casi la cuarta parte menos si son de cien letras. La salida
   se muestra al ir a esperar más entrada, y no antes de cada línea: un programa que lee y escribe líneas tarda la tercera parte. Con `nexo run`, lo mismo

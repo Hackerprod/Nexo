@@ -876,8 +876,9 @@ Err(30) 44 255
   `RotateRight`. No hay `&`, `<<` ni `0xFF`. Un `I64` se convierte antes con `U64(n)`. Desplazar tantos bits como tiene el
   número, o más, para el programa; `TryShiftLeft` y `TryShiftRight` dan un error.
 - Una constante se calcula al compilar, y se dice siempre con `comptime`: `const tope: I64 = comptime 100;`. Por eso no
-  puede leer archivos, escribir ni mirar la hora. Leer una lista constante de números o textos, `tabla[i]` o `for x in tabla`,
-  no reserva memoria, y devolver `tabla[i]` tampoco.
+  puede leer archivos, escribir ni mirar la hora. Sus datos van hechos en el ejecutable: una lista, un `Map`, un `struct` o un
+  `enum` constante, con lo que lleve dentro, se lee donde está. `tabla[i].campo`, `for x in tabla` o `mapa.Has("a")` no la vuelven a crear ni reservan
+  memoria. `var mia = tabla;` sí hace una copia, que ya es de quien la pide.
 
 ## Tamaño fijo y vistas
 

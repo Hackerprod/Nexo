@@ -318,7 +318,11 @@ unsafe fn convert(hot: &Hot, plan: &Plan, seats: &mut Seats, enter: &mut dyn FnM
 
     // Los valores nuevos, aparte.
     let ups = std::mem::take(&mut w.ups);
-    let count = ups.len() + w.jobs.len();
+    // Lo que alguien mira de una constante pasa también, pero no es un valor del programa.
+    let mut fixed = vec![];
+    for s in seats.all.iter().flatten() { let m: *mut Machine<'static, 'static> = s.machine.cast(); for v in unsafe { (*m).fixed.values() } { fixed.push((&**v as *const V as usize, size_of::<V>())); inner(v, &mut fixed); } }
+    fixed.sort_unstable();
+    let count = ups.iter().map(|u| u.0).chain(w.jobs.iter().map(|j| match j { Job::Put(at, ..) | Job::Fields(at, ..) | Job::Tag(at, _) => *at })).filter(|at| !within(&fixed, *at as usize)).count();
     // Van antes que lo demás: uno de estos puede estar dentro de uno que cambia de orden, y entonces se mueve.
     let mut jobs = vec![];
     if !ups.is_empty() {

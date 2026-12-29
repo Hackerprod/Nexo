@@ -8,7 +8,7 @@ mod vueltas;
 use live::*;
 use vueltas::*;
 
-both! { many_versions_with_threads many_versions_alone lines_arrive_while_values_change values_are_converted_wherever_they_are simple_changes_need_nothing names_in_a_variant_are_part_of_it a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
+both! { many_versions_with_threads many_versions_alone lines_arrive_while_values_change values_are_converted_wherever_they_are simple_changes_need_nothing names_in_a_variant_are_part_of_it a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected constants_under_a_view resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
 
 /// Un programa con un bucle que lee órdenes: `decls` fuera, `before` antes del bucle y `turn` en cada vuelta, con la orden en `line`.
 fn program(decls: &str, before: &str, turn: &str) -> String {
@@ -220,6 +220,36 @@ fn Campo(s: edit List<I64>) { while true { match Lee() { Some(x) => { if x == \"
     assert!(p.notes.recv_timeout(LONG).unwrap().contains("\"applied\""));
     assert!(out == "102 3" || out == "1102 3" || out == "102 n! 3", "{out}");
     assert_eq!(p.ask("a"), "1102 3");
+    p.end();
+}
+
+/// Una constante no es de nadie. Quien la está recorriendo sigue con lo que miraba, convertido, las veces que haga falta; una copia suya es un valor más.
+#[test]
+fn constants_under_a_view() {
+    let decls = "@derive(Format)
+enum Forma { Punto, Caja(I64, String), Varias(List<Forma>) }
+struct Fila { nombre: String; uno: I64; dos: I64; formas: List<Forma>; }
+const filas: List<Fila> = comptime [Fila(nombre: \"a\", uno: 1, dos: 2, formas: []), Fila(nombre: \"un nombre bastante largo\", uno: 3, dos: 4, formas: [Forma.Punto, Forma.Varias([Forma.Caja(7, \"dentro de una caja\")])])];
+const sola: Fila = comptime Fila(nombre: \"sola\", uno: 8, dos: 9, formas: [Forma.Punto]);
+fn Mira(f: view Fila) -> String { return \"{f.nombre} {f.uno} {f.dos}\"; }
+fn Formas(f: view Fila) -> String { return \"{f.formas}\"; }
+fn Recorre(todas: view Slice<Fila>) { for f in todas { for g in f.formas { while true { match console.ReadLine() { Ok(Some(x)) => { if x == \"sal\" { return; } Print(\"{Mira(f)} {Formas(f)} {g} {Mira(todas[0])}\"); }, _ => { return; } } } } } }";
+    let mut p = Live::start("constantes-vista", &program(decls, "var mia = filas[1];", "if line == \"ve\" { Recorre(filas[0..<2]); } mia.uno += 1; Print(\"{Mira(mia)} {Mira(filas[1])} {Mira(sola)}\");"));
+    assert_eq!(p.ask("a"), "un nombre bastante largo 4 4 un nombre bastante largo 3 4 sola 8 9");
+    p.send("ve");
+    let first = "un nombre bastante largo 3 4 [Forma.Punto, Forma.Varias([Forma.Caja(7, dentro de una caja)])] Forma.Punto a 1 2";
+    assert_eq!(p.ask("a"), first);
+    // Solo cuenta `mia`.
+    p.converts(&[("uno: I64; dos: I64;", "dos: I64; uno: I64;")], 1);
+    assert_eq!(p.ask("a"), first);
+    p.converts(&[("Punto, Caja(I64, String), Varias(List<Forma>)", "Caja(I64, String), Varias(List<Forma>), Punto")], 3);
+    assert_eq!(p.ask("a"), first);
+    p.converts(&[("{ nombre: String; dos: I64; uno: I64; formas: List<Forma>; }", "{ uno: I64; formas: List<Forma>; nombre: String; }"), ("dos: 2, ", ""), ("dos: 4, ", ""), ("dos: 9, ", ""), (" {f.dos}", "")], 1);
+    assert_eq!(p.ask("a"), "un nombre bastante largo 3 [Forma.Punto, Forma.Varias([Forma.Caja(7, dentro de una caja)])] Forma.Punto a 1");
+    assert_eq!(p.ask("sal"), "un nombre bastante largo 5 un nombre bastante largo 3 sola 8");
+    let up = format!("struct FilaV1 {{ uno: I64; formas: List<Forma>; nombre: String; }}\nstruct Fila {{ nombre: String; uno: F64; formas: List<Forma>; }}\nimpl reload.Upgrade<FilaV1> for Fila {{ fn Upgrade(old: view FilaV1) -> Result<Fila, String> {UP} {{ return Ok(Fila(\"{{old.nombre}}!\", F64(old.uno) + 0.5, old.formas)); }} }}");
+    p.converts(&[("struct Fila { uno: I64; formas: List<Forma>; nombre: String; }", &up), ("uno: 1", "uno: 1.0"), ("uno: 3", "uno: 3.0"), ("uno: 8", "uno: 8.0"), ("mia.uno += 1", "mia.uno += 1.0")], 1);
+    assert_eq!(p.ask("a"), "un nombre bastante largo! 6.5 un nombre bastante largo 3.0 sola 8.0");
     p.end();
 }
 

@@ -1184,15 +1184,29 @@ impl<'p, 'h> Machine<'p, 'h> {
             Opnd::Const(Const::Str(_)) => find(|t| matches!(t, TyDef::String)),
         }
     }
+    /// Una constante que se lee donde está: su código solo monta valores, y se monta una vez.
     fn fixed(&mut self, g: F) -> *mut V {
         if !self.fixed.contains_key(&g) {
             let f = &self.p.funcs[g as usize];
-            let (Some(Inst::MakeList(_, items) | Inst::MakeStruct(_, items)), TyDef::List(e) | TyDef::Array(e, _)) = (f.code.first(), self.def(f.ret)) else { unreachable!("constante sin calcular") };
-            let list = items.iter().map(|o| { let Opnd::Const(c) = o else { unreachable!("constante sin calcular") }; self.constant(c, *e) }).collect();
-            self.fixed.insert(g, Box::new(V::A(Box::new(list))));
+            let mut made: Vec<V> = f.locals.iter().map(|_| V::Nil).collect();
+            let ty = |l: L| f.locals[l as usize].ty;
+            for i in &f.code {
+                match i {
+                    Inst::MakeList(l, ops) => { let e = self.field(ty(*l), 0, 0); made[*l as usize] = V::A(Box::new(ops.iter().map(|o| self.piece(&mut made, o, e)).collect())); }
+                    Inst::Push(p, o) => { let e = self.field(ty(p.base), 0, 0); let v = self.piece(&mut made, o, e); if let V::A(items) = &mut made[p.base as usize] { items.push(v); } }
+                    Inst::MakeStruct(l, ops) => {
+                        let parts: Vec<V> = ops.iter().enumerate().map(|(k, o)| { let t = self.field(ty(*l), 0, k); self.piece(&mut made, o, t) }).collect();
+                        made[*l as usize] = if let TyDef::Array(..) = self.def(ty(*l)) { V::A(Box::new(parts)) } else { V::G(parts.into()) };
+                    }
+                    Inst::MakeEnum(l, v, ops) => made[*l as usize] = V::E(*v, ops.iter().enumerate().map(|(k, o)| { let t = self.field(ty(*l), *v, k); self.piece(&mut made, o, t) }).collect()),
+                    Inst::Ret(o) => { let v = self.piece(&mut made, o, f.ret); self.fixed.insert(g, Box::new(v)); break; }
+                    _ => unreachable!("constante sin calcular"),
+                }
+            }
         }
         &mut **self.fixed.get_mut(&g).expect("recién puesta")
     }
+    fn piece(&mut self, made: &mut [V], o: &Opnd, t: T) -> V { match o { Opnd::Const(c) => self.constant(c, t), Opnd::Local(l) => std::mem::take(&mut made[*l as usize]) } }
     fn constant(&mut self, c: &Const, t: T) -> V {
         let float = |x: f64| V::F(if matches!(self.p.types[t as usize], TyDef::F32) { x as f32 as f64 } else { x });
         match c {
@@ -1406,7 +1420,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             TyDef::Struct { fields, .. } => fields[i].1,
             TyDef::Enum { variants, .. } => variants[tag as usize].1[i],
             TyDef::Closure { caps, .. } => caps[i].2,
-            TyDef::Regional(a) => *a,
+            TyDef::Regional(a) | TyDef::List(a) | TyDef::Array(a, _) => *a,
             other => unreachable!("campo de {other:?}"),
         }
     }

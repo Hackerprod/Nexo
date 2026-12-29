@@ -1568,14 +1568,59 @@ fn Carries(c: view Checker, t: view I64, k: view I64) -> Bool {
 }
 
 // ¿Calcula esta función una lista constante?
-fn IsTable(c: view Checker, f: view I64) -> Bool {
+fn IsTable(c: edit Checker, f: view I64) -> Bool {
+    var t = -1;
     for k in c.Consts {
         if k.Func == f {
-            let e = c.Items(k.Type);
-            return not c.IsSlice(k.Type) and e >= 0 and (c.Types.Scalar(e) or e == types.Text);
+            t = k.Type;
+            break;
         }
     }
-    return false;
+    var seen: Map<I64, Bool> = NewMap();
+    return t >= 0 and not c.Types.Scalar(t) and t != types.Text and Still(edit c, t, edit seen);
+}
+
+// ¿Cabe entero en los datos del ejecutable? Todo lo suyo es un número, un texto o más de lo mismo, y soltarlo no hace nada más.
+fn Still(c: edit Checker, t: view I64, seen: edit Map<I64, Bool>) -> Bool {
+    if c.Types.Scalar(t) or t == types.Text or seen.Has(t) {
+        return true;
+    }
+    edit seen.Set(t, true);
+    let ty = c.Types.All[t];
+    match ty {
+        Ty.List(e) => {
+            return Still(edit c, e, edit seen);
+        },
+        Ty.Adt(a, args) => {
+            let s = c.Special;
+            if [c.Types.Slice, c.Shared, s.Raw, s.Loose, s.Common, s.Region].Contains(a) or s.Has(a) {
+                return false;
+            }
+            if a == c.Array {
+                return Still(edit c, args[0], edit seen);
+            }
+            if edit c.Closes(t) {
+                return false;
+            }
+            match c.Adts[a].Decl.Value.Body {
+                AdtBody.Handle(_) => {
+                    return false;
+                },
+                _ => {}
+            }
+            for v in 0..<c.Adts[a].Parts.Len() {
+                for p in edit c.Parts(a, args, v) {
+                    if not Still(edit c, p, edit seen) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        },
+        _ => {
+            return false;
+        }
+    }
 }
 
 fn OnSelf(c: view Checker, f: view I64) -> Bool {
@@ -2489,7 +2534,7 @@ extend Lower {
         } else if self.JumpsToEnd() {
             edit self.Put(Inst.Fault(Opnd.Const(Text("código inalcanzable"))));
         }
-        edit self.ConstantsInPlace(c);
+        edit self.ConstantsInPlace(edit c);
         let isAsync = self.task >= 0;
         let f = Func("", params, if self.ret < 0 or isAsync then types.Unit else self.ret, self.locals, self.code, self.locs, if isAsync then types.Unit else -1, self.task, -1);
         match self.huge {
@@ -2510,13 +2555,13 @@ extend Lower {
     }
     // Una lista constante que aquí solo se lee no se crea: se mira donde está. Si algo la cambia, la entrega o la guarda, se queda como estaba,
     // que es crear una y soltarla.
-    fn ConstantsInPlace(self: edit, c: view Checker) {
+    fn ConstantsInPlace(self: edit, c: edit Checker) {
         for at in 0..<self.code.Len() {
             var l = -1;
             var g = -1;
             match self.code[at] {
                 Inst.Call(d, f, a) => {
-                    if a.IsEmpty() and IsTable(c, f) {
+                    if a.IsEmpty() and IsTable(edit c, f) {
                         l = d;
                         g = f;
                     }

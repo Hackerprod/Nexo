@@ -496,9 +496,20 @@ impl Checker {
         match self.modules[root].items.get("Main") { Some((Item::Fn(f), _)) => self.instances.get(&(*f, vec![])).copied(), _ => None }
     }
     fn root(&self) -> usize { ROOT }
-    /// ¿Calcula una constante que es una lista de números o de textos? Esa se puede leer donde está.
-    pub fn is_table(&self, f: F) -> bool {
-        self.consts.iter().any(|k| k.func == Some(f) && !self.is_slice(k.decl_ty) && self.items(k.decl_ty).is_some_and(|e| self.types.scalar(e) || e == STRING))
+    /// ¿Calcula una constante de datos: listas, structs y enums de números y textos? Esa se puede leer donde está.
+    pub fn is_table(&mut self, f: F) -> bool {
+        let Some(t) = self.consts.iter().find(|k| k.func == Some(f)).map(|k| k.decl_ty) else { return false };
+        !self.types.scalar(t) && t != STRING && self.still(t, &mut HashSet::new())
+    }
+    /// ¿Cabe entero en los datos del ejecutable? Todo lo suyo es un número, un texto o más de lo mismo, y soltarlo no hace nada más.
+    fn still(&mut self, t: T, seen: &mut HashSet<T>) -> bool {
+        if self.types.scalar(t) || t == STRING || !seen.insert(t) { return true; }
+        let (a, args) = match self.types.get(t).clone() { Ty::List(e) => return self.still(e, seen), Ty::Adt(a, args) => (a, args), _ => return false };
+        let s = &self.special;
+        if [s.slice, s.shared, s.raw, s.loose, s.common, s.region].contains(&Some(a)) || s.has(a) { return false; }
+        if Some(a) == s.array { return self.still(args[0], seen); }
+        if self.closes(t) || matches!(self.adts[a].decl.body, AdtBody::Handle(_)) { return false; }
+        (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.still(p, seen)))
     }
 
     pub fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {

@@ -693,56 +693,101 @@ extend Gen {
             }
         }
     }
-    // La lista de una constante, en los datos del ejecutable.
+    // El valor de una constante, en los datos del ejecutable: su código, que solo monta valores, escrito como un inicializador.
     pub fn Table(self: edit, p: view Program, f: view I64) -> String with no_io {
         let name = "sk{f}";
         if self.Tables.Has(f) {
             return name;
         }
         edit self.Tables.Set(f, true);
-        let list = self.Names[p.Funcs[f].Ret];
-        match p.Types[p.Funcs[f].Ret] {
-            TyDef.List(e) => {
-                let data = edit self.Items(p, f, e);
-                let n = Count(p.Funcs[f].Code[0]);
-                edit self.Strings.Push(Named(name, "static const {list} {name}={{{if n == 0 then "0" else "({self.Names[e]}*)(const {self.Names[e]}[]){{{data}}}"},{n},{n}}};\n"));
-            },
-            TyDef.Array(e, _) => {
-                let data = edit self.Items(p, f, e);
-                edit self.Strings.Push(Named(name, "static const {list} {name}={{{if data.IsEmpty() then "0" else "{{{data}}}"}}};\n"));
-            },
-            _ => {
-                Fail("constante sin calcular");
+        var made: List<List<String>> = [];
+        for _ in p.Funcs[f].Locals {
+            edit made.Push([]);
+        }
+        for i in p.Funcs[f].Code {
+            match i {
+                Inst.MakeList(l, ops) => {
+                    let e = Element(p, p.Funcs[f].Locals[l].Type);
+                    var parts: List<String> = [];
+                    for o in ops {
+                        edit parts.Push(edit self.Still(p, f, made, o, e));
+                    }
+                    made[l] = parts;
+                },
+                Inst.Push(at, o) => {
+                    let part = edit self.Still(p, f, made, o, Element(p, p.Funcs[f].Locals[at.Base].Type));
+                    edit made[at.Base].Push(part);
+                },
+                Inst.MakeStruct(l, ops) => {
+                    var parts: List<String> = [];
+                    for k in 0..<ops.Len() {
+                        let t = match p.Types[p.Funcs[f].Locals[l].Type] {
+                            TyDef.Struct(_, fields, _) => {
+                                value: fields[k].Type;
+                            },
+                            TyDef.Array(e, _) => {
+                                value: e;
+                            },
+                            _ => {
+                                Fail("constante sin calcular");
+                            }
+                        };
+                        edit parts.Push(edit self.Still(p, f, made, ops[k], t));
+                    }
+                    made[l] = parts;
+                },
+                Inst.MakeEnum(l, v, ops) => {
+                    var parts: List<String> = [];
+                    for k in 0..<ops.Len() {
+                        let t = match p.Types[p.Funcs[f].Locals[l].Type] {
+                            TyDef.Enum(_, cases, _) => {
+                                value: cases[v].Parts[k];
+                            },
+                            _ => {
+                                Fail("constante sin calcular");
+                            }
+                        };
+                        edit parts.Push(edit self.Still(p, f, made, ops[k], t));
+                    }
+                    made[l] = [if parts.IsEmpty() then ".tag={v}" else ".tag={v},.u.v{v}={{{text.Join(parts, ",")}}}"];
+                },
+                Inst.Ret(o) => {
+                    let value = edit self.Still(p, f, made, o, p.Funcs[f].Ret);
+                    edit self.Strings.Push(Named(name, "static const {self.Names[p.Funcs[f].Ret]} {name}={value};\n"));
+                    return name;
+                },
+                _ => {
+                    Fail("constante sin calcular");
+                }
             }
         }
         return name;
     }
-    fn Items(self: edit, p: view Program, f: view I64, e: view I64) -> String {
-        var out = "";
-        match p.Funcs[f].Code[0] {
-            Inst.MakeList(_, items) or Inst.MakeStruct(_, items) => {
-                for o in items {
-                    if not out.IsEmpty() {
-                        edit out.Append(",");
-                    }
-                    match o {
-                        Opnd.Const(Value.Str(s)) => {
-                            edit out.Append(Literal(s));
-                        },
-                        Opnd.Const(c) => {
-                            edit out.Append(edit self.Constant(p, c, e));
-                        },
-                        Opnd.Local(_) => {
-                            Fail("constante sin calcular");
-                        }
-                    }
-                }
+    // Un operando de una constante, como inicializador.
+    fn Still(self: edit, p: view Program, f: view I64, made: view List<List<String>>, o: view Opnd, t: view I64) -> String {
+        match o {
+            Opnd.Const(Value.Str(s)) => {
+                return Literal(s);
             },
-            _ => {
-                Fail("constante sin calcular");
+            Opnd.Const(c) => {
+                return edit self.Constant(p, c, t);
+            },
+            Opnd.Local(l) => {
+                let n = made[l].Len();
+                let all = if n == 0 then "0" else text.Join(made[l], ",");
+                return match p.Types[p.Funcs[f].Locals[l].Type] {
+                    TyDef.List(e) => {
+                        value: if n == 0 then "{{0,0,0}}" else "{{({self.Names[e]}*)(const {self.Names[e]}[]){{{all}}},{n},{n}}}";
+                    },
+                    TyDef.Array(_, _) => {
+                        value: if n == 0 then "{{0}}" else "{{{{{all}}}}}";
+                    },
+                    _ => {
+                        value: "{{{all}}}";
+                    }
+                };
             }
         }
-        return out;
     }
 
     // Llama a `f` y da el código de salida del programa.
@@ -946,13 +991,14 @@ extend Gen {
     }
 }
 
-fn Count(i: view Inst) -> I64 {
-    return match i {
-        Inst.MakeList(_, v) or Inst.MakeStruct(_, v) => {
-            value: v.Len();
+// De qué es una lista.
+fn Element(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.List(e) => {
+            value: e;
         },
         _ => {
-            value: 0;
+            Fail("constante sin calcular");
         }
     };
 }

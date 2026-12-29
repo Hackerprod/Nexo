@@ -1,0 +1,74 @@
+// D03. Una constante de datos está hecha en el ejecutable: leerla, entera o por partes, no reserva nada.
+//> 58296 7 3 [Tono.Mezcla([Tono.Liso(1), Tono.Liso(2)])] 1 81
+//> Fila(nombre: Color 1, nivel: 1, tonos: []) otra 119
+@derive(Format)
+enum Tono {
+    Liso(I64),
+    Mezcla(List<Tono>)
+}
+
+@derive(Format)
+struct Fila {
+    nombre: String;
+    nivel: U32;
+    tonos: List<Tono>;
+}
+
+fn Filas() -> List<Fila> {
+    var out: List<Fila> = [];
+    for i in 1..=119 {
+        edit out.Push(Fila("Color {i}", U32(i), if i == 7 then [Tono.Mezcla([Tono.Liso(1), Tono.Liso(2)])] else []));
+    }
+    return move out;
+}
+
+fn Cuadrados() -> Map<String, I64> {
+    var m: Map<String, I64> = NewMap();
+    for i in 0..<50 {
+        edit m.Set("n{i}", i * i);
+    }
+    return m;
+}
+
+const filas: List<Fila> = comptime Filas();
+const fijas: Array<Fila, length: 2> = comptime [Fila("a", 1, []), Fila("b", 2, [Tono.Liso(3)])];
+const una: Fila = comptime Fila("sola", 7, []);
+const cuadrados: Map<String, I64> = comptime Cuadrados();
+
+fn Nivel(i: view I64) -> U32 with no_alloc, no_io {
+    return filas[i].nivel;
+}
+
+fn Suma() -> I64 with no_alloc, no_io {
+    var s = 0;
+    for f in filas {
+        s += f.tonos.Len();
+    }
+    return s + una.tonos.Len();
+}
+
+fn Tres() -> I64 with no_alloc, no_io {
+    return match fijas[1].tonos[0] {
+        Tono.Liso(n) => {
+            value: n;
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
+
+fn Busca(k: view String) -> I64 with no_alloc {
+    return cuadrados.GetOr(k, -1);
+}
+
+fn Main() {
+    var suma = 0;
+    for i in 0..<1000 {
+        suma += I64(Nivel(i % 119));
+    }
+    Print("{suma} {una.nivel} {Tres()} {filas[6].tonos} {Suma()} {Busca("n9")}");
+    var copia = filas;
+    copia[1].nombre = "otra";
+    Print("{filas[0]} {copia[1].nombre} {filas.Len()}");
+}

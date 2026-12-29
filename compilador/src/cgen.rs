@@ -442,26 +442,58 @@ impl<'p> Gen<'p> {
     }
 
     /// La lista de una constante, en los datos del ejecutable.
+    /// El valor de una constante, en los datos del ejecutable: su código, que solo monta valores, escrito como un inicializador.
     fn table(&mut self, g: F) -> String {
         let name = format!("sk{g}");
         if self.tables.insert(g) {
             let f = &self.p.funcs[g as usize];
-            let (Some(Inst::MakeList(_, items) | Inst::MakeStruct(_, items)), d @ (TyDef::List(e) | TyDef::Array(e, _))) = (f.code.first(), self.def(f.ret)) else { unreachable!("constante sin calcular") };
-            let (list, item) = (self.c(f.ret).to_owned(), self.c(*e).to_owned());
-            let parts: Vec<String> = items.iter().map(|o| match o {
-                Opnd::Const(Const::Str(s)) => literal(s),
-                Opnd::Const(c) => self.constant(c, *e),
-                Opnd::Local(_) => unreachable!("constante sin calcular"),
-            }).collect();
-            if let TyDef::Array(..) = d {
-                let data = if parts.is_empty() { "0".into() } else { format!("{{{}}}", parts.join(",")) };
-                self.strings.push((name.clone(), format!("static const {list} {name}={{{data}}};\n")));
-                return name;
+            let mut made = vec![Vec::new(); f.locals.len()];
+            for i in &f.code {
+                let (l, ops, tys): (_, _, Vec<T>) = match i {
+                    Inst::MakeList(l, ops) => (*l, ops.as_slice(), vec![self.element(f.locals[*l as usize].ty); ops.len()]),
+                    Inst::Push(p, o) => (p.base, std::slice::from_ref(o), vec![self.element(f.locals[p.base as usize].ty)]),
+                    Inst::MakeStruct(l, ops) => (*l, ops.as_slice(), match self.def(f.locals[*l as usize].ty) {
+                        TyDef::Struct { fields, .. } => fields.iter().map(|f| f.1).collect(),
+                        TyDef::Array(e, _) => vec![*e; ops.len()],
+                        _ => unreachable!("constante sin calcular"),
+                    }),
+                    Inst::MakeEnum(l, v, ops) => {
+                        let TyDef::Enum { variants, .. } = self.def(f.locals[*l as usize].ty) else { unreachable!("constante sin calcular") };
+                        (*l, ops.as_slice(), variants[*v as usize].1.clone())
+                    }
+                    Inst::Ret(o) => {
+                        let value = self.still(f, &made, o, f.ret);
+                        self.strings.push((name.clone(), format!("static const {} {name}={value};\n", self.c(f.ret))));
+                        break;
+                    }
+                    _ => unreachable!("constante sin calcular"),
+                };
+                let parts: Vec<String> = ops.iter().zip(tys).map(|(o, t)| self.still(f, &made, o, t)).collect();
+                match i {
+                    Inst::Push(..) => made[l as usize].extend(parts),
+                    Inst::MakeEnum(_, v, _) if parts.is_empty() => made[l as usize] = vec![format!(".tag={v}")],
+                    Inst::MakeEnum(_, v, _) => made[l as usize] = vec![format!(".tag={v},.u.v{v}={{{}}}", parts.join(","))],
+                    _ => made[l as usize] = parts,
+                }
             }
-            let data = if parts.is_empty() { "0".into() } else { format!("({item}*)(const {item}[]){{{}}}", parts.join(",")) };
-            self.strings.push((name.clone(), format!("static const {list} {name}={{{data},{0},{0}}};\n", items.len())));
         }
         name
+    }
+    fn element(&self, t: T) -> T { if let TyDef::List(e) = self.def(t) { *e } else { unreachable!("constante sin calcular") } }
+    /// Un operando de una constante, como inicializador.
+    fn still(&mut self, f: &Func, made: &[Vec<String>], o: &Opnd, t: T) -> String {
+        let parts = match o {
+            Opnd::Const(Const::Str(s)) => return literal(s),
+            Opnd::Const(c) => return self.constant(c, t),
+            Opnd::Local(l) => &made[*l as usize],
+        };
+        let (n, all) = (parts.len(), if parts.is_empty() { "0".into() } else { parts.join(",") });
+        match self.def(f.locals[if let Opnd::Local(l) = o { *l as usize } else { 0 }].ty) {
+            TyDef::List(_) if n == 0 => "{0,0,0}".into(),
+            TyDef::List(e) => { let item = self.c(*e); format!("{{({item}*)(const {item}[]){{{all}}},{n},{n}}}") }
+            TyDef::Array(..) if n > 0 => format!("{{{{{all}}}}}"),
+            _ => format!("{{{all}}}"),
+        }
     }
 
     // ---- Operaciones por tipo ----

@@ -1,0 +1,15 @@
+58296
+Color número 5 con un nombre largo
+4
+Fila(nombre: Color número 3 con un nombre largo, nivel: 3, color: None, medidas: [3.0, 0.5], formas: [Forma.Punto, Forma.Otras([Forma.Caja(3, x3)])])
+[Fila(nombre: a, nivel: 1, color: None, medidas: [1.0, 2.0], formas: []), Fila(nombre: b, nivel: 2, color: Some(3), medidas: [1.0, 2.0], formas: [Forma.Punto])]
+Fila(nombre: sola, nivel: 9, color: None, medidas: [0.0, 0.0], formas: [Forma.Caja(1, dentro de una sola fila, larga)])
+49 -1 50
+otra Color número 1 con un nombre largo 1 0
+[Forma.Caja(3, x3)]
+Color número 1 con un nombre largo None
+Color número 2 con un nombre largo Some(2)
+Color número 3 con un nombre largo None
+[6.0, 0.5]
+51 50 81
+sin color
