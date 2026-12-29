@@ -23,7 +23,7 @@ extend Stats {
         self.s += v;
         self.n += 1;
     }
-    pub fn Report(self: view, id: view I64) with no_block,no_suspend {
+    pub fn Report(self: view, id: view I64) with no_suspend {
         Print("case={id} n={self.n} sum={self.s} digest={self.h}");
     }
 }

@@ -1021,7 +1021,7 @@ o recibe el valor con `view`, y escribe la promesa también en el trait.
 |---|---|
 | `no_alloc` | Reservar memoria. `no_heap_alloc` es lo mismo, pero deja usar una región ya abierta |
 | `no_io` | Leer ni escribir fuera del programa |
-| `no_block` | Quedarse esperando a algo de fuera, como un archivo o una conexión |
+| `no_block` | Quedarse esperando a algo de fuera, como un archivo, una conexión o quien lee la consola: `Print` tampoco cabe |
 | `no_suspend` | Pararse a mitad, como un generador |
 | `unrestricted` | No promete nada. Va sola |
 
@@ -1570,7 +1570,10 @@ tal cual
 ```
 
 `console.WriteBytes(bytes)` escribe bytes en la salida tal como son. Lo que se escribe en ella se junta y sale de vez en cuando: si otro programa espera una
-línea para seguir, `console.Flush()?` la saca ya. `text.CheckUtf8(bytes)` dice si unos bytes son texto, sin copiarlos, y si no, dónde dejan de serlo
+línea para seguir, `console.Flush()?` la saca ya. Si quien leía ya no está, estas funciones dan un error, y el programa puede limpiar lo suyo; `Print`, que
+no puede darlo, acaba el programa, como en `programa | head`.
+
+`text.CheckUtf8(bytes)` dice si unos bytes son texto, sin copiarlos, y si no, dónde dejan de serlo
 (`At`) y si es solo que falta el final (`Unfinished`), como pasa al leer por partes.
 
 `fs.RealPath(ruta)` da la ruta entera de algo que existe, sin enlaces ni `..`; `fs.Modified(ruta)`, cuándo cambió, en nanosegundos; y
@@ -1611,7 +1614,18 @@ no está
 - No pasa por ninguna consola: cada argumento llega entero, con sus espacios y comillas, y no hay `*` ni `$HOME` que valgan. Por eso en
   Windows no lanza un `.bat` ni un `.cmd`.
 - `Env(nombre, valor)` le pone una variable, `In(carpeta)` dice dónde corre y `NoInput()` le cierra la entrada.
-- En `std.env` están `Get`, `Path` y `Paths` para las variables, `CurrentDir()`, `TempDir()` y `Program()`.
+- En `std.env` están `Get`, `Path` y `Paths` para las variables, `CurrentDir()`, `TempDir()`, `Program()` y `IsWindows()`.
+
+`env.IsWindows()` dice si el programa corre en Windows: no dónde se compiló. Sirve para lo que cambia de un sistema a otro, como el nombre de un ejecutable:
+
+```nexo no_run
+use std.env;
+
+fn Main() {
+    let nombre = if env.IsWindows() then "servidor.exe" else "servidor";
+    Print(nombre);
+}
+```
 
 ## Argumentos de la línea de órdenes
 
@@ -2978,7 +2992,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 |---|---|
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `ReadBytes`, `WriteBytes`, `Flush`, `Ask`, `OutputIsTerminal` |
 | `std.process` | Otros programas: `New`, `Arg`, `Run`, `Output`, `Start` |
-| `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program` |
+| `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program`, `IsWindows` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
 | `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `OpenRead`, `OpenWrite`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
 | `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray`, `CopyArray`, `FillList`, `MakeList` y `Each` |

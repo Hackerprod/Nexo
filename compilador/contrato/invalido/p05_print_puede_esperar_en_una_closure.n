@@ -1,0 +1,4 @@
+// P05, D11 §5.2. La closure escribe en la consola, y la cota no lo permite.
+//! NX-E0413 `fn(n: view I64) { Print(n); }`
+fn Aplicar<F: Call(view I64) -> () with {call(no_block)}>(f: view F) { f(1); }
+fn Main() { Aplicar(fn(n: view I64) { Print(n); }); }

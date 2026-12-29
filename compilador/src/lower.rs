@@ -576,7 +576,7 @@ impl<'c> Lower<'c> {
                     // Sacar un elemento de la lista que se iba a soltar: se copia de donde está, y no se construye entera.
                     Inst::Take(_, p) if own(p) => p.proj.len() > usize::from(p.base != l),
                     // Lo que ve una vista de solo lectura no cambia, y la constante no acaba nunca.
-                    Inst::Slice(d, ..) => !self.sliced.iter().any(|x| x.0 == *d && x.2),
+                    Inst::Slice(d, p, ..) => !own(p) || !self.sliced.iter().any(|x| x.0 == *d && x.2),
                     Inst::Copy(..) | Inst::Len(..) | Inst::Hash(..) | Inst::Format(..) | Inst::Tag(..) | Inst::Eq(..) | Inst::Cmp(..) | Inst::Concat(..) | Inst::Print(_) => true,
                     Inst::Call(_, _, a) | Inst::CallExt(_, _, a) => a.iter().all(|a| !matches!(a, IArg::Val(Opnd::Local(l)) if group.contains(l))),
                     // Un operando que es un elemento suelto ya se copió antes.

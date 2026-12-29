@@ -2653,10 +2653,12 @@ extend Lower {
                 return not group.Contains(p.Base) or p.Proj.Len() > (if p.Base == l then 0 else 1);
             },
             // Lo que ve una vista de solo lectura no cambia, y la constante no acaba nunca.
-            Inst.Slice(d, _, _, _) => {
-                for s in self.sliced {
-                    if s.local == d and s.edit {
-                        return false;
+            Inst.Slice(d, p, _, _) => {
+                if group.Contains(p.Base) {
+                    for s in self.sliced {
+                        if s.local == d and s.edit {
+                            return false;
+                        }
                     }
                 }
                 return true;

@@ -82,10 +82,12 @@ pub struct Draft {
     pub Calls: List<Called>;
     pub Why: List<Reason>;
     pub Frames: List<Site>;
+    // Escribe en la consola.
+    pub Writes: Bool;
 }
 
 pub fn NewDraft() -> Draft with no_io {
-    return Draft(0, 0, [], [], []);
+    return Draft(0, 0, [], [], [], false);
 }
 
 extend Draft {
@@ -166,7 +168,7 @@ pub fn Of(c: edit Checker, locals: view List<Local>, i: view Inst, to: edit List
         },
         Inst.Print(p) => {
             let t = hooks.PlaceType(edit c, locals, p);
-            return if c.Types.HasParam(t) then Any else Io;
+            return if c.Types.HasParam(t) then Any else Io.BitOr(Block);
         },
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
         Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => {
@@ -286,7 +288,7 @@ pub fn Outside(c: view Checker, n: view String, ret: view I64) -> U64 with no_io
     if Begins(n, ["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) {
         e = e.BitOr(Io);
     }
-    if Begins(n, ["console_fill", "fs_", "file_", "dir_", "net_", "process_", "mock_blocking", "task_send"]) and not own {
+    if Begins(n, ["console_fill", "console_write", "console_flush", "fs_", "file_", "dir_", "net_", "process_", "mock_blocking", "task_send", "task_next", "task_settle"]) and not own {
         e = e.BitOr(Block);
     }
     let made = match c.Types.All[ret] {
@@ -448,7 +450,8 @@ pub fn Closing(c: edit Checker, t: view I64, seen: edit Map<I64, Bool>, to: edit
     let ty = c.Types.All[t];
     match ty {
         Ty.Resource(n) => {
-            return if n == "MockBlockingResource" then Io.BitOr(Block) else Io;
+            // Lo escrito en un archivo puede no llegar al disco, o al otro lado de la red, hasta que se cierra.
+            return if n == "MockBlockingResource" or n == "RawFile" then Io.BitOr(Block) else Io;
         },
         Ty.Dyn(_) or Ty.Param(_, _) or Ty.Assoc(_, _, _, _) => {
             // Cuando el programa ya está entero, cerrarlo es una llamada, y se cuenta allí.
@@ -579,6 +582,9 @@ pub fn OwnEffects(c: edit Checker, given: view Func, draft: edit Draft) with no_
         var to: List<Node> = [];
         let e = Of(edit c, f.Locals, f.Code[k], edit to);
         let at = Span(f.Locs[k].Start, f.Locs[k].End);
+        if Writes(f.Code[k]) {
+            draft.Writes = true;
+        }
         match f.Code[k] {
             Inst.MakeFuture(_, _, _, cell) => {
                 if cell < 0 {
@@ -709,13 +715,14 @@ struct Narrowed {
     sure: U64;
     why: List<Reason>;
     calls: List<Called>;
+    writes: Bool;
 }
 
 fn Narrow(c: view Checker, k: view I64) -> Option<Narrowed> {
     let g = c.Given[k];
     match c.Drafts.Get(Node.Fn(g.Fn)) {
         Some(d) => {
-            var out = Narrowed(d.sure, [], d.Calls);
+            var out = Narrowed(d.sure, [], d.Calls, d.Writes);
             for w in d.Why {
                 let x = Handed(c, g, w.by);
                 if x < 0 or not w.calls and not Light(c, x) {
@@ -882,7 +889,7 @@ extend Effects {
                                 }
                             }
                             if Has(d.sure, b) {
-                                return Linked(path, Does(b));
+                                return Linked(path, if b == Block and d.writes then Written("") else Does(b));
                             }
                             for x in d.calls {
                                 if Has(self.Of(c, x.Who), b) {
@@ -904,7 +911,7 @@ extend Effects {
                         }
                     }
                     if Has(d.Bits, b) {
-                        return Linked(path, Does(b));
+                        return Linked(path, if b == Block and d.Writes then Written("") else Does(b));
                     }
                     for g in d.Calls {
                         if Has(self.Of(c, g.Who), b) {
@@ -949,6 +956,13 @@ extend Effects {
                     _ => {}
                 }
             }
+            if b == Block {
+                for k in 0..<code.Len() {
+                    if locs[k] == at and Writes(code[k]) {
+                        return Written(place);
+                    }
+                }
+            }
             if b == Alloc {
                 // El marco de un trabajo que no se queda donde se prepara: `frames.n`.
                 for k in 0..<code.Len() {
@@ -977,6 +991,25 @@ extend Effects {
         }
         return "{Does(b)}{place}";
     }
+}
+
+// Escribe en la consola: en una tubería llena, espera a que alguien la lea.
+fn Writes(i: view Inst) -> Bool {
+    return match i {
+        Inst.Print(_) => {
+            value: true;
+        },
+        Inst.CallExt(_, n, _) => {
+            value: n.StartsWith("console_write") or n == "console_flush";
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Written(place: view String) -> String {
+    return "escribe en la consola{place}, y eso puede esperar a quien la lee";
 }
 
 struct Way {

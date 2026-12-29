@@ -21,8 +21,8 @@
 @extern("file_read") fn RawRead(file: view RawFile, most: view I64, out: edit Bytes) -> I64;
 // Escriben lo que el sistema admita de una vez, y dicen cuántos bytes. Del texto, desde `from`.
 @extern("file_write") fn RawWrite(file: view RawFile, bytes: view Slice<U8>) -> I64;
-// El fallo de algo escrito antes, si el sistema se lo ha callado hasta ahora.
-@extern("file_finish") fn RawFinish(file: view RawFile) -> I64;
+// Lo cierra ya. Da el fallo de algo escrito antes, si el sistema se lo ha callado hasta ahora.
+@extern("file_finish") fn RawFinish(file: edit RawFile) -> I64;
 @extern("file_write_text") fn RawWriteText(file: view RawFile, text: view String, from: view I64) -> I64;
 @extern("dir_open") fn RawOpenDir(path: view Bytes, code: edit I64) -> RawDir;
 // 1 si deja un nombre en `out`, 0 al final. También da `.` y `..`.
@@ -91,7 +91,11 @@ fn LoadBytes(path: view String) -> Result<Bytes, I64> {
         most = piece;
     }
 }
-fn SaveText(path: view String, text: view String, mode: view I64) -> Result<(), I64> { return PutText(Open(path, mode)?, path, text); }
+fn SaveText(path: view String, text: view String, mode: view I64) -> Result<(), I64> {
+    var file = Open(path, mode)?;
+    PutText(file, path, text)?;
+    return Done(path, RawFinish(edit file));
+}
 fn PutText(file: view RawFile, path: view String, text: view String) -> Result<(), I64> {
     var at = 0;
     while at < text.ByteLen() {
@@ -101,7 +105,11 @@ fn PutText(file: view RawFile, path: view String, text: view String) -> Result<(
     }
     return Ok(());
 }
-fn SaveBytes(path: view String, bytes: view Slice<U8>, mode: view I64) -> Result<(), I64> { return PutBytes(Open(path, mode)?, path, bytes); }
+fn SaveBytes(path: view String, bytes: view Slice<U8>, mode: view I64) -> Result<(), I64> {
+    var file = Open(path, mode)?;
+    PutBytes(file, path, bytes)?;
+    return Done(path, RawFinish(edit file));
+}
 fn PutBytes(file: view RawFile, path: view String, bytes: view Slice<U8>) -> Result<(), I64> {
     var at = 0;
     while at < Len(bytes) {
@@ -227,7 +235,10 @@ extend Writer {
     pub fn WriteText(self: edit, text: view String) -> Result<(), I64> with no_suspend { return PutText(self.file, self.path, text); }
     // Cierra, y dice si algo de lo escrito no ha llegado: hay discos, sobre todo de red, que no lo dicen hasta entonces. Sin ella también
     // se cierra, y ese fallo no lo ve nadie. No espera a que el disco lo tenga grabado.
-    pub fn Finish(self: move) -> Result<(), I64> with no_suspend { return Done(self.path, RawFinish(self.file)); }
+    pub fn Finish(self: move) -> Result<(), I64> with no_suspend {
+        var out = move self;
+        return Done(out.path, RawFinish(edit out.file));
+    }
 }
 
 pub fn Exists(path: view String) -> Bool with no_suspend { return Kind(Checked(path)) > 0; }

@@ -99,6 +99,13 @@ Mapa completo de primitivas/operaciones de **A2 §8.4**, conservando identidad, 
 | `mock_reply` | `MockReply(status: view I64) -> Result<(), I64>` | `io` |
 | `mock_unknown` | `MockUnknown() -> ()` | Desconocidos los cuatro efectos |
 
+**Aclaración para el código nativo** (29 de diciembre de 2026, por delegación del propietario). Los efectos de la tabla son los del modelo simulado, que según F0-0002 §8.3 no describe código nativo. Un programa que se ejecuta de verdad escribe en una salida real, y si es una tubería llena espera a quien la lee. El roadmap §6.1 hace que `no_block` prohíba toda operación potencialmente bloqueante, también a través de llamadas, y `t24_log_no_block` ya lo decía de la consola. Por eso:
+
+- `Print` y lo que escribe o vacía la salida en `std.console` tienen `block, io`. La regla es del lenguaje, no de cómo se ejecute: vale igual en `nexo run`, en la consola interactiva y en los dos compiladores. Preguntar si la salida es una terminal no espera a nada.
+- Cerrar un archivo tiene `block, io`: lo escrito puede no llegar a su sitio hasta entonces. Cerrar una conexión o dejar de mirar un proceso no espera, y tiene solo `io`.
+- Los `Mock*` conservan los de la tabla: son de las pruebas del lenguaje.
+- El mensaje de un fallo que acaba el programa sigue sin contar (P05).
+
 `T` en esa tabla expresa el dominio del intrínseco, no genéricos de usuario habilitados. `Drop` consume por identidad resuelta incluso sin `move`; una función de usuario `Drop` sigue su firma ordinaria. No se renombran los eventos `open`, `inspect`, `close`, las claves JSON ni `effect_model = f0-0002-sim-v1` (A2 §§6.5, 8.4–8.5, 12.4).
 
 | Otras identidades de API | Grafías B |

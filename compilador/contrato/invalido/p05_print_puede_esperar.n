@@ -1,0 +1,4 @@
+// P05, roadmap §6.1. Escribir en la consola espera a quien la lee: en una tubería llena, hasta que alguien la vacíe.
+//! NX-E0413 `no_block`
+fn Avisa(n: view I64) with no_block { Print(n); }
+fn Main() { Avisa(1); }

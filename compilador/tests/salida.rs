@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 
 const PROGRAM: &str = r#"use std.cli;
 use std.console;
+use std.core;
 use std.fs;
 use std.task;
 use std.text;
@@ -86,6 +87,37 @@ fn Cerrada() -> Result<(), I64> {
         console.Flush()?;
         task.Run(Espera(5));
     }
+    return Ok(());
+}
+
+// Lo primero que se escribe ya no llega: se dice, y da tiempo a recoger lo suyo.
+fn Rota(largo: view Bool, ruta: view String) -> Result<(), I64> {
+    fs.WriteText(ruta, "a medias")?;
+    let trozo = core.FillList(U8(120), if largo then 300000 else 1);
+    let escrito = console.WriteBytes(trozo);
+    let salido = console.Flush();
+    // Ya se sabe: `Print` no acaba el programa.
+    Print("nadie");
+    fs.Delete(ruta)?;
+    let _ = console.PrintError("{escrito.IsErr()} {salido}");
+    return Ok(());
+}
+
+// Solo `Print`, que no puede decirlo: no sigue para siempre.
+fn Pregona() {
+    var i = 0;
+    while true {
+        Print(i);
+        i += 1;
+    }
+}
+
+fn Cierra(ruta: view String) -> Result<(), I64> {
+    var archivo = fs.OpenWrite(ruta)?;
+    edit archivo.Write([1, 2, 3])?;
+    Print(move archivo.Finish());
+    Print(fs.WriteText(ruta, "x"));
+    Print(fs.AppendBytes(ruta, [1]));
     return Ok(());
 }
 
@@ -191,6 +223,16 @@ fn Main() -> Result<(), I64> {
     if args[0] == "cerrada" {
         return Cerrada();
     }
+    if args[0] == "rota" {
+        return Rota(args[1] == "larga", args[2]);
+    }
+    if args[0] == "pregona" {
+        Pregona();
+        return Ok(());
+    }
+    if args[0] == "cierra" {
+        return Cierra(args[1]);
+    }
     if args[0] == "lleno" {
         return Lleno();
     }
@@ -295,6 +337,60 @@ fn bytes_go_out_as_they_are() {
         let mut child = run(&["cerrada"]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         drop(child.stdout.take());
         assert!(!child.wait().unwrap().success(), "{name}");
+    }
+}
+
+/// Quien leía ya no está. Lo que da un resultado lo dice, y el programa sigue y limpia lo suyo; con `Print`, que no lo da, acaba.
+#[cfg(unix)]
+#[test]
+fn a_closed_pipe_is_an_error_to_handle() {
+    use std::os::unix::process::ExitStatusExt;
+    let (root, both) = engines("salida-rota");
+    let gone = || { let (from, to) = std::io::pipe().unwrap(); drop(from); to };
+    let path = root.join("a medias.txt");
+    for (name, run) in &both {
+        for which in ["corta", "larga"] {
+            let r = run(&["rota", which, path.to_str().unwrap()]).stdout(gone()).stderr(Stdio::piped()).output().unwrap();
+            let said = String::from_utf8_lossy(&r.stderr);
+            assert_eq!(said, format!("{} Err(-9002)\nerror: no se pudo escribir en la consola (-9002)\n", which == "larga"), "{name}, {which}");
+            assert_eq!(r.status.code(), Some(1), "{name}, {which}");
+            assert!(!path.exists(), "{name}, {which}");
+        }
+        let r = run(&["pregona"]).stdout(gone()).stderr(Stdio::piped()).output().unwrap();
+        assert_eq!((r.status.signal(), String::from_utf8_lossy(&r.stderr).as_ref()), (Some(13), ""), "{name}");
+    }
+}
+
+/// El sistema falla al cerrar: se dice, y se cierra una sola vez.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_close_is_told() {
+    let (root, both) = engines("salida-cierra");
+    let (code, lib, path) = (root.join("cierra.c"), root.join("cierra.so"), root.join("fallo.bin"));
+    std::fs::write(&code, r#"#define _GNU_SOURCE
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+int close(int f) {
+    char from[64], to[4096];
+    snprintf(from, sizeof from, "/proc/self/fd/%d", f);
+    ssize_t n = readlink(from, to, sizeof to - 1);
+    int r = (int)syscall(SYS_close, f);
+    to[n > 0 ? n : 0] = 0;
+    if (!strstr(to, "fallo.bin")) return r;
+    (void)!write(2, "cierra\n", 7);
+    errno = EIO;
+    return -1;
+}
+"#).unwrap();
+    let made = Command::new("cc").args(["-shared", "-fPIC", "-o"]).arg(&lib).arg(&code).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    for (name, run) in &both {
+        let r = run(&["cierra", path.to_str().unwrap()]).env("LD_PRELOAD", &lib).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&r.stdout), "Err(-9299)\nErr(-9299)\nErr(-9299)\n", "{name}: {}", String::from_utf8_lossy(&r.stderr));
+        assert_eq!(String::from_utf8_lossy(&r.stderr), "cierra\ncierra\ncierra\n", "{name}");
     }
 }
 

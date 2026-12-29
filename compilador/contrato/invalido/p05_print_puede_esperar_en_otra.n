@@ -1,0 +1,5 @@
+// P05, roadmap §6.1. También a través de las funciones que llama.
+//! NX-E0413 `no_block`
+fn Dice(n: view I64) with no_alloc, no_suspend { Print(n); }
+fn Avisa(n: view I64) with no_block { Dice(n + 1); }
+fn Main() { Avisa(1); }

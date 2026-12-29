@@ -1,0 +1,18 @@
+// P05. Escribir en la consola puede esperar, pero no reserva memoria ni se para a mitad.
+//> 7
+//> uno
+//> dos
+use std.console;
+fn Avisa(n: view I64) with no_alloc, no_suspend { Print(n); }
+fn Escribe(bytes: view Slice<U8>) -> Result<(), I64> with no_alloc, no_suspend {
+    console.Println("uno")?;
+    console.WriteBytes(bytes)?;
+    return console.Flush();
+}
+fn Main() -> Result<(), I64> {
+    Avisa(7);
+    // Preguntar si alguien la mira no espera a nada.
+    let _ = Mira();
+    return Escribe([100, 111, 115, 10]);
+}
+fn Mira() -> Bool with no_alloc, no_block, no_suspend { return console.OutputIsTerminal() or true; }

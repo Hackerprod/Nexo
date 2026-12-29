@@ -132,3 +132,15 @@ fn guide_shows_the_real_report() {
     std::fs::write(tmp.join("media.n"), program).unwrap();
     assert_eq!(nexo(&tmp, &["check", "media.n", "--costs"]).trim_end(), shown);
 }
+
+/// Una tabla de números no reserva, así que `no_alloc` no dice si se construye otra vez: se mira en el C.
+#[test]
+fn a_table_is_not_built_to_look_at_it() {
+    let c = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tabla_junto_a_otra.c");
+    let r = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["build", "--no-hot", "--emit-c"]).arg(root().join("tests/programas/tabla_junto_a_otra.n")).arg("-o").arg(&c).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let text = std::fs::read_to_string(&c).unwrap();
+    let body = text.split("_Suma(").filter_map(|x| x.split_once("){")).find(|x| !x.0.contains(';')).unwrap().1.split("\n}").next().unwrap();
+    assert!(body.contains("while") || body.contains("goto"), "{body}");
+    assert!(!body.contains("_mitades("), "{body}");
+}
