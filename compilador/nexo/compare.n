@@ -7,6 +7,7 @@
 //   mirar PROGRAMA   solo sus errores
 //   compilar PROGRAMA   su C, entero
 //   recarga LISTA   de cada línea `programa<tabulador>texto<tabulador>texto<tabulador>…<tabulador>destino`: qué pasa al cambiar en marcha cada texto por el siguiente
+//   nombres LISTA   a qué se refiere cada nombre escrito en cada programa; `renombrar`, si se le puede dar otro a cada declaración
 //   fmt ARCHIVO    el archivo con la forma oficial
 use package.cgen;
 use package.contracts;
@@ -21,7 +22,9 @@ use package.lex;
 use package.load;
 use package.naming;
 use package.parse;
+use package.rename;
 use package.runtime;
+use std.console;
 use std.env;
 use std.fs;
 use std.shared.Shared;
@@ -74,6 +77,13 @@ pub fn Run(args: view List<String>) -> I64 with unrestricted {
                     value: e;
                 }
             }).Or(());
+        }
+        return 0;
+    }
+    if args[0] == "nombres" or args[0] == "renombrar" {
+        for path in ((fs.ReadText(args[1])).Or("")).Lines() {
+            let said = if args[0] == "nombres" then rename.Told(path) else rename.Trial(path);
+            console.Print("=== {path}\n{said}").Or(());
         }
         return 0;
     }

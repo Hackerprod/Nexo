@@ -1,5 +1,6 @@
 // Representación interna: la de `src/ir.rs`, que explica cada cosa.
 use super.ast.Mode;
+use std.math;
 
 @derive(PartialEq, Hash, Format)
 pub enum IntKind {
@@ -117,24 +118,28 @@ extend Num {
 }
 
 // Lo que sabe un tipo ya concreto. Un número nombra otro tipo de `Program.Types`.
+@derive(PartialEq)
 pub struct Member {
     pub Name: String;
     pub Type: I64;
 }
 
 // `Labels`: cómo se llama cada dato, si tienen nombre.
+@derive(PartialEq)
 pub struct Case {
     pub Name: String;
     pub Parts: List<I64>;
     pub Labels: List<String>;
 }
 
+@derive(PartialEq)
 pub struct Cap {
     pub Name: String;
     pub Ref: Bool;
     pub Type: I64;
 }
 
+@derive(PartialEq)
 pub enum TyDef {
     Unit,
     Bool,
@@ -160,13 +165,70 @@ pub enum TyDef {
     Handle(name: String, close: Option<String>)
 }
 
-@derive(PartialEq)
 pub enum Value {
     Unit,
     Bool(Bool),
     Int(Num),
     Float(F64),
     Str(String)
+}
+
+// Dos constantes son la misma si tienen los mismos bits: ni `0.0` es `-0.0`, ni «no es un número» es distinto de sí mismo.
+impl PartialEq for Value {
+    fn Equals(self: view, other: view Value) -> Bool {
+        return match self {
+            Value.Unit => {
+                value: match other {
+                    Value.Unit => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            Value.Bool(a) => {
+                value: match other {
+                    Value.Bool(b) => {
+                        value: a == b;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            Value.Int(a) => {
+                value: match other {
+                    Value.Int(b) => {
+                        value: a == b;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            Value.Float(a) => {
+                value: match other {
+                    Value.Float(b) => {
+                        value: math.Bits(a) == math.Bits(b);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            Value.Str(a) => {
+                value: match other {
+                    Value.Str(b) => {
+                        value: a == b;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            }
+        };
+    }
 }
 
 @derive(PartialEq)

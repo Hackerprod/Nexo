@@ -23,6 +23,7 @@ mod naming;
 mod orders;
 mod parse;
 mod project;
+mod rename;
 mod runtime;
 mod sha;
 mod times;

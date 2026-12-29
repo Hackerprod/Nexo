@@ -523,6 +523,19 @@ pub(crate) fn parents(path: &Path) -> Vec<PathBuf> {
 /// Un programa que no se puede cambiar: sus errores, o de qué otro archivo es módulo.
 pub enum Trouble { Errors(Box<check::Rejected>), Part { module: PathBuf, of: PathBuf } }
 
+/// Qué nombra cada sitio de un programa, en texto: para comparar con el compilador en Nexo.
+pub fn told(root: &str) -> String {
+    let Ok(s) = see(root, &[], &Texts::new(), &BTreeSet::new()) else { return "no compila\n".into() };
+    let out: String = s.sites.iter().map(|((p, start), (end, t))| format!("{} {start}-{end} {}\n", p.display(), match t {
+        Target::At((q, at)) => format!("{} {at}", q.display()),
+        Target::Module(m) => format!("módulo {m}"),
+        Target::Other(n) => format!("otro {n}"),
+    })).collect();
+    let mut wrong: Vec<_> = s.wrong.iter().map(|w| format!("mal {} {} {} {}\n", w.at.0.display(), w.at.1, w.odd.want, w.keep.as_deref().unwrap_or("-"))).collect();
+    wrong.sort();
+    out + &wrong.concat()
+}
+
 /// Qué cambiar en los programas que forman `files`. Los que comparten un módulo van en un mismo plan.
 pub fn plans(files: &[PathBuf]) -> Vec<Result<Plan, Trouble>> {
     let given: BTreeSet<PathBuf> = files.iter().map(|f| std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())).collect();

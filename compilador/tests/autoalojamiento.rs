@@ -528,6 +528,33 @@ fn numbers_are_written_the_same_way() {
 fn damaged_programs() { same("lista", compiled, &damaged("estropeados")); }
 
 /// El compilador en Nexo, construido con el de Rust, se compila a sí mismo: escribe el mismo C que Rust, y el que sale de ahí lo vuelve a escribir igual.
+/// A qué se refiere cada nombre escrito, que es de lo que vive `nexo fmt --fix-names`; y que a cada declaración se le puede dar otro nombre.
+#[test]
+fn the_same_names() {
+    let files = corpus();
+    let dir = folder("nombres");
+    let bad: Vec<String> = std::thread::scope(|s| {
+        let parts: Vec<_> = (0..4).map(|k| { let (files, dir) = (&files, &dir); std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, move || {
+            let part: Vec<_> = files.iter().skip(k).step_by(4).map(|p| p.display().to_string()).collect();
+            let list = dir.join(format!("{k}.txt"));
+            std::fs::write(&list, part.join("\n")).unwrap();
+            let say = |order: &str| { let o = compiled().args(["comparar", order]).arg(&list).output().unwrap(); assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)); String::from_utf8(o.stdout).unwrap() };
+            let given = say("nombres");
+            let mut bad = vec![];
+            for (p, got) in part.iter().zip(given.split("=== ").skip(1)) {
+                // Las rutas no se ordenan igual en los dos.
+                let sorted = |t: &str| { let mut v: Vec<_> = t.lines().map(str::to_owned).collect(); v.sort(); v.join("\n") };
+                let (want, got) = (sorted(&nexo::rename::told(p)), sorted(got.split_once('\n').unwrap().1));
+                if got != want { bad.push(format!("{p}: {:?}", want.lines().chain(std::iter::repeat("nada")).zip(got.lines().chain(std::iter::repeat("nada"))).find(|(a, b)| a != b))); }
+            }
+            bad.extend(say("renombrar").split("=== ").skip(1).filter(|x| x.trim_end().contains('\n')).map(|x| format!("renombrar {x}")));
+            bad
+        }).unwrap() }).collect();
+        parts.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    assert!(bad.is_empty(), "{} distintos\n{}", bad.len(), bad.iter().take(10).cloned().collect::<Vec<_>>().join("\n"));
+}
+
 #[test]
 fn it_compiles_itself() {
     let dir = folder("generaciones");

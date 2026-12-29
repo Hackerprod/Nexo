@@ -14,6 +14,8 @@ use package.check.{Builtin, Callable, CapMode, Captured, Checker, Chosen, Closur
 use package.check.collect;
 use package.check.loans;
 use package.check.loans.{Facts, Said, Sent};
+use package.check.notes.Meant;
+use extension package.check.notes.Checker;
 use package.check.own;
 use package.check.derive;
 use package.check.dynamic;
@@ -3833,7 +3835,7 @@ extend Lower {
                 return Ok(Val(v.Type, Vk.Place(At(v.local)), false));
             },
             ExprKind.Field(b, n) => {
-                let it = self.PathItem(c, e)?;
+                let it = self.PathItem(edit c, e)?;
                 if it != Item.Nothing {
                     return edit self.ItemValue(edit c, it, [], e, -1);
                 }
@@ -3865,6 +3867,7 @@ extend Lower {
                 if not c.OpenTo(public, self.module, c.Adts[a].Module) {
                     return Err(self.Bad(n.Span, "NX-E1308", "el campo `{n.Name}` es privado"));
                 }
+                edit c.Note(self.module, n.Span, Meant.Field(a, i));
                 let ty = (edit c.Parts(a, c.Types.Args(v.Type), 0))[i];
                 let p = Inside(edit self.ToPlace(edit c, v), Proj.Field(i));
                 if whole {
@@ -3928,7 +3931,7 @@ extend Lower {
             ExprKind.Call(f, args) => {
                 match f[0].Kind {
                     ExprKind.Field(b, n) => {
-                        return n.Name == "Row" and args.Len() == 1 and args[0].Label.IsNone() and self.PathOr(c, b[0]) == Item.Nothing;
+                        return n.Name == "Row" and args.Len() == 1 and args[0].Label.IsNone() and (self.PathOf(c, b[0])).Or(Item.Nothing) == Item.Nothing;
                     },
                     _ => {
                         return false;
@@ -4399,6 +4402,7 @@ extend Lower {
                 }
                 let it = c.Head(self.module, n);
                 if it != Item.Nothing {
+                    edit c.NoteItem(self.module, e.Span, it);
                     return edit self.ItemValue(edit c, it, [], e, want);
                 }
                 for v in self.vars {
@@ -4412,7 +4416,7 @@ extend Lower {
                 return Err(c.Unknown(self.module, Ident(n, e.Span)));
             },
             ExprKind.Generic(f, targs) => {
-                let it = self.PathItem(c, f[0])?;
+                let it = self.PathItem(edit c, f[0])?;
                 if it == Item.Nothing {
                     return Err(self.Bad(f[0].Span, "NX-E0102", "aquí no van argumentos de tipo"));
                 }
@@ -4423,7 +4427,7 @@ extend Lower {
                 return edit self.ListOf(edit c, items, e.Span, want);
             },
             ExprKind.Field(_, _) => {
-                let it = self.PathItem(c, e)?;
+                let it = self.PathItem(edit c, e)?;
                 if it != Item.Nothing {
                     return edit self.ItemValue(edit c, it, [], e, want);
                 }
@@ -5366,7 +5370,7 @@ extend Lower {
                     }
                 });
                 if there {
-                    there = match self.PathItem(c, x) {
+                    there = match self.PathItem(edit c, x) {
                         Ok(it) => {
                             value: it == Item.Nothing;
                         },
@@ -5620,6 +5624,20 @@ extend Lower {
                 return Err(self.Bad(e.Span, "NX-E1601", "`{name}` es un puntero de C: solo lo crea una función de C"));
             }
         }
+        if c.Notes.On {
+            for x in args {
+                match x.Label {
+                    Some(l) => {
+                        for i in 0..<params.Len() {
+                            if params[i].name == l.Name {
+                                edit c.Note(self.module, l.Span, if c.IsEnum(a) then Meant.Data(a, v, i) else Meant.Field(a, i));
+                            }
+                        }
+                    },
+                    None => {}
+                }
+            }
+        }
         let mark = self.borrows.Len();
         let building = self.building;
         self.building = true;
@@ -5766,7 +5784,7 @@ extend Lower {
                     }
                 };
                 if is {
-                    is = self.PathItem(c, a)? == Item.Nothing;
+                    is = self.PathItem(edit c, a)? == Item.Nothing;
                 }
                 let v = edit self.Expr(edit c, if is then Moved(a) else a, -1)?;
                 match v.k {
@@ -6781,6 +6799,7 @@ extend Lower {
                 if m == Mode.View {
                     match c.Head(self.module, n.Name) {
                         Item.Variant(a, v) => {
+                            edit c.NoteItem(self.module, n.Span, Item.Variant(a, v));
                             return edit self.Ctor(edit c, a, v, [], s, p, ty, edit fails, edit binds);
                         },
                         _ => {}
@@ -6802,7 +6821,7 @@ extend Lower {
                 edit binds.Push(Bind(n, m, p, ty));
             },
             PatKind.Ctor(path, ps) => {
-                match c.ResolvePath(self.module, path)? {
+                match edit c.Path(self.module, path)? {
                     Item.Variant(a, v) => {
                         return edit self.Ctor(edit c, a, v, ps, s, p, ty, edit fails, edit binds);
                     },
@@ -7223,8 +7242,8 @@ extend Lower {
         }
         return false;
     }
-    fn PathOr(self: view, c: view Checker, e: view Expr) -> Item {
-        return match self.PathItem(c, e) {
+    fn PathOr(self: view, c: edit Checker, e: view Expr) -> Item {
+        return match self.PathItem(edit c, e) {
             Ok(it) => {
                 value: it;
             },
@@ -7234,13 +7253,38 @@ extend Lower {
         };
     }
     // Lo que nombra `a.b.c`, si no es una variable.
-    fn PathItem(self: view, c: view Checker, e: view Expr) -> Result<Item, Diag> {
+    fn PathItem(self: view, c: edit Checker, e: view Expr) -> Result<Item, Diag> {
+        if c.Notes.On {
+            Drop(self.NotePath(edit c, e));
+        }
+        return self.PathOf(c, e);
+    }
+    // Apunta lo que nombra cada parte de esa ruta.
+    fn NotePath(self: view, c: edit Checker, e: view Expr) -> Item {
+        let it = (self.PathOf(c, e)).Or(Item.Nothing);
+        match e.Kind {
+            ExprKind.Name(_) => {
+                if it != Item.Nothing {
+                    edit c.NoteItem(self.module, e.Span, it);
+                }
+            },
+            ExprKind.Field(b, n) => {
+                Drop(self.NotePath(edit c, b[0]));
+                if it != Item.Nothing {
+                    edit c.NoteItem(self.module, n.Span, it);
+                }
+            },
+            _ => {}
+        }
+        return it;
+    }
+    fn PathOf(self: view, c: view Checker, e: view Expr) -> Result<Item, Diag> {
         match e.Kind {
             ExprKind.Name(n) => {
                 return Ok(if self.Var(n) >= 0 or self.IsParam(n) then Item.Nothing else c.Head(self.module, n));
             },
             ExprKind.Field(b, n) => {
-                let it = self.PathItem(c, b[0])?;
+                let it = self.PathOf(c, b[0])?;
                 match it {
                     Item.Module(_) => {
                         return c.Step(self.module, it, n);
@@ -7459,7 +7503,7 @@ extend Lower {
             },
             _ => {}
         }
-        let it = self.PathItem(c, f)?;
+        let it = self.PathItem(edit c, f)?;
         if it != Item.Nothing {
             self.NoRecv(recv, e.Span)?;
             let targs = self.ItemArgs(edit c, it, ts, e.Span)?;
@@ -7513,7 +7557,7 @@ extend Lower {
                 value: false;
             }
         };
-        let head = if named then self.PathOr(c, h) else Item.Nothing;
+        let head = if named then self.PathOr(edit c, h) else Item.Nothing;
         match head {
             Item.Trait(tr) => {
                 self.NoRecv(recv, e.Span)?;
@@ -7551,6 +7595,7 @@ extend Lower {
             if OnSelf(c, m.Fn) {
                 return Err(self.Bad(n.Span, "NX-E0111", "`{n.Name}` actúa sobre un valor: llámala como `x.{n.Name}(…)`"));
             }
+            edit c.NoteItem(self.module, n.Span, Item.Fn(m.Fn));
             self.Visible(c, m.Fn, n)?;
             let spoken = self.SpokenBy(edit c, n, m.Fn);
             let sol = self.Placed(m.Sol, self.TypesOf(edit c, ts)?, n)?;
@@ -7567,6 +7612,7 @@ extend Lower {
                     return Ok(None);
                 }
                 self.NoRecv(recv, e.Span)?;
+                edit c.NoteItem(self.module, n.Span, Item.Fn(id));
                 self.Visible(c, id, n)?;
                 let bt = self.ItemArgs(edit c, head, tt, b.Span)?;
                 let targs = self.TypesOf(edit c, ts)?;
@@ -7790,6 +7836,9 @@ extend Lower {
             return Err(self.Bad(e.Span, "NX-E0111", if two then "`{n.Name}` recibe un argumento" else "`{n.Name}` no lleva argumentos"));
         }
         self.Choose(edit c, n, Chosen.Trait(tr, []));
+        if c.Notes.On and c.Traits[tr].Methods.Has(n.Name) {
+            edit c.NoteItem(self.module, n.Span, Item.Fn(c.Traits[tr].Methods.GetOr(n.Name, 0)));
+        }
         let mark = self.borrows.Len();
         let v = if two then edit self.Freeze(edit c, given, args[0].Value) else given;
         match v.k {
@@ -8027,6 +8076,7 @@ extend Lower {
             return Err(self.NoMethod(edit c, v.Type, b, n));
         }
         let f = m.Fn;
+        edit c.NoteItem(self.module, n.Span, Item.Fn(f));
         self.Visible(c, f, n)?;
         // Los nombres y los valores por defecto son los de la función que se vio al comprobar el genérico: la del trait. El `impl` concreto
         // puede llamar a sus parámetros de otra manera.
@@ -8088,7 +8138,7 @@ extend Lower {
                     if temp {
                         match b.Kind {
                             ExprKind.Name(_) or ExprKind.Field(_, _) => {
-                                match self.PathOr(c, b) {
+                                match self.PathOr(edit c, b) {
                                     Item.Const(_) => {
                                         return Err(self.Bad(e.Span, "NX-E0105", "`{n.Name}` cambiaría una constante").With("cópiala antes: `var x = …`"));
                                     },
@@ -8202,6 +8252,7 @@ extend Lower {
                                     match ps[0] {
                                         StrPart.Text(y) => {
                                             self.wantedField = Some(y);
+                                            c.Notes.Quoted = Span(args[0].Value.Span.Start + 1, args[0].Value.Span.End - 1);
                                         },
                                         _ => {}
                                     }
@@ -8264,6 +8315,13 @@ extend Lower {
                 edit out.Push(r.arg[0]);
             },
             None => {}
+        }
+        if c.Notes.On {
+            var names: List<String> = [];
+            for p in params {
+                edit names.Push(p.name);
+            }
+            edit c.NoteLabels(self.module, args, names, spoken, skip);
         }
         let home = c.Fns[spoken].Module;
         let lax = self.lax;

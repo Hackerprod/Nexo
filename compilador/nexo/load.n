@@ -172,7 +172,7 @@ pub fn Done(c: edit check.Checker, path: view String, text: view String, want: v
     return Ended(edit c);
 }
 
-fn Began(c: edit check.Checker, path: view String, text: view String, want: view Want) -> Bool {
+pub fn Began(c: edit check.Checker, path: view String, text: view String, want: view Want) -> Bool with unrestricted {
     match edit c.Run(path, Unmarked(text), want) {
         Ok(_) => {
             return true;
@@ -184,7 +184,7 @@ fn Began(c: edit check.Checker, path: view String, text: view String, want: view
     }
 }
 
-fn Ended(c: edit check.Checker) -> Result<ir.Program, Bad> {
+pub fn Ended(c: edit check.Checker) -> Result<ir.Program, Bad> with unrestricted {
     match check.finish.Whole(edit c) {
         Ok(move p) => {
             var made = move p;

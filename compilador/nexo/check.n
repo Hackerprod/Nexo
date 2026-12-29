@@ -14,6 +14,7 @@ use super.project.Package;
 use super.times;
 use super.types;
 use super.types.{CallRule, Cap, Excess, Fixed, Flow, Moded, NoFlow, Origin, RBound, Retained, Ty, Types};
+use extension self.notes.Checker;
 use std.fs;
 use std.shared.{Shared};
 use self.dynamic.{Dyns, NewDyns};
@@ -34,6 +35,7 @@ pub mod frames;
 pub mod hooks;
 pub mod split;
 pub mod leaves;
+pub mod notes;
 pub mod storage;
 pub mod trust;
 
@@ -464,6 +466,7 @@ pub struct Checker {
     // Para `nexo check --expand`: lo que ha escrito cada `@derive`.
     pub Expanding: Bool;
     pub Expanded: List<derive.Expansion>;
+    pub Notes: notes.Notes;
 }
 
 // Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
@@ -504,7 +507,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked(), false, []);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked(), false, [], notes.NoNotes());
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -815,6 +818,7 @@ extend Checker {
                     let full = "{self.Modules[m].Name}.{n.Name}";
                     let child = edit self.NewModule(full, m, file, text, edit decls);
                     self.Modules[child].Foreign = foreign;
+                    edit self.NoteItem(m, n.Span, Item.Module(child));
                     if foreign {
                         self.Modules[child].Said = Some(Said(ir.Loc(self.Modules[m].File, n.Span.Start, n.Span.End), links));
                     }
@@ -1674,6 +1678,11 @@ extend Checker {
                 return Ok(Item.Nothing);
             }
         }
+    }
+    // Lo que nombra una ruta escrita en el módulo `m`, y queda apuntado.
+    pub fn Path(self: edit, m: view I64, p: view List<Ident>) -> Result<Item, Diag> with no_io {
+        edit self.NotePath(m, p);
+        return self.ResolvePath(m, p);
     }
     // Lo que nombra `p`, si es algo declarado.
     pub fn Known(self: view, m: view I64, p: view List<Ident>) -> Item with no_io {

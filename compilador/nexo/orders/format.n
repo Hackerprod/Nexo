@@ -4,13 +4,15 @@ use package.diag;
 use package.fmt;
 use package.ir.Text;
 use package.lex;
+use package.load;
 use package.naming;
 use package.orders;
 use package.orders.Say;
 use package.orders.files;
-use package.orders.files.{Change, Count};
+use package.orders.files.{Change, Count, Near};
 use package.parse;
 use package.project;
+use package.rename;
 use std.app;
 use std.fs;
 use std.text;
@@ -62,8 +64,11 @@ pub fn Format(args: view List<String>) -> I64 with unrestricted {
         return 2;
     }
     if a.names {
-        Say("error: `--fix-names` no está en este compilador todavía");
-        return 2;
+        let c = FixNames(paths, a.check);
+        if c != 0 and not a.check {
+            return c;
+        }
+        code = if c > code then c else code;
     }
     var changed = 0;
     var odd = 0;
@@ -180,4 +185,75 @@ fn Listed(dir: view String, paths: edit List<String>, code: view I64) -> I64 {
             value: 2;
         }
     };
+}
+
+fn Where(all: view Map<String, String>, p: view rename.Place) -> String {
+    return "{Near(p.Path)}:{diag.Spot(all.GetOr(p.Path, ""), p.Start)}";
+}
+
+// `--fix-names`. Con `check` solo dice lo que lo impide.
+fn FixNames(paths: view List<String>, check: view Bool) -> I64 {
+    var code = 0;
+    var plans: List<rename.Plan> = [];
+    for p in rename.Plans(paths) {
+        match p {
+            Ok(x) => {
+                edit plans.Push(x);
+            },
+            Err(rename.Trouble.Errors(bad)) => {
+                for d in bad.Errors {
+                    Say(diag.Render(bad.Files, d));
+                }
+                code = 1;
+            },
+            Err(rename.Trouble.Part(module, of)) => {
+                Say("error: `{Near(module)}` es un módulo de `{Near(of)}`: da también ese archivo, para cambiar los dos a la vez");
+                code = 1;
+            }
+        }
+    }
+    for p in plans {
+        for b in p.Blocked {
+            Say("{Where(p.All, b.At)}: `{b.Old}` no puede llamarse `{b.New}`: {b.Why}");
+            code = 1;
+        }
+    }
+    for p in plans {
+        for k in p.Kept {
+            Say("{Where(p.All, k.At)}: `{k.Old}` se queda así y no `{k.New}`: {k.Why}");
+        }
+    }
+    if check {
+        return code;
+    }
+    if code != 0 {
+        Say("no se ha cambiado ningún archivo");
+        return code;
+    }
+    var list: List<Change> = [];
+    for p in plans {
+        for f in p.Files {
+            let old = (fs.ReadBytes(f.Path)).Or([]);
+            let was = (old.ToText()).Or("");
+            if load.Unmarked(was) != load.Unmarked(f.Old) {
+                Say("error: {Near(f.Path)} ha cambiado mientras se leía; vuelve a intentarlo");
+                return 2;
+            }
+            let mark = if project.Marked(was) then (was.SliceBytes(0, 3)).Or("") else "";
+            edit list.Push(Change(f.Path, old, "{mark}{load.Unmarked(f.New)}".ToBytes()));
+        }
+    }
+    match files.ReplaceAll(list) {
+        Ok(_) => {},
+        Err(t) => {
+            Say("error: no puedo escribir {Near(t.Path)}: {t.Why}\nno se ha cambiado ningún archivo");
+            return 2;
+        }
+    }
+    for p in plans {
+        for c in p.Changes {
+            Print("{Where(p.All, c.At)}: `{c.Old}` ahora es `{c.New}`, en {Count(c.Sites, "sitio", "sitios")}");
+        }
+    }
+    return 0;
 }

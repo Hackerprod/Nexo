@@ -1,0 +1,109 @@
+// Lo que el comprobador apunta, si se le pide: a qué se refiere cada nombre escrito. Un genérico se mira con sus parámetros sin resolver, que es como
+// está escrito. Es `src/notes.rs`.
+use package.ast.{Arg, Ident, Span};
+use package.check.{Checker, Item, Site};
+
+pub enum Meant {
+    Item(Item),
+    // Tipo y campo.
+    Field(I64, I64),
+    // Tipo, variante y dato.
+    Data(I64, I64, I64)
+}
+
+pub struct Pair {
+    pub Of: I64;
+    pub At: I64;
+}
+
+// Lo que no es `Names` se guarda por dónde empieza, con el final a 0.
+pub struct Notes {
+    pub On: Bool;
+    pub Names: Map<Site, Meant>;
+    // `F(nombre: x)`: función y parámetro.
+    pub Labels: Map<Site, Pair>;
+    // `Bloque<tamano: 4>`: dueño (`Checker.Owners`) y parámetro.
+    pub Generics: Map<Site, Pair>;
+    // `T.Item`, `Trait<Item: I64>`: trait y tipo asociado.
+    pub Assocs: Map<Site, Pair>;
+    // El último nombre de campo escrito entre comillas, en `mem.OffsetOf`.
+    pub Quoted: Span;
+}
+
+pub fn NoNotes() -> Notes with no_io {
+    return Notes(false, NewMap(), NewMap(), NewMap(), NewMap(), Span(0, 0));
+}
+
+// La primera vez manda: la definición se mira antes que sus usos con tipos concretos.
+fn Keep(m: edit Map<Site, Pair>, at: view Site, of: view I64, i: view I64) {
+    if not m.Has(at) {
+        edit m.Set(at, Pair(of, i));
+    }
+}
+
+extend Checker {
+    // Lo que nombra `s`, en el módulo `m`.
+    pub fn Note(self: edit, m: view I64, s: view Span, what: view Meant) with no_io {
+        if self.Notes.On {
+            let at = Site(self.Modules[m].File, s.Start, s.End);
+            if not self.Notes.Names.Has(at) {
+                edit self.Notes.Names.Set(at, what);
+            }
+        }
+    }
+    pub fn NoteItem(self: edit, m: view I64, s: view Span, it: view Item) with no_io {
+        edit self.Note(m, s, Meant.Item(it));
+    }
+    // Cada nombre de una ruta que ya se ha resuelto.
+    pub fn NotePath(self: edit, m: view I64, p: view List<Ident>) with no_io {
+        if not self.Notes.On {
+            return;
+        }
+        for i in 0..<p.Len() {
+            if i == 0 and p[0].Name == "std" and p.Len() > 1 and self.Lookup(m, "std").Item == Item.Nothing {
+                continue;
+            }
+            match self.ResolvePath(m, p[0..<i + 1]) {
+                Ok(it) => {
+                    edit self.NoteItem(m, p[i].Span, it);
+                },
+                Err(_) => {
+                    return;
+                }
+            }
+        }
+    }
+    pub fn NoteLabels(self: edit, m: view I64, args: view List<Arg>, names: view List<String>, f: view I64, skip: view I64) with no_io {
+        if not self.Notes.On {
+            return;
+        }
+        for a in args {
+            match a.Label {
+                Some(l) => {
+                    match names.IndexOf(l.Name) {
+                        Some(i) => {
+                            Keep(edit self.Notes.Labels, self.Begins(m, l.Span), f, skip + i);
+                        },
+                        None => {}
+                    }
+                },
+                None => {}
+            }
+        }
+    }
+    pub fn NoteGeneric(self: edit, m: view I64, s: view Span, owner: view I64, i: view I64) with no_io {
+        if self.Notes.On {
+            let at = self.Begins(m, s);
+            Keep(edit self.Notes.Generics, at, owner, i);
+        }
+    }
+    pub fn NoteAssoc(self: edit, m: view I64, s: view Span, tr: view I64, i: view I64) with no_io {
+        if self.Notes.On {
+            let at = self.Begins(m, s);
+            Keep(edit self.Notes.Assocs, at, tr, i);
+        }
+    }
+    pub fn Begins(self: view, m: view I64, s: view Span) -> Site with no_io {
+        return Site(self.Modules[m].File, s.Start, 0);
+    }
+}

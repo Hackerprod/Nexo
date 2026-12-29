@@ -1959,9 +1959,11 @@ impl Checker {
     /// aquí nadie lee, era casi la mitad de lo que se tarda en empezar.
     fn known(&self, m: usize, p: &[Ident]) -> Option<Item> {
         if p[0].name != "std" && self.head(m, &p[0].name).is_none() { return None; }
-        self.resolve_path(m, p).ok()
+        self.follow(m, p, false).ok()
     }
-    pub fn resolve_path(&self, m: usize, p: &[Ident]) -> R<Item> {
+    pub fn resolve_path(&self, m: usize, p: &[Ident]) -> R<Item> { self.follow(m, p, true) }
+    /// `tell`: apuntar qué nombra cada parte. No, si solo se pregunta: un `List` puede ser el del lenguaje aunque el módulo tenga una función que se llame así.
+    fn follow(&self, m: usize, p: &[Ident], tell: bool) -> R<Item> {
         let mut start = 1;
         let mut it = if p[0].name == "std" && self.lookup(m, "std").is_none() && p.len() > 1 {
             start = 2;
@@ -1976,9 +1978,9 @@ impl Checker {
                 }
             }
         };
-        self.note(self.modules[m].file, p[start - 1].span, Named::Item(it));
+        if tell { self.note(self.modules[m].file, p[start - 1].span, Named::Item(it)); }
         for n in &p[start..] {
-            it = match self.step(m, it, n)? { Some(i) => { self.note(self.modules[m].file, n.span, Named::Item(i)); i } None => return Err(self.diag(m, n.span, "NX-E0101", format!("no existe `{}` ahí", n.name))) };
+            it = match self.step(m, it, n)? { Some(i) => { if tell { self.note(self.modules[m].file, n.span, Named::Item(i)); } i } None => return Err(self.diag(m, n.span, "NX-E0101", format!("no existe `{}` ahí", n.name))) };
         }
         Ok(it)
     }

@@ -11,6 +11,7 @@ use package.check.derive;
 use package.check.dynamic;
 use package.check.foreign;
 use package.check.storage;
+use extension package.check.notes.Checker;
 use std.shared.{Shared};
 
 struct Kinds {
@@ -553,7 +554,7 @@ fn Activate(c: edit Checker, x: view Extension) -> Result<(), Diag> {
     let last = x.path[n - 1];
     var from = m;
     if n > 1 {
-        match c.ResolvePath(m, x.path[0..<n - 1])? {
+        match edit c.Path(m, x.path[0..<n - 1])? {
             Item.Module(k) => {
                 from = k;
             },
@@ -576,6 +577,7 @@ fn Activate(c: edit Checker, x: view Extension) -> Result<(), Diag> {
     if t < 0 {
         match c.ResolvePath(from, [last]) {
             Ok(it) => {
+                edit c.NoteItem(m, last.Span, it);
                 match it {
                     Item.Adt(a) => {
                         let ps = edit c.ParamsOf(c.Adts[a].Owner);
@@ -1134,7 +1136,7 @@ fn SetKinds(c: edit Checker, owner: view I64, from: view I64, gs: view List<Gene
 fn HeaderKinds(c: edit Checker, o: view I64, m: view I64, ty: view Type) {
     match ty.Kind {
         TypeKind.Path(p, args) => {
-            match c.ResolvePath(m, p) {
+            match edit c.Path(m, p) {
                 Ok(it) => {
                     match it {
                         Item.Adt(a) => {
@@ -1217,7 +1219,7 @@ pub fn BoundFrom(c: edit Checker, b: view Bound, e: view Env) -> Result<RBound, 
 pub fn TraitFrom(c: edit Checker, t: view Type, e: view Env) -> Result<TraitRef, Diag> with no_io {
     match t.Kind {
         TypeKind.Path(p, args) => {
-            match c.ResolvePath(e.Module, p)? {
+            match edit c.Path(e.Module, p)? {
                 Item.Trait(id) => {
                     let name = c.Traits[id].Name;
                     let o = c.Traits[id].Owner;
@@ -1233,6 +1235,7 @@ pub fn TraitFrom(c: edit Checker, t: view Type, e: view Env) -> Result<TraitRef,
                         if i < 0 {
                             return Err(c.Diag(e.Module, x.Name.Span, "NX-E1402", "`{name}` no tiene un tipo asociado `{x.Name.Name}`"));
                         }
+                        edit c.NoteAssoc(e.Module, x.Name.Span, id, i);
                         for y in eqs {
                             if y.Index == i {
                                 return Err(c.Diag(e.Module, x.Name.Span, "NX-E0102", "`{x.Name.Name}` se da dos veces"));
@@ -1267,6 +1270,7 @@ pub fn GenericArgs(c: edit Checker, owner: view I64, skip: view I64, args: view 
                         if kinds[k] < 0 and not (c.Special.Table >= 0 and c.Adts[c.Special.Table].Owner == owner and n.Name == "layout") {
                             return Err(c.Diag(e.Module, n.Span, "NX-E0102", "`{n.Name}` es un tipo: se escribe sin su nombre"));
                         }
+                        edit c.NoteGeneric(e.Module, n.Span, owner, skip + k);
                         i = k;
                         v = x[0];
                     },
@@ -1479,7 +1483,7 @@ fn ResolveUses(c: edit Checker) -> Result<(), Diag> {
         let n = pending.Len();
         var left: List<Used> = [];
         for u in pending {
-            match c.ResolvePath(u.In, u.Item.Path) {
+            match edit c.Path(u.In, u.Item.Path) {
                 Ok(it) => {
                     let x = c.ItemOf(u.In, u.Item.Alias.Name);
                     if x.Item != Item.Nothing {
@@ -2098,7 +2102,7 @@ fn PathType(c: edit Checker, t: view Type, p: view List<Ident>, args: view List<
             }
         }
     }
-    match c.ResolvePath(m, p)? {
+    match edit c.Path(m, p)? {
         Item.Adt(a) => {
             let o = c.Adts[a].Owner;
             let g = GenericArgs(edit c, o, 0, args, e, t.Span, last)?;
@@ -2182,6 +2186,7 @@ fn Project(c: edit Checker, base: view I64, n: view Ident, m: view I64) -> Resul
         }
     }
     if found.Len() == 1 {
+        edit c.NoteAssoc(m, n.Span, found[0].Trait, found[0].index);
         return Ok(edit c.AssocOf(base, found[0].Trait, found[0].args, found[0].index));
     }
     let me = c.Name(base);

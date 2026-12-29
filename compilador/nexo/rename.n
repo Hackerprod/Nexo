@@ -1,0 +1,1773 @@
+// `nexo fmt --fix-names`: cambia los nombres que se salen de la convención en todo el programa (F0-D14 §2.3, F0-D15 §5.2). Es `src/rename.rs`.
+//
+// No sustituye texto: el comprobador dice qué declaración nombra cada sitio (`check/notes.n`), y las variables y los parámetros de tipo se siguen por
+// cómo está escrito. Después vuelve a comprobar el programa cambiado y exige que cada nombre se refiera a lo mismo y que el código sea igual. Si algo
+// no cuadra no se cambia nada: ni se añaden sufijos ni se deja a medias.
+use package.ast.{AdtBody, AdtDecl, Arm, Block, Bound, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Param, PatKind, Pattern, Provenance, Span, Stmt, StmtKind, StrPart, Type, TypeKind};
+use package.check;
+use package.check.{Builtin, Checker, Item, Site};
+use package.check.finish;
+use package.check.notes.{Meant, Pair};
+use package.diag;
+use package.diag.Diag;
+use package.ir;
+use package.ir.{Program, TyDef};
+use package.lex;
+use package.lex.{Tok, Token};
+use package.load;
+use package.load.Bad;
+use package.naming;
+use package.naming.Odd;
+use package.parse;
+use package.project;
+use package.project.JoinPath;
+use std.app;
+use std.fs;
+
+// Un sitio de un archivo, con su posición en el texto.
+@derive(PartialEq, Hash, Order)
+pub struct Place {
+    pub Path: String;
+    pub Start: U32;
+}
+
+// A qué se refiere un nombre escrito.
+@derive(PartialEq, Hash, Order)
+enum Target {
+    // Lo que se declara ahí.
+    At(Place),
+    Module(String),
+    // Algo del lenguaje.
+    Other(String)
+}
+
+struct Found {
+    pub End: U32;
+    pub What: Target;
+}
+
+struct File {
+    // Como lo llama el comprobador.
+    name: String;
+    path: String;
+    text: String;
+    // De la biblioteca o de otro paquete: no se toca.
+    std: Bool;
+}
+
+// Un nombre fuera de la convención, y por qué no se cambia si es que no.
+struct Wrong {
+    at: Place;
+    odd: Odd;
+    target: Target;
+    keep: Option<String>;
+}
+
+// Un programa ya comprobado. `given`: los archivos que se pueden cambiar aunque sean de otro paquete.
+struct Seen {
+    root: String;
+    files: List<File>;
+    pub Sites: Map<Place, Found>;
+    wrong: List<Wrong>;
+    program: Program;
+    given: Map<String, Bool>;
+}
+
+fn Whole(path: view String) -> String {
+    return (project.RealOf(path)).Or(path);
+}
+
+// `known`: los archivos del programa, si ya se saben, para leerlos de `texts`.
+fn See(root: view String, known: view List<File>, texts: view Map<String, String>, given: view Map<String, Bool>) -> Result<Seen, Bad> {
+    var open: Map<String, String> = NewMap();
+    for f in known {
+        match texts.Get(f.path) {
+            Some(t) => {
+                edit open.Set(f.name, t);
+            },
+            None => {}
+        }
+    }
+    let src = match open.Get(root) {
+        Some(t) => {
+            value: t;
+        },
+        None => {
+            value: match fs.ReadText(root) {
+                Ok(t) => {
+                    value: t;
+                },
+                Err(e) => {
+                    return Err(Bad([ir.Text(root, "", false)], [diag.At(0, 0, 0, "NX-E1321", "no puedo leerlo: {app.Describe(e)}")]));
+                }
+            };
+        }
+    };
+    var c = load.New();
+    c.Open = move open;
+    c.Notes.On = true;
+    let ok = load.Began(edit c, root, src, check.Want.Check);
+    let looked = if ok and c.Errors.IsEmpty() then Look(c, given) else Looked([], NewMap(), []);
+    let p = load.Ended(edit c)?;
+    return Ok(Seen(root, looked.files, looked.sites, looked.wrong, move p, given));
+}
+
+struct Looked {
+    files: List<File>;
+    sites: Map<Place, Found>;
+    wrong: List<Wrong>;
+}
+
+fn ModuleOf(c: view Checker, file: view I64) -> I64 {
+    for m in 0..<c.Modules.Len() {
+        if I64(c.Modules[m].File) == file {
+            return m;
+        }
+    }
+    return -1;
+}
+
+fn Look(c: view Checker, given: view Map<String, Bool>) -> Looked {
+    var files: List<File> = [];
+    var trees: List<List<Decl>> = [];
+    for i in 0..<c.Files.Len() {
+        let f = c.Files[i];
+        let m = ModuleOf(c, i);
+        let std = m < 0 or c.Modules[m].Name.StartsWith("std.");
+        let path = if std then f.Name else Whole(f.Name);
+        // Otro paquete solo cambia si también se ha dado su carpeta.
+        let apart = std or c.Package(m) != check.Root and not given.Has(path);
+        edit files.Push(File(f.Name, path, f.Text, apart));
+        edit trees.Push(match lex.LexAll(U32(i), f.Text) {
+            Ok(move toks) => {
+                value: (parse.ParseAll(U32(i), move toks)).Decls;
+            },
+            Err(_) => {
+                value: [];
+            }
+        });
+    }
+    var x = Index(files, NewMap(), NewMap(), NewMap(), NewMap());
+    for m in 0..<c.Modules.Len() {
+        for d in trees[I64(c.Modules[m].File)] {
+            match d {
+                Decl.Trait(name, _, generics, members) => {
+                    match (c.ItemOf(m, name.Name)).Item {
+                        Item.Trait(t) => {
+                            edit x.named.Set("{m}.{name.Name}", name.Span.Start);
+                            var all: List<U32> = [];
+                            for a in members.Types {
+                                edit all.Push(a.Name.Span.Start);
+                            }
+                            edit x.assocs.Set(t, Assocs(c.Modules[m].File, all));
+                            var ps: List<U32> = [];
+                            for g in generics {
+                                edit ps.Push(g.Name.Span.Start);
+                            }
+                            edit x.params.Set(t, ps);
+                        },
+                        _ => {}
+                    }
+                },
+                Decl.Alias(name, _, _) => {
+                    if (c.ItemOf(m, name.Name)).Item != Item.Nothing {
+                        edit x.named.Set("{m}.{name.Name}", name.Span.Start);
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    // El método de un `impl` se llama como dice su trait: son un solo nombre.
+    for m in c.Methods {
+        if m.Trait >= 0 {
+            for f in m.Fns.Entries() {
+                match c.Traits[m.Trait].Methods.Get(f.Key) {
+                    Some(of) => {
+                        edit x.given.Set(f.Value, of);
+                    },
+                    None => {}
+                }
+            }
+        }
+    }
+    var w = Walk(0, [], [], NewMap(), [], NewMap(), []);
+    var wrong: List<Wrong> = [];
+    var marked: Map<Place, Bool> = NewMap();
+    for i in 0..<files.Len() {
+        if files[i].std {
+            continue;
+        }
+        w.file = i;
+        w.generics = [];
+        for d in trees[i] {
+            edit w.Decl(c, x, d);
+        }
+        edit w.Wheres(c, x);
+        let known = Observed(trees[i]);
+        var odds = naming.Check(trees[i]);
+        edit odds.Append(Replace(edit w.bound, []));
+        for odd in odds {
+            let at = Place(files[i].path, odd.Span.Start);
+            if w.variants.Has(at) {
+                continue;
+            }
+            var module = false;
+            for d in trees[i] {
+                match d {
+                    Decl.Mod(name, _, _, _) => {
+                        module = module or name.Span == odd.Span;
+                    },
+                    _ => {}
+                }
+            }
+            if module {
+                edit wrong.Push(Wrong(at, odd, Target.Other(odd.Name), Some("renombra tú el archivo `{odd.Name}.n` y su carpeta, si la tiene, y cambia el nombre donde se use")));
+                continue;
+            }
+            if marked.Has(at) {
+                continue;
+            }
+            match w.sites.Get(at) {
+                Some(s) => {
+                    edit marked.Set(at, true);
+                    edit wrong.Push(Wrong(at, odd, s.What, known.Get(odd.Span.Start)));
+                },
+                None => {}
+            }
+        }
+    }
+    return Looked(move files, w.sites, move wrong);
+}
+
+fn Has(a: view AdtDecl, n: view String) -> Bool {
+    for d in a.Derives {
+        if d.Name == n {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Los nombres que se ven al ejecutar el programa: cambiarlos cambiaría lo que hace.
+fn Observed(tree: view List<Decl>) -> Map<U32, String> {
+    var out: Map<U32, String> = NewMap();
+    for d in tree {
+        match d {
+            Decl.Adt(a) => {
+                let shows = Has(a, "Format");
+                let json = Has(a, "JsonEncode") or Has(a, "JsonDecode");
+                if shows {
+                    edit out.Set(a.Name.Span.Start, "sale al mostrar el valor, por su `@derive`");
+                }
+                let inside = if shows and json then "sale al mostrar el valor y en su JSON" else if shows then "sale al mostrar el valor" else if json then "sale en su JSON" else "";
+                if inside.IsEmpty() {
+                    continue;
+                }
+                match a.Body {
+                    AdtBody.Struct(fs) => {
+                        for f in fs {
+                            // Con `@json(name: …)`, su nombre aquí ya no es el de fuera.
+                            if f.Json.IsNone() {
+                                let fix = if json and not shows then "; con `@json(name: \"{f.Name.Name}\")` encima ya se puede cambiar" else "";
+                                edit out.Set(f.Name.Span.Start, "{inside}, por su `@derive`{fix}");
+                            } else if shows {
+                                edit out.Set(f.Name.Span.Start, "sale al mostrar el valor, por su `@derive`");
+                            }
+                        }
+                    },
+                    AdtBody.Enum(vs) => {
+                        for v in vs {
+                            edit out.Set(v.Name.Span.Start, "{inside}, por su `@derive`");
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            Decl.Fn(f) => {
+                let new = naming.Function(f.Name.Name);
+                if new == "Main" {
+                    edit out.Set(f.Name.Span.Start, "el programa empezaría por ella");
+                } else if finish.NamesTest(new) and not finish.NamesTest(f.Name.Name) {
+                    edit out.Set(f.Name.Span.Start, "`nexo test` la tomaría por una prueba");
+                }
+            },
+            _ => {}
+        }
+    }
+    return out;
+}
+
+// ---- Dónde se declara lo que el comprobador conoce por un número ----
+
+struct Assocs {
+    file: U32;
+    starts: List<U32>;
+}
+
+struct Index {
+    files: List<File>;
+    // Traits y alias, por módulo y nombre.
+    named: Map<String, U32>;
+    // Los tipos asociados de cada trait, y su archivo.
+    assocs: Map<I64, Assocs>;
+    // Los parámetros de tipo de cada trait.
+    params: Map<I64, List<U32>>;
+    // El método del trait al que da cuerpo cada método de un `impl`.
+    given: Map<I64, I64>;
+}
+
+extend Index {
+    fn At(self: view, file: view U32, start: view U32) -> Target {
+        return Target.At(Place(self.files[I64(file)].path, start));
+    }
+    fn Inside(self: view, c: view Checker, m: view I64, s: view Span) -> Target {
+        return self.At(c.Modules[m].File, s.Start);
+    }
+    fn Named(self: view, c: view Checker, m: view I64, n: view String) -> Target {
+        return match self.named.Get("{m}.{n}") {
+            Some(s) => {
+                value: self.At(c.Modules[m].File, s);
+            },
+            None => {
+                value: Target.Other(n);
+            }
+        };
+    }
+    fn Item(self: view, c: view Checker, it: view Item) -> Target {
+        match it {
+            Item.Module(m) => {
+                return Target.Module(c.Modules[m].Name);
+            },
+            Item.Fn(f) => {
+                let k = self.given.GetOr(f, f);
+                return self.Inside(c, c.Fns[k].Module, c.Fns[k].Decl.Value.Name.Span);
+            },
+            Item.Adt(a) => {
+                return self.Inside(c, c.Adts[a].Module, c.Adts[a].Decl.Value.Name.Span);
+            },
+            Item.Variant(a, v) => {
+                match c.Adts[a].Decl.Value.Body {
+                    AdtBody.Enum(vs) => {
+                        return self.Inside(c, c.Adts[a].Module, vs[v].Name.Span);
+                    },
+                    _ => {}
+                }
+            },
+            Item.Const(k) => {
+                return self.Inside(c, c.Consts[k].Module, c.Consts[k].At);
+            },
+            Item.Trait(t) => {
+                return self.Named(c, c.Traits[t].Module, c.Traits[t].Name);
+            },
+            Item.Alias(a) => {
+                let m = c.Aliases[a].Module;
+                for x in c.Modules[m].Items.Entries() {
+                    if x.Value.Item == it and self.named.Has("{m}.{x.Key}") {
+                        return self.Named(c, m, x.Key);
+                    }
+                }
+            },
+            Item.Nothing => {}
+        }
+        return Target.Other("");
+    }
+    fn Assoc(self: view, tr: view I64, i: view I64) -> Target {
+        return match self.assocs.Get(tr) {
+            Some(x) => {
+                value: self.At(x.file, x.starts[i]);
+            },
+            None => {
+                value: Target.Other("");
+            }
+        };
+    }
+    // El parámetro de tipo `i` de un dueño: los de fuera van delante.
+    fn Generic(self: view, c: view Checker, owner: view I64, i: view I64) -> Option<Target> {
+        // En un trait, el primero es `Self`.
+        for t in 0..<c.Traits.Len() {
+            if c.Traits[t].Owner == owner {
+                let ps = self.params.GetOr(t, []);
+                return if i > 0 and i <= ps.Len() then Some(self.At(c.Modules[c.Traits[t].Module].File, ps[i - 1])) else None;
+            }
+        }
+        for a in c.Adts {
+            if a.Owner == owner {
+                return if i < a.Decl.Value.Generics.Len() then Some(self.Inside(c, a.Module, a.Decl.Value.Generics[i].Name.Span)) else None;
+            }
+        }
+        for f in c.Fns {
+            if f.Owner == owner {
+                let gs = f.Decl.Value.Generics;
+                let k = i - (c.Owners[owner].Names.Len() - gs.Len());
+                return if k >= 0 and k < gs.Len() then Some(self.Inside(c, f.Module, gs[k].Name.Span)) else None;
+            }
+        }
+        return None;
+    }
+}
+
+// ---- Qué nombra cada sitio de un archivo ----
+
+struct Var {
+    name: String;
+    what: Target;
+}
+
+struct Declared {
+    start: U32;
+    name: String;
+    what: Target;
+}
+
+struct Walk {
+    file: I64;
+    // De fuera adentro: el último con un nombre es el que vale.
+    vars: List<Var>;
+    types: List<Var>;
+    sites: Map<Place, Found>;
+    // Los parámetros de tipo declarados, en orden.
+    generics: List<Declared>;
+    // Nombres sueltos de un patrón que son una variante y no una variable.
+    variants: Map<Place, Bool>;
+    // Los que son una variable y no lo parecen.
+    bound: List<Odd>;
+}
+
+fn Last(list: view List<Var>, n: view String, from: view I64) -> Option<Target> {
+    var i = list.Len();
+    while i > from {
+        i -= 1;
+        if list[i].name == n {
+            return Some(list[i].what);
+        }
+    }
+    return None;
+}
+
+fn Cut(list: edit List<Var>, n: view I64) {
+    while list.Len() > n {
+        Drop(edit list.Pop());
+    }
+}
+
+extend Walk {
+    fn Here(self: view, x: view Index, s: view Span) -> Target {
+        return x.At(U32(self.file), s.Start);
+    }
+    fn Put(self: edit, x: view Index, n: view String, s: view Span, t: view Target) {
+        // Lo que escribe el compilador, o va entre paréntesis, no está ahí con ese nombre.
+        let text = x.files[self.file].text;
+        var at = I64(s.Start);
+        while at < I64(s.End) and at < text.ByteLen() and [40, 32, 9, 13, 10].Contains(I64(text.ByteAt(at))) {
+            at += 1;
+        }
+        if (text.SliceBytes(at, at + n.ByteLen())).Or("") == n {
+            edit self.sites.Set(Place(x.files[self.file].path, U32(at)), Found(U32(at + n.ByteLen()), t));
+        }
+    }
+    fn Noted(self: view, c: view Checker, x: view Index, s: view Span) -> Option<Target> {
+        match c.Notes.Names.Get(Site(U32(self.file), s.Start, s.End)) {
+            Some(what) => {
+                match what {
+                    Meant.Item(it) => {
+                        return Some(x.Item(c, it));
+                    },
+                    Meant.Field(a, i) => {
+                        match c.Adts[a].Decl.Value.Body {
+                            AdtBody.Struct(fs) => {
+                                return Some(x.Inside(c, c.Adts[a].Module, fs[i].Name.Span));
+                            },
+                            _ => {}
+                        }
+                    },
+                    Meant.Data(a, v, i) => {
+                        match c.Adts[a].Decl.Value.Body {
+                            AdtBody.Enum(vs) => {
+                                return Some(x.Inside(c, c.Adts[a].Module, vs[v].Labels[i].Span));
+                            },
+                            _ => {}
+                        }
+                    }
+                }
+            },
+            None => {}
+        }
+        return None;
+    }
+    // Un nombre que el comprobador resolvió.
+    fn Uses(self: edit, c: view Checker, x: view Index, n: view Ident) {
+        let t = (self.Noted(c, x, n.Span)).Or(Target.Other(n.Name));
+        edit self.Put(x, n.Name, n.Span, t);
+    }
+    fn Declare(self: edit, x: view Index, n: view Ident) -> Target {
+        let t = self.Here(x, n.Span);
+        edit self.Put(x, n.Name, n.Span, t);
+        return t;
+    }
+    fn Var(self: edit, x: view Index, n: view Ident) {
+        let t = edit self.Declare(x, n);
+        edit self.vars.Push(Var(n.Name, t));
+    }
+
+    fn Decl(self: edit, c: view Checker, x: view Index, d: view Decl) {
+        let types = self.types.Len();
+        match d {
+            Decl.Fn(f) => {
+                Drop(edit self.Declare(x, f.Name));
+                edit self.Func(c, x, f);
+            },
+            Decl.Adt(a) => {
+                Drop(edit self.Declare(x, a.Name));
+                edit self.Generics(c, x, a.Generics);
+                match a.Storage {
+                    Some(s) => {
+                        edit self.Type(c, x, s.Element);
+                        for n in s.Copy {
+                            edit self.Uses(c, x, n);
+                        }
+                        for n in s.Drop {
+                            edit self.Uses(c, x, n);
+                        }
+                    },
+                    None => {}
+                }
+                match a.Body {
+                    AdtBody.Struct(fs) => {
+                        for f in fs {
+                            Drop(edit self.Declare(x, f.Name));
+                            edit self.Type(c, x, f.Type);
+                        }
+                    },
+                    AdtBody.Enum(vs) => {
+                        for v in vs {
+                            Drop(edit self.Declare(x, v.Name));
+                            for n in v.Labels {
+                                Drop(edit self.Declare(x, n));
+                            }
+                            for t in v.Payload {
+                                edit self.Type(c, x, t);
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            Decl.Const(name, _, t, value) => {
+                Drop(edit self.Declare(x, name));
+                edit self.Type(c, x, t);
+                edit self.Expr(c, x, value);
+            },
+            Decl.Alias(name, _, t) => {
+                Drop(edit self.Declare(x, name));
+                edit self.Type(c, x, t);
+            },
+            Decl.Trait(name, _, generics, members) => {
+                Drop(edit self.Declare(x, name));
+                for a in members.Types {
+                    let t = edit self.Declare(x, a.Name);
+                    edit self.types.Push(Var(a.Name.Name, t));
+                }
+                edit self.Generics(c, x, generics);
+                for a in members.Types {
+                    edit self.Bounds(c, x, a.Bounds);
+                }
+                for m in members.Methods {
+                    Drop(edit self.Declare(x, m.Name));
+                    edit self.Func(c, x, m);
+                }
+            },
+            Decl.Impl(generics, tr, t, members) => {
+                let of = self.TraitOf(c, tr);
+                for a in members.Types {
+                    var what = self.Here(x, a.Name.Span);
+                    if of >= 0 {
+                        for i in 0..<c.Traits[of].Assoc.Len() {
+                            if c.Traits[of].Assoc[i].Name == a.Name.Name {
+                                what = x.Assoc(of, i);
+                            }
+                        }
+                    }
+                    edit self.Put(x, a.Name.Name, a.Name.Span, what);
+                    edit self.types.Push(Var(a.Name.Name, what));
+                }
+                edit self.Generics(c, x, generics);
+                edit self.Type(c, x, tr);
+                edit self.Type(c, x, t);
+                for a in members.Types {
+                    match a.Type {
+                        Some(y) => {
+                            edit self.Type(c, x, y);
+                        },
+                        None => {}
+                    }
+                }
+                for m in members.Methods {
+                    let f = if of >= 0 then c.Traits[of].Methods.GetOr(m.Name.Name, -1) else -1;
+                    edit self.Put(x, m.Name.Name, m.Name.Span, if f >= 0 then x.Item(c, Item.Fn(f)) else self.Here(x, m.Name.Span));
+                    edit self.Func(c, x, m);
+                }
+            },
+            Decl.Extend(t, methods) => {
+                // `extend Caja<T>`: ahí se declara `T`, si no es un tipo que ya exista.
+                match t.Kind {
+                    TypeKind.Path(p, args) => {
+                        for n in p {
+                            edit self.Uses(c, x, n);
+                        }
+                        for a in args {
+                            let own = Lone(a);
+                            if own.Len() == 1 and (self.Noted(c, x, own[0].Span)).IsNone() and (Builtin(own[0].Name)).IsNone() {
+                                let what = edit self.Declare(x, own[0]);
+                                edit self.types.Push(Var(own[0].Name, what));
+                            } else {
+                                edit self.Type(c, x, a);
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+                for m in methods {
+                    Drop(edit self.Declare(x, m.Name));
+                    edit self.Func(c, x, m);
+                }
+            },
+            Decl.Mod(name, _, _, _) => {
+                edit self.Uses(c, x, name);
+            },
+            Decl.Use(_, items) => {
+                for i in items {
+                    for n in i.Path {
+                        edit self.Uses(c, x, n);
+                    }
+                    // El nombre que le da `as`: si es el mismo, cambia con él.
+                    let last = i.Path[i.Path.Len() - 1];
+                    if i.Alias.Span != last.Span {
+                        let what = (self.Noted(c, x, last.Span)).Or(Target.Other(last.Name));
+                        edit self.Put(x, i.Alias.Name, i.Alias.Span, what);
+                    }
+                }
+            },
+            Decl.UseExtension(p) => {
+                for n in p {
+                    edit self.Uses(c, x, n);
+                }
+            }
+        }
+        Cut(edit self.types, types);
+    }
+    // El trait de un `impl`, o -1.
+    fn TraitOf(self: view, c: view Checker, tr: view Type) -> I64 {
+        return match tr.Kind {
+            TypeKind.Path(p, _) => {
+                let s = p[p.Len() - 1].Span;
+                value: match c.Notes.Names.Get(Site(U32(self.file), s.Start, s.End)) {
+                    Some(Meant.Item(Item.Trait(t))) => {
+                        value: t;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+    fn Generics(self: edit, c: view Checker, x: view Index, gs: view List<Generic>) {
+        for g in gs {
+            let t = edit self.Declare(x, g.Name);
+            edit self.types.Push(Var(g.Name.Name, t));
+            edit self.generics.Push(Declared(g.Name.Span.Start, g.Name.Name, t));
+        }
+        for g in gs {
+            edit self.Bounds(c, x, g.Bounds);
+        }
+    }
+    fn Bounds(self: edit, c: view Checker, x: view Index, bs: view List<Bound>) {
+        for b in bs {
+            match b {
+                Bound.Trait(t) => {
+                    edit self.Type(c, x, t);
+                },
+                Bound.Call(k) => {
+                    let n = self.vars.Len();
+                    for p in k.Params {
+                        edit self.Type(c, x, p.Type);
+                    }
+                    for p in k.Names {
+                        match p {
+                            Some(i) => {
+                                edit self.Var(x, i);
+                            },
+                            None => {}
+                        }
+                    }
+                    edit self.Type(c, x, k.Ret);
+                    edit self.Origins(x, k.Origins);
+                    Cut(edit self.vars, n);
+                }
+            }
+        }
+    }
+    fn Refer(self: edit, x: view Index, n: view Ident) {
+        match Last(self.vars, n.Name, 0) {
+            Some(t) => {
+                edit self.Put(x, n.Name, n.Span, t);
+            },
+            None => {}
+        }
+    }
+    // Los parámetros que nombran `from`, `result_from` y `retains`.
+    fn Origins(self: edit, x: view Index, p: view Provenance) {
+        for n in p.From.Or([]) {
+            edit self.Refer(x, n);
+        }
+        for n in p.Later.Or([]) {
+            edit self.Refer(x, n);
+        }
+        for r in p.Retains {
+            edit self.Refer(x, r.What);
+            edit self.Refer(x, r.In);
+        }
+    }
+    // `where T: …` sobre un parámetro de la propia declaración: el árbol no guarda ese sitio.
+    fn Wheres(self: edit, c: view Checker, x: view Index) {
+        let toks = (lex.LexAll(U32(self.file), x.files[self.file].text)).Or([]);
+        for i in 0..<toks.Len() {
+            if toks[i].Tok != Tok.Kw("where") {
+                continue;
+            }
+            var j = i;
+            var depth = 0;
+            while j + 2 < toks.Len() {
+                match toks[j].Tok {
+                    Tok.Eof => {
+                        break;
+                    },
+                    Tok.Sym(s) => {
+                        if s == ";" or s == "{{" and depth == 0 and toks[j - 1].Tok != Tok.Kw("with") {
+                            break;
+                        }
+                        if s == "<" or s == "(" or s == "{{" and toks[j - 1].Tok == Tok.Kw("with") {
+                            depth += 1;
+                        } else if s == ">" or s == ")" or s == "}}" {
+                            depth -= 1;
+                        }
+                    },
+                    _ => {}
+                }
+                if depth == 0 and (toks[j].Tok == Tok.Kw("where") or toks[j].Tok == Tok.Sym(",")) and toks[j + 2].Tok == Tok.Sym(":") {
+                    match toks[j + 1].Tok {
+                        Tok.Name(n) => {
+                            let s = Span(toks[j + 1].Start, toks[j + 1].End);
+                            if not self.sites.Has(Place(x.files[self.file].path, s.Start)) {
+                                var best = -1;
+                                for k in 0..<self.generics.Len() {
+                                    let g = self.generics[k];
+                                    if g.start < s.Start and g.name == n and (best < 0 or g.start >= self.generics[best].start) {
+                                        best = k;
+                                    }
+                                }
+                                if best >= 0 {
+                                    let what = self.generics[best].what;
+                                    edit self.Put(x, n, s, what);
+                                }
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                j += 1;
+            }
+        }
+    }
+    fn Types(self: edit, c: view Checker, x: view Index, ts: view List<Type>) {
+        for t in ts {
+            edit self.Type(c, x, t);
+        }
+    }
+    fn Type(self: edit, c: view Checker, x: view Index, t: view Type) {
+        match t.Kind {
+            TypeKind.Named(n, v) => {
+                edit self.OfType(c, x, n);
+                edit self.Types(c, x, v);
+            },
+            TypeKind.Dyn(bs) => {
+                edit self.Bounds(c, x, bs);
+            },
+            TypeKind.Work(ts, _) => {
+                edit self.Types(c, x, ts);
+            },
+            TypeKind.Path(p, args) => {
+                match Last(self.types, p[0].Name, 0) {
+                    Some(what) => {
+                        edit self.Put(x, p[0].Name, p[0].Span, what);
+                        for i in 1..<p.Len() {
+                            edit self.OfType(c, x, p[i]);
+                        }
+                    },
+                    None => {
+                        for n in p {
+                            edit self.Uses(c, x, n);
+                        }
+                    }
+                }
+                edit self.Types(c, x, args);
+            },
+            _ => {}
+        }
+    }
+    // Un tipo asociado o un parámetro constante, dichos por su nombre.
+    fn OfType(self: edit, c: view Checker, x: view Index, n: view Ident) {
+        let at = Site(U32(self.file), n.Span.Start, 0);
+        var what = Target.Other(n.Name);
+        match c.Notes.Assocs.Get(at) {
+            Some(p) => {
+                what = x.Assoc(p.Of, p.At);
+            },
+            None => {
+                match c.Notes.Generics.Get(at) {
+                    Some(p) => {
+                        what = (x.Generic(c, p.Of, p.At)).Or(what);
+                    },
+                    None => {}
+                }
+            }
+        }
+        edit self.Put(x, n.Name, n.Span, what);
+    }
+
+    fn Func(self: edit, c: view Checker, x: view Index, f: view FnDecl) {
+        let vars = self.vars.Len();
+        let types = self.types.Len();
+        edit self.Generics(c, x, f.Generics);
+        for w in f.Wheres {
+            match Last(self.types, w.Name.Name, 0) {
+                Some(t) => {
+                    edit self.Put(x, w.Name.Name, w.Name.Span, t);
+                },
+                None => {}
+            }
+            edit self.Bounds(c, x, w.Bounds);
+        }
+        // Un valor por defecto no ve los demás parámetros.
+        for p in f.Params {
+            match p.Default {
+                Some(d) => {
+                    edit self.Expr(c, x, d);
+                },
+                None => {}
+            }
+        }
+        for p in f.Params {
+            edit self.Maybe(c, x, p.Type);
+            edit self.Var(x, p.Name);
+        }
+        edit self.Maybe(c, x, f.Ret);
+        edit self.Origins(x, f.Origins);
+        match f.Body {
+            Some(b) => {
+                edit self.Block(c, x, b);
+            },
+            None => {}
+        }
+        Cut(edit self.vars, vars);
+        Cut(edit self.types, types);
+    }
+    fn Maybe(self: edit, c: view Checker, x: view Index, t: view Option<Type>) {
+        match t {
+            Some(y) => {
+                edit self.Type(c, x, y);
+            },
+            None => {}
+        }
+    }
+    fn Block(self: edit, c: view Checker, x: view Index, b: view Block) {
+        let n = self.vars.Len();
+        for s in b.Stmts {
+            edit self.Stmt(c, x, s);
+        }
+        Cut(edit self.vars, n);
+    }
+    // Un bloque con un nombre que solo se ve dentro.
+    fn Scoped(self: edit, c: view Checker, x: view Index, name: view Ident, value: view Expr, b: view Block) {
+        edit self.Expr(c, x, value);
+        let n = self.vars.Len();
+        edit self.Var(x, name);
+        edit self.Block(c, x, b);
+        Cut(edit self.vars, n);
+    }
+    fn Stmt(self: edit, c: view Checker, x: view Index, s: view Stmt) {
+        match s.Kind {
+            StmtKind.Let(_, name, t, value) => {
+                edit self.Maybe(c, x, t);
+                edit self.Expr(c, x, value);
+                edit self.Var(x, name);
+            },
+            StmtKind.Assign(a, b) or StmtKind.Compound(_, a, b, _) => {
+                edit self.Expr(c, x, a);
+                edit self.Expr(c, x, b);
+            },
+            StmtKind.Return(e) => {
+                match e {
+                    Some(y) => {
+                        edit self.Expr(c, x, y);
+                    },
+                    None => {}
+                }
+            },
+            StmtKind.Value(e) or StmtKind.Yield(e) or StmtKind.Expr(e) => {
+                edit self.Expr(c, x, e);
+            },
+            StmtKind.If(e, a, b) => {
+                edit self.Expr(c, x, e);
+                edit self.Block(c, x, a);
+                match b {
+                    Some(y) => {
+                        edit self.Block(c, x, y);
+                    },
+                    None => {}
+                }
+            },
+            StmtKind.While(e, b) => {
+                edit self.Expr(c, x, e);
+                edit self.Block(c, x, b);
+            },
+            StmtKind.For(_, name, iter, body) => {
+                edit self.Scoped(c, x, name, iter, body);
+            },
+            StmtKind.Region(name, e, _, body) => {
+                edit self.Scoped(c, x, name, e, body);
+            },
+            StmtKind.Guard(e, name, body) => {
+                edit self.Scoped(c, x, name, e, body);
+            },
+            StmtKind.Match(e, arms) => {
+                edit self.Expr(c, x, e);
+                edit self.Arms(c, x, arms);
+            },
+            StmtKind.Block(b) => {
+                edit self.Block(c, x, b);
+            },
+            _ => {}
+        }
+    }
+    fn Arms(self: edit, c: view Checker, x: view Index, arms: view List<Arm>) {
+        for a in arms {
+            let n = self.vars.Len();
+            edit self.Pattern(c, x, a.Pat, n);
+            match a.Guard {
+                Some(g) => {
+                    edit self.Expr(c, x, g);
+                },
+                None => {}
+            }
+            edit self.Block(c, x, a.Body);
+            Cut(edit self.vars, n);
+        }
+    }
+    // `from`: desde dónde están en `vars` los nombres de este brazo.
+    fn Pattern(self: edit, c: view Checker, x: view Index, p: view Pattern, from: view I64) {
+        match p.Kind {
+            PatKind.Bind(m, n) => {
+                if m == Mode.View and (self.Noted(c, x, n.Span)).IsSome() {
+                    edit self.variants.Set(Place(x.files[self.file].path, n.Span.Start), true);
+                    edit self.Uses(c, x, n);
+                    return;
+                }
+                // En `A(x) or B(x)`, `x` es una sola variable.
+                match Last(self.vars, n.Name, from) {
+                    Some(t) => {
+                        edit self.Put(x, n.Name, n.Span, t);
+                    },
+                    None => {
+                        edit self.Var(x, n);
+                    }
+                }
+                match naming.Variable(n) {
+                    Some(o) => {
+                        edit self.bound.Push(o);
+                    },
+                    None => {}
+                }
+            },
+            PatKind.Ctor(path, ps) => {
+                for n in path {
+                    edit self.Uses(c, x, n);
+                }
+                for q in ps {
+                    edit self.Pattern(c, x, q, from);
+                }
+            },
+            PatKind.Or(ps) => {
+                for q in ps {
+                    edit self.Pattern(c, x, q, from);
+                }
+            },
+            _ => {}
+        }
+    }
+    fn Exprs(self: edit, c: view Checker, x: view Index, es: view List<Expr>) {
+        for e in es {
+            edit self.Expr(c, x, e);
+        }
+    }
+    fn Expr(self: edit, c: view Checker, x: view Index, e: view Expr) {
+        match e.Kind {
+            ExprKind.Str(ps) => {
+                // `mem.OffsetOf<P>("x")`: el nombre de un campo, entre comillas.
+                if ps.Len() == 1 {
+                    match ps[0] {
+                        StrPart.Text(n) => {
+                            let s = Span(e.Span.Start + 1, if e.Span.End > 0 then e.Span.End - 1 else 0);
+                            match self.Noted(c, x, s) {
+                                Some(t) => {
+                                    edit self.Put(x, n, s, t);
+                                },
+                                None => {}
+                            }
+                            return;
+                        },
+                        _ => {}
+                    }
+                }
+                for p in ps {
+                    match p {
+                        StrPart.Hole(h) => {
+                            edit self.Expr(c, x, h);
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            ExprKind.Name(n) => {
+                var known = Last(self.vars, n, 0);
+                if known.IsNone() {
+                    known = Last(self.types, n, 0);
+                }
+                if known.IsNone() {
+                    known = self.Noted(c, x, e.Span);
+                }
+                edit self.Put(x, n, e.Span, known.Or(Target.Other(n)));
+            },
+            ExprKind.Generic(b, ts) => {
+                edit self.Exprs(c, x, b);
+                edit self.Types(c, x, ts);
+            },
+            ExprKind.List(v) or ExprKind.Access(_, v) or ExprKind.Try(v) or ExprKind.Await(v) or ExprKind.Neg(v) or ExprKind.Not(v) or ExprKind.Bin(_, v, _) or ExprKind.Range(v, _) => {
+                edit self.Exprs(c, x, v);
+            },
+            ExprKind.Field(b, n) => {
+                edit self.Exprs(c, x, b);
+                edit self.Uses(c, x, n);
+            },
+            ExprKind.Index(a, b) => {
+                edit self.Exprs(c, x, a);
+                edit self.Exprs(c, x, b);
+            },
+            ExprKind.Call(f, args) => {
+                edit self.Exprs(c, x, f);
+                for a in args {
+                    match a.Label {
+                        Some(l) => {
+                            match c.Notes.Labels.Get(Site(U32(self.file), l.Span.Start, 0)) {
+                                Some(p) => {
+                                    let t = x.Inside(c, c.Fns[p.Of].Module, c.Fns[p.Of].Decl.Value.Params[p.At].Name.Span);
+                                    edit self.Put(x, l.Name, l.Span, t);
+                                },
+                                None => {
+                                    edit self.Uses(c, x, l);
+                                }
+                            }
+                        },
+                        None => {}
+                    }
+                    edit self.Expr(c, x, a.Value);
+                }
+            },
+            ExprKind.If(k, a, b) => {
+                edit self.Exprs(c, x, k);
+                edit self.Block(c, x, a);
+                edit self.Block(c, x, b);
+            },
+            ExprKind.Match(k, arms) => {
+                edit self.Exprs(c, x, k);
+                edit self.Arms(c, x, arms);
+            },
+            ExprKind.Closure(k) => {
+                for n in k[0].Captures.Or([]) {
+                    edit self.Refer(x, n.Name);
+                }
+                let n = self.vars.Len();
+                for p in k[0].Params {
+                    edit self.Maybe(c, x, p.Type);
+                }
+                for p in k[0].Params {
+                    edit self.Var(x, p.Name);
+                }
+                edit self.Maybe(c, x, k[0].Ret);
+                edit self.Origins(x, k[0].Origins);
+                edit self.Block(c, x, k[0].Body);
+                Cut(edit self.vars, n);
+            },
+            _ => {}
+        }
+    }
+}
+
+// `T`, si es solo un nombre.
+fn Lone(t: view Type) -> List<Ident> {
+    return match t.Kind {
+        TypeKind.Path(p, sub) => {
+            value: if p.Len() == 1 and sub.IsEmpty() then p else [];
+        },
+        _ => {
+            value: [];
+        }
+    };
+}
+
+// ---- El cambio ----
+
+// Un nombre que cambia: dónde se declara y en cuántos sitios está.
+pub struct Change {
+    pub At: Place;
+    pub Old: String;
+    pub New: String;
+    pub Sites: I64;
+}
+
+// Uno que se queda como está, o que impide el cambio, y por qué.
+pub struct Stay {
+    pub At: Place;
+    pub Old: String;
+    pub New: String;
+    pub Why: String;
+}
+
+// Un archivo que cambia: el texto de antes y el de después.
+pub struct Edited {
+    pub Path: String;
+    pub Old: String;
+    pub New: String;
+}
+
+pub struct Plan {
+    pub Changes: List<Change>;
+    pub Kept: List<Stay>;
+    // Si hay alguno, no se cambia nada.
+    pub Blocked: List<Stay>;
+    pub Files: List<Edited>;
+    // Los textos de todos los archivos del programa que no son de la biblioteca.
+    pub All: Map<String, String>;
+}
+
+// Un nombre nuevo para lo que se declara en un sitio.
+struct NewName {
+    pub What: Target;
+    pub Old: String;
+    pub New: String;
+}
+
+// Los módulos que declara un archivo. Vale aunque tenga errores.
+fn Declares(path: view String) -> List<String> {
+    let text = (fs.ReadText(path)).Or("");
+    let toks = (lex.LexAll(0, load.Unmarked(text))).Or([]);
+    var out: List<String> = [];
+    for i in 1..<toks.Len() {
+        if toks[i - 1].Tok == Tok.Kw("mod") {
+            match toks[i].Tok {
+                Tok.Name(n) => {
+                    edit out.Push(n);
+                },
+                _ => {}
+            }
+        }
+    }
+    return out;
+}
+
+// El archivo de un módulo suyo: al lado si es la raíz de un programa, y si no en su carpeta.
+fn Child(path: view String, name: view String) -> String {
+    let inner = JoinPath(path.RemoveSuffix(".n"), "{name}.n");
+    return Whole(if project.IsFile(inner) then inner else JoinPath(project.Folder(path), "{name}.n"));
+}
+
+// Los archivos que tienen a `path` por módulo.
+fn Parents(path: view String) -> List<String> {
+    let dir = project.Folder(path);
+    var near: List<String> = [];
+    for n in (fs.ListDir(project.Shown(dir))).Or([]) {
+        let p = JoinPath(dir, n);
+        if p != path and n.EndsWith(".n") {
+            edit near.Push(p);
+        }
+    }
+    edit near.Push("{dir}.n");
+    var out: List<String> = [];
+    for p in near {
+        for n in Declares(p) {
+            if Child(p, n) == path and not out.Contains(p) {
+                edit out.Push(p);
+            }
+        }
+    }
+    edit out.Sort();
+    return out;
+}
+
+// Un programa que no se puede cambiar: sus errores, o de qué otro archivo es módulo.
+pub enum Trouble {
+    Errors(Bad),
+    Part(module: String, of: String)
+}
+
+struct Group {
+    paths: Map<String, Bool>;
+    programs: List<Seen>;
+}
+
+fn Overlap(a: view Map<String, Bool>, b: view Map<String, Bool>) -> Bool {
+    for k in a.Keys() {
+        if b.Has(k) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Qué cambiar en los programas que forman `files`. Los que comparten un módulo van en un mismo plan.
+pub fn Plans(files: view List<String>) -> List<Result<Plan, Trouble>> with unrestricted {
+    var given: Map<String, Bool> = NewMap();
+    var inner: Map<String, Bool> = NewMap();
+    for f in files {
+        let path = Whole(f);
+        edit given.Set(path, true);
+        for n in Declares(path) {
+            edit inner.Set(Child(path, n), true);
+        }
+    }
+    var out: List<Result<Plan, Trouble>> = [];
+    var groups: List<Group> = [];
+    var seen: Map<String, Bool> = NewMap();
+    for f in files {
+        let path = Whole(f);
+        if inner.Has(path) or seen.Has(path) {
+            continue;
+        }
+        let of = Parents(path);
+        if not of.IsEmpty() {
+            edit out.Push(Err(Trouble.Part(path, of[0])));
+            continue;
+        }
+        match See(f, [], NewMap(), given) {
+            Err(e) => {
+                edit out.Push(Err(Trouble.Errors(e)));
+            },
+            Ok(move s) => {
+                edit seen.Set(path, true);
+                var mine: Map<String, Bool> = NewMap();
+                for x in s.files {
+                    if not x.std {
+                        edit mine.Set(x.path, true);
+                    }
+                }
+                var all: List<Seen> = [];
+                var rest: List<Group> = [];
+                var old = Replace(edit groups, []);
+                edit old.Reverse();
+                while true {
+                    match edit old.Pop() {
+                        Some(move g) => {
+                            if Overlap(g.paths, mine) {
+                                for k in g.paths.Keys() {
+                                    edit mine.Set(k, true);
+                                }
+                                edit all.Append(g.programs);
+                            } else {
+                                edit rest.Push(move g);
+                            }
+                        },
+                        None => {
+                            break;
+                        }
+                    }
+                }
+                edit all.Push(move s);
+                edit rest.Push(Group(move mine, move all));
+                groups = move rest;
+            }
+        }
+    }
+    for g in groups {
+        let plan = Rename(g.programs, Wanted(g.programs), KeptOf(g.programs));
+        // Otro programa que use un módulo de estos dejaría de encontrar sus nombres.
+        var part: Option<Trouble> = None;
+        for f in plan.Files {
+            for p in Parents(f.Path) {
+                if part.IsNone() and not plan.All.Has(p) {
+                    part = Some(Trouble.Part(f.Path, p));
+                }
+            }
+        }
+        edit out.Push(match part {
+            Some(t) => {
+                value: Err(t);
+            },
+            None => {
+                value: Ok(plan);
+            }
+        });
+    }
+    return out;
+}
+
+fn Wanted(seen: view List<Seen>) -> List<NewName> {
+    var all: Map<Target, NewName> = NewMap();
+    for s in seen {
+        for w in s.wrong {
+            if w.keep.IsNone() {
+                edit all.Set(w.target, NewName(w.target, w.odd.Name, w.odd.Want));
+            }
+        }
+    }
+    return all.Values();
+}
+
+fn KeptOf(seen: view List<Seen>) -> List<Stay> {
+    var out: List<Stay> = [];
+    var had: Map<Place, Bool> = NewMap();
+    for s in seen {
+        for w in s.wrong {
+            match w.keep {
+                Some(why) => {
+                    if not had.Has(w.at) {
+                        edit had.Set(w.at, true);
+                        edit out.Push(Stay(w.at, w.odd.Name, w.odd.Want, why));
+                    }
+                },
+                None => {}
+            }
+        }
+    }
+    edit out.SortBy(fn(x: view Stay) -> Place {
+        return x.At;
+    });
+    return out;
+}
+
+// Qué nombra cada sitio de un programa, en texto: para comparar con el de Rust.
+pub fn Told(root: view String) -> String with unrestricted {
+    let s = match See(root, [], NewMap(), NewMap()) {
+        Ok(move x) => {
+            value: move x;
+        },
+        Err(_) => {
+            return "no compila\n";
+        }
+    };
+    var out = "";
+    var places = s.Sites.Keys();
+    edit places.Sort();
+    for p in places {
+        let x = s.Sites.GetOr(p, Found(0, Target.Other("")));
+        let what = match x.What {
+            Target.At(q) => {
+                value: "{q.Path} {q.Start}";
+            },
+            Target.Module(m) => {
+                value: "módulo {m}";
+            },
+            Target.Other(n) => {
+                value: "otro {n}";
+            }
+        };
+        edit out.Append("{p.Path} {p.Start}-{x.End} {what}\n");
+    }
+    var wrong: List<String> = [];
+    for w in s.wrong {
+        edit wrong.Push("mal {w.at.Path} {w.at.Start} {w.odd.Want} {w.keep.Or("-")}\n");
+    }
+    edit wrong.Sort();
+    for w in wrong {
+        edit out.Append(w);
+    }
+    return out;
+}
+
+// Da otro nombre a cada declaración de un programa y mira que siga diciendo lo mismo: lo que lo impide, o nada. Si falta por seguir un solo sitio, el
+// programa deja de compilar.
+pub fn Trial(root: view String) -> String with unrestricted {
+    let s = match See(root, [], NewMap(), NewMap()) {
+        Ok(move x) => {
+            value: move x;
+        },
+        Err(_) => {
+            return "";
+        }
+    };
+    var texts: Map<String, String> = NewMap();
+    var shown: Map<Place, Bool> = NewMap();
+    for f in s.files {
+        edit texts.Set(f.path, f.text);
+        if not f.std {
+            for k in (Observed((parse.ParseAll(0, (lex.LexAll(0, f.text)).Or([]))).Decls)).Keys() {
+                edit shown.Set(Place(f.path, k), true);
+            }
+        }
+    }
+    var places = s.Sites.Keys();
+    edit places.Sort();
+    var names: List<NewName> = [];
+    for p in places {
+        let x = s.Sites.GetOr(p, Found(0, Target.Other("")));
+        let old = TextAt(texts, p, x.End);
+        if x.What != Target.At(p) or shown.Has(p) or old == "self" or old == "Main" or finish.NamesTest(old) {
+            continue;
+        }
+        // Con y sin mayúscula: el lenguaje no las distingue.
+        edit names.Push(NewName(x.What, old, "{if names.Len() % 2 == 0 then "zq" else "Zq"}{names.Len()}"));
+    }
+    let n = names.Len();
+    let plan = Rename([move s], names, []);
+    var out = "";
+    for b in plan.Blocked {
+        edit out.Append("`{b.Old}` {b.Why}\n");
+    }
+    return if out.IsEmpty() and plan.Changes.Len() != n then "solo cambian {plan.Changes.Len()} de {n}\n" else out;
+}
+
+fn PlaceOf(t: view Target) -> Place {
+    return match t {
+        Target.At(p) => {
+            value: p;
+        },
+        _ => {
+            value: Place("", 0);
+        }
+    };
+}
+
+struct Waiting {
+    part: List<I64>;
+    why: String;
+}
+
+// Cambia en unos programas los nombres que diga `wants`: en todos o en ninguno.
+fn Rename(seen: view List<Seen>, wants: view List<NewName>, kept: view List<Stay>) -> Plan {
+    var names = wants;
+    edit names.SortBy(fn(n: view NewName) -> Target {
+        return n.What;
+    });
+    var plan = Plan([], kept, [], [], NewMap());
+    for s in seen {
+        for f in s.files {
+            if not f.std {
+                edit plan.All.Set(f.path, f.text);
+            }
+        }
+    }
+    if names.IsEmpty() {
+        return plan;
+    }
+    var full: List<I64> = [];
+    for i in 0..<names.Len() {
+        edit full.Push(i);
+    }
+    match Attempt(seen, plan.All, names, full) {
+        Ok(texts) => {
+            var counts: Map<Target, I64> = NewMap();
+            var olds: Map<Target, String> = NewMap();
+            for n in names {
+                edit olds.Set(n.What, n.Old);
+            }
+            var had: Map<Place, Bool> = NewMap();
+            for s in seen {
+                for x in s.Sites.Entries() {
+                    let mine = match olds.Get(x.Value.What) {
+                        Some(old) => {
+                            value: not had.Has(x.Key) and TextAt(plan.All, x.Key, x.Value.End) == old;
+                        },
+                        None => {
+                            value: false;
+                        }
+                    };
+                    if mine {
+                        edit had.Set(x.Key, true);
+                        edit counts.EditOr(x.Value.What, 0, fn(n: edit I64) {
+                            n += 1;
+                        });
+                    }
+                }
+            }
+            for n in names {
+                edit plan.Changes.Push(Change(PlaceOf(n.What), n.Old, n.New, counts.GetOr(n.What, 0)));
+            }
+            var paths = texts.Keys();
+            edit paths.Sort();
+            for p in paths {
+                edit plan.Files.Push(Edited(p, plan.All.GetOr(p, ""), texts.GetOr(p, "")));
+            }
+        },
+        Err(why) => {
+            plan.Blocked = Stuck(seen, plan.All, names, full, why);
+        }
+    }
+    return plan;
+}
+
+// Cuáles lo impiden: se van dando por buenos los que pueden cambiar juntos, a mitades.
+fn Stuck(seen: view List<Seen>, all: view Map<String, String>, names: view List<NewName>, full: view List<I64>, first: view String) -> List<Stay> {
+    var done: List<I64> = [];
+    var left = [Waiting(full, first)];
+    var stuck: List<Waiting> = [];
+    while true {
+        let now = match edit left.Pop() {
+            Some(x) => {
+                value: x;
+            },
+            None => {
+                break;
+            }
+        };
+        if now.part.Len() == 1 {
+            edit stuck.Push(now);
+            continue;
+        }
+        let half = now.part.Len() / 2;
+        for k in 0..<2 {
+            let part = if k == 0 then now.part[half..<now.part.Len()] else now.part[0..<half];
+            var set = done;
+            edit set.Append(part);
+            match Attempt(seen, all, names, set) {
+                Ok(_) => {
+                    done = set;
+                },
+                Err(why) => {
+                    edit left.Push(Waiting(part.ToList(), why));
+                }
+            }
+        }
+    }
+    // Uno puede depender de otro que se dio por bueno después.
+    var out: List<Stay> = [];
+    for w in stuck {
+        var set = done;
+        edit set.Append(w.part);
+        if (Attempt(seen, all, names, set)).IsOk() {
+            done = set;
+        } else {
+            let n = names[w.part[0]];
+            edit out.Push(Stay(PlaceOf(n.What), n.Old, n.New, w.why));
+        }
+    }
+    if out.IsEmpty() {
+        edit out.Push(Stay(PlaceOf(names[0].What), names[0].Old, names[0].New, "cambia a la vez que otros y no sé hacerlo"));
+    }
+    edit out.SortBy(fn(x: view Stay) -> Place {
+        return x.At;
+    });
+    return out;
+}
+
+fn TextAt(all: view Map<String, String>, p: view Place, end: view U32) -> String {
+    return (all.GetOr(p.Path, "").SliceBytes(I64(p.Start), I64(end))).Or("");
+}
+
+struct Piece {
+    start: U32;
+    end: U32;
+    new: String;
+}
+
+// Dónde queda lo que estaba en `p`.
+fn Moved(edits: view Map<String, List<Piece>>, p: view Place) -> Place {
+    return match edits.Get(p.Path) {
+        Some(es) => {
+            var by = 0;
+            for e in es {
+                if e.start >= p.Start {
+                    break;
+                }
+                by += e.new.ByteLen() - I64(e.end - e.start);
+            }
+            value: Place(p.Path, U32(I64(p.Start) + by));
+        },
+        None => {
+            value: p;
+        }
+    };
+}
+
+fn MovedTo(edits: view Map<String, List<Piece>>, t: view Target) -> Target {
+    return match t {
+        Target.At(p) => {
+            value: Target.At(Moved(edits, p));
+        },
+        _ => {
+            value: t;
+        }
+    };
+}
+
+// `archivo:línea`.
+fn LineIn(s: view Seen, p: view Place) -> String {
+    for f in s.files {
+        if f.path == p.Path {
+            return "{f.name}:{diag.Line(f.text, p.Start)}";
+        }
+    }
+    return "";
+}
+
+// Cambia los nombres de `set` y mira que los programas sigan siendo los mismos.
+fn Attempt(seen: view List<Seen>, all: view Map<String, String>, names: view List<NewName>, set: view List<I64>) -> Result<Map<String, String>, String> {
+    var by: Map<Target, I64> = NewMap();
+    for i in set {
+        edit by.Set(names[i].What, i);
+    }
+    // Los trozos que cambian en cada archivo.
+    var edits: Map<String, List<Piece>> = NewMap();
+    var had: Map<Place, Bool> = NewMap();
+    for s in seen {
+        for x in s.Sites.Entries() {
+            let i = by.GetOr(x.Value.What, -1);
+            if i >= 0 and not had.Has(x.Key) and TextAt(all, x.Key, x.Value.End) == names[i].Old {
+                edit had.Set(x.Key, true);
+                let piece = Piece(x.Key.Start, x.Value.End, names[i].New);
+                edit edits.EditOr(x.Key.Path, [], fn(v: edit List<Piece>) {
+                    edit v.Push(piece);
+                });
+            }
+        }
+    }
+    var texts: Map<String, String> = NewMap();
+    for p in edits.Keys() {
+        edit edits.EditOr(p, [], fn(v: edit List<Piece>) {
+            edit v.SortBy(fn(e: view Piece) -> U32 {
+                return e.start;
+            });
+        });
+        let src = all.GetOr(p, "");
+        var out = "";
+        var from = 0;
+        for e in edits.GetOr(p, []) {
+            edit out.Append((src.SliceBytes(from, I64(e.start))).Or(""));
+            edit out.Append(e.new);
+            from = I64(e.end);
+        }
+        edit out.Append((src.SliceBytes(from, src.ByteLen())).Or(""));
+        edit texts.Set(p, out);
+    }
+    for old in seen {
+        var mine = false;
+        for f in old.files {
+            mine = mine or texts.Has(f.path);
+        }
+        if not mine {
+            continue;
+        }
+        let new = match See(old.root, old.files, texts, old.given) {
+            Ok(move n) => {
+                value: move n;
+            },
+            Err(e) => {
+                let d = e.Errors[0];
+                let f = e.Files[I64(d.File)];
+                return Err("{d.Msg} ({f.Name}:{diag.Line(f.Text, d.Start)})");
+            }
+        };
+        var places = old.Sites.Keys();
+        edit places.Sort();
+        for p in places {
+            let was = old.Sites.GetOr(p, Found(0, Target.Other("")));
+            let want = MovedTo(edits, was.What);
+            let got = match new.Sites.Get(Moved(edits, p)) {
+                Some(x) => {
+                    value: x.What;
+                },
+                None => {
+                    return Err("no sé seguir el nombre de {LineIn(old, p)}");
+                }
+            };
+            if got == want {
+                continue;
+            }
+            // Otra declaración, con el nombre nuevo, se pone por medio.
+            var other = "otra cosa";
+            for q in places {
+                if Target.At(Moved(edits, q)) == got {
+                    other = "lo de {LineIn(old, q)}";
+                    break;
+                }
+            }
+            return Err("en {LineIn(old, p)} pasaría a nombrar {other}");
+        }
+        if new.Sites.Len() != old.Sites.Len() {
+            return Err("el programa tendría otros nombres");
+        }
+        if not Same(old.program, new.program) {
+            return Err("cambiaría lo que hace el programa");
+        }
+    }
+    return Ok(texts);
+}
+
+fn NoNames(fs: view List<ir.Member>) -> List<ir.Member> {
+    return fs.Map(fn(f: view ir.Member) -> ir.Member {
+        return ir.Member("", f.Type);
+    });
+}
+
+// Un tipo, sin cómo se llaman él ni sus partes.
+fn Shape(t: view TyDef) -> TyDef {
+    return match t {
+        TyDef.Struct(_, fs, close) => {
+            value: TyDef.Struct("", NoNames(fs), close);
+        },
+        TyDef.Enum(_, vs, close) => {
+            value: TyDef.Enum("", vs.Map(fn(v: view ir.Case) -> ir.Case {
+                return ir.Case("", v.Parts, []);
+            }), close);
+        },
+        TyDef.Closure(f, caps) => {
+            value: TyDef.Closure(f, caps.Map(fn(c: view ir.Cap) -> ir.Cap {
+                return ir.Cap("", c.Ref, c.Type);
+            }));
+        },
+        TyDef.Handle(_, close) => {
+            value: TyDef.Handle("", close);
+        },
+        _ => {
+            value: t;
+        }
+    };
+}
+
+// El mismo código, sin contar cómo se llama cada cosa ni dónde está escrita. Los nombres que el programa puede enseñar ya se apartaron antes
+// (`Observed`).
+fn Same(a: view Program, b: view Program) -> Bool {
+    if a.Types.Len() != b.Types.Len() or a.Funcs.Len() != b.Funcs.Len() or a.Main != b.Main or a.Foreign != b.Foreign or a.Links != b.Links {
+        return false;
+    }
+    for i in 0..<a.Types.Len() {
+        if Shape(a.Types[i]) != Shape(b.Types[i]) {
+            return false;
+        }
+    }
+    for i in 0..<a.Funcs.Len() {
+        let f = a.Funcs[i];
+        let g = b.Funcs[i];
+        if f.Params != g.Params or f.Ret != g.Ret or f.Item != g.Item or f.Result != g.Result or f.Closer != g.Closer or f.Locals.Len() != g.Locals.Len() or f.Code != g.Code {
+            return false;
+        }
+        for k in 0..<f.Locals.Len() {
+            if f.Locals[k].Type != g.Locals[k].Type or f.Locals[k].IsRef != g.Locals[k].IsRef {
+                return false;
+            }
+        }
+    }
+    return true;
+}
