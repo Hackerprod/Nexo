@@ -138,6 +138,10 @@ const library: List<String> = comptime ["prelude", "alloc", "app", "arena", "ato
 fn Checked(path: view String) -> Result<ir.Program, String> {
     var std: List<check.Source> = [];
     for n in library {
+        // Solo del propio compilador: para los demás no existe.
+        if n == "raw" and (env.Get("NEXO_INTERNO")).IsNone() {
+            continue;
+        }
         edit std.Push(check.Source(n, (fs.ReadText("{(env.Get("NEXO_STD")).Or("std")}/{n}.n")).Or("")));
     }
     var c = check.New(move std);

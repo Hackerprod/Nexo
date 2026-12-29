@@ -33,6 +33,9 @@ pub const MODULES: &[(&str, &str)] = &[
     ("tls", include_str!("../std/tls.n")),
 ];
 
+/// `std.raw`, memoria por su dirección, es solo del compilador escrito en Nexo: para los demás no existe. Se construye con `NEXO_INTERNO=1`.
+pub fn hidden(name: &str) -> bool { name == "raw" && std::env::var_os("NEXO_INTERNO").is_none() }
+
 /// Qué archivos del programa son de la biblioteca. Un fallo dentro de ellos se señala en quien la llama: lo que
 /// está mal es lo que se le pidió.
 pub fn library(p: &crate::ir::Program) -> Vec<bool> {

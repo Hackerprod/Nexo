@@ -26,7 +26,12 @@ mod tipos;
 mod prestamos;
 use volcado::Out;
 
-fn here() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
+fn here() -> &'static Path {
+    static INTERNAL: std::sync::Once = std::sync::Once::new();
+    // El compilador en Nexo usa `std.raw`, que para los demás no existe. SAFETY: antes que nada, y nadie más lo cambia.
+    INTERNAL.call_once(|| unsafe { std::env::set_var("NEXO_INTERNO", "1") });
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
 fn number(name: &str, or: u64) -> u64 { std::env::var(name).ok().and_then(|x| x.parse().ok()).unwrap_or(or) }
 fn folder(name: &str) -> PathBuf {
     let p = Path::new(env!("CARGO_TARGET_TMPDIR")).join("autoalojamiento").join(name);

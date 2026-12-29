@@ -599,6 +599,38 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     }
                 }
             },
+            Op.Unique(a, t) => {
+                let at = raw.GetI64(fp, I64(a));
+                let s = raw.GetI64(at, 0);
+                let e = match p.Types[I64(t)] {
+                    TyDef.Shared(e) => {
+                        value: e;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                if raw.Add(s, 0) != 1 {
+                    let n = shapes.All[e].Size;
+                    let own = raw.New(8 + n);
+                    raw.PutI64(own, 0, 1);
+                    raw.Copy(own + 8, s + 8, n);
+                    shapes.Hold(p, e, own + 8);
+                    raw.PutI64(at, 0, own);
+                    // Mientras se copiaba, los demás han podido soltar el suyo.
+                    if raw.Add(s, -1) == 0 {
+                        match Drop(p, code, shapes, edit st, e, s + 8, fp) {
+                            Ok(_) => {},
+                            Err(e) => {
+                                where_ = pc;
+                                frame = fp;
+                                return Err(e);
+                            }
+                        }
+                        raw.Free(s);
+                    }
+                }
+            },
             Op.Hire(a) => {
                 let id = raw.GetI64(fp, I64(a));
                 let to = Top(code, fp);
@@ -1053,7 +1085,7 @@ fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes
             raw.PutI64(fp, I64(a), s);
         },
         Op.Alone(a, b) => {
-            raw.PutU8(fp, I64(a), if raw.GetI64(raw.GetI64(fp, I64(b)), 0) == 1 then 1 else 0);
+            raw.PutU8(fp, I64(a), if raw.Add(raw.GetI64(fp, I64(b)), 0) == 1 then 1 else 0);
         },
         Op.Last(a, b) => {
             let at = raw.GetI64(fp, I64(b));
@@ -1066,24 +1098,6 @@ fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes
                 raw.PutI64(at, 0, 0);
             }
             raw.PutU8(fp, I64(a), if last then 1 else 0);
-        },
-        Op.Unique(a, t) => {
-            let at = raw.GetI64(fp, I64(a));
-            let s = raw.GetI64(at, 0);
-            match p.Types[I64(t)] {
-                TyDef.Shared(e) => {
-                    if raw.GetI64(s, 0) != 1 {
-                        let n = shapes.All[e].Size;
-                        let own = raw.New(8 + n);
-                        raw.PutI64(own, 0, 1);
-                        raw.Copy(own + 8, s + 8, n);
-                        shapes.Hold(p, e, own + 8);
-                        raw.Add(s, -1);
-                        raw.PutI64(at, 0, own);
-                    }
-                },
-                _ => {}
-            }
         },
         Op.Extend(a, b, e) => {
             let each = shapes.All[e].Size;

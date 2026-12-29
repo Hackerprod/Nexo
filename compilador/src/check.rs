@@ -907,7 +907,7 @@ impl Checker {
 
     pub fn load_std(&mut self, name: &str, decls: &mut Decls) -> R<Option<usize>> {
         if let Some(m) = self.std_module(name) { return Ok(Some(m)); }
-        let Some((_, src)) = crate::stdlib::MODULES.iter().find(|(n, _)| *n == name) else { return Ok(None) };
+        let Some((_, src)) = crate::stdlib::MODULES.iter().find(|(n, _)| *n == name && !crate::stdlib::hidden(n)) else { return Ok(None) };
         self.new_module(format!("std.{name}"), None, &format!("std/{name}.n"), src, decls).map(Some)
     }
 
@@ -923,7 +923,7 @@ impl Checker {
                         return Err(self.diag(m, it.path[0].span, "NX-E0101", "importa un módulo concreto: `use std.console`"));
                     };
                     if self.load_std(&n.name, decls)?.is_none() {
-                        let names: Vec<_> = crate::stdlib::MODULES.iter().map(|x| x.0).filter(|x| *x != "prelude").collect();
+                        let names: Vec<_> = crate::stdlib::MODULES.iter().map(|x| x.0).filter(|x| *x != "prelude" && !crate::stdlib::hidden(x)).collect();
                         return Err(self.diag(m, n.span, "NX-E0101", format!("no existe el módulo `std.{}`", n.name)).help(format!("existen: {}", names.join(", "))));
                     }
                 }
@@ -1913,7 +1913,7 @@ impl Checker {
         }
         if let Some(h) = crate::migrate::renamed(&n.name, false) { return d.help(h); }
         if n.name == "super" { return d.help("este archivo se está abriendo como el principal, y encima no tiene ninguno: dale a `nexo` el programa que lo carga con `mod`"); }
-        if crate::stdlib::MODULES.iter().any(|x| x.0 == n.name) { return d.help(format!("falta `use std.{}` al principio del archivo", n.name)); }
+        if crate::stdlib::MODULES.iter().any(|x| x.0 == n.name && !crate::stdlib::hidden(x.0)) { return d.help(format!("falta `use std.{}` al principio del archivo", n.name)); }
         match n.name.as_str() {
             "String" | "I64" => d,
             "print" | "println" => d.help("para escribir: `Print(x)`, o `console.Println(texto)` con `use std.console`"),
