@@ -1,0 +1,2121 @@
+// Recarga en caliente: qué cambios caben en un programa en marcha, cómo se une el programa nuevo al que corre, y por dónde sigue una función que
+// ya tiene otra. Es lo de `src/hot.rs`, que lo explica entero; `hot/morph.n` es `src/morph.rs`, los tipos que cambian.
+pub mod morph;
+pub mod tell;
+use super.ast;
+use super.ast.{AdtBody, Decl, FnDecl, Type};
+use super.check;
+use super.dump;
+use super.ir;
+use super.ir.{Arg, Asked, Cap, Case, Foreign, Func, Inst, Loc, Local, Member, Opnd, Place, Program, Proj, TyDef, Upgrade, Value};
+use super.lex;
+use super.parse;
+use std.math;
+use std.shared.Shared;
+
+// ---- Qué cambios caben ----
+
+// Un cambio que no cabe en un programa en marcha. Las causas y los campos son los de D17 R47.
+pub struct Refusal {
+    pub Cause: String;
+    pub Field: String;
+    pub Name: String;
+    pub Text: String;
+}
+
+@derive(PartialEq)
+enum Kind {
+    Fn,
+    Type,
+    Const,
+    Alias,
+    Trait,
+    Upgrade
+}
+
+// Lo que una declaración enseña a las demás, en partes: qué se dice si cambia cada una. `from`: de qué tipo pasa un `Upgrade`.
+struct Face {
+    kind: Kind;
+    parts: List<String>;
+    from: String;
+}
+
+// Una declaración, por su archivo y su nombre.
+@derive(PartialEq, Hash, Order)
+struct Key {
+    file: String;
+    name: String;
+}
+
+fn Cut(s: view String, from: view I64, to: view I64) -> String {
+    return (s.SliceBytes(from, to)).Or("");
+}
+
+pub fn Ours(name: view String) -> Bool with no_io {
+    return not name.StartsWith("std/");
+}
+
+fn FaceOf(f: view FnDecl) -> Face {
+    var g = f;
+    if g.Body.IsSome() {
+        g.Body = Some(ast.Block([], ast.Span(0, 0)));
+    }
+    var promises = dump.Out("", true);
+    edit promises.OptWith(g.With);
+    var origins = dump.Out("", true);
+    edit origins.Prov(g.Origins);
+    let public = "{g.Public}";
+    g.With = None;
+    g.Origins = ast.Provenance(None, None, []);
+    g.Public = ast.Vis.Own;
+    var all = dump.Out("", true);
+    edit all.Fn(g);
+    return Face(Kind.Fn, [all.Text, promises.Text, origins.Text, public], "");
+}
+
+fn Written(t: view Type, text: view String) -> String {
+    return check.Joined(Cut(text, I64(t.Span.Start), I64(t.Span.End)).Words(), " ");
+}
+
+fn Whole(d: view Decl) -> List<String> {
+    var all = dump.Out("", true);
+    edit all.Decl(d);
+    return [all.Text, "", "", ""];
+}
+
+// El nombre de un tipo sin su módulo ni sus argumentos.
+fn Short(name: view String) -> String {
+    let end = (name.IndexOf("<")).Or(name.ByteLen());
+    let s = Cut(name, 0, end);
+    return match s.LastIndexOf(".") {
+        Some(k) => {
+            value: Cut(s, k + 1, s.ByteLen()).Trim();
+        },
+        None => {
+            value: s.Trim();
+        }
+    };
+}
+
+fn DeclsOf(text: view String) -> List<Decl> {
+    match lex.LexAll(0, text) {
+        Ok(move toks) => {
+            let p = parse.ParseAll(0, move toks);
+            if p.Bad.IsEmpty() {
+                return p.Decls;
+            }
+        },
+        Err(_) => {}
+    }
+    return [];
+}
+
+fn Faces(files: view List<ir.Text>) -> Map<Key, Face> {
+    var out: Map<Key, Face> = NewMap();
+    for f in files {
+        if not Ours(f.Name) {
+            continue;
+        }
+        for d in DeclsOf(f.Text) {
+            match d {
+                Decl.Fn(g) => {
+                    edit out.Set(Key(f.Name, g.Name.Name), FaceOf(g));
+                },
+                Decl.Adt(a) => {
+                    // Lo que lleva se puede cambiar (`hot/morph.n`); lo que promete, no.
+                    var b = a;
+                    b.Body = match a.Body {
+                        AdtBody.Struct(_) => {
+                            value: AdtBody.Struct([]);
+                        },
+                        AdtBody.Enum(_) => {
+                            value: AdtBody.Enum([]);
+                        },
+                        AdtBody.Handle(c) => {
+                            value: AdtBody.Handle(c);
+                        }
+                    };
+                    var all = dump.Out("", true);
+                    edit all.Adt(b);
+                    edit out.Set(Key(f.Name, a.Name.Name), Face(Kind.Type, ["", all.Text, "", ""], ""));
+                },
+                Decl.Const(n, p, t, _) => {
+                    var all = dump.Out("", true);
+                    edit all.Ty(t);
+                    edit out.Set(Key(f.Name, n.Name), Face(Kind.Const, [all.Text, "", "", "{p}"], ""));
+                },
+                Decl.Alias(n, _, _) => {
+                    edit out.Set(Key(f.Name, n.Name), Face(Kind.Alias, Whole(d), ""));
+                },
+                Decl.Trait(n, p, g, m) => {
+                    var own = m;
+                    for i in 0..<own.Methods.Len() {
+                        if own.Methods[i].Body.IsSome() {
+                            own.Methods[i].Body = Some(ast.Block([], ast.Span(0, 0)));
+                        }
+                    }
+                    edit out.Set(Key(f.Name, n.Name), Face(Kind.Trait, Whole(Decl.Trait(n, p, g, own)), ""));
+                },
+                Decl.Impl(_, tr, t, m) => {
+                    let of = Written(tr, f.Text);
+                    var from = "";
+                    var up = false;
+                    match of.IndexOf("<") {
+                        Some(k) => {
+                            up = Short(Cut(of, 0, k)) == "Upgrade";
+                            var rest = Cut(of, k + 1, of.ByteLen());
+                            while rest.EndsWith(">") {
+                                rest = rest.RemoveSuffix(">");
+                            }
+                            from = Short(rest);
+                        },
+                        None => {}
+                    }
+                    for g in m.Methods {
+                        var x = FaceOf(g);
+                        if up {
+                            x.kind = Kind.Upgrade;
+                            x.from = from;
+                        }
+                        edit out.Set(Key(f.Name, "{Written(t, f.Text)}.{g.Name.Name} ({of})"), move x);
+                    }
+                },
+                Decl.Extend(t, m) => {
+                    for g in m {
+                        edit out.Set(Key(f.Name, "{Written(t, f.Text)}.{g.Name.Name}"), FaceOf(g));
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    return out;
+}
+
+const causes: List<String> = comptime ["trait_reload_unsupported", "alias_reload_unsupported", "declaration_removed", "signature_changed", "contracts_changed", "frame_layout_changed"];
+
+// Por qué el programa nuevo no cabe en el que está en marcha, lo más grave primero.
+pub fn Refusals(before: view List<ir.Text>, after: view List<ir.Text>) -> List<Refusal> with no_io {
+    let old = Faces(before);
+    let new = Faces(after);
+    let none = Face(Kind.Fn, [], "");
+    // Los tipos de antes que solo se conservan para un `Upgrade` se pueden quitar.
+    var spent: List<String> = [];
+    for f in old.Values() {
+        if f.kind == Kind.Upgrade {
+            edit spent.Push(f.from);
+        }
+    }
+    var out: List<Refusal> = [];
+    var keys = old.Keys();
+    edit keys.Sort();
+    for at in keys {
+        let o = old.GetOr(at, none);
+        let n = new.GetOr(at, none);
+        let there = new.Has(at) and n.kind == o.kind;
+        let name = at.name;
+        match o.kind {
+            Kind.Upgrade => {},
+            Kind.Trait => {
+                if not there or n.parts != o.parts {
+                    edit out.Push(Refusal("trait_reload_unsupported", if there then "signature" else "removed", name, "es un trait, y sus requisitos no se cambian en marcha"));
+                }
+            },
+            Kind.Alias => {
+                if not there or n.parts != o.parts {
+                    edit out.Push(Refusal("alias_reload_unsupported", if there then "signature" else "removed", name, "es otro nombre de un tipo, y no se cambia en marcha"));
+                }
+            },
+            Kind.Type => {
+                if not there {
+                    if not spent.Contains(name) {
+                        edit out.Push(Gone(name));
+                    }
+                } else if n.parts != o.parts {
+                    edit out.Push(Refusal("contracts_changed", "public_interface", name, "han cambiado sus atributos, sus parámetros o quién lo ve"));
+                }
+            },
+            Kind.Fn or Kind.Const => {
+                if not there {
+                    edit out.Push(Gone(name));
+                    continue;
+                }
+                if n.parts[0] != o.parts[0] {
+                    edit out.Push(Refusal("signature_changed", "signature", name, if o.kind == Kind.Const then "tiene otro tipo" else "tiene otra firma"));
+                }
+                if n.parts[1] != o.parts[1] {
+                    edit out.Push(Refusal("contracts_changed", "contracts", name, "promete otra cosa en su `with`"));
+                }
+                if n.parts[2] != o.parts[2] {
+                    edit out.Push(Refusal("contracts_changed", "provenance", name, "dice otra cosa de lo que deja prestado"));
+                }
+                if n.parts[3] != o.parts[3] {
+                    edit out.Push(Refusal("contracts_changed", "public_interface", name, "ha cambiado quién la ve: `pub`, `pub(package)` o nada"));
+                }
+            }
+        }
+    }
+    var more = new.Keys();
+    edit more.Sort();
+    for at in more {
+        if old.Has(at) {
+            continue;
+        }
+        match new.GetOr(at, none).kind {
+            Kind.Trait => {
+                edit out.Push(Refusal("trait_reload_unsupported", "added", at.name, "es un trait nuevo"));
+            },
+            Kind.Alias => {
+                edit out.Push(Refusal("alias_reload_unsupported", "added", at.name, "es otro nombre nuevo de un tipo"));
+            },
+            _ => {}
+        }
+    }
+    var sorted: List<Refusal> = [];
+    for c in causes {
+        for r in out {
+            if r.Cause == c {
+                edit sorted.Push(r);
+            }
+        }
+    }
+    return sorted;
+}
+
+fn Gone(name: view String) -> Refusal {
+    return Refusal("declaration_removed", "removed", name, "ya no está, y el programa en marcha puede estar usándola");
+}
+
+// ---- Unir la IR nueva a la vieja ----
+
+// Por dónde acaban los dígitos que hay desde `at`.
+fn Digits(s: view String, at: view I64) -> I64 {
+    var end = at;
+    while end < s.ByteLen() and s.ByteAt(end) >= 48 and s.ByteAt(end) <= 57 {
+        end += 1;
+    }
+    return end;
+}
+
+// Dónde está `what` desde `from`, o -1. `what` empieza o acaba en `#`.
+fn Hash(s: view String, what: view String, from: view I64) -> I64 {
+    var at = from;
+    while true {
+        match s.IndexOfByte(35, at) {
+            Some(k) => {
+                let start = k + 1 - what.ByteLen();
+                if start >= from and Cut(s, start, k + 1) == what {
+                    return start;
+                }
+                at = k + 1;
+            },
+            None => {
+                return -1;
+            }
+        }
+    }
+    return -1;
+}
+
+struct Made {
+    of: I64;
+    at: I64;
+    count: I64;
+}
+
+struct Names {
+    closure: Map<String, I64>;
+    made: Map<I64, Made>;
+    done: List<Option<String>>;
+}
+
+extend Names {
+    // El mismo texto con cada `closure#12` por su nombre estable.
+    fn Text(self: edit, p: view Program, s: view String, depth: view I64) -> String {
+        var out = "";
+        var from = 0;
+        while true {
+            let at = Hash(s, "closure#", from);
+            if at < 0 {
+                break;
+            }
+            let end = Digits(s, at + 8);
+            edit out.Append(Cut(s, from, at));
+            let g = self.closure.GetOr(Cut(s, at, end), -1);
+            edit out.Append(if g >= 0 then edit self.Name(p, g, depth + 1) else "closure");
+            from = end;
+        }
+        return if from == 0 then s else "{out}{Cut(s, from, s.ByteLen())}";
+    }
+    fn Name(self: edit, p: view Program, f: view I64, depth: view I64) -> String {
+        match self.done[f] {
+            Some(n) => {
+                return n;
+            },
+            None => {}
+        }
+        if depth > 50 {
+            return "…";
+        }
+        let name = p.Funcs[f].Name;
+        let file = if p.Funcs[f].Locs.IsEmpty() then "" else p.Files[I64(p.Funcs[f].Locs[0].File)].Name;
+        let m = self.made.GetOr(f, Made(-1, 0, 0));
+        var out = "";
+        if m.of >= 0 and name.StartsWith("closure#") {
+            var end = 0;
+            while end < name.ByteLen() and name.ByteAt(end) != 46 and name.ByteAt(end) != 32 {
+                end += 1;
+            }
+            out = "[{edit self.Name(p, m.of, depth + 1)}/{m.at}/{m.count}{Cut(name, end, name.ByteLen())}]";
+        } else {
+            out = "{file}:{edit self.Text(p, name, depth)}";
+        }
+        self.done[f] = Some(out);
+        return out;
+    }
+}
+
+// Nombre de cada función que no depende de las demás: una closure se llama por la función que la crea y su orden en ella.
+fn Keys(p: view Program) -> List<String> {
+    var names = Names(NewMap(), NewMap(), []);
+    for i in 0..<p.Funcs.Len() {
+        edit names.done.Push(None);
+        if p.Funcs[i].Name.StartsWith("closure#") {
+            edit names.closure.Set(p.Funcs[i].Name, i);
+        }
+        var mine: List<I64> = [];
+        for x in p.Funcs[i].Code {
+            match x {
+                Inst.MakeClosure(l, _) => {
+                    match p.Types[p.Funcs[i].Locals[l].Type] {
+                        TyDef.Closure(g, _) => {
+                            if not mine.Contains(g) {
+                                edit mine.Push(g);
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
+        for k in 0..<mine.Len() {
+            if not names.made.Has(mine[k]) {
+                edit names.made.Set(mine[k], Made(i, k, mine.Len()));
+            }
+        }
+    }
+    var out: List<String> = [];
+    for f in 0..<p.Funcs.Len() {
+        edit out.Push(edit names.Name(p, f, 0));
+    }
+    return out;
+}
+
+// Los nombres de los tipos de `p`, con las closures por su nombre estable.
+fn TypeNames(p: view Program, keys: view List<String>) -> List<String> {
+    var all: List<String> = [];
+    for n in p.Names {
+        var out = "";
+        var from = 0;
+        while true {
+            let at = Hash(n, "#", from);
+            if at < 0 {
+                break;
+            }
+            let end = Digits(n, at + 1);
+            edit out.Append(Cut(n, from, at));
+            if end > at + 1 and not out.EndsWith("enorme") {
+                edit out.Append(keys[Number(n, at + 1, end)]);
+            } else {
+                edit out.Append(Cut(n, at, end));
+            }
+            from = end;
+        }
+        edit all.Push(if from == 0 then n else "{out}{Cut(n, from, n.ByteLen())}");
+    }
+    return all;
+}
+
+fn Number(s: view String, from: view I64, to: view I64) -> I64 {
+    var n = 0;
+    for i in from..<to {
+        n = n * 10 + I64(s.ByteAt(i)) - 48;
+    }
+    return n;
+}
+
+// Los tipos que son parte de otro.
+pub fn Parts(d: view TyDef) -> List<I64> with no_io {
+    var out: List<I64> = [];
+    match d {
+        TyDef.List(t) or TyDef.Array(t, _) or TyDef.Slice(t) or TyDef.Future(t) or TyDef.Common(t) or TyDef.Held(t) or TyDef.Regional(t) or TyDef.Raw(t) or TyDef.Shared(t) or TyDef.Gen(_, t) => {
+            edit out.Push(t);
+        },
+        TyDef.Struct(_, fields, _) => {
+            for f in fields {
+                edit out.Push(f.Type);
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            for c in cases {
+                edit out.Append(c.Parts);
+            }
+        },
+        TyDef.Closure(_, caps) => {
+            for c in caps {
+                edit out.Push(c.Type);
+            }
+        },
+        _ => {}
+    }
+    return out;
+}
+
+// El mismo tipo con otros números para sus partes y su función.
+fn Moved(d: view TyDef, to: view List<I64>) -> TyDef {
+    return match d {
+        TyDef.List(t) => {
+            value: TyDef.List(to[t]);
+        },
+        TyDef.Array(t, n) => {
+            value: TyDef.Array(to[t], n);
+        },
+        TyDef.Slice(t) => {
+            value: TyDef.Slice(to[t]);
+        },
+        TyDef.Future(t) => {
+            value: TyDef.Future(to[t]);
+        },
+        TyDef.Common(t) => {
+            value: TyDef.Common(to[t]);
+        },
+        TyDef.Held(t) => {
+            value: TyDef.Held(to[t]);
+        },
+        TyDef.Regional(t) => {
+            value: TyDef.Regional(to[t]);
+        },
+        TyDef.Raw(t) => {
+            value: TyDef.Raw(to[t]);
+        },
+        TyDef.Shared(t) => {
+            value: TyDef.Shared(to[t]);
+        },
+        TyDef.Gen(f, t) => {
+            value: TyDef.Gen(f, to[t]);
+        },
+        TyDef.Struct(name, fields, close) => {
+            var all: List<Member> = [];
+            for f in fields {
+                edit all.Push(Member(f.Name, to[f.Type]));
+            }
+            value: TyDef.Struct(name, move all, close);
+        },
+        TyDef.Enum(name, cases, close) => {
+            var all: List<Case> = [];
+            for c in cases {
+                edit all.Push(Case(c.Name, All(c.Parts, to), c.Labels));
+            }
+            value: TyDef.Enum(name, move all, close);
+        },
+        TyDef.Closure(f, caps) => {
+            var all: List<Cap> = [];
+            for c in caps {
+                edit all.Push(Cap(c.Name, c.Ref, to[c.Type]));
+            }
+            value: TyDef.Closure(f, move all);
+        },
+        _ => {
+            value: d;
+        }
+    };
+}
+
+fn All(v: view List<I64>, to: view List<I64>) -> List<I64> {
+    var out: List<I64> = [];
+    for t in v {
+        edit out.Push(to[t]);
+    }
+    return out;
+}
+
+// Cómo es un tipo sin mirar qué números tienen sus partes.
+fn Form(d: view TyDef, keys: view List<String>) -> String {
+    return match d {
+        TyDef.Struct(name, fields, close) => {
+            var out = "struct {Plain(name)} {close}";
+            for f in fields {
+                edit out.Append(" {f.Name}");
+            }
+            value: out;
+        },
+        TyDef.Enum(name, cases, close) => {
+            var out = "enum {Plain(name)} {close}";
+            for c in cases {
+                edit out.Append(" {c.Name} {c.Parts.Len()} {c.Labels}");
+            }
+            value: out;
+        },
+        TyDef.Closure(f, caps) => {
+            var out = "closure {keys[f]}";
+            for c in caps {
+                edit out.Append(" {c.Name} {c.Ref}");
+            }
+            value: out;
+        },
+        TyDef.Gen(f, _) => {
+            value: "gen {keys[f]}";
+        },
+        TyDef.Resource(n) => {
+            value: "resource {n}";
+        },
+        TyDef.Handle(n, close) => {
+            value: "handle {n} {close}";
+        },
+        TyDef.Int(k) => {
+            value: k.Name();
+        },
+        TyDef.Array(_, n) => {
+            value: "array {n}";
+        },
+        TyDef.Unit => {
+            value: "unit";
+        },
+        TyDef.Bool => {
+            value: "bool";
+        },
+        TyDef.F32 => {
+            value: "f32";
+        },
+        TyDef.F64 => {
+            value: "f64";
+        },
+        TyDef.String => {
+            value: "string";
+        },
+        TyDef.List(_) => {
+            value: "list";
+        },
+        TyDef.Slice(_) => {
+            value: "slice";
+        },
+        TyDef.Future(_) => {
+            value: "future";
+        },
+        TyDef.Common(_) => {
+            value: "common";
+        },
+        TyDef.Held(_) => {
+            value: "held";
+        },
+        TyDef.Region => {
+            value: "region";
+        },
+        TyDef.Regional(_) => {
+            value: "regional";
+        },
+        TyDef.Raw(_) => {
+            value: "raw";
+        },
+        TyDef.Shared(_) => {
+            value: "shared";
+        }
+    };
+}
+
+// Un nombre sin los números de sus closures.
+fn Plain(s: view String) -> String {
+    var out = "";
+    var from = 0;
+    while true {
+        let at = Hash(s, "closure#", from);
+        if at < 0 {
+            break;
+        }
+        edit out.Append(Cut(s, from, at + 7));
+        from = Digits(s, at + 8);
+    }
+    return if from == 0 then s else "{out}{Cut(s, from, s.ByteLen())}";
+}
+
+// La clase de cada tipo de los dos programas, los del viejo primero: la misma si son el mismo tipo, también si se nombran a sí mismos. Con
+// `loose`, un tipo declarado es el mismo si se llama igual, lleve lo que lleve.
+fn Classes(old: view List<TyDef>, okeys: view List<String>, onames: view List<String>, new: view List<TyDef>, nkeys: view List<String>, nnames: view List<String>, loose: view Bool) -> List<List<I64>> {
+    var ids: Map<String, I64> = NewMap();
+    var named: List<List<Bool>> = [[], []];
+    var parts: List<List<List<I64>>> = [[], []];
+    var now: List<List<I64>> = [[], []];
+    for k in 0..<2 {
+        for i in 0..<(if k == 0 then old.Len() else new.Len()) {
+            let d = if k == 0 then old[i] else new[i];
+            let by = loose and (match d {
+                TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) or TyDef.Handle(_, _) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            });
+            let full = if k == 0 then onames[i] else nnames[i];
+            let form = if by then "nombre {full}" else "{Form(d, if k == 0 then okeys else nkeys)} | {full}";
+            edit now[k].Push(Id(edit ids, form));
+            edit named[k].Push(by);
+            edit parts[k].Push(if by then [] else Parts(d));
+        }
+    }
+    var n = ids.Len();
+    while true {
+        var again: Map<List<I64>, I64> = NewMap();
+        var next: List<List<I64>> = [[], []];
+        for k in 0..<2 {
+            for i in 0..<now[k].Len() {
+                var key = [now[k][i]];
+                for t in parts[k][i] {
+                    edit key.Push(now[k][t]);
+                }
+                let id = again.GetOr(key, again.Len());
+                if id == again.Len() {
+                    edit again.Set(move key, id);
+                }
+                edit next[k].Push(id);
+            }
+        }
+        now = move next;
+        if again.Len() == n {
+            return now;
+        }
+        n = again.Len();
+    }
+    return now;
+}
+
+fn Id(ids: edit Map<String, I64>, s: view String) -> I64 {
+    let id = ids.GetOr(s, ids.Len());
+    if id == ids.Len() {
+        edit ids.Set(s, id);
+    }
+    return id;
+}
+
+// Con qué números se vuelve a escribir una instrucción. Una lista vacía los deja como están. `bits`: para comparar, un decimal va por sus bits, y
+// así un NaN es igual a sí mismo. `order`: con `ordered`, los locales se numeran según aparecen, y aquí quedan los de antes.
+pub struct Renumber {
+    pub Types: List<I64>;
+    pub Funcs: List<I64>;
+    pub Foreign: List<I64>;
+    bits: Bool;
+    ordered: Bool;
+    locals: List<I64>;
+    order: List<I64>;
+}
+
+fn NewRenumber(types: view List<I64>, funcs: view List<I64>, bits: view Bool) -> Renumber {
+    return Renumber(types, funcs, [], bits, false, [], []);
+}
+
+fn To(v: view List<I64>, i: view I64) -> I64 {
+    return if v.IsEmpty() or i < 0 then i else v[i];
+}
+
+extend Renumber {
+    fn L(self: edit, l: view I64) -> I64 {
+        if not self.ordered {
+            return l;
+        }
+        if self.locals[l] < 0 {
+            self.locals[l] = self.order.Len();
+            edit self.order.Push(l);
+        }
+        return self.locals[l];
+    }
+    fn O(self: edit, o: view Opnd) -> Opnd {
+        return match o {
+            Opnd.Local(l) => {
+                value: Opnd.Local(edit self.L(l));
+            },
+            Opnd.Const(v) => {
+                value: Opnd.Const(self.V(v));
+            }
+        };
+    }
+    fn V(self: view, v: view Value) -> Value {
+        return match v {
+            Value.Float(x) => {
+                value: if self.bits then Value.Str("{math.Bits(x)}") else v;
+            },
+            _ => {
+                value: v;
+            }
+        };
+    }
+    fn P(self: edit, p: view Place) -> Place {
+        let base = edit self.L(p.Base);
+        var proj: List<Proj> = [];
+        for x in p.Proj {
+            edit proj.Push(match x {
+                Proj.Index(o) => {
+                    value: Proj.Index(edit self.O(o));
+                },
+                Proj.At(o) => {
+                    value: Proj.At(edit self.O(o));
+                },
+                _ => {
+                    value: x;
+                }
+            });
+        }
+        return Place(base, move proj);
+    }
+    fn Ps(self: edit, v: view List<Place>) -> List<Place> {
+        var out: List<Place> = [];
+        for p in v {
+            edit out.Push(edit self.P(p));
+        }
+        return out;
+    }
+    fn Os(self: edit, v: view List<Opnd>) -> List<Opnd> {
+        var out: List<Opnd> = [];
+        for o in v {
+            edit out.Push(edit self.O(o));
+        }
+        return out;
+    }
+    fn As(self: edit, v: view List<Arg>) -> List<Arg> {
+        var out: List<Arg> = [];
+        for a in v {
+            edit out.Push(match a {
+                Arg.Val(o) => {
+                    value: Arg.Val(edit self.O(o));
+                },
+                Arg.Ref(p) => {
+                    value: Arg.Ref(edit self.P(p));
+                }
+            });
+        }
+        return out;
+    }
+    pub fn Inst(self: edit, i: view Inst) -> Inst with no_io {
+        match i {
+            Inst.Const(a, b) => {
+                let a2 = edit self.L(a);
+                return Inst.Const(a2, self.V(b));
+            },
+            Inst.Copy(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Copy(a2, b2);
+            },
+            Inst.Take(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Take(a2, b2);
+            },
+            Inst.Store(a, b) => {
+                let a2 = edit self.P(a);
+                let b2 = edit self.O(b);
+                return Inst.Store(a2, b2);
+            },
+            Inst.Ref(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Ref(a2, b2);
+            },
+            Inst.Peek(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Peek(a2, b2);
+            },
+            Inst.Slice(a, b, c, d) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                let c2 = edit self.O(c);
+                let d2 = edit self.O(d);
+                return Inst.Slice(a2, b2, c2, d2);
+            },
+            Inst.Drop(a) => {
+                let a2 = edit self.P(a);
+                return Inst.Drop(a2);
+            },
+            Inst.Bin(a, b, c, d, e) => {
+                let a2 = edit self.L(a);
+                let c2 = edit self.O(c);
+                let d2 = edit self.O(d);
+                return Inst.Bin(a2, b, c2, d2, To(self.Types, e));
+            },
+            Inst.Un(a, b, c, d) => {
+                let a2 = edit self.L(a);
+                let c2 = edit self.O(c);
+                return Inst.Un(a2, b, c2, To(self.Types, d));
+            },
+            Inst.Cast(a, b, c) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.O(b);
+                return Inst.Cast(a2, b2, To(self.Types, c));
+            },
+            Inst.Trunc(a, b, c) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.O(b);
+                return Inst.Trunc(a2, b2, To(self.Types, c));
+            },
+            Inst.Eq(a, b, c) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                let c2 = edit self.P(c);
+                return Inst.Eq(a2, b2, c2);
+            },
+            Inst.Cmp(a, b, c) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                let c2 = edit self.P(c);
+                return Inst.Cmp(a2, b2, c2);
+            },
+            Inst.Hash(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Hash(a2, b2);
+            },
+            Inst.Format(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Format(a2, b2);
+            },
+            Inst.Concat(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.Ps(b);
+                return Inst.Concat(a2, b2);
+            },
+            Inst.MakeStruct(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.Os(b);
+                return Inst.MakeStruct(a2, b2);
+            },
+            Inst.MakeEnum(a, b, c) => {
+                let a2 = edit self.L(a);
+                let c2 = edit self.Os(c);
+                return Inst.MakeEnum(a2, b, c2);
+            },
+            Inst.MakeList(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.Os(b);
+                return Inst.MakeList(a2, b2);
+            },
+            Inst.MakeClosure(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.As(b);
+                return Inst.MakeClosure(a2, b2);
+            },
+            Inst.MakeGen(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.As(b);
+                return Inst.MakeGen(a2, b2);
+            },
+            Inst.Gather(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.Ps(b);
+                return Inst.Gather(a2, b2);
+            },
+            Inst.Wrap(a, b, c) => {
+                let a2 = edit self.L(a);
+                let c2 = edit self.P(c);
+                return Inst.Wrap(a2, b, c2);
+            },
+            Inst.Scatter(a, b) => {
+                let a2 = edit self.Ps(a);
+                let b2 = edit self.L(b);
+                return Inst.Scatter(a2, b2);
+            },
+            Inst.MakeFuture(a, b, c, d) => {
+                let a2 = edit self.L(a);
+                let c2 = edit self.As(c);
+                return Inst.MakeFuture(a2, To(self.Funcs, b), c2, d);
+            },
+            Inst.Poll(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Poll(a2, b2);
+            },
+            Inst.Finish(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Finish(a2, b2);
+            },
+            Inst.Keep(a, b) => {
+                let a2 = edit self.O(a);
+                let b2 = edit self.O(b);
+                return Inst.Keep(a2, b2);
+            },
+            Inst.Fetch(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.O(b);
+                return Inst.Fetch(a2, b2);
+            },
+            Inst.Runs(a, b, c) => {
+                return Inst.Runs(To(self.Funcs, a), b, c);
+            },
+            Inst.Lock(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Lock(a2, b2);
+            },
+            Inst.Last(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Last(a2, b2);
+            },
+            Inst.Live(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Live(a2, b2);
+            },
+            Inst.CallC(a, b, c) => {
+                let a2 = edit self.L(a);
+                let c2 = edit self.As(c);
+                return Inst.CallC(a2, To(self.Foreign, b), c2);
+            },
+            Inst.OpenRegion(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.O(b);
+                return Inst.OpenRegion(a2, b2);
+            },
+            Inst.MakeRegional(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.MakeRegional(a2, b2);
+            },
+            Inst.Left(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Left(a2, b2);
+            },
+            Inst.Raw(a, b, c, d) => {
+                let a2 = edit self.L(a);
+                var c2: Option<Place> = None;
+                match c {
+                    Some(y) => {
+                        c2 = Some(edit self.P(y));
+                    },
+                    None => {}
+                }
+                let d2 = edit self.Os(d);
+                return Inst.Raw(a2, b, move c2, d2);
+            },
+            Inst.Tag(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Tag(a2, b2);
+            },
+            Inst.Call(a, b, c) => {
+                let a2 = edit self.L(a);
+                let c2 = edit self.As(c);
+                return Inst.Call(a2, To(self.Funcs, b), c2);
+            },
+            Inst.Static(a, b) => {
+                let a2 = edit self.L(a);
+                return Inst.Static(a2, To(self.Funcs, b));
+            },
+            Inst.CallExt(a, b, c) => {
+                let a2 = edit self.L(a);
+                let c2 = edit self.As(c);
+                return Inst.CallExt(a2, b, c2);
+            },
+            Inst.Next(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Next(a2, b2);
+            },
+            Inst.Len(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Len(a2, b2);
+            },
+            Inst.Push(a, b) => {
+                let a2 = edit self.P(a);
+                let b2 = edit self.O(b);
+                return Inst.Push(a2, b2);
+            },
+            Inst.Extend(a, b) => {
+                let a2 = edit self.P(a);
+                let b2 = edit self.P(b);
+                return Inst.Extend(a2, b2);
+            },
+            Inst.Room(a, b, c) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                let c2 = edit self.O(c);
+                return Inst.Room(a2, b2, c2);
+            },
+            Inst.Alone(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Alone(a2, b2);
+            },
+            Inst.Unique(a) => {
+                let a2 = edit self.P(a);
+                return Inst.Unique(a2);
+            },
+            Inst.Pop(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Pop(a2, b2);
+            },
+            Inst.Print(a) => {
+                let a2 = edit self.P(a);
+                return Inst.Print(a2);
+            },
+            Inst.Jump(a) => {
+                return Inst.Jump(a);
+            },
+            Inst.Br(a, b, c) => {
+                let a2 = edit self.O(a);
+                return Inst.Br(a2, b, c);
+            },
+            Inst.Ret(a) => {
+                let a2 = edit self.O(a);
+                return Inst.Ret(a2);
+            },
+            Inst.Yield(a) => {
+                let a2 = edit self.O(a);
+                return Inst.Yield(a2);
+            },
+            Inst.Fault(a) => {
+                let a2 = edit self.O(a);
+                return Inst.Fault(a2);
+            }
+        }
+    }
+}
+
+// Un programa en marcha tal como lo ve quien prepara los cambios.
+pub struct Unit {
+    pub Program: Shared<Program>;
+    // El nombre estable de cada función; vacío, si ya hay otra en su lugar.
+    keys: List<String>;
+    // El de cada tipo declarado.
+    names: List<String>;
+    // Los tipos que ya son otros: nadie tiene un valor suyo.
+    stale: List<Bool>;
+    // Las funciones que ya no son la última: cuál es ahora, o -1.
+    pub Past: List<I64>;
+    pub Files: List<ir.Text>;
+}
+
+// Lo que hay que hacer para pasar de un programa al siguiente. `Names`: cómo se llama lo que cambia. `Plan`: si cambian tipos, cómo se convierten
+// sus valores; nada, si no.
+pub struct Next {
+    pub Unit: Unit;
+    pub Names: List<String>;
+    pub Changed: Bool;
+    pub Plan: Option<morph.Plan>;
+}
+
+pub fn NewUnit(p: view Shared<Program>) -> Unit with no_io {
+    let keys = Keys(p.Value);
+    let names = TypeNames(p.Value, keys);
+    return Unit(p, move keys, move names, Falses(p.Value.Types.Len()), Minus(p.Value.Funcs.Len()), p.Value.Files);
+}
+
+fn Falses(n: view I64) -> List<Bool> {
+    var out: List<Bool> = [];
+    for _ in 0..<n {
+        edit out.Push(false);
+    }
+    return out;
+}
+
+fn Minus(n: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    for _ in 0..<n {
+        edit out.Push(-1);
+    }
+    return out;
+}
+
+// ¿Lleva ahora otra cosa este tipo?
+fn Remade(a: view TyDef, b: view TyDef, oc: view List<I64>, nc: view List<I64>) -> Bool {
+    match a {
+        TyDef.Struct(_, x, c) => {
+            match b {
+                TyDef.Struct(_, y, d) => {
+                    if c != d or x.Len() != y.Len() {
+                        return true;
+                    }
+                    for i in 0..<x.Len() {
+                        if x[i].Name != y[i].Name or oc[x[i].Type] != nc[y[i].Type] {
+                            return true;
+                        }
+                    }
+                    return false;
+                },
+                TyDef.Enum(_, _, _) => {
+                    return true;
+                },
+                _ => {
+                    return false;
+                }
+            }
+        },
+        TyDef.Enum(_, x, c) => {
+            match b {
+                TyDef.Enum(_, y, d) => {
+                    if c != d or x.Len() != y.Len() {
+                        return true;
+                    }
+                    for i in 0..<x.Len() {
+                        if x[i].Name != y[i].Name or x[i].Labels != y[i].Labels or x[i].Parts.Len() != y[i].Parts.Len() {
+                            return true;
+                        }
+                        for k in 0..<x[i].Parts.Len() {
+                            if oc[x[i].Parts[k]] != nc[y[i].Parts[k]] {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                },
+                TyDef.Struct(_, _, _) => {
+                    return true;
+                },
+                _ => {
+                    return false;
+                }
+            }
+        },
+        _ => {
+            return false;
+        }
+    }
+}
+
+// Cómo se llama una función por fuera, con los tipos que recibe y da: dos con lo mismo son la misma.
+fn Signed(key: view String, f: view Func, ty: view List<I64>) -> String {
+    var out = "{f.Params} {ty[f.Ret]} {if f.Item < 0 then -1 else ty[f.Item]} {f.Result >= 0}";
+    for i in 0..<f.Params {
+        edit out.Append(" {ty[f.Locals[i].Type]} {f.Locals[i].IsRef}");
+    }
+    return "{out} {key}";
+}
+
+// ¿Es distinta la función nueva `g` de la vieja `o`? `same`: el número que tiene ahora cada tipo de la vieja.
+fn Differs(op: view Program, np: view Program, o: view Func, g: view Func, same: view List<I64>, ty: view List<I64>, fun: view List<I64>) -> Bool {
+    if o.Code.Len() != g.Code.Len() or o.Locals.Len() != g.Locals.Len() or o.Result != g.Result {
+        return true;
+    }
+    for i in 0..<o.Locals.Len() {
+        if same[o.Locals[i].Type] != ty[g.Locals[i].Type] or o.Locals[i].IsRef != g.Locals[i].IsRef {
+            return true;
+        }
+    }
+    var a = NewRenumber(same, [], true);
+    var b = NewRenumber(ty, fun, true);
+    for i in 0..<o.Code.Len() {
+        match o.Code[i] {
+            Inst.CallC(_, x, _) => {
+                match g.Code[i] {
+                    Inst.CallC(_, y, _) => {
+                        if op.Foreign[x].Symbol != np.Foreign[y].Symbol {
+                            return true;
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+        if edit a.Inst(o.Code[i]) != edit b.Inst(g.Code[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Una función que ya no está, o que todavía no.
+fn Nothing(code: move List<Inst>, locs: move List<Loc>) -> Func {
+    return Func("", 0, 0, [], move code, move locs, -1, -1, -1);
+}
+
+// Une el programa nuevo al que está en marcha. Lo que no cambia conserva su número; una función cambiada recibe otro, y la de antes se queda en
+// el suyo con el código que tenía, para quien esté a medias. `past`: ¿hace falta el código de las que ya no están?
+pub fn Merge(old: view Unit, new: view Program, past: view Bool) -> Next with no_io {
+    return Joined(old, old.Program.Value, new, past);
+}
+
+fn Joined(old: view Unit, op: view Program, new: view Program, keep: view Bool) -> Next {
+    let nk = Keys(new);
+    let nn = TypeNames(new, nk);
+    // Qué tipos llevan ahora otra cosa, aunque se llamen igual, y cuáles los llevan dentro.
+    let loose = Classes(op.Types, old.keys, old.names, new.Types, nk, nn, true);
+    var by: Map<I64, I64> = NewMap();
+    for i in 0..<new.Types.Len() {
+        if not by.Has(loose[1][i]) {
+            edit by.Set(loose[1][i], i);
+        }
+    }
+    var bodies: List<I64> = [];
+    for o in 0..<op.Types.Len() {
+        let n = by.GetOr(loose[0][o], -1);
+        if n >= 0 and not old.stale[o] and Remade(op.Types[o], new.Types[n], loose[0], loose[1]) {
+            edit bodies.Push(o);
+        }
+    }
+    let touched = if bodies.IsEmpty() then Falses(op.Types.Len()) else morph.Spread(op, bodies);
+    // Un marco vivo es de la función que lo creó. Si esa cambia, su tipo es otro, y cambia quien lo nombre: quien recorre un generador, y
+    // quien suelta una llamada `async` a medias.
+    var split = Falses(new.Funcs.Len());
+    var ty: List<I64> = [];
+    var fresh: List<I64> = [];
+    var fun: List<I64> = [];
+    var changed: List<Bool> = [];
+    var really: List<Bool> = [];
+    var now: List<I64> = [];
+    while true {
+        var tk = nk;
+        for i in 0..<split.Len() {
+            if split[i] {
+                tk[i] = "{tk[i]} (otra)";
+            }
+        }
+        let c = Classes(op.Types, old.keys, old.names, new.Types, tk, nn, false);
+        var first: Map<I64, I64> = NewMap();
+        for i in 0..<op.Types.Len() {
+            if not first.Has(c[0][i]) {
+                edit first.Set(c[0][i], i);
+            }
+        }
+        var same: List<I64> = [];
+        for i in 0..<op.Types.Len() {
+            edit same.Push(first.GetOr(c[0][i], i));
+        }
+        ty = [];
+        fresh = [];
+        for i in 0..<new.Types.Len() {
+            var t = first.GetOr(c[1][i], -1);
+            if t < 0 {
+                t = op.Types.Len() + fresh.Len();
+                edit fresh.Push(i);
+                edit first.Set(c[1][i], t);
+            }
+            edit ty.Push(t);
+        }
+        // El número que tendrá cada tipo de antes: el suyo, o el del que se llama igual.
+        now = [];
+        for t in 0..<op.Types.Len() {
+            let n = if touched[t] and not old.stale[t] then by.GetOr(loose[0][t], -1) else -1;
+            edit now.Push(if n >= 0 then ty[n] else same[t]);
+        }
+        // Funciones: el mismo nombre y la misma forma.
+        var at: Map<String, List<I64>> = NewMap();
+        for i in 0..<op.Funcs.Len() {
+            if not old.keys[i].IsEmpty() {
+                let k = Signed(old.keys[i], op.Funcs[i], now);
+                var all = at.GetOr(k, []);
+                edit all.Push(i);
+                edit at.Set(k, move all);
+            }
+        }
+        var used: Map<String, I64> = NewMap();
+        fun = [];
+        for i in 0..<new.Funcs.Len() {
+            let k = Signed(nk[i], new.Funcs[i], ty);
+            let all = at.GetOr(k, []);
+            let n = used.GetOr(k, 0);
+            edit fun.Push(if n < all.Len() then all[n] else -1);
+            edit used.Set(k, n + 1);
+        }
+        changed = [];
+        var more = false;
+        for i in 0..<new.Funcs.Len() {
+            let is = fun[i] >= 0 and Differs(op, new, op.Funcs[fun[i]], new.Funcs[i], same, ty, fun);
+            edit changed.Push(is);
+            if is and new.Funcs[i].Item >= 0 and not split[i] {
+                split[i] = true;
+                more = true;
+            }
+        }
+        if more {
+            continue;
+        }
+        // Las que no son iguales, y no solo porque un tipo suyo sea otro.
+        really = [];
+        for i in 0..<new.Funcs.Len() {
+            edit really.Push(changed[i] and (bodies.IsEmpty() or Differs(op, new, op.Funcs[fun[i]], new.Funcs[i], now, ty, fun)));
+        }
+        break;
+    }
+    var to: List<I64> = [];
+    var count = op.Funcs.Len();
+    for i in 0..<new.Funcs.Len() {
+        if fun[i] >= 0 and not changed[i] {
+            edit to.Push(fun[i]);
+        } else {
+            edit to.Push(count);
+            count += 1;
+        }
+    }
+    // Las funciones de C conservan también su número: lo de antes las sigue llamando.
+    var foreign = op.Foreign;
+    var outside: List<I64> = [];
+    for x in new.Foreign {
+        var params: List<Asked> = [];
+        for q in x.Params {
+            edit params.Push(Asked(q.Mode, ty[q.Type]));
+        }
+        let y = Foreign(x.Symbol, move params, ty[x.Ret], x.Free, x.Mask);
+        let k = (foreign.IndexOf(y)).Or(foreign.Len());
+        if k == foreign.Len() {
+            edit foreign.Push(y);
+        }
+        edit outside.Push(k);
+    }
+    var types = op.Types;
+    var names = old.names;
+    var full = op.Names;
+    for i in fresh {
+        edit names.Push(nn[i]);
+        edit full.Push(new.Names[i]);
+        edit types.Push(Moved(new.Types[i], ty));
+    }
+    // A quién llama una closure, lo dice su tipo.
+    for i in 0..<new.Types.Len() {
+        match new.Types[i] {
+            TyDef.Closure(f, _) or TyDef.Gen(f, _) => {
+                let made = match types[ty[i]] {
+                    TyDef.Closure(_, caps) => {
+                        value: TyDef.Closure(to[f], caps);
+                    },
+                    TyDef.Gen(_, t) => {
+                        value: TyDef.Gen(to[f], t);
+                    },
+                    _ => {
+                        value: types[ty[i]];
+                    }
+                };
+                types[ty[i]] = made;
+            },
+            _ => {}
+        }
+    }
+    // Cada archivo conserva su número: está dentro de lo ya compilado.
+    var files = op.Files;
+    var home: List<I64> = [];
+    for f in new.Files {
+        var i = files.Len() - 1;
+        while i >= 0 and files[i].Name != f.Name {
+            i -= 1;
+        }
+        if i < 0 or files[i].Text != f.Text {
+            edit files.Push(f);
+            i = files.Len() - 1;
+        }
+        edit home.Push(i);
+    }
+    var funcs = op.Funcs;
+    var keys = old.keys;
+    var past = old.Past;
+    var said: List<String> = [];
+    while funcs.Len() < count {
+        edit funcs.Push(Nothing([], []));
+        edit keys.Push("");
+        edit past.Push(-1);
+    }
+    var r = NewRenumber(ty, to, false);
+    r.Foreign = outside;
+    for i in 0..<new.Funcs.Len() {
+        let g = new.Funcs[i];
+        var locals: List<Local> = [];
+        for l in g.Locals {
+            edit locals.Push(Local(ty[l.Type], l.IsRef, l.Name));
+        }
+        var code: List<Inst> = [];
+        for x in g.Code {
+            edit code.Push(edit r.Inst(x));
+        }
+        var locs: List<Loc> = [];
+        for l in g.Locs {
+            edit locs.Push(Loc(U32(home[I64(l.File)]), l.Start, l.End));
+        }
+        let was = fun[i];
+        if to[i] >= op.Funcs.Len() and (was < 0 or really[i]) and not g.Locs.IsEmpty() and Ours(new.Files[I64(g.Locs[0].File)].Name) {
+            edit said.Push(if g.Name.StartsWith("closure#") then "una closure" else g.Name);
+        }
+        if was >= 0 and to[i] >= op.Funcs.Len() {
+            for k in 0..<past.Len() {
+                if past[k] == was {
+                    past[k] = to[i];
+                }
+            }
+            past[was] = to[i];
+            keys[was] = "";
+        }
+        keys[to[i]] = nk[i];
+        funcs[to[i]] = Func(g.Name, g.Params, ty[g.Ret], move locals, move code, move locs, if g.Item < 0 then -1 else ty[g.Item], g.Result, if g.Closer < 0 then -1 else to[g.Closer]);
+    }
+    // Las de antes que siguen a medias llaman a las de ahora.
+    var last: List<I64> = [];
+    for i in 0..<count {
+        edit last.Push(if past[i] >= 0 then past[i] else i);
+    }
+    var later = NewRenumber([], last, false);
+    for j in 0..<count {
+        if past[j] >= 0 {
+            for k in 0..<funcs[j].Code.Len() {
+                funcs[j].Code[k] = edit later.Inst(funcs[j].Code[k]);
+            }
+        }
+    }
+    // Las que ya no están no se confunden con otra que llegue con su nombre.
+    var live = Falses(count);
+    for i in to {
+        live[i] = true;
+    }
+    for i in 0..<count {
+        if live[i] {
+            continue;
+        }
+        keys[i] = "";
+        if not keep {
+            funcs[i].Code = [Inst.Jump(0)];
+            funcs[i].Locs = [Loc(0, 0, 0)];
+        }
+    }
+    if not keep {
+        for i in 0..<files.Len() {
+            if not home.Contains(i) {
+                files[i].Text = "";
+            }
+        }
+    }
+    said = Once(said);
+    // Una closure cambia a quien la crea.
+    if said.Len() > 1 {
+        said = said.Filter(fn(n: view String) -> Bool { return n != "una closure"; });
+    }
+    var upgrades: List<Upgrade> = [];
+    for u in new.Upgrades {
+        edit upgrades.Push(Upgrade(ty[u.From], ty[u.To], to[u.Func]));
+    }
+    let program = Shared(Value: Program(move files, move types, move funcs, to[new.Main], to[new.Report], move foreign, move full, move upgrades));
+    // Un tipo al que se vuelve deja de estar gastado.
+    var used = Falses(names.Len());
+    for t in ty {
+        used[t] = true;
+    }
+    var stale: List<Bool> = [];
+    for t in 0..<names.Len() {
+        let was = t < old.stale.Len() and old.stale[t];
+        let is = not bodies.IsEmpty() and t < now.Len() and touched[t] and now[t] != t;
+        edit stale.Push((was or is) and not used[t]);
+    }
+    let moved = not said.IsEmpty() or count > op.Funcs.Len();
+    var plan: Option<morph.Plan> = None;
+    if not bodies.IsEmpty() {
+        var those: List<String> = [];
+        for b in bodies {
+            edit those.Push(morph.Short(op.Names[b]));
+        }
+        those = Once(those);
+        plan = Some(morph.NewPlan(old.Program, program, past, now, touched, those, old.Files));
+        edit those.Append(said);
+        said = move those;
+    }
+    return Next(Unit(program, move keys, move names, move stale, move past, new.Files), move said, moved, move plan);
+}
+
+// En orden y sin repetir.
+fn Once(v: view List<String>) -> List<String> {
+    var all = v;
+    edit all.Sort();
+    var out: List<String> = [];
+    for x in all {
+        if out.IsEmpty() or out[out.Len() - 1] != x {
+            edit out.Push(x);
+        }
+    }
+    return out;
+}
+
+// Si soltar un valor de este tipo puede hacer algo más que devolver memoria.
+pub fn Closes(types: view List<TyDef>, t: view I64) -> Bool with no_io {
+    var seen = Falses(types.Len());
+    var left = [t];
+    while not left.IsEmpty() {
+        let t = (edit left.Pop()).Or(0);
+        if seen[t] {
+            continue;
+        }
+        seen[t] = true;
+        match types[t] {
+            TyDef.Resource(_) or TyDef.Gen(_, _) or TyDef.Future(_) or TyDef.Held(_) or TyDef.Region or TyDef.Handle(_, _) or TyDef.Struct(_, _, true) or TyDef.Enum(_, _, true) => {
+                return true;
+            },
+            // Lo que otra closure o una vista mira no es suyo.
+            TyDef.Closure(_, caps) => {
+                for c in caps {
+                    if not c.Ref {
+                        edit left.Push(c.Type);
+                    }
+                }
+            },
+            TyDef.Slice(_) => {},
+            _ => {
+                edit left.Append(Parts(types[t]));
+            }
+        }
+    }
+    return false;
+}
+
+// ---- Pasar de un bucle al mismo bucle ----
+
+// Un bucle: su principio, su final, y el camino hasta él, que es su orden entre los que tienen el mismo alrededor.
+pub struct Loop {
+    pub From: I64;
+    pub To: I64;
+    pub Path: List<I64>;
+}
+
+struct Open {
+    at: I64;
+    to: I64;
+}
+
+pub fn Loops(f: view Func) -> List<Loop> with no_io {
+    var ends = Minus(f.Code.Len());
+    for i in 0..<f.Code.Len() {
+        match f.Code[i] {
+            Inst.Jump(t) => {
+                if t <= i {
+                    ends[t] = i;
+                }
+            },
+            _ => {}
+        }
+    }
+    var out: List<Loop> = [];
+    var open: List<Open> = [];
+    var next = [0];
+    for from in 0..<ends.Len() {
+        if ends[from] < 0 {
+            continue;
+        }
+        while not open.IsEmpty() and from > open[open.Len() - 1].to {
+            Drop(edit open.Pop());
+            Drop(edit next.Pop());
+        }
+        var path: List<I64> = [];
+        for o in open {
+            edit path.Push(o.at);
+        }
+        let mine = next[next.Len() - 1];
+        edit path.Push(mine);
+        edit open.Push(Open(mine, ends[from]));
+        next[next.Len() - 1] = mine + 1;
+        edit next.Push(0);
+        edit out.Push(Loop(from, ends[from], move path));
+    }
+    return out;
+}
+
+// Qué locales se leen, desde un sitio, antes de escribirse, y cuáles solo se sueltan.
+pub struct Needs {
+    pub Reads: List<Bool>;
+    pub Drops: List<Bool>;
+}
+
+// Por cada sitio de `heads`.
+pub fn Needed(f: view Func, heads: view List<I64>) -> List<Needs> with no_io {
+    let n = f.Locals.Len();
+    let count = f.Code.Len();
+    // En dos juegos de bits: leer y soltar.
+    let half = (n + 63) / 64;
+    let words = half * 2;
+    var live: List<U64> = [];
+    for _ in 0..<(count + 1) * words {
+        edit live.Push(0);
+    }
+    var s: List<U64> = [];
+    for _ in 0..<words {
+        edit s.Push(0);
+    }
+    var uses: List<ir.Use> = [];
+    var again = true;
+    while again {
+        again = false;
+        var i = count;
+        while i > 0 {
+            i -= 1;
+            for w in 0..<words {
+                s[w] = 0;
+            }
+            match f.Code[i] {
+                Inst.Jump(t) => {
+                    Join(edit s, live, t * words);
+                },
+                Inst.Br(_, a, b) => {
+                    Join(edit s, live, a * words);
+                    Join(edit s, live, b * words);
+                },
+                Inst.Ret(_) or Inst.Fault(_) => {},
+                _ => {
+                    Join(edit s, live, (i + 1) * words);
+                }
+            }
+            let d = f.Code[i].Dst();
+            if d >= 0 {
+                let off = U64(1).ShiftLeft(d % 64).BitNot();
+                s[d / 64] = s[d / 64].BitAnd(off);
+                s[d / 64 + half] = s[d / 64 + half].BitAnd(off);
+            }
+            f.Code[i].Places(edit uses);
+            for u in uses {
+                if not u.Write or not u.At.Proj.IsEmpty() {
+                    Mark(edit s, u.At.Base, 0);
+                }
+            }
+            match f.Code[i] {
+                Inst.Drop(p) => {
+                    Mark(edit s, p.Base, half);
+                    for q in p.Proj {
+                        match q {
+                            Proj.Index(Opnd.Local(l)) or Proj.At(Opnd.Local(l)) => {
+                                Mark(edit s, l, 0);
+                            },
+                            _ => {}
+                        }
+                    }
+                },
+                _ => {}
+            }
+            for w in 0..<words {
+                if live[i * words + w] != s[w] {
+                    live[i * words + w] = s[w];
+                    again = true;
+                }
+            }
+        }
+    }
+    var out: List<Needs> = [];
+    for h in heads {
+        var reads: List<Bool> = [];
+        var drops: List<Bool> = [];
+        for l in 0..<n {
+            edit reads.Push(live[h * words + l / 64].ShiftRight(l % 64).BitAnd(1) == 1);
+            edit drops.Push(live[h * words + half + l / 64].ShiftRight(l % 64).BitAnd(1) == 1);
+        }
+        edit out.Push(Needs(move reads, move drops));
+    }
+    return out;
+}
+
+fn Join(s: edit List<U64>, live: view List<U64>, at: view I64) {
+    for w in 0..<s.Len() {
+        s[w] = s[w].BitOr(live[at + w]);
+    }
+}
+
+fn Mark(s: edit List<U64>, l: view I64, side: view I64) {
+    s[l / 64 + side] = s[l / 64 + side].BitOr(U64(1).ShiftLeft(l % 64));
+}
+
+pub struct Pair {
+    pub Old: I64;
+    pub New: I64;
+}
+
+pub struct Must {
+    pub Old: I64;
+    pub Name: String;
+}
+
+// Cómo se pasa a un sitio de la función nueva. `Pairs`: los locales que siguen, que pasan a ser otro nombre del mismo sitio. `Musts`: los viejos que
+// el bucle nuevo lee y el viejo no, y que tienen que tener valor; no lo tienen si la función ya venía de otro cambio.
+pub struct Entry {
+    pub To: I64;
+    pub Pairs: List<Pair>;
+    pub Musts: List<Must>;
+}
+
+// Una instrucción con los locales por orden de aparición, y los tipos de los que salen por primera vez.
+@derive(PartialEq)
+struct Step {
+    inst: Inst;
+    types: List<I64>;
+    refs: List<Bool>;
+}
+
+// Un código con los locales numerados por orden de aparición: igual en dos funciones si hacen lo mismo con otros números.
+fn Steps(f: view Func, to: view I64, now: view List<I64>) -> List<Step> {
+    var r = NewRenumber(now, [], true);
+    r.ordered = true;
+    r.locals = Minus(f.Locals.Len());
+    var out: List<Step> = [];
+    var seen = 0;
+    for i in 0..<to {
+        let x = edit r.Inst(f.Code[i]);
+        var types: List<I64> = [];
+        var refs: List<Bool> = [];
+        while seen < r.order.Len() {
+            let l = f.Locals[r.order[seen]];
+            edit types.Push(To(now, l.Type));
+            edit refs.Push(l.IsRef);
+            seen += 1;
+        }
+        edit out.Push(Step(x, move types, move refs));
+    }
+    return out;
+}
+
+// Dos versiones de una función en el mismo programa. `now`: el número que tiene ahora cada tipo de la vieja; nada, si es el mismo. `pair`: de cada
+// local nuevo, el viejo, o -1.
+struct Link {
+    now: List<I64>;
+    pair: List<I64>;
+    a: List<Loop>;
+    b: List<Loop>;
+}
+
+fn NewLink(old: view Func, new: view Func, now: view List<I64>) -> Link {
+    var x = Link(now, Minus(new.Locals.Len()), Loops(old), Loops(new));
+    for l in 0..<new.Params {
+        x.pair[l] = l;
+    }
+    if old.Result >= 0 and new.Result >= 0 {
+        x.pair[new.Result] = old.Result;
+    }
+    // Las variables, por su nombre. Si hay varias con el mismo, solo si son las mismas.
+    let was = ByName(old, new.Params);
+    let is = ByName(new, new.Params);
+    for n in is.Keys() {
+        let a = was.GetOr(n, []);
+        let b = is.GetOr(n, []);
+        if a.Len() == b.Len() {
+            for i in 0..<a.Len() {
+                if x.Kin(old, new, a[i], b[i]) {
+                    x.pair[b[i]] = a[i];
+                }
+            }
+        }
+    }
+    return x;
+}
+
+fn ByName(f: view Func, from: view I64) -> Map<String, List<I64>> {
+    var out: Map<String, List<I64>> = NewMap();
+    for i in from..<f.Locals.Len() {
+        match f.Locals[i].Name {
+            Some(n) => {
+                var v = out.GetOr(n, []);
+                edit v.Push(i);
+                edit out.Set(n, move v);
+            },
+            None => {}
+        }
+    }
+    return out;
+}
+
+fn NameOf(f: view Func, l: view I64) -> String {
+    return f.Locals[l].Name.Or("…");
+}
+
+// Los hermanos de un bucle.
+fn Brothers(v: view List<Loop>, path: view List<I64>, len: view I64) -> I64 {
+    var n = 0;
+    for l in v {
+        if l.Path.Len() != len {
+            continue;
+        }
+        var same = true;
+        for i in 0..<len - 1 {
+            if l.Path[i] != path[i] {
+                same = false;
+            }
+        }
+        if same {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+// Dónde empieza el bucle que tiene ese camino, o -1.
+fn HeadOf(v: view List<Loop>, path: view List<I64>) -> I64 {
+    for l in v {
+        if l.Path == path {
+            return l.From;
+        }
+    }
+    return -1;
+}
+
+extend Link {
+    // ¿Vale el local de antes para este de ahora?
+    fn Kin(self: view, old: view Func, new: view Func, o: view I64, n: view I64) -> Bool {
+        return To(self.now, old.Locals[o].Type) == new.Locals[n].Type and old.Locals[o].IsRef == new.Locals[n].IsRef;
+    }
+    // ¿Hay los mismos bucles por ese camino?
+    fn Around(self: view, path: view List<I64>) -> Result<(), String> {
+        for k in 1..<path.Len() + 1 {
+            if Brothers(self.a, path, k) != Brothers(self.b, path, k) {
+                return Err("tiene más bucles o menos que antes, y no se sabe en cuál seguir");
+            }
+        }
+        return Ok(());
+    }
+    // De un punto al otro. `ol` y `nl`: lo que se lee y lo que se suelta desde cada uno. `into`: donde va a quedar un resultado que está al llegar.
+    fn Join(self: view, old: view Func, new: view Func, h: view I64, to: view I64, ol: view Needs, nl: view Needs, into: view Option<Pair>) -> Result<Entry, String> {
+        var pair = self.pair;
+        let given = into.Or(Pair(-1, -1));
+        if given.Old >= 0 {
+            for i in 0..<pair.Len() {
+                if pair[i] == given.Old {
+                    pair[i] = -1;
+                }
+            }
+            pair[given.New] = given.Old;
+        }
+        var pairs: List<Pair> = [];
+        var musts: List<Must> = [];
+        for l in 0..<new.Locals.Len() {
+            if not nl.Reads[l] {
+                continue;
+            }
+            let o = pair[l];
+            if o < 0 {
+                if new.Locals[l].Name.IsSome() {
+                    return Err("usa `{NameOf(new, l)}`, que se crea antes de donde está");
+                }
+                continue;
+            }
+            if not ol.Reads[o] and given.Old != o {
+                if Steps(old, h, self.now) != Steps(new, to, []) {
+                    return Err("ahora usa `{NameOf(new, l)}`, que antes no usaba, y también ha cambiado lo de antes");
+                }
+                edit musts.Push(Must(o, NameOf(new, l)));
+            }
+            edit pairs.Push(Pair(o, l));
+        }
+        // Lo que no tiene nombre, como lo que un bucle recorre: en el mismo orden.
+        var taken = Falses(old.Locals.Len());
+        for o in pair {
+            if o >= 0 {
+                taken[o] = true;
+            }
+        }
+        var from: List<I64> = [];
+        var more: List<I64> = [];
+        for l in 0..<old.Locals.Len() {
+            if not taken[l] and old.Locals[l].Name.IsNone() {
+                if ol.Reads[l] {
+                    edit from.Push(l);
+                } else if ol.Drops[l] {
+                    edit more.Push(l);
+                }
+            }
+        }
+        var here: List<I64> = [];
+        var left: List<I64> = [];
+        for l in 0..<new.Locals.Len() {
+            if pair[l] < 0 and new.Locals[l].Name.IsNone() {
+                if nl.Reads[l] {
+                    edit here.Push(l);
+                } else if nl.Drops[l] {
+                    edit left.Push(l);
+                }
+            }
+        }
+        var same = from.Len() == here.Len();
+        for i in 0..<from.Len() {
+            same = same and self.Kin(old, new, from[i], here[i]);
+        }
+        if not same {
+            return Err("lo que tiene a medias ha cambiado");
+        }
+        for i in 0..<from.Len() {
+            edit pairs.Push(Pair(from[i], here[i]));
+        }
+        // Los que solo se sueltan después: los que no tengan pareja estarán vacíos, o se mira al pasar.
+        for l in 0..<new.Locals.Len() {
+            if nl.Drops[l] and not nl.Reads[l] and pair[l] >= 0 {
+                edit pairs.Push(Pair(pair[l], l));
+            }
+        }
+        for l in more {
+            for k in 0..<left.Len() {
+                if self.Kin(old, new, l, left[k]) {
+                    edit pairs.Push(Pair(l, left[k]));
+                    Drop(edit left.RemoveAt(k));
+                    break;
+                }
+            }
+        }
+        if old.Result >= 0 and new.Result >= 0 {
+            Add(edit pairs, Pair(old.Result, new.Result));
+        }
+        if given.Old >= 0 {
+            Add(edit pairs, given);
+        }
+        return Ok(Entry(to, move pairs, move musts));
+    }
+}
+
+fn Add(pairs: edit List<Pair>, x: view Pair) {
+    for p in pairs {
+        if p.Old == x.Old and p.New == x.New {
+            return;
+        }
+    }
+    edit pairs.Push(x);
+}
+
+// Por dónde sigue el bucle que empieza en `Head`, o por qué no puede.
+pub struct Exit {
+    pub Head: I64;
+    pub To: Result<Entry, String>;
+}
+
+// Cómo se pasa de `old` a `new`, dos versiones de la misma función en el mismo programa, desde cada principio de bucle.
+pub fn Entries(old: view Func, new: view Func) -> List<Exit> with no_io {
+    let k = NewLink(old, new, []);
+    let ol = Needed(old, Heads(k.a));
+    let nl = Needed(new, Heads(k.b));
+    var out: List<Exit> = [];
+    for i in 0..<k.a.Len() {
+        let l = k.a[i];
+        edit out.Push(Exit(l.From, match k.Around(l.Path) {
+            Ok(_) => {
+                let to = HeadOf(k.b, l.Path);
+                var at = 0;
+                for j in 0..<k.b.Len() {
+                    if k.b[j].From == to {
+                        at = j;
+                    }
+                }
+                value: k.Join(old, new, l.From, to, ol[i], nl[at], None);
+            },
+            Err(e) => {
+                value: Err(e);
+            }
+        }));
+    }
+    return out;
+}
+
+fn Heads(v: view List<Loop>) -> List<I64> {
+    var out: List<I64> = [];
+    for l in v {
+        edit out.Push(l.From);
+    }
+    return out;
+}
+
+// Dónde está parada una función: sin empezar, a punto de hacer una instrucción, o en mitad de la anterior a esa.
+@derive(PartialEq, Hash)
+pub enum Stop {
+    Start,
+    Here,
+    After
+}
+
+// A qué llama una instrucción donde se puede parar, o nada.
+fn CallOf(x: view Inst) -> String {
+    return match x {
+        Inst.Call(_, f, _) => {
+            value: "f {f}";
+        },
+        Inst.CallExt(_, n, _) => {
+            value: "e {n}";
+        },
+        Inst.CallC(_, n, _) => {
+            value: "c {n}";
+        },
+        Inst.Yield(_) => {
+            value: "yield";
+        },
+        Inst.Next(_, _) => {
+            value: "next";
+        },
+        Inst.Poll(_, _) => {
+            value: "poll";
+        },
+        _ => {
+            value: "";
+        }
+    };
+}
+
+// El camino del bucle más de dentro que pasa por `pc`.
+fn Inside(v: view List<Loop>, pc: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    for l in v {
+        if l.From <= pc and pc <= l.To and l.Path.Len() >= out.Len() {
+            out = l.Path;
+        }
+    }
+    return out;
+}
+
+// Los sitios de `f` donde se llama a eso, en ese bucle.
+fn Places(f: view Func, v: view List<Loop>, what: view String, path: view List<I64>) -> List<I64> {
+    var out: List<I64> = [];
+    for i in 0..<f.Code.Len() {
+        if CallOf(f.Code[i]) == what and Inside(v, i) == path {
+            edit out.Push(i);
+        }
+    }
+    return out;
+}
+
+// Cómo se pasa de `old` a `new` desde donde está parada.
+pub fn LinkAt(old: view Func, new: view Func, now: view List<I64>, pc: view I64, at: view Stop) -> Result<Entry, String> with no_io {
+    let k = NewLink(old, new, now);
+    if at == Stop.Start {
+        return k.Go(old, new, 0, 0, None);
+    }
+    let here = if at == Stop.After then pc - 1 else pc;
+    if at == Stop.Here {
+        match old.Code[here] {
+            Inst.Jump(h) => {
+                if h <= here {
+                    for l in k.a {
+                        if l.From == h {
+                            k.Around(l.Path)?;
+                            return k.Go(old, new, h, HeadOf(k.b, l.Path), None);
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    // La misma llamada: a lo mismo, en el mismo bucle y en el mismo orden.
+    let what = CallOf(old.Code[here]);
+    if what.IsEmpty() {
+        return Err("está en mitad de algo que no se puede seguir en la nueva");
+    }
+    let path = Inside(k.a, here);
+    k.Around(path)?;
+    let a = Places(old, k.a, what, path);
+    let b = Places(new, k.b, what, path);
+    if a.Len() != b.Len() {
+        return Err("no se sabe por qué llamada va: ahora hay más, o menos, de las iguales a esa");
+    }
+    let to = b[(a.IndexOf(here)).Or(0)];
+    if at == Stop.Here {
+        return k.Go(old, new, here, to, None);
+    }
+    let o = old.Code[here].Dst();
+    let n = new.Code[to].Dst();
+    if (o < 0) != (n < 0) or (o >= 0 and not k.Kin(old, new, o, n)) {
+        return Err("lo que da la llamada en la que está ahora es otra cosa");
+    }
+    return k.Go(old, new, here + 1, to + 1, if o < 0 then None else Some(Pair(o, n)));
+}
+
+extend Link {
+    fn Go(self: view, old: view Func, new: view Func, h: view I64, to: view I64, into: view Option<Pair>) -> Result<Entry, String> {
+        let ol = Needed(old, [h]);
+        let nl = Needed(new, [to]);
+        return self.Join(old, new, h, to, ol[0], nl[0], into);
+    }
+}

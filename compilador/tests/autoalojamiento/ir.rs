@@ -23,7 +23,12 @@ pub fn program(p: &Program) -> String {
         for (m, t) in &f.params { n!(o, match m { Mode::View => 0, Mode::Edit => 1, Mode::Move => 2 }, t); }
         n!(o, f.ret);
         o.maybe(f.free.as_deref());
+        n!(o, f.mask);
     }
+    n!(o, p.names.len());
+    for x in &p.names { o.text(x); }
+    n!(o, p.upgrades.len());
+    for (a, b, f) in &p.upgrades { n!(o, a, b, f); }
     o.0
 }
 
@@ -35,8 +40,8 @@ impl Ir {
             TyDef::Unit => n!(self, 0), TyDef::Bool => n!(self, 1), TyDef::Int(k) => n!(self, 2, *k as u8), TyDef::F32 => n!(self, 3), TyDef::F64 => n!(self, 4), TyDef::String => n!(self, 5),
             TyDef::List(e) => n!(self, 6, e), TyDef::Array(e, k) => n!(self, 7, e, k), TyDef::Slice(e) => n!(self, 8, e),
             TyDef::Struct { name, fields, close } => { n!(self, 9); self.text(name); n!(self, u8::from(*close), fields.len()); for (f, t) in fields { self.text(f); n!(self, t); } }
-            TyDef::Enum { name, variants, close, .. } => { n!(self, 10); self.text(name); n!(self, u8::from(*close), variants.len()); for (v, ts) in variants { self.text(v); n!(self, ts.len()); for t in ts { n!(self, t); } } }
-            TyDef::Closure { func, caps } => { n!(self, 11, func, caps.len()); for (_, m, t) in caps { n!(self, u8::from(*m == CapMode::Ref), t); } }
+            TyDef::Enum { name, variants, close, labels } => { n!(self, 10); self.text(name); n!(self, u8::from(*close), variants.len()); for (i, (v, ts)) in variants.iter().enumerate() { self.text(v); n!(self, ts.len()); for t in ts { n!(self, t); } let l = labels.get(i).map_or(&[][..], |x| x); n!(self, l.len()); for x in l { self.text(x); } } }
+            TyDef::Closure { func, caps } => { n!(self, 11, func, caps.len()); for (c, m, t) in caps { self.text(c); n!(self, u8::from(*m == CapMode::Ref), t); } }
             TyDef::Gen { func, item } => n!(self, 12, func, item),
             TyDef::Future(e) => n!(self, 13, e), TyDef::Common(e) => n!(self, 14, e), TyDef::Held(e) => n!(self, 15, e),
             TyDef::Resource(name) => { n!(self, 16); self.text(name); }
@@ -47,7 +52,7 @@ impl Ir {
     fn func(&mut self, f: &Func) {
         self.text(&f.name);
         n!(self, f.params, f.ret, f.generator.map_or(-1, i64::from), f.task.map_or(-1, |t| i64::from(t.result)), f.task.and_then(|t| t.closer).map_or(-1, i64::from), f.locals.len());
-        for l in &f.locals { n!(self, l.ty, u8::from(l.is_ref)); }
+        for l in &f.locals { n!(self, l.ty, u8::from(l.is_ref)); self.maybe(l.name.as_deref()); }
         n!(self, f.code.len());
         for (x, l) in f.code.iter().zip(&f.locs) { n!(self, l.file, l.start, l.end); self.inst(x); }
     }

@@ -1,0 +1,824 @@
+// Cambiar un tipo con valores vivos: qué tipos cambian de un programa al siguiente, cómo se convierte un valor de cada uno, y dónde sigue cada
+// función que los usa. Es lo de `src/morph.rs`. Aquí no se toca ningún valor.
+use package.ast;
+use package.ast.{AdtBody, Decl};
+use package.check;
+use package.ir;
+use package.ir.{Func, Inst, Program, TyDef, Use};
+use package.hot;
+use package.hot.{Entry, Needs, Stop};
+use std.shared.Shared;
+use std.text;
+
+// Cómo pasa un valor de un tipo al que hay ahora con su nombre: como estaba, y puede cambiar lo que lleva dentro; de qué campo de antes sale cada
+// uno, y cuáles sobran; cuál es ahora cada variante, o por qué no hay ninguna; con la función de un `reload.Upgrade`; o no se puede, y por qué.
+pub enum How {
+    Same,
+    Fields(List<I64>, List<I64>),
+    Tags(List<Result<I64, String>>),
+    Upgrade(I64),
+    No(String)
+}
+
+// Por dónde sigue en la función nueva: donde estaba, con los mismos locales, o en otro sitio.
+pub enum Way {
+    Same,
+    To(Entry)
+}
+
+pub struct Plan {
+    pub Old: Shared<Program>;
+    pub New: Shared<Program>;
+    pub Past: List<I64>;
+    // El número que tiene ahora cada tipo de antes.
+    pub Now: List<I64>;
+    // ¿Lleva dentro algo que cambia? Por el número de antes.
+    pub Touched: List<Bool>;
+    // De los que cambian y tienen nombre.
+    pub How: Map<I64, How>;
+    // Los que alguien ha cambiado, para decirlo.
+    pub Names: List<String>;
+}
+
+pub fn Short(name: view String) -> String with no_io {
+    let s = hot.Cut(name, 0, (name.IndexOf("<")).Or(name.ByteLen()));
+    return match s.LastIndexOf(".") {
+        Some(k) => {
+            value: hot.Cut(s, k + 1, s.ByteLen());
+        },
+        None => {
+            value: s;
+        }
+    };
+}
+
+// Los datos de una variante que cambian de nombre o de orden: pasarlos por su sitio los confundiría. Ponerles nombre, o quitárselo, no cambia nada.
+fn Renamed(from: view List<String>, to: view List<String>) -> String {
+    for i in 0..<from.Len() {
+        if i < to.Len() and from[i] != to[i] {
+            return "donde iba `{from[i]}` va `{to[i]}`";
+        }
+    }
+    return "";
+}
+
+// Los tipos que llevan dentro alguno de `seeds`.
+pub fn Spread(p: view Program, seeds: view List<I64>) -> List<Bool> with no_io {
+    var on: List<Bool> = [];
+    var parts: List<List<I64>> = [];
+    for d in p.Types {
+        edit on.Push(false);
+        var own = hot.Parts(d);
+        match d {
+            TyDef.Gen(f, _) => {
+                for l in p.Funcs[f].Locals {
+                    edit own.Push(l.Type);
+                }
+            },
+            _ => {}
+        }
+        edit parts.Push(move own);
+    }
+    for t in seeds {
+        on[t] = true;
+    }
+    var again = true;
+    while again {
+        again = false;
+        for t in 0..<on.Len() {
+            if on[t] {
+                continue;
+            }
+            for x in parts[t] {
+                if on[x] {
+                    on[t] = true;
+                    again = true;
+                    break;
+                }
+            }
+        }
+    }
+    return on;
+}
+
+pub fn NewPlan(old: view Shared<Program>, new: view Shared<Program>, past: view List<I64>, now: view List<I64>, touched: view List<Bool>, names: view List<String>, files: view List<ir.Text>) -> Plan with no_io {
+    var plan = Plan(old, new, past, now, touched, NewMap(), names);
+    var how: Map<I64, How> = NewMap();
+    for t in 0..<touched.Len() {
+        if not touched[t] or now[t] == t {
+            continue;
+        }
+        match old.Value.Types[t] {
+            TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) => {
+                edit how.Set(t, plan.Find(old.Value, new.Value, t, files));
+            },
+            _ => {}
+        }
+    }
+    plan.How = move how;
+    return plan;
+}
+
+// Cómo está escrito un tipo del programa, en una línea.
+fn Written(files: view List<ir.Text>, name: view String) -> String {
+    for f in files {
+        if not hot.Ours(f.Name) {
+            continue;
+        }
+        for d in hot.DeclsOf(f.Text) {
+            match d {
+                Decl.Adt(a) => {
+                    if a.Name.Name != name {
+                        continue;
+                    }
+                    let from = I64(a.Name.Span.End);
+                    var deep = 0;
+                    var at = from;
+                    while at < f.Text.ByteLen() {
+                        let c = f.Text.ByteAt(at);
+                        at += 1;
+                        if c == 123 {
+                            deep += 1;
+                        } else if c == 125 {
+                            deep -= 1;
+                            if deep == 0 {
+                                break;
+                            }
+                        }
+                    }
+                    let kind = match a.Body {
+                        AdtBody.Enum(_) => {
+                            value: "enum";
+                        },
+                        _ => {
+                            value: "struct";
+                        }
+                    };
+                    let body = check.Joined(hot.Cut(f.Text, from, at).Words(), " ");
+                    return match body.IndexOf("{{") {
+                        Some(open) => {
+                            let spaced = "{hot.Cut(body, 0, open)} {hot.Cut(body, open, body.ByteLen())}";
+                            value: "{kind} {name}{spaced.Replace("  {{", " {{")}";
+                        },
+                        None => {
+                            value: "{kind} {name}{body}";
+                        }
+                    };
+                },
+                _ => {}
+            }
+        }
+    }
+    return "";
+}
+
+// ¿Tiene cada variante de antes su sitio ahora? De cada una, el número o por qué no.
+fn TagsOf(a: view List<ir.Case>, b: view List<ir.Case>, now: view List<I64>, ask: view String, last: view Bool) -> List<Result<I64, String>> {
+    var out: List<Result<I64, String>> = [];
+    for c in a {
+        var k = -1;
+        for i in 0..<b.Len() {
+            if b[i].Name == c.Name {
+                k = i;
+                break;
+            }
+        }
+        if k < 0 {
+            edit out.Push(Err("la variante `{c.Name}` ya no está{ask}"));
+            continue;
+        }
+        var like = c.Parts.Len() == b[k].Parts.Len();
+        for i in 0..<c.Parts.Len() {
+            like = like and now[c.Parts[i]] == b[k].Parts[i];
+        }
+        let moved = Renamed(c.Labels, b[k].Labels);
+        // Si ya no hay otra forma, lo del nombre se dice primero.
+        if not moved.IsEmpty() and (like or last) {
+            edit out.Push(Err("en la variante `{c.Name}`, {moved}{ask}"));
+        } else if not like {
+            edit out.Push(Err("la variante `{c.Name}` lleva otra cosa{ask}"));
+        } else {
+            edit out.Push(Ok(k));
+        }
+    }
+    return out;
+}
+
+extend Plan {
+    fn Find(self: view, old: view Program, new: view Program, t: view I64, files: view List<ir.Text>) -> How {
+        let to = self.Now[t];
+        var why = "es otra clase de tipo";
+        match old.Types[t] {
+            TyDef.Struct(name, a, _) => {
+                // La clave de un `Map` está donde dice su hash.
+                if name == "Pair" and old.Names[t].StartsWith("std.") and self.Touched[a[0].Type] {
+                    return How.No("es la clave de un `Map`, y su sitio depende de lo que lleva");
+                }
+                match new.Types[to] {
+                    TyDef.Struct(_, b, _) => {
+                        match self.Fields(old, a, b) {
+                            Ok(h) => {
+                                return h;
+                            },
+                            Err(e) => {
+                                why = e;
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            TyDef.Enum(_, a, _) => {
+                match new.Types[to] {
+                    TyDef.Enum(_, b, _) => {
+                        let tags = TagsOf(a, b, self.Now, "", false);
+                        var first = "";
+                        var same = true;
+                        for i in 0..<tags.Len() {
+                            match tags[i] {
+                                Ok(k) => {
+                                    same = same and k == i;
+                                },
+                                Err(e) => {
+                                    same = false;
+                                    if first.IsEmpty() {
+                                        first = e;
+                                    }
+                                }
+                            }
+                        }
+                        if same {
+                            return How.Same;
+                        }
+                        if first.IsEmpty() {
+                            return How.Tags(tags);
+                        }
+                        why = first;
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+        // Lo que alguien ha escrito a propósito manda.
+        for u in new.Upgrades {
+            if u.To != to {
+                continue;
+            }
+            var seen: List<hot.Pair> = [];
+            match self.Alike(old, new, t, u.From, edit seen) {
+                Ok(_) => {
+                    return match self.Fit(old, new, t, to) {
+                        Ok(_) => {
+                            value: How.Upgrade(u.Func);
+                        },
+                        Err(e) => {
+                            value: How.No(e);
+                        }
+                    };
+                },
+                Err(e) => {
+                    why = "`{Short(new.Names[u.From])}` no es igual al `{Short(old.Names[t])}` que está en marcha: {e}";
+                }
+            }
+        }
+        let ask = self.Ask(old, t, files);
+        // Con una variante de menos, los valores de las demás sí pasan.
+        match old.Types[t] {
+            TyDef.Enum(_, a, _) => {
+                match new.Types[to] {
+                    TyDef.Enum(_, b, _) => {
+                        return How.Tags(TagsOf(a, b, self.Now, ask, true));
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+        return How.No("{why}{ask}");
+    }
+    fn Fields(self: view, old: view Program, a: view List<ir.Member>, b: view List<ir.Member>) -> Result<How, String> {
+        var from: List<I64> = [];
+        for f in b {
+            var k = -1;
+            for i in 0..<a.Len() {
+                if a[i].Name == f.Name {
+                    k = i;
+                    break;
+                }
+            }
+            if k < 0 {
+                return Err("`{f.Name}` es un campo nuevo");
+            }
+            if self.Now[a[k].Type] != f.Type {
+                return Err("`{f.Name}` tiene otro tipo");
+            }
+            edit from.Push(k);
+        }
+        var same = from.Len() == a.Len();
+        for i in 0..<from.Len() {
+            same = same and from[i] == i;
+        }
+        if same {
+            return Ok(How.Same);
+        }
+        var gone: List<I64> = [];
+        for i in 0..<a.Len() {
+            if not from.Contains(i) {
+                edit gone.Push(i);
+            }
+        }
+        for i in gone {
+            if self.OwnClose(old, a[i].Type) {
+                return Err("sobra `{a[i].Name}`, y se cierra con código de su tipo");
+            }
+            if self.Touched[a[i].Type] and hot.Closes(old.Types, a[i].Type) {
+                return Err("sobra `{a[i].Name}`, que hay que cerrar, y su tipo también cambia: hazlo en dos veces");
+            }
+        }
+        return Ok(How.Fields(move from, move gone));
+    }
+    // Lo que hay que escribir para que se pueda.
+    fn Ask(self: view, old: view Program, t: view I64, files: view List<ir.Text>) -> String {
+        // También los que lleva dentro y cambian, con el nombre de antes.
+        var all: List<String> = [];
+        var left = [t];
+        var seen = hot.Falses(old.Types.Len());
+        while not left.IsEmpty() {
+            let t = (edit left.Pop()).Or(0);
+            if not self.Touched[t] or seen[t] {
+                continue;
+            }
+            seen[t] = true;
+            let name = Short(old.Names[t]);
+            match old.Types[t] {
+                TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) => {
+                    if not old.Names[t].StartsWith("std.") and not all.Contains(name) {
+                        edit all.Push(name);
+                    }
+                },
+                _ => {}
+            }
+            edit left.Append(hot.Parts(old.Types[t]));
+        }
+        if all.IsEmpty() {
+            return "";
+        }
+        var before = "";
+        for n in all {
+            edit before.Append("    {Old(Written(files, n), all)}\n");
+        }
+        let n = all[0];
+        return ". Di cómo se pasa del de antes al de ahora, con `use std.reload`:\n{before}    impl reload.Upgrade<{n}V1> for {n} {{\n        fn Upgrade(old: view {n}V1) -> Result<{n}, String> with no_block, no_suspend, no_io {{ return Ok({n}(…)); }}\n    }}";
+    }
+    // ¿Tiene dentro algo que puede tener otro a la vez?
+    pub fn Shares(self: view, old: view Program, t: view I64) -> Bool with no_io {
+        for t in Within(old, t) {
+            match old.Types[t] {
+                TyDef.Shared(_) or TyDef.Common(_) => {
+                    return true;
+                },
+                _ => {}
+            }
+        }
+        return false;
+    }
+    // ¿Lo cierra código de su tipo, o una tarea a medias?
+    fn OwnClose(self: view, old: view Program, t: view I64) -> Bool {
+        for t in Within(old, t) {
+            match old.Types[t] {
+                TyDef.Struct(_, _, true) or TyDef.Enum(_, _, true) or TyDef.Gen(_, _) or TyDef.Future(_) or TyDef.Handle(_, _) => {
+                    return true;
+                },
+                _ => {}
+            }
+        }
+        return false;
+    }
+    // ¿Se puede pasar por un `Upgrade`? El valor de antes sigue entero hasta el final, así que durante un momento hay dos.
+    fn Fit(self: view, old: view Program, new: view Program, t: view I64, to: view I64) -> Result<(), String> {
+        if hot.Closes(old.Types, t) {
+            return Err("lleva dentro algo que hay que cerrar, y no puede haber dos: con `reload.Upgrade` no se puede; quita, añade una variante o cambia de orden, que se hace solo");
+        }
+        if Lent(old, t) or Lent(new, to) {
+            return Err("lleva dentro algo prestado de otro valor");
+        }
+        for t in Within(old, t) {
+            match old.Types[t] {
+                TyDef.Shared(x) or TyDef.Common(x) or TyDef.Raw(x) or TyDef.Regional(x) => {
+                    if self.Touched[x] {
+                        return Err("comparte con otros un valor que también cambia: cambia primero uno y después el otro");
+                    }
+                },
+                _ => {}
+            }
+        }
+        return Ok(());
+    }
+    // ¿Es `n`, del programa nuevo, igual que `o`, el que está en marcha? El nombre puede ser otro si `o` cambia.
+    fn Alike(self: view, old: view Program, new: view Program, o: view I64, n: view I64, seen: edit List<hot.Pair>) -> Result<(), String> {
+        if not self.Touched[o] {
+            return if self.Now[o] == n then Ok(()) else Err("lleva otro tipo");
+        }
+        for p in seen {
+            if p.Old == o and p.New == n {
+                return Ok(());
+            }
+        }
+        edit seen.Push(hot.Pair(o, n));
+        let own = old.Names[o].StartsWith("std.");
+        match old.Types[o] {
+            TyDef.Struct(a, x, c) => {
+                match new.Types[n] {
+                    TyDef.Struct(b, y, d) => {
+                        if a != b and own {
+                            return Err("lleva `{b}` en vez de `{a}`");
+                        }
+                        if c != d {
+                            return Err("uno se cierra solo y el otro no");
+                        }
+                        for i in 0..<x.Len() {
+                            if i >= y.Len() {
+                                return Err("le falta `{x[i].Name}`");
+                            }
+                            if x[i].Name != y[i].Name {
+                                return Err("donde tiene `{y[i].Name}` va `{x[i].Name}`");
+                            }
+                            self.Deeper(old, new, x[i].Type, y[i].Type, edit seen, x[i].Name)?;
+                        }
+                        return if y.Len() > x.Len() then Err("le sobra `{y[x.Len()].Name}`") else Ok(());
+                    },
+                    _ => {}
+                }
+            },
+            TyDef.Enum(a, x, c) => {
+                match new.Types[n] {
+                    TyDef.Enum(b, y, d) => {
+                        if a != b and own {
+                            return Err("lleva `{b}` en vez de `{a}`");
+                        }
+                        if c != d or x.Len() != y.Len() {
+                            return Err("no tiene las mismas variantes");
+                        }
+                        for i in 0..<x.Len() {
+                            if x[i].Name != y[i].Name or x[i].Parts.Len() != y[i].Parts.Len() {
+                                return Err("donde tiene `{y[i].Name}` va `{x[i].Name}`");
+                            }
+                            let e = Renamed(y[i].Labels, x[i].Labels);
+                            if not e.IsEmpty() {
+                                return Err("en `{x[i].Name}`, {e}");
+                            }
+                            for k in 0..<x[i].Parts.Len() {
+                                self.Deeper(old, new, x[i].Parts[k], y[i].Parts[k], edit seen, x[i].Name)?;
+                            }
+                        }
+                        return Ok(());
+                    },
+                    _ => {}
+                }
+            },
+            TyDef.List(a) => {
+                match new.Types[n] {
+                    TyDef.List(b) => {
+                        return self.Alike(old, new, a, b, edit seen);
+                    },
+                    _ => {}
+                }
+            },
+            TyDef.Shared(a) => {
+                match new.Types[n] {
+                    TyDef.Shared(b) => {
+                        return self.Alike(old, new, a, b, edit seen);
+                    },
+                    _ => {}
+                }
+            },
+            TyDef.Common(a) => {
+                match new.Types[n] {
+                    TyDef.Common(b) => {
+                        return self.Alike(old, new, a, b, edit seen);
+                    },
+                    _ => {}
+                }
+            },
+            TyDef.Array(a, i) => {
+                match new.Types[n] {
+                    TyDef.Array(b, j) => {
+                        if i == j {
+                            return self.Alike(old, new, a, b, edit seen);
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+        return Err("lleva otro tipo");
+    }
+    fn Deeper(self: view, old: view Program, new: view Program, o: view I64, n: view I64, seen: edit List<hot.Pair>, name: view String) -> Result<(), String> {
+        match self.Alike(old, new, o, n, edit seen) {
+            Ok(_) => {
+                return Ok(());
+            },
+            Err(e) => {
+                return Err("en `{name}`, {e}");
+            }
+        }
+    }
+    // ¿Usa la función de antes algo que cambia?
+    pub fn Uses(self: view, old: view Program, f: view I64) -> Bool with no_io {
+        for l in old.Funcs[f].Locals {
+            if self.Touched[l.Type] {
+                return true;
+            }
+        }
+        return false;
+    }
+    // Dónde sigue `f`, que está parada en `pc`, en la función de ahora.
+    pub fn Look(self: view, f: view I64, pc: view I64, at: view Stop) -> Result<Way, String> with no_io {
+        let to = self.Past[f];
+        if to < 0 {
+            return Err("ya no está en el programa nuevo, o es otra");
+        }
+        return self.Follow(self.New.Value.Funcs[f], self.New.Value.Funcs[to], pc, at);
+    }
+    // `old`: el código de antes, llamando ya a lo de ahora.
+    fn Follow(self: view, old: view Func, new: view Func, pc: view I64, at: view Stop) -> Result<Way, String> {
+        if self.Aligned(old, new) {
+            return Ok(Way.Same);
+        }
+        match hot.LinkAt(old, new, self.Now, pc, at) {
+            Ok(e) => {
+                return Ok(Way.To(e));
+            },
+            Err(e) => {
+                return Err(e);
+            }
+        }
+    }
+    // ¿Van paso a paso igual, con los mismos locales?
+    pub fn Aligned(self: view, old: view Func, new: view Func) -> Bool with no_io {
+        if old.Locals.Len() != new.Locals.Len() or old.Code.Len() != new.Code.Len() {
+            return false;
+        }
+        for i in 0..<old.Locals.Len() {
+            if self.Now[old.Locals[i].Type] != new.Locals[i].Type or old.Locals[i].IsRef != new.Locals[i].IsRef {
+                return false;
+            }
+        }
+        for i in 0..<old.Code.Len() {
+            if not SameStep(old.Code[i], new.Code[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// Un tipo y todos los que lleva dentro.
+fn Within(p: view Program, t: view I64) -> List<I64> {
+    var seen = hot.Falses(p.Types.Len());
+    var out: List<I64> = [];
+    var left = [t];
+    while not left.IsEmpty() {
+        let t = (edit left.Pop()).Or(0);
+        if seen[t] {
+            continue;
+        }
+        seen[t] = true;
+        edit out.Push(t);
+        edit left.Append(hot.Parts(p.Types[t]));
+    }
+    return out;
+}
+
+// ¿Lleva dentro algo prestado?
+fn Lent(p: view Program, t: view I64) -> Bool {
+    for t in Within(p, t) {
+        match p.Types[t] {
+            TyDef.Slice(_) => {
+                return true;
+            },
+            TyDef.Closure(_, caps) => {
+                for c in caps {
+                    if c.Ref {
+                        return true;
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    return false;
+}
+
+// Un texto con el nombre de antes de cada tipo que cambia.
+fn Old(given: view String, all: view List<String>) -> String {
+    var out = "";
+    var word = "";
+    for c in "{given}\n".Scalars() {
+        var one: List<U8> = [];
+        Drop(edit one.AppendScalar(c));
+        let s = (one.ToText()).Or("");
+        if c == 95 or (c >= 48 and c <= 57) or text.IsLetter(c) {
+            edit word.Append(s);
+            continue;
+        }
+        edit out.Append(word);
+        if all.Contains(word) {
+            edit out.Append("V1");
+        }
+        word = "";
+        edit out.Append(s);
+    }
+    return out.TrimEnd();
+}
+
+// Qué instrucción es, con qué locales y qué sitios, y a dónde salta o a quién llama. No dice con qué constante, qué operación o qué campo.
+fn Shaped(x: view Inst) -> String {
+    var out = match x {
+        Inst.Const(_, _) => {
+            value: "Const";
+        },
+        Inst.Copy(_, _) => {
+            value: "Copy";
+        },
+        Inst.Take(_, _) => {
+            value: "Take";
+        },
+        Inst.Store(_, _) => {
+            value: "Store";
+        },
+        Inst.Ref(_, _) => {
+            value: "Ref";
+        },
+        Inst.Peek(_, _) => {
+            value: "Peek";
+        },
+        Inst.Slice(_, _, _, _) => {
+            value: "Slice";
+        },
+        Inst.Drop(p) => {
+            value: "Drop {p.Base} {p.Proj.Len()}";
+        },
+        Inst.Bin(_, _, _, _, _) => {
+            value: "Bin";
+        },
+        Inst.Un(_, _, _, _) => {
+            value: "Un";
+        },
+        Inst.Cast(_, _, _) => {
+            value: "Cast";
+        },
+        Inst.Trunc(_, _, _) => {
+            value: "Trunc";
+        },
+        Inst.Eq(_, _, _) => {
+            value: "Eq";
+        },
+        Inst.Cmp(_, _, _) => {
+            value: "Cmp";
+        },
+        Inst.Hash(_, _) => {
+            value: "Hash";
+        },
+        Inst.Format(_, _) => {
+            value: "Format";
+        },
+        Inst.Concat(_, _) => {
+            value: "Concat";
+        },
+        Inst.MakeStruct(_, _) => {
+            value: "MakeStruct";
+        },
+        Inst.MakeEnum(_, _, _) => {
+            value: "MakeEnum";
+        },
+        Inst.MakeList(_, _) => {
+            value: "MakeList";
+        },
+        Inst.MakeClosure(_, _) => {
+            value: "MakeClosure";
+        },
+        Inst.MakeGen(_, _) => {
+            value: "MakeGen";
+        },
+        Inst.Gather(_, _) => {
+            value: "Gather";
+        },
+        Inst.Wrap(_, _, _) => {
+            value: "Wrap";
+        },
+        Inst.Scatter(_, _) => {
+            value: "Scatter";
+        },
+        Inst.MakeFuture(_, f, _, _) => {
+            value: "MakeFuture {f}";
+        },
+        Inst.Poll(_, _) => {
+            value: "Poll";
+        },
+        Inst.Finish(_, _) => {
+            value: "Finish";
+        },
+        Inst.Keep(_, _) => {
+            value: "Keep";
+        },
+        Inst.Fetch(_, _) => {
+            value: "Fetch";
+        },
+        Inst.Runs(_, _, _) => {
+            value: "Runs";
+        },
+        Inst.Lock(_, _) => {
+            value: "Lock";
+        },
+        Inst.Last(_, _) => {
+            value: "Last";
+        },
+        Inst.Live(_, _) => {
+            value: "Live";
+        },
+        Inst.CallC(_, f, _) => {
+            value: "CallC {f}";
+        },
+        Inst.OpenRegion(_, _) => {
+            value: "OpenRegion";
+        },
+        Inst.MakeRegional(_, _) => {
+            value: "MakeRegional";
+        },
+        Inst.Left(_, _) => {
+            value: "Left";
+        },
+        Inst.Raw(_, _, _, _) => {
+            value: "Raw";
+        },
+        Inst.Tag(_, _) => {
+            value: "Tag";
+        },
+        Inst.Call(_, f, _) => {
+            value: "Call {f}";
+        },
+        Inst.Static(_, _) => {
+            value: "Static";
+        },
+        Inst.CallExt(_, f, _) => {
+            value: "CallExt {f}";
+        },
+        Inst.Next(_, _) => {
+            value: "Next";
+        },
+        Inst.Len(_, _) => {
+            value: "Len";
+        },
+        Inst.Push(_, _) => {
+            value: "Push";
+        },
+        Inst.Extend(_, _) => {
+            value: "Extend";
+        },
+        Inst.Room(_, _, _) => {
+            value: "Room";
+        },
+        Inst.Alone(_, _) => {
+            value: "Alone";
+        },
+        Inst.Unique(_) => {
+            value: "Unique";
+        },
+        Inst.Pop(_, _) => {
+            value: "Pop";
+        },
+        Inst.Print(_) => {
+            value: "Print";
+        },
+        Inst.Jump(t) => {
+            value: "Jump {t}";
+        },
+        Inst.Br(_, a, b) => {
+            value: "Br {a} {b}";
+        },
+        Inst.Ret(_) => {
+            value: "Ret";
+        },
+        Inst.Yield(_) => {
+            value: "Yield";
+        },
+        Inst.Fault(_) => {
+            value: "Fault";
+        }
+    };
+    edit out.Append(" {x.Dst()}");
+    var uses: List<Use> = [];
+    x.Places(edit uses);
+    for u in uses {
+        edit out.Append(" {u.At.Base}.{u.At.Proj.Len()}.{u.Write}");
+    }
+    return out;
+}
+
+// ¿Hacen lo mismo con los mismos locales y saltan a lo mismo?
+fn SameStep(a: view Inst, b: view Inst) -> Bool {
+    return Shaped(a) == Shaped(b);
+}

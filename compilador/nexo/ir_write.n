@@ -45,6 +45,16 @@ pub fn Write(p: view Program) -> String with no_io {
         }
         edit w.N(f.Ret);
         edit w.Maybe(f.Free);
+        edit w.out.Append("{f.Mask} ");
+    }
+    edit w.N(p.Names.Len());
+    for n in p.Names {
+        edit w.Text(n);
+    }
+    edit w.N(p.Upgrades.Len());
+    for u in p.Upgrades {
+        edit w.Two(u.From, u.To);
+        edit w.N(u.Func);
     }
     return w.out;
 }
@@ -299,12 +309,17 @@ extend Writer {
                     for x in c.Parts {
                         edit self.N(x);
                     }
+                    edit self.N(c.Labels.Len());
+                    for l in c.Labels {
+                        edit self.Text(l);
+                    }
                 }
             },
             TyDef.Closure(f, caps) => {
                 edit self.Two(11, f);
                 edit self.N(caps.Len());
                 for c in caps {
+                    edit self.Text(c.Name);
                     edit self.Flag(c.Ref);
                     edit self.N(c.Type);
                 }
@@ -350,6 +365,7 @@ extend Writer {
         for l in f.Locals {
             edit self.N(l.Type);
             edit self.Flag(l.IsRef);
+            edit self.Maybe(l.Name);
         }
         edit self.N(f.Code.Len());
         for i in 0..<f.Code.Len() {

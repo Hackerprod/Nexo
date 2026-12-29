@@ -122,12 +122,15 @@ pub struct Member {
     pub Type: I64;
 }
 
+// `Labels`: cómo se llama cada dato, si tienen nombre.
 pub struct Case {
     pub Name: String;
     pub Parts: List<I64>;
+    pub Labels: List<String>;
 }
 
 pub struct Cap {
+    pub Name: String;
     pub Ref: Bool;
     pub Type: I64;
 }
@@ -268,6 +271,7 @@ extend RawOp {
     }
 }
 
+@derive(PartialEq)
 pub enum Inst {
     Const(I64, Value),
     Copy(I64, Place),
@@ -377,8 +381,18 @@ pub struct Foreign {
     pub Params: List<Asked>;
     pub Ret: I64;
     pub Free: Option<String>;
+    // Los efectos que su contrato dice que no tiene.
+    pub Mask: U64;
 }
 
+// Un `reload.Upgrade`: de qué tipo, a cuál y su función.
+pub struct Upgrade {
+    pub From: I64;
+    pub To: I64;
+    pub Func: I64;
+}
+
+// `Names`: el nombre entero de cada tipo declarado, con su módulo, o nada. Con él se sabe cuál es en otra versión del programa.
 pub struct Program {
     pub Files: List<Text>;
     pub Types: List<TyDef>;
@@ -386,6 +400,8 @@ pub struct Program {
     pub Main: I64;
     pub Report: I64;
     pub Foreign: List<Foreign>;
+    pub Names: List<String>;
+    pub Upgrades: List<Upgrade>;
 }
 
 extend Program {

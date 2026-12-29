@@ -40,15 +40,13 @@ pub fn CallOf(c: edit Checker, f: view I64, args: view List<I64>, to: view I64, 
         }
         edit params.Push(ir.Asked(p.Mode, t));
     }
-    let new = ir.Foreign(symbol, params, sig.Value.Ret, d.Value.Free);
-    let mask = types.MaskOf(d.Value.With);
+    let new = ir.Foreign(symbol, params, sig.Value.Ret, d.Value.Free, types.MaskOf(d.Value.With));
     for i in 0..<c.Foreign.Len() {
-        if c.Foreign[i] == new and c.Kept[i] == mask {
+        if c.Foreign[i] == new {
             return Inst.CallC(to, i, move given);
         }
     }
     edit c.Foreign.Push(new);
-    edit c.Kept.Push(mask);
     return Inst.CallC(to, c.Foreign.Len() - 1, move given);
 }
 

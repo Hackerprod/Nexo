@@ -348,13 +348,6 @@ pub struct Look {
     pub At: ir.Loc;
 }
 
-// Un `reload.Upgrade` del programa: de qué tipo, a cuál y su función.
-pub struct Upgrade {
-    pub From: I64;
-    pub To: I64;
-    pub Fn: I64;
-}
-
 pub struct MissingContract {
     pub In: I64;
     pub Gap: parse.Gap;
@@ -423,8 +416,6 @@ pub struct Checker {
     // Lo que `cancel` y `drop` prometen de una función `async`, hasta saber quién suelta su marco.
     pub Late: Map<I64, List<effects.Lent>>;
     pub Foreign: List<ir.Foreign>;
-    // Lo que promete cada función de C, por su número.
-    pub Kept: List<U64>;
     // Alguna región reparte sus tareas entre hilos: avisar a una puede ser mandarle un recado.
     pub Threads: Bool;
     // Ya se repartieron las tablas en columnas: los campos de una son esos.
@@ -433,7 +424,7 @@ pub struct Checker {
     pub Regions: List<String>;
     // La región más interior del cuerpo que se está bajando: es la de un tipo que no dice la suya. O -1.
     pub RegionHere: I64;
-    pub Upgrades: List<Upgrade>;
+    pub Upgrades: List<ir.Upgrade>;
     pub Gaps: List<MissingContract>;
     // Algún módulo usa funciones `async`: hace falta `std.task`.
     tasks: Bool;
@@ -455,7 +446,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.

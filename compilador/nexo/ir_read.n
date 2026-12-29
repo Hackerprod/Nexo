@@ -1,7 +1,7 @@
 // Lee el programa ya comprobado que escribe `tests/autoalojamiento/ir.rs`. Es de paso: sobra cuando el comprobador en Nexo dé la IR entera.
 use super.ast.Mode;
 use super.ir;
-use super.ir.{Arg, Asked, Bin, Cap, Case, Foreign, Func, Inst, IntKind, Loc, Local, Member, Num, Opnd, Place, Program, Proj, RawOp, Text, TyDef, Value};
+use super.ir.{Upgrade, Arg, Asked, Bin, Cap, Case, Foreign, Func, Inst, IntKind, Loc, Local, Member, Num, Opnd, Place, Program, Proj, RawOp, Text, TyDef, Value};
 use std.math;
 
 struct Reader {
@@ -38,9 +38,20 @@ pub fn Read(src: move String) -> Program with no_io {
             edit params.Push(Asked(if m == 0 then Mode.View else if m == 1 then Mode.Edit else Mode.Move, edit r.Int()));
         }
         let ret = edit r.Int();
-        edit foreign.Push(Foreign(symbol, params, ret, edit r.Maybe()));
+        let free = edit r.Maybe();
+        edit foreign.Push(Foreign(symbol, params, ret, free, edit r.Abs()));
     }
-    return Program(move files, move types, move funcs, main, report, move foreign);
+    var names: List<String> = [];
+    for _ in 0..<edit r.Int() {
+        edit names.Push(edit r.Text());
+    }
+    var upgrades: List<Upgrade> = [];
+    for _ in 0..<edit r.Int() {
+        let from = edit r.Int();
+        let to = edit r.Int();
+        edit upgrades.Push(Upgrade(from, to, edit r.Int()));
+    }
+    return Program(move files, move types, move funcs, main, report, move foreign, move names, move upgrades);
 }
 
 extend Reader {
@@ -123,7 +134,12 @@ extend Reader {
                 var cases: List<Case> = [];
                 for _ in 0..<edit self.Int() {
                     let v = edit self.Text();
-                    edit cases.Push(Case(v, edit self.Ints()));
+                    let parts = edit self.Ints();
+                    var labels: List<String> = [];
+                    for _ in 0..<edit self.Int() {
+                        edit labels.Push(edit self.Text());
+                    }
+                    edit cases.Push(Case(v, parts, move labels));
                 }
                 return TyDef.Enum(name, move cases, close);
             },
@@ -131,8 +147,9 @@ extend Reader {
                 let f = edit self.Int();
                 var caps: List<Cap> = [];
                 for _ in 0..<edit self.Int() {
+                    let name = edit self.Text();
                     let ref = edit self.Bool();
-                    edit caps.Push(Cap(ref, edit self.Int()));
+                    edit caps.Push(Cap(name, ref, edit self.Int()));
                 }
                 return TyDef.Closure(f, move caps);
             },
@@ -187,7 +204,8 @@ extend Reader {
         var locals: List<Local> = [];
         for _ in 0..<edit self.Int() {
             let t = edit self.Int();
-            edit locals.Push(Local(t, edit self.Bool(), None));
+            let ref = edit self.Bool();
+            edit locals.Push(Local(t, ref, edit self.Maybe()));
         }
         var code: List<Inst> = [];
         var locs: List<Loc> = [];

@@ -82,7 +82,7 @@ pub fn Finish(c: edit Checker, main: view Bool) -> Result<(), Diag> with no_io {
             }
         }
         if any {
-            let p = Program([], Lowered(edit c), [], 0, 0, []);
+            let p = Program([], Lowered(edit c), [], 0, 0, [], [], []);
             frames.Settle(edit c, p);
         }
     }
@@ -136,7 +136,50 @@ pub fn Whole(c: edit Checker) -> Result<Program, List<Diag>> with no_io {
             None => {}
         }
     }
-    return Ok(Program(move files, move kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign));
+    var names: List<String> = [];
+    for i in 0..<kinds.Len() {
+        edit names.Push(match kinds[i] {
+            TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) or TyDef.Handle(_, _) => {
+                value: FullName(c, i);
+            },
+            _ => {
+                value: "";
+            }
+        });
+    }
+    return Ok(Program(move files, move kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign, move names, c.Upgrades));
+}
+
+// El nombre de un tipo con sus módulos: no hay dos iguales. Una closure, por su función.
+fn FullName(c: view Checker, t: view I64) -> String {
+    if c.Types.IsHuge(t) {
+        return "enorme#{t}";
+    }
+    return match c.Types.All[t] {
+        Ty.Adt(a, args) => {
+            let d = c.Adts[a];
+            var all: List<String> = [];
+            for x in args {
+                edit all.Push(FullName(c, x));
+            }
+            value: "{c.Modules[d.Module].Name}.{d.Decl.Value.Name.Name}{if all.IsEmpty() then "" else "<{check.Joined(all, ", ")}>"}";
+        },
+        Ty.List(e) => {
+            value: "List<{FullName(c, e)}>";
+        },
+        Ty.Closure(k) => {
+            value: "closure#{c.Closures[k].Func}";
+        },
+        Ty.Gen(f, _) => {
+            value: "gen#{f}";
+        },
+        Ty.Future(e, _, p) => {
+            value: if p.IsEmpty() then "Future<{FullName(c, e)}>" else "(Future<{FullName(c, e)}> {check.Pledged(p)})";
+        },
+        _ => {
+            value: c.Name(t);
+        }
+    };
 }
 
 // Las constantes y los valores por defecto que hay que calcular.
@@ -207,7 +250,7 @@ fn Upgrades(c: edit Checker) -> Result<(), Diag> {
                 continue;
             }
             let made = edit c.Instance(f, sol);
-            edit c.Upgrades.Push(check.Upgrade(old, t, made));
+            edit c.Upgrades.Push(ir.Upgrade(old, t, made));
         }
     }
     return edit c.Drain();
@@ -480,7 +523,7 @@ fn One(c: edit Checker, i: view I64) -> TyDef {
             }
             var caps: List<Cap> = [];
             for x in c.Closures[k].Caps {
-                edit caps.Push(Cap(x.Mode == CapMode.Ref, x.Type));
+                edit caps.Push(Cap(x.Name, x.Mode == CapMode.Ref, x.Type));
             }
             return TyDef.Closure(c.Closures[k].Func, caps);
         },
@@ -491,10 +534,10 @@ fn One(c: edit Checker, i: view I64) -> TyDef {
             // Un enum sin variantes no existe, y puede que nadie cree uno.
             var cases: List<Case> = [];
             for v in dynamic.Variants(c, i) {
-                edit cases.Push(Case(c.Name(v), [v]));
+                edit cases.Push(Case(c.Name(v), [v], []));
             }
             if cases.IsEmpty() {
-                edit cases.Push(Case("nada", []));
+                edit cases.Push(Case("nada", [], []));
             }
             return TyDef.Enum(c.Name(i), cases, false);
         },
@@ -558,7 +601,11 @@ fn One(c: edit Checker, i: view I64) -> TyDef {
                 AdtBody.Enum(vs) => {
                     var cases: List<Case> = [];
                     for v in 0..<vs.Len() {
-                        edit cases.Push(Case(vs[v].Name.Name, edit c.Parts(a, args, v)));
+                        var labels: List<String> = [];
+                        for n in vs[v].Labels {
+                            edit labels.Push(n.Name);
+                        }
+                        edit cases.Push(Case(vs[v].Name.Name, edit c.Parts(a, args, v), move labels));
                     }
                     return TyDef.Enum(name, cases, edit c.Closes(i));
                 }

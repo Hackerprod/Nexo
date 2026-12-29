@@ -3,8 +3,10 @@ use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, Block, Bound, CallBound, Closu
 use super.diag.Diag;
 use super.lex.{Part, Tok, Token};
 
+// `Bare`: sin dónde está cada cosa.
 pub struct Out {
     pub Text: String;
+    pub Bare: Bool;
 }
 
 extend Out {
@@ -15,7 +17,9 @@ extend Out {
         edit self.Put("\"{s.Replace("\\", "\\\\").Replace("\n", "\\n").Replace("\r", "\\r").Replace("\"", "\\\"")}\"");
     }
     fn Sp(self: edit, s: view Span) {
-        edit self.Put("@{s.Start}-{s.End}");
+        if not self.Bare {
+            edit self.Put("@{s.Start}-{s.End}");
+        }
     }
     fn Id(self: edit, i: view Ident) {
         edit self.Put(" ");
@@ -121,7 +125,7 @@ extend Out {
         edit self.Put("\n");
     }
 
-    fn Ty(self: edit, t: view Type) {
+    pub fn Ty(self: edit, t: view Type) with no_io {
         edit self.Put(" (");
         match t.Kind {
             TypeKind.Unit => {
@@ -205,7 +209,7 @@ extend Out {
         edit self.Put(")");
         edit self.Sp(w.Span);
     }
-    fn OptWith(self: edit, w: view Option<With>) {
+    pub fn OptWith(self: edit, w: view Option<With>) with no_io {
         match w {
             Some(x) => {
                 edit self.With(x);
@@ -215,7 +219,7 @@ extend Out {
             }
         }
     }
-    fn Prov(self: edit, p: view Provenance) {
+    pub fn Prov(self: edit, p: view Provenance) with no_io {
         edit self.OptIds(p.From);
         edit self.OptIds(p.Later);
         edit self.Put(" [");
@@ -245,7 +249,7 @@ extend Out {
         }
         edit self.Put("]");
     }
-    fn Fn(self: edit, f: view FnDecl) {
+    pub fn Fn(self: edit, f: view FnDecl) with no_io {
         edit self.Put(" (Fn");
         edit self.Id(f.Name);
         edit self.Put(" {f.Public} {f.IsGen} {f.IsAsync}");
@@ -298,7 +302,7 @@ extend Out {
             edit self.Fn(f);
         }
     }
-    fn Adt(self: edit, a: view AdtDecl) {
+    pub fn Adt(self: edit, a: view AdtDecl) with no_io {
         edit self.Put("(Adt");
         edit self.Id(a.Name);
         edit self.Put(" {a.Public}");
@@ -354,7 +358,7 @@ extend Out {
             edit self.Put("\n");
         }
     }
-    fn Decl(self: edit, d: view Decl) {
+    pub fn Decl(self: edit, d: view Decl) with no_io {
         match d {
             Decl.Fn(f) => {
                 edit self.Fn(f);

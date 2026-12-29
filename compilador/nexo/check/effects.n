@@ -215,7 +215,7 @@ pub fn Of(c: edit Checker, locals: view List<Local>, i: view Inst, to: edit List
         },
         // Lo que diga su contrato: en un `unsafe mod` se cree lo que está escrito.
         Inst.CallC(_, f, _) => {
-            return Less(Any, if f >= 0 and f < c.Kept.Len() then c.Kept[f] else 0);
+            return Less(Any, if f >= 0 and f < c.Foreign.Len() then c.Foreign[f].Mask else 0);
         },
         Inst.CallExt(l, n, _) => {
             return Outside(c, n, locals[l].Type);

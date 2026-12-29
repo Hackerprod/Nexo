@@ -7,6 +7,7 @@
 //   mirar PROGRAMA   solo sus errores
 //   compilar PROGRAMA   su C, entero
 //   ejecutar PROGRAMA   lo ejecuta
+//   recarga LISTA   de cada línea `programa<tabulador>otro<tabulador>…<tabulador>destino`: qué pasa al cambiar en marcha cada uno por el siguiente
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
 mod cgen;
@@ -17,6 +18,7 @@ mod diag;
 mod dump;
 mod eval;
 mod fmt;
+mod hot;
 mod ir;
 mod ir_read;
 mod ir_write;
@@ -32,13 +34,14 @@ use std.cli;
 use std.env;
 use std.fs;
 use std.raw;
+use std.shared.Shared;
 use std.text;
 use std.time;
 
 fn Main() {
     let args = cli.Args();
     if args.Len() < 2 or (args.Len() > 2 and args[0] != "ejecutar") {
-        Print("uso: volcar|leer|c|c-partes|comprobar LISTA, mirar|compilar PROGRAMA, o fmt ARCHIVO");
+        Print("uso: volcar|leer|c|c-partes|comprobar|recarga LISTA, mirar|compilar PROGRAMA, o fmt ARCHIVO");
         return;
     }
     if args[0] == "c" or args[0] == "c-partes" or args[0] == "c-tiempos" {
@@ -77,6 +80,13 @@ fn Main() {
                     value: e;
                 }
             }).Or(());
+        }
+        return;
+    }
+    if args[0] == "recarga" {
+        for line in ((fs.ReadText(args[1])).Or("")).Lines() {
+            let paths = line.Split("\t");
+            fs.WriteText(paths[paths.Len() - 1], Reloads(paths)).Or(());
         }
         return;
     }
@@ -151,7 +161,7 @@ fn Checked(path: view String) -> Result<ir.Program, String> {
             edit c.Fail(move e);
         }
     }
-    var out = dump.Out("");
+    var out = dump.Out("", false);
     match check.finish.Whole(edit c) {
         Ok(move p) => {
             var made = move p;
@@ -166,6 +176,38 @@ fn Checked(path: view String) -> Result<ir.Program, String> {
         }
     }
     return Err(out.Text);
+}
+
+// Lo que pasa al cambiar en marcha un programa por el siguiente, uno detrás de otro. El último no es un programa.
+fn Reloads(paths: view List<String>) -> String {
+    match Checked(paths[0]) {
+        Ok(move p) => {
+            var unit = hot.NewUnit(Shared(Value: move p));
+            var out = "";
+            for i in 1..<paths.Len() - 1 {
+                match Checked(paths[i]) {
+                    Ok(p) => {
+                        let bad = hot.Refusals(unit.Files, p.Files);
+                        for r in bad {
+                            edit out.Append("no {r.Cause} {r.Field} {r.Name}: {r.Text}\n");
+                        }
+                        if bad.IsEmpty() {
+                            let next = hot.Merge(unit, p, i % 2 == 1);
+                            edit out.Append(hot.tell.Tell(next));
+                            unit = next.Unit;
+                        }
+                    },
+                    Err(e) => {
+                        edit out.Append(e);
+                    }
+                }
+            }
+            return out;
+        },
+        Err(e) => {
+            return e;
+        }
+    }
 }
 
 fn Tell(c: view check.Checker, bad: view List<diag.Diag>, out: edit dump.Out) {
@@ -194,7 +236,7 @@ fn Unmarked(s: view String) -> String {
 }
 
 fn All(src: view String) -> String {
-    var out = dump.Out("");
+    var out = dump.Out("", false);
     match lex.LexAll(0, src) {
         Err(bad) => {
             for e in bad {
