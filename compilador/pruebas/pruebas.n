@@ -1,6 +1,7 @@
 // Las pruebas del compilador: `nexo test pruebas --timeout 900 --memory 8000`, o las de un archivo.
 mod aplicaciones;
 mod ayuda;
+mod biblioteca;
 mod bucles;
 mod carreras;
 mod cli;

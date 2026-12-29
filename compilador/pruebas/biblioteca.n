@@ -1,0 +1,274 @@
+// La biblioteca, contra lo que dijeron otros: la de Rust, la del sistema y cuentas exactas, guardado en `biblioteca/`. Todo con los dos motores.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.math;
+use std.parse;
+use std.test;
+use std.text;
+
+struct Ask {
+    what: String;
+    want: String;
+}
+
+fn Hex(bytes: view Slice<U8>) -> String {
+    let digits = "0123456789abcdef".ToBytes();
+    var out: Bytes = [];
+    for b in bytes {
+        edit out.Push(digits[I64(b) / 16]);
+        edit out.Push(digits[I64(b) % 16]);
+    }
+    return out.ToText().Or("");
+}
+
+fn FromHex(s: view String) -> I64 {
+    var n = 0;
+    for b in s.ToBytes() {
+        let d = I64(b);
+        n = n * 16 + (if d < 58 then d - 48 else if d < 97 then d - 55 else d - 87);
+    }
+    return n;
+}
+
+fn Listed(items: view List<String>) -> String {
+    return text.Join(items.Map(fn(t: view) {
+        return "s{Hex(t.ToBytes())}";
+    }), ",");
+}
+
+// Las líneas de un archivo, sin las de aviso, partidas por ` = `.
+fn Rows(name: view String) -> List<List<String>> {
+    return ayuda.Read("biblioteca/{name}").Split("\n").Filter(fn(l: view) {
+        return not l.IsEmpty() and not l.StartsWith("#") and not l.StartsWith("===");
+    }).Map(fn(l: view) {
+        return ayuda.SplitAt(l, " = ");
+    });
+}
+
+fn Asks(name: view String) -> List<Ask> {
+    return Rows(name).Map(fn(r: view) {
+        return Ask(r[0], r[1]);
+    });
+}
+
+// Lo que contesta cada motor, una línea por operación.
+fn Answers(asks: view List<Ask>) -> List<List<String>> {
+    var input = "";
+    for a in asks {
+        edit input.Append("{a.what}\n");
+    }
+    var out: List<List<String>> = [];
+    for e in ayuda.Engines("biblioteca/textos.n", test.TempDir()) {
+        let r = ayuda.Fed(ayuda.Launch(e, []), input.ToBytes());
+        AssertEq(r.Code, 0);
+        let lines = test.Value(r.Out.ToText()).Replace("\r", "").RemoveSuffix("\n").Split("\n");
+        AssertEq(lines.Len(), asks.Len());
+        edit out.Push(lines);
+    }
+    return out;
+}
+
+// Hace esas operaciones con `biblioteca/textos.n` y mira que den lo esperado.
+fn Agrees(asks: view List<Ask>) {
+    let both = Answers(asks);
+    for i in 0..<asks.Len() {
+        for k in 0..<2 {
+            if both[k][i] != asks[i].want {
+                Fail("{if k == 0 then "nexo run" else "ejecutable"}: {ayuda.Short(asks[i].what, 400)}\nda {ayuda.Short(both[k][i], 400)}\ny es {ayuda.Short(asks[i].want, 400)}");
+            }
+        }
+    }
+}
+
+fn TestElTextoHaceLoQueDice() {
+    Agrees(Asks("textos.txt"));
+}
+
+// Leer y escribir números: los que están justo en medio de dos, los más pequeños, los que se pasan y muchos al azar.
+fn TestLosNumerosHacenLoQueDicen() {
+    Agrees(Asks("numeros.txt"));
+}
+
+// Las letras de cada caso de Unicode. Cada caso solo, y detrás del anterior: el estado de uno no llega al siguiente si entre los dos hay un salto.
+fn TestLasLetrasSiguenUnicode() {
+    let cases = ayuda.Read("biblioteca/letras.txt").Lines().Filter(fn(l: view) {
+        return not l.StartsWith("#");
+    }).Map(fn(l: view) {
+        return l.Split("/").Map(fn(letter: view) {
+            return test.Value(text.FromScalars(letter.Words().Map(fn(n: view) {
+                return FromHex(n);
+            })));
+        });
+    });
+    test.Check(cases.Len() > 800);
+    var asks: List<Ask> = [];
+    for i in 0..<cases.Len() {
+        var both = cases[if i == 0 then 0 else i - 1];
+        edit both.Push("\t");
+        edit both.Append(cases[i]);
+        for want in [cases[i], both] {
+            edit asks.Push(Ask("letras {Hex(text.Join(want, "").ToBytes())}", Listed(want)));
+        }
+    }
+    Agrees(asks);
+}
+
+// `text.IsLetter` en todos los caracteres.
+fn TestLasLetrasSonLetras() {
+    var asks: List<Ask> = [];
+    for k in 0..<68 {
+        edit asks.Push(Ask("tramos {k * 16384}", ""));
+    }
+    let want = text.Join(ayuda.Read("biblioteca/letras_tramos.txt").Lines().Filter(fn(l: view) {
+        return not l.StartsWith("#");
+    }), " ");
+    for lines in Answers(asks) {
+        // Un tramo puede seguir en la petición de al lado.
+        var all: List<String> = [];
+        for part in text.Join(lines, " ").Words() {
+            let ends = part.Split("-");
+            if not all.IsEmpty() and all[all.Len() - 1].EndsWith("-{ends[0]}") {
+                let last = all[all.Len() - 1].Split("-")[0];
+                all[all.Len() - 1] = "{last}-{ends[1]}";
+            } else {
+                edit all.Push(part);
+            }
+        }
+        AssertEq(text.Join(all, " "), want);
+    }
+}
+
+// Lo que dice `exactos.txt`: las operaciones de `std.math` con un solo redondeo, el formato con cifras que cuentan, y dónde acaba y qué pierde cada lectura. Ahí
+// se dice cómo se hizo.
+fn TestLosValoresExactos() {
+    let asks = Asks("exactos.txt").Map(fn(a: view) {
+        if not a.what.StartsWith("leido ") {
+            return Ask("exacto {a.what}", a.want);
+        }
+        let rest = a.what.RemovePrefix("leido ");
+        let at = rest.IndexOf(" ").Or(0);
+        return Ask("leido {rest.SliceBytes(0, at).Or("")} {Hex((rest.SliceBytes(at + 1, rest.ByteLen()).Or("")).ToBytes())}", a.want);
+    });
+    test.Check(asks.Len() > 900);
+    for lines in Answers(asks) {
+        for i in 0..<asks.Len() {
+            let a = asks[i];
+            if lines[i] == a.want {
+                continue;
+            }
+            // Un logaritmo o una exponencial pueden dar el de al lado.
+            let loose = a.what.StartsWith("exacto log1p") or a.what.StartsWith("exacto expm1");
+            test.Check(loose and Apart(parse.U64(lines[i]).Or(0), parse.U64(a.want).Or(0)) <= 1, "{a.what}: {lines[i]} y es {a.want}");
+        }
+    }
+}
+
+fn Apart(a: view U64, b: view U64) -> U64 {
+    return if a > b then a - b else b - a;
+}
+
+// `std.math`: los mismos bits en los dos motores, y a un paso como mucho de la biblioteca del sistema.
+fn TestLasCuentasEstanCerca() {
+    let asks = Asks("cerca.txt");
+    test.Check(asks.Len() > 1000);
+    let both = Answers(asks);
+    test.Check(both[0] == both[1], "los dos motores difieren");
+    for i in 0..<asks.Len() {
+        if both[0][i] == asks[i].want {
+            continue;
+        }
+        let got = test.Value(parse.F64(both[0][i]));
+        let want = test.Value(parse.F64(asks[i].want));
+        let name = asks[i].what.Words()[0];
+        let most: U64 = if ["floor", "ceil", "round"].Contains(name) then 0 else 2;
+        test.Check(Apart(math.Bits(got), math.Bits(want)) <= most, "{asks[i].what}: {got} y la del sistema {want}");
+    }
+}
+
+// Los textos de cada código, y las rutas que no son Unicode.
+fn TestLosErroresYLasRutas() {
+    let windows = ayuda.System() == "windows";
+    var asks: List<Ask> = [];
+    for l in ayuda.Read("biblioteca/rutas.txt").Lines() {
+        if l.StartsWith("#") {
+            continue;
+        }
+        let row = l.Split(" = ");
+        edit asks.Push(if row.Len() == 2 then Ask(row[0], row[1]) else Ask("ruta {row[0]}", row[if windows then 2 else 1]));
+    }
+    Agrees(asks);
+}
+
+// `std.fs` entero, con cada fallo y su texto: `biblioteca/archivos.n` contra `archivos.txt`.
+fn TestLosArchivosHacenLoQueDicen() {
+    let system = ayuda.System();
+    let lost = "�".Repeat(3);
+    let name = "BASE/n{lost}";
+    var want = ayuda.Read("biblioteca/archivos.txt");
+    if system == "windows" {
+        // Media pareja de UTF-16 es un solo carácter que no se puede escribir.
+        want = want.Replace("n{lost}", "n�");
+    } else if system == "macos" {
+        // Un nombre que no es UTF-8 no es de ningún archivo, y al crearlo dice que no vale.
+        want = text.Join(want.Lines().Map(fn [view name](l: view) {
+            let what = l.Split(": ")[0];
+            if what == "raro" {
+                return "raro: la ruta no es válida: {name} (-9206)";
+            }
+            if what.Contains("raro") {
+                return "{what}: no existe el archivo o la carpeta: {name} (-9201)";
+            }
+            if what == "listar" and l.Contains("-9211") {
+                return "listar: [a, l, m, t.txt, v]";
+            }
+            return if what == "listar todo" then "listar todo: 5" else l;
+        }), "\n");
+        edit want.Append("\n");
+    }
+    let tmp = test.TempDir();
+    let root = "{tmp}/todo";
+    for e in ayuda.Engines("biblioteca/archivos.n", tmp) {
+        ayuda.Remove(root);
+        ayuda.MakeDir(root);
+        let r = ayuda.Ran(ayuda.Launch(e, [root]));
+        AssertEq(r.Code, 1);
+        AssertEq("{r.Out}{r.Err}".Replace(root, "BASE"), want);
+    }
+}
+
+// Las funciones de C que usa la biblioteca, una a una y con todo lo que vigila el compilador: con textos, tamaños y posiciones que no valen, y con lo cerrado.
+fn TestLasExternasAguantan() {
+    if ayuda.System() == "windows" {
+        return;
+    }
+    let tmp = test.TempDir();
+    let exe = "{tmp}/driver";
+    let made = ayuda.Ran(ayuda.Program("cc", ["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-fsanitize=address,undefined", "-fno-sanitize-recover", "-I", ayuda.Here("rt"), "biblioteca/driver.c", "-o", exe, "-lm", "-pthread"]));
+    test.Check(made.Code == 0, "{made}");
+    for group in ayuda.Cases("../biblioteca/externas") {
+        let rows = group.Text.RemoveSuffix("\n").Split("\n").Map(fn(l: view) {
+            return ayuda.SplitAt(l, " = ");
+        });
+        ayuda.MakeDir("{tmp}/aqui");
+        var c = ayuda.Program(exe, []);
+        ayuda.Within(edit c, "{tmp}/aqui");
+        let r = ayuda.Fed(c, "{text.Join(rows.Map(fn(r: view) { return r[0]; }), "\n")}\n".ToBytes());
+        test.Check(r.Code == 0, "{r.Err.ToText()}");
+        let lines = r.Out.ToText().Or("").Split("\n");
+        for i in 0..<rows.Len() {
+            AssertEq("{rows[i][0]} = {lines[i]}", "{rows[i][0]} = {rows[i][1]}");
+        }
+        AssertEq(lines.Len(), rows.Len() + 1);
+    }
+    // La consola: argumentos, una marca al empezar, líneas de Windows, una que no es texto, una más larga que lo que se lee de una vez y otra sin acabar.
+    var input: Bytes = [239, 187, 191];
+    let long = "ñ".Repeat(70000);
+    edit input.Append("hola\r\n\nmañana\n".ToBytes());
+    edit input.Append([255, 10]);
+    edit input.Append("{long}\nsin salto final".ToBytes());
+    let r = ayuda.Fed(ayuda.Program(exe, ["eco", "año 🙂", "", "con \"comillas\" y \\"]), input);
+    var want = "eco\naño 🙂\n\ncon \"comillas\" y \\\n0 13".ToBytes();
+    edit want.Append([239, 187, 191]);
+    edit want.Append("hola\r\n0 -1\n0 97mañana\n-9120 255\n0 177{long}\n0 -1sin salto final\n".ToBytes());
+    test.Check(r.Code == 0 and r.Out == want, "{r.Err.ToText()}\n{ayuda.Short(r.Out.ToText().Or("no es texto"), 500)}");
+}

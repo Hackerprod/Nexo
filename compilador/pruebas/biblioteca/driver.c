@@ -1,5 +1,5 @@
 /* Ejecuta externas de rt/nx_std.h leídas de la entrada, una por línea, y escribe el
- * resultado y los argumentos tal como quedan. Lo compara tests/biblioteca.rs. */
+ * resultado y los argumentos tal como quedan. Lo compara pruebas/biblioteca.n. */
 static const char* const nx_files[] = {"prueba", 0};
 #include "nx_core.h"
 #include "nx_std.h"

@@ -1,4 +1,4 @@
-# Lo que tienen que dar `std.math` y `std.text`, en `nexo run` y en un ejecutable: lo lee `tests/biblioteca.rs`.
+# Lo que tienen que dar `std.math` y `std.text`, en `nexo run` y en un ejecutable: lo lee `pruebas/biblioteca.n`.
 # Cada valor va por los bits de su F64. Se calculó con Python: fracciones exactas para lo que redondea una sola vez, 80 cifras para raíces,
 # logaritmos y exponenciales, el `%.*g` de la biblioteca de C para `general`, y su `strtod` y `strtof` para dónde acaba cada lectura.
 # El valor leído y lo que pierde (`Below`) salen también de fracciones exactas: la glibc 2.39 redondea mal algunos F32 subnormales.

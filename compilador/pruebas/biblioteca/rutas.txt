@@ -1,0 +1,32 @@
+# Los bytes de una ruta, y cómo se ven ella y su último nombre; en Windows, lo segundo. Vacío: no vale.
+ = mal -9206 = mal -9206
+00 = mal -9206 = mal -9206
+610062 = mal -9206 = mal -9206
+61 = a a Yes = a a Yes
+2f = / / Yes = / / Yes
+2f612f62 = /a/b b Yes = /a/b b Yes
+615c62 = a\b a\b Yes = a\b b Yes
+433a62 = C:b C:b Yes = C:b b Yes
+c3b12fe282ac2ff09f9880 = ñ/€/😀 😀 Yes = ñ/€/😀 😀 Yes
+61ff62 = a\xffb a\xffb Yes = mal -9206
+2f612fc328 = /a/\xc3( \xc3( Yes = mal -9206
+f09f98 = \xf0\x9f\x98 \xf0\x9f\x98 Yes = mal -9206
+f4908080 = \xf4\x90\x80\x80 \xf4\x90\x80\x80 Yes = mal -9206
+c080 = \xc0\x80 \xc0\x80 Yes = mal -9206
+e09f80 = \xe0\x9f\x80 \xe0\x9f\x80 Yes = mal -9206
+eda080 = \xed\xa0\x80 \xed\xa0\x80 Yes = \u{d800} \u{d800} Yes
+78edb0802fedbfbf = x\xed\xb0\x80/\xed\xbf\xbf \xed\xbf\xbf Yes = x\u{dc00}/\u{dfff} \u{dfff} Yes
+eda0bdedb880 = \xed\xa0\xbd\xed\xb8\x80 \xed\xa0\xbd\xed\xb8\x80 Yes = 😀 😀 No
+eda080eda080 = \xed\xa0\x80\xed\xa0\x80 \xed\xa0\x80\xed\xa0\x80 Yes = \u{d800}\u{d800} \u{d800}\u{d800} Yes
+# Los códigos, con su texto.
+error 0 = 0
+error 30 = el número no cabe en su tipo (30)
+error -9211 = en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos (-9211)
+error -9520 = no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`), y en macOS, `brew install openssl@3` (-9520)
+error -9801 = el canal está cerrado (-9801)
+error -12345 = -12345
+error -9223372036854775808 = -9223372036854775808
+fallo -1 66616c74613a20656c2061c3b16f = falta: el año
+fallo -9300 66616c74613a20656c2061c3b16f = falta: el año
+fallo -9201 66616c74613a20656c2061c3b16f = no existe el archivo o la carpeta: falta: el año (-9201)
+fallo 7 66616c74613a20656c2061c3b16f = 7

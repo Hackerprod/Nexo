@@ -1,4 +1,4 @@
-// Lee una operación por línea y escribe su resultado: lo compara `tests/biblioteca.rs`. Los textos van en hexadecimal.
+// Lee una operación por línea y escribe su resultado: lo compara `pruebas/biblioteca.n`. Los textos van en hexadecimal.
 use std.app;
 use std.cli;
 use std.console;
