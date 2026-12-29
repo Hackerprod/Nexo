@@ -896,6 +896,7 @@ static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {
     static wchar_t **wide;
     static int count;
     if (!wide) wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (nx_argc < 0) at -= nx_argc; /* los que se ha quedado el intérprete: `nx_spot_args` */
     if (!wide || at < 0 || at >= count - 1) return false;
     nx_name(wide[at + 1], (int64_t)wcslen(wide[at + 1]), out);
 #else
