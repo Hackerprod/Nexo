@@ -5050,6 +5050,9 @@ extend Lower {
             let q = edit self.Scalar(edit c, w);
             edit self.Put(Inst.Store(At(d), q));
             edit self.EndTemps(cm);
+            // Lo que acaba ahí es lo del segundo lado: el resultado sigue.
+            self.facts.Lives[d].To = -1;
+            edit self.brief.Push(Brief(d, self.nest));
             self.dead = dead;
             edit self.Patch(skip);
             return Ok(TmpVal(types.Boolean, d));

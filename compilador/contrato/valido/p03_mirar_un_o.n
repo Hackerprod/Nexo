@@ -1,0 +1,14 @@
+// P03. Lo que da un `and` o un `or` dura lo que su variable, también si para el segundo lado hicieron falta valores de paso.
+//> true true
+//> false false
+fn Uno(a: view Bool, n: view I64) {
+    var v = a or [n, 1] != [n, 1];
+    let mira = fn(k: view I64) -> Bool { if k == 1 { return v; } return v; };
+    let w = [n] == [n] and a;
+    let mira2 = fn() -> Bool { return w; };
+    Print("{mira(n)} {mira2()}");
+}
+fn Main() {
+    Uno(true, 3);
+    Uno(false, 1);
+}
