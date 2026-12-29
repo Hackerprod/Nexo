@@ -25,6 +25,7 @@ mod paquetes;
 mod probar;
 mod python;
 mod recarga;
+mod red;
 mod salida;
 mod sistema;
 mod tablas;

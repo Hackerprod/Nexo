@@ -504,6 +504,9 @@ extend Talk {
     pub fn Id(self: view) -> I64 with unrestricted {
         return self.child.Id();
     }
+    pub fn Alive(self: edit) -> Bool with unrestricted {
+        return (test.Value(edit self.child.WaitFor(0))).IsNone();
+    }
 
     pub fn Tell(self: edit, bytes: view Slice<U8>) with unrestricted {
         test.Value(edit self.child.Write(bytes));

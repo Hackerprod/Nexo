@@ -1,0 +1,217 @@
+// HTTP entre procesos, siempre dentro de este equipo: el cliente de Nexo contra un servidor de respuestas fijas, y los servidores de Nexo contra el cliente de
+// Nexo y a mano. Con `--net`.
+use package.ayuda;
+use package.ayuda.Ended;
+use package.ayuda.Talk;
+use std.net;
+use std.parse;
+use std.task;
+use std.test;
+use std.time;
+
+const Seen: String = comptime "/largo: 200 true tipo=Some(text/plain) [hola!]\n/trozos: 200 true tipo=None [niño: ñ]\n/final: 200 true tipo=Some(x) [hasta el final]\n/aviso: 201 true tipo=None []\n/nada: 204 true tipo=None []\n/perdido: 404 false tipo=None [no]\n/salta: 302 false tipo=None []\n/grande: 200 true tipo=None [200000 bytes]\n/cortado: la conexión se cortó\n/roto: HTTP mal escrito\n/binario: el contenido no es texto UTF-8\n/lento: se agotó el tiempo de espera\n/dos: HTTP mal escrito\neco: 200 true tipo=Some(POST /eco?a=%C3%B1%20b HTTP/1.1 | Content-Type: text/plain | Content-Length: 7 | Connection: close | ¡hola!) []\notro: 200 true tipo=Some(PURGE /eco HTTP/1.1 | X-Uno: 1 | Connection: close |) []\ncabeza: 200 true tipo=Some(text/plain) []\ncolado: encabezado no válido\nhttps: nadie atiende en esa dirección\nsin http: la URL tiene que ser como `https://equipo/ruta`\nusuario: la URL tiene que ser como `https://equipo/ruta`\n";
+
+fn TestElClienteLeeTodaClaseDeRespuestas() {
+    let tmp = test.TempDir();
+    let engines = ayuda.Engines("programas/red_cliente.n", tmp);
+    var server = ayuda.TalkTo(ayuda.Program(ayuda.Built("red/respuestas.n", "{tmp}/respuestas", []), []));
+    let base = "http://127.0.0.1:{edit server.Line()}";
+    for e in engines {
+        let r = ayuda.Ran(ayuda.Launch(e, [base]));
+        test.Check(r.Out == Seen, "{r}");
+    }
+    edit server.Stop();
+}
+
+// Cifrado sin `async`, entre dos procesos y con los dos motores mezclados: hablan el mismo idioma.
+fn TestCifradoEntreLosDosMotores() {
+    let tmp = test.TempDir();
+    let engines = ayuda.Engines("programas/red_cifrado.n", tmp);
+    let keys = ayuda.Here("contrato/certificados");
+    for k in 0..<2 {
+        var server = ayuda.TalkTo(ayuda.Launch(engines[k], ["servir", keys]));
+        let first = edit server.Line();
+        // El segundo puerto se abre al acabar con el primero: el cliente espera a que se lo digan.
+        let second = "{tmp}/puerto{k}";
+        var client = ayuda.TalkTo(ayuda.Launch(engines[1 - k], ["pedir", first, second, keys]));
+        Drop(ayuda.Put(tmp, "puerto{k}", edit server.Line()));
+        let r = edit client.End();
+        test.Check(r.Out == "ida por localhost y vuelta\n400003 bytes y el final\nida por 127.0.0.1 y vuelta\n400003 bytes y el final\nPOST /x cuerpo\n", "{r}");
+        AssertEq((edit server.End()).Code, 0);
+    }
+}
+
+// Envía bytes y devuelve la respuesta entera.
+fn Ask(port: view I64, bytes: view Bytes) -> String {
+    var c = test.Value(net.Connect("127.0.0.1:{port}"));
+    edit c.Limit(20000);
+    // Puede contestar y cerrar antes de leerlo todo.
+    Drop(edit c.WriteBytes(bytes));
+    return test.Value(edit c.ReadAll());
+}
+
+fn Status(answer: view String) -> String {
+    return answer.Words()[1];
+}
+
+fn Opens(port: view I64) -> Bool {
+    return match net.Connect("127.0.0.1:{port}", timeoutMs: 1000) {
+        Ok(move c) => {
+            Drop(move c);
+            value: true;
+        },
+        Err(_) => {
+            value: false;
+        }
+    };
+}
+
+fn WaitFor(port: view I64, open: view Bool) {
+    for _ in 0..<1000 {
+        if Opens(port) == open {
+            return;
+        }
+        task.Run(task.Sleep(20));
+    }
+    Fail("el puerto {port} sigue {if open then "cerrado" else "abierto"}");
+}
+
+fn FreePort() -> I64 {
+    return test.Value(net.Listen("127.0.0.1:0")).Port();
+}
+
+// El programa objetivo 27 tal cual, cambiando solo el puerto por uno libre.
+fn Health(tmp: view String, port: view I64) -> List<List<String>> {
+    return ayuda.Engines(ayuda.Put(tmp, "salud.n", ayuda.Read("objetivo/27_ex02_http_json.n").Replace("8080", "{port}")), tmp);
+}
+
+fn TestElServidorObjetivoContesta() {
+    let tmp = test.TempDir();
+    let port = FreePort();
+    for e in Health(tmp, port) {
+        var server = ayuda.TalkTo(ayuda.Launch(e, []));
+        WaitFor(port, true);
+        // Dos conexiones calladas no paran a las demás.
+        let quiet = net.Connect("127.0.0.1:{port}");
+        let other = net.Connect("127.0.0.1:{port}");
+        let start = time.Ticks();
+        AssertEq(Ask(port, "GET /salud HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".ToBytes()), "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{{\"estado\":\"ok\"}}");
+        AssertEq(Status(Ask(port, "POST /salud HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 2\r\n\r\nab".ToBytes())), "405");
+        AssertEq(Status(Ask(port, "GET /otra HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".ToBytes())), "404");
+        test.Check(time.Ticks() - start < 3000000000, "una conexión callada para el servidor");
+        for x in [
+            ["400", "GET /salud HTTP/1.1\r\n\r\n"],
+            ["200", "GET /salud HTTP/1.0\r\n\r\n"],
+            ["505", "GET /salud HTTP/2.0\r\nHost: a\r\n\r\n"],
+            ["400", "GET /%zz HTTP/1.1\r\nHost: a\r\n\r\n"],
+            ["400", "GET  /salud HTTP/1.1\r\nHost: a\r\n\r\n"],
+            ["400", "GET /salud HTTP/1.1\r\nHost : a\r\n\r\n"],
+            ["400", "GET /salud HTTP/1.1\r\nHost: a\r\n doblado\r\n\r\n"],
+            ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n1"],
+            ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +1\r\n\r\n1"],
+            ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"],
+            ["400", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"],
+            ["400", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabXX\r\n0\r\n\r\n"],
+            ["413", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFFFF\r\n"],
+            // La ú partida: el cuerpo no es texto.
+            ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\nñandú"]
+        ] {
+            AssertEq("{Status(Ask(port, x[1].ToBytes()))} {x[1]}", "{x[0]} {x[1]}");
+        }
+        // Más de lo permitido: se contesta aunque se siga enviando.
+        AssertEq(Status(Ask(port, "POST /salud HTTP/1.1\r\nHost: a\r\nContent-Length: 1048577\r\n\r\n{"x".Repeat(1048577)}".ToBytes())), "413");
+        AssertEq(Status(Ask(port, "x".Repeat(40000).ToBytes())), "431");
+        Drop(quiet.IsOk() and other.IsOk());
+        edit server.Stop();
+    }
+}
+
+fn Post(port: view I64, content: view String) -> String {
+    return Ask(port, "POST /notas HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: {content.ByteLen()}\r\n\r\n{content}".ToBytes());
+}
+
+// El ejemplo con estado, atendiendo a varios clientes a la vez.
+fn TestElServidorDeNotasLasGuarda() {
+    for e in ayuda.Engines(ayuda.Here("ejemplos/servidor.n"), test.TempDir()) {
+        var server = ayuda.TalkTo(ayuda.Launch(e, ["0"]));
+        let line = edit server.Line();
+        let port = test.Value(parse.I64(line.SliceBytes(line.LastIndexOf(":").Or(0) + 1, line.ByteLen()).Or("")));
+        ayuda.NoneWrong(ayuda.Wrong(200, fn [copy port](k: view I64) -> String {
+            let r = Post(port, "{{\"texto\":\"piñón \\\"y\\\" más\"}}");
+            return if Status(r) == "201" then "" else "{k}: {r}";
+        }), 200);
+        ayuda.Has(Post(port, "{{"), ["JSON mal escrito: línea 1, columna 2"]);
+        AssertEq(Status(Post(port, "{{}}")), "422");
+        let all = Ask(port, "GET /notas HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".ToBytes());
+        AssertEq(all.Split("piñón").Len(), 201);
+        test.Check(all.EndsWith("{{\"id\":200,\"texto\":\"piñón \\\"y\\\" más\"}}]"), all);
+        ayuda.Has(Ask(port, "GET /?q=%3Cb%3E HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".ToBytes()), ["Hola, &lt;b&gt;"]);
+        edit server.Stop();
+    }
+}
+
+struct Board {
+    talk: Talk;
+    port: String;
+}
+
+fn Open(e: view List<String>, saved: view String) -> Board {
+    var talk = ayuda.TalkTo(ayuda.Launch(e, ["servir", saved, "--puerto=0"]));
+    let first = edit talk.Line();
+    return Board(move talk, "--puerto={first.Words().Last().Or("")}");
+}
+
+// El tablero: el mismo programa es servidor y cliente, y lo guardado sigue ahí al volver a abrirlo.
+fn TestElTableroSeSirveASiMismo() {
+    let tmp = test.TempDir();
+    let saved = "{tmp}/tablero.json";
+    for e in ayuda.Engines(ayuda.Here("ejemplos/tablero.n"), tmp) {
+        ayuda.Remove(saved);
+        var b = Open(e, saved);
+        for x in [
+            ["0", "creada la 1\n", "crear", "Comprar piñones", "alta"],
+            ["0", "creada la 2\n", "crear", "Leer", "normal"],
+            ["1", "error: 400: el texto está vacío\n", "crear", " ", "normal"],
+            ["0", "[x] 1. Comprar piñones (!)\n", "hecha", "1"],
+            ["1", "error: 404: no hay tarea 7\n", "hecha", "7"],
+            [],
+            ["0", "borrada: [ ] 2. Leer\n", "borrar", "2"],
+            ["0", "[x] 1. Comprar piñones (!)\n", "lista"]
+        ] {
+            if x.IsEmpty() {
+                edit b.talk.Stop();
+                b = Open(e, saved);
+                continue;
+            }
+            var args = x[2..<x.Len()].ToList();
+            edit args.Push(b.port);
+            let r = ayuda.Ran(ayuda.Launch(e, args));
+            AssertEq("{r.Code} {r.Out}{r.Err}", "{x[0]} {x[1]}");
+        }
+        edit b.talk.Stop();
+    }
+}
+
+// Con la señal de terminar, el servidor deja acabar la petición que tiene a medias y sale con código 0.
+fn TestSiSeLePideQueAcabeTerminaAntesLoEmpezado() {
+    if ayuda.System() == "windows" {
+        return;
+    }
+    let port = FreePort();
+    let engines = Health(test.TempDir(), port);
+    for k in 0..<2 {
+        var server = ayuda.TalkTo(ayuda.Launch(engines[k], []));
+        WaitFor(port, true);
+        var half = test.Value(net.Connect("127.0.0.1:{port}"));
+        test.Value(edit half.Write("GET /salud HTTP/1.1\r\nHo"));
+        task.Run(task.Sleep(300));
+        AssertEq(ayuda.Ran(ayuda.Program("kill", [if k == 0 then "-INT" else "-TERM", "{server.Id()}"])).Code, 0);
+        // Ya no entra nadie, y la que estaba a medias acaba.
+        WaitFor(port, false);
+        test.Check(edit server.Alive(), "no espera a la petición en curso");
+        test.Value(edit half.Write("st: a\r\n\r\n"));
+        let r = test.Value(edit half.ReadAll());
+        test.Check(r.EndsWith("{{\"estado\":\"ok\"}}"), r);
+        AssertEq((edit server.End()).Code, 0);
+    }
+}

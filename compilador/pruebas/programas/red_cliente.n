@@ -1,4 +1,4 @@
-// Lo usa tests/red.rs: pide a la dirección que recibe y muestra lo que llega.
+// Lo usa `pruebas/red.n`: pide a la dirección que recibe y muestra lo que llega.
 use std.app
 use std.cli
 use std.console
