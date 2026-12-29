@@ -11,6 +11,7 @@ use std.process;
 use std.task;
 use std.test;
 use std.text;
+use std.time;
 
 // Cómo acabó un programa y lo que escribió, sin los `\r` de Windows.
 @derive(Format, PartialEq)
@@ -578,4 +579,34 @@ pub fn Appears(path: view String) with unrestricted {
         task.Run(task.Sleep(10));
     }
     Fail("no aparece {path}");
+}
+
+// ---- Con un límite ----
+
+// Como `Ran`, pero si en `ms` no acaba, o escribe más de 16 MB, lo para y no da nada.
+pub fn Limited(c: view process.Command, ms: view I64) -> Option<Ended> with unrestricted {
+    var p = test.Value(c.StartPiped());
+    var out: Bytes = [];
+    var err: Bytes = [];
+    let end = time.Ticks() + ms * 1000000;
+    while true {
+        let left = (end - time.Ticks()) / 1000000;
+        let said = if left <= 0 or out.Len() > 16777216 then process.Said.Quiet else test.Value(edit p.Read(left));
+        match said {
+            process.Said.Out(b) => {
+                edit out.Append(b);
+            },
+            process.Said.Err(b) => {
+                edit err.Append(b);
+            },
+            process.Said.Quiet => {
+                Drop(edit p.Stop());
+                Drop(edit p.Wait());
+                return None;
+            },
+            process.Said.End => {
+                return Some(Ended(test.Value(edit p.Wait()), Clean(out), Clean(err)));
+            }
+        }
+    }
 }

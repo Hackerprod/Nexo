@@ -1,0 +1,187 @@
+// `nexo check --costs` dice la verdad. Cada programa del repositorio se compila de una forma que cuenta sus reservas y, instrucción por instrucción,
+// comprueba lo que el análisis dijo: donde no se reserva, donde se reserva siempre y cuántas veces como mucho.
+use package.ayuda;
+use std.atomic;
+use std.env;
+use std.fs;
+use std.json;
+use std.test;
+
+fn Sources() -> List<String> {
+    var out: List<String> = [];
+    for dir in ["pruebas/pasan", "ejemplos", "pruebas/programas", "pruebas/biblioteca", "contrato/valido", "pruebas/objetivo"] {
+        for n in ayuda.Listed(ayuda.Here(dir)) {
+            let path = ayuda.Here("{dir}/{n}");
+            let file = if fs.IsDir(path) then "{path}/main.n" else path;
+            if file.EndsWith(".n") and fs.Exists(file) {
+                let s = ayuda.Read(file);
+                if s.Contains("fn Main") and not s.Contains("http.Serve(") and not s.Contains("@link") {
+                    edit out.Push(file);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+fn Side(source: view String, end: view String) -> String {
+    let path = ayuda.With(source, end);
+    return if fs.Exists(path) then ayuda.Read(path) else "";
+}
+
+fn Audited(source: view String, tmp: view String) -> String {
+    let exe = "{tmp}/p.exe";
+    ayuda.MakeDir("{tmp}/datos");
+    var c = ayuda.Order(["interno", "auditado", source, exe]);
+    edit c.Env("NEXO_INTERNO", "1");
+    let made = ayuda.Ran(c);
+    if made.Code != 0 {
+        return "no se construye: {ayuda.Short("{made.Out}{made.Err}", 2000)}";
+    }
+    let data = "{ayuda.FolderOf(source)}/datos";
+    if fs.IsDir(data) {
+        ayuda.CopyAll(data, "{tmp}/datos");
+    }
+    var run = ayuda.Program(exe, Side(source, ".args").Lines().Map(fn [view source](a: view) {
+        return a.Replace("{{dir}}", ayuda.FolderOf(source));
+    }));
+    let mocks = ayuda.With(source, ".env.json");
+    if fs.Exists(mocks) {
+        edit run.Env("NEXO_MOCK_ENV", mocks);
+    }
+    ayuda.Within(edit run, "{tmp}/datos");
+    let input = ayuda.With(source, ".in");
+    let r = ayuda.Fed(run, if fs.Exists(input) then test.Value(fs.ReadBytes(input)) else []);
+    ayuda.Remove(tmp);
+    return if r.Code == 99 or r.Code < 0 then "{r.Code} {ayuda.Clean(r.Err)}" else "";
+}
+
+@test(timeout: 1800, memory: 8000)
+fn TestCadaAfirmacionSeCumple() {
+    let all = Sources();
+    let tmp = test.TempDir();
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy tmp](k: view I64) -> String {
+        let why = Audited(all[k], "{tmp}/{k}");
+        return if why.IsEmpty() then "" else "{all[k]}: {why}";
+    });
+    Print("{all.Len() - wrong.Len()} programas cumplen lo que se dijo de ellos, {wrong.Len()} no");
+    ayuda.NoneWrong(wrong, all.Len());
+    test.Check(all.Len() > 100);
+}
+
+fn Words(j: view json.Json) -> List<String> {
+    return j.Items().Map(fn(x: view) { return (x.AsText()).Or(""); });
+}
+
+// Si se dice que una función no reserva, tampoco con ninguno de los tipos con que se usa, y puede prometer `no_alloc` (issue 73).
+@test(timeout: 600)
+fn TestNingunResumenSeContradice() {
+    let all = Sources();
+    let generic = atomic.New(0);
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy generic](k: view I64) -> String {
+        let r = ayuda.Ran(ayuda.Order(["check", all[k], "--costs", "--json"]));
+        for f in test.Value(json.Parse(r.Out)).Get("functions").Items() {
+            var never = true;
+            for p in f.Get("allocations").Items() {
+                never = never and (p.Get("kind").AsText()).Or("").StartsWith("region_");
+            }
+            let keeps = Words(f.Get("keeps"));
+            let promises = keeps.Contains("no_alloc") or keeps.Contains("no_heap_alloc");
+            var used = false;
+            for u in f.Get("uses").Items() {
+                used = used or (u.Get("allocates").AsText()).Or("") != "never";
+            }
+            if not f.Get("uses").Items().IsEmpty() {
+                Drop(generic.FetchAdd(1));
+            }
+            if never != promises or (never and used) {
+                return "{all[k]}: {f}";
+            }
+        }
+        return "";
+    });
+    ayuda.NoneWrong(wrong, all.Len());
+    test.Check(generic.Load() > 100, "{generic.Load()} genéricas");
+}
+
+fn Shown(dir: view String, args: view List<String>) -> String {
+    let r = ayuda.Said(dir, args);
+    return "{r.Out}{r.Err}";
+}
+
+// Lo que se enseña, tal cual. `NEXO_COSTES=escribir` lo pone al día; luego se lee.
+fn TestElInformeSeLeeComoSeEspera() {
+    for x in [["resumen.txt", "check", "resumen.n", "--costs"], ["resumen.json", "check", "resumen.n", "--costs", "--json"], ["promesa.txt", "check", "promesa.n", "--costs"]] {
+        let seen = Shown("costes", x[1..<x.Len()].ToList());
+        let path = "costes/{x[0]}";
+        if env.Get("NEXO_COSTES") == Some("escribir") {
+            test.Value(fs.WriteText(path, seen));
+        } else {
+            AssertEq(seen, ayuda.Read(path));
+        }
+    }
+}
+
+// El JSON lleva los errores de siempre y dice lo mismo que `nexo check --json`.
+fn TestElJsonEstaBien() {
+    let plain = Shown("costes", ["check", "promesa.n", "--json"]);
+    let more = Shown("costes", ["check", "promesa.n", "--costs", "--json"]);
+    test.Check(more.StartsWith("{{\"errors\":{plain.Trim()},\"functions\":[{{"), more);
+    test.Check(json.Parse(Shown("costes", ["check", "resumen.n", "--costs", "--json"])).IsOk());
+}
+
+// Lo que enseña la guía es lo que sale.
+fn TestLaGuiaEnsenaElInformeDeVerdad() {
+    let two = ayuda.SplitAt(ayuda.Read("../GUIA.md"), "$ nexo check media.n --costs\n");
+    let blocks = two[0].Split("```nexo\n");
+    let program = ayuda.SplitAt(blocks[blocks.Len() - 1], "```")[0];
+    let dir = test.TempDir();
+    Drop(ayuda.Put(dir, "media.n", program));
+    AssertEq(Shown(dir, ["check", "media.n", "--costs"]).Trim(), ayuda.SplitAt(two[1], "\n```")[0]);
+}
+
+fn CodeOf(name: view String) -> String {
+    let c = "{test.TempDir()}/{name}.c";
+    Drop(ayuda.Good(".", ["build", "--no-hot", "--emit-c", "programas/{name}.n", "-o", c]));
+    return ayuda.Read(c);
+}
+
+// El cuerpo de la primera función cuyo nombre y parámetros empiezan así, y no solo su anuncio.
+fn BodyOf(code: view String, head: view String) -> String {
+    let parts = code.Split(head);
+    for k in 1..<parts.Len() {
+        let open = (parts[k].IndexOf("{{")).Or(1000000000);
+        if open < (parts[k].IndexOf(";")).Or(1000000000) and open < 60 {
+            return ayuda.SplitAt(parts[k], "\n}}")[0];
+        }
+    }
+    Fail("no está {head}");
+    return "";
+}
+
+// Una tabla de números no reserva, así que `no_alloc` no dice si se construye otra vez: se mira en el C.
+fn TestUnaTablaNoSeConstruyeParaMirarla() {
+    let body = BodyOf(CodeOf("tabla_junto_a_otra"), "_Suma(");
+    test.Check((body.Contains("while") or body.Contains("goto")) and not body.Contains("_mitades("), body);
+}
+
+// Un valor grande va derecho al campo que llena: lo que se ve en el C es la copia que hace falta y ninguna más.
+fn TestUnValorGrandeVaDerechoASuCampo() {
+    let body = BodyOf(CodeOf("pareja_de_tablas"), "_Vacia(void)");
+    test.Check(body.Contains(".f0=l0;") and body.Contains(".f1=l0;") and not body.Contains("l1=l0"), body);
+}
+
+fn Count(s: view String, part: view String) -> I64 {
+    return s.Split(part).Len() - 1;
+}
+
+// Una letra se lee sin mirar otra vez si cabe cuando la comparación con la longitud ya lo ha dicho (issue 41).
+fn TestUnaLetraYaMiradaSeLeeDerecha() {
+    let code = CodeOf("letra_ya_mirada");
+    // Cuántas lecturas van derechas y cuántas miran.
+    for x in ["Primera 1 0", "Repetidas 2 0", "Hasta 1 0", "Pares 2 0", "Otro 2 0", "Siguiente 0 1", "Movida 0 1", "Come 0 1", "Debajo 0 2"] {
+        let w = x.Split(" ");
+        let body = BodyOf(code, "_{w[0]}(nx_str");
+        AssertEq("{w[0]} {Count(body, "(unsigned char)t")} {Count(body, "ByteAt(") + Count(body, "nx_text_byte_at(")}", x);
+    }
+}

@@ -1,0 +1,37 @@
+// Tablas y listas de región con operaciones al azar. El mismo programa por filas, por columnas y sobre la lista corriente, en los dos motores, tiene que
+// escribir lo mismo.
+//
+// `NEXO_TABLAS=200` hace más; `NEXO_SEMILLA` empieza por otra.
+use package.ayuda;
+use package.generadores.tablas;
+use std.test;
+
+fn One(seed: view I64, tmp: view String) -> String {
+    var want: Option<ayuda.Ended> = None;
+    for way in ["lista", "filas", "columnas", "region"] {
+        let file = ayuda.Put(tmp, "{way}{seed}.n", tablas.Program(seed, way));
+        let exe = "{tmp}/{way}{seed}.exe";
+        let run = ayuda.Ran(ayuda.Order(["run", file]));
+        let all = want.Or(run);
+        if run.Code != 0 or run != all {
+            return "{file} interpretado:\n{run}\n--- la lista da:\n{all}";
+        }
+        let made = ayuda.Ran(ayuda.Order(["build", file, "-o", exe]));
+        let native = if made.Code == 0 then ayuda.Ran(ayuda.Program(exe, [])) else made;
+        if native != all {
+            return "{file} compilado:\n{native}\n--- la lista da:\n{all}";
+        }
+        ayuda.Remove(exe);
+        want = Some(all);
+    }
+    return "";
+}
+
+@test(timeout: 900)
+fn TestDeTodasLasFormasSaleLoMismo() {
+    let first = ayuda.Number("NEXO_SEMILLA", 1);
+    let count = ayuda.Number("NEXO_TABLAS", 24);
+    let tmp = test.TempDir();
+    let wrong = ayuda.Wrong(count, fn [copy first, copy tmp](k: view I64) -> String { return One(first + k, tmp); });
+    ayuda.NoneWrong(wrong, count);
+}

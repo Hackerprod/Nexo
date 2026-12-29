@@ -1,0 +1,349 @@
+// Programas al azar, siempre bien tipados: el comprobador los acepta y el intérprete y el ejecutable hacen lo mismo, sin optimizar y optimizado. Y
+// programas del corpus estropeados al azar: el comprobador nunca se cae, y lo que acepte se comporta igual en los dos.
+//
+// `NEXO_FUZZ=N` cambia cuántos, `NEXO_SEMILLA=N` por dónde empieza. Con `NEXO_CC` apuntando a un guion que añada `-fsanitize=address,undefined` se vigila
+// además la memoria. Con `NEXO_SOLO_INTERPRETE=1` no se construye ningún ejecutable, y caben muchos más. Con `NEXO_OTRO` apuntando a otro `nexo`, su
+// intérprete tiene que dar lo mismo.
+use package.ayuda;
+use package.ayuda.Ended;
+use package.generadores.{NewRng, Rng, prestamos, tipos};
+use std.atomic;
+use std.env;
+use std.process;
+use std.test;
+use std.text;
+
+// ---- Estropear ----
+
+fn Kind(b: view U8) -> I64 {
+    if b == 95 or b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122 or b >= 128 {
+        return 1;
+    }
+    return if b == 32 or b == 10 or b == 13 or b == 9 then 2 else 3;
+}
+
+// Parte un programa en trozos que se pueden barajar.
+fn Parts(s: view String) -> List<String> {
+    var out: List<String> = [];
+    var start = 0;
+    let bytes = s.ToBytes();
+    for i in 1..<bytes.Len() {
+        if Kind(bytes[i]) != Kind(bytes[i - 1]) or Kind(bytes[i]) == 3 {
+            edit out.Push((s.SliceBytes(start, i)).Or(""));
+            start = i;
+        }
+    }
+    edit out.Push((s.SliceBytes(start, bytes.Len())).Or(""));
+    return out;
+}
+
+// Mover una línea entera de sitio: así salen los usos fuera de orden.
+fn Moved(r: edit Rng, s: view String) -> String {
+    var l = s.Split(";");
+    let a = edit r.Below(l.Len());
+    let b = edit r.Below(l.Len());
+    let x = l[a];
+    if edit r.Chance(50) {
+        l[a] = l[b];
+        l[b] = x;
+    } else {
+        edit l.Insert(b, x);
+    }
+    return text.Join(l, ";");
+}
+
+fn Spoil(r: edit Rng, s: view String) -> String {
+    let odd = ["edit", "move", "view", "", "1", "[]", "{{", "}}", "(", ")", "return", "self", "T", "0..<3", "?", "\"{{", "None", "comptime", "Drop"];
+    var p = Parts(s);
+    for _ in 0..<1 + (edit r.Below(3)) {
+        var solid: List<I64> = [];
+        for i in 0..<p.Len() {
+            if not p[i].Trim().IsEmpty() {
+                edit solid.Push(i);
+            }
+        }
+        if solid.IsEmpty() {
+            break;
+        }
+        let a = edit r.Pick(solid);
+        let b = edit r.Pick(solid);
+        let x = p[b];
+        let how = edit r.Below(7);
+        if how == 0 {
+            Drop(edit p.RemoveAt(a));
+        } else if how == 1 {
+            edit p.Insert(a, x);
+        } else if how == 2 {
+            p[b] = p[a];
+            p[a] = x;
+        } else if how < 5 {
+            p[a] = x;
+        } else if how == 5 {
+            p[a] = edit r.Pick(odd);
+        } else {
+            p = Parts(Moved(edit r, text.Join(p, "")));
+        }
+    }
+    return text.Join(p, "");
+}
+
+// ---- Ejecutar ----
+
+// Con ASan, la pila del programa le parece rara y lo avisa; no es un fallo.
+fn Quiet(r: view Ended) -> Ended {
+    var err = "";
+    for l in r.Err.Split("\n") {
+        if not (l.Contains("WARNING: ASan is ignoring") or l.Contains("False positive error") or l.Contains("For details see")) {
+            edit err.Append("{l}\n");
+        }
+    }
+    return Ended(r.Code, r.Out, err.RemoveSuffix("\n"));
+}
+
+fn Run(c: view process.Command) -> Option<Ended> {
+    return match ayuda.Limited(c, 5000) {
+        Some(r) => {
+            value: Some(Quiet(r));
+        },
+        None => {
+            value: None;
+        }
+    };
+}
+
+// El que falla es `nexo`, y no el programa.
+fn Crashed(r: view Ended) -> Bool {
+    return r.Code < 0 or r.Code == 70 or r.Err.Contains(" nexo/") or r.Err.Contains(" package/");
+}
+
+fn Shown(r: view Ended) -> String {
+    return "{r.Code} {ayuda.Short(r.Err, 3000)}";
+}
+
+fn Different(a: view Ended, b: view Ended) -> String {
+    if a.Out == b.Out {
+        return "salidas iguales";
+    }
+    let x = a.Out.Lines();
+    let y = b.Out.Lines();
+    var k = 0;
+    while k < x.Len() and k < y.Len() and x[k] == y[k] {
+        k += 1;
+    }
+    return "distintas desde la línea {k + 1}: {x.Get(k)} / {y.Get(k)}";
+}
+
+// `why` vacío, si va bien; `good`, si el programa además acaba bien.
+struct Outcome {
+    why: String;
+    good: Bool;
+}
+
+fn Bad(why: view String) -> Outcome {
+    return Outcome(why, false);
+}
+
+fn Skipped() -> Outcome {
+    return Outcome("", false);
+}
+
+// El mismo programa con `nexo run` y como ejecutable, de cada una de esas formas.
+fn Both(src: view String, tmp: view String, seed: view I64, modes: view List<String>) -> Outcome {
+    let file = ayuda.Put(tmp, "{seed}.n", src);
+    let order = ayuda.Order(["run", file]);
+    let a = match Run(order) {
+        Some(a) => {
+            value: a;
+        },
+        None => {
+            return Skipped();
+        }
+    };
+    if Crashed(a) {
+        return Bad("el intérprete se cae: {Shown(a)}");
+    }
+    // Cada motor tiene su pila: lo escrito antes de agotarla no tiene por qué ser lo mismo.
+    if a.Err.Contains("se agotó la pila de llamadas") {
+        return Skipped();
+    }
+    let ran = Outcome("", a.Code == 0);
+    match env.Get("NEXO_OTRO") {
+        Some(other) => {
+            let b = Run(ayuda.Program(other, ["run", file]));
+            if b != Some(a) and Run(order) == Some(a) {
+                return Bad("intérprete {Shown(a)}\notro {b}");
+            }
+        },
+        None => {}
+    }
+    // Solo con el intérprete caben muchas más semillas en el mismo rato.
+    if env.Get("NEXO_SOLO_INTERPRETE").IsSome() {
+        return ran;
+    }
+    let exe = "{tmp}/{seed}.exe";
+    for how in modes {
+        // Sin optimizar, la mitad en varias partes, como un programa grande; en la otra mitad, el ejecutable comprueba además lo que
+        // `nexo check --costs` dice de cada instrucción.
+        let audited = how == "--debug" and seed % 2 == 0;
+        var c = if audited then ayuda.Order(["interno", "auditado", file, exe]) else ayuda.Order(["build", file, "-o", exe, how]);
+        edit c.Env("NEXO_INTERNO", "1");
+        edit c.Env("NEXO_UNIT", "2000");
+        edit c.Env("NEXO_CACHE", "no");
+        let made = ayuda.Ran(c);
+        if made.Code != 0 {
+            return Bad("no se construye con {how}: {ayuda.Short("{made.Out}{made.Err}", 2000)}");
+        }
+        let b = match Run(ayuda.Program(exe, [])) {
+            Some(b) => {
+                value: b;
+            },
+            None => {
+                return Bad("el ejecutable no acaba");
+            }
+        };
+        if a != b {
+            // Uno estropeado puede depender del reloj, como lo que cabe en un tiempo límite: ni el intérprete repite lo que dio.
+            if Run(order) != Some(a) {
+                return Skipped();
+            }
+            return Bad("{how}{if audited then " auditado" else ""}: intérprete {Shown(a)}\nejecutable {Shown(b)}\n{Different(a, b)}");
+        }
+    }
+    ayuda.Remove(exe);
+    return ran;
+}
+
+// ---- Las pruebas ----
+
+fn First() -> I64 {
+    return ayuda.Number("NEXO_SEMILLA", 1);
+}
+
+// Lo que dice el comprobador: nada, si lo acepta; `!` y por qué, si se cae.
+fn Refused(file: view String) -> List<String> {
+    return match ayuda.Limited(ayuda.Order(["check", file, "--json"]), 60000) {
+        Some(r) => {
+            value: if r.Code == 0 then [] else if r.Code == 1 then ayuda.ToldIn(r.Out).Map(fn(e: view) { return "{e.Code} {e.Text}"; }) else ["! {Shown(r)}"];
+        },
+        None => {
+            value: ["! no acaba"];
+        }
+    };
+}
+
+@test(timeout: 3600, memory: 8000)
+fn TestLosProgramasAlAzarCoinciden() {
+    let count = ayuda.Number("NEXO_FUZZ", 60);
+    let first = First();
+    let tmp = test.TempDir();
+    let good = atomic.New(0);
+    let wrong = ayuda.Wrong(count, fn [copy first, copy tmp, copy good](k: view I64) -> String {
+        let seed = first + k;
+        let file = ayuda.Put(tmp, "{seed}.n", tipos.Program(seed));
+        let said = Refused(file);
+        if not said.IsEmpty() {
+            return "generado {seed}: se rechaza: {said}";
+        }
+        // Se ejecuta con la forma de `nexo fmt`, que a la segunda no cambia nada.
+        let made = ayuda.Ran(ayuda.Order(["fmt", file]));
+        if made.Code != 0 or ayuda.Ran(ayuda.Order(["fmt", "--check", file])).Code != 0 {
+            return "generado {seed}: `fmt` no sabe escribirlo, o lo cambia dos veces: {made}";
+        }
+        let r = Both(ayuda.Read(file), tmp, seed, ["--debug", "--no-hot"]);
+        if r.good {
+            Drop(good.FetchAdd(1));
+        }
+        return if r.why.IsEmpty() then "" else "generado {seed}: {r.why}";
+    });
+    Print("{count} programas, {good.Load()} terminan bien");
+    ayuda.NoneWrong(wrong, count);
+}
+
+fn Corpus() -> List<String> {
+    var out: List<String> = [];
+    for dir in ["../contrato/valido", "../contrato/invalido", "programas"] {
+        for n in ayuda.Listed(dir) {
+            if n.EndsWith(".n") {
+                let s = ayuda.Read("{dir}/{n}");
+                if s.ByteLen() < 4000 and not s.Contains("@link") {
+                    edit out.Push(s);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// Lo que toca archivos, red o la hora no se ejecuta.
+fn Touches(src: view String) -> Bool {
+    for m in ["std.fs", "std.net", "std.http", "std.time", "std.random", "std.process", "std.env"] {
+        if src.Contains(m) {
+            return true;
+        }
+    }
+    return false;
+}
+
+@test(timeout: 3600, memory: 8000)
+fn TestLosEstropeadosNoLoTumban() {
+    let count = ayuda.Number("NEXO_FUZZ", 400);
+    let first = First();
+    let tmp = test.TempDir();
+    let corpus = Corpus();
+    let good = atomic.New(0);
+    let wrong = ayuda.Wrong(count, fn [copy first, copy tmp, copy corpus, copy good](k: view I64) -> String {
+        let seed = first + k;
+        var r = NewRng(seed, 19088743);
+        let whole = if edit r.Chance(40) then tipos.Program(seed) else edit r.Pick(corpus);
+        let src = Spoil(edit r, whole);
+        let said = Refused(ayuda.Put(tmp, "{seed}.n", src));
+        if not said.IsEmpty() {
+            return if said[0].StartsWith("!") then "estropeado {seed}: el comprobador se cae: {said[0]}\n{src}" else "";
+        }
+        if Touches(src) {
+            return "";
+        }
+        let o = Both(src, tmp, seed, ["--debug"]);
+        if o.good {
+            Drop(good.FetchAdd(1));
+        }
+        return if o.why.IsEmpty() then "" else "estropeado {seed}: {o.why}\n{src}";
+    });
+    Print("{count} programas, {good.Load()} terminan bien");
+    ayuda.NoneWrong(wrong, count);
+}
+
+// Lo que el comprobador acepta no deja ningún préstamo suelto. Con `NEXO_CC` vigilando la memoria, además se ve.
+@test(timeout: 3600, memory: 8000)
+fn TestNadaPrestadoSobreviveASuDuenyo() {
+    let count = ayuda.Number("NEXO_FUZZ", 24);
+    let first = First();
+    let tmp = test.TempDir();
+    let accepted = atomic.New(0);
+    let lent = ayuda.TextOf("fuzz", "prestamos");
+    let wrong = ayuda.Wrong(count, fn [copy first, copy tmp, copy accepted, copy lent](k: view I64) -> String {
+        let seed = first + k;
+        // De cada tanda, los que se aceptan van juntos en un programa: construirlo es lo que más tarda.
+        var all = lent;
+        var calls = "";
+        for n in seed * 60..<seed * 60 + 60 {
+            let case = prestamos.Case(n);
+            let call = prestamos.Call(n, case.StartsWith("async"));
+            let one = "{lent}{case}fn Main() {{\n{call}}}\n";
+            let said = Refused(ayuda.Put(tmp, "{seed}.n", one));
+            if said.IsEmpty() {
+                Drop(accepted.FetchAdd(1));
+                edit all.Append(case);
+                edit calls.Append(call);
+            } else if not ["NX-E1104", "NX-E1105", "NX-E1204", "NX-E1205", "NX-E1318", "NX-E0202"].Contains(ayuda.SplitAt(said[0], " ")[0]) {
+                // Solo se rechaza por lo prestado o por lo ya entregado: lo demás es un fallo del generador, o del comprobador.
+                return "caso {n}: {said[0]}\n{one}";
+            }
+        }
+        let r = Both("{all}fn Main() {{\n{calls}}}\n", tmp, seed, ["--debug"]);
+        return if r.why.IsEmpty() then "" else "préstamos {seed}: {r.why}";
+    });
+    Print("se aceptan {accepted.Load()} de {count * 60}");
+    ayuda.NoneWrong(wrong, count);
+    test.Check(accepted.Load() * 12 > count * 60, "el generador ya no prueba nada");
+}
