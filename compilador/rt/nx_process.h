@@ -1,9 +1,9 @@
 /* Otros programas, para el ejecutable nativo: lanzarlos, esperar a que acaben y leer lo que escriben. Lo demás, en std/process.n.
- * src/process.rs hace lo mismo en Rust. Va detrás de nx_std.h y solo entra en los programas que usan std.process. */
+ * Va detrás de nx_std.h y solo entra en los programas que usan std.process. */
 #if (defined(NX_USE_drop_RawProcess) || defined(NX_USE_process_own)) && !defined(NX_PROCESS_H)
 #define NX_PROCESS_H
 
-/* Cómo empieza cada una: la hereda, vacía, o (las dos de salida) la lee quien lo lanzó. */
+/* Cómo empieza cada una: la hereda, vacía, o al otro lado está quien lo lanzó. */
 enum { NX_KEEP = 0, NX_EMPTY = 1, NX_CATCH = 2 };
 enum { NX_STILL = 1, NX_QUIET = 3 };
 #define NX_PROCESS_CHUNK 65536
@@ -13,24 +13,38 @@ static inline int64_t nx_words(const nx_u8s *s) { int64_t n = 0; for (int64_t i 
 
 /* Hasta cuándo se espera, y los milisegundos que quedan. Negativo: sin límite. */
 static inline int64_t nx_until(int64_t ms) { return ms < 0 ? -1 : nx_clock() + (ms < 1000000000 ? ms : 1000000000) * 1000000; }
+/* Lo que falta por darle a su entrada. Se le da lo que quepa sin esperar, y el resto mientras se lee lo que escribe o se espera a que acabe. */
+typedef struct { uint8_t *p; int64_t n, at, room; bool last; } NxGiven;
+static inline void nx_given_add(NxGiven *g, const uint8_t *p, int64_t n) {
+    if (g->at) { memmove(g->p, g->p + g->at, (size_t)(g->n - g->at)); g->n -= g->at; g->at = 0; }
+    if (g->n + n > g->room) {
+        g->room = (g->n + n) * 2;
+        uint8_t *more = (uint8_t *)nx_alloc((size_t)g->room);
+        if (g->n) memcpy(more, g->p, (size_t)g->n);
+        nx_free(g->p);
+        g->p = more;
+    }
+    if (n) memcpy(g->p + g->n, p, (size_t)n);
+    g->n += n;
+}
 static inline int64_t nx_left(int64_t until) { int64_t n = until < 0 ? 0 : (until - nx_clock() + 999999) / 1000000; return until < 0 ? -1 : n > 0 ? n : 0; }
 
 #ifdef _WIN32
 #include <wchar.h>
 typedef struct { HANDLE h; OVERLAPPED ov; bool asked; uint8_t got[NX_PROCESS_CHUNK]; } NxPipe;
-typedef struct { HANDLE h; DWORD id; NxPipe *from[2]; } NxProcess;
+typedef struct { HANDLE h; DWORD id; NxPipe *from[2], *to; NxGiven given; } NxProcess;
 
 /* Una pareja: la de aquí se puede esperar junto con otra, y eso solo lo hacen las que tienen nombre. */
-static inline bool nx_pipe_make(NxPipe **mine, HANDLE *theirs) {
+static inline bool nx_pipe_make(NxPipe **mine, HANDLE *theirs, bool input) {
     static int64_t made;
     wchar_t name[96];
     swprintf(name, 96, L"\\\\.\\pipe\\nexo-%lu-%lld", (unsigned long)GetCurrentProcessId(), (long long)NX_ADD(&made, 1));
     NxPipe *p = (NxPipe *)nx_get_zero(sizeof *p);
     if (!p) nx_oom();
     SECURITY_ATTRIBUTES open = { sizeof open, NULL, TRUE };
-    p->h = CreateNamedPipeW(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT, 1, NX_PROCESS_CHUNK, NX_PROCESS_CHUNK, 0, NULL);
+    p->h = CreateNamedPipeW(name, (input ? PIPE_ACCESS_OUTBOUND : PIPE_ACCESS_INBOUND) | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT, 1, NX_PROCESS_CHUNK, NX_PROCESS_CHUNK, 0, NULL);
     p->ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    *theirs = p->h == INVALID_HANDLE_VALUE || !p->ov.hEvent ? INVALID_HANDLE_VALUE : CreateFileW(name, GENERIC_WRITE, 0, &open, OPEN_EXISTING, 0, NULL);
+    *theirs = p->h == INVALID_HANDLE_VALUE || !p->ov.hEvent ? INVALID_HANDLE_VALUE : CreateFileW(name, input ? GENERIC_READ : GENERIC_WRITE, 0, &open, OPEN_EXISTING, 0, NULL);
     *mine = p;
     return *theirs != INVALID_HANDLE_VALUE;
 }
@@ -44,6 +58,31 @@ static inline void nx_pipe_shut(NxPipe **at) {
     nx_free(p);
     *at = NULL;
     SetLastError(failed);
+}
+/* Manda un trozo de lo que falta, si el anterior ya se fue, y cierra detrás del último. `got` lleva el que se está mandando. */
+static inline void nx_process_push(NxProcess *p) {
+    NxGiven *g = &p->given;
+    while (p->to) {
+        NxPipe *x = p->to;
+        DWORD sent = 0;
+        if (x->asked) {
+            if (!GetOverlappedResult(x->h, &x->ov, &sent, FALSE)) {
+                if (GetLastError() == ERROR_IO_INCOMPLETE) return;
+                x->asked = false;
+                nx_pipe_shut(&p->to);
+                break;
+            }
+            x->asked = false;
+        }
+        if (g->at == g->n) { if (g->last) nx_pipe_shut(&p->to); return; }
+        DWORD part = g->n - g->at < 4096 ? (DWORD)(g->n - g->at) : 4096;
+        memcpy(x->got, g->p + g->at, part);
+        g->at += part;
+        ResetEvent(x->ov.hEvent);
+        if (!WriteFile(x->h, x->got, part, NULL, &x->ov) && GetLastError() != ERROR_IO_PENDING) { nx_pipe_shut(&p->to); break; }
+        x->asked = true;
+    }
+    g->at = g->n;
 }
 /* Los argumentos, en la línea que cada programa vuelve a partir: comillas alrededor, y las barras que van delante de una, dobles. */
 static inline wchar_t *nx_command_line(const nx_u8s *words) {
@@ -109,7 +148,7 @@ static inline int64_t nx_process_begin(NxProcess *p, const nx_u8s *words, const 
     static const DWORD std[3] = { (DWORD)-10, (DWORD)-11, (DWORD)-12 };
     bool good = true;
     for (int i = 0; i < 3 && good; i++) {
-        if (how[i] == NX_CATCH && i) good = nx_pipe_make(&p->from[i - 1], &give[i]);
+        if (how[i] == NX_CATCH) good = nx_pipe_make(i ? &p->from[i - 1] : &p->to, &give[i], !i);
         else { give[i] = how[i] == NX_KEEP ? nx_shared_std(std[i]) : nx_nothing(i ? GENERIC_WRITE : GENERIC_READ); good = give[i] != INVALID_HANDLE_VALUE; }
     }
     int64_t failed = good ? 0 : nx_os_error();
@@ -141,12 +180,18 @@ static inline int64_t nx_process_begin(NxProcess *p, const nx_u8s *words, const 
     for (int i = 0; i < 3; i++) if (give[i] != INVALID_HANDLE_VALUE) CloseHandle(give[i]);
     return failed;
 }
-static inline void nx_process_leave(NxProcess *p) { for (int i = 0; i < 2; i++) nx_pipe_shut(&p->from[i]); if (p->h) CloseHandle(p->h); nx_free(p); }
+static inline void nx_process_leave(NxProcess *p) { nx_pipe_shut(&p->to); for (int i = 0; i < 2; i++) nx_pipe_shut(&p->from[i]); if (p->h) CloseHandle(p->h); nx_free(p->given.p); nx_free(p); }
 static inline int64_t nx_process_number(const NxProcess *p) { return (int64_t)p->id; }
 static inline int64_t nx_process_ended(NxProcess *p, int64_t ms, int64_t *status) {
-    DWORD code = 0;
-    /* 0xFFFFFFFF es «sin límite». */
-    DWORD r = WaitForSingleObject(p->h, ms < 0 ? INFINITE : ms < 0x7FFFFFFF ? (DWORD)ms : 0x7FFFFFFF);
+    DWORD code = 0, r;
+    int64_t until = nx_until(ms);
+    for (;;) {
+        nx_process_push(p);
+        HANDLE wait[2] = { p->h, p->to && p->to->asked ? p->to->ov.hEvent : NULL };
+        int64_t left = nx_left(until);
+        r = WaitForMultipleObjects(wait[1] ? 2 : 1, wait, FALSE, left < 0 ? INFINITE : (DWORD)left);
+        if (r != WAIT_OBJECT_0 + 1) break;
+    }
     if (r == WAIT_TIMEOUT) return NX_STILL;
     if (r != WAIT_OBJECT_0 || !GetExitCodeProcess(p->h, &code)) return NX_OTHER_FILE;
     *status = (int64_t)code;
@@ -159,8 +204,9 @@ static inline int64_t nx_process_cut(NxProcess *p) {
 static inline int64_t nx_process_take(NxProcess *p, int64_t ms, nx_u8s *out) {
     int64_t until = nx_until(ms);
     for (;;) {
-        HANDLE wait[2];
-        int who[2], n = 0;
+        HANDLE wait[3];
+        int who[3], n = 0;
+        nx_process_push(p);
         for (int i = 0; i < 2; i++) {
             NxPipe *x = p->from[i];
             if (!x) continue;
@@ -173,11 +219,13 @@ static inline int64_t nx_process_take(NxProcess *p, int64_t ms, nx_u8s *out) {
             who[n++] = i;
         }
         if (!n) return 0;
+        if (p->to && p->to->asked) { wait[n] = p->to->ov.hEvent; who[n++] = 2; }
         int64_t left = nx_left(until);
         DWORD r = WaitForMultipleObjects((DWORD)n, wait, FALSE, left < 0 ? INFINITE : (DWORD)left), got = 0;
         if (r == WAIT_TIMEOUT) return NX_QUIET;
         if (r >= WAIT_OBJECT_0 + (DWORD)n) return NX_OTHER_FILE;
         int i = who[r - WAIT_OBJECT_0];
+        if (i == 2) continue;
         NxPipe *x = p->from[i];
         bool good = GetOverlappedResult(x->h, &x->ov, &got, TRUE);
         x->asked = false;
@@ -201,7 +249,7 @@ static inline int64_t nx_process_own(void) { return (int64_t)GetCurrentProcessId
 extern char **environ;
 #define NX_ENVIRON environ
 #endif
-typedef struct { pid_t id; int from[2]; bool ended; int64_t status; } NxProcess;
+typedef struct { pid_t id; int from[2], to; bool ended; int64_t status; NxGiven given; } NxProcess;
 
 /* `NOMBRE=`: cuánto ocupa el nombre con su igual. */
 static inline size_t nx_named(const char *v) { const char *e = strchr(v + (*v != 0), '='); return e ? (size_t)(e - v) + 1 : strlen(v); }
@@ -212,6 +260,18 @@ static inline bool nx_pipe_make(int two[2]) {
     return true;
 }
 static inline void nx_shut(int *h) { if (*h >= 0) { int e = errno; close(*h); errno = e; } *h = -1; }
+/* Lo que quepa en su entrada, sin esperar, y la cierra detrás de lo último. Si ya no la lee nadie, lo que falta no hace falta. */
+static inline void nx_process_push(NxProcess *p) {
+    NxGiven *g = &p->given;
+    while (p->to >= 0 && g->at < g->n) {
+        ssize_t k = write(p->to, g->p + g->at, (size_t)(g->n - g->at));
+        if (k >= 0) { g->at += k; continue; }
+        if (errno == EINTR) continue;
+        if (errno == EAGAIN || errno == EWOULDBLOCK) return;
+        nx_shut(&p->to);
+    }
+    if (p->to < 0) g->at = g->n; else if (g->last) nx_shut(&p->to);
+}
 /* En el hijo, hasta `execvp`: solo lo que se puede hacer con los demás hilos parados a medias. */
 static void nx_process_become(char **words, char **vars, const char *dir, const int64_t how[3], const int give[3], int tell) {
     for (int i = 0; i < 3; i++) {
@@ -234,10 +294,15 @@ failed:;
 }
 static inline int64_t nx_process_begin(NxProcess *p, const nx_u8s *words, const nx_u8s *vars, const nx_u8s *dir, const int64_t how[3]) {
     int give[3] = { -1, -1, -1 }, tell[2], e = 0;
-    p->from[0] = p->from[1] = -1;
+    p->from[0] = p->from[1] = p->to = -1;
     if (!nx_pipe_make(tell)) return nx_os_error();
     bool good = true;
-    for (int i = 1; i < 3 && good; i++) if (how[i] == NX_CATCH) { int two[2]; good = nx_pipe_make(two); p->from[i - 1] = two[0]; give[i] = two[1]; }
+    for (int i = 0; i < 3 && good; i++) if (how[i] == NX_CATCH) {
+        int two[2];
+        good = nx_pipe_make(two);
+        give[i] = two[i > 0];
+        if (i) p->from[i - 1] = two[0]; else { p->to = two[1]; if (good) fcntl(p->to, F_SETFL, O_NONBLOCK); }
+    }
     int64_t count = nx_words(words), own = nx_words(vars), n = 0, was = 0;
     while (NX_ENVIRON && NX_ENVIRON[was]) was++;
     char **list = (char **)nx_alloc((size_t)(count + own + was + 2) * sizeof *list), **all = list + count + 1;
@@ -259,8 +324,7 @@ static inline int64_t nx_process_begin(NxProcess *p, const nx_u8s *words, const 
     nx_free(list);
     nx_free(folder);
     nx_shut(&tell[1]);
-    nx_shut(&give[1]);
-    nx_shut(&give[2]);
+    for (int i = 0; i < 3; i++) nx_shut(&give[i]);
     if (!failed) {
         ssize_t got;
         do got = read(tell[0], &e, sizeof e); while (got < 0 && errno == EINTR);
@@ -277,11 +341,15 @@ static inline int64_t nx_process_begin(NxProcess *p, const nx_u8s *words, const 
 static inline int64_t nx_process_ended(NxProcess *p, int64_t ms, int64_t *status) {
     int64_t until = ms < 0 ? 0 : nx_clock() + (ms < INT64_MAX / 2000000 ? ms : INT64_MAX / 2000000) * 1000000;
     while (!p->ended) {
+        nx_process_push(p);
+        /* Con algo por darle no se puede esperar solo a que acabe. */
+        if (ms < 0 && p->to >= 0 && p->given.at < p->given.n) { struct pollfd one = { p->to, POLLOUT, 0 }; poll(&one, 1, 100); }
         int s = 0;
-        pid_t r = waitpid(p->id, &s, ms < 0 ? 0 : WNOHANG);
+        pid_t r = waitpid(p->id, &s, ms < 0 && p->given.at == p->given.n ? 0 : WNOHANG);
         if (r < 0 && errno == EINTR) continue;
         if (r < 0) return NX_OTHER_FILE;
         if (r == p->id) { p->ended = true; p->status = WIFEXITED(s) ? WEXITSTATUS(s) : -(int64_t)WTERMSIG(s); break; }
+        if (ms < 0) continue;
         if (nx_clock() >= until) return NX_STILL;
         struct timespec nap = { 0, 1000000 };
         nanosleep(&nap, NULL);
@@ -291,9 +359,11 @@ static inline int64_t nx_process_ended(NxProcess *p, int64_t ms, int64_t *status
 }
 static inline void nx_process_leave(NxProcess *p) {
     int64_t s;
+    nx_shut(&p->to);
     nx_shut(&p->from[0]);
     nx_shut(&p->from[1]);
     if (p->id > 0) nx_process_ended(p, 0, &s);
+    nx_free(p->given.p);
     nx_free(p);
 }
 static inline int64_t nx_process_number(const NxProcess *p) { return (int64_t)p->id; }
@@ -302,8 +372,9 @@ static inline int64_t nx_process_take(NxProcess *p, int64_t ms, nx_u8s *out) {
     int64_t until = nx_until(ms);
     while (p->from[0] >= 0 || p->from[1] >= 0) {
         /* Una que ya se cerró lleva -1, y no se mira. */
-        struct pollfd all[2] = { { p->from[0], POLLIN, 0 }, { p->from[1], POLLIN, 0 } };
-        int some = poll(all, 2, (int)nx_left(until));
+        nx_process_push(p);
+        struct pollfd all[3] = { { p->from[0], POLLIN, 0 }, { p->from[1], POLLIN, 0 }, { p->given.at < p->given.n ? p->to : -1, POLLOUT, 0 } };
+        int some = poll(all, 3, (int)nx_left(until));
         if (some < 0) { if (errno == EINTR) continue; return nx_os_error(); }
         if (!some && nx_left(until) == 0) return NX_QUIET;
         for (int i = 0; i < 2; i++) {
@@ -361,6 +432,15 @@ static inline int64_t nx_process_read(const nx_res *r, int64_t ms, nx_u8s *out) 
     int64_t which = nx_process_take((NxProcess *)(intptr_t)r->id, ms, out);
     nx_hot_back();
     return which;
+}
+/* Lo deja en su entrada; con `last`, no hay más. */
+static inline int64_t nx_process_write(const nx_res *r, nx_part text, nx_bool last) {
+    if (!r->id) return NX_CLOSED;
+    NxProcess *p = (NxProcess *)(intptr_t)r->id;
+    nx_given_add(&p->given, text.p, text.n);
+    p->given.last |= last;
+    nx_process_push(p);
+    return 0;
 }
 static inline int64_t nx_process_stop(const nx_res *r) { return r->id ? nx_process_cut((NxProcess *)(intptr_t)r->id) : NX_CLOSED; }
 

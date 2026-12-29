@@ -1,4 +1,4 @@
-// Los tokens y el árbol en texto, para comparar los dos compiladores: el mismo que `tests/autoalojamiento/volcado.rs`.
+// Los tokens y el árbol en texto: con eso ve la recarga si algo ha cambiado (`hot.n`), y se comparan dos versiones del compilador.
 use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, Block, Bound, CallBound, Closure, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Members, Param, PatKind, Pattern, Provenance, Span, Stmt, StmtKind, StrPart, TestSpec, Type, TypeKind, With};
 use super.diag.Diag;
 use super.lex.{Part, Tok, Token};

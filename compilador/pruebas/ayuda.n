@@ -1,0 +1,343 @@
+// Lo que comparten las pruebas. Prueban el `nexo` que las está ejecutando, o el que diga `NEXO_PRUEBA`, como quien lo usa: por sus órdenes.
+//
+// Las carpetas parten de `pruebas/`, que es desde donde corre cada prueba.
+use std.atomic;
+use std.env;
+use std.fs;
+use std.parse;
+use std.process;
+use std.task;
+use std.test;
+use std.text;
+
+// Cómo acabó un programa y lo que escribió, sin los `\r` de Windows.
+@derive(Format, PartialEq)
+pub struct Ended {
+    pub Code: I64;
+    pub Out: String;
+    pub Err: String;
+}
+
+pub fn Nexo() -> String with unrestricted {
+    return match env.Get("NEXO_PRUEBA") {
+        Some(p) => {
+            value: p;
+        },
+        None => {
+            value: Shown(test.Value(env.Program()));
+        }
+    };
+}
+
+fn Shown(p: view fs.Path) -> String {
+    return (p.ToText()).Or("");
+}
+
+// La ruta entera de algo de `compilador/`.
+pub fn Here(path: view String) -> String with unrestricted {
+    let root = Shown(test.Value(fs.RealPath(".."))).Replace("\\", "/");
+    return if path.IsEmpty() then root else "{root}/{path}";
+}
+
+// Un número de una variable de entorno, o el de siempre.
+pub fn Number(name: view String, usual: view I64) -> I64 with unrestricted {
+    return match env.Get(name) {
+        Some(t) => {
+            value: (parse.I64(t)).Or(usual);
+        },
+        None => {
+            value: usual;
+        }
+    };
+}
+
+// Lo que se quita de `s` a partir de `limit` bytes.
+pub fn Short(s: view String, limit: view I64) -> String with no_block, no_suspend, no_io {
+    if s.ByteLen() <= limit {
+        return s;
+    }
+    var end = limit;
+    while not s.IsBoundary(end) {
+        end -= 1;
+    }
+    return "{(s.SliceBytes(0, end)).Or("")}…";
+}
+
+pub fn Read(path: view String) -> String with unrestricted {
+    return match fs.ReadText(path) {
+        Ok(t) => {
+            value: t.Replace("\r", "");
+        },
+        Err(e) => {
+            Fail("no puedo leer {path}: {e}");
+            value: "";
+        }
+    };
+}
+
+pub fn FolderOf(path: view String) -> String with no_block, no_suspend, no_io {
+    return match path.LastIndexOf("/") {
+        Some(at) => {
+            value: (path.SliceBytes(0, at)).Or("");
+        },
+        None => {
+            value: ".";
+        }
+    };
+}
+
+pub fn NameOf(path: view String) -> String with no_block, no_suspend, no_io {
+    return match path.LastIndexOf("/") {
+        Some(at) => {
+            value: (path.SliceBytes(at + 1, path.ByteLen())).Or("");
+        },
+        None => {
+            value: path;
+        }
+    };
+}
+
+// El nombre sin lo que va detrás del último punto.
+pub fn StemOf(path: view String) -> String with no_block, no_suspend, no_io {
+    let name = NameOf(path);
+    return match name.LastIndexOf(".") {
+        Some(at) => {
+            value: (name.SliceBytes(0, at)).Or("");
+        },
+        None => {
+            value: name;
+        }
+    };
+}
+
+// La misma ruta con otra terminación.
+pub fn With(path: view String, end: view String) -> String with no_block, no_suspend, no_io {
+    return "{FolderOf(path)}/{StemOf(path)}{end}";
+}
+
+pub fn MakeDir(path: view String) with unrestricted {
+    if not fs.IsDir(path) {
+        test.Value(fs.CreateDir(path));
+    }
+}
+
+// Escribe un archivo, con las carpetas que hagan falta, y da su ruta.
+pub fn Put(dir: view String, name: view String, content: view String) -> String with unrestricted {
+    let path = "{dir}/{name}";
+    MakeDir(FolderOf(path));
+    test.Value(fs.WriteText(path, content));
+    return path;
+}
+
+pub fn Remove(path: view String) with unrestricted {
+    if fs.IsDir(path) {
+        test.Value(fs.DeleteDir(path));
+    } else if fs.Exists(path) {
+        test.Value(fs.Delete(path));
+    }
+}
+
+// Lo que hay en una carpeta, en orden. Nada si no está.
+pub fn Listed(dir: view String) -> List<String> with unrestricted {
+    var out = (fs.ListDir(dir)).Or([]);
+    edit out.Sort();
+    return out;
+}
+
+pub fn Copy(from: view String, to: view String) with unrestricted {
+    if fs.IsDir(from) {
+        MakeDir(to);
+        for n in Listed(from) {
+            Copy("{from}/{n}", "{to}/{n}");
+        }
+    } else {
+        test.Value(fs.WriteBytes(to, test.Value(fs.ReadBytes(from))));
+    }
+}
+
+// Los programas de `textos/GRUPO.txt`: cada uno empieza en `=== nombre`.
+pub fn Texts(group: view String) -> Map<String, String> with unrestricted {
+    var out: Map<String, String> = NewMap();
+    for part in "\n{Read("textos/{group}.txt")}".Split("\n=== ") {
+        match part.IndexOf("\n") {
+            Some(at) => {
+                edit out.Set((part.SliceBytes(0, at)).Or(""), "{((part.SliceBytes(at + 1, part.ByteLen())).Or("")).RemoveSuffix("\n")}\n");
+            },
+            None => {}
+        }
+    }
+    return out;
+}
+
+pub fn TextOf(group: view String, name: view String) -> String with unrestricted {
+    let all = Texts(group);
+    if not all.Has(name) {
+        Fail("no hay `{name}` en textos/{group}.txt");
+    }
+    return (all.Get(name)).Or("");
+}
+
+// ---- Programas ----
+
+pub fn Clean(bytes: view Bytes) -> String with no_block, no_suspend, no_io {
+    return (bytes.ToText()).Or(Lossy(bytes)).Replace("\r", "");
+}
+
+// Lo que no es texto, con `\u{fffd}` en su sitio.
+fn Lossy(bytes: view Bytes) -> String {
+    var out = "";
+    var i = 0;
+    while i < bytes.Len() {
+        var n = 1;
+        while n <= 4 and i + n <= bytes.Len() {
+            match (bytes[i..<i + n]).ToText() {
+                Ok(t) => {
+                    edit out.Append(t);
+                    break;
+                },
+                Err(_) => {
+                    n += 1;
+                }
+            }
+        }
+        if n > 4 or i + n > bytes.Len() {
+            // Cada carácter cortado cuenta una vez, con los bytes que lleve de verdad.
+            edit out.Append("\u{FFFD}");
+            n = 1;
+        }
+        i += n;
+    }
+    return out;
+}
+
+// Una orden de `nexo`, sin nada en la entrada.
+pub fn Order(args: view List<String>) -> process.Command with unrestricted {
+    return Program(Nexo(), args);
+}
+
+pub fn Program(path: view String, args: view List<String>) -> process.Command with unrestricted {
+    var c = process.New(path);
+    edit c.Args(args);
+    edit c.NoInput();
+    return c;
+}
+
+pub fn Within(c: edit process.Command, dir: view String) with unrestricted {
+    edit c.In(test.Value(fs.Path.New(dir)));
+}
+
+pub fn Ran(c: view process.Command) -> Ended with unrestricted {
+    return match c.Output() {
+        Ok(o) => {
+            value: Ended(o.Code, Clean(o.Out), Clean(o.Err));
+        },
+        Err(e) => {
+            Fail("no se puede lanzar: {e}");
+            value: Ended(-1, "", "");
+        }
+    };
+}
+
+// `nexo` con esos argumentos, y desde esa carpeta.
+pub fn Said(dir: view String, args: view List<String>) -> Ended with unrestricted {
+    var c = Order(args);
+    Within(edit c, dir);
+    return Ran(c);
+}
+
+// Tiene que ir bien. Da lo que escribe.
+pub fn Good(dir: view String, args: view List<String>) -> String with unrestricted {
+    let r = Said(dir, args);
+    if r.Code != 0 {
+        Fail("nexo {text.Join(args, " ")}: {r.Code}\n{r.Out}{Short(r.Err, 3000)}");
+    }
+    return r.Out;
+}
+
+pub fn Exe(path: view String) -> String with no_block, no_suspend, no_io {
+    return if env.IsWindows() then "{path}.exe" else path;
+}
+
+// Construye `source` con esas opciones y da el ejecutable.
+pub fn Built(source: view String, to: view String, more: view List<String>) -> String with unrestricted {
+    let exe = Exe(to);
+    var args = ["build", source, "-o", exe];
+    edit args.Append(more);
+    Good(".", args);
+    return exe;
+}
+
+// Las dos formas de ejecutar un programa: `nexo run`, y su ejecutable, que se deja en `dir`. Cada una, el programa y lo que va delante de los argumentos.
+pub fn Engines(source: view String, dir: view String) -> List<List<String>> with unrestricted {
+    MakeDir(dir);
+    return [[Nexo(), "run", source], [Built(source, "{dir}/{StemOf(source)}", [])]];
+}
+
+pub fn Launch(engine: view List<String>, args: view List<String>) -> process.Command with unrestricted {
+    var all = engine[1..<engine.Len()].ToList();
+    edit all.Append(args);
+    return Program(engine[0], all);
+}
+
+// Las dos, con los mismos argumentos: tienen que coincidir.
+pub fn Both(engines: view List<List<String>>, args: view List<String>) -> Ended with unrestricted {
+    let first = Ran(Launch(engines[0], args));
+    for k in 1..<engines.Len() {
+        let other = Ran(Launch(engines[k], args));
+        if other != first {
+            Fail("con {args}, no coinciden:\n{first}\n{other}");
+        }
+    }
+    return first;
+}
+
+// ---- Varias cosas a la vez ----
+
+async fn Worker<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(next: move atomic.Atomic<I64>, count: move I64, work: move F) -> List<String> {
+    var out: List<String> = [];
+    while true {
+        let k = next.FetchAdd(1);
+        if k >= count {
+            break;
+        }
+        let bad = work(k);
+        if not bad.IsEmpty() {
+            edit out.Push(bad);
+        }
+        await task.Yield();
+    }
+    return out;
+}
+
+// `work` con cada número hasta `count`, en varios hilos. Lo que devuelva es lo que ha ido mal: nada, si va bien.
+pub fn Wrong<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(count: view I64, work: move F) -> List<String> with unrestricted {
+    return task.Run(Spread(count, move work));
+}
+
+async fn Spread<F: Call(view I64) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(count: move I64, work: move F) -> List<String> {
+    let next = atomic.New(0);
+    var out: List<String> = [];
+    region r(capacity: 0, executor: migrable) {
+        var all: List<TaskHandle<List<String>>> = [];
+        for _ in 0..<4 {
+            edit all.Push(r.Spawn(Worker(next, count, work)));
+        }
+        for x in await task.All(move all) {
+            match x {
+                Completed(bad) => {
+                    edit out.Append(bad);
+                },
+                Cancelled => {}
+            }
+        }
+    }
+    return out;
+}
+
+pub fn None(wrong: view List<String>, count: view I64) with unrestricted {
+    if not wrong.IsEmpty() {
+        var shown = wrong;
+        edit shown.Sort();
+        Fail("{wrong.Len()} de {count} mal:\n{Short(text.Join(shown, "\n"), 12000)}");
+    }
+}

@@ -4,7 +4,7 @@
 #define nx_vm_bytes(to,x) do{__typeof__(x) r_=x;memcpy(to,&r_,sizeof r_);}while(0)
 #include <setjmp.h>
 typedef struct{void* p;nx_i64 n,c;} nx_vm_list;
-/* De `std/`: lo escribe `tests/autoalojamiento/fuera.rs` */
+/* De `std/`: lo escribe `nexo interno externas` */
 static void nx_vm_app_detail(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_app_detail();}
 static void nx_vm_app_exit(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_exit(*(void**)(a+0),*(int64_t*)(a+1),*(bool*)(a+2));}
 static void nx_vm_app_exit_status(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_exit_status(*(int64_t*)(a+0));}
@@ -77,6 +77,7 @@ static void nx_vm_process_read(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)
 static void nx_vm_process_start(void* to,int64_t* a){(void)to;(void)a;__typeof__(nx_process_start(*(void**)(a+0),*(void**)(a+1),*(void**)(a+2),*(int64_t*)(a+3),*(void**)(a+4))) r=nx_process_start(*(void**)(a+0),*(void**)(a+1),*(void**)(a+2),*(int64_t*)(a+3),*(void**)(a+4));memcpy(to,&r,sizeof r);}
 static void nx_vm_process_stop(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_stop(*(void**)(a+0));}
 static void nx_vm_process_wait(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_wait(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));}
+static void nx_vm_process_write(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_write(*(void**)(a+0),**(nx_part**)(a+1),*(bool*)(a+2));}
 static void nx_vm_system_windows(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_system_windows();}
 static void nx_vm_task_alarm(void* to,int64_t* a){(void)to;(void)a;nx_task_alarm(*(int64_t*)(a+0));}
 static void nx_vm_task_clock(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_task_clock();}
@@ -182,7 +183,7 @@ static void nx_vm_drop_RawProcess(void* to,int64_t* a){(void)to;(void)a;nx_res r
 static void nx_vm_finish(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_finish(a[0]);}
 #define NX_VM(n) {#n,nx_vm_##n},
 static const struct{const char* name;void(*run)(void*,int64_t*);} nx_vm_all[]={
-/* De `std/`: lo escribe `tests/autoalojamiento/fuera.rs` */
+/* De `std/`: lo escribe `nexo interno externas` */
 NX_VM(app_detail)
 NX_VM(app_exit)
 NX_VM(app_exit_status)
@@ -255,6 +256,7 @@ NX_VM(process_read)
 NX_VM(process_start)
 NX_VM(process_stop)
 NX_VM(process_wait)
+NX_VM(process_write)
 NX_VM(system_windows)
 NX_VM(task_alarm)
 NX_VM(task_clock)

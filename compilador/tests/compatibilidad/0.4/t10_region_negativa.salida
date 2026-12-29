@@ -1,3 +1,0 @@
-codigo 101
---- errores
-fallo: una región no puede tener -1 bytes en t10_region_negativa.n:6:24

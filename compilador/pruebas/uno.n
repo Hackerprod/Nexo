@@ -1,0 +1,2 @@
+use package.ayuda;
+fn TestUno() { let n = 10; let w = ayuda.Wrong(100, fn[copy n](k: view I64) -> String { let r = ayuda.Said(".", ["version"]); return if k % 40 == 1 and r.Code == 0 then "malo {k} {n} {r.Out}" else ""; }); ayuda.None(w, 100); }

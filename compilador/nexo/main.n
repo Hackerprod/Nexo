@@ -1,10 +1,9 @@
-// El compilador de Nexo, escrito en Nexo. Crece pieza a pieza al lado del de Rust, que es la referencia: `LEEME.md` dice qué hay.
+// El compilador de Nexo, escrito en Nexo: `ARQUITECTURA.md` dice cómo está hecho.
 mod ast;
 mod cache;
 mod carried;
 mod cgen;
 mod check;
-mod compare;
 mod constants;
 mod contracts;
 mod diag;
@@ -14,8 +13,8 @@ mod eval;
 mod examples;
 mod fmt;
 mod hot;
+mod internal;
 mod ir;
-mod ir_read;
 mod ir_write;
 mod lex;
 mod load;
@@ -37,12 +36,12 @@ mod types;
 mod vm;
 mod wide;
 use std.cli;
+use std.env;
 use std.raw;
 
 fn Main() {
     let args = cli.Args();
-    // Para comparar cada pieza con la de Rust.
-    let code = if args.Len() > 1 and args[0] == "comparar" then compare.Run(args[1..<args.Len()]) else orders.Order(args);
+    let code = if args.Len() > 0 and args[0] == "interno" and (env.Get("NEXO_INTERNO")).IsSome() then internal.Order(args[1..<args.Len()]) else orders.Order(args);
     if code != 0 {
         raw.Quit("", code);
     }

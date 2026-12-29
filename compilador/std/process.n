@@ -11,7 +11,7 @@ use std.fs;
 use std.env;
 
 // Cada palabra acaba en NUL. `io` dice, con dos bits cada una, qué pasa con la entrada, la salida y la de errores: 0, las de este
-// programa; 1, nada; 2, se leen con `process_read`.
+// programa; 1, nada; 2, se leen con `process_read` o se escribe con `process_write`.
 @extern("process_start")
 fn RawStart(words: view Bytes, vars: view Bytes, folder: view Bytes, io: view I64, code: edit I64) -> RawProcess;
 @extern("process_id")
@@ -22,6 +22,9 @@ fn RawWait(process: view RawProcess, ms: view I64, status: edit I64) -> I64;
 // 1, un trozo de la salida; 2, de la de errores; 0, ya no va a escribir más; 3, pasó el tiempo. Con `ms` negativo, sin límite.
 @extern("process_read")
 fn RawRead(process: view RawProcess, ms: view I64, out: edit Bytes) -> I64;
+// Deja `bytes` en su entrada, y con `last` la cierra detrás.
+@extern("process_write")
+fn RawPut(process: view RawProcess, bytes: view Slice<U8>, last: view Bool) -> I64;
 @extern("process_stop")
 fn RawStop(process: view RawProcess) -> I64;
 
@@ -32,6 +35,8 @@ pub struct Command {
     vars: Bytes;
     folder: String;
     input: I64;
+    // Lo que lee, si se le dice con `Input`.
+    given: Bytes;
     // Lleva un carácter nulo, y ninguna palabra puede.
     broken: Bool;
 }
@@ -95,12 +100,12 @@ pub fn Id() -> I64 with no_block, no_suspend {
 fn RawOwn() -> I64;
 
 pub fn New(program: view String) -> Command with no_block, no_suspend, no_io {
-    return Command(program, [], [], "", 0, program.IsEmpty() or not IsPlain(program));
+    return Command(program, [], [], "", 0, [], program.IsEmpty() or not IsPlain(program));
 }
 
 // El de un archivo que no tiene por qué ser texto.
 pub fn FromPath(program: view fs.Path) -> Command with no_block, no_suspend, no_io {
-    return Command(RawOf(program.ToBytes()), [], [], "", 0, false);
+    return Command(RawOf(program.ToBytes()), [], [], "", 0, [], false);
 }
 
 extend Command {
@@ -131,14 +136,24 @@ extend Command {
     pub fn NoInput(self: edit) with no_block, no_suspend, no_io {
         self.input = 1;
     }
+    // Lo que va a leer de la consola: esos bytes y nada más.
+    pub fn Input(self: edit, bytes: view Slice<U8>) with no_block, no_suspend, no_io {
+        self.input = 2;
+        self.given = bytes.ToList();
+    }
+    // Lo que lea se le va dando en marcha, con `Write` y `EndInput`.
+    pub fn PipeInput(self: edit) with no_block, no_suspend, no_io {
+        self.input = 3;
+        self.given = [];
+    }
 
     // Lo lanza y espera. Lee y escribe donde este programa. Da su código, que es 0 si fue bien.
     pub fn Run(self: view) -> Result<I64, I64> with no_suspend {
-        return Ended(Launch(self, self.input)?);
+        return Ended(Launch(self, 0)?);
     }
     // Lo lanza, espera y da lo que haya escrito, que no sale por ningún sitio.
     pub fn Output(self: view) -> Result<Output, I64> with no_suspend {
-        let raw = Launch(self, self.input + 40)?;
+        let raw = Launch(self, 40)?;
         var out: Bytes = [];
         var errors: Bytes = [];
         var part: Bytes = [];
@@ -162,14 +177,15 @@ extend Command {
     }
     // Lo lanza y sigue. Escribe donde este programa.
     pub fn Start(self: view) -> Result<Process, I64> with no_suspend {
-        return Ok(Process(Launch(self, self.input)?));
+        return Ok(Process(Launch(self, 0)?));
     }
     // Lo mismo, pero lo que escriba no sale por ningún sitio: se va leyendo con `Read`. Si no se lee, acaba parándose.
     pub fn StartPiped(self: view) -> Result<Process, I64> with no_suspend {
-        return Ok(Process(Launch(self, self.input + 40)?));
+        return Ok(Process(Launch(self, 40)?));
     }
 }
 
+// `io`: qué pasa con lo que escribe.
 fn Launch(c: view Command, io: view I64) -> Result<RawProcess, I64> {
     if c.broken {
         return Err(Note(Shown(c.program, false), -9206));
@@ -194,9 +210,12 @@ fn Launch(c: view Command, io: view I64) -> Result<RawProcess, I64> {
     let _ = Add(edit words, RawBytes(program));
     AddAll(edit words, c.words);
     var code = 0;
-    let raw = RawStart(words, c.vars, RawBytes(c.folder), io, edit code);
+    let raw = RawStart(words, c.vars, RawBytes(c.folder), io + (if c.input == 3 then 2 else c.input), edit code);
     if code != 0 {
         return Err(Note(Shown(c.program, false), if code == -9201 then -9221 else code));
+    }
+    if c.input == 2 {
+        let _ = RawPut(raw, c.given, true);
     }
     return Ok(move raw);
 }
@@ -238,6 +257,19 @@ extend Process {
                 value: Err(Note("", code));
             }
         };
+    }
+    // Lo deja en su entrada, si se lanzó con `PipeInput`. No espera a que lo lea: lo que no quepa todavía le va llegando mientras se lee lo que
+    // escribe o se espera a que acabe.
+    pub fn Write(self: edit, bytes: view Slice<U8>) -> Result<(), I64> with no_suspend {
+        return self.Put(bytes, false);
+    }
+    // No hay más entrada: detrás de lo que quede por darle, la suya se acaba.
+    pub fn EndInput(self: edit) -> Result<(), I64> with no_suspend {
+        return self.Put([], true);
+    }
+    fn Put(self: view, bytes: view Slice<U8>, last: view Bool) -> Result<(), I64> {
+        let code = RawPut(self.raw, bytes, last);
+        return if code == 0 then Ok(()) else Err(Note("", code));
     }
     // Lo corta sin avisarle. `Wait` da después cómo acabó.
     pub fn Stop(self: edit) -> Result<(), I64> with no_suspend {
