@@ -561,7 +561,7 @@ fn the_library_keeps_its_promises() {
         assert!(bad.is_empty(), "{}", bad.iter().map(|d| format!("{}: {}", c.files[d.file as usize].0, d.msg)).collect::<Vec<_>>().join("\n"));
         let mut open = 0;
         for f in &c.fns {
-            let Some(w) = f.decl.with.as_ref().filter(|_| f.decl.public) else { continue };
+            let Some(w) = f.decl.with.as_ref().filter(|_| f.decl.public.all()) else { continue };
             let has = &kept[&(f.module, f.decl.name.span.start)];
             open += (w.items[0].name == "unrestricted") as u32;
             for i in w.items.iter().filter(|i| i.name != "unrestricted" && f.decl.external.is_some()) { assert!(has.contains(&i.name), "`{}` promete `{}` y cumple `{has}`", f.decl.name.name, i.name); }
@@ -583,7 +583,7 @@ fn the_library_follows_the_convention() {
         for d in &ast {
             let Some(n) = d.name() else { continue };
             // Una constante privada no la nombra ningún programa, y `naming::check` ya la quiere en minúscula.
-            if matches!(d, nexo::ast::Decl::Const { public: false, .. }) { continue; }
+            if matches!(d, nexo::ast::Decl::Const { public: nexo::ast::Vis::Own, .. }) { continue; }
             assert!(n.starts_with(|c: char| c.is_ascii_uppercase()) || matches!(n, "mockEnv" | "mockNext" | "mockId" | "mockLog" | "mockNumber"), "{}: {n}", path.display());
         }
     }

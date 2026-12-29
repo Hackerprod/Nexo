@@ -564,6 +564,21 @@ Solo sale de un módulo lo que lleva `pub`, y en los campos también. Un struct 
 módulo: dale una función que lo devuelva. Cada archivo escribe los `use` que necesita. `String`, `List`, `Option`, `Result`,
 `Map` y `Print` están siempre. Una función `pub` dice con `with` qué promete: está en «Promesas de una función».
 
+Entre no poner nada y `pub` está **`pub(package)`**: se ve en todos los módulos de este proyecto y en ningún otro que lo use. Va donde va `pub`:
+
+```
+pub(package) mod bloque;                       // todo lo de dentro es solo para este proyecto, aunque lleve `pub`
+pub(package) fn Mide(x: view Texto) -> I64 { … }   // `with` es opcional: quien la llama la tiene delante
+pub struct Pagina {
+    pub Titulo: String;
+    pub(package) Lineas: List<I64>;            // fuera cuenta como privado
+}
+```
+
+Algo que se ve no puede nombrar algo que se ve menos: ni en su firma, ni en sus campos, ni como requisito (`NX-E1310`). Y para publicar una
+función con un tipo de un módulo privado hay que publicar también el tipo, con `pub use package.modulo.Tipo;`, porque si no, fuera nadie podría
+escribirlo. De un `pub(package) mod` no se publica nada con `pub use`: lo que se quiera publicar va en un `mod` a secas.
+
 ## Mapas
 
 ```nexo
@@ -2538,7 +2553,7 @@ Para pasar argumentos al programa: `nexo run . uno dos`, o `nexo run -- uno dos`
 
 - El nombre de la izquierda lo eliges tú: con `cuentas = { path = "../dinero" }` se escribe `cuentas.De(12, 5)`.
 - Solo ves lo que declaras. Lo que use `dinero` por dentro no es tuyo hasta que lo pones en tu `nexo.toml`.
-- De una librería se ve lo `pub`: de su archivo principal, y de sus módulos si se declaran con `pub mod`. Lo que
+- De una librería se ve lo `pub`: de su archivo principal, y de sus módulos si se declaran con `pub mod`. Lo `pub(package)` no se ve. Lo que
   añade a tipos ajenos se activa con `use extension dinero.I64;`.
 - Una implementación de un trait cuenta en todo el programa aunque no importes su módulo. Dos para el mismo tipo son un
   error, y no se puede implementar un trait de otro para un tipo de otro: envuélvelo en un struct tuyo.
@@ -2580,7 +2595,7 @@ dinero
 | `nexo doc std` | Los módulos de la biblioteca y lo que hay en cada uno |
 | `nexo doc std.json` y `nexo doc std.json.Parse` | Un módulo entero, o solo una función |
 | `nexo doc archivo.n Nombre` | De un archivo o una carpeta, lo que se llame así |
-| `nexo doc … --all` | También lo privado |
+| `nexo doc … --all` | También lo privado y lo `pub(package)` |
 | `nexo doc … --json` | Lo mismo para otro programa: cada parámetro con su tipo, el resultado, las promesas y la línea |
 
 La documentación de algo es el comentario que lleva pegado encima, con `//` o con `///`. Si mezclas los dos, solo cuenta el
@@ -2791,7 +2806,7 @@ programa en marcha».
 | Un alias (`type A = …`) | `alias_reload_unsupported` |
 | Quitar una función, un tipo o una constante | `declaration_removed` |
 | La firma de una función o el tipo de una constante | `signature_changed` |
-| Un `with`, un `from(…)`, `pub`, o los atributos o parámetros de un tipo | `contracts_changed` |
+| Un `with`, un `from(…)`, quién lo ve (`pub`, `pub(package)`), o los atributos o parámetros de un tipo | `contracts_changed` |
 | Lo que lleva un tipo, si hay un valor vivo que no se puede convertir | `frame_layout_changed` |
 | Lo mismo, si su `Upgrade` dio `Err` o falló | `upgrade_failed` |
 
@@ -2920,7 +2935,7 @@ fn Suma(p: view Punto) -> I64 {
   bloque se respetan las líneas vacías que pongas, de una en una.
 - `if a then { value: 1; } else { value: 2; }` se abrevia a `if a then 1 else 2`, salvo que haya un comentario.
 - Los saltos de línea de Windows y la marca UTF-8 inicial se aceptan. El resultado lleva saltos `LF` y va sin marca.
-- También avisa de los nombres que no siguen la convención: tipos, funciones y lo público en `PascalCase`;
+- También avisa de los nombres que no siguen la convención: tipos, funciones y lo público y lo del paquete en `PascalCase`;
   variables, parámetros y campos o constantes privados en `camelCase`; módulos en minúsculas. No los cambia si no
   se lo pides, pero con `--check` cuentan como fallo. Un `_` delante de una variable que no usas está bien.
 

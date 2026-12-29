@@ -101,6 +101,9 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E1105", "solo mira", "struct S{o:Option<List<I64>>} fn Main(){let s=S(Some([1]));match (s.o){Some(move x)=>{},None=>{}}}"),
     ("NX-E1110", "generador", "gen fn G<F:Call()->I64 with{call(unrestricted)}>(f:move F)->I64{yield f();} fn Main(){var a=[1];for x in G(fn(){return a[0];}){Print(x);}}"),
     ("NX-E1323", "ella misma", "const a:I64=comptime a+1; fn Main(){Print(a);}"),
+    // Si falla dentro de la biblioteca, también en el preámbulo, se señala la línea del programa que la llamó (issue 76).
+    ("NX-E1327", ".n:3", "fn Dos()->U8{\n let t=\"A\";\n return t.ByteAt(1);\n}\nconst v:U8=comptime Dos();\nfn Main(){Print(v);}"),
+    ("NX-E1327", ".n:4", "use std.test;\nfn A(){\n test.Check(true);\n test.Check(false,\"x\");\n}\nfn B()->I64{\n A();\n return 1;\n}\nconst v:I64=comptime B();\nfn Main(){Print(v);}"),
     ("NX-E1304", "None", "fn Main(){let o=Some(1);match o{Some(x)=>{}}}"),
     ("NX-E1304", "Some(Some(false))", "fn Main(){let o=Some(Some(true));match o{None=>{},Some(None)=>{},Some(Some(true))=>{}}}"),
     ("NX-E1304", "_", "fn Main(){match 3{1=>{},2=>{}}}"),

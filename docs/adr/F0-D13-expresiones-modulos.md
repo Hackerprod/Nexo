@@ -620,6 +620,26 @@ declaraciones, aunque nadie importe la extensión. Importar una extensión no
 crea una impl canónica. Los métodos pub de un extend son exportables; self
 es el receptor prestado del tipo extendido, como en D08.
 
+### 10.1. `pub(package)` y rutas públicas (29 de diciembre de 2026)
+
+Ampliación de §9 y §10, pedida en el issue 57. El propietario eligió la grafía, `pub(package) fn` y `pub(package) mod`, y pidió que no hubiera
+exportaciones públicas indirectas y que los dos compiladores tuvieran las mismas pruebas. Las cuatro decisiones siguientes las tomó Claude ese día,
+por delegación expresa del propietario, después de leer este ADR y la base.
+
+Hay tres niveles: nada, `pub(package)` y `pub`. `pub(package)` se ve en todos los módulos del paquete y en ninguna dependencia ni consumidor. Un
+`pub(package) mod` limita todo lo que contiene. Una declaración que se ve no nombra nada que se vea menos que ella.
+
+1. **De un `pub(package) mod` no sale nada con `pub use`.** Un `mod` sigue pudiendo publicar lo suyo con `pub use`, como dice §10. Motivo: es lo que
+   da sentido a marcar un módulo como interno, y quitar la prohibición más adelante no rompería ningún programa; ponerla después, sí.
+2. **Cada tipo o trait que nombra algo alcanzable desde fuera tiene una ruta pública**, por su módulo o con `pub use`. No es una regla nueva: §9 ya lo
+   exige, y el compilador no lo comprobaba si el tipo llevaba `pub` dentro de un módulo privado. Motivo: el cliente no podría escribir ese tipo.
+   Lo que no se alcanza desde fuera puede nombrar lo que tampoco se alcanza.
+3. **`with` es opcional en lo `pub(package)`**; si está, se comprueba. Lo demás de la firma, el resultado y `from`, `result_from` y `retains`, se exige
+   como en `pub`. Motivo: la obligación de decir los efectos es de la frontera del paquete, donde el código no está delante; la procedencia, en cambio,
+   la usan los demás módulos sin mirar el cuerpo.
+4. **Vale en todo lo que admite `pub`**: funciones, generadores, `async`, métodos de `extend`, `struct`, `enum`, `trait`, `type`, `const`, campos, `mod`,
+   `unsafe mod` y `use`. Las variantes de un `enum` siguen sin nivel propio (§9). Motivo: una función interna casi siempre necesita un tipo interno.
+
 ### 11. Identidad y coherencia del grafo de paquetes
 
 El manifiesto declara nombre del paquete, raíz y dependencias directas con

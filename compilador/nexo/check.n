@@ -2,7 +2,7 @@
 //
 // De un trozo a otro no va una referencia al comprobador guardada en un struct, porque en Nexo no se puede: va como parámetro `edit`.
 use super.ast;
-use super.ast.{AdtBody, AdtDecl, Assoc, Bound, Calls, CapKind, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Provenance, Span, Type, TypeKind, UseItem};
+use super.ast.{AdtBody, AdtDecl, Assoc, Bound, Calls, CapKind, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Provenance, Span, Type, TypeKind, UseItem, Vis};
 use super.diag;
 use super.diag.Diag;
 use super.ir;
@@ -48,12 +48,12 @@ pub enum Item {
 
 pub struct Named {
     pub Item: Item;
-    pub Public: Bool;
+    pub Public: Vis;
 }
 
 pub struct Used {
     pub In: I64;
-    pub Public: Bool;
+    pub Public: Vis;
     pub Item: UseItem;
 }
 
@@ -137,7 +137,7 @@ pub struct AssocInfo {
 pub struct TraitInfo {
     pub Name: String;
     pub Module: I64;
-    pub Public: Bool;
+    pub Public: Vis;
     pub Owner: I64;
     pub Methods: Map<String, I64>;
     pub Assoc: List<AssocInfo>;
@@ -375,6 +375,8 @@ pub struct Checker {
     pub Consts: List<ConstInfo>;
     pub Defaults: Map<Moment, I64>;
     pub Aliases: List<AliasInfo>;
+    // Lo que se puede nombrar desde otro paquete.
+    pub Reach: Map<I64, Bool>;
     pub Methods: List<Methods>;
     pub Closures: List<ClosureInfo>;
     // Una función por hacer va como una lista vacía.
@@ -453,7 +455,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], [], false, false, [], -1, [], [], false);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -1448,7 +1450,7 @@ extend Checker {
                 value: x;
             },
             None => {
-                value: Named(Item.Nothing, true);
+                value: Named(Item.Nothing, Vis.All);
             }
         };
     }
@@ -1459,7 +1461,7 @@ extend Checker {
         }
         let y = self.ItemOf(Prelude, n);
         // Lo privado del preámbulo es de la biblioteca.
-        return if y.Public or self.Package(m) == Prelude then y else Named(Item.Nothing, true);
+        return if y.Public.IsAll() or self.Package(m) == Prelude then y else Named(Item.Nothing, Vis.All);
     }
     // ¿Puede el código de `from` ver lo privado de `outer`?
     pub fn Sees(self: view, from: view I64, outer: view I64) -> Bool with no_io {
@@ -1471,6 +1473,10 @@ extend Checker {
             m = self.Modules[m].Parent;
         }
         return false;
+    }
+    // ¿Ve `from` algo del módulo `m` que lleva `public`?
+    pub fn OpenTo(self: view, public: view Vis, from: view I64, m: view I64) -> Bool with no_io {
+        return public.IsAll() or public == Vis.Package and self.Package(from) == self.Package(m) or self.Sees(from, m);
     }
     pub fn Head(self: view, m: view I64, n: view String) -> Item with no_io {
         match n {
@@ -1522,14 +1528,15 @@ extend Checker {
             Item.Module(k) => {
                 let x = self.ItemOf(k, n.Name);
                 if x.Item != Item.Nothing {
-                    if not x.Public and not self.Sees(from, k) {
-                        return Err(self.Diag(from, n.Span, "NX-E1308", "`{n.Name}` es privado de `{self.Called(from, k)}`").With(if self.Package(k) == self.Package(from) then "decláralo con `pub`" else "es de otro paquete: usa lo que publica, que está en `nexo doc`"));
+                    if not self.OpenTo(x.Public, from, k) {
+                        let text = if x.Public == Vis.Package then "`{n.Name}` solo se ve dentro de su paquete, `{self.Called(from, self.Top(k))}`" else "`{n.Name}` es privado de `{self.Called(from, k)}`";
+                        return Err(self.Diag(from, n.Span, "NX-E1308", text).With(if self.Package(k) == self.Package(from) then "decláralo con `pub(package)`, o con `pub` si es también para otros paquetes" else "es de otro paquete: usa lo que publica, que está en `nexo doc`"));
                     }
                     return Ok(x.Item);
                 }
                 let d = self.Diag(from, n.Span, "NX-E0101", "`{self.Called(from, k)}` no tiene `{n.Name}`");
                 let p = self.ItemOf(Prelude, n.Name);
-                if p.Item != Item.Nothing and p.Public {
+                if p.Item != Item.Nothing and p.Public.IsAll() {
                     return Err(d.With("`{n.Name}` está siempre a mano: no hace falta `use`"));
                 }
                 if self.FromLibrary(k) {
@@ -1542,7 +1549,7 @@ extend Checker {
                 }
                 var has: List<String> = [];
                 for e in self.Modules[k].Items.Entries() {
-                    if e.Value.Public or self.Sees(from, k) {
+                    if self.OpenTo(e.Value.Public, from, k) {
                         edit has.Push(e.Key);
                     }
                 }
@@ -1711,7 +1718,7 @@ extend Checker {
             }
         }
         for e in self.Modules[Prelude].Items.Entries() {
-            if e.Value.Public and e.Key.ToLower() == low {
+            if e.Value.Public.IsAll() and e.Key.ToLower() == low {
                 return d.With("¿querías decir `{e.Key}`?");
             }
         }
@@ -1739,7 +1746,7 @@ extend Checker {
             }
             for n in x.Fns.Keys() {
                 let f = self.StaticMethod(a, n);
-                if f.Fn >= 0 and (self.Fns[f.Fn].Decl.Value.Public or self.Sees(m, self.Adts[a].Module)) {
+                if f.Fn >= 0 and self.OpenTo(self.Fns[f.Fn].Decl.Value.Public, m, self.Adts[a].Module) {
                     edit out.Push(n);
                 }
             }
@@ -1759,7 +1766,7 @@ extend Checker {
                 continue;
             }
             for e in self.Methods[i].Fns.Entries() {
-                if (self.Fns[e.Value].Decl.Value.Public or self.Sees(m, k)) and self.OnSelf(e.Value) and (self.MethodIn(i, t, e.Key)).Fn >= 0 {
+                if self.OpenTo(self.Fns[e.Value].Decl.Value.Public, m, k) and self.OnSelf(e.Value) and (self.MethodIn(i, t, e.Key)).Fn >= 0 {
                     edit out.Push(e.Key);
                 }
             }
@@ -1767,7 +1774,7 @@ extend Checker {
         for tr in 0..<self.Traits.Len() {
             let k = self.Traits[tr].Module;
             let mine = self.Package(k) != Prelude or self.Types.IsOpen(t);
-            if mine and tr != self.Lang.Resource and (self.Traits[tr].Public or self.Sees(m, k)) and not (edit self.TraitArgs(t, tr)).IsEmpty() {
+            if mine and tr != self.Lang.Resource and self.OpenTo(self.Traits[tr].Public, m, k) and not (edit self.TraitArgs(t, tr)).IsEmpty() {
                 edit out.Append(self.Traits[tr].Methods.Keys());
             }
         }
@@ -1782,7 +1789,7 @@ extend Checker {
             }
             for e in x.Fns.Entries() {
                 let f = e.Value;
-                if (self.Fns[f].Decl.Value.Public or self.Sees(m, x.Module)) and self.Types.Adt(self.Fns[f].Sig.Value.Ret) == a and not self.OnSelf(f) {
+                if self.OpenTo(self.Fns[f].Decl.Value.Public, m, x.Module) and self.Types.Adt(self.Fns[f].Sig.Value.Ret) == a and not self.OnSelf(f) {
                     edit out.Push("`{self.Adts[a].Decl.Value.Name.Name}.{e.Key}({self.ParamNames(f)})`");
                 }
             }
@@ -1791,7 +1798,7 @@ extend Checker {
         for e in self.Modules[home].Items.Entries() {
             match e.Value.Item {
                 Item.Fn(f) => {
-                    if self.Fns[f].Module == home and self.Fns[f].Decl.Value.Public and self.Types.Adt(self.Fns[f].Sig.Value.Ret) == a {
+                    if self.Fns[f].Module == home and self.OpenTo(self.Fns[f].Decl.Value.Public, m, home) and self.Types.Adt(self.Fns[f].Sig.Value.Ret) == a {
                         edit out.Push("`{if home == m then "" else "{self.Called(m, home)}."}{e.Key}({self.ParamNames(f)})`");
                     }
                 },
@@ -2644,7 +2651,7 @@ extend Checker {
             return out;
         }
         for tr in self.namedIn.GetOr(n, []) {
-            if (self.Traits[tr].Public or self.Sees(m, self.Traits[tr].Module)) and not (edit self.TraitArgs(t, tr)).IsEmpty() {
+            if self.OpenTo(self.Traits[tr].Public, m, self.Traits[tr].Module) and not (edit self.TraitArgs(t, tr)).IsEmpty() {
                 edit out.Push(tr);
             }
         }

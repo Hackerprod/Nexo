@@ -1,0 +1,5 @@
+// D13 §9. El tipo es `pub`, pero su módulo no: fuera del paquete nadie podría escribirlo.
+//! NX-E1310 `Bloque`
+mod dentro;
+pub fn Da() -> dentro.Bloque with no_io { return dentro.Bloque(4); }
+fn Main() {}

@@ -1,0 +1,5 @@
+// D13 §9. Lo mismo con el trait que pide un genérico.
+//! NX-E1310 `Mide`
+mod dentro;
+pub fn Da<T: dentro.Mide>(x: view T) with no_io {}
+fn Main() {}

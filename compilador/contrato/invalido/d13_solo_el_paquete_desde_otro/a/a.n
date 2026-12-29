@@ -1,0 +1,1 @@
+pub(package) fn Interna() -> I64 { return 1; }

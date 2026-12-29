@@ -283,7 +283,7 @@ impl<'a> Reader<'a> {
         let mut open = vec![root];
         for m in root + 1..c.modules.len() {
             let Some(p) = c.modules[m].parent.filter(|p| open.contains(p)) else { continue };
-            if all || c.modules[p].items.values().any(|i| *i == (Item::Module(m), true)) { open.push(m); }
+            if all || c.modules[p].items.values().any(|i| *i == (Item::Module(m), Vis::All)) { open.push(m); }
         }
         Self { c, root, name, all, pages: HashMap::new(), open }
     }
@@ -300,11 +300,11 @@ impl<'a> Reader<'a> {
         let (name, mut items) = (self.path(m), vec![]);
         for (i, d) in page.decls.iter().enumerate() {
             let public = match d {
-                Decl::Fn(f) => f.public,
-                Decl::Adt(a) => a.public,
-                Decl::Const { public, .. } | Decl::Alias { public, .. } | Decl::Trait { public, .. } => *public,
+                Decl::Fn(f) => f.public.all(),
+                Decl::Adt(a) => a.public.all(),
+                Decl::Const { public, .. } | Decl::Alias { public, .. } | Decl::Trait { public, .. } => public.all(),
                 Decl::Use { public, items: list } => {
-                    if *public { for u in list { items.extend(self.again(m, u)); } }
+                    if public.all() || self.all && public.shared() { for u in list { items.extend(self.again(m, u, *public)); } }
                     continue;
                 }
                 Decl::Extend { .. } | Decl::Impl { .. } => { items.extend(self.block(m, &page, i, &name)); continue; }
@@ -328,7 +328,7 @@ impl<'a> Reader<'a> {
         }
     }
     fn methods(&self, page: &Page, list: &[FnDecl], original: &[FnDecl], every: bool, path: &str) -> Vec<Entry> {
-        list.iter().enumerate().filter(|(_, f)| every || f.public || self.all).map(|(i, f)| self.method(page, f, original.get(i).map(|f| f.name.span), path)).collect()
+        list.iter().enumerate().filter(|(_, f)| every || f.public.all() || self.all).map(|(i, f)| self.method(page, f, original.get(i).map(|f| f.name.span), path)).collect()
     }
 
     fn entry(&mut self, m: usize, page: &Page, i: usize, path: &str) -> Entry {
@@ -370,7 +370,7 @@ impl<'a> Reader<'a> {
                     e.members.push(Entry { kind, name: n.name.clone(), path: format!("{mine}.{}", n.name), signature: squash(&page.text[page.toks[k].start as usize..page.toks[last].start as usize]), doc, json: json.map(|j| (squash(&page.text[page.toks[top].start as usize..page.toks[k - 1].end as usize]), j.name.as_ref().map(|n| n.name.clone()))), ..Entry::default() });
                 };
                 match &a.body {
-                    AdtBody::Struct(fs) => { for f in fs.iter().filter(|f| f.public || self.all) { part("field", &f.name, f.json.as_ref(), &[";", "{"]); } e.hidden = !self.all && fs.iter().any(|f| !f.public); }
+                    AdtBody::Struct(fs) => { for f in fs.iter().filter(|f| f.public.all() || self.all) { part("field", &f.name, f.json.as_ref(), &[";", "{"]); } e.hidden = !self.all && fs.iter().any(|f| !f.public.all()); }
                     AdtBody::Enum(vs) => for v in vs { part("variant", &v.name, None, &["{", ","]); },
                     AdtBody::Handle(_) => e.hidden = !self.all,
                 }
@@ -406,8 +406,8 @@ impl<'a> Reader<'a> {
     fn shown(&self, m: usize, t: &Type) -> bool {
         let TypeKind::Path(p, _) = &t.kind else { return true };
         self.all || match self.c.resolve_path(m, p) {
-            Ok(Item::Adt(a)) => self.c.adts[a].decl.public,
-            Ok(Item::Trait(t)) => { let t = &self.c.traits[t]; self.c.modules[t.module].items.get(&t.name).is_some_and(|i| i.1) }
+            Ok(Item::Adt(a)) => self.c.adts[a].decl.public.all(),
+            Ok(Item::Trait(t)) => { let t = &self.c.traits[t]; self.c.modules[t.module].items.get(&t.name).is_some_and(|i| i.1.all()) }
             _ => true,
         }
     }
@@ -431,12 +431,12 @@ impl<'a> Reader<'a> {
     }
 
     /// Lo que publica un `pub use`.
-    fn again(&mut self, m: usize, u: &UseItem) -> Option<Entry> {
+    fn again(&mut self, m: usize, u: &UseItem, public: Vis) -> Option<Entry> {
         let c = self.c;
         let it = c.modules[m].items.get(&u.alias.name)?.0;
         let path = format!("{}.{}", self.path(m), u.alias.name);
         let written = u.path.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(".");
-        let short = |kind, from: String, doc| Entry { kind, name: u.alias.name.clone(), path: path.clone(), signature: format!("pub use {written}{}", if written.ends_with(&u.alias.name) { String::new() } else { format!(" as {}", u.alias.name) }), from: Some(from), doc, ..Entry::default() };
+        let short = |kind, from: String, doc| Entry { kind, name: u.alias.name.clone(), path: path.clone(), signature: format!("{} use {written}{}", if public.all() { "pub" } else { "pub(package)" }, if written.ends_with(&u.alias.name) { String::new() } else { format!(" as {}", u.alias.name) }), from: Some(from), doc, ..Entry::default() };
         let (home, name) = match it {
             Item::Module(k) => return Some(short("module", self.path(k), self.page(k).intro())),
             Item::Fn(f) => (c.fns[f].module, c.fns[f].decl.name.name.clone()),
@@ -544,6 +544,7 @@ impl Entry {
         }
         if matches!(self.kind, "struct" | "enum") { o += &format!(",\"derives\":{},\"private_fields\":{}", list(&self.derives), self.hidden); }
         if let Some((_, name)) = &self.json { o += &name.as_ref().map_or(",\"json_skip\":true".into(), |n| format!(",\"json_name\":{}", quote(n))); }
+        if self.signature.contains("pub(package) ") { o += ",\"visibility\":\"package\""; }
         if let Some(f) = &self.from { o += &format!(",\"from\":{}", quote(f)); }
         if let Some(a) = &self.activate { o += &format!(",\"activate\":{}", quote(a)); }
         if let Some((f, l)) = &self.at { o += &format!(",\"file\":{},\"line\":{l}", quote(f)); }

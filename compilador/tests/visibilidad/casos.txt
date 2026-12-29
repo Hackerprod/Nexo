@@ -1,0 +1,636 @@
+Quién ve cada cosa (issue 57). Cada caso es un programa entero: `== nombre`, lo que se espera, y sus archivos, cada uno detrás de `-- ruta`.
+Lo esperado es `bien`, seguido de lo que escribe, o el código, el trozo que señala y parte del mensaje. Un archivo dentro de `ui/` es de otro
+paquete, que `raiz.n` llama `ui`.
+
+== dos lectores del mismo paquete usan un módulo de paquete
+bien 3 5
+-- raiz.n
+fn Main() { Print("{ui.sheet.Lee("abc")} {ui.style.Lee("abcde")}"); }
+-- ui/ui.n
+pub mod declaration;
+pub mod sheet;
+pub mod style;
+-- ui/declaration.n
+pub(package) mod block;
+-- ui/declaration/block.n
+pub struct Bloque { pub Largo: I64; }
+pub fn Abre(texto: view String) -> Bloque with no_io { return Bloque(texto.ByteLen()); }
+-- ui/sheet.n
+use package.declaration.block;
+pub fn Lee(texto: view String) -> I64 with no_io { let b = block.Abre(texto); return b.Largo; }
+-- ui/style.n
+use package.declaration.block.{Abre, Bloque};
+fn Mide(b: view Bloque) -> I64 { return b.Largo; }
+pub fn Lee(texto: view String) -> I64 with no_io { return Mide(Abre(texto)); }
+
+== un módulo de paquete no se ve desde otro
+NX-E1308 `block` solo se ve dentro de su paquete, `ui`
+-- raiz.n
+use ui.declaration.block;
+fn Main() {}
+-- ui/ui.n
+pub mod declaration;
+-- ui/declaration.n
+pub(package) mod block;
+-- ui/declaration/block.n
+pub fn F() with no_io {}
+
+== ni con otro nombre
+NX-E1308 `block` solo se ve dentro de su paquete
+-- raiz.n
+use ui.declaration.block as b;
+fn Main() { b.F(); }
+-- ui/ui.n
+pub mod declaration;
+-- ui/declaration.n
+pub(package) mod block;
+-- ui/declaration/block.n
+pub fn F() with no_io {}
+
+== ni pasando por él
+NX-E1308 `block` solo se ve dentro de su paquete
+-- raiz.n
+fn Main() { ui.declaration.block.F(); }
+-- ui/ui.n
+pub mod declaration;
+-- ui/declaration.n
+pub(package) mod block;
+-- ui/declaration/block.n
+pub fn F() with no_io {}
+
+== una función de paquete, desde el propio módulo, un hermano y un hijo
+bien 1 1 1
+-- raiz.n
+mod a;
+mod b;
+fn Main() { Print("{a.Propio()} {b.Hermano()} {a.hijo.Hijo()}"); }
+-- a.n
+pub mod hijo;
+pub(package) fn Uno() -> I64 { return 1; }
+pub fn Propio() -> I64 with no_io { return Uno(); }
+-- a/hijo.n
+pub fn Hijo() -> I64 with no_io { return super.Uno(); }
+-- b.n
+pub fn Hermano() -> I64 with no_io { return package.a.Uno(); }
+
+== lo que no lleva nada sigue sin verlo un hermano
+NX-E1308 `Uno` es privado de `package.a`
+-- raiz.n
+mod a;
+fn Main() { Print(a.Uno()); }
+-- a.n
+fn Uno() -> I64 { return 1; }
+
+== una función de paquete, desde otro
+NX-E1308 `Uno` solo se ve dentro de su paquete, `ui`
+-- raiz.n
+fn Main() { Print(ui.Uno()); }
+-- ui/ui.n
+pub(package) fn Uno() -> I64 { return 1; }
+
+== un struct de paquete, desde otro
+NX-E1308 `Dato` solo se ve dentro de su paquete
+-- raiz.n
+fn F(x: view ui.Dato) {}
+fn Main() {}
+-- ui/ui.n
+pub(package) struct Dato { x: I64; }
+
+== un enum de paquete, desde otro
+NX-E1308 `Lado` solo se ve dentro de su paquete
+-- raiz.n
+fn Main() { let x = ui.Lado.Uno; }
+-- ui/ui.n
+pub(package) enum Lado { Uno, Dos }
+
+== las variantes de un enum de paquete se ven con él
+bien 2
+-- raiz.n
+mod a;
+fn Main() { let x = a.Lado.Dos; Print(match x { a.Lado.Uno => { value: 1; }, a.Lado.Dos => { value: 2; } }); }
+-- a.n
+pub(package) enum Lado { Uno, Dos }
+
+== un trait de paquete, desde otro
+NX-E1308 `Mide` solo se ve dentro de su paquete
+-- raiz.n
+struct X {}
+impl ui.Mide for X { fn Largo(self: view) -> I64 { return 1; } }
+fn Main() {}
+-- ui/ui.n
+pub(package) trait Mide { fn Largo(self: view) -> I64; }
+
+== un alias de paquete, desde otro
+NX-E1308 `Id` solo se ve dentro de su paquete
+-- raiz.n
+fn F(x: view ui.Id) {}
+fn Main() {}
+-- ui/ui.n
+pub(package) type Id = I64;
+
+== una constante de paquete, desde otro
+NX-E1308 `Tope` solo se ve dentro de su paquete
+-- raiz.n
+fn Main() { Print(ui.Tope); }
+-- ui/ui.n
+pub(package) const Tope: I64 = comptime 4;
+
+== una constante, un alias, un trait y un generador de paquete, desde un hermano
+bien 4 7 3
+-- raiz.n
+mod a;
+struct X {}
+impl a.Mide for X { fn Largo(self: view) -> a.Id { return 7; } }
+fn Main() {
+    var n = 0;
+    for x in a.Cuenta() { n += x; }
+    Print("{a.Tope} {X().Largo()} {n}");
+}
+-- a.n
+pub(package) const Tope: I64 = comptime 4;
+pub(package) type Id = I64;
+pub(package) trait Mide { fn Largo(self: view) -> Id; }
+pub(package) gen fn Cuenta() -> I64 { yield 1; yield 2; }
+
+== un método de paquete, desde un hermano
+bien 6
+-- raiz.n
+mod a;
+fn Main() { var c = a.Nuevo(); edit c.Suma(2); Print(c.Doble()); }
+-- a.n
+pub struct Cuenta { n: I64; }
+pub(package) fn Nuevo() -> Cuenta { return Cuenta(1); }
+extend Cuenta {
+    pub(package) fn Suma(self: edit, x: view I64) { self.n += x; }
+    pub(package) fn Doble(self: view) -> I64 { return self.n * 2; }
+}
+
+== un método de paquete, desde otro
+NX-E1308 `Suma` es privado
+-- raiz.n
+fn Main() { var c = ui.Nuevo(); edit c.Suma(2); }
+-- ui/ui.n
+pub struct Cuenta { n: I64; }
+pub fn Nuevo() -> Cuenta with no_io { return Cuenta(1); }
+extend Cuenta { pub(package) fn Suma(self: edit, x: view I64) { self.n += x; } }
+
+== un campo de paquete se lee, se cambia y se da al construir
+bien 3 4
+-- raiz.n
+mod a;
+fn Main() { var d = a.Dato(3, 4); Print("{d.x} {d.y}"); d.y = 5; }
+-- a.n
+pub struct Dato { pub(package) x: I64; pub y: I64; }
+
+== un campo de paquete no se lee desde otro
+NX-E1308 `x` es privado
+-- raiz.n
+fn Main() { let d = ui.Nuevo(); Print(d.x); }
+-- ui/ui.n
+pub struct Dato { pub(package) x: I64; pub y: I64; }
+pub fn Nuevo() -> Dato with no_io { return Dato(1, 2); }
+
+== ni se construye
+NX-E1308 `ui.Dato(1, 2)` su campo `x` es privado
+-- raiz.n
+fn Main() { let d = ui.Dato(1, 2); }
+-- ui/ui.n
+pub struct Dato { pub(package) x: I64; pub y: I64; }
+
+== lo público no nombra algo de paquete: resultado
+NX-E1310 `Dato` solo se ve en este paquete y esta declaración es pública
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub fn F() -> Dato with no_io { return Dato(1); }
+fn Main() {}
+
+== parámetro, dentro de una lista
+NX-E1310 `Dato` solo se ve en este paquete
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub fn F(x: view List<Dato>) with no_io {}
+fn Main() {}
+
+== campo público
+NX-E1310 `Dato` solo se ve en este paquete
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub struct Caja { pub d: Option<Dato>; }
+fn Main() {}
+
+== un campo de paquete sí puede
+bien 1
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub struct Caja { pub(package) d: Dato; }
+fn Main() { Print(Caja(Dato(1)).d.x); }
+
+== un campo de paquete no nombra algo privado
+NX-E1310 `Dato` es privado y esta declaración se ve en todo el paquete
+-- raiz.n
+struct Dato { x: I64; }
+pub struct Caja { pub(package) d: Dato; }
+fn Main() {}
+
+== variante
+NX-E1310 `Dato` solo se ve en este paquete
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub enum Lado { Uno(Dato), Dos }
+fn Main() {}
+
+== constante
+NX-E1310 `Dato` solo se ve en este paquete
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub const Cero: Dato = comptime Dato(0);
+fn Main() {}
+
+== alias
+NX-E1310 `Dato` solo se ve en este paquete
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub type Otro = Dato;
+fn Main() {}
+
+== alias privado de un tipo privado, en algo público
+NX-E1310 `Otro` `Dato` es privado
+-- raiz.n
+struct Dato { x: I64; }
+type Otro = List<Dato>;
+pub fn F(x: view Otro) with no_io {}
+fn Main() {}
+
+== alias privado de un tipo que se ve
+bien 2
+-- raiz.n
+type Otro = List<I64>;
+pub fn F(x: view Otro) -> I64 with no_io { return x.Len(); }
+fn Main() { Print(F([1, 2])); }
+
+== requisito de un genérico
+NX-E1310 `Mide` solo se ve en este paquete
+-- raiz.n
+pub(package) trait Mide { fn Largo(self: view) -> I64; }
+pub fn F<T: Mide>(x: view T) -> I64 with unrestricted { return x.Largo(); }
+fn Main() {}
+
+== requisito de un tipo
+NX-E1310 `Mide` solo se ve en este paquete
+-- raiz.n
+pub(package) trait Mide { fn Largo(self: view) -> I64; }
+pub struct Caja<T: Mide> { x: T; }
+fn Main() {}
+
+== un `dyn`
+NX-E1310 `Mide` solo se ve en este paquete
+-- raiz.n
+pub(package) trait Mide { fn Largo(self: view) -> I64; }
+pub fn F(x: view dyn Mide) with no_io {}
+fn Main() {}
+
+== una función recibida
+NX-E1310 `Dato` solo se ve en este paquete
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub fn F<G: Call(view Dato) -> I64 with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(f: view G) with no_io {}
+fn Main() {}
+
+== lo que elige un `impl`
+NX-E1310 `Dato` solo se ve en este paquete
+-- raiz.n
+pub(package) struct Dato { x: I64; }
+pub trait Da { type Cosa; fn Coge(self: view) -> Cosa; }
+pub struct Caja {}
+impl Da for Caja { type Cosa = Dato; fn Coge(self: view) -> Dato { return Dato(1); } }
+fn Main() {}
+
+== un parámetro de tipo no es el tipo del mismo nombre
+bien 5
+-- raiz.n
+struct T { x: I64; }
+pub fn F<T: Copy and SuspendSafe>(x: view List<T>) -> T with no_io { return x[0]; }
+fn Main() { Print(F([5])); }
+
+== un método público de un tipo de paquete puede nombrarlo
+bien 1
+-- raiz.n
+mod a;
+fn Main() { Print(a.Nuevo().Otro().x); }
+-- a.n
+pub(package) struct Dato { pub x: I64; }
+pub(package) fn Nuevo() -> Dato { return Dato(1); }
+extend Dato { pub fn Otro(self: view) -> Dato with no_io { return Dato(self.x); } }
+
+== lo de paquete no nombra algo privado
+NX-E1310 `Dato` es privado y esta declaración se ve en todo el paquete
+-- raiz.n
+struct Dato { x: I64; }
+pub(package) fn F() -> Dato { return Dato(1); }
+fn Main() {}
+
+== dentro de un módulo de paquete, `pub` no pasa de él
+bien 1
+-- raiz.n
+pub(package) mod a;
+fn Main() { Print(a.F().x); }
+-- a.n
+pub(package) struct Dato { pub x: I64; }
+pub fn F() -> Dato with no_io { return Dato(1); }
+
+== un tipo público dentro de un módulo de paquete, en algo público
+NX-E1310 `Bloque` está en `package.a`, que solo se ve en este paquete
+-- raiz.n
+pub(package) mod a;
+pub fn F() -> a.Bloque with no_io { return a.Bloque(1); }
+fn Main() {}
+-- a.n
+pub struct Bloque { pub x: I64; }
+
+== o dentro de uno privado: fuera nadie puede nombrarlo
+NX-E1310 `Bloque` está en `package.a`, que es privado
+-- raiz.n
+mod a;
+pub fn F() -> Result<List<a.Bloque>, I64> with no_io { return Ok([]); }
+fn Main() {}
+-- a.n
+pub struct Bloque { pub x: I64; }
+
+== si se publica con `pub use`, sí
+bien 1
+-- raiz.n
+fn Main() { let b: ui.Bloque = ui.F(); Print(b.x); }
+-- ui/ui.n
+mod a;
+pub use package.a.Bloque;
+pub fn F() -> a.Bloque with no_io { return a.Bloque(1); }
+-- ui/a.n
+pub struct Bloque { pub x: I64; }
+
+== o si su módulo es público
+bien 1
+-- raiz.n
+fn Main() { let b: ui.a.Bloque = ui.F(); Print(b.x); }
+-- ui/ui.n
+pub mod a;
+pub fn F() -> a.Bloque with no_io { return a.Bloque(1); }
+-- ui/a.n
+pub struct Bloque { pub x: I64; }
+
+== un módulo privado no se publica
+NX-E1308 `a` es privado: `pub use` no puede hacerlo público
+-- raiz.n
+mod a;
+pub use package.a as piezas;
+fn Main() {}
+-- a.n
+pub struct Bloque { pub x: I64; }
+
+== un tipo hondo, con todos sus módulos públicos menos uno
+NX-E1310 `Bloque` está en `package.a.b`, que es privado
+-- raiz.n
+pub mod a;
+fn Main() {}
+-- a.n
+mod b;
+pub fn F() -> b.c.Bloque with no_io { return b.c.Bloque(1); }
+-- a/b.n
+pub mod c;
+-- a/b/c.n
+pub struct Bloque { pub x: I64; }
+
+== lo que no se alcanza puede nombrar lo que no se alcanza
+bien 1
+-- raiz.n
+mod a;
+fn Main() { Print(a.F().x); }
+-- a.n
+mod b;
+pub fn F() -> b.Bloque with no_io { return b.Bloque(1); }
+-- a/b.n
+pub struct Bloque { pub x: I64; }
+
+== pero si se publica con `pub use`, ya no
+NX-E1310 `Bloque` está en `package.a`, que es privado
+-- raiz.n
+mod a;
+pub use package.a.F;
+fn Main() {}
+-- a.n
+pub mod b;
+pub fn F() -> b.Bloque with no_io { return b.Bloque(1); }
+-- a/b.n
+pub struct Bloque { pub x: I64; }
+
+== el requisito está en un módulo privado
+NX-E1310 `Mide` está en `package.a`, que es privado
+-- raiz.n
+mod a;
+pub fn F<T: a.Mide>(x: view T) with no_io {}
+fn Main() {}
+-- a.n
+pub trait Mide { fn Largo(self: view) -> I64; }
+
+== un campo público de un tipo publicado
+NX-E1310 `Dato` está en `package.a.b`, que es privado
+-- raiz.n
+mod a;
+pub use package.a.Caja;
+fn Main() {}
+-- a.n
+mod b;
+pub struct Caja { pub d: b.Dato; n: I64; }
+-- a/b.n
+pub struct Dato { pub x: I64; }
+
+== un método público de un tipo publicado
+NX-E1310 `Dato` está en `package.a.b`, que es privado
+-- raiz.n
+mod a;
+pub use package.a.Caja;
+fn Main() {}
+-- a.n
+mod b;
+pub struct Caja { n: I64; }
+extend Caja { pub fn Da(self: view) -> b.Dato with no_io { return b.Dato(self.n); } }
+-- a/b.n
+pub struct Dato { pub x: I64; }
+
+== lo que añade a un tipo un módulo que no se alcanza no lo ve nadie de fuera
+bien 1
+-- raiz.n
+mod a;
+mod b;
+use extension package.b.Caja;
+pub use package.a.Caja;
+fn Main() { Print(Caja(1).Da().x); }
+-- a.n
+pub struct Caja { pub n: I64; }
+-- b.n
+use package.a.Caja;
+pub struct Dato { pub x: I64; }
+extend Caja { pub fn Da(self: view) -> Dato with no_io { return Dato(self.n); } }
+
+== un alias público de algo que no se alcanza
+NX-E1310 `Bloque` está en `package.a`, que es privado
+-- raiz.n
+mod a;
+pub type Pieza = a.Bloque;
+fn Main() {}
+-- a.n
+pub struct Bloque { pub x: I64; }
+
+== no se publica lo de un módulo de paquete
+NX-E1308 `Bloque` está en `package.a`, que solo se ve en este paquete: `pub use` no puede sacarlo de ahí
+-- raiz.n
+pub(package) mod a;
+pub use package.a.Bloque;
+fn Main() {}
+-- a.n
+pub struct Bloque { pub x: I64; }
+
+== ni lo de un módulo público que está dentro
+NX-E1308 `Bloque` está en `package.a`, que solo se ve en este paquete
+-- raiz.n
+pub(package) mod a;
+pub use package.a.b.Bloque;
+fn Main() {}
+-- a.n
+pub mod b;
+-- a/b.n
+pub struct Bloque { pub x: I64; }
+
+== ni el módulo
+NX-E1308 `a` solo se ve en este paquete: `pub use` no puede hacerlo público
+-- raiz.n
+pub(package) mod a;
+pub use package.a as otro;
+fn Main() {}
+-- a.n
+pub struct Bloque { pub x: I64; }
+
+== ni una declaración de paquete
+NX-E1308 `F` solo se ve en este paquete: `pub use` no puede hacerlo público
+-- raiz.n
+mod a;
+pub use package.a.F;
+fn Main() {}
+-- a.n
+pub(package) fn F() {}
+
+== ni en cadena
+NX-E1308 `G` solo se ve en este paquete: `pub use` no puede hacerlo público
+-- raiz.n
+mod a;
+mod b;
+pub use package.b.G;
+fn Main() {}
+-- a.n
+pub fn F() with no_io {}
+-- b.n
+pub(package) use package.a.F as G;
+
+== `pub(package) use` da otro nombre dentro del paquete
+bien 1 1
+-- raiz.n
+mod a;
+mod b;
+fn Main() { Print("{b.G()} {b.H()}"); }
+-- a.n
+pub fn F() -> I64 with no_io { return 1; }
+pub(package) fn H() -> I64 { return 1; }
+-- b.n
+pub(package) use package.a.F as G;
+pub(package) use package.a.H;
+
+== `pub(package) use` no se ve desde otro
+NX-E1308 `F` solo se ve dentro de su paquete
+-- raiz.n
+use ui.F;
+fn Main() {}
+-- ui/ui.n
+mod a;
+pub(package) use package.a.F;
+-- ui/a.n
+pub fn F() with no_io {}
+
+== `pub(package) use` no abre algo privado
+NX-E1308 `F` es privado: `pub(package) use` no puede abrirlo a todo el paquete
+-- raiz.n
+mod a;
+fn Main() {}
+-- a.n
+mod b;
+fn F() {}
+-- a/b.n
+pub(package) use super.F;
+
+== un genérico público usa algo de paquete por dentro, desde otro paquete
+bien 6 x
+-- raiz.n
+fn Main() { Print("{ui.Triple(2)} {ui.Texto("x")}"); }
+-- ui/ui.n
+mod a;
+pub fn Triple(x: view I64) -> I64 with no_io { return a.Por(x, 3); }
+pub fn Texto<T: Copy and SuspendSafe and Format>(x: view T) -> String with unrestricted { return a.Caja(x).Dice(); }
+-- ui/a.n
+pub(package) fn Por(x: view I64, n: view I64) -> I64 { return x * n; }
+pub(package) struct Caja<T: Format> { pub(package) x: T; }
+extend Caja<T> { pub(package) fn Dice(self: view) -> String { return "{self.x}"; } }
+
+== un valor por defecto puede llamar a algo de paquete
+bien 9
+-- raiz.n
+fn Main() { Print(ui.F()); }
+-- ui/ui.n
+pub(package) const Nueve: I64 = comptime 9;
+pub fn F(x: view I64 = Nueve) -> I64 with no_io { return x; }
+
+== una función de paquete no tiene que decir qué promete, y la pública que la llama se comprueba igual
+NX-E0415 `no_io` se promete `no_io` y llama a `Habla`
+-- raiz.n
+mod a;
+pub fn F() with no_io { a.Habla(); }
+fn Main() {}
+-- a.n
+pub(package) fn Habla() { Print("hola"); }
+
+== si lo dice, se cumple
+NX-E0415 `no_io` se promete `no_io` y hace entrada o salida
+-- raiz.n
+pub(package) fn Habla() with no_io { Print("hola"); }
+fn Main() {}
+
+== un préstamo que sale de una función de paquete se dice
+NX-E1310 `xs[0..<1]` 
+-- raiz.n
+pub(package) fn F(xs: view List<I64>) -> Slice<I64> { return xs[0..<1]; }
+fn Main() {}
+
+== `unsafe mod` de paquete
+bien 3
+-- raiz.n
+mod a;
+fn Main() { Print(a.c.strlen("abc")); }
+-- a.n
+pub(package) unsafe mod c;
+-- a/c.n
+@extern("strlen") pub fn strlen(s: view String) -> I64 with unrestricted;
+
+== solo vale `package`
+NX-E0002 `super` entre los paréntesis de `pub` solo va `package`
+-- raiz.n
+pub(super) fn F() {}
+fn Main() {}
+
+== y no vacío
+NX-E0002 `)` entre los paréntesis de `pub` solo va `package`
+-- raiz.n
+pub() fn F() {}
+fn Main() {}
+
+== sin cerrar
+NX-E0002 `fn` se esperaba `)`
+-- raiz.n
+pub(package fn F() {}
+fn Main() {}

@@ -1,5 +1,5 @@
 // Analizador sintáctico: el de `parse.rs`.
-use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, BinOp, Block, Bound, CallBound, Calls, CapKind, Capture, Closure, Decl, Expr, ExprKind, Field, FnDecl, Generic, Ident, JsonField, Members, Mode, ModeType, Op, Param, PatKind, Pattern, Provenance, Retain, Span, Stmt, StmtKind, StorageAttr, StrPart, TestSpec, Type, TypeKind, UseItem, Variant, With};
+use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, BinOp, Block, Bound, CallBound, Calls, CapKind, Capture, Closure, Decl, Expr, ExprKind, Field, FnDecl, Generic, Ident, JsonField, Members, Mode, ModeType, Op, Param, PatKind, Pattern, Provenance, Retain, Span, Stmt, StmtKind, StorageAttr, StrPart, TestSpec, Type, TypeKind, UseItem, Variant, With, Vis};
 use super.diag;
 use super.diag.Diag;
 use super.lex;
@@ -805,8 +805,8 @@ extend Parser {
             edit self.Need(")")?;
             edit self.Mark(Role.Start);
         }
-        let public = edit self.EatKw("pub");
-        self.public = public;
+        let public = edit self.Visibility()?;
+        self.public = public.IsAll();
         let foreign = edit self.EatKw("unsafe");
         let k = self.Keyword();
         if foreign and k != "mod" {
@@ -936,12 +936,27 @@ extend Parser {
         }
         return Err(move d);
     }
-    fn FnAt(self: edit, public: view Bool, external: view Option<String>, free: view Option<String>, test: view Option<TestSpec>, start: view U32) -> Result<Decl, Diag> {
+    // `pub`, `pub(package)` o nada.
+    fn Visibility(self: edit) -> Result<Vis, Diag> {
+        if not edit self.EatKw("pub") {
+            return Ok(Vis.Own);
+        }
+        if not self.Is("(") {
+            return Ok(Vis.All);
+        }
+        edit self.NeedAttached()?;
+        if not edit self.EatKw("package") {
+            return Err(self.ErrHere("entre los paréntesis de `pub` solo va `package`").With("`pub(package)` se ve en todo este paquete, y `pub`, también desde otros; sin nada, lo ven su módulo y los que cuelgan de él"));
+        }
+        edit self.Need(")")?;
+        return Ok(Vis.Package);
+    }
+    fn FnAt(self: edit, public: view Vis, external: view Option<String>, free: view Option<String>, test: view Option<TestSpec>, start: view U32) -> Result<Decl, Diag> {
         var f = edit self.FnDecl(public, external, free, start)?;
         f.Test = test;
         return Ok(Decl.Fn(move f));
     }
-    fn UseDecl(self: edit, public: view Bool) -> Result<Decl, Diag> {
+    fn UseDecl(self: edit, public: view Vis) -> Result<Decl, Diag> {
         edit self.Bump();
         if edit self.EatKw("extension") {
             let p = edit self.Path()?;
@@ -974,7 +989,7 @@ extend Parser {
         edit self.TerminatorEof()?;
         return Ok(Decl.Use(public, move items));
     }
-    fn StructDecl(self: edit, public: view Bool, derives: view List<Ident>, close: view Option<String>, storage: view Option<StorageAttr>) -> Result<Decl, Diag> {
+    fn StructDecl(self: edit, public: view Vis, derives: view List<Ident>, close: view Option<String>, storage: view Option<StorageAttr>) -> Result<Decl, Diag> {
         edit self.Bump();
         let name = edit self.Ident("el nombre del struct")?;
         let generics = edit self.Generics()?;
@@ -996,7 +1011,7 @@ extend Parser {
         while not edit self.Eat("}}") {
             edit self.Mark(Role.Start);
             let json = edit self.JsonField()?;
-            let shown = edit self.EatKw("pub");
+            let shown = edit self.Visibility()?;
             let field = edit self.Ident(if json.IsSome() then "un campo" else "un campo o `}}`")?;
             for f in fields {
                 if f.Name.Name == field.Name {
@@ -1008,7 +1023,7 @@ extend Parser {
                 return Err(self.ErrHere("un campo guarda su propio valor: no lleva `view`, `edit` ni `move`"));
             }
             let outer = self.public;
-            self.public = outer and shown;
+            self.public = outer and shown.IsAll();
             let given = edit self.KeptType();
             self.public = outer;
             let ty = given?;
@@ -1030,7 +1045,7 @@ extend Parser {
         }
         return Ok(Decl.Adt(AdtDecl(name, public, move generics, derives, storage, AdtBody.Struct(move fields))));
     }
-    fn EnumDecl(self: edit, public: view Bool, derives: view List<Ident>) -> Result<Decl, Diag> {
+    fn EnumDecl(self: edit, public: view Vis, derives: view List<Ident>) -> Result<Decl, Diag> {
         edit self.Bump();
         let name = edit self.Ident("el nombre del enum")?;
         let generics = edit self.Generics()?;
@@ -1189,7 +1204,7 @@ extend Parser {
                 edit self.Need(")")?;
                 edit self.Mark(Role.Start);
             }
-            let public = edit self.EatKw("pub");
+            let public = edit self.Visibility()?;
             if not self.Kw("fn") and not self.Kw("gen") and not self.Kw("async") {
                 return Err(self.Expected("un método `fn` o `}}`"));
             }
@@ -1204,7 +1219,7 @@ extend Parser {
         return Ok(Members(move types, move out));
     }
 
-    fn FnDecl(self: edit, public: view Bool, external: view Option<String>, free: view Option<String>, start: view U32) -> Result<FnDecl, Diag> {
+    fn FnDecl(self: edit, public: view Vis, external: view Option<String>, free: view Option<String>, start: view U32) -> Result<FnDecl, Diag> {
         let isAsync = edit self.EatKw("async");
         if isAsync and self.Kw("gen") {
             return Err(self.At(self.Here(), "NX-E1206", "una función es `async` o es un generador, no las dos cosas").With("quita una: `gen fn` produce valores con `yield`, y `async fn` espera con `await`"));
@@ -1214,7 +1229,7 @@ extend Parser {
         let name = edit self.Ident("el nombre de la función")?;
         // Los métodos de un trait público también son parte de él.
         let was = self.public;
-        self.public = was or public;
+        self.public = was or public.IsAll();
         var generics = edit self.Generics()?;
         let params = edit self.Params(false)?;
         var ret: Option<Type> = None;
@@ -1222,8 +1237,9 @@ extend Parser {
             ret = Some(edit self.Type()?);
         }
         let origins = edit self.Provenance()?;
-        let with_ = edit self.WithClause(if isAsync then Contract.Async else Contract.Fn, public and isAsync)?;
-        if public {
+        let with_ = edit self.WithClause(if isAsync then Contract.Async else Contract.Fn, public.IsAll() and isAsync)?;
+        // Lo que solo ve el paquete lo comprueba quien lo llama: el compilador lo tiene todo delante.
+        if public.IsAll() {
             edit self.Owes(name, isAsync, with_);
         }
         var wheres: List<Generic> = [];

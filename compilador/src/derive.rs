@@ -50,7 +50,7 @@ pub fn expand(decls: &mut Vec<(usize, Decl)>, text: impl Fn(usize) -> (u32, Stri
         for what in HERE {
             let Some(at) = a.derives.iter().position(|x| x.name == what) else { continue };
             let span = a.derives.remove(at).span;
-            if ready.insert(*m) { new.push((*m, Decl::Use { public: false, items: vec![UseItem { path: ["std", "json"].map(|n| id(n, span)).to_vec(), alias: id(JSON, span) }] })); }
+            if ready.insert(*m) { new.push((*m, Decl::Use { public: Vis::Own, items: vec![UseItem { path: ["std", "json"].map(|n| id(n, span)).to_vec(), alias: id(JSON, span) }] })); }
             let (file, src) = text(*m);
             let mut toks: Vec<Token> = vec![];
             let code = write(a, what, span, &src).0;
@@ -229,8 +229,8 @@ pub fn fixtures(decls: &mut Vec<(usize, Decl)>, wanted: &[String], text: impl Fn
         let Some(p) = prefix(*m) else { continue };
         if !wanted.contains(&format!("{p}{}", f.name.name)) { continue; }
         let span = f.name.span;
-        if ready.insert(*m) { new.push((*m, Decl::Use { public: false, items: vec![UseItem { path: ["std", "test"].map(|n| id(n, span)).to_vec(), alias: id("std.test", span) }] })); }
-        if f.is_async && tasks.insert(*m) { new.push((*m, Decl::Use { public: false, items: vec![UseItem { path: ["std", "task"].map(|n| id(n, span)).to_vec(), alias: id("std.task", span) }] })); }
+        if ready.insert(*m) { new.push((*m, Decl::Use { public: Vis::Own, items: vec![UseItem { path: ["std", "test"].map(|n| id(n, span)).to_vec(), alias: id("std.test", span) }] })); }
+        if f.is_async && tasks.insert(*m) { new.push((*m, Decl::Use { public: Vis::Own, items: vec![UseItem { path: ["std", "task"].map(|n| id(n, span)).to_vec(), alias: id("std.task", span) }] })); }
         let (file, src) = text(*m);
         let slice = |s: Span| src[s.start as usize..s.end as usize].to_owned();
         let mut code = Code::default();

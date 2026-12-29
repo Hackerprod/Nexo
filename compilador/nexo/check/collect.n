@@ -1,5 +1,5 @@
 // Las declaraciones de todos los módulos: sus nombres, sus tipos y sus firmas.
-use package.ast.{AdtBody, Assoc, Bound, Calls, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Members, Mode, Provenance, Retain, Span, Type, TypeKind};
+use package.ast.{AdtBody, Assoc, Bound, Calls, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Members, Mode, Provenance, Retain, Span, Type, TypeKind, Vis};
 use package.diag.Diag;
 use package.ir;
 use package.ir.{Num};
@@ -69,7 +69,7 @@ pub struct Who {
     pub Mode: Mode;
 }
 
-pub fn AddItem(c: edit Checker, m: view I64, n: view Ident, it: view Item, public: view Bool) -> Result<(), Diag> with no_io {
+pub fn AddItem(c: edit Checker, m: view I64, n: view Ident, it: view Item, public: view Vis) -> Result<(), Diag> with no_io {
     for d in c.Modules[m].Deps {
         if d.Name == n.Name and it != Item.Module(d.To) {
             return Err((c.Diag(m, n.Span, "NX-E1309", "`{n.Name}` ya es el nombre de una dependencia")).With("cambia uno de los dos: el de la dependencia lo eliges tú en `nexo.toml`"));
@@ -223,7 +223,7 @@ pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> w
                 match d.Value.Body {
                     AdtBody.Enum(vs) => {
                         for i in 0..<vs.Len() {
-                            edit c.Modules[check.Prelude].Items.Set(vs[i].Name.Name, Named(Item.Variant(a, i), true));
+                            edit c.Modules[check.Prelude].Items.Set(vs[i].Name.Name, Named(Item.Variant(a, i), Vis.All));
                         }
                     },
                     _ => {}
@@ -243,8 +243,8 @@ pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> w
         }
         match (c.ItemOf(task, "TaskOutcome")).Item {
             Item.Adt(a) => {
-                edit c.Modules[check.Prelude].Items.Set("Completed", Named(Item.Variant(a, 0), true));
-                edit c.Modules[check.Prelude].Items.Set("Cancelled", Named(Item.Variant(a, 1), true));
+                edit c.Modules[check.Prelude].Items.Set("Completed", Named(Item.Variant(a, 0), Vis.All));
+                edit c.Modules[check.Prelude].Items.Set("Cancelled", Named(Item.Variant(a, 1), Vis.All));
             },
             _ => {}
         }
@@ -255,6 +255,7 @@ pub fn Collect(c: edit Checker, decls: move List<ModDecl>) -> Result<(), Diag> w
     }
     FindLang(edit c);
     FindSpecial(edit c);
+    c.Reach = Reachable(c);
     for d in decls {
         CheckPublic(c, d.In, d.Decl)?;
     }
@@ -1485,10 +1486,7 @@ fn ResolveUses(c: edit Checker) -> Result<(), Diag> {
                         let same = x.Item == it;
                         return Err(c.Diag(u.In, u.Item.Alias.Span, "NX-E1309", "`{u.Item.Alias.Name}` ya {if same then "está importado" else "nombra otra cosa en este módulo"}").With(if same then "quita la línea repetida" else "dale otro nombre: `use ruta.Nombre as OtroNombre;`"));
                     }
-                    if u.Public and not Exported(c, u.In, u.Item.Path) {
-                        let l = u.Item.Path[u.Item.Path.Len() - 1];
-                        return Err(c.Diag(u.In, l.Span, "NX-E1308", "`{l.Name}` es privado: `pub use` no puede hacerlo público").With("declara el original con `pub`"));
-                    }
+                    CheckReexport(c, u.In, u.Public, u.Item.Path, it)?;
                     AddItem(edit c, u.In, u.Item.Alias, it, u.Public)?;
                 },
                 Err(_) => {
@@ -1513,14 +1511,37 @@ fn ResolveUses(c: edit Checker) -> Result<(), Diag> {
     }
 }
 
-// ¿Es público lo que nombra la ruta?
-fn Exported(c: view Checker, m: view I64, path: view List<Ident>) -> Bool {
+// Un `pub use` no enseña más de lo que ya enseña el original, ni saca nada de un `pub(package) mod`.
+fn CheckReexport(c: view Checker, m: view I64, public: view Vis, path: view List<Ident>, it: view Item) -> Result<(), Diag> {
+    let n = path[path.Len() - 1];
+    let old = LevelOf(c, m, path);
+    if public.Level() > old.Level() {
+        if old == Vis.Package {
+            return Err(c.Diag(m, n.Span, "NX-E1308", "`{n.Name}` solo se ve en este paquete: `pub use` no puede hacerlo público").With("usa `pub(package) use`, o declara el original con `pub`"));
+        }
+        if public == Vis.Package {
+            return Err(c.Diag(m, n.Span, "NX-E1308", "`{n.Name}` es privado: `pub(package) use` no puede abrirlo a todo el paquete").With("declara el original con `pub(package)`"));
+        }
+        return Err(c.Diag(m, n.Span, "NX-E1308", "`{n.Name}` es privado: `pub use` no puede hacerlo público").With("declara el original con `pub`"));
+    }
+    if not public.IsAll() {
+        return Ok(());
+    }
+    let k = Fence(c, HomeOf(c, it));
+    if k >= 0 {
+        return Err(c.Diag(m, n.Span, "NX-E1308", "`{n.Name}` está en `{c.Called(m, k)}`, que solo se ve en este paquete: `pub use` no puede sacarlo de ahí").With("para publicarlo, ponlo en un módulo declarado con `mod`, sin `pub(package)`, y publícalo desde fuera de él con `pub use`"));
+    }
+    return Ok(());
+}
+
+// Quién ve lo que nombra la ruta, sin contar los módulos por los que pasa.
+fn LevelOf(c: view Checker, m: view I64, path: view List<Ident>) -> Vis {
     let k = path.Len() - 1;
     if k == 0 {
         return (c.Lookup(m, path[0].Name)).Public;
     }
     if k == 1 and path[0].Name == "std" {
-        return true;
+        return Vis.All;
     }
     return match c.ResolvePath(m, path[0..<k]) {
         Ok(it) => {
@@ -1529,40 +1550,150 @@ fn Exported(c: view Checker, m: view I64, path: view List<Ident>) -> Bool {
                     value: (c.ItemOf(x, path[k].Name)).Public;
                 },
                 _ => {
-                    value: true;
+                    value: Vis.All;
                 }
             };
         },
         Err(_) => {
-            value: true;
+            value: Vis.All;
         }
     };
 }
 
-fn Hidden(c: view Checker, m: view I64, n: view Ident) -> Diag {
-    return c.Diag(m, n.Span, "NX-E1310", "`{n.Name}` es privado y esta declaración es pública").With("declara `{n.Name}` con `pub`, o quita el `pub` de aquí");
+// El módulo que lo declara, o -1.
+fn HomeOf(c: view Checker, it: view Item) -> I64 {
+    return match it {
+        Item.Module(k) => {
+            value: c.Modules[k].Parent;
+        },
+        Item.Fn(f) => {
+            value: c.Fns[f].Module;
+        },
+        Item.Adt(a) => {
+            value: c.Adts[a].Module;
+        },
+        Item.Variant(a, _) => {
+            value: c.Adts[a].Module;
+        },
+        Item.Const(k) => {
+            value: c.Consts[k].Module;
+        },
+        Item.Alias(a) => {
+            value: c.Aliases[a].Module;
+        },
+        Item.Trait(t) => {
+            value: c.Traits[t].Module;
+        },
+        Item.Nothing => {
+            value: -1;
+        }
+    };
 }
 
-// Un tipo público no puede nombrar otro que fuera no se ve.
-fn CheckExported(c: view Checker, m: view I64, t: view Type) -> Result<(), Diag> {
-    match t.Kind {
-        TypeKind.Named(_, v) or TypeKind.Work(v, _) => {
-            return CheckExported(c, m, v[0]);
+// Cómo se declaró ese módulo; una raíz no se declara en ninguna parte.
+fn Declared(c: view Checker, k: view I64) -> Vis {
+    let up = c.Modules[k].Parent;
+    if up < 0 {
+        return Vis.All;
+    }
+    let names = c.Modules[k].Name.Split(".");
+    return (c.ItemOf(up, names[names.Len() - 1])).Public;
+}
+
+// El `pub(package) mod` más de fuera que contiene ese módulo, o que es él; o -1.
+fn Fence(c: view Checker, from: view I64) -> I64 {
+    var out = -1;
+    var m = from;
+    while m >= 0 {
+        if Declared(c, m) == Vis.Package {
+            out = m;
+        }
+        m = c.Modules[m].Parent;
+    }
+    return out;
+}
+
+// Una clave para cada cosa que se declara.
+fn KeyOf(it: view Item) -> I64 {
+    return match it {
+        Item.Module(k) => {
+            value: k * 8;
         },
-        TypeKind.Dyn(bs) => {
-            return CheckBounds(c, m, bs);
+        Item.Fn(k) => {
+            value: k * 8 + 1;
         },
-        TypeKind.Path(p, args) => {
-            match c.Known(m, p) {
-                Item.Adt(a) => {
-                    if not c.Adts[a].Decl.Value.Public {
-                        return Err(Hidden(c, m, p[p.Len() - 1]));
-                    }
+        Item.Adt(k) => {
+            value: k * 8 + 2;
+        },
+        Item.Const(k) => {
+            value: k * 8 + 3;
+        },
+        Item.Alias(k) => {
+            value: k * 8 + 4;
+        },
+        Item.Trait(k) => {
+            value: k * 8 + 5;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// Lo que se puede nombrar desde otro paquete: por alguna ruta donde todo es público, contando los `pub use`.
+fn Reachable(c: view Checker) -> Map<I64, Bool> {
+    var todo: List<I64> = [];
+    for k in 0..<c.Modules.Len() {
+        if c.Modules[k].Parent < 0 {
+            edit todo.Push(k);
+        }
+    }
+    var out = NewMap<I64, Bool>();
+    var next = 0;
+    while next < todo.Len() {
+        for e in c.Modules[todo[next]].Items.Entries() {
+            let key = KeyOf(e.Value.Item);
+            if not e.Value.Public.IsAll() or key < 0 or out.Has(key) {
+                continue;
+            }
+            edit out.Set(key, true);
+            match e.Value.Item {
+                Item.Module(k) => {
+                    edit todo.Push(k);
                 },
                 _ => {}
             }
+        }
+        next += 1;
+    }
+    return out;
+}
+
+// Una declaración que se ve fuera de su módulo: quién la ve, y si se alcanza desde otro paquete. `own`: sus parámetros de tipo.
+struct Seen {
+    module: I64;
+    public: Vis;
+    out: Bool;
+    own: List<String>;
+}
+
+// Algo que se ve no puede nombrar algo que se ve menos.
+fn CheckExported(c: view Checker, x: view Seen, t: view Type) -> Result<(), Diag> {
+    match t.Kind {
+        TypeKind.Named(_, v) or TypeKind.Work(v, _) => {
+            return CheckExported(c, x, v[0]);
+        },
+        TypeKind.Dyn(bs) => {
+            return CheckBounds(c, x, bs);
+        },
+        TypeKind.Path(p, args) => {
+            // Un parámetro de tipo tapa a un tipo del mismo nombre.
+            if p.Len() == 1 and x.own.Contains(p[0].Name) {
+                return Ok(());
+            }
+            CheckNamed(c, x, p)?;
             for a in args {
-                CheckExported(c, m, a)?;
+                CheckExported(c, x, a)?;
             }
         },
         _ => {}
@@ -1570,137 +1701,188 @@ fn CheckExported(c: view Checker, m: view I64, t: view Type) -> Result<(), Diag>
     return Ok(());
 }
 
-// Un trait privado no puede ser requisito de algo público.
-fn CheckBounds(c: view Checker, m: view I64, bs: view List<Bound>) -> Result<(), Diag> {
+fn CheckNamed(c: view Checker, x: view Seen, p: view List<Ident>) -> Result<(), Diag> {
+    let it = c.Known(x.module, p);
+    let at = p[p.Len() - 1].Span;
+    let n = p[p.Len() - 1].Name;
+    var level = Vis.All;
+    match it {
+        Item.Adt(a) => {
+            level = c.Adts[a].Decl.Value.Public;
+        },
+        Item.Trait(t) => {
+            level = c.Traits[t].Public;
+        },
+        // Otro nombre de un tipo: si no se ve, cuenta el tipo, que es lo que verá quien lo use.
+        Item.Alias(a) => {
+            if (LevelOf(c, x.module, p)).Level() >= x.public.Level() and (not x.out or c.Reach.Has(KeyOf(it))) {
+                return Ok(());
+            }
+            match CheckExported(c, Seen(c.Aliases[a].Module, x.public, x.out, []), c.Aliases[a].Type.Value) {
+                Ok(_) => {
+                    return Ok(());
+                },
+                Err(move e) => {
+                    var d = c.Diag(x.module, at, e.Code, e.Msg);
+                    d.Help = e.Help;
+                    return Err(move d);
+                }
+            }
+        },
+        _ => {
+            return Ok(());
+        }
+    }
+    if level.Level() < x.public.Level() {
+        if level == Vis.Package {
+            return Err(c.Diag(x.module, at, "NX-E1310", "`{n}` solo se ve en este paquete y esta declaración es pública").With("declara `{n}` con `pub`, o esta con `pub(package)`"));
+        }
+        if x.public == Vis.Package {
+            return Err(c.Diag(x.module, at, "NX-E1310", "`{n}` es privado y esta declaración se ve en todo el paquete").With("declara `{n}` con `pub(package)`, o quítalo de aquí"));
+        }
+        return Err(c.Diag(x.module, at, "NX-E1310", "`{n}` es privado y esta declaración es pública").With("declara `{n}` con `pub`, o quita el `pub` de aquí"));
+    }
+    if not x.out or c.Reach.Has(KeyOf(it)) {
+        return Ok(());
+    }
+    // El módulo que lo tapa.
+    let home = HomeOf(c, it);
+    let fence = Fence(c, home);
+    if fence >= 0 {
+        return Err(c.Diag(x.module, at, "NX-E1310", "`{n}` está en `{c.Called(x.module, fence)}`, que solo se ve en este paquete, y esta declaración es pública").With("usa un tipo público, o declara esta con `pub(package)`"));
+    }
+    var k = home;
+    while k >= 0 and (Declared(c, k)).IsAll() {
+        k = c.Modules[k].Parent;
+    }
+    if k < 0 {
+        return Ok(());
+    }
+    var names: List<String> = [];
+    for e in c.Modules[home].Items.Entries() {
+        if e.Value.Item == it {
+            edit names.Push(e.Key);
+        }
+    }
+    edit names.Sort();
+    return Err(c.Diag(x.module, at, "NX-E1310", "`{n}` está en `{c.Called(x.module, k)}`, que es privado: fuera del paquete nadie puede nombrarlo, y esta declaración es pública").With("publícalo con `pub use {c.Called(x.module, home)}.{names[0]};`, o declara el módulo con `pub`"));
+}
+
+// Un requisito es parte de lo que lo pide.
+fn CheckBounds(c: view Checker, x: view Seen, bs: view List<Bound>) -> Result<(), Diag> {
     for b in bs {
         match b {
             Bound.Trait(t) => {
-                match t.Kind {
-                    TypeKind.Path(p, args) => {
-                        match c.Known(m, p) {
-                            Item.Trait(id) => {
-                                if not c.Traits[id].Public {
-                                    return Err(Hidden(c, m, p[p.Len() - 1]));
-                                }
-                            },
-                            _ => {}
-                        }
-                        for a in args {
-                            CheckExported(c, m, a)?;
-                        }
-                    },
-                    _ => {}
-                }
+                CheckExported(c, x, t)?;
             },
-            _ => {}
+            Bound.Call(k) => {
+                for q in k.Params {
+                    CheckExported(c, x, q.Type)?;
+                }
+                CheckExported(c, x, k.Ret)?;
+            }
         }
     }
     return Ok(());
 }
 
-// ¿Se ve desde fuera el tipo que nombra `t`?
-fn Shown(c: view Checker, m: view I64, t: view Type) -> Bool {
+struct Shown {
+    public: Vis;
+    out: Bool;
+}
+
+// Quién ve el tipo que nombra `t`, y si se alcanza desde otro paquete.
+fn ShownOf(c: view Checker, m: view I64, t: view Type) -> Shown {
     match t.Kind {
         TypeKind.Work(x, _) => {
-            return Shown(c, m, x[0]);
+            return ShownOf(c, m, x[0]);
         },
         TypeKind.Path(p, args) => {
+            var out = ShownName(c, m, p);
             for a in args {
-                if not Shown(c, m, a) {
-                    return false;
-                }
+                let y = ShownOf(c, m, a);
+                out = Shown(out.public.Least(y.public), out.out and y.out);
             }
-            return match c.Known(m, p) {
-                Item.Adt(a) => {
-                    value: c.Adts[a].Decl.Value.Public;
-                },
-                _ => {
-                    value: true;
-                }
-            };
+            return out;
         },
         _ => {
-            return true;
+            return Shown(Vis.All, true);
         }
     }
 }
 
-fn CheckSig(c: view Checker, m: view I64, f: view FnDecl) -> Result<(), Diag> {
-    var all: List<Type> = [];
+fn ShownName(c: view Checker, m: view I64, p: view List<Ident>) -> Shown {
+    let it = c.Known(m, p);
+    return match it {
+        Item.Adt(a) => {
+            value: Shown(c.Adts[a].Decl.Value.Public, c.Reach.Has(KeyOf(it)));
+        },
+        Item.Trait(t) => {
+            value: Shown(c.Traits[t].Public, c.Reach.Has(KeyOf(it)));
+        },
+        _ => {
+            value: Shown(Vis.All, true);
+        }
+    };
+}
+
+// Una firma, que se ve como dice `x`; con los parámetros de tipo de fuera en `x.own`.
+fn CheckSig(c: view Checker, x: view Seen, f: view FnDecl) -> Result<(), Diag> {
+    if not x.public.IsShared() {
+        return Ok(());
+    }
+    var y = x;
+    for n in NamesOf(f.Generics) {
+        edit y.own.Push(n);
+    }
     for p in f.Params {
         match p.Type {
             Some(t) => {
-                edit all.Push(t);
+                CheckExported(c, y, t)?;
             },
             None => {}
         }
     }
     match f.Ret {
         Some(t) => {
-            edit all.Push(t);
+            CheckExported(c, y, t)?;
         },
         None => {}
     }
-    let names = NamesOf(f.Generics);
-    for t in all {
-        // Un parámetro de tipo tapa a un tipo del mismo nombre.
-        let own = match t.Kind {
-            TypeKind.Path(p, _) => {
-                value: p.Len() == 1 and names.Contains(p[0].Name);
-            },
-            _ => {
-                value: false;
-            }
-        };
-        if not own {
-            CheckExported(c, m, t)?;
-        }
+    for g in f.Generics {
+        CheckBounds(c, y, g.Bounds)?;
+    }
+    for g in f.Wheres {
+        CheckBounds(c, y, g.Bounds)?;
     }
     return Ok(());
 }
 
 fn CheckPublic(c: view Checker, m: view I64, d: view Decl) -> Result<(), Diag> {
+    // Dentro de un `pub(package) mod`, `pub` no pasa del paquete.
+    let cap = if Fence(c, m) >= 0 then Vis.Package else Vis.All;
     match d {
         Decl.Fn(f) => {
-            if f.Public {
-                CheckSig(c, m, f)?;
-                for g in f.Generics {
-                    CheckBounds(c, m, g.Bounds)?;
-                }
-            }
+            return CheckSig(c, SeenAs(c, m, cap, f.Public, Reached(c, m, f.Name), []), f);
         },
-        // Lo que un `impl` elige para un trait público se ve desde fuera.
-        Decl.Impl(_, tr, ty, members) => {
-            if not Shown(c, m, ty) {
-                return Ok(());
-            }
+        // Lo que un `impl` elige para un trait que se ve, se ve igual.
+        Decl.Impl(generics, tr, ty, members) => {
+            let a = ShownOf(c, m, ty);
             match tr.Kind {
                 TypeKind.Path(p, args) => {
-                    let open = match c.ResolvePath(m, p) {
-                        Ok(it) => {
-                            value: match it {
-                                Item.Trait(t) => {
-                                    value: c.Traits[t].Public;
-                                },
-                                _ => {
-                                    value: false;
-                                }
-                            };
-                        },
-                        Err(_) => {
-                            value: false;
-                        }
-                    };
-                    if not open {
+                    let b = ShownName(c, m, p);
+                    let public = a.public.Least(b.public);
+                    if not public.IsShared() {
                         return Ok(());
                     }
-                    for a in args {
-                        CheckExported(c, m, a)?;
+                    let x = SeenAs(c, m, cap, public, a.out and b.out, NamesOf(generics));
+                    for t in args {
+                        CheckExported(c, x, t)?;
                     }
-                    for a in members.Types {
-                        match a.Type {
+                    for y in members.Types {
+                        match y.Type {
                             Some(t) => {
-                                CheckExported(c, m, t)?;
+                                CheckExported(c, x, t)?;
                             },
                             None => {}
                         }
@@ -1710,75 +1892,96 @@ fn CheckPublic(c: view Checker, m: view I64, d: view Decl) -> Result<(), Diag> {
             }
         },
         Decl.Adt(a) => {
-            if not a.Public {
+            if not a.Public.IsShared() {
                 return Ok(());
+            }
+            let out = Reached(c, m, a.Name);
+            let own = NamesOf(a.Generics);
+            let whole = SeenAs(c, m, cap, a.Public, out, own);
+            for g in a.Generics {
+                CheckBounds(c, whole, g.Bounds)?;
             }
             match a.Body {
                 AdtBody.Struct(fs) => {
                     for f in fs {
-                        if f.Public {
-                            CheckExported(c, m, f.Type)?;
+                        if f.Public.IsShared() {
+                            CheckExported(c, SeenAs(c, m, cap, a.Public.Least(f.Public), out, own), f.Type)?;
                         }
                     }
                 },
                 AdtBody.Enum(vs) => {
                     for v in vs {
                         for t in v.Payload {
-                            CheckExported(c, m, t)?;
+                            CheckExported(c, whole, t)?;
                         }
                     }
                 },
                 _ => {}
             }
         },
-        Decl.Const(_, public, ty, _) => {
-            if public {
-                CheckExported(c, m, ty)?;
+        Decl.Const(name, public, ty, _) or Decl.Alias(name, public, ty) => {
+            if public.IsShared() {
+                CheckExported(c, SeenAs(c, m, cap, public, Reached(c, m, name), []), ty)?;
             }
         },
-        Decl.Alias(_, public, ty) => {
-            if public {
-                CheckExported(c, m, ty)?;
+        Decl.Trait(name, public, generics, members) => {
+            if not public.IsShared() {
+                return Ok(());
             }
-        },
-        Decl.Trait(_, public, _, members) => {
-            if public {
-                for a in members.Types {
-                    CheckBounds(c, m, a.Bounds)?;
-                }
-                for f in members.Methods {
-                    CheckSig(c, m, f)?;
-                }
+            let x = SeenAs(c, m, cap, public, Reached(c, m, name), NamesOf(generics));
+            for g in generics {
+                CheckBounds(c, x, g.Bounds)?;
+            }
+            for a in members.Types {
+                CheckBounds(c, x, a.Bounds)?;
+            }
+            for f in members.Methods {
+                CheckSig(c, x, f)?;
             }
         },
         Decl.Extend(ty, methods) => {
+            var shown = Shown(Vis.All, true);
+            var mine = false;
+            var own: List<String> = [];
             match ty.Kind {
-                TypeKind.Path(p, _) => {
-                    match c.ResolvePath(m, p) {
-                        Ok(it) => {
-                            match it {
-                                Item.Adt(a) => {
-                                    if not c.Adts[a].Decl.Value.Public {
-                                        return Ok(());
-                                    }
-                                },
-                                _ => {}
-                            }
+                TypeKind.Path(p, args) => {
+                    shown = ShownName(c, m, p);
+                    match c.Known(m, p) {
+                        Item.Adt(a) => {
+                            mine = c.Adts[a].Module == m;
                         },
-                        Err(_) => {}
+                        _ => {}
+                    }
+                    for a in args {
+                        match a.Kind {
+                            TypeKind.Path(q, _) => {
+                                if q.Len() == 1 and c.Known(m, q) == Item.Nothing {
+                                    edit own.Push(q[0].Name);
+                                }
+                            },
+                            _ => {}
+                        }
                     }
                 },
                 _ => {}
             }
+            // Un módulo que no se alcanza no enseña lo que añade a los tipos de otro.
+            let open = c.Modules[m].Parent < 0 or c.Reach.Has(KeyOf(Item.Module(m)));
             for f in methods {
-                if f.Public {
-                    CheckSig(c, m, f)?;
-                }
+                CheckSig(c, SeenAs(c, m, cap, shown.public.Least(f.Public), shown.out and (mine or open), own), f)?;
             }
         },
         _ => {}
     }
     return Ok(());
+}
+
+fn SeenAs(c: view Checker, m: view I64, cap: view Vis, public: view Vis, out: view Bool, own: view List<String>) -> Seen {
+    return Seen(m, public.Least(cap), out and public.IsAll(), own);
+}
+
+fn Reached(c: view Checker, m: view I64, n: view Ident) -> Bool {
+    return c.Reach.Has(KeyOf((c.ItemOf(m, n.Name)).Item));
 }
 
 // ---- Tipos ----

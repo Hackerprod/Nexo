@@ -1,0 +1,3 @@
+mod dentro;
+pub use package.dentro.Bloque;
+pub fn Da() -> dentro.Bloque with no_io { return Bloque(4); }

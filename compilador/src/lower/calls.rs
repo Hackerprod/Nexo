@@ -185,7 +185,7 @@ impl Lower<'_> {
         let parts = self.c.adts[a].parts[v].clone();
         let params: Vec<P> = match &d.body {
             AdtBody::Struct(fs) => {
-                if let Some(f) = fs.iter().find(|f| !f.public) && !self.c.sees(self.module, m) {
+                if let Some(f) = fs.iter().find(|f| !self.c.open_to(f.public, self.module, m)) {
                     let e = self.diag(e.span, "NX-E1308", format!("`{}` no se puede construir desde aquí: su campo `{}` es privado", d.name.name, f.name.name));
                     let mut makers = self.c.makers(self.module, a);
                     makers.truncate(3);

@@ -72,7 +72,7 @@ impl Checker {
     /// Las funciones públicas del archivo principal, también las que vuelve a publicar. Se llama en
     /// cuanto hay firmas: los errores salen con los demás.
     pub(crate) fn choose_exports(&mut self) {
-        let mut fns: Vec<_> = self.modules[check::ROOT].items.iter().filter_map(|(n, i)| if let (Item::Fn(f), true) = i { Some((n.clone(), *f)) } else { None }).collect();
+        let mut fns: Vec<_> = self.modules[check::ROOT].items.iter().filter_map(|(n, i)| if let (Item::Fn(f), crate::ast::Vis::All) = i { Some((n.clone(), *f)) } else { None }).collect();
         fns.sort_by_key(|x| x.1);
         for (_, f) in &fns { if let Err(e) = self.exportable(*f) { self.errors.push(*e); } }
         if fns.is_empty() {

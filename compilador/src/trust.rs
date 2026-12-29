@@ -406,7 +406,7 @@ fn report(c: &mut Checker, every: bool) -> Report {
         used_by.sort();
         used_by.dedup();
         let new = Symbol {
-            name: name(c, f), kind, symbol, module: module(c, &mut out, i.module), at, public: i.decl.public, signature: signature(c, f), effects: does[f],
+            name: name(c, f), kind, symbol, module: module(c, &mut out, i.module), at, public: i.decl.public.all(), signature: signature(c, f), effects: does[f],
             promises: i.decl.with.as_ref().map_or(vec![], |w| w.items.iter().map(|n| n.name.clone()).collect()), frees: i.decl.free.clone(),
             hooks: hooks.remove(&f).unwrap_or_default(), class: leaf.map(|l| l.1), why: leaf.map_or("", |l| l.2), reaches: reaches.into_iter().collect(), used_by, used: used.contains(&f),
         };
@@ -427,7 +427,7 @@ fn report(c: &mut Checker, every: bool) -> Report {
         let path = &out.modules[m].name;
         let name = format!("{path}.{}", a.decl.name.name);
         out.symbols.push(Symbol {
-            kind: Kind::C, symbol: Some(close.clone()), module: m, at: Loc { file: c.modules[a.module].file, start: s.start, end: s.end }, public: a.decl.public, signature: format!("@close(\"{close}\") struct {}", a.decl.name.name),
+            kind: Kind::C, symbol: Some(close.clone()), module: m, at: Loc { file: c.modules[a.module].file, start: s.start, end: s.end }, public: a.decl.public.all(), signature: format!("@close(\"{close}\") struct {}", a.decl.name.name),
             effects: ALLOC | IO | BLOCK, promises: vec![], frees: None, hooks: vec![("drop", a.decl.name.name.clone())], class: None, why: "", reaches: vec![], used_by: vec![], used: true, name,
         });
     }

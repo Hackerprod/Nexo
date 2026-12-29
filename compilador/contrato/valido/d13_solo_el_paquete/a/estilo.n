@@ -1,0 +1,2 @@
+use package.bloque.{Abre, veces};
+pub fn Lee(texto: view String) -> I64 with no_io { return Abre(texto).largo * veces; }

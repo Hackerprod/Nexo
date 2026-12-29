@@ -95,10 +95,44 @@ pub struct Param {
     pub Default: Option<Expr>;
 }
 
+// Quién ve una declaración, además de su módulo y los que cuelgan de él. De menos a más: nadie más, todo su paquete, y también los demás.
+@derive(PartialEq, Format)
+pub enum Vis {
+    Own,
+    Package,
+    All
+}
+
+extend Vis {
+    pub fn IsAll(self: view) -> Bool with no_io {
+        return self == Vis.All;
+    }
+    // ¿Se ve fuera de su módulo?
+    pub fn IsShared(self: view) -> Bool with no_io {
+        return self != Vis.Own;
+    }
+    pub fn Level(self: view) -> I64 with no_io {
+        return match self {
+            Vis.Own => {
+                value: 0;
+            },
+            Vis.Package => {
+                value: 1;
+            },
+            Vis.All => {
+                value: 2;
+            }
+        };
+    }
+    pub fn Least(self: view, o: view Vis) -> Vis with no_io {
+        return if o.Level() < self.Level() then o else self;
+    }
+}
+
 @derive(Format)
 pub struct FnDecl {
     pub Name: Ident;
-    pub Public: Bool;
+    pub Public: Vis;
     pub IsGen: Bool;
     pub IsAsync: Bool;
     pub Generics: List<Generic>;
@@ -151,7 +185,7 @@ pub struct With {
 @derive(Format)
 pub struct Field {
     pub Name: Ident;
-    pub Public: Bool;
+    pub Public: Vis;
     pub Type: Type;
     pub Json: Option<JsonField>;
 }
@@ -187,7 +221,7 @@ pub struct StorageAttr {
 @derive(Format)
 pub struct AdtDecl {
     pub Name: Ident;
-    pub Public: Bool;
+    pub Public: Vis;
     pub Generics: List<Generic>;
     pub Derives: List<Ident>;
     pub Storage: Option<StorageAttr>;
@@ -210,13 +244,13 @@ pub struct Members {
 pub enum Decl {
     Fn(FnDecl),
     Adt(AdtDecl),
-    Const(name: Ident, public: Bool, type_: Type, value: Expr),
-    Alias(name: Ident, public: Bool, type_: Type),
-    Trait(name: Ident, public: Bool, generics: List<Generic>, members: Members),
+    Const(name: Ident, public: Vis, type_: Type, value: Expr),
+    Alias(name: Ident, public: Vis, type_: Type),
+    Trait(name: Ident, public: Vis, generics: List<Generic>, members: Members),
     Impl(generics: List<Generic>, tr: Type, type_: Type, members: Members),
     Extend(Type, List<FnDecl>),
-    Mod(name: Ident, public: Bool, foreign: Bool, links: List<String>),
-    Use(public: Bool, items: List<UseItem>),
+    Mod(name: Ident, public: Vis, foreign: Bool, links: List<String>),
+    Use(public: Vis, items: List<UseItem>),
     UseExtension(List<Ident>)
 }
 

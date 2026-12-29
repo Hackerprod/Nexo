@@ -1235,7 +1235,7 @@ impl<'c> Lower<'c> {
                 let d = self.c.adts[a].decl.clone();
                 let AdtBody::Struct(fs) = &d.body else { return self.no_field(v.ty, n); };
                 let Some(i) = fs.iter().position(|f| f.name.name == n.name) else { return self.no_field(v.ty, n); };
-                if !fs[i].public && !self.c.sees(self.module, self.c.adts[a].module) {
+                if !self.c.open_to(fs[i].public, self.module, self.c.adts[a].module) {
                     return self.err(n.span, "NX-E1308", format!("el campo `{}` es privado", n.name));
                 }
                 self.c.note(self.file, n.span, Named::Field(a, i));
@@ -1310,7 +1310,7 @@ impl<'c> Lower<'c> {
         let d = self.diag(n.span, "NX-E1402", format!("`{}` no tiene un campo `{}`", self.n(t), n.name));
         if has { return Err(d.help(format!("`{}` es un método: llámalo con `{}()`", n.name, n.name))); }
         if self.c.is_dyn(t) { return Err(d.help("de un `dyn` solo se ve lo que promete su trait: añade ahí un método que lo dé")); }
-        let fields = match self.c.types.get(t) { Ty::Adt(a, _) => match &self.c.adts[*a].decl.body { AdtBody::Struct(fs) => fs.iter().filter(|f| f.public || self.c.sees(self.module, self.c.adts[*a].module)).map(|f| f.name.name.clone()).collect(), _ => vec![] }, _ => vec![] };
+        let fields = match self.c.types.get(t) { Ty::Adt(a, _) => match &self.c.adts[*a].decl.body { AdtBody::Struct(fs) => fs.iter().filter(|f| self.c.open_to(f.public, self.module, self.c.adts[*a].module)).map(|f| f.name.name.clone()).collect(), _ => vec![] }, _ => vec![] };
         Err(crate::diag::offer(d, &n.name, &fields))
     }
 
@@ -2177,7 +2177,7 @@ impl<'c> Lower<'c> {
     fn visible(&self, f: usize, n: &Ident) -> Out<()> {
         let i = &self.c.fns[f];
         let in_trait = self.c.trait_of(f).is_some() || self.c.block_of(f).is_some_and(|b| self.c.methods[b].tr.is_some());
-        if i.decl.public || in_trait || self.c.sees(self.module, i.module) { return Ok(()); }
+        if in_trait || self.c.open_to(i.decl.public, self.module, i.module) { return Ok(()); }
         self.err(n.span, "NX-E1308", format!("`{}` es privado", n.name))
     }
 

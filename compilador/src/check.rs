@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Item { Module(usize), Fn(usize), Adt(usize), Const(usize), Alias(usize), Trait(usize), Variant(usize, usize) }
 
 pub struct Module {
@@ -20,8 +20,8 @@ pub struct Module {
     pub parent: Option<usize>,
     pub file: u32,
     /// nombre -> (elemento, es público)
-    pub items: HashMap<String, (Item, bool)>,
-    uses: Vec<(bool, UseItem)>,
+    pub items: HashMap<String, (Item, Vis)>,
+    uses: Vec<(Vis, UseItem)>,
     /// `unsafe mod`: puede declarar funciones de C.
     pub foreign: bool,
     /// Dónde se dice que lo es, y con qué librerías.
@@ -121,10 +121,13 @@ impl AdtInfo {
     pub fn is_enum(&self) -> bool { matches!(self.decl.body, AdtBody::Enum(_)) }
 }
 
+/// Una declaración que se ve fuera de su módulo: quién la ve, y si se alcanza desde otro paquete. `own`: sus parámetros de tipo.
+struct Seen { module: usize, public: Vis, out: bool, own: Vec<String> }
+
 pub struct TraitInfo {
     pub name: String,
     pub module: usize,
-    public: bool,
+    public: Vis,
     pub owner: u32,
     pub methods: HashMap<String, usize>,
     /// Tipos asociados y sus cotas, escritas sobre `owner`.
@@ -238,6 +241,8 @@ pub struct Checker {
     /// Valores por defecto que hay que calcular: función y parámetro.
     pub defaults: HashMap<(usize, usize), usize>,
     pub aliases: Vec<(Rc<Type>, usize, Option<T>)>,
+    /// Lo que se puede nombrar desde otro paquete.
+    reach: HashSet<Item>,
     pub methods: Vec<Methods>,
     pub closures: Vec<ClosureInfo>,
     pub funcs: Vec<Option<ir::Func>>,
@@ -439,7 +444,7 @@ impl Checker {
     pub fn note(&self, file: u32, s: Span, n: Named) { if let Some(x) = &self.notes { x.borrow_mut().name(file, s, n); } }
     pub fn new() -> Self { Self {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
-        consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
+        consts: vec![], defaults: HashMap::new(), aliases: vec![], reach: HashSet::new(), methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), trust: None, foreign: vec![], links: vec![],
         lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], given: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, upgrades: vec![], derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None, gaps: vec![],
     } }
@@ -937,7 +942,7 @@ impl Checker {
         Diag::new(self.modules[m].file, s.start, s.end, code, msg)
     }
 
-    fn add_item(&mut self, m: usize, n: &Ident, it: Item, public: bool) -> R<()> {
+    fn add_item(&mut self, m: usize, n: &Ident, it: Item, public: Vis) -> R<()> {
         if let Some((_, k)) = self.modules[m].deps.iter().find(|d| d.0 == n.name) && it != Item::Module(*k) {
             return Err(self.diag(m, n.span, "NX-E1309", format!("`{}` ya es el nombre de una dependencia", n.name)).help("cambia uno de los dos: el de la dependencia lo eliges tú en `nexo.toml`"));
         }
@@ -1092,12 +1097,12 @@ impl Checker {
         }
         for a in [self.option, self.result] {
             let AdtBody::Enum(vs) = &self.adts[a].decl.clone().body else { unreachable!() };
-            for (i, v) in vs.iter().enumerate() { self.modules[PRELUDE].items.insert(v.name.name.clone(), (Item::Variant(a, i), true)); }
+            for (i, v) in vs.iter().enumerate() { self.modules[PRELUDE].items.insert(v.name.name.clone(), (Item::Variant(a, i), Vis::All)); }
         }
         // Los nombres que el lenguaje da a las tareas se ven siempre, como `Option`.
         if let Some(t) = self.std_module("task") {
             for n in TASK_NAMES { if let Some(it) = self.modules[t].items.get(*n).copied() { self.modules[PRELUDE].items.insert((*n).to_owned(), it); } }
-            if let Some((Item::Adt(a), _)) = self.modules[t].items.get("TaskOutcome").copied() { for (i, n) in ["Completed", "Cancelled"].into_iter().enumerate() { self.modules[PRELUDE].items.insert(n.into(), (Item::Variant(a, i), true)); } }
+            if let Some((Item::Adt(a), _)) = self.modules[t].items.get("TaskOutcome").copied() { for (i, n) in ["Completed", "Cancelled"].into_iter().enumerate() { self.modules[PRELUDE].items.insert(n.into(), (Item::Variant(a, i), Vis::All)); } }
         }
         self.learn_old();
         self.resolve_uses()?;
@@ -1105,6 +1110,7 @@ impl Checker {
         self.lang = self.find_lang();
         self.special = self.find_special();
         self.types.slice = self.special.slice;
+        self.reach = self.reachable();
         for (m, d) in &all { self.check_public(*m, d)?; }
         for i in 0..self.aliases.len() {
             let (t, m, _) = self.aliases[i].clone();
@@ -1664,7 +1670,7 @@ impl Checker {
     // ---- Nombres ----
 
     fn resolve_uses(&mut self) -> R<()> {
-        let mut pending: Vec<(usize, bool, UseItem)> = vec![];
+        let mut pending: Vec<(usize, Vis, UseItem)> = vec![];
         for m in 0..self.modules.len() {
             for (p, u) in std::mem::take(&mut self.modules[m].uses) { pending.push((m, p, u)); }
         }
@@ -1679,9 +1685,7 @@ impl Checker {
                             let same = x.0 == it;
                             return Err(self.diag(m, u.alias.span, "NX-E1309", format!("`{}` ya {}", u.alias.name, if same { "está importado" } else { "nombra otra cosa en este módulo" })).help(if same { "quita la línea repetida" } else { "dale otro nombre: `use ruta.Nombre as OtroNombre;`" }));
                         }
-                        if p && !self.exported(m, &u.path) {
-                            return Err(self.diag(m, u.path.last().unwrap().span, "NX-E1308", format!("`{}` es privado: `pub use` no puede hacerlo público", u.path.last().unwrap().name)).help("declara el original con `pub`"));
-                        }
+                        self.check_reexport(m, p, &u.path, it)?;
                         self.add_item(m, &u.alias, it, p)?;
                     }
                     Err(_) => left.push((m, p, u)),
@@ -1693,69 +1697,176 @@ impl Checker {
         }
     }
 
-    /// ¿Es público lo que nombra la ruta?
-    fn exported(&self, m: usize, path: &[Ident]) -> bool {
-        let (n, before) = path.split_last().unwrap();
-        if before.is_empty() { return self.lookup(m, &n.name).is_none_or(|x| x.1); }
-        if before.len() == 1 && before[0].name == "std" { return true; }
-        match self.resolve_path(m, before) { Ok(Item::Module(k)) => self.item(k, &n.name).is_none_or(|x| x.1), _ => true }
-    }
-    /// Un tipo público no puede nombrar otro que fuera no se ve.
-    fn check_exported(&self, m: usize, t: &Type) -> R<()> {
-        let TypeKind::Path(p, args) = &t.kind else {
-            if let TypeKind::Named(_, v) | TypeKind::Work(v, _) = &t.kind { return self.check_exported(m, v); }
-            if let TypeKind::Dyn(bs) = &t.kind { return self.check_bounds(m, bs); }
-            return Ok(());
-        };
-        if let Some(Item::Adt(a)) = self.known(m, p) && !self.adts[a].decl.public {
-            let n = p.last().unwrap();
-            return Err(self.diag(m, n.span, "NX-E1310", format!("`{}` es privado y esta declaración es pública", n.name)).help(format!("declara `{}` con `pub`, o quita el `pub` de aquí", n.name)));
+    /// Un `pub use` no enseña más de lo que ya enseña el original, ni saca nada de un `pub(package) mod`.
+    fn check_reexport(&self, m: usize, p: Vis, path: &[Ident], it: Item) -> R<()> {
+        let n = path.last().unwrap();
+        let fail = |text: String, help: &str| Err(self.diag(m, n.span, "NX-E1308", text).help(help));
+        match self.level(m, path) {
+            old if p > old => match (old, p) {
+                (Vis::Package, _) => return fail(format!("`{}` solo se ve en este paquete: `pub use` no puede hacerlo público", n.name), "usa `pub(package) use`, o declara el original con `pub`"),
+                (_, Vis::Package) => return fail(format!("`{}` es privado: `pub(package) use` no puede abrirlo a todo el paquete", n.name), "declara el original con `pub(package)`"),
+                _ => return fail(format!("`{}` es privado: `pub use` no puede hacerlo público", n.name), "declara el original con `pub`"),
+            },
+            _ if !p.all() => return Ok(()),
+            _ => {}
         }
-        args.iter().try_for_each(|a| self.check_exported(m, a))
-    }
-    /// Un trait privado no puede ser requisito de algo público.
-    fn check_bounds(&self, m: usize, bs: &[Bound]) -> R<()> {
-        for b in bs {
-            let Bound::Trait(t) = b else { continue };
-            let TypeKind::Path(p, args) = &t.kind else { continue };
-            if let Some(Item::Trait(id)) = self.known(m, p) && !self.traits[id].public {
-                let n = p.last().unwrap();
-                return Err(self.diag(m, n.span, "NX-E1310", format!("`{}` es privado y esta declaración es pública", n.name)).help(format!("declara `{}` con `pub`, o quita el `pub` de aquí", n.name)));
-            }
-            args.iter().try_for_each(|a| self.check_exported(m, a))?;
+        if let Some(k) = self.home(it).and_then(|h| self.fence(h)) {
+            return fail(format!("`{}` está en `{}`, que solo se ve en este paquete: `pub use` no puede sacarlo de ahí", n.name, self.called(m, k)), "para publicarlo, ponlo en un módulo declarado con `mod`, sin `pub(package)`, y publícalo desde fuera de él con `pub use`");
         }
         Ok(())
     }
-    /// ¿Se ve desde fuera el tipo que nombra `t`?
-    fn shown(&self, m: usize, t: &Type) -> bool {
+    /// Quién ve lo que nombra la ruta, sin contar los módulos por los que pasa.
+    fn level(&self, m: usize, path: &[Ident]) -> Vis {
+        let (n, before) = path.split_last().unwrap();
+        if before.is_empty() { return self.lookup(m, &n.name).map_or(Vis::All, |x| x.1); }
+        if before.len() == 1 && before[0].name == "std" { return Vis::All; }
+        match self.resolve_path(m, before) { Ok(Item::Module(k)) => self.item(k, &n.name).map_or(Vis::All, |x| x.1), _ => Vis::All }
+    }
+    /// El módulo que lo declara.
+    fn home(&self, it: Item) -> Option<usize> {
+        match it {
+            Item::Module(k) => self.modules[k].parent,
+            Item::Fn(f) => Some(self.fns[f].module),
+            Item::Adt(a) | Item::Variant(a, _) => Some(self.adts[a].module),
+            Item::Const(k) => Some(self.consts[k].module),
+            Item::Alias(a) => Some(self.aliases[a].1),
+            Item::Trait(t) => Some(self.traits[t].module),
+        }
+    }
+    /// Cómo se declaró ese módulo; una raíz no se declara en ninguna parte.
+    fn declared(&self, k: usize) -> Vis {
+        let own = |p: usize| self.modules[p].items.get(self.modules[k].name.rsplit('.').next().unwrap()).map_or(Vis::All, |x| x.1);
+        if self.modules[k].cell { Vis::All } else { self.modules[k].parent.map_or(Vis::All, own) }
+    }
+    /// El `pub(package) mod` más de fuera que contiene ese módulo, o que es él.
+    fn fence(&self, m: usize) -> Option<usize> { self.chain(m).filter(|k| self.declared(*k) == Vis::Package).last() }
+    fn chain(&self, m: usize) -> impl Iterator<Item = usize> { std::iter::successors(Some(m), |k| self.modules[*k].parent.filter(|_| !self.modules[*k].cell)) }
+
+    /// Lo que se puede nombrar desde otro paquete: por alguna ruta donde todo es público, contando los `pub use`.
+    fn reachable(&self) -> HashSet<Item> {
+        let mut todo: Vec<usize> = (0..self.modules.len()).filter(|k| self.modules[*k].parent.is_none() || self.modules[*k].cell).collect();
+        let mut out = HashSet::new();
+        while let Some(m) = todo.pop() {
+            for (it, public) in self.modules[m].items.values() {
+                if public.all() && out.insert(*it) && let Item::Module(k) = it { todo.push(*k); }
+            }
+        }
+        out
+    }
+    /// Algo que se ve no puede nombrar algo que se ve menos.
+    fn check_exported(&self, x: &Seen, t: &Type) -> R<()> {
+        let TypeKind::Path(p, args) = &t.kind else {
+            if let TypeKind::Named(_, v) | TypeKind::Work(v, _) = &t.kind { return self.check_exported(x, v); }
+            if let TypeKind::Dyn(bs) = &t.kind { return self.check_bounds(x, bs); }
+            return Ok(());
+        };
+        // Un parámetro de tipo tapa a un tipo del mismo nombre.
+        if p.len() == 1 && x.own.contains(&p[0].name) { return Ok(()); }
+        self.check_named(x, p)?;
+        args.iter().try_for_each(|a| self.check_exported(x, a))
+    }
+    fn check_named(&self, x: &Seen, p: &[Ident]) -> R<()> {
+        let Some(it) = self.known(x.module, p) else { return Ok(()) };
+        let n = p.last().unwrap();
+        let level = match it {
+            Item::Adt(a) => self.adts[a].decl.public,
+            Item::Trait(t) => self.traits[t].public,
+            // Otro nombre de un tipo: si no se ve, cuenta el tipo, que es lo que verá quien lo use.
+            Item::Alias(a) => {
+                let (t, home, _) = &self.aliases[a];
+                if self.level(x.module, p) >= x.public && (!x.out || self.reach.contains(&it)) { return Ok(()); }
+                let inner = Seen { module: *home, own: vec![], public: x.public, out: x.out };
+                return self.check_exported(&inner, t).map_err(|e| { let mut e = e; (e.file, e.start, e.end) = (self.modules[x.module].file, n.span.start, n.span.end); e });
+            }
+            _ => return Ok(()),
+        };
+        let fail = |text: String, help: String| Err(self.diag(x.module, n.span, "NX-E1310", text).help(help));
+        let n = &n.name;
+        if level < x.public {
+            return match (level, x.public) {
+                (Vis::Package, _) => fail(format!("`{n}` solo se ve en este paquete y esta declaración es pública"), format!("declara `{n}` con `pub`, o esta con `pub(package)`")),
+                (_, Vis::Package) => fail(format!("`{n}` es privado y esta declaración se ve en todo el paquete"), format!("declara `{n}` con `pub(package)`, o quítalo de aquí")),
+                _ => fail(format!("`{n}` es privado y esta declaración es pública"), format!("declara `{n}` con `pub`, o quita el `pub` de aquí")),
+            };
+        }
+        if !x.out || self.reach.contains(&it) { return Ok(()); }
+        // El módulo que lo tapa.
+        let home = self.home(it).unwrap();
+        let Some(k) = self.fence(home).or_else(|| self.chain(home).find(|k| !self.declared(*k).all())) else { return Ok(()) };
+        let at = self.called(x.module, k);
+        if self.declared(k) == Vis::Package { return fail(format!("`{n}` está en `{at}`, que solo se ve en este paquete, y esta declaración es pública"), "usa un tipo público, o declara esta con `pub(package)`".into()); }
+        fail(format!("`{n}` está en `{at}`, que es privado: fuera del paquete nadie puede nombrarlo, y esta declaración es pública"), format!("publícalo con `pub use {}.{};`, o declara el módulo con `pub`", self.called(x.module, home), self.called_item(home, it)))
+    }
+    /// Un requisito es parte de lo que lo pide.
+    fn check_bounds(&self, x: &Seen, bs: &[Bound]) -> R<()> {
+        for b in bs {
+            match b {
+                Bound::Trait(t) => self.check_exported(x, t)?,
+                Bound::Call { params, ret, .. } => params.iter().map(|p| &p.1).chain([ret]).try_for_each(|t| self.check_exported(x, t))?,
+            }
+        }
+        Ok(())
+    }
+    fn called_item(&self, m: usize, it: Item) -> String { self.modules[m].items.iter().filter(|x| x.1.0 == it).map(|x| x.0.clone()).min().unwrap_or_default() }
+    /// Quién ve el tipo que nombra `t`, y si se alcanza desde otro paquete.
+    fn shown(&self, m: usize, t: &Type) -> (Vis, bool) {
         if let TypeKind::Work(t, _) = &t.kind { return self.shown(m, t); }
-        let TypeKind::Path(p, args) = &t.kind else { return true };
-        args.iter().all(|a| self.shown(m, a)) && match self.known(m, p) { Some(Item::Adt(a)) => self.adts[a].decl.public, _ => true }
+        let TypeKind::Path(p, args) = &t.kind else { return (Vis::All, true) };
+        let own = match self.known(m, p) { Some(it @ Item::Adt(a)) => (self.adts[a].decl.public, self.reach.contains(&it)), Some(it @ Item::Trait(t)) => (self.traits[t].public, self.reach.contains(&it)), _ => (Vis::All, true) };
+        args.iter().map(|a| self.shown(m, a)).fold(own, |a, b| (a.0.min(b.0), a.1 && b.1))
     }
     fn check_public(&self, m: usize, d: &Decl) -> R<()> {
-        let sig = |f: &FnDecl| f.params.iter().filter_map(|p| p.ty.as_ref()).chain(&f.ret).try_for_each(|t| {
-            // Un parámetro de tipo tapa a un tipo del mismo nombre.
-            if let TypeKind::Path(p, _) = &t.kind && p.len() == 1 && f.generics.iter().any(|g| g.name.name == p[0].name) { return Ok(()); }
-            self.check_exported(m, t)
-        });
+        // Dentro de un `pub(package) mod`, `pub` no pasa del paquete.
+        let cap = if self.fence(m).is_some() { Vis::Package } else { Vis::All };
+        // Un módulo que no se alcanza no enseña lo que añade a los tipos de otro.
+        let open = self.modules[m].parent.is_none() || self.modules[m].cell || self.reach.contains(&Item::Module(m));
+        let seen = |public: Vis, out: bool, own: &[String]| Seen { module: m, public: public.min(cap), out: out && public.all(), own: own.to_vec() };
+        let reached = |n: &Ident| self.modules[m].items.get(&n.name).is_some_and(|x| self.reach.contains(&x.0));
+        let names = |gs: &'_ [Generic]| gs.iter().map(|g| g.name.name.clone()).collect::<Vec<_>>();
+        let sig = |f: &FnDecl, public: Vis, out: bool, more: &[String]| {
+            if !public.shared() { return Ok(()); }
+            let mut own = names(&f.generics);
+            own.extend_from_slice(more);
+            let x = seen(public, out, &own);
+            f.params.iter().filter_map(|p| p.ty.as_ref()).chain(&f.ret).try_for_each(|t| self.check_exported(&x, t))?;
+            f.generics.iter().chain(&f.wheres).try_for_each(|g| self.check_bounds(&x, &g.bounds))
+        };
         match d {
-            Decl::Fn(f) if f.public => { sig(f)?; f.generics.iter().try_for_each(|g| self.check_bounds(m, &g.bounds)) }
-            // Lo que un `impl` elige para un trait público se ve desde fuera.
-            Decl::Impl { tr, ty, assoc, .. } if self.shown(m, ty) && let TypeKind::Path(p, args) = &tr.kind && matches!(self.resolve_path(m, p), Ok(Item::Trait(t)) if self.traits[t].public) => {
-                { args.iter().try_for_each(|a| self.check_exported(m, a))?; }
-                assoc.iter().filter_map(|a| a.ty.as_ref()).try_for_each(|t| self.check_exported(m, t))
+            Decl::Fn(f) => sig(f, f.public, reached(&f.name), &[]),
+            // Lo que un `impl` elige para un trait que se ve, se ve igual.
+            Decl::Impl { generics, tr, ty, assoc, .. } => {
+                let ((a, b), (c, d)) = (self.shown(m, ty), self.shown(m, &Type { kind: match &tr.kind { TypeKind::Path(p, _) => TypeKind::Path(p.clone(), vec![]), k => k.clone() }, span: tr.span }));
+                let public = a.min(c);
+                if !public.shared() { return Ok(()); }
+                let own = names(generics);
+                let x = seen(public, b && d, &own);
+                if let TypeKind::Path(_, args) = &tr.kind { args.iter().try_for_each(|a| self.check_exported(&x, a))?; }
+                assoc.iter().filter_map(|a| a.ty.as_ref()).try_for_each(|t| self.check_exported(&x, t))
             }
-            Decl::Adt(a) if a.public => match &a.body {
-                AdtBody::Struct(fs) => fs.iter().filter(|f| f.public).try_for_each(|f| self.check_exported(m, &f.ty)),
-                AdtBody::Enum(vs) => vs.iter().flat_map(|v| &v.payload).try_for_each(|t| self.check_exported(m, t)),
-                AdtBody::Handle(_) => Ok(()),
-            },
-            Decl::Const { public: true, ty, .. } | Decl::Alias { public: true, ty, .. } => self.check_exported(m, ty),
-            Decl::Trait { public: true, methods, assoc, .. } => { assoc.iter().try_for_each(|a| self.check_bounds(m, &a.bounds))?; methods.iter().try_for_each(sig) }
-            Decl::Extend { ty, methods } => match &ty.kind {
-                TypeKind::Path(p, _) if matches!(self.resolve_path(m, p), Ok(Item::Adt(a)) if !self.adts[a].decl.public) => Ok(()),
-                _ => methods.iter().filter(|f| f.public).try_for_each(sig),
-            },
+            Decl::Adt(a) if a.public.shared() => {
+                let own = names(&a.generics);
+                let out = reached(&a.name);
+                let whole = seen(a.public, out, &own);
+                a.generics.iter().try_for_each(|g| self.check_bounds(&whole, &g.bounds))?;
+                match &a.body {
+                    AdtBody::Struct(fs) => fs.iter().filter(|f| f.public.shared()).try_for_each(|f| self.check_exported(&seen(a.public.min(f.public), out, &own), &f.ty)),
+                    AdtBody::Enum(vs) => vs.iter().flat_map(|v| &v.payload).try_for_each(|t| self.check_exported(&whole, t)),
+                    AdtBody::Handle(_) => Ok(()),
+                }
+            }
+            Decl::Const { name, public, ty, .. } | Decl::Alias { name, public, ty } if public.shared() => self.check_exported(&seen(*public, reached(name), &[]), ty),
+            Decl::Trait { name, public, generics, methods, assoc } if public.shared() => {
+                let own = names(generics);
+                let x = seen(*public, reached(name), &own);
+                generics.iter().map(|g| &g.bounds).chain(assoc.iter().map(|a| &a.bounds)).try_for_each(|b| self.check_bounds(&x, b))?;
+                methods.iter().try_for_each(|f| sig(f, *public, reached(name), &own))
+            }
+            Decl::Extend { ty, methods } => {
+                let (public, out) = match &ty.kind { TypeKind::Path(p, _) => self.shown(m, &Type { kind: TypeKind::Path(p.clone(), vec![]), span: ty.span }), _ => (Vis::All, true) };
+                let mine = matches!(&ty.kind, TypeKind::Path(p, _) if matches!(self.known(m, p), Some(Item::Adt(a)) if self.adts[a].module == m));
+                let own: Vec<String> = match &ty.kind { TypeKind::Path(_, args) => args.iter().filter_map(|a| if let TypeKind::Path(p, _) = &a.kind && p.len() == 1 && self.known(m, p).is_none() { Some(p[0].name.clone()) } else { None }).collect(), _ => vec![] };
+                methods.iter().try_for_each(|f| sig(f, public.min(f.public), out && (mine || open), &own))
+            }
             _ => Ok(()),
         }
     }
@@ -1765,7 +1876,7 @@ impl Checker {
         std::iter::successors(Some(m), |k| self.modules[*k].parent.filter(|_| self.modules[*k].cell))
     }
     /// Lo que `m` llama `n`, sin contar lo que todo programa ve.
-    pub fn item(&self, m: usize, n: &str) -> Option<(Item, bool)> { self.scopes(m).find_map(|k| self.modules[k].items.get(n).copied()) }
+    pub fn item(&self, m: usize, n: &str) -> Option<(Item, Vis)> { self.scopes(m).find_map(|k| self.modules[k].items.get(n).copied()) }
     /// Todas las entradas de la consola son un mismo módulo repartido en el tiempo.
     fn same_module(&self, a: usize, b: usize) -> bool { a == b || self.modules[a].cell && self.modules[b].cell }
     /// ¿Se escribió `k` después que `m`? Entonces `m` sigue como estaba y no lo ve.
@@ -1773,9 +1884,9 @@ impl Checker {
         let cell = |x: usize| std::iter::successors(Some(x), |x| self.modules[*x].parent).find(|x| self.modules[*x].cell);
         matches!((cell(m), cell(k)), (Some(m), Some(k)) if k > m)
     }
-    pub fn lookup(&self, m: usize, n: &str) -> Option<(Item, bool)> {
+    pub fn lookup(&self, m: usize, n: &str) -> Option<(Item, Vis)> {
         // Lo privado del preámbulo es de la biblioteca.
-        self.item(m, n).or_else(|| self.modules[PRELUDE].items.get(n).copied().filter(|x| x.1 || self.package(m) == PRELUDE))
+        self.item(m, n).or_else(|| self.modules[PRELUDE].items.get(n).copied().filter(|x| x.1.all() || self.package(m) == PRELUDE))
     }
     fn inside(&self, mut m: usize, outer: usize) -> bool {
         loop {
@@ -1785,6 +1896,8 @@ impl Checker {
     }
     /// ¿Puede el código de `from` ver los campos privados de un tipo de `m`?
     pub fn sees(&self, from: usize, m: usize) -> bool { self.inside(from, m) }
+    /// ¿Ve `from` algo del módulo `m` que lleva `public`?
+    pub fn open_to(&self, public: Vis, from: usize, m: usize) -> bool { public.all() || public == Vis::Package && self.package(from) == self.package(m) || self.inside(from, m) }
 
     pub fn head(&self, m: usize, n: &str) -> Option<Item> {
         match n {
@@ -1819,16 +1932,18 @@ impl Checker {
         Ok(match it {
             Item::Module(k) => match self.item(k, &n.name) {
                 Some((i, public)) => {
-                    if !public && !self.inside(from, k) {
-                        return Err(self.diag(from, n.span, "NX-E1308", format!("`{}` es privado de `{}`", n.name, self.called(from, k))).help(if self.package(k) == self.package(from) { "decláralo con `pub`" } else { "es de otro paquete: usa lo que publica, que está en `nexo doc`" }));
+                    if !self.open_to(public, from, k) {
+                        let mine = self.package(k) == self.package(from);
+                        let text = if public == Vis::Package { format!("`{}` solo se ve dentro de su paquete, `{}`", n.name, self.called(from, self.top(k))) } else { format!("`{}` es privado de `{}`", n.name, self.called(from, k)) };
+                        return Err(self.diag(from, n.span, "NX-E1308", text).help(if mine { "decláralo con `pub(package)`, o con `pub` si es también para otros paquetes" } else { "es de otro paquete: usa lo que publica, que está en `nexo doc`" }));
                     }
                     Some(i)
                 }
                 None => {
                     let d = self.diag(from, n.span, "NX-E0101", format!("`{}` no tiene `{}`", self.called(from, k), n.name));
-                    if let Some((_, true)) = self.modules[PRELUDE].items.get(&n.name) { return Err(d.help(format!("`{}` está siempre a mano: no hace falta `use`", n.name))); }
+                    if let Some((_, Vis::All)) = self.modules[PRELUDE].items.get(&n.name) { return Err(d.help(format!("`{}` está siempre a mano: no hace falta `use`", n.name))); }
                     if self.modules[k].name.starts_with("std.") && let Some(h) = crate::migrate::renamed(&n.name, false) { return Err(d.help(h)); }
-                    let mut has: Vec<_> = self.modules[k].items.iter().filter(|(_, (_, public))| *public || self.inside(from, k)).map(|(n, _)| n.clone()).collect();
+                    let mut has: Vec<_> = self.modules[k].items.iter().filter(|(_, (_, public))| self.open_to(*public, from, k)).map(|(n, _)| n.clone()).collect();
                     has.sort();
                     return Err(crate::diag::offer(d, &n.name, &has));
                 }
@@ -1879,7 +1994,7 @@ impl Checker {
     /// Las funciones que se llaman por el nombre del tipo, `Tipo.Nuevo()`, para nombrarlas en un error.
     pub fn statics_of(&self, m: usize, a: usize) -> Vec<String> {
         let mut out: Vec<String> = self.methods.iter().filter(|x| x.tr.is_none() && matches!(self.types.get(x.ty), Ty::Adt(b, _) if *b == a)).flat_map(|x| x.fns.keys().cloned())
-            .filter(|n| self.static_method(m, a, n).is_some_and(|f| self.fns[f.0].decl.public || self.sees(m, self.adts[a].module))).collect();
+            .filter(|n| self.static_method(m, a, n).is_some_and(|f| self.open_to(self.fns[f.0].decl.public, m, self.adts[a].module))).collect();
         out.sort();
         out.dedup();
         out
@@ -1891,12 +2006,12 @@ impl Checker {
             let k = self.methods[i].module;
             if self.methods[i].tr.is_some() || self.later(m, k) || !self.inherent(i) && !self.same_module(k, m) && !self.active[m].iter().any(|(x, h)| *x == k && self.same_head(*h, self.methods[i].ty)) { continue; }
             for (n, f) in self.methods[i].fns.clone() {
-                if (self.fns[f].decl.public || self.sees(m, k)) && self.fns[f].decl.params.first().is_some_and(|p| p.name.name == "self") && self.method_in(i, t, &n).is_some() { out.push(n); }
+                if self.open_to(self.fns[f].decl.public, m, k) && self.fns[f].decl.params.first().is_some_and(|p| p.name.name == "self") && self.method_in(i, t, &n).is_some() { out.push(n); }
             }
         }
         for tr in 0..self.traits.len() {
             let own = self.package(self.traits[tr].module) != PRELUDE || matches!(self.types.get(t), Ty::Param(..) | Ty::Assoc { .. });
-            if own && tr != self.lang.resource && (self.traits[tr].public || self.sees(m, self.traits[tr].module)) && !self.trait_args(t, tr).is_empty() { out.extend(self.traits[tr].methods.keys().cloned()); }
+            if own && tr != self.lang.resource && self.open_to(self.traits[tr].public, m, self.traits[tr].module) && !self.trait_args(t, tr).is_empty() { out.extend(self.traits[tr].methods.keys().cloned()); }
         }
         out.sort();
         out.dedup();
@@ -1933,7 +2048,7 @@ impl Checker {
             "float" | "double" | "f64" | "Float" => d.help("es `F64`"),
             "Self" => d.help("`Self` solo existe dentro de un `trait`; en un `impl` o un `extend` escribe el nombre del tipo"),
             "null" | "nil" => d.help("la ausencia de valor es `None`, de tipo `Option<T>`"),
-            _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.iter().filter(|x| x.1.1).map(|x| x.0)).find(|k| k.eq_ignore_ascii_case(&n.name)) {
+            _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.iter().filter(|x| x.1.1.all()).map(|x| x.0)).find(|k| k.eq_ignore_ascii_case(&n.name)) {
                 Some(k) => d.help(format!("¿querías decir `{k}`?")),
                 None => match self.modules[m].parent.filter(|p| self.modules[*p].items.contains_key(&n.name)) {
                     // Un módulo no ve lo de quien lo carga.
@@ -2378,7 +2493,7 @@ impl Checker {
         let bs = self.bounds_of(t);
         let from: Vec<usize> = bs.iter().filter_map(|b| match b { RBound::Trait(tr, ..) if self.traits[*tr].methods.contains_key(n) => Some(*tr), _ => None }).collect();
         if !from.is_empty() { return from; }
-        self.index.named.get(n).cloned().unwrap_or_default().into_iter().filter(|tr| !self.later(m, self.traits[*tr].module) && !self.hidden(m, *tr) && (self.traits[*tr].public || self.sees(m, self.traits[*tr].module))).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
+        self.index.named.get(n).cloned().unwrap_or_default().into_iter().filter(|tr| !self.later(m, self.traits[*tr].module) && !self.hidden(m, *tr) && self.open_to(self.traits[*tr].public, m, self.traits[*tr].module)).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
     }
     /// La función que da `tr` para `t`: la de su `impl` o la del propio trait.
     pub fn trait_fn(&mut self, t: T, tr: usize, targs: &[T], n: &str) -> Option<(usize, Vec<Option<T>>)> {
@@ -2416,11 +2531,11 @@ impl Checker {
     /// Las funciones que crean un `a` y se ven desde `m`: `Tipo.New(…)`, o `modulo.New(…)` si están sueltas.
     pub fn makers(&self, m: usize, a: usize) -> Vec<String> {
         let mut out: Vec<String> = self.methods.iter().filter(|x| x.tr.is_none() && !self.later(m, x.module) && matches!(self.types.get(x.ty), Ty::Adt(b, _) if *b == a)).flat_map(|x| x.fns.iter().map(move |f| (x.module, f)))
-            .filter(|(k, (_, f))| { let f = &self.fns[**f]; (f.decl.public || self.sees(m, *k)) && matches!(self.types.get(f.sig.ret), Ty::Adt(b, _) if *b == a) && f.decl.params.first().is_none_or(|p| p.name.name != "self") })
+            .filter(|(k, (_, f))| { let f = &self.fns[**f]; self.open_to(f.decl.public, m, *k) && matches!(self.types.get(f.sig.ret), Ty::Adt(b, _) if *b == a) && f.decl.params.first().is_none_or(|p| p.name.name != "self") })
             .map(|(_, (n, f))| format!("`{}.{n}({})`", self.adts[a].decl.name.name, self.fns[*f].decl.params.iter().map(|p| p.name.name.as_str()).collect::<Vec<_>>().join(", "))).collect();
         let home = self.adts[a].module;
         out.extend(self.modules[home].items.iter().filter_map(|(n, (i, _))| match i {
-            Item::Fn(f) if self.fns[*f].module == home && self.fns[*f].decl.public && matches!(self.types.get(self.fns[*f].sig.ret), Ty::Adt(b, _) if *b == a) =>
+            Item::Fn(f) if self.fns[*f].module == home && self.open_to(self.fns[*f].decl.public, m, home) && matches!(self.types.get(self.fns[*f].sig.ret), Ty::Adt(b, _) if *b == a) =>
                 Some(format!("`{}({})`", if home == m { n.clone() } else { format!("{}.{n}", self.called(m, home)) }, self.fns[*f].decl.params.iter().map(|p| p.name.name.as_str()).collect::<Vec<_>>().join(", "))),
             _ => None,
         }));

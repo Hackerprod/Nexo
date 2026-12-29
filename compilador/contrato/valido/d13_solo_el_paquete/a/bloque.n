@@ -1,0 +1,3 @@
+pub struct Bloque { pub(package) largo: I64; }
+pub fn Abre(texto: view String) -> Bloque with no_io { return Bloque(texto.ByteLen()); }
+pub(package) const veces: I64 = comptime 3;

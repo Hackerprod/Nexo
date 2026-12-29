@@ -448,7 +448,7 @@ fn OfTrait(c: view Checker, f: view I64) -> I64 {
 fn Strict(c: view Checker, f: view I64) -> Bool {
     let d = c.Fns[f].Decl;
     let b = c.BlockFor(f);
-    return d.Value.Public or d.Value.External.IsSome() or c.TraitFor(f) >= 0 or b >= 0 and c.Methods[b].Trait >= 0;
+    return d.Value.Public.IsShared() or d.Value.External.IsSome() or c.TraitFor(f) >= 0 or b >= 0 and c.Methods[b].Trait >= 0;
 }
 
 // ¿Lleva una closure a la vista, sin contar lo que guarde un trabajo?

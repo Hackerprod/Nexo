@@ -50,10 +50,20 @@ pub struct Assoc { pub name: Ident, pub bounds: Vec<Bound>, pub ty: Option<Type>
 #[derive(Clone, Debug)]
 pub struct Param { pub name: Ident, pub mode: Mode, pub ty: Option<Type>, pub default: Option<Expr> }
 
+/// Quién ve una declaración, además de su módulo y los que cuelgan de él. De menos a más.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Vis { #[default] Own, /** `pub(package)`: todo su paquete. */ Package, /** `pub`: también los demás paquetes. */ All }
+impl Vis {
+    pub fn all(self) -> bool { self == Vis::All }
+    /// ¿Se ve fuera de su módulo?
+    pub fn shared(self) -> bool { self != Vis::Own }
+}
+impl std::fmt::Display for Vis { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "Vis.{self:?}") } }
+
 #[derive(Clone, Debug)]
 pub struct FnDecl {
     pub name: Ident,
-    pub public: bool,
+    pub public: Vis,
     pub is_gen: bool,
     /// Llamarla no ejecuta nada: da un `Future` que alguien tiene que esperar con `await`.
     pub is_async: bool,
@@ -106,7 +116,7 @@ pub struct TestSpec {
 pub struct With { pub items: Vec<Ident>, pub ops: Vec<(Ident, Vec<Ident>)>, pub span: Span }
 
 #[derive(Clone, Debug)]
-pub struct Field { pub name: Ident, pub public: bool, pub ty: Type, pub json: Option<JsonField> }
+pub struct Field { pub name: Ident, pub public: Vis, pub ty: Type, pub json: Option<JsonField> }
 /// `@json(name: "full_name")` o `@json(skip)` encima de un campo. `None`: se deja fuera.
 #[derive(Clone, Debug)]
 pub struct JsonField { pub name: Option<Ident>, pub span: Span }
@@ -131,7 +141,7 @@ pub enum AdtBody {
 pub struct StorageAttr { pub element: Type, pub copy: Vec<Ident>, pub drop: Vec<Ident>, pub at: Span }
 
 #[derive(Clone, Debug)]
-pub struct AdtDecl { pub name: Ident, pub public: bool, pub generics: Vec<Generic>, pub derives: Vec<Ident>, /** Un `@derive(JsonDecode)` lo rehace, y con él sus campos con `@json(skip)`. */ pub decoded: bool, pub storage: Option<StorageAttr>, pub body: AdtBody }
+pub struct AdtDecl { pub name: Ident, pub public: Vis, pub generics: Vec<Generic>, pub derives: Vec<Ident>, /** Un `@derive(JsonDecode)` lo rehace, y con él sus campos con `@json(skip)`. */ pub decoded: bool, pub storage: Option<StorageAttr>, pub body: AdtBody }
 
 #[derive(Clone, Debug)]
 pub struct UseItem { pub path: Vec<Ident>, pub alias: Ident }
@@ -140,14 +150,14 @@ pub struct UseItem { pub path: Vec<Ident>, pub alias: Ident }
 pub enum Decl {
     Fn(FnDecl),
     Adt(AdtDecl),
-    Const { name: Ident, public: bool, ty: Type, value: Expr },
-    Alias { name: Ident, public: bool, ty: Type },
-    Trait { name: Ident, public: bool, generics: Vec<Generic>, assoc: Vec<Assoc>, methods: Vec<FnDecl> },
+    Const { name: Ident, public: Vis, ty: Type, value: Expr },
+    Alias { name: Ident, public: Vis, ty: Type },
+    Trait { name: Ident, public: Vis, generics: Vec<Generic>, assoc: Vec<Assoc>, methods: Vec<FnDecl> },
     Impl { generics: Vec<Generic>, tr: Type, ty: Type, assoc: Vec<Assoc>, methods: Vec<FnDecl> },
     Extend { ty: Type, methods: Vec<FnDecl> },
     /// `@link("librería") unsafe mod m;`: solo ahí se declaran funciones de C.
-    Mod { name: Ident, public: bool, foreign: bool, links: Vec<String> },
-    Use { public: bool, items: Vec<UseItem> },
+    Mod { name: Ident, public: Vis, foreign: bool, links: Vec<String> },
+    Use { public: Vis, items: Vec<UseItem> },
     UseExtension(Vec<Ident>),
 }
 

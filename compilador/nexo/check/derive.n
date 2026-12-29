@@ -1,6 +1,6 @@
 // `@derive(JsonEncode, JsonDecode)`: escribe el `impl` que se escribiría a mano, en Nexo. Pasa por el mismo análisis que el resto del programa, y
 // lo que falle señala al campo que lo causa: `src/derive.rs`.
-use package.ast.{AdtBody, AdtDecl, Bound, Decl, Field, Ident, Span, UseItem};
+use package.ast.{AdtBody, AdtDecl, Bound, Decl, Field, Ident, Span, UseItem, Vis};
 use package.check.{Builtin, Checker, Joined, ModDecl};
 use package.diag;
 use package.diag.Diag;
@@ -83,7 +83,7 @@ pub fn Expand(c: view Checker, decls: edit List<ModDecl>) -> Result<(), Diag> wi
                     let span = a.Derives[at].Span;
                     if not ready.Contains(d.In) {
                         edit ready.Push(d.In);
-                        edit new.Push(ModDecl(d.In, Decl.Use(false, [UseItem([Ident("std", span), Ident("json", span)], Ident(json, span))])));
+                        edit new.Push(ModDecl(d.In, Decl.Use(Vis.Own, [UseItem([Ident("std", span), Ident("json", span)], Ident(json, span))])));
                     }
                     var toks: List<Token> = [];
                     for p in Write(a, what, span, c.Files[I64(file)].Text) {
