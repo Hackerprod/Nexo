@@ -1,0 +1,6 @@
+// P05, D11 §9. Soltarlo escribe en la consola, aunque no se vea ninguna llamada.
+//! NX-E0413 `no_block`
+struct Aviso { n: I64; }
+impl Resource for Aviso { fn Close(self: edit) { Print(self.n); } }
+fn F(a: move Aviso) with no_block { }
+fn Main() { F(Aviso(1)); }

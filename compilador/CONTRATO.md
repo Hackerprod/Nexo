@@ -18,6 +18,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | P03 | El permiso para cambiar se ve y no se inventa | CUMPLE | `p03_let_no_cambia` `p03_view_no_cambia` `p03_view_no_se_mueve` `p03_edit_no_se_vacia` `p03_falta_edit_al_llamar` `p03_metodo_sin_edit` `p03_entregar_captura` |
 | P03 | Un préstamo no sobrevive a lo que presta | CUMPLE | `p03_escapa_prestamo` `p03_closure_presta` `p03_guardar_closure_prestada` `p03_closure_mira_lo_que_se_cambia` `p03_closure_mira_otra_cosa` `p03_mirar_un_o` |
 | P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
+| §6.1 y P05 | `no_block` prohíbe todo lo que puede esperar a algo de fuera, también escribir en la consola con `Print` y cerrar un archivo | CUMPLE | `p05_print_puede_esperar` `p05_print_puede_esperar_en_otra` `p05_print_puede_esperar_en_una_closure` `p05_print_puede_esperar_al_soltar` `p05_vaciar_la_consola_puede_esperar` `p05_cerrar_un_archivo_puede_esperar` `p05_escribir_no_reserva` |
 | P05 y D10 | `no_suspend` incluye avanzar un generador | CUMPLE | `p05_generador_suspende` |
 | P05 y T17 | Los contratos de traits, closures y cotas obligan | CUMPLE | `p05_closure_con_contrato` `p05_impl_incumple_trait` `p05_trait_sin_contrato` `p05_operador_que_reserva` `p05_closure_incumple_cota` `p05_closure_incumple_su_contrato` `p05_operador_sin_reserva` `p05_cota_mas_debil` `p05_format_propio_reserva` `p05_cerrar_lo_generico` `p05_recorrer_generador` `p05_igualdad_que_escribe` |
 | P05, D13 y D15 | Lo público dice siempre qué promete, aunque sea nada; lo privado y los métodos de un trait pueden callarlo | CUMPLE | `p05_contratos_publicos` `p05_unrestricted_en_todo` `p05_publica_sin_contrato` `p05_metodo_publico_sin_contrato` `d12_async_publica_sin_contrato` `d12_async_publica_en_corto` |
@@ -296,6 +297,19 @@ diferencias, las tres más estrictas:
   se copia no hace nada.
 - Lo que hacen las dos se mira cada vez que se usan con un tipo, no al escribirlas.
 
+### Qué textos comparten memoria
+
+P04 y P06: dónde vive un texto es cosa del ejecutable y no cambia lo que hace el programa, así que ninguna función lo dice. Lo que sí se promete, para poder
+guardar trozos sin guardar lo grande, está en la guía («Memoria», en los textos) y lo comprueba por dentro `texts_share_what_the_guide_says`, en
+`tests/ordenes.rs`:
+
+- Un trozo de más de 23 bytes, de `SliceBytes`, `Trim`, `Split`, `Lines`, `Words` y demás, mantiene viva la memoria del texto entero.
+- Uno de 23 o menos va dentro de su valor y no mantiene nada.
+- `Compact()` da un texto cuya memoria no pasa del doble de sus bytes y 64. Si ya era así, es la misma.
+- `Replace` acaba con `Compact`, y `Repeat` y un cambio de mayúsculas tienen la suya.
+
+En `nexo run` cada trozo se copia. Cuando `String` esté escrito en Nexo, los dos modos los guardarán igual.
+
 ## F5: concurrencia
 
 Tareas, canales, actores, servidor y reparto entre hilos.
@@ -410,12 +424,12 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 199 funciones externas distintas, en 219 declaraciones.
+Hay 200 funciones externas distintas, en 220 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
 | Memoria | 108 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 15 | Guardan algo que dura más que quien lo apunta |
+| Estado | 16 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 53 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
@@ -545,20 +559,21 @@ Hay 199 funciones externas distintas, en 219 declaraciones.
 | `mock_log` | prelude | Estado | entra o sale del programa | Apunta lo que hacen los recursos de mentira de las pruebas del lenguaje |
 | `mock_next` | prelude | Estado | entra o sale del programa | Recursos de mentira para las pruebas del lenguaje |
 | `mock_open` | prelude | Estado | entra o sale del programa | Abre un recurso de mentira: `MockOpen`, de las pruebas del lenguaje |
+| `mock_print` | prelude | Estado | entra o sale del programa | Escribe el número de una petición de mentira |
 | `app_interrupt` | http | Sistema | entra o sale del programa | Ctrl+C y la señal de terminar |
 | `cli_arg` | cli | Sistema | reserva memoria, entra o sale del programa | Un argumento de los que se dieron al programa, en bytes |
 | `console_fill` | console | Sistema | entra o sale del programa, puede esperar | Lee un trozo de la consola |
-| `console_flush` | console | Sistema | entra o sale del programa | Vaciar ese búfer |
+| `console_flush` | console | Sistema | entra o sale del programa, puede esperar | Vaciar ese búfer |
 | `console_terminal` | console | Sistema | entra o sale del programa | Si lo que se escribe o se lee es una terminal |
-| `console_write` | console | Sistema | entra o sale del programa | Escribir, con el mismo búfer que `Print` |
-| `console_write_bytes` | console | Sistema | entra o sale del programa | Escribir bytes, con el mismo búfer |
-| `console_write_error` | prelude | Sistema | entra o sale del programa | Escribir en la salida de errores |
+| `console_write` | console | Sistema | entra o sale del programa, puede esperar | Escribir, con el mismo búfer que `Print` |
+| `console_write_bytes` | console | Sistema | entra o sale del programa, puede esperar | Escribir bytes, con el mismo búfer |
+| `console_write_error` | prelude | Sistema | entra o sale del programa, puede esperar | Escribir en la salida de errores |
 | `dir_next` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | El siguiente nombre de una carpeta abierta |
 | `dir_open` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Abre una carpeta para leer sus nombres |
 | `env_folder` | env | Sistema | reserva memoria, entra o sale del programa | La carpeta en que corre el programa |
 | `env_get` | env | Sistema | reserva memoria, entra o sale del programa | Una variable del entorno, en bytes |
 | `env_program` | env | Sistema | reserva memoria, entra o sale del programa | El archivo de este programa |
-| `file_finish` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Pregunta por el fallo de lo que se escribió antes |
+| `file_finish` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Cierra un archivo y dice si eso ha fallado |
 | `file_open` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Abre un archivo |
 | `file_read` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Lee un trozo |
 | `file_write` | fs | Sistema | reserva memoria, entra o sale del programa, puede esperar | Escribe un trozo de una lista |
@@ -607,10 +622,10 @@ Hay 199 funciones externas distintas, en 219 declaraciones.
 | `task_free` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
 | `task_hire` | raw, task | Se puede partir | reserva memoria | Crear un hilo es del sistema. Darle trabajo puede ser Nexo |
 | `task_new` | task | Se puede partir | reserva memoria | El planificador, igual que `task_open` |
-| `task_next` | task | Se puede partir | nada más | Elegir a quién le toca puede ser Nexo. Dormir hasta que pase algo es del sistema |
+| `task_next` | task | Se puede partir | puede esperar | Elegir a quién le toca puede ser Nexo. Dormir hasta que pase algo es del sistema |
 | `task_open` | task | Se puede partir | reserva memoria | El planificador: turnos, estados y despertadores no piden nada al sistema y pueden ser Nexo |
 | `task_send` | task | Se puede partir | reserva memoria, puede esperar | Pasar una tarea a otro hilo es una operación atómica. Elegir a cuál puede ser Nexo |
-| `task_settle` | task | Se puede partir | nada más | Esperar a otro hilo es del sistema. El resto puede ser Nexo |
+| `task_settle` | task | Se puede partir | puede esperar | Esperar a otro hilo es del sistema. El resto puede ser Nexo |
 | `task_short` | task | Se puede partir | nada más | Mirar cuántos procesadores hay es del sistema. Decidir si conviene otro hilo puede ser Nexo |
 | `task_state` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
 | `task_stop` | task | Se puede partir | nada más | El planificador, igual que `task_open` |

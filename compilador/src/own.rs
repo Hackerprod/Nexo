@@ -133,6 +133,8 @@ pub struct Draft {
     pub again: std::collections::HashSet<(u32, u32)>,
     /// Dónde prepara un trabajo `async` cuyo marco se reserva.
     pub frames: Vec<(u32, u32, u32)>,
+    /// Escribe en la consola.
+    pub writes: bool,
 }
 impl Draft {
     /// Algo que podría hacer cualquiera de estos efectos.
@@ -181,7 +183,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::Concat(..) | Inst::Push(..) | Inst::Extend(..) | Inst::OpenRegion(..) | Inst::Raw(_, RawOp::Reserve | RawOp::Resize | RawOp::TryRoom | RawOp::Disown, ..) => ALLOC,
         // El texto de un String es él mismo.
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) || c.is_dyn(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
-        Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
+        Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO | BLOCK } }
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
         Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ALLOC } else { 0 } }
         Inst::MakeList(_, v) if !v.is_empty() => ALLOC,
@@ -216,7 +218,7 @@ pub fn outside(c: &Checker, n: &str, ret: T) -> u8 {
     if any(&["fs_", "file_", "dir_", "net_", "env_", "process_"]) && !matches!(n, "process_id" | "process_own") || matches!(n, "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "list_append" | "list_room" | "text_room" | "text_add_bytes" | "bytes_append" | "console_take" | "console_take_bytes" | "cli_arg") { e |= ALLOC; }
     if c.threads && matches!(n, "task_next" | "task_wake" | "task_stop" | "task_end" | "task_settle" | "task_close") { e |= ALLOC; }
     if any(&["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
-    if any(&["console_fill", "fs_", "file_", "dir_", "net_", "process_", "mock_blocking", "task_send"]) && !matches!(n, "process_id" | "process_own") { e |= BLOCK; }
+    if any(&["console_fill", "console_write", "console_flush", "fs_", "file_", "dir_", "net_", "process_", "mock_blocking", "task_send", "task_next", "task_settle"]) && !matches!(n, "process_id" | "process_own") { e |= BLOCK; }
     if matches!(c.types.get(ret), Ty::String | Ty::List(_) | Ty::Adt(..) | Ty::Gen(..)) || n.contains("read") { e |= ALLOC; }
     e
 }
@@ -234,7 +236,8 @@ pub fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> 
     if seen.contains(&t) { return 0; }
     seen.push(t);
     let inner = match c.types.get(t).clone() {
-        Ty::Resource("MockBlockingResource") => return IO | BLOCK,
+        // Lo escrito en un archivo puede no llegar al disco, o al otro lado de la red, hasta que se cierra.
+        Ty::Resource("MockBlockingResource" | "RawFile") => return IO | BLOCK,
         Ty::Resource(_) => return IO,
         // Lo cierra una función de C.
         Ty::Adt(a, _) if let crate::ast::AdtBody::Handle(close) = &c.adts[a].decl.body => return if close.is_some() { ANY } else { 0 },
@@ -286,6 +289,7 @@ pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
         let mut to = vec![];
         let e = effects_of(c, &f.locals, i, &mut to);
         let at = Span { start: f.locs[k].start, end: f.locs[k].end };
+        draft.writes |= writes(i);
         if let Inst::MakeFuture(_, _, _, None) = i { draft.frames.push((f.locs[k].file, at.start, at.end)); }
         draft.calls.extend(to.into_iter().filter(|n| !matches!(n, Node::Made(_))).map(|n| (n, at)));
         match subject(c, &f.locals, i) {
@@ -399,6 +403,7 @@ impl Effects<'_> {
                     let (file, text) = &self.c.files[at.file as usize];
                     let place = if at.end > 0 && !file.starts_with("std/") { format!(" en {file}:{}", crate::diag::position(text, at.start).0) } else { String::new() };
                     if let Some(x) = self.c.funcs[f as usize].as_ref().and_then(|f| vague(self.c, f, at)) { return link(&format!("{x}{place}")); }
+                    if b == BLOCK && self.c.funcs[f as usize].as_ref().is_some_and(|f| f.code.iter().zip(&f.locs).any(|(i, l)| *l == at && writes(i))) { return link(&written(&place)); }
                     let unshares = b == ALLOC && self.c.funcs[f as usize].as_ref().is_some_and(|f| f.code.iter().zip(&f.locs).any(|(i, l)| *l == at && matches!(i, Inst::Unique(_))));
                     // El marco de un trabajo que no se queda donde se prepara: `frames.rs`.
                     let frame = self.c.funcs[f as usize].as_ref().filter(|_| b == ALLOC).and_then(|f| f.code.iter().zip(&f.locs).find_map(|(i, l)| if let (Inst::MakeFuture(_, g, _, None), true) = (i, *l == at) { Some(*g) } else { None }));
@@ -411,17 +416,21 @@ impl Effects<'_> {
             } else if let Node::Given(k) = n {
                 let Some((d, gone, more)) = given(self.c, k) else { continue };
                 if let Some((_, w)) = d.why.iter().enumerate().find(|(i, w)| w.0 & b != 0 && !gone.contains(i)) { return link(&w.1); }
-                if d.sure & b != 0 { return link(does(b)); }
+                if d.sure & b != 0 { return link(&if b == BLOCK && d.writes { written("") } else { does(b).into() }); }
                 for (g, _) in d.calls.iter().chain(&more) { if self.node(*g) & b != 0 { queue.push_back((*g, link(&format!("llama a {}", self.name(*g))))); } }
             } else if let Some(d) = self.c.drafts.get(&n) {
                 if let Some(w) = d.why.iter().find(|w| w.0 & b != 0) { return link(&w.1); }
-                if d.bits & b != 0 { return link(does(b)); }
+                if d.bits & b != 0 { return link(&if b == BLOCK && d.writes { written("") } else { does(b).into() }); }
                 for (g, _) in &d.calls { if self.node(*g) & b != 0 { queue.push_back((*g, link(&format!("llama a {}", self.name(*g))))); } }
             }
         }
         does(b).into()
     }
 }
+
+/// Escribe en la consola: en una tubería llena, espera a que alguien la lea.
+fn writes(i: &Inst) -> bool { matches!(i, Inst::Print(_)) || matches!(i, Inst::CallExt(_, n, _) if n.starts_with("console_write") || n == "console_flush") }
+fn written(place: &str) -> String { format!("escribe en la consola{place}, y eso puede esperar a quien la lee") }
 
 /// Lo que hay en ese sitio, si es un trabajo recibido: sin contrato no se sabe qué hace, y con él, puede hacer lo que no prometa.
 fn vague(c: &Checker, f: &Func, at: Loc) -> Option<String> {

@@ -1,0 +1,5 @@
+// P05, roadmap §6.1. Con `std.console` es lo mismo: escribir texto, escribir bytes o sacar lo que espera.
+//! NX-E0413 `no_block`
+use std.console;
+fn Avisa() -> Result<(), I64> with no_block { return console.Flush(); }
+fn Main() -> Result<(), I64> { return Avisa(); }

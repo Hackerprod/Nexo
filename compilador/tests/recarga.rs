@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 #[path = "recarga/live.rs"]
 mod live;
 use live::*;
-both! { a_slow_save_is_one_change a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was several_async_closures_change_and_are_dropped random_changes_match_a_clean_start }
+both! { a_slow_save_is_one_change a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_disputed_lock_takes_the_change a_changed_task_is_dropped_as_it_was several_async_closures_change_and_are_dropped a_text_is_read_again_after_a_change random_changes_match_a_clean_start }
 
 const COUNTER: &str = r#"use std.console;
 const greeting: String = comptime "hola";
@@ -467,6 +467,50 @@ fn an_executable_alone_never_changes() {
     assert!(child.wait().unwrap().success());
     assert_eq!(notes.iter().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Una función que solo lee un texto `edit` se queda con dónde están sus letras. Si mientras espera cambia otra a la que se lo pasa, y ahora escribe
+/// en él, tiene que volver a mirarlo.
+#[test]
+fn a_text_is_read_again_after_a_change() {
+    // Para que espere en algo que no se deja cambiar por en medio hace falta una tubería con nombre.
+    if cfg!(windows) { return; }
+    let src = r#"use std.console;
+use std.fs;
+fn Wait() { Drop(fs.ReadText("tubo")); }
+fn Note(s: edit String) { Print("nota {s.ByteLen()}"); }
+fn Sum(s: edit String) -> I64 {
+    var n = I64(s.ByteAt(0));
+    Wait();
+    Note(edit s);
+    var i = 0;
+    while i < s.ByteLen() { n = n + I64(s.ByteAt(i)); i = i + 1; }
+    return n;
+}
+fn Main() {
+    var s = "a";
+    while true {
+        match console.ReadLine() {
+            Ok(Some(_)) => { let n = Sum(edit s); Print("{n} {s.ByteLen()}"); }
+            _ => { break; }
+        }
+    }
+}
+"#;
+    let mut p = Live::start("texto", src);
+    let pipe = p.dir.join("tubo");
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let go = || std::fs::write(&pipe, "ya").unwrap();
+    p.send("a");
+    go();
+    assert_eq!((p.line(), p.line()), ("nota 1".to_owned(), "194 1".to_owned()));
+    p.send("a");
+    std::thread::sleep(Duration::from_millis(200));
+    let n = p.edit("Print(\"nota {s.ByteLen()}\");", "edit s.Append(\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"); Print(\"nota {s.ByteLen()}\");");
+    assert!(n.contains("\"applied\""), "{n}");
+    go();
+    assert_eq!((p.line(), p.line()), ("nota 41".to_owned(), format!("{} 41", 194 + 40 * 98)));
+    p.end();
 }
 
 /// Con una librería de C, que tiene su propio estado: sigue siendo una sola, y también cambia la closure a la que llama.

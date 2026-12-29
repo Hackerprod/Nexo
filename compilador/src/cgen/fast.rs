@@ -148,7 +148,7 @@ fn lent<'f>(p: &Program, f: &Func, code: impl Iterator<Item = &'f Inst>) -> Vec<
 }
 
 /// ¿Nadie tiene su dirección?
-fn clean(f: &Func, l: L) -> bool {
+pub fn clean(f: &Func, l: L) -> bool {
     let own = |q: &Place| q.base == l && q.proj.is_empty();
     !f.code.iter().any(|ins| match ins {
         Inst::Ref(_, q) | Inst::Peek(_, q) | Inst::Wrap(_, _, q) | Inst::Raw(_, _, Some(q), _) => own(q),

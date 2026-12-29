@@ -1,0 +1,68 @@
+// Una tabla constante que solo se lee no se construye, aunque la misma función dé a cambiar otra lista.
+use std.core;
+
+fn Mitades() -> Array<F64, length: 256> {
+    var t: Array<F64, length: 256> = core.FillArray(0.0);
+    for i in 0..<256 {
+        t[i] = F64(i) / 2.0;
+    }
+    return t;
+}
+
+const mitades: Array<F64, length: 256> = comptime Mitades();
+const nombres: List<String> = comptime ["rojo", "un nombre bastante más largo que los demás"];
+const lineas: List<List<I64>> = comptime [[1, 2, 3], [4, 5, 6]];
+
+fn Toca(buf: edit Slice<U8>) with no_alloc, no_io {
+    buf[0] = buf[0] + 1;
+}
+
+fn Suma(datos: view Slice<U8>, buf: edit Slice<U8>) -> F64 with no_alloc, no_io {
+    Toca(edit buf);
+    var total = 0.0;
+    for x in datos {
+        total += mitades[I64(x)];
+    }
+    return total;
+}
+
+fn Antes(i: view I64, buf: edit Slice<U8>) -> String with no_alloc, no_io {
+    let nombre = nombres[i];
+    Toca(edit buf);
+    return nombre;
+}
+
+fn Despues(i: view I64, buf: edit Slice<U8>) -> String with no_alloc, no_io {
+    Toca(edit buf);
+    return nombres[i];
+}
+
+fn Trozo(i: view I64, buf: edit Slice<U8>) -> I64 with no_alloc, no_io {
+    Toca(edit buf[1..<3]);
+    var n = 0;
+    for x in lineas[i][1..<3] {
+        n += x;
+    }
+    return n;
+}
+
+// Esta cambia un trozo de su copia: la tabla se queda como estaba.
+fn Cambia(buf: edit Slice<U8>) -> I64 {
+    var copia = lineas;
+    Toca(edit buf);
+    var parte: Slice<I64> = edit copia[0][0..<2];
+    parte[1] = 90;
+    Drop(parte);
+    return copia[0][1] + lineas[0][1];
+}
+
+fn Main() {
+    var buf = [U8(1), 2, 3];
+    Print(Suma([U8(1), 2, 255], edit buf));
+    Print(Antes(1, edit buf));
+    Print(Despues(0, edit buf));
+    Print(Trozo(1, edit buf));
+    Print(Cambia(edit buf));
+    Print(Cambia(edit buf));
+    Print(buf);
+}

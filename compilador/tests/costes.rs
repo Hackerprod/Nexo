@@ -132,3 +132,40 @@ fn guide_shows_the_real_report() {
     std::fs::write(tmp.join("media.n"), program).unwrap();
     assert_eq!(nexo(&tmp, &["check", "media.n", "--costs"]).trim_end(), shown);
 }
+
+/// Una tabla de números no reserva, así que `no_alloc` no dice si se construye otra vez: se mira en el C.
+#[test]
+fn a_table_is_not_built_to_look_at_it() {
+    let c = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tabla_junto_a_otra.c");
+    let r = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["build", "--no-hot", "--emit-c"]).arg(root().join("tests/programas/tabla_junto_a_otra.n")).arg("-o").arg(&c).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let text = std::fs::read_to_string(&c).unwrap();
+    let body = text.split("_Suma(").filter_map(|x| x.split_once("){")).find(|x| !x.0.contains(';')).unwrap().1.split("\n}").next().unwrap();
+    assert!(body.contains("while") || body.contains("goto"), "{body}");
+    assert!(!body.contains("_mitades("), "{body}");
+}
+/// Un valor grande va derecho al campo que llena: lo que se ve en el C es la copia que hace falta y ninguna más.
+#[test]
+fn a_big_value_goes_straight_to_its_field() {
+    let c = Path::new(env!("CARGO_TARGET_TMPDIR")).join("pareja_de_tablas.c");
+    let r = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["build", "--no-hot", "--emit-c"]).arg(root().join("tests/programas/pareja_de_tablas.n")).arg("-o").arg(&c).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let text = std::fs::read_to_string(&c).unwrap();
+    let body = text.split("_Vacia(void){").nth(1).unwrap().split("\n}").next().unwrap();
+    assert!(body.contains(".f0=l0;") && body.contains(".f1=l0;") && !body.contains("l1=l0"), "{body}");
+}
+
+/// Una letra se lee sin mirar otra vez si cabe cuando la comparación con la longitud ya lo ha dicho (issue 41).
+#[test]
+fn a_letter_already_looked_at_is_read_directly() {
+    let c = Path::new(env!("CARGO_TARGET_TMPDIR")).join("letra_ya_mirada.c");
+    let r = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["build", "--no-hot", "--emit-c"]).arg(root().join("tests/programas/letra_ya_mirada.n")).arg("-o").arg(&c).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let text = std::fs::read_to_string(&c).unwrap();
+    // Cuántas lecturas van derechas y cuántas miran.
+    for (name, direct, looked) in LETTERS {
+        let body = text.split(&format!("_{name}(nx_str")).find(|x| x.split(['{', ';']).next().is_some_and(|h| h.len() < 60) && x.find('{') < x.find(';')).unwrap_or_else(|| panic!("{name}")).split("\n}").next().unwrap();
+        assert_eq!((body.matches("(unsigned char)t").count(), body.matches("ByteAt(").count() + body.matches("nx_text_byte_at(").count()), (direct, looked), "{name}: {body}");
+    }
+}
+const LETTERS: [(&str, usize, usize); 9] = [("Primera", 1, 0), ("Repetidas", 2, 0), ("Hasta", 1, 0), ("Pares", 2, 0), ("Otro", 2, 0), ("Siguiente", 0, 1), ("Movida", 0, 1), ("Come", 0, 1), ("Debajo", 0, 2)];

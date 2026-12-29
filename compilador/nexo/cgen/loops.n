@@ -376,7 +376,7 @@ fn IsLocal(o: view Opnd, l: view I64) -> Bool {
     };
 }
 
-fn IsOne(o: view Opnd) -> Bool {
+pub fn IsOne(o: view Opnd) -> Bool with no_io {
     return match o {
         Opnd.Const(Value.Int(n)) => {
             value: n.Abs == 1 and not n.Neg;
@@ -736,7 +736,7 @@ fn LentIn(p: view Program, f: view Func, from: view I64, end: view I64, inside: 
 }
 
 // ¿Nadie tiene su dirección?
-fn Clean(f: view Func, l: view I64) -> Bool {
+pub fn Clean(f: view Func, l: view I64) -> Bool with no_io {
     for x in f.Code {
         match x {
             Inst.Ref(_, q) or Inst.Peek(_, q) or Inst.Wrap(_, _, q) or Inst.Raw(_, _, Some(q), _) => {
@@ -791,7 +791,7 @@ fn IsInt(p: view Program, t: view I64) -> Bool {
     };
 }
 
-fn IsI64(p: view Program, t: view I64) -> Bool {
+pub fn IsI64(p: view Program, t: view I64) -> Bool with no_io {
     return match p.Types[t] {
         TyDef.Int(IntKind.I64) => {
             value: true;

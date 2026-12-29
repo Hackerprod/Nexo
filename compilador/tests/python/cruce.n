@@ -54,7 +54,7 @@ pub fn Buscar(xs: view List<String>, x: view String) -> Option<I64> with no_allo
     return None;
 }
 
-pub fn Decir(x: view Option<String> = None) with no_alloc, no_block, no_suspend {
+pub fn Decir(x: view Option<String> = None) with no_alloc, no_suspend {
     match x {
         Some(s) => {
             Print(s);
@@ -86,7 +86,7 @@ pub fn Bajar(n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io {
     return 1 + Bajar(n - 1);
 }
 
-pub fn Avisa(n: view I64) with no_block, no_suspend {
+pub fn Avisa(n: view I64) with no_suspend {
     for i in 0..<n {
         Print("línea {i}");
     }
@@ -125,7 +125,7 @@ pub fn SumaC(n: view I32) -> I64 with no_suspend {
     return t;
 }
 
-pub fn Lista(xs: move List<Option<String>>, ys: view List<List<F32>> = [[1.5]]) -> List<List<F32>> with no_block, no_suspend {
+pub fn Lista(xs: move List<Option<String>>, ys: view List<List<F32>> = [[1.5]]) -> List<List<F32>> with no_suspend {
     Print(xs);
     return ys;
 }

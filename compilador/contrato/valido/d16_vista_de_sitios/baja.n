@@ -28,7 +28,7 @@ extend Pila<T> {
     }
 }
 
-pub fn Probar() with no_block, no_suspend {
+pub fn Probar() with no_suspend {
     var b = mem.Allocate<I64>(8);
     for i in [0, 1, 2, 4, 5, 6, 7] {
         mem.Init(edit b, i, i + 1);

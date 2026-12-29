@@ -29,7 +29,8 @@ reserva memoria
 puede prometer: `with no_io, no_block, no_suspend`
 nexo> :effects Print(1)
 hace entrada o salida
-puede prometer: `with no_alloc, no_block, no_suspend`
+escribe en la consola, y eso puede esperar a quien la lee
+puede prometer: `with no_alloc, no_suspend`
 nexo> use std.fs
 nexo> :effects fs.ReadText("a")
 llama a `ReadText`, que llama a `LoadText`, que reserva memoria

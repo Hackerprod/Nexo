@@ -52,6 +52,7 @@ static void nx_vm_mock_env(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx
 static void nx_vm_mock_id(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_mock_id(*(void**)(a+0));}
 static void nx_vm_mock_log(void* to,int64_t* a){(void)to;(void)a;nx_mock_log(*(void**)(a+0));}
 static void nx_vm_mock_next(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_mock_next(*(int64_t*)(a+0));}
+static void nx_vm_mock_print(void* to,int64_t* a){(void)to;(void)a;nx_mock_print(*(int64_t*)(a+0));}
 static void nx_vm_net_accept(void* to,int64_t* a){(void)to;(void)a;__typeof__(nx_net_accept(*(void**)(a+0),*(void**)(a+1),*(void**)(a+2))) r=nx_net_accept(*(void**)(a+0),*(void**)(a+1),*(void**)(a+2));memcpy(to,&r,sizeof r);}
 static void nx_vm_net_agree(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_net_agree(*(void**)(a+0));}
 static void nx_vm_net_any(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_net_any(*(void**)(a+0),*(int64_t*)(a+1));}
@@ -228,6 +229,7 @@ NX_VM(mock_env)
 NX_VM(mock_id)
 NX_VM(mock_log)
 NX_VM(mock_next)
+NX_VM(mock_print)
 NX_VM(net_accept)
 NX_VM(net_agree)
 NX_VM(net_any)
