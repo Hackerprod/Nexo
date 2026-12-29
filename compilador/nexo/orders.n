@@ -5,6 +5,7 @@ pub mod tests;
 use package.cgen;
 use package.check.Want;
 use package.check.cost;
+use package.check.derive;
 use package.check.trust;
 use package.diag;
 use package.docs;
@@ -17,6 +18,7 @@ use package.lock;
 use package.project;
 use package.project.JoinPath;
 use package.runtime;
+use package.times;
 use package.toolchain;
 use package.vm;
 use std.app;
@@ -206,6 +208,15 @@ fn Failed(why: view String) -> I64 {
 
 // Lo que se pide en la línea de órdenes.
 pub fn Order(args: view List<String>) -> I64 with unrestricted {
+    let code = Given(args);
+    let said = times.Report();
+    if not said.IsEmpty() {
+        Say(said.RemoveSuffix("\n"));
+    }
+    return code;
+}
+
+fn Given(args: view List<String>) -> I64 {
     if args.IsEmpty() {
         console.Print(Help()).Or(());
         return 0;
@@ -436,6 +447,8 @@ fn Check(args: view List<String>) -> I64 {
             }
             only = Some(args[i]);
             i += 1;
+        } else if a == "--times" {
+            times.Start();
         } else if a.StartsWith("-") {
             return Unknown(a);
         } else {
@@ -461,6 +474,9 @@ fn Check(args: view List<String>) -> I64 {
     if show.Contains("--costs") {
         return Costs(asked, only, json);
     }
+    if show.Contains("--expand") {
+        return Expands(asked, json);
+    }
     if show.Contains("--trust") {
         return Trusts(asked, json);
     }
@@ -473,6 +489,38 @@ fn Check(args: view List<String>) -> I64 {
             value: c;
         }
     };
+}
+
+fn Expands(path: view String, json: view Bool) -> I64 {
+    let src = match TextOf(path) {
+        Or.Go(t) => {
+            value: t;
+        },
+        Or.End(c) => {
+            return c;
+        }
+    };
+    let r = match lock.Settled(path) {
+        Ok(_) => {
+            value: load.Expand(path, src);
+        },
+        Err(e) => {
+            let bad = load.Alone(e);
+            value: load.Written(bad.Files, bad.Errors, []);
+        }
+    };
+    if json {
+        Print(derive.Json(r.Files, r.Errors, r.All));
+        return if r.Errors.IsEmpty() then 0 else 1;
+    }
+    console.Print(derive.Render(r.Files, r.All)).Or(());
+    if not r.Errors.IsEmpty() {
+        return Report(Bad(r.Files, r.Errors), false);
+    }
+    if r.All.IsEmpty() {
+        Say("ningún `@derive` de este programa escribe código: `Format`, `PartialEq`, `Eq`, `Order` y `Hash` van campo a campo, en orden");
+    }
+    return 0;
 }
 
 fn Trusts(path: view String, json: view Bool) -> I64 {
@@ -599,6 +647,8 @@ fn Build(args: view List<String>) -> I64 {
             emit = true;
         } else if a == "--no-hot" {
             fixed = true;
+        } else if a == "--times" {
+            times.Start();
         } else if a == "--python" {
             o.Shared = true;
         } else if a == "--json" {

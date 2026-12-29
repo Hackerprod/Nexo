@@ -7,6 +7,7 @@ use package.diag;
 use package.diag.Diag;
 use package.ir;
 use package.ir.{Case, Cap, Func, Inst, Member, Program, TyDef};
+use package.times;
 use package.types;
 use package.types.{Fixed, Moded, Ty};
 use package.check;
@@ -22,6 +23,7 @@ use package.check.split;
 
 // Baja lo que falta y deja cada función como se ejecuta.
 pub fn Finish(c: edit Checker, want: view check.Want) -> Result<(), Diag> with no_io {
+    let before = times.In(times.Finish);
     edit c.Drain()?;
     if c.Errors.IsEmpty() {
         Upgrades(edit c)?;
@@ -90,6 +92,7 @@ pub fn Finish(c: edit Checker, want: view check.Want) -> Result<(), Diag> with n
             frames.Settle(edit c, p);
         }
     }
+    times.Back(before);
     return Ok(());
 }
 
@@ -114,7 +117,9 @@ pub fn Whole(c: edit Checker) -> Result<Program, List<Diag>> with no_io {
         return Err(diag.Sorted(c.Errors, false));
     }
     let main = if c.Entry >= 0 then c.Entry else MainOf(c);
+    let before = times.In(times.Promises);
     let bad = effects.Check(edit c);
+    Drop(times.In(times.Types));
     if not bad.IsEmpty() {
         return Err(bad);
     }
@@ -151,6 +156,7 @@ pub fn Whole(c: edit Checker) -> Result<Program, List<Diag>> with no_io {
             }
         });
     }
+    times.Back(before);
     return Ok(Program(move files, move kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign, move names, c.Upgrades, c.Links));
 }
 

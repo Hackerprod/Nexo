@@ -110,6 +110,8 @@ pub const LEAVES: &[(&str, Class, &str)] = &[
     ("spot_held", Memory, "La memoria que ocupa un proceso, para el compilador"),
     ("spot_host", Memory, "En qué sistema y procesador corre el compilador"),
     ("spot_mark", Memory, "La fecha de un archivo, los permisos de una carpeta, o si es de solo lectura o un enlace, para el compilador"),
+    ("spot_part", Memory, "Cuenta lo que tarda cada parte de una compilación, para el compilador"),
+    ("spot_spent", Memory, "Cuenta lo que tarda cada parte de una compilación, para el compilador"),
     ("spot_place", Memory, "Pone un archivo en el sitio de otro, para el compilador"),
     ("spot_at", Memory, "Memoria por su dirección, para el intérprete"),
     ("spot_copy", Memory, "Memoria por su dirección, para el intérprete"),

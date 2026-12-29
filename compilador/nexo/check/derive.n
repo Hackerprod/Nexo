@@ -3,10 +3,13 @@
 use package.ast.{AdtBody, AdtDecl, Bound, Decl, Field, Ident, Mode, Span, UseItem, Vis};
 use package.check.{Builtin, Checker, Joined, ModDecl};
 use package.diag;
-use package.diag.Diag;
+use package.diag.{Diag, Quote};
+use package.fmt;
+use package.ir;
 use package.lex;
 use package.lex.{Tok, Token};
 use package.parse;
+use std.text;
 
 // Nombre de `std.json` dentro del módulo del tipo; no se puede escribir en un programa.
 const json: String = comptime "std.json";
@@ -20,6 +23,53 @@ pub const Here: List<String> = comptime ["JsonEncode", "JsonDecode"];
 struct Piece {
     text: String;
     at: Span;
+}
+
+// Lo que ha escrito un `@derive`, con la forma de `nexo fmt`.
+pub struct Expansion {
+    at: ir.Loc;
+    // El nombre en el `@derive`.
+    name: String;
+    of: String;
+    code: String;
+}
+
+// Lo que enseña `nexo check --expand`.
+pub fn Render(files: view List<ir.Text>, all: view List<Expansion>) -> String with no_io {
+    var out = "";
+    for x in all {
+        let f = files[I64(x.at.File)];
+        edit out.Append("// {f.Name}:{diag.Line(f.Text, x.at.Start)}: @derive({x.name}) de {x.of}\n{x.code}\n");
+    }
+    return out;
+}
+
+pub fn Json(files: view List<ir.Text>, errors: view List<Diag>, all: view List<Expansion>) -> String with no_io {
+    var out: List<String> = [];
+    for x in all {
+        let f = files[I64(x.at.File)];
+        edit out.Push("{{\"file\":{Quote(f.Name)},\"line\":{diag.Line(f.Text, x.at.Start)},\"column\":{diag.Column(f.Text, x.at.Start)},\"derive\":{Quote(x.name)},\"type\":{Quote(x.of)},\"code\":{Quote(x.code)}}}");
+    }
+    return "{{\"errors\":{diag.JsonList(files, errors)},\"derived\":[{text.Join(out, ",")}]}}";
+}
+
+// Con `json` donde el programa no puede nombrar el módulo oculto.
+fn Shown(code: view List<Piece>) -> String {
+    var s = "";
+    for x in code {
+        var last = 0;
+        // Solo donde nombra el módulo: un campo puede llamarse así en JSON.
+        for t in (lex.Lex(0, x.text)).Or([]) {
+            if t.Tok == Tok.Name(j) {
+                edit s.Append((x.text.SliceBytes(last, I64(t.Start))).Or(""));
+                edit s.Append("json");
+                last = I64(t.End);
+            }
+        }
+        edit s.Append((x.text.SliceBytes(last, x.text.ByteLen())).Or(""));
+        edit s.Append(if x.text.EndsWith("{{") or x.text.EndsWith("}}") or x.text.EndsWith(";") or x.text.EndsWith(",") then "\n" else " ");
+    }
+    return (fmt.Format(0, s)).Or(s);
 }
 
 pub fn IsHere(n: view String) -> Bool with no_io {
@@ -55,7 +105,7 @@ pub fn InJson(f: view Field) -> Option<String> with no_io {
 }
 
 // Añade lo que pide cada `@derive`.
-pub fn Expand(c: view Checker, decls: edit List<ModDecl>) -> Result<(), Diag> with no_io {
+pub fn Expand(c: edit Checker, decls: edit List<ModDecl>) -> Result<(), Diag> with no_io {
     var new: List<ModDecl> = [];
     var ready: List<I64> = [];
     for d in decls {
@@ -86,7 +136,11 @@ pub fn Expand(c: view Checker, decls: edit List<ModDecl>) -> Result<(), Diag> wi
                         edit new.Push(ModDecl(d.In, Decl.Use(Vis.Own, [UseItem([Ident("std", span), Ident("json", span)], Ident(json, span))])));
                     }
                     var toks: List<Token> = [];
-                    for p in Write(a, what, span, c.Files[I64(file)].Text) {
+                    let code = Write(a, what, span, c.Files[I64(file)].Text);
+                    if c.Expanding {
+                        edit c.Expanded.Push(Expansion(ir.Loc(file, span.Start, span.End), what, a.Name.Name, Shown(code)));
+                    }
+                    for p in code {
                         for t in lex.Lex(file, p.text)? {
                             if t.Tok == Tok.Eof {
                                 continue;

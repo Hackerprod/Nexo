@@ -7,6 +7,7 @@ use package.ir.{Link, Program, Text};
 use package.project;
 use package.project.JoinPath;
 use package.runtime;
+use package.times;
 use package.sha;
 use std.app;
 use std.env;
@@ -240,6 +241,7 @@ const unit: I64 = comptime 400000;
 // Crea el ejecutable de un programa. Sin optimizar y si es grande, por partes: a la vez, y solo las que han cambiado. Optimizado va siempre en un
 // solo `.c`, para que el compilador de C pueda meter unas funciones en otras.
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
+    let before = times.In(times.Write);
     if o.Debug and not o.Shared {
         let limit = match env.Get("NEXO_UNIT") {
             Some(n) => {
@@ -252,12 +254,15 @@ pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with
         let parts = if o.Hot.IsEmpty() then cgen.units.Units(p, limit, runtime.Core(), runtime.Rest()) else cgen.units.UnitsHot(p, limit, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot);
         match parts {
             Some(all) => {
+                times.Back(before);
                 return BuildUnits(all, o);
             },
             None => {}
         }
     }
-    return Build(if o.Hot.IsEmpty() then cgen.Generate(p, runtime.Core(), runtime.Rest()) else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot), o);
+    let code = if o.Hot.IsEmpty() then cgen.Generate(p, runtime.Core(), runtime.Rest()) else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot);
+    times.Back(before);
+    return Build(code, o);
 }
 
 // Las opciones de compilar, iguales con un `.c` y con muchos.
@@ -304,6 +309,7 @@ fn Wrote(path: view String, text: view String) -> Result<(), String> {
 
 // Compila `code` y deja lo hecho en `o.Output`.
 pub fn Build(code: view String, o: view Options) -> Result<(), String> with unrestricted {
+    let before = times.In(times.Compile);
     let c = Chosen(o)?;
     let folder = NewWorkspace()?;
     let source = JoinPath(folder, "programa.c");
@@ -315,6 +321,7 @@ pub fn Build(code: view String, o: view Options) -> Result<(), String> with unre
             value: Err(Failed(e, false));
         }
     };
+    times.Back(before);
     return Ended(folder, done);
 }
 
@@ -409,6 +416,7 @@ async fn Works(j: move Shared<Job>) -> Result<List<Piece>, String> {
 
 // Compila cada parte que no esté ya compilada, y las une. La primera es la que tiene `main`.
 fn BuildUnits(units: view List<String>, o: view Options) -> Result<(), String> {
+    let before = times.In(times.Compile);
     let c = Chosen(o)?;
     let folder = NewWorkspace()?;
     // Un compilador que se actualiza cambia de fecha o de tamaño.
@@ -435,7 +443,9 @@ fn BuildUnits(units: view List<String>, o: view Options) -> Result<(), String> {
     for x in made {
         reused = reused or project.Folder(x.path) != folder;
     }
+    Drop(times.In(times.Link));
     let first = Finish(c, folder, PathsOf(made), o, code);
+    times.Back(before);
     if first.IsOk() or not reused {
         return Ended(folder, first);
     }

@@ -138,6 +138,12 @@ pub fn Enter(path: view String) -> Bool with no_alloc, no_suspend;
 // La memoria que ocupa un proceso, en bytes, o -1. Con 0, lo más que ha ocupado este, y con -1, lo más que ha ocupado uno de los que lanzó.
 @extern("spot_held")
 pub fn Held(id: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Desde ahora el tiempo de este hilo cuenta en la parte `to`, y da en cuál contaba. Se empieza con la 0; antes no cuenta nada, y da -1.
+@extern("spot_part")
+pub fn Part(to: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Los nanosegundos que ha contado una parte.
+@extern("spot_spent")
+pub fn Spent(part: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 @extern("task_open")
 fn OpenTasks();
 @extern("task_new")

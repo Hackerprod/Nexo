@@ -2,11 +2,13 @@
 use package.check;
 use package.check.Want;
 use package.check.cost;
+use package.check.derive;
 use package.check.trust;
 use package.constants;
 use package.diag.Diag;
 use package.ir;
 use package.project;
+use package.times;
 use std.env;
 use std.fs;
 
@@ -64,6 +66,28 @@ pub fn Costs(path: view String, text: view String) -> Counted with unrestricted 
         },
         Err(e) => {
             value: Counted(e.Files, e.Errors, costs);
+        }
+    };
+}
+
+pub struct Written {
+    pub Files: List<ir.Text>;
+    pub Errors: List<Diag>;
+    pub All: List<derive.Expansion>;
+}
+
+// Un programa, o por qué no, y lo que han escrito sus `@derive`, también si algo falla.
+pub fn Expand(path: view String, text: view String) -> Written with unrestricted {
+    var c = New();
+    c.Expanding = true;
+    let r = Done(edit c, path, text, Want.Check);
+    let all = c.Expanded;
+    return match r {
+        Ok(p) => {
+            value: Written(p.Files, [], all);
+        },
+        Err(e) => {
+            value: Written(e.Files, e.Errors, all);
         }
     };
 }
@@ -164,7 +188,9 @@ fn Ended(c: edit check.Checker) -> Result<ir.Program, Bad> {
     match check.finish.Whole(edit c) {
         Ok(move p) => {
             var made = move p;
+            let before = times.In(times.Types);
             let bad = constants.Evaluate(edit made, check.finish.Constants(c));
+            times.Back(before);
             if bad.IsEmpty() {
                 return Ok(move made);
             }

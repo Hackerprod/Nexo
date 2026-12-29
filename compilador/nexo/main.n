@@ -25,6 +25,7 @@ mod parse;
 mod project;
 mod runtime;
 mod sha;
+mod times;
 mod toml;
 mod toolchain;
 mod types;

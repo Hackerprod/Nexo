@@ -447,6 +447,15 @@ static int64_t nx_spot_mark(const nx_str* s,int64_t how){
   return out;
 }
 #endif
+/* Cuánto tarda cada parte de una compilación: el tiempo cuenta en una sola, la última que se abrió. */
+#if defined(NX_USE_spot_part)||defined(NX_USE_spot_spent)
+static NX_LOCAL struct{int64_t now,since,spent[16];} nx_parts={-1,0,{0}};
+static int64_t nx_spot_part(int64_t to){
+  int64_t from=nx_parts.now,t; if((from<0&&to)||to<0||to>15)return -1;
+  t=nx_clock(); if(from>=0)nx_parts.spent[from]+=t-nx_parts.since; nx_parts.now=to; nx_parts.since=t; return from;
+}
+static int64_t nx_spot_spent(int64_t part){return part<0||part>15?0:nx_parts.spent[part];}
+#endif
 /* La memoria que ocupa un proceso, en bytes, o -1. Con 0, lo más que ocupó este; con -1, lo más que ocupó uno de los que lanzó, o 0 si no se sabe. */
 #ifdef NX_USE_spot_held
 #ifdef _WIN32

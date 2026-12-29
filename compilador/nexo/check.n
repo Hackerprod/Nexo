@@ -11,6 +11,7 @@ use super.lex;
 use super.parse;
 use super.project;
 use super.project.Package;
+use super.times;
 use super.types;
 use super.types.{CallRule, Cap, Excess, Fixed, Flow, Moded, NoFlow, Origin, RBound, Retained, Ty, Types};
 use std.fs;
@@ -460,6 +461,9 @@ pub struct Checker {
     pub Counting: Bool;
     // Para `nexo check --trust`: a qué funciones llama cada una.
     pub Asked: trust.Asked;
+    // Para `nexo check --expand`: lo que ha escrito cada `@derive`.
+    pub Expanding: Bool;
+    pub Expanded: List<derive.Expansion>;
 }
 
 // Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
@@ -500,7 +504,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked());
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap(), false, [], [], [], [], false, trust.NotAsked(), false, []);
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -643,6 +647,7 @@ extend Checker {
 
     pub fn NewModule(self: edit, name: view String, parent: view I64, path: view String, text: view String, decls: edit List<ModDecl>) -> I64 with no_io {
         // La marca que ponen algunos editores de Windows al guardar en UTF-8 no es parte del texto.
+        let before = times.In(times.Read);
         let marked = project.Marked(text);
         let src = if marked then (text.SliceBytes(3, text.ByteLen())).Or(text) else text;
         let file = U32(self.Files.Len());
@@ -669,6 +674,7 @@ extend Checker {
                 edit self.Errors.Append(bad);
             }
         }
+        times.Back(before);
         return id;
     }
     pub fn StdModule(self: view, name: view String) -> I64 with no_io {
@@ -967,10 +973,12 @@ extend Checker {
         var decls = move given;
         self.Physical = false;
         self.Dyns.Ready = false;
-        derive.Expand(self, edit decls)?;
+        let before = times.In(times.Derived);
+        derive.Expand(edit self, edit decls)?;
         if not self.Fixtures.IsEmpty() {
             derive.WriteFixtures(self, edit decls)?;
         }
+        Drop(times.In(times.Names));
         edit self.LoadUsedStd(edit decls)?;
         collect.Collect(edit self, move decls)?;
         edit self.DefaultValues()?;
@@ -990,6 +998,7 @@ extend Checker {
             }
         }
         // Cada función se comprueba una vez con sus parámetros de tipo sin resolver.
+        Drop(times.In(times.Generic));
         for f in 0..<self.Fns.Len() {
             let args = edit self.OwnParams(f);
             if self.Fns[f].Decl.Value.Body.IsNone() {
@@ -1002,6 +1011,7 @@ extend Checker {
             }
         }
         edit self.SettleNeeds();
+        times.Back(before);
         return Ok(());
     }
     // El módulo de un módulo del programa, como se escribe delante del nombre de una prueba: `""` o `"red."`. Nada, si es de otro.
@@ -1013,8 +1023,10 @@ extend Checker {
         return Some(if path.IsEmpty() then "" else "{path.RemovePrefix(".")}.");
     }
     pub fn Drain(self: edit) -> Result<(), Diag> with no_io {
+        let before = times.In(times.Functions);
         let physical = Replace(edit self.Physical, false);
         let r = edit self.DrainQueue();
+        times.Back(before);
         self.Physical = physical;
         return r;
     }

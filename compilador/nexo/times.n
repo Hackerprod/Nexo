@@ -1,0 +1,66 @@
+// `--times`: cuánto tarda cada parte de una compilación, y la memoria que llegó a usar. Cada momento cuenta en una sola parte, la última que se
+// abrió; al cerrarla sigue la de antes. Es `src/times.rs`.
+use std.raw;
+
+pub const Begin: I64 = comptime 0;
+pub const Read: I64 = comptime 1;
+pub const Derived: I64 = comptime 2;
+pub const Names: I64 = comptime 3;
+pub const Generic: I64 = comptime 4;
+pub const Functions: I64 = comptime 5;
+pub const Finish: I64 = comptime 6;
+pub const Promises: I64 = comptime 7;
+pub const Types: I64 = comptime 8;
+pub const Write: I64 = comptime 9;
+pub const Compile: I64 = comptime 10;
+pub const Link: I64 = comptime 11;
+const names: List<String> = comptime ["arrancar", "leer y analizar", "escribir lo derivado", "nombres y firmas", "comprobar lo genérico", "comprobar funciones", "rematar funciones", "promesas", "tipos y constantes", "escribir C", "compilar C", "enlazar"];
+
+// Desde ahora se cuenta, en este hilo.
+pub fn Start() with no_io {
+    Drop(raw.Part(Begin));
+}
+
+// Empieza una parte. Da la que había abierta, para volver a ella con `Back`.
+pub fn In(part: view I64) -> I64 with no_io {
+    return raw.Part(part);
+}
+
+pub fn Back(part: view I64) with no_io {
+    if part >= 0 {
+        Drop(raw.Part(part));
+    }
+}
+
+fn Line(name: view String, nanos: view I64) -> String {
+    let tenths = (nanos + 50000) / 100000;
+    return "  {name}: {tenths / 10}.{tenths % 10} ms\n";
+}
+
+// Una línea por parte, `nombre: 12.3 ms`; luego el total y la memoria. Nada, si no se estaba contando.
+pub fn Report() -> String with no_io {
+    let now = raw.Part(Link + 1);
+    if now < 0 {
+        return "";
+    }
+    var out = "";
+    var total = 0;
+    for i in 0..<names.Len() {
+        let t = raw.Spent(i);
+        total += t;
+        if t >= 50000 {
+            edit out.Append(Line(names[i], t));
+        }
+    }
+    edit out.Append(Line("total", total));
+    let own = raw.Held(0);
+    let others = raw.Held(-1);
+    if own > 0 {
+        edit out.Append("  memoria de nexo: {own / 1048576} MB\n");
+    }
+    // Lo que se lanza empieza con el tamaño de quien lo lanza: si no lo pasó, no se sabe cuánto ocupó.
+    if others > own {
+        edit out.Append("  memoria del compilador de C: {others / 1048576} MB\n");
+    }
+    return out;
+}

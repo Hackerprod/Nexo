@@ -15,6 +15,7 @@ use package.check.Checker;
 use package.check.effects;
 use package.check.effects.{Alloc, Block, Has, Io, Node, Region, Suspend};
 use package.check.leaves;
+use package.check.leaves.Leaf;
 use package.check.lower.raw.IsTrusted;
 use package.diag;
 use package.diag.{Diag, Quote};
@@ -48,40 +49,6 @@ extend Asked {
             edit self.calls.Set(self.Here * span + f, true);
         }
     }
-}
-
-// Cómo se llama, fuera de Nexo, lo que hace una instrucción.
-fn OutsideOf(i: view Inst) -> String {
-    match i {
-        Inst.CallExt(_, n, _) => {
-            return n;
-        },
-        Inst.Raw(_, op, _, _) => {
-            if op == RawOp.Span {
-                return "mem_span";
-            }
-            let same = match op {
-                RawOp.Offset(_) => {
-                    value: RawOp.Offset(0);
-                },
-                _ => {
-                    value: op;
-                }
-            };
-            for l in leaves.Leaves {
-                match effects.RawOf(l[0]) {
-                    Some(x) => {
-                        if x == same {
-                            return l[0];
-                        }
-                    },
-                    None => {}
-                }
-            }
-        },
-        _ => {}
-    }
-    return "";
 }
 
 @derive(PartialEq)
@@ -163,19 +130,35 @@ struct Graph {
     names: Map<String, I64>;
     made: Map<I64, I64>;
     closures: Map<I64, Bool>;
+    raws: List<Raw>;
+    language: List<Leaf>;
+}
+
+// Una operación de la IR y la función de `std.mem` que la hace.
+struct Raw {
+    op: RawOp;
+    name: String;
 }
 
 fn NewGraph(c: view Checker) -> Graph {
     let n = c.Fns.Len();
-    var g = Graph([], NewMap(), NewMap(), NewMap());
-    for _ in 0..<n + leaves.Language.Len() + 1 {
+    var g = Graph([], NewMap(), NewMap(), NewMap(), [Raw(RawOp.Span, "mem_span")], leaves.Language());
+    for l in leaves.All() {
+        match effects.RawOf(l.Name) {
+            Some(op) => {
+                edit g.raws.Push(Raw(op, l.Name));
+            },
+            None => {}
+        }
+    }
+    for _ in 0..<n + g.language.Len() + 1 {
         edit g.to.Push(NewMap());
     }
     for x in c.Asked.calls.Keys() {
         edit g.to[x / span].Set(x % span, true);
     }
-    for k in 0..<leaves.Language.Len() {
-        edit g.names.Set(leaves.Language[k][0], n + k);
+    for k in 0..<g.language.Len() {
+        edit g.names.Set(g.language[k].Name, n + k);
     }
     for f in 0..<n {
         match c.Fns[f].Decl.Value.External {
@@ -201,13 +184,38 @@ fn NewGraph(c: view Checker) -> Graph {
     }
     if c.Entry >= 0 {
         for k in g.Written(c, c.Entry) {
-            edit g.to[n + leaves.Language.Len()].Set(k, true);
+            edit g.to[n + g.language.Len()].Set(k, true);
         }
     }
     return move g;
 }
 
 extend Graph {
+    // Cómo se llama, fuera de Nexo, lo que hace una instrucción.
+    fn Outside(self: view, i: view Inst) -> String {
+        match i {
+            Inst.CallExt(_, n, _) => {
+                return n;
+            },
+            Inst.Raw(_, op, _, _) => {
+                let same = match op {
+                    RawOp.Offset(_) => {
+                        value: RawOp.Offset(0);
+                    },
+                    _ => {
+                        value: op;
+                    }
+                };
+                for x in self.raws {
+                    if x.op == same {
+                        return x.name;
+                    }
+                }
+            },
+            _ => {}
+        }
+        return "";
+    }
     fn Next(self: view, c: view Checker, k: view I64, found: edit Map<I64, Bool>) -> List<I64> {
         var to: List<I64> = [];
         if k >= c.Funcs.Len() or c.Funcs[k].IsEmpty() {
@@ -218,7 +226,7 @@ extend Graph {
             edit to.Push(f.Closer);
         }
         for i in f.Code {
-            let name = OutsideOf(i);
+            let name = self.Outside(i);
             if not name.IsEmpty() and self.names.Has(name) {
                 edit found.Set(self.names.GetOr(name, 0), true);
             }
@@ -346,10 +354,10 @@ fn KindOf(c: view Checker, g: view Graph, f: view I64) -> Option<Kind> {
     return None;
 }
 
-fn NameOf(c: view Checker, f: view I64) -> String {
+fn NameOf(c: view Checker, g: view Graph, f: view I64) -> String {
     let n = c.Fns.Len();
     if f >= n {
-        return leaves.Language[f - n][0];
+        return g.language[f - n].Name;
     }
     let i = c.Fns[f];
     let full = c.Modules[i.Module].Name;
@@ -373,7 +381,8 @@ fn Unique(v: view List<String>) -> List<String> {
 pub fn ReportOf(c: edit Checker, every: view Bool) -> Report with unrestricted {
     let g = NewGraph(c);
     let n = c.Fns.Len();
-    let all = n + leaves.Language.Len();
+    let all = n + g.language.Len();
+    let known = leaves.All();
     var kinds: List<Option<Kind>> = [];
     for f in 0..<all {
         edit kinds.Push(KindOf(c, g, f));
@@ -401,7 +410,7 @@ pub fn ReportOf(c: edit Checker, every: view Bool) -> Report with unrestricted {
         if every or not IsStd(c, f) {
             for x in g.to[f].Keys() {
                 if kinds[x].IsSome() and x != f {
-                    let name = NameOf(c, f);
+                    let name = NameOf(c, g, f);
                     edit by.EditOr(x, [], fn(v: edit List<String>) {
                         edit v.Push(name);
                     });
@@ -447,12 +456,12 @@ pub fn ReportOf(c: edit Checker, every: view Bool) -> Report with unrestricted {
         }
         let i = c.Fns[f];
         let d = i.Decl.Value;
-        var leaf = ["", "", ""];
+        var leaf = Leaf("", "", "");
         match d.External {
             Some(x) => {
                 if kind == Kind.Runtime {
-                    for l in leaves.Leaves {
-                        if l[0] == x {
+                    for l in known {
+                        if l.Name == x {
                             leaf = l;
                             break;
                         }
@@ -472,7 +481,7 @@ pub fn ReportOf(c: edit Checker, every: view Bool) -> Report with unrestricted {
             }
             edit seen.Set(x, true);
             if kinds[x].IsSome() {
-                edit reaches.Push(NameOf(c, x));
+                edit reaches.Push(NameOf(c, g, x));
             } else {
                 edit next.Append(g.to[x].Keys());
             }
@@ -496,14 +505,14 @@ pub fn ReportOf(c: edit Checker, every: view Bool) -> Report with unrestricted {
         };
         let at = Loc(c.Modules[i.Module].File, d.Name.Span.Start, d.Name.Span.End);
         let module = edit places.Of(c, i.Module);
-        edit out.Push(Symbol(NameOf(c, f), kind, d.External, module, at, d.Public == Vis.All, SignatureOf(c, f), does, promises, d.Free, hooked.GetOr(f, []), leaf[1], leaf[2], Unique(reaches), Unique(by.GetOr(f, [])), used[f]));
+        edit out.Push(Symbol(NameOf(c, g, f), kind, d.External, module, at, d.Public == Vis.All, SignatureOf(c, f), does, promises, d.Free, hooked.GetOr(f, []), leaf.Class, leaf.Why, Unique(reaches), Unique(by.GetOr(f, [])), used[f]));
     }
-    for k in 0..<leaves.Language.Len() {
-        let l = leaves.Language[k];
+    for k in 0..<g.language.Len() {
+        let l = g.language[k];
         if used[n + k] {
-            let does = effects.Outside(c, l[0], types.Boolean);
+            let does = effects.Outside(c, l.Name, types.Boolean);
             let module = edit places.Of(c, check.Prelude);
-            edit out.Push(Symbol(l[0], Kind.Runtime, Some(l[0]), module, Loc(0, 0, 0), false, "", does, [], None, [], l[1], l[2], [], by.GetOr(n + k, []), true));
+            edit out.Push(Symbol(l.Name, Kind.Runtime, Some(l.Name), module, Loc(0, 0, 0), false, "", does, [], None, [], l.Class, l.Why, [], by.GetOr(n + k, []), true));
         }
     }
     // Un tipo que cierra una función de C la llama sin que nadie la nombre.
