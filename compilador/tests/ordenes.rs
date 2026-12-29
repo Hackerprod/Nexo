@@ -429,10 +429,10 @@ fn a_letter_out_of_the_text_always_fails() {
             let run = nexo(dir, &["run", "--no-hot", &name]);
             assert_eq!(run.0, if *good { 0 } else { 101 }, "{body}: {run:?}");
             for hot in [&["build"][..], &["build", "--no-hot"]] {
-                let exe = format!("l{n}{}", hot.len());
+                let exe = format!("l{n}{}.exe", hot.len());
                 let made = nexo(dir, &[hot, &[&name, "-o", &exe]].concat());
                 assert_eq!(made.0, 0, "{body}: {}", made.2);
-                assert_eq!(said(Command::new(dir.join(exe).with_extension(std::env::consts::EXE_EXTENSION)).current_dir(dir)), run, "{body}");
+                assert_eq!(said(Command::new(dir.join(exe)).current_dir(dir)), run, "{body}");
             }
         });
     });
@@ -451,9 +451,9 @@ fn random_letters_are_read_the_same() {
             const FUNCS: usize = 60;
             let name = format!("a{n}.n");
             std::fs::write(dir.join(&name), letras::Letters::program(n, FUNCS)).unwrap();
-            let made = nexo(dir, &["build", "--no-hot", &name, "-o", &format!("a{n}")]);
+            let made = nexo(dir, &["build", "--no-hot", &name, "-o", &format!("a{n}.exe")]);
             assert_eq!(made.0, 0, "semilla {n}: {}", made.2);
-            let exe = dir.join(format!("a{n}")).with_extension(std::env::consts::EXE_EXTENSION);
+            let exe = dir.join(format!("a{n}.exe"));
             let mut ends = [0, 0];
             for f in 0..FUNCS {
                 for (s, other) in [("", "abc"), ("banana", "ab"), ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "zzzzzzzz")] {

@@ -1,0 +1,505 @@
+// Lo que depende del tipo de un valor: copiarlo, soltarlo, compararlo, resumirlo y escribirlo, por su dirección.
+use package.eval;
+use package.ir.{IntKind, Num, Program, TyDef};
+use std.math;
+use std.raw;
+use extension package.vm.flat.Program;
+
+// De cada tipo, lo que se pregunta una y otra vez.
+pub struct Shape {
+    pub Size: I64;
+    pub Drop: Bool;
+    // De un struct, un enum o una closure: dónde empieza cada parte. En un enum, de cada variante.
+    pub Offs: List<List<I64>>;
+    pub Tag: I64;
+    pub Wide: Bool;
+    pub Close: Bool;
+}
+
+pub struct Shapes {
+    pub All: List<Shape>;
+}
+
+pub fn Of(p: view Program) -> Shapes with no_io {
+    var out = Shapes([]);
+    for t in 0..<p.Types.Len() {
+        var s = Shape(p.Layout(t).Size, p.NeedsDrop(t), [], 0, false, false);
+        match p.Types[t] {
+            TyDef.Struct(_, fields, close) => {
+                var offs: List<I64> = [];
+                for i in 0..<fields.Len() {
+                    edit offs.Push(p.Offset(t, i));
+                }
+                edit s.Offs.Push(offs);
+                s.Close = close;
+            },
+            TyDef.Closure(_, caps) => {
+                var offs: List<I64> = [];
+                for i in 0..<caps.Len() {
+                    edit offs.Push(p.Part(t, i).Off);
+                }
+                edit s.Offs.Push(offs);
+            },
+            TyDef.Enum(_, cases, close) => {
+                let g = p.TagAt(t);
+                s.Tag = g.Off;
+                s.Wide = g.Wide;
+                s.Close = close;
+                for v in 0..<cases.Len() {
+                    var offs: List<I64> = [];
+                    for i in 0..<cases[v].Parts.Len() {
+                        edit offs.Push(p.Inside(t, v, i).Off);
+                    }
+                    edit s.Offs.Push(offs);
+                }
+            },
+            _ => {}
+        }
+        edit out.All.Push(move s);
+    }
+    return out;
+}
+
+// Los elementos de algo que es una fila de ellos: dónde, cuántos y de qué. `Count`, -1 si no lo es.
+struct Row {
+    at: I64;
+    count: I64;
+    Type: I64;
+}
+
+fn RowOf(p: view Program, t: view I64, at: view I64) -> Row {
+    match p.Types[t] {
+        TyDef.List(e) or TyDef.Slice(e) => {
+            return Row(raw.GetI64(at, 0), raw.GetI64(at, 8), e);
+        },
+        TyDef.Array(e, n) => {
+            return Row(at, I64(n), e);
+        },
+        TyDef.Regional(e) => {
+            return RowOf(p, e, at);
+        },
+        _ => {
+            return Row(at, -1, -1);
+        }
+    }
+}
+
+fn Flag(b: view Bool) -> I64 {
+    return if b then 1 else 0;
+}
+
+pub fn IntAt(k: view IntKind, at: view I64) -> I64 with no_io {
+    return match k {
+        IntKind.I64 => {
+            value: raw.GetI64(at, 0);
+        },
+        IntKind.U64 => {
+            value: raw.GetI64(at, 0);
+        },
+        IntKind.I32 => {
+            value: I64(raw.GetI32(at, 0));
+        },
+        IntKind.U32 => {
+            value: I64(raw.GetU32(at, 0));
+        },
+        IntKind.U8 => {
+            value: I64(raw.GetU8(at, 0));
+        },
+        IntKind.I8 => {
+            value: I64(raw.GetI8(at, 0));
+        },
+        IntKind.I16 => {
+            value: I64(raw.GetI16(at, 0));
+        },
+        IntKind.U16 => {
+            value: I64(raw.GetU16(at, 0));
+        }
+    };
+}
+
+pub fn PutInt(k: view IntKind, at: view I64, x: view I64) with no_io {
+    if k.Bits() == 64 {
+        raw.PutI64(at, 0, x);
+    } else if k.Bits() == 32 {
+        raw.PutU32(at, 0, x.WrappingU32());
+    } else if k.Bits() == 8 {
+        raw.PutU8(at, 0, x.WrappingU8());
+    } else {
+        raw.PutU16(at, 0, x.WrappingU16());
+    }
+}
+
+extend Shapes {
+    pub fn TagOf(self: view, t: view I64, at: view I64) -> I64 with no_io {
+        return if self.All[t].Wide then I64(raw.GetU32(at, self.All[t].Tag)) else I64(raw.GetU8(at, self.All[t].Tag));
+    }
+    // El valor de `at` pasa a tener dos dueños: se copia lo que cada uno tiene que tener suyo. Las palabras ya están copiadas en `at`.
+    pub fn Hold(self: view, p: view Program, t: view I64, at: view I64) with no_io {
+        if not self.All[t].Drop {
+            return;
+        }
+        match p.Types[t] {
+            TyDef.String => {
+                raw.HoldText(at);
+            },
+            TyDef.List(e) => {
+                let n = raw.GetI64(at, 8);
+                let from = raw.GetI64(at, 0);
+                if n == 0 {
+                    raw.Zero(at, 24);
+                    return;
+                }
+                let size = self.All[e].Size;
+                let to = raw.New(n * size);
+                raw.Copy(to, from, n * size);
+                raw.PutI64(at, 0, to);
+                raw.PutI64(at, 16, n);
+                if self.All[e].Drop {
+                    for i in 0..<n {
+                        self.Hold(p, e, to + i * size);
+                    }
+                }
+            },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    self.Hold(p, e, at + i * self.All[e].Size);
+                }
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    self.Hold(p, fields[i].Type, at + self.All[t].Offs[0][i]);
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                for i in 0..<caps.Len() {
+                    if not caps[i].Ref {
+                        self.Hold(p, caps[i].Type, at + self.All[t].Offs[0][i]);
+                    }
+                }
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = self.TagOf(t, at);
+                for i in 0..<cases[v].Parts.Len() {
+                    self.Hold(p, cases[v].Parts[i], at + self.All[t].Offs[v][i]);
+                }
+            },
+            TyDef.Shared(_) or TyDef.Common(_) => {
+                let s = raw.GetI64(at, 0);
+                if s != 0 {
+                    raw.Add(s, 1);
+                }
+            },
+            _ => {
+                Fail("copiar otra cosa");
+            }
+        }
+    }
+    pub fn Same(self: view, p: view Program, t: view I64, a: view I64, b: view I64) -> Bool with no_io {
+        let r = RowOf(p, t, a);
+        if r.count >= 0 {
+            let q = RowOf(p, t, b);
+            if r.count != q.count {
+                return false;
+            }
+            for i in 0..<r.count {
+                if not self.Same(p, r.Type, r.at + i * self.All[r.Type].Size, q.at + i * self.All[r.Type].Size) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        match p.Types[t] {
+            TyDef.Unit => {
+                return true;
+            },
+            TyDef.Bool => {
+                return raw.GetU8(a, 0) == raw.GetU8(b, 0);
+            },
+            TyDef.Int(k) => {
+                return IntAt(k, a) == IntAt(k, b);
+            },
+            TyDef.F32 => {
+                return raw.GetF32(a, 0) == raw.GetF32(b, 0);
+            },
+            TyDef.F64 => {
+                return raw.GetF64(a, 0) == raw.GetF64(b, 0);
+            },
+            TyDef.String => {
+                return raw.SameText(a, b);
+            },
+            TyDef.Shared(e) => {
+                let x = raw.GetI64(a, 0);
+                let y = raw.GetI64(b, 0);
+                return x == y or self.Same(p, e, x + 8, y + 8);
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    let o = self.All[t].Offs[0][i];
+                    if not self.Same(p, fields[i].Type, a + o, b + o) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = self.TagOf(t, a);
+                if v != self.TagOf(t, b) {
+                    return false;
+                }
+                for i in 0..<cases[v].Parts.Len() {
+                    let o = self.All[t].Offs[v][i];
+                    if not self.Same(p, cases[v].Parts[i], a + o, b + o) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+            _ => {
+                Fail("comparar otra cosa");
+            }
+        }
+    }
+    pub fn Order(self: view, p: view Program, t: view I64, a: view I64, b: view I64) -> I64 with no_io {
+        let r = RowOf(p, t, a);
+        if r.count >= 0 {
+            let q = RowOf(p, t, b);
+            for i in 0..<(if r.count < q.count then r.count else q.count) {
+                let o = self.Order(p, r.Type, r.at + i * self.All[r.Type].Size, q.at + i * self.All[r.Type].Size);
+                if o != 0 {
+                    return o;
+                }
+            }
+            return if r.count < q.count then -1 else Flag(r.count > q.count);
+        }
+        match p.Types[t] {
+            TyDef.Unit => {
+                return 0;
+            },
+            TyDef.Bool => {
+                return I64(raw.GetU8(a, 0)) - I64(raw.GetU8(b, 0));
+            },
+            TyDef.Int(IntKind.U64) => {
+                let x = raw.GetU64(a, 0);
+                let y = raw.GetU64(b, 0);
+                return if x < y then -1 else Flag(x != y);
+            },
+            TyDef.Int(k) => {
+                let x = IntAt(k, a);
+                let y = IntAt(k, b);
+                return if x < y then -1 else Flag(x != y);
+            },
+            TyDef.F32 => {
+                let x = raw.GetF32(a, 0);
+                let y = raw.GetF32(b, 0);
+                return if x < y then -1 else Flag(x > y);
+            },
+            TyDef.F64 => {
+                let x = raw.GetF64(a, 0);
+                let y = raw.GetF64(b, 0);
+                return if x < y then -1 else Flag(x > y);
+            },
+            TyDef.String => {
+                let x = raw.Text(a);
+                let y = raw.Text(b);
+                return if x < y then -1 else Flag(x != y);
+            },
+            TyDef.Shared(e) => {
+                return self.Order(p, e, raw.GetI64(a, 0) + 8, raw.GetI64(b, 0) + 8);
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    let f = self.All[t].Offs[0][i];
+                    let o = self.Order(p, fields[i].Type, a + f, b + f);
+                    if o != 0 {
+                        return o;
+                    }
+                }
+                return 0;
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = self.TagOf(t, a);
+                let w = self.TagOf(t, b);
+                if v != w {
+                    return if v < w then -1 else 1;
+                }
+                for i in 0..<cases[v].Parts.Len() {
+                    let f = self.All[t].Offs[v][i];
+                    let o = self.Order(p, cases[v].Parts[i], a + f, b + f);
+                    if o != 0 {
+                        return o;
+                    }
+                }
+                return 0;
+            },
+            _ => {
+                Fail("ordenar otra cosa");
+            }
+        }
+    }
+    pub fn Hash(self: view, p: view Program, t: view I64, at: view I64, given: view U64) -> U64 with no_io {
+        var h = given;
+        let r = RowOf(p, t, at);
+        if r.count >= 0 {
+            let bytes = match p.Types[t] {
+                TyDef.Array(_, _) => {
+                    value: false;
+                },
+                _ => {
+                    value: match p.Types[r.Type] {
+                        TyDef.Int(IntKind.U8) => {
+                            value: true;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                }
+            };
+            if bytes {
+                // De 16 en 16; lo que falte del último trozo son ceros.
+                h = h.BitXor(U64(r.count).WrappingMul(11400714819323198485));
+                var i = 0;
+                while true {
+                    h = eval.Fold(h, Eight(r, i), Eight(r, i + 8));
+                    i += 16;
+                    if i >= r.count {
+                        return h;
+                    }
+                }
+            }
+            h = eval.Fold(h, U64(r.count), 0);
+            for i in 0..<r.count {
+                h = self.Hash(p, r.Type, r.at + i * self.All[r.Type].Size, h);
+            }
+            return h;
+        }
+        match p.Types[t] {
+            TyDef.Unit => {
+                return h;
+            },
+            TyDef.Bool => {
+                return eval.Fold(h, U64(raw.GetU8(at, 0)), 0);
+            },
+            TyDef.Int(k) => {
+                return eval.Fold(h, IntAt(k, at).WrappingU64(), 0);
+            },
+            TyDef.F32 => {
+                let x = F64(raw.GetF32(at, 0));
+                return eval.Fold(h, if x == 0.0 then 0 else math.Bits(x), 0);
+            },
+            TyDef.F64 => {
+                let x = raw.GetF64(at, 0);
+                return eval.Fold(h, if x == 0.0 then 0 else math.Bits(x), 0);
+            },
+            TyDef.String => {
+                return eval.FoldText(h, raw.Text(at));
+            },
+            TyDef.Shared(e) => {
+                return self.Hash(p, e, raw.GetI64(at, 0) + 8, h);
+            },
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    h = self.Hash(p, fields[i].Type, at + self.All[t].Offs[0][i], h);
+                }
+                return h;
+            },
+            TyDef.Enum(_, cases, _) => {
+                let v = self.TagOf(t, at);
+                h = eval.Fold(h, U64(v), 0);
+                for i in 0..<cases[v].Parts.Len() {
+                    h = self.Hash(p, cases[v].Parts[i], at + self.All[t].Offs[v][i], h);
+                }
+                return h;
+            },
+            _ => {
+                Fail("resumir otra cosa");
+            }
+        }
+    }
+    pub fn Show(self: view, p: view Program, t: view I64, at: view I64, out: edit String) with no_io {
+        let r = RowOf(p, t, at);
+        if r.count >= 0 {
+            edit out.Append("[");
+            for i in 0..<r.count {
+                if i > 0 {
+                    edit out.Append(", ");
+                }
+                self.Show(p, r.Type, r.at + i * self.All[r.Type].Size, edit out);
+            }
+            edit out.Append("]");
+            return;
+        }
+        match p.Types[t] {
+            TyDef.Unit => {
+                edit out.Append("()");
+            },
+            TyDef.Bool => {
+                edit out.Append(if raw.GetU8(at, 0) != 0 then "true" else "false");
+            },
+            TyDef.Int(IntKind.U64) => {
+                edit out.Append("{raw.GetU64(at, 0)}");
+            },
+            TyDef.Int(k) => {
+                edit out.Append("{IntAt(k, at)}");
+            },
+            TyDef.F32 => {
+                edit out.Append("{raw.GetF32(at, 0)}");
+            },
+            TyDef.F64 => {
+                edit out.Append("{raw.GetF64(at, 0)}");
+            },
+            TyDef.String => {
+                edit out.Append(raw.Text(at));
+            },
+            TyDef.Shared(e) => {
+                self.Show(p, e, raw.GetI64(at, 0) + 8, edit out);
+            },
+            TyDef.Struct(name, fields, _) => {
+                edit out.Append("{eval.ShortName(name)}(");
+                for k in 0..<fields.Len() {
+                    edit out.Append("{if k > 0 then ", " else ""}{fields[k].Name}: ");
+                    self.Show(p, fields[k].Type, at + self.All[t].Offs[0][k], edit out);
+                }
+                edit out.Append(")");
+            },
+            TyDef.Enum(name, cases, _) => {
+                let v = self.TagOf(t, at);
+                let short = eval.ShortName(name);
+                if short != "Option" and short != "Result" and short != "TaskOutcome" {
+                    edit out.Append("{short}.");
+                }
+                edit out.Append(cases[v].Name);
+                if cases[v].Parts.IsEmpty() {
+                    return;
+                }
+                edit out.Append("(");
+                for j in 0..<cases[v].Parts.Len() {
+                    if j > 0 {
+                        edit out.Append(", ");
+                    }
+                    self.Show(p, cases[v].Parts[j], at + self.All[t].Offs[v][j], edit out);
+                }
+                edit out.Append(")");
+            },
+            TyDef.Closure(_, _) => {
+                edit out.Append("<closure>");
+            },
+            TyDef.Gen(_, _) => {
+                edit out.Append("<generador>");
+            },
+            _ => {
+                edit out.Append("<recurso>");
+            }
+        }
+    }
+}
+
+fn Eight(r: view Row, at: view I64) -> U64 {
+    var out = U64(0);
+    var i = 7;
+    while i >= 0 {
+        out = out.ShiftLeft(8).BitOr(if at + i < r.count then U64(raw.GetU8(r.at + at + i, 0)) else 0);
+        i -= 1;
+    }
+    return out;
+}

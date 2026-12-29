@@ -1,0 +1,108 @@
+// Memoria por su dirección, para el intérprete. Un texto o una lista tienen aquí la misma forma que en un ejecutable. Nada de esto se comprueba.
+@extern("spot_get_i8")
+pub fn GetI8(at: view I64, off: view I64) -> I8 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_i8")
+pub fn PutI8(at: view I64, off: view I64, v: view I8) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_u8")
+pub fn GetU8(at: view I64, off: view I64) -> U8 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_u8")
+pub fn PutU8(at: view I64, off: view I64, v: view U8) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_i16")
+pub fn GetI16(at: view I64, off: view I64) -> I16 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_i16")
+pub fn PutI16(at: view I64, off: view I64, v: view I16) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_u16")
+pub fn GetU16(at: view I64, off: view I64) -> U16 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_u16")
+pub fn PutU16(at: view I64, off: view I64, v: view U16) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_i32")
+pub fn GetI32(at: view I64, off: view I64) -> I32 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_i32")
+pub fn PutI32(at: view I64, off: view I64, v: view I32) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_u32")
+pub fn GetU32(at: view I64, off: view I64) -> U32 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_u32")
+pub fn PutU32(at: view I64, off: view I64, v: view U32) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_i64")
+pub fn GetI64(at: view I64, off: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_i64")
+pub fn PutI64(at: view I64, off: view I64, v: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_u64")
+pub fn GetU64(at: view I64, off: view I64) -> U64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_u64")
+pub fn PutU64(at: view I64, off: view I64, v: view U64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_f32")
+pub fn GetF32(at: view I64, off: view I64) -> F32 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_f32")
+pub fn PutF32(at: view I64, off: view I64, v: view F32) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_get_f64")
+pub fn GetF64(at: view I64, off: view I64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_f64")
+pub fn PutF64(at: view I64, off: view I64, v: view F64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_at")
+pub fn At(at: view I64, off: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_copy")
+pub fn Copy(to: view I64, source: view I64, n: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_zero")
+pub fn Zero(at: view I64, n: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_new")
+pub fn New(n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_grow")
+pub fn Grow(at: view I64, n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_free")
+pub fn Free(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_text")
+pub fn Text(at: view I64) -> String with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_put_text")
+pub fn PutText(at: view I64, s: view String) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_drop_text")
+pub fn DropText(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_hold_text")
+pub fn HoldText(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_same_text")
+pub fn SameText(a: view I64, b: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_text_len")
+pub fn TextLen(at: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_text_data")
+pub fn TextData(at: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_find")
+pub fn Find(name: view String) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_call")
+pub fn Call(i: view I64, to: view I64, args: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_try")
+pub fn Try(i: view I64, to: view I64, args: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_said")
+pub fn Said() -> String with no_block, no_suspend, no_io;
+// Aparta sitio seguido sin gastarlo: `size` dice cuánto se quiere, y vuelve con cuánto hay. `Commit` pide que un trozo se pueda usar.
+@extern("spot_reserve")
+pub fn Reserve(size: edit I64) -> I64 with no_block, no_suspend, no_io;
+@extern("spot_commit")
+pub fn Commit(at: view I64, n: view I64) -> Bool with no_block, no_suspend, no_io;
+@extern("spot_unreserve")
+pub fn Unreserve(at: view I64, n: view I64) with no_alloc, no_block, no_suspend, no_io;
+// Lo que se suelta fuera de aquí: a quién llamar, y lo siguiente que se ha soltado (0, nada).
+@extern("spot_late")
+pub fn Late() -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_left")
+pub fn Left() -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Suma en un número que pueden mirar varios hilos, y da cuánto queda.
+@extern("spot_add")
+pub fn Add(at: view I64, n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// El programa no llega a otros equipos.
+@extern("spot_offline")
+pub fn Offline() with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_args")
+pub fn Args(n: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_quit")
+pub fn Quit(text: view String, code: view I64) with no_alloc, no_block, no_suspend, no_io;
+
+@extern("task_keep")
+fn RawKeep<T>(id: view I64, work: move Future<T>);
+@extern("task_hire")
+fn RawHire(id: view I64);
+
+// Un hilo más, que hace ese trabajo.
+pub fn Hire(id: view I64, work: move (Future<()> with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)})) with unrestricted {
+    RawKeep(id, move work);
+    RawHire(id);
+}

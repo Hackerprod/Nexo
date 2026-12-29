@@ -424,11 +424,11 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 154 funciones externas distintas, en 172 declaraciones.
+Hay 200 funciones externas distintas, en 220 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 62 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 108 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 16 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 53 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
@@ -479,10 +479,56 @@ Hay 154 funciones externas distintas, en 172 declaraciones.
 | `region_left` | memory | Memoria | nada más | Lee los bytes libres de la región |
 | `region_room` | memory | Memoria | ocupa sitio en una región | Reserva dentro de la región |
 | `shared_alone` | shared | Memoria | nada más | Lee cuántos tienen el valor compartido |
+| `spot_add` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_args` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_at` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_call` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_commit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_copy` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_drop_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_find` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_free` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_f32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_f64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_i16` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_i32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_i64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_i8` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_u16` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_u32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_u64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_get_u8` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_grow` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_hold_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_late` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_left` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_new` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_offline` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_put_f32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_f64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_i16` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_i32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_i64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_i8` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_u16` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_u32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_u64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_put_u8` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_quit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_reserve` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_said` | raw | Memoria | reserva memoria | Lo de fuera por su número, para el intérprete |
+| `spot_same_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_text` | raw | Memoria | reserva memoria | Memoria por su dirección, para el intérprete |
+| `spot_text_data` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_text_len` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_try` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_unreserve` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_zero` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `task_advance` | task | Memoria | reserva memoria, entra o sale del programa, puede esperar, se para a mitad | Avanza una función `async`: es del lenguaje |
 | `task_fetch` | task | Memoria | nada más | Saca el trabajo que guardó una tarea |
 | `task_finish` | task | Memoria | nada más | Saca el resultado de un trabajo que acabó: es del lenguaje |
-| `task_keep` | task | Memoria | nada más | Guarda un trabajo sin saber de qué tipo es |
+| `task_keep` | raw, task | Memoria | nada más | Guarda un trabajo sin saber de qué tipo es |
 | `task_pause` | http, net, task | Memoria | se para a mitad | Donde se para: es del lenguaje |
 | `text_add_bytes` | prelude | Memoria | reserva memoria | Copia un trozo de una lista al final de un texto, y mira que sea UTF-8 mientras lee |
 | `text_append` | prelude | Memoria | reserva memoria | Escribe detrás del texto. En un ejecutable de un solo hilo, en el sitio que le sobra a su memoria, aunque la comparta con otros textos: ellos siguen viendo lo suyo. Con varios hilos o en `nexo run`, solo si no la comparte. Si no cabe, lo pasa a otra con el doble. A un texto vacío le basta con compartir la memoria del otro, si no le sobra mucha |
@@ -574,7 +620,7 @@ Hay 154 funciones externas distintas, en 172 declaraciones.
 | `task_end` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
 | `task_enter` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
 | `task_free` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_hire` | task | Se puede partir | reserva memoria | Crear un hilo es del sistema. Darle trabajo puede ser Nexo |
+| `task_hire` | raw, task | Se puede partir | reserva memoria | Crear un hilo es del sistema. Darle trabajo puede ser Nexo |
 | `task_new` | task | Se puede partir | reserva memoria | El planificador, igual que `task_open` |
 | `task_next` | task | Se puede partir | puede esperar | Elegir a quién le toca puede ser Nexo. Dormir hasta que pase algo es del sistema |
 | `task_open` | task | Se puede partir | reserva memoria | El planificador: turnos, estados y despertadores no piden nada al sistema y pueden ser Nexo |

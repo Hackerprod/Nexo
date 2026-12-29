@@ -91,7 +91,7 @@ fn Flag(b: view Bool) -> I64 {
     return if b then 1 else 0;
 }
 
-fn Low(k: view IntKind, x: view U64) -> I64 {
+pub fn Low(k: view IntKind, x: view U64) -> I64 with no_io {
     let n = 64 - k.Bits();
     let y = x.ShiftLeft(n).WrappingI64();
     if n == 0 {
@@ -126,7 +126,7 @@ fn RealOf(n: view Num) -> F64 {
 }
 
 // Con las mismas cuentas que `nx_core.h`.
-fn Fold(h: view U64, x: view U64, y: view U64) -> U64 {
+pub fn Fold(h: view U64, x: view U64, y: view U64) -> U64 with no_io {
     let a = h.BitXor(x);
     let b = y.BitXor(11400714819323198485);
     let low = U64(4294967295);
@@ -149,7 +149,7 @@ fn WordOf(s: view String, at: view I64) -> U64 {
     return out;
 }
 
-fn FoldText(given: view U64, s: view String) -> U64 {
+pub fn FoldText(given: view U64, s: view String) -> U64 with no_io {
     let n = s.ByteLen();
     var h = given.BitXor(U64(n).WrappingMul(11400714819323198485));
     var at = 0;
@@ -164,7 +164,7 @@ fn FoldText(given: view U64, s: view String) -> U64 {
 }
 
 // El nombre de un struct o enum, sin módulo ni argumentos.
-fn ShortName(name: view String) -> String {
+pub fn ShortName(name: view String) -> String with no_io {
     let head = (name.Split("<"))[0];
     return match head.LastIndexOf(".") {
         Some(i) => {
@@ -2384,7 +2384,7 @@ fn Fitted(k: view IntKind, n: view Option<Num>, verb: view String) -> Result<I64
     return Err(Broken("desbordamiento al {verb}"));
 }
 
-fn Count(op: view Bin, k: view IntKind, x: view I64, y: view I64) -> Result<I64, Stop> {
+pub fn Count(op: view Bin, k: view IntKind, x: view I64, y: view I64) -> Result<I64, Stop> with no_io {
     let a = Exact(k, x);
     let b = Exact(k, y);
     let u = x.WrappingU64();
@@ -2470,7 +2470,7 @@ fn Over(k: view IntKind, n: view Option<Num>) -> Bool {
     };
 }
 
-fn Measure(op: view Bin, a: view F64, b: view F64) -> I64 {
+pub fn Measure(op: view Bin, a: view F64, b: view F64) -> I64 with no_io {
     return match op {
         Bin.Add => {
             value: ToWord(a + b);
@@ -2505,7 +2505,7 @@ fn Measure(op: view Bin, a: view F64, b: view F64) -> I64 {
     };
 }
 
-fn Single(op: view Bin, a: view F32, b: view F32) -> I64 {
+pub fn Single(op: view Bin, a: view F32, b: view F32) -> I64 with no_io {
     return match op {
         Bin.Add => {
             value: ToWord(F64(a + b));
@@ -2525,7 +2525,7 @@ fn Single(op: view Bin, a: view F32, b: view F32) -> I64 {
     };
 }
 
-fn Converted(p: view Program, x: view I64, source: view I64, to: view I64) -> Result<I64, Stop> {
+pub fn Converted(p: view Program, x: view I64, source: view I64, to: view I64) -> Result<I64, Stop> with no_io {
     match p.Types[source] {
         TyDef.Int(k) => {
             let n = Exact(k, x);

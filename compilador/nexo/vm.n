@@ -1,0 +1,190 @@
+// El intérprete: `nexo run`. Cada función pasa a instrucciones planas (`flat.n`) que trabajan sobre memoria de verdad, con la misma forma que en un
+// ejecutable, y `run.n` las ejecuta. `shape.n` copia, suelta, compara y escribe valores mirando su tipo.
+mod flat;
+mod run;
+mod shape;
+use super.ir;
+use super.ir.{Bin, Loc, Program, TyDef};
+
+// Una llamada ocupa un trozo de la pila: esta cabecera y sus locales. En la cabecera: por dónde sigue quien llamó, su trozo, dónde quiere el
+// resultado y de qué función es. En un
+// generador o una `async`, que tienen su trozo aparte, además dónde está libre la pila y por dónde va: -1 si acabó.
+pub const Head: I64 = comptime 48;
+// Delante de uno que está aparte va lo que el runtime sabe de una llamada `async` (`nx_future`).
+pub const Lead: I64 = comptime 32;
+
+// Un número suelto es un sitio: dónde empieza un local en el trozo de su llamada. Los que se llaman `at` guardan una dirección.
+pub enum Op {
+    // Nunca se llega.
+    Halt,
+    Copy1(I32, I32),
+    Copy2(I32, I32),
+    Copy4(I32, I32),
+    Copy8(I32, I32),
+    CopyN(I32, I32, I64),
+    Set1(I32, I64),
+    Set4(I32, I64),
+    Set8(I32, I64),
+    // Una constante de más de una palabra: su dirección.
+    SetN(I32, I64, I32),
+    Zero(I32, I64),
+    // Dirección de un sitio, y de algo que está detrás de otra dirección.
+    Lea(I32, I32),
+    Shift(I32, I32, I64),
+    // Leer y escribir a través de una dirección, y cuánto más allá.
+    Load1(I32, I32, I32),
+    Load2(I32, I32, I32),
+    Load4(I32, I32, I32),
+    Load8(I32, I32, I32),
+    LoadN(I32, I32, I32, I32),
+    Save1(I32, I32, I32),
+    Save2(I32, I32, I32),
+    Save4(I32, I32, I32),
+    Save8(I32, I32, I32),
+    SaveN(I32, I32, I32, I32),
+    ZeroAt(I32, I32, I32),
+    // Dirección de un elemento: destino, lista, índice y cuánto ocupa uno. `At`: la lista está en una dirección. `Free`: ya se miró el límite.
+    Item(I32, I32, I32, I64),
+    ItemAt(I32, I32, I32, I64),
+    Free(I32, I32, I32, I64),
+    FreeAt(I32, I32, I32, I64),
+    // En un `Array`: destino, dónde empieza, índice, cuánto ocupa uno y cuántos hay.
+    Cell(I32, I32, I32, I32, I64),
+    // En un bloque de `std.mem`.
+    Spot(I32, I32, I32, I64),
+    // Un elemento de ocho bytes, directo.
+    Item8(I32, I32, I32),
+    ItemAt8(I32, I32, I32),
+    Item1(I32, I32, I32),
+    ItemAt1(I32, I32, I32),
+    // Con I64.
+    Add(I32, I32, I32),
+    AddK(I32, I32, I64),
+    Sub(I32, I32, I32),
+    Mul(I32, I32, I32),
+    MulK(I32, I32, I64),
+    Div(I32, I32, I32),
+    Rem(I32, I32, I32),
+    RemK(I32, I32, I64),
+    // Sin mirar si se desborda.
+    WrapK(I32, I32, I64),
+    AddF(I32, I32, I32),
+    SubF(I32, I32, I32),
+    MulF(I32, I32, I32),
+    DivF(I32, I32, I32),
+    // Cualquier otra cuenta: cuál, en `Code.Sums`.
+    Sum(I32, I32, I32, I32),
+    Not(I32, I32),
+    Negate(I32, I32, I64),
+    Cast(I32, I32, I32, I32),
+    Trunc(I32, I32, I32, I32),
+    // Saltos.
+    Jump(I64),
+    If(I32, I64),
+    Unless(I32, I64),
+    // Se salta la siguiente si es falso.
+    Skip(I32),
+    IfLt(I32, I32, I64),
+    IfLe(I32, I32, I64),
+    IfEq(I32, I32, I64),
+    IfNe(I32, I32, I64),
+    IfLtK(I32, I32, I64),
+    IfLeK(I32, I32, I64),
+    IfGtK(I32, I32, I64),
+    IfGeK(I32, I32, I64),
+    IfEqK(I32, I32, I64),
+    IfNeK(I32, I32, I64),
+    // A qué función, y dónde deja el resultado.
+    Call(I32, I32),
+    // Desde un trozo que no está en la pila: hasta dónde llegan los argumentos.
+    CallFar(I32, I32, I32),
+    // Un trozo nuevo para esa función.
+    Frame(I32, I32),
+    // Sigue el de un sitio, y deja lo que dé en otro. `Far`: desde uno que tampoco está en la pila.
+    Resume(I32, I32),
+    ResumeFar(I32, I32),
+    // Un generador que da algo: qué, dónde va en el `Option`, cuánto ocupa y si deja de tenerlo. Y cuando no da más.
+    Yield(I32, I32, I32, I32),
+    End,
+    Pause,
+    // La dirección de una constante, que la primera vez se calcula.
+    Static(I32, I32),
+    // Un bloque de `std.mem`: qué se hace con él.
+    Block(I32, I32, I32),
+    Finish(I32, I32, I32, I32),
+    // Un `Shared` o un `Common` nuevo: el valor, cuánto ocupa y dónde va.
+    Common(I32, I32, I32, I32),
+    Alone(I32, I32),
+    Unique(I32, I32),
+    Last(I32, I32),
+    Extend(I32, I32, I64),
+    Pop(I32, I32, I32, I32),
+    More(I32, I32, I32, I64),
+    Live(I32, I32, I32),
+    // Un hilo más, que hace el trabajo de una tarea; y soltar lo que el reparto ha dejado.
+    Hire(I32),
+    Tidy,
+    // Da lo que hay en un sitio.
+    Return1(I32),
+    Return8(I32),
+    ReturnN(I32, I32),
+    // Con el tipo: destino y dirección de lo que se mira.
+    Clone(I32, I32, I32),
+    Drop(I32, I32),
+    DropText(I32),
+    Same(I32, I32, I32, I32),
+    Order(I32, I32, I32, I32),
+    Hash(I32, I32, I32),
+    Show(I32, I32, I32),
+    // Los sitios con las direcciones de las partes, seguidos: el primero y cuántos.
+    Join(I32, I32, I32),
+    Print(I32, I32),
+    // Un elemento más: la dirección de la lista, el valor y cuánto ocupa.
+    Push(I32, I32, I64),
+    Push8(I32, I32),
+    // Sitio para `n` elementos en una lista nueva.
+    Room(I32, I32, I32),
+    Tag4(I32, I32, I32),
+    TextLen(I32, I32),
+    Extern(I32, I32, I32),
+    Fault(I32),
+    // Lo que todavía no está hecho.
+    Missing(I32)
+}
+
+pub struct Sum {
+    pub Op: Bin;
+    pub Type: I64;
+}
+
+// De una función ya traducida. `Zero`: de dónde a dónde hay que poner a cero al empezar, que son los locales que se sueltan.
+pub struct Made {
+    pub Entry: I64;
+    pub Size: I64;
+    pub ZeroAt: I64;
+    pub ZeroLen: I64;
+    // Su trozo está aparte, y cuánto ocupa con los argumentos de a quien llame.
+    pub Far: Bool;
+    pub Whole: I64;
+    // Dónde deja su resultado una `async`, y quién suelta su trozo.
+    pub Result: I64;
+    pub Closer: I64;
+}
+
+// El programa entero, traducido.
+pub struct Code {
+    pub Ops: List<Op>;
+    pub Locs: List<Loc>;
+    pub Funcs: List<Made>;
+    pub Sums: List<Sum>;
+    pub Names: List<String>;
+    // El número de `raw_spot`.
+    pub Spot: I64;
+    // A quién llama el runtime para soltar el trabajo de una función `async`.
+    pub Late: I64;
+}
+
+pub fn Start(p: move Program) -> Result<(), String> with unrestricted {
+    let code = flat.Translate(p);
+    return run.Start(move p, move code);
+}

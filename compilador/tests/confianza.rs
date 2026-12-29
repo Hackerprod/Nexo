@@ -10,6 +10,8 @@ fn root() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
 
 #[test]
 fn the_contract_has_the_tables_of_the_compiler() {
+    // También lo que solo usa el compilador escrito en Nexo, `std.raw`. SAFETY: antes que nada, y nadie más lo cambia.
+    unsafe { std::env::set_var("NEXO_INTERNO", "1") };
     let r = trust::library();
     let said: BTreeSet<_> = LEAVES.iter().chain(LANGUAGE).map(|l| l.0.to_owned()).collect();
     assert_eq!(said.len(), LEAVES.len() + LANGUAGE.len(), "alguna está dos veces");

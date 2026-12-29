@@ -1,0 +1,1805 @@
+// De la IR a instrucciones planas.
+use package.ir;
+use package.ir.{Arg, At, Bin, Inst, IntKind, Loc, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.vm;
+use package.vm.{Code, Made, Op, Sum};
+use std.math;
+use std.raw;
+
+// Dónde está un lugar: en un sitio de la llamada, o detrás de la dirección que hay en un sitio.
+enum Where {
+    Slot(I64),
+    Past(I64, I64)
+}
+
+struct Reached {
+    at: Where;
+    Type: I64;
+}
+
+// Direcciones que hacen falta a la vez dentro de una instrucción.
+const spare: I64 = comptime 24;
+
+struct Maker {
+    out: Code;
+    // De la función que se está traduciendo: dónde está cada local, y dónde empiezan los sitios de paso.
+    offs: List<I64>;
+    pass: I64;
+    used: I64;
+    size: I64;
+    func: I64;
+    from: Loc;
+    // Cuánto ocupa cada tipo y si hay que soltarlo.
+    sizes: List<I64>;
+    drops: List<Bool>;
+    text: I64;
+    // De cada instrucción de la función, dónde empieza lo suyo.
+    starts: List<I64>;
+    // Los que apuntan a un valor montado para un momento: dónde se monta.
+    backs: List<I64>;
+    far: Bool;
+    most: I64;
+    // Cuáles guardan una dirección, y cuántos sitios de paso hay.
+    refs: List<Bool>;
+    spare: I64;
+}
+
+fn Up(n: view I64, to: view I64) -> I64 {
+    return (n + to - 1) / to * to;
+}
+
+pub fn Translate(p: view Program) -> Code with unrestricted {
+    var m = Maker(Code([], [], [], [], [], raw.Find("raw_spot"), raw.Late()), [], 0, 0, 0, 0, Loc(0, 0, 0), [], [], -1, [], [], false, 0, [], 0);
+    for t in 0..<p.Types.Len() {
+        edit m.sizes.Push(p.Layout(t).Size);
+        edit m.drops.Push(p.NeedsDrop(t));
+        match p.Types[t] {
+            TyDef.String => {
+                m.text = t;
+            },
+            _ => {}
+        }
+    }
+    for f in 0..<p.Funcs.Len() {
+        edit m.Func(p, f);
+    }
+    return m.out;
+}
+
+fn Small(n: view I64) -> I32 {
+    return I32(n);
+}
+
+extend Maker {
+    fn Func(self: edit, p: view Program, f: view I64) {
+        self.func = f;
+        self.offs = p.Laid(f);
+        var end = vm.Head;
+        var zeroAt = 0;
+        var zeroEnd = 0;
+        for l in 0..<self.offs.Len() {
+            let x = p.Funcs[f].Locals[l];
+            let n = if x.IsRef then 8 else self.sizes[x.Type];
+            let after = self.offs[l] + n;
+            end = if after > end then after else end;
+            if l >= p.Funcs[f].Params and not x.IsRef and self.drops[x.Type] {
+                zeroAt = if zeroAt == 0 or self.offs[l] < zeroAt then self.offs[l] else zeroAt;
+                zeroEnd = if after > zeroEnd then after else zeroEnd;
+            }
+        }
+        self.refs = [];
+        self.spare = spare;
+        for l in p.Funcs[f].Locals {
+            edit self.refs.Push(l.IsRef);
+            let room = spare + self.sizes[l.Type] / 8 * 3;
+            if l.IsRef and room > self.spare and self.sizes[l.Type] <= 4096 {
+                self.spare = room;
+            }
+        }
+        self.backs = [];
+        for l in p.Funcs[f].Locals {
+            edit self.backs.Push(0);
+        }
+        for i in p.Funcs[f].Code {
+            match i {
+                Inst.Gather(l, _) or Inst.Wrap(l, _, _) => {
+                    if self.backs[l] == 0 {
+                        self.backs[l] = Up(end, 8);
+                        end = self.backs[l] + self.sizes[p.Funcs[f].Locals[l].Type];
+                    }
+                },
+                _ => {}
+            }
+        }
+        self.far = p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0;
+        self.most = 0;
+        self.pass = Up(end, 8);
+        self.size = Up(self.pass + self.spare * 8, 16);
+        edit self.out.Funcs.Push(Made(self.out.Ops.Len(), self.size, zeroAt, zeroEnd - zeroAt, self.far, 0, if p.Funcs[f].Result >= 0 then self.offs[p.Funcs[f].Result] else -1, p.Funcs[f].Closer));
+        let first = self.out.Ops.Len();
+        // Quién llega a cada instrucción saltando: con esas no se junta la de antes.
+        var landed: List<Bool> = [];
+        for _ in p.Funcs[f].Code {
+            edit landed.Push(false);
+        }
+        edit landed.Push(false);
+        for i in p.Funcs[f].Code {
+            match i {
+                Inst.Jump(t) => {
+                    landed[t] = true;
+                },
+                Inst.Br(_, a, b) => {
+                    landed[a] = true;
+                    landed[b] = true;
+                },
+                _ => {}
+            }
+        }
+        self.starts = [];
+        var pc = 0;
+        while pc < p.Funcs[f].Code.Len() {
+            edit self.starts.Push(self.out.Ops.Len());
+            self.used = 0;
+            self.from = p.Funcs[f].Locs[pc];
+            var joined = false;
+            if pc + 1 < p.Funcs[f].Code.Len() and not landed[pc + 1] {
+                joined = edit self.Together(p, f, pc);
+            }
+            if joined {
+                pc += 1;
+                edit self.starts.Push(self.out.Ops.Len());
+            } else {
+                edit self.One(p, f, pc);
+            }
+            pc += 1;
+        }
+        edit self.starts.Push(self.out.Ops.Len());
+        edit self.Put(Op.Halt);
+        self.out.Funcs[f].Whole = self.size + self.most;
+        // Los saltos decían a qué instrucción de la IR.
+        for i in first..<self.out.Ops.Len() {
+            let now = match self.out.Ops[i] {
+                Op.Jump(t) => {
+                    value: Some(Op.Jump(self.starts[t]));
+                },
+                Op.If(a, t) => {
+                    value: Some(Op.If(a, self.starts[t]));
+                },
+                Op.Unless(a, t) => {
+                    value: Some(Op.Unless(a, self.starts[t]));
+                },
+                Op.IfLt(a, b, t) => {
+                    value: Some(Op.IfLt(a, b, self.starts[t]));
+                },
+                Op.IfLe(a, b, t) => {
+                    value: Some(Op.IfLe(a, b, self.starts[t]));
+                },
+                Op.IfEq(a, b, t) => {
+                    value: Some(Op.IfEq(a, b, self.starts[t]));
+                },
+                Op.IfNe(a, b, t) => {
+                    value: Some(Op.IfNe(a, b, self.starts[t]));
+                },
+                Op.IfLtK(a, t, k) => {
+                    value: Some(Op.IfLtK(a, Small(self.starts[I64(t)]), k));
+                },
+                Op.IfLeK(a, t, k) => {
+                    value: Some(Op.IfLeK(a, Small(self.starts[I64(t)]), k));
+                },
+                Op.IfGtK(a, t, k) => {
+                    value: Some(Op.IfGtK(a, Small(self.starts[I64(t)]), k));
+                },
+                Op.IfGeK(a, t, k) => {
+                    value: Some(Op.IfGeK(a, Small(self.starts[I64(t)]), k));
+                },
+                Op.IfEqK(a, t, k) => {
+                    value: Some(Op.IfEqK(a, Small(self.starts[I64(t)]), k));
+                },
+                Op.IfNeK(a, t, k) => {
+                    value: Some(Op.IfNeK(a, Small(self.starts[I64(t)]), k));
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            match now {
+                Some(x) => {
+                    self.out.Ops[i] = x;
+                },
+                None => {}
+            }
+        }
+    }
+    fn Put(self: edit, op: move Op) {
+        edit self.out.Ops.Push(op);
+        edit self.out.Locs.Push(self.from);
+    }
+    // Un sitio de paso.
+    fn Temp(self: edit) -> I64 {
+        if self.used >= self.spare {
+            Fail("faltan sitios de paso");
+        }
+        self.used += 1;
+        return self.pass + (self.used - 1) * 8;
+    }
+    fn Off(self: view, l: view I64) -> I32 {
+        return Small(self.offs[l]);
+    }
+
+    // ---- Lugares ----
+
+    fn Reach(self: edit, p: view Program, f: view I64, x: view Place) -> Reached {
+        let l = p.Funcs[f].Locals[x.Base];
+        var t = l.Type;
+        var at = if l.IsRef then Where.Past(self.offs[x.Base], 0) else Where.Slot(self.offs[x.Base]);
+        for q in x.Proj {
+            match q {
+                Proj.Field(i) => {
+                    // Lo que hay detrás de un puntero.
+                    let behind = match p.Types[t] {
+                        TyDef.Shared(e) => {
+                            value: Some(Piece(8, e, false));
+                        },
+                        TyDef.Common(e) or TyDef.Held(e) => {
+                            value: Some(Piece(16, e, false));
+                        },
+                        TyDef.Gen(g, _) => {
+                            value: Some(Piece(vm.Lead + p.Laid(g)[i], p.Funcs[g].Locals[i].Type, p.Funcs[g].Locals[i].IsRef));
+                        },
+                        _ => {
+                            value: None;
+                        }
+                    };
+                    match behind {
+                        Some(r) => {
+                            at = Where.Past(edit self.Address(at, true), r.Off);
+                            t = r.Type;
+                            if r.Ref {
+                                at = Where.Past(edit self.Address(at, true), 0);
+                            }
+                            continue;
+                        },
+                        None => {}
+                    }
+                    match p.Types[t] {
+                        TyDef.Regional(e) => {
+                            t = e;
+                            continue;
+                        },
+                        _ => {}
+                    }
+                    let r = p.Part(t, i);
+                    at = Beyond(at, r.Off);
+                    t = r.Type;
+                    // Una captura prestada guarda una dirección.
+                    if r.Ref {
+                        at = Where.Past(edit self.Address(at, true), 0);
+                    }
+                },
+                Proj.Payload(v, i) => {
+                    let r = p.Inside(t, v, i);
+                    at = Beyond(at, r.Off);
+                    t = r.Type;
+                },
+                Proj.Index(o) => {
+                    let i = edit self.Word(p, f, o);
+                    let to = edit self.Temp();
+                    match p.Types[t] {
+                        TyDef.Array(e, n) => {
+                            let start = edit self.Address(at, false);
+                            edit self.Put(Op.Cell(Small(to), Small(start), Small(i), Small(self.sizes[e]), I64(n)));
+                            t = e;
+                        },
+                        TyDef.List(e) or TyDef.Slice(e) or TyDef.Raw(e) => {
+                            let raw = match p.Types[t] {
+                                TyDef.Raw(_) => {
+                                    value: true;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            };
+                            let each = self.sizes[e];
+                            match at {
+                                Where.Slot(s) => {
+                                    if raw {
+                                        let start = edit self.Address(at, false);
+                                        edit self.Put(Op.Spot(Small(to), Small(start), Small(i), each));
+                                    } else {
+                                        edit self.Put(Op.Item(Small(to), Small(s), Small(i), each));
+                                    }
+                                },
+                                Where.Past(_, _) => {
+                                    let start = edit self.Address(at, false);
+                                    edit self.Put(if raw then Op.Spot(Small(to), Small(start), Small(i), each) else Op.ItemAt(Small(to), Small(start), Small(i), each));
+                                }
+                            }
+                            t = e;
+                        },
+                        _ => {
+                            Fail("índice en lo que no es una lista");
+                        }
+                    }
+                    at = Where.Past(to, 0);
+                },
+                Proj.At(o) => {
+                    let i = edit self.Word(p, f, o);
+                    let to = edit self.Temp();
+                    match p.Types[t] {
+                        TyDef.Array(e, _) => {
+                            let start = edit self.Address(at, false);
+                            let each = self.sizes[e];
+                            // Con el límite ya mirado, el mayor vale.
+                            edit self.Put(Op.Cell(Small(to), Small(start), Small(i), Small(each), 9223372036854775807));
+                            t = e;
+                        },
+                        TyDef.List(e) or TyDef.Slice(e) or TyDef.Raw(e) => {
+                            let each = self.sizes[e];
+                            match at {
+                                Where.Slot(s) => {
+                                    edit self.Put(Op.Free(Small(to), Small(s), Small(i), each));
+                                },
+                                Where.Past(_, _) => {
+                                    let start = edit self.Address(at, false);
+                                    edit self.Put(Op.FreeAt(Small(to), Small(start), Small(i), each));
+                                }
+                            }
+                            t = e;
+                        },
+                        _ => {
+                            Fail("índice en lo que no es una lista");
+                        }
+                    }
+                    at = Where.Past(to, 0);
+                }
+            }
+        }
+        return Reached(at, t);
+    }
+    // Un sitio con la dirección de un lugar. `inside`: la que hay guardada en él.
+    fn Address(self: edit, at: view Where, inside: view Bool) -> I64 {
+        match at {
+            Where.Slot(s) => {
+                if inside {
+                    return s;
+                }
+                let to = edit self.Temp();
+                edit self.Put(Op.Lea(Small(to), Small(s)));
+                return to;
+            },
+            Where.Past(q, k) => {
+                if inside {
+                    let to = edit self.Temp();
+                    edit self.Put(Op.Load8(Small(to), Small(q), Small(k)));
+                    return to;
+                }
+                if k == 0 {
+                    return q;
+                }
+                let to = edit self.Temp();
+                edit self.Put(Op.Shift(Small(to), Small(q), k));
+                return to;
+            }
+        }
+    }
+    // Lleva `n` bytes de un lugar a un sitio, y al revés.
+    fn Bring(self: edit, to: view I64, at: view Where, n: view I64) {
+        let d = Small(to);
+        match at {
+            Where.Slot(s) => {
+                edit self.Move(to, s, n);
+            },
+            Where.Past(q, k) => {
+                let a = Small(q);
+                let b = Small(k);
+                edit self.Put(if n == 8 then Op.Load8(d, a, b) else if n == 1 then Op.Load1(d, a, b) else if n == 4 then Op.Load4(d, a, b) else if n == 2 then Op.Load2(d, a, b) else Op.LoadN(d, a, b, Small(n)));
+            }
+        }
+    }
+    fn Take(self: edit, at: view Where, source: view I64, n: view I64) {
+        let s = Small(source);
+        match at {
+            Where.Slot(to) => {
+                edit self.Move(to, source, n);
+            },
+            Where.Past(q, k) => {
+                let a = Small(q);
+                let b = Small(k);
+                edit self.Put(if n == 8 then Op.Save8(a, b, s) else if n == 1 then Op.Save1(a, b, s) else if n == 4 then Op.Save4(a, b, s) else if n == 2 then Op.Save2(a, b, s) else Op.SaveN(a, b, s, Small(n)));
+            }
+        }
+    }
+    fn Move(self: edit, to: view I64, source: view I64, n: view I64) {
+        let d = Small(to);
+        let s = Small(source);
+        edit self.Put(if n == 8 then Op.Copy8(d, s) else if n == 1 then Op.Copy1(d, s) else if n == 4 then Op.Copy4(d, s) else if n == 2 then Op.Copy2(d, s) else Op.CopyN(d, s, n));
+    }
+    fn Clear(self: edit, at: view Where, n: view I64) {
+        match at {
+            Where.Slot(s) => {
+                edit self.Put(Op.Zero(Small(s), n));
+            },
+            Where.Past(q, k) => {
+                edit self.Put(Op.ZeroAt(Small(q), Small(k), Small(n)));
+            }
+        }
+    }
+
+    // ---- Operandos ----
+
+    // Un sitio con una palabra entera: lo que vale el operando, que es un I64.
+    fn Word(self: edit, p: view Program, f: view I64, o: view Opnd) -> I64 {
+        match o {
+            Opnd.Local(l) => {
+                return edit self.Whole(l, 8);
+            },
+            Opnd.Const(v) => {
+                let to = edit self.Temp();
+                edit self.Put(Op.Set8(Small(to), WordOf(v)));
+                return to;
+            }
+        }
+    }
+    // Un sitio con lo que vale un local. Si es una dirección, lo que hay en ella.
+    fn Whole(self: edit, l: view I64, n: view I64) -> I64 {
+        if not self.refs[l] {
+            return self.offs[l];
+        }
+        let to = edit self.Temp();
+        for _ in 1..<(n + 7) / 8 {
+            edit self.Temp();
+        }
+        edit self.Bring(to, Where.Past(self.offs[l], 0), n);
+        return to;
+    }
+    // Un sitio con el operando, de tipo `t`. Un local deja de tenerlo quien lo tuviera: eso lo hace `Spent`.
+    fn Have(self: edit, p: view Program, o: view Opnd, t: view I64) -> I64 {
+        match o {
+            Opnd.Local(l) => {
+                return edit self.Whole(l, self.sizes[t]);
+            },
+            Opnd.Const(v) => {
+                let to = edit self.Temp();
+                // Un texto ocupa tres palabras.
+                if self.sizes[t] > 8 {
+                    edit self.Temp();
+                    edit self.Temp();
+                }
+                edit self.Constant(p, v, t, to);
+                return to;
+            }
+        }
+    }
+    fn Constant(self: edit, p: view Program, v: view Value, t: view I64, to: view I64) {
+        let d = Small(to);
+        match v {
+            Value.Str(s) => {
+                // Se queda para siempre: nadie cuenta quién lo tiene.
+                let at = raw.New(24);
+                raw.PutText(at, s);
+                if s.ByteLen() > 23 {
+                    // Sin dueño, como un literal en un ejecutable.
+                    raw.PutI64(at, 16, 0);
+                }
+                edit self.Put(Op.SetN(d, at, 24));
+            },
+            _ => {
+                match p.Types[t] {
+                    TyDef.F32 => {
+                        let x = F32(RealOf(v));
+                        let at = raw.New(8);
+                        raw.PutF32(at, 0, x);
+                        edit self.Put(Op.Set4(d, I64(raw.GetU32(at, 0))));
+                    },
+                    TyDef.F64 => {
+                        edit self.Put(Op.Set8(d, math.Bits(RealOf(v)).WrappingI64()));
+                    },
+                    _ => {
+                        let n = self.sizes[t];
+                        let w = WordOf(v);
+                        if n == 1 {
+                            edit self.Put(Op.Set1(d, w));
+                        } else if n == 8 {
+                            edit self.Put(Op.Set8(d, w));
+                        } else {
+                            // De más se escribe en un sitio que viene detrás: para dos bytes hay que ir con cuidado.
+                            if n == 4 {
+                                edit self.Put(Op.Set4(d, w));
+                            } else {
+                                let made = edit self.Temp();
+                                edit self.Put(Op.Set8(Small(made), w));
+                                edit self.Put(Op.Copy2(d, Small(made)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Pone el operando en un sitio, y si era de un local, ese se queda vacío.
+    fn Give(self: edit, p: view Program, o: view Opnd, t: view I64, to: view I64) {
+        match o {
+            Opnd.Local(l) => {
+                edit self.Bring(to, if self.refs[l] then Where.Past(self.offs[l], 0) else Where.Slot(self.offs[l]), self.sizes[t]);
+                edit self.Spent(o, t);
+            },
+            Opnd.Const(v) => {
+                edit self.Constant(p, v, t, to);
+            }
+        }
+    }
+    fn Spent(self: edit, o: view Opnd, t: view I64) {
+        match o {
+            Opnd.Local(l) => {
+                if self.drops[t] and not self.refs[l] {
+                    edit self.Clear(Where.Slot(self.offs[l]), self.sizes[t]);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    // ---- Instrucciones ----
+
+    // Una comparación y el salto que la mira, en una.
+    fn Together(self: edit, p: view Program, f: view I64, pc: view I64) -> Bool {
+        match p.Funcs[f].Code[pc] {
+            Inst.Bin(d, op, a, b, t) => {
+                match p.Funcs[f].Code[pc + 1] {
+                    Inst.Br(Opnd.Local(c), yes, no) => {
+                        if c != d or p.Funcs[f].Locals[d].Name.IsSome() or not IsWord(p, t) {
+                            return false;
+                        }
+                        // Si no se cumple, a otro sitio; si se cumple, se sigue. O al revés.
+                        let turned = yes == pc + 2;
+                        let to = if turned then no else yes;
+                        var how = op;
+                        if turned {
+                            how = match op {
+                                Bin.Lt => {
+                                    value: Bin.Ge;
+                                },
+                                Bin.Le => {
+                                    value: Bin.Gt;
+                                },
+                                Bin.Gt => {
+                                    value: Bin.Le;
+                                },
+                                Bin.Ge => {
+                                    value: Bin.Lt;
+                                },
+                                Bin.Eq => {
+                                    value: Bin.Ne;
+                                },
+                                Bin.Ne => {
+                                    value: Bin.Eq;
+                                },
+                                _ => {
+                                    return false;
+                                }
+                            };
+                        }
+                        let x = Small(edit self.Word(p, f, a));
+                        match b {
+                            Opnd.Const(v) => {
+                                let k = WordOf(v);
+                                let j = Small(to);
+                                match how {
+                                    Bin.Lt => {
+                                        edit self.Put(Op.IfLtK(x, j, k));
+                                    },
+                                    Bin.Le => {
+                                        edit self.Put(Op.IfLeK(x, j, k));
+                                    },
+                                    Bin.Gt => {
+                                        edit self.Put(Op.IfGtK(x, j, k));
+                                    },
+                                    Bin.Ge => {
+                                        edit self.Put(Op.IfGeK(x, j, k));
+                                    },
+                                    Bin.Eq => {
+                                        edit self.Put(Op.IfEqK(x, j, k));
+                                    },
+                                    Bin.Ne => {
+                                        edit self.Put(Op.IfNeK(x, j, k));
+                                    },
+                                    _ => {
+                                        return false;
+                                    }
+                                }
+                            },
+                            Opnd.Local(l) => {
+                                let y = Small(edit self.Whole(l, 8));
+                                match how {
+                                    Bin.Lt => {
+                                        edit self.Put(Op.IfLt(x, y, to));
+                                    },
+                                    Bin.Le => {
+                                        edit self.Put(Op.IfLe(x, y, to));
+                                    },
+                                    Bin.Gt => {
+                                        edit self.Put(Op.IfLt(y, x, to));
+                                    },
+                                    Bin.Ge => {
+                                        edit self.Put(Op.IfLe(y, x, to));
+                                    },
+                                    Bin.Eq => {
+                                        edit self.Put(Op.IfEq(x, y, to));
+                                    },
+                                    Bin.Ne => {
+                                        edit self.Put(Op.IfNe(x, y, to));
+                                    },
+                                    _ => {
+                                        return false;
+                                    }
+                                }
+                            }
+                        }
+                        if not turned and no != pc + 2 {
+                            edit self.Put(Op.Jump(no));
+                        }
+                        return true;
+                    },
+                    _ => {
+                        return false;
+                    }
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    fn Bin(self: edit, p: view Program, f: view I64, d: view I64, op: view Bin, a: view Opnd, b: view Opnd, t: view I64) {
+        let to = self.Off(d);
+        if IsWord(p, t) {
+            let x = Small(edit self.Word(p, f, a));
+            match b {
+                Opnd.Const(v) => {
+                    let k = WordOf(v);
+                    let made = match op {
+                        Bin.Add => {
+                            value: Some(Op.AddK(to, x, k));
+                        },
+                        Bin.Sub => {
+                            value: if k > -9223372036854775807 then Some(Op.AddK(to, x, -k)) else None;
+                        },
+                        Bin.Mul => {
+                            value: Some(Op.MulK(to, x, k));
+                        },
+                        Bin.Rem => {
+                            value: if k > 0 then Some(Op.RemK(to, x, k)) else None;
+                        },
+                        Bin.WrapAdd => {
+                            value: Some(Op.WrapK(to, x, k));
+                        },
+                        _ => {
+                            value: None;
+                        }
+                    };
+                    match made {
+                        Some(o) => {
+                            edit self.Put(o);
+                            return;
+                        },
+                        None => {}
+                    }
+                },
+                _ => {}
+            }
+            let y = Small(edit self.Word(p, f, b));
+            let made = match op {
+                Bin.Add => {
+                    value: Some(Op.Add(to, x, y));
+                },
+                Bin.Sub => {
+                    value: Some(Op.Sub(to, x, y));
+                },
+                Bin.Mul => {
+                    value: Some(Op.Mul(to, x, y));
+                },
+                Bin.Div => {
+                    value: Some(Op.Div(to, x, y));
+                },
+                Bin.Rem => {
+                    value: Some(Op.Rem(to, x, y));
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            let other = edit self.SumOf(op, t);
+            edit self.Put(made.Or(Op.Sum(to, x, y, other)));
+            return;
+        }
+        let x = Small(edit self.Have(p, a, t));
+        let y = Small(edit self.Have(p, b, t));
+        match p.Types[t] {
+            TyDef.F64 => {
+                let made = match op {
+                    Bin.Add => {
+                        value: Some(Op.AddF(to, x, y));
+                    },
+                    Bin.Sub => {
+                        value: Some(Op.SubF(to, x, y));
+                    },
+                    Bin.Mul => {
+                        value: Some(Op.MulF(to, x, y));
+                    },
+                    Bin.Div => {
+                        value: Some(Op.DivF(to, x, y));
+                    },
+                    _ => {
+                        value: None;
+                    }
+                };
+                match made {
+                    Some(o) => {
+                        edit self.Put(o);
+                        return;
+                    },
+                    None => {}
+                }
+            },
+            _ => {}
+        }
+        let other = edit self.SumOf(op, t);
+        edit self.Put(Op.Sum(to, x, y, other));
+    }
+    fn SumOf(self: edit, op: view Bin, t: view I64) -> I32 {
+        for i in 0..<self.out.Sums.Len() {
+            if self.out.Sums[i].Type == t and self.out.Sums[i].Op == op {
+                return Small(i);
+            }
+        }
+        edit self.out.Sums.Push(Sum(op, t));
+        return Small(self.out.Sums.Len() - 1);
+    }
+    fn NameOf(self: edit, name: view String) -> I32 {
+        for i in 0..<self.out.Names.Len() {
+            if self.out.Names[i] == name {
+                return Small(i);
+            }
+        }
+        edit self.out.Names.Push(name);
+        return Small(self.out.Names.Len() - 1);
+    }
+    fn Pass(self: edit, p: view Program, f: view I64, a: view Arg, t: view I64, to: view I64) {
+        match a {
+            Arg.Val(o) => {
+                edit self.Give(p, o, t, to);
+            },
+            Arg.Ref(x) => {
+                let r = edit self.Reach(p, f, x);
+                match r.at {
+                    Where.Slot(s) => {
+                        edit self.Put(Op.Lea(Small(to), Small(s)));
+                    },
+                    Where.Past(q, k) => {
+                        if k == 0 {
+                            edit self.Put(Op.Copy8(Small(to), Small(q)));
+                        } else {
+                            edit self.Put(Op.Shift(Small(to), Small(q), k));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fn Lack(self: edit, what: view String) {
+        let n = edit self.NameOf(what);
+        edit self.Put(Op.Missing(n));
+    }
+    fn TypeOf(self: view, p: view Program, f: view I64, l: view I64) -> I64 {
+        return p.Funcs[f].Locals[l].Type;
+    }
+    fn One(self: edit, p: view Program, f: view I64, pc: view I64) {
+        match p.Funcs[f].Code[pc] {
+            Inst.Const(d, v) => {
+                edit self.Constant(p, v, self.TypeOf(p, f, d), self.offs[d]);
+            },
+            Inst.Copy(d, x) => {
+                let t = self.TypeOf(p, f, d);
+                // Un elemento suelto de una o de ocho bytes, de una vez.
+                if not self.drops[t] and (self.sizes[t] == 8 or self.sizes[t] == 1) and x.Proj.Len() == 1 and edit self.Quick(p, f, d, x) {
+                    return;
+                }
+                let r = edit self.Reach(p, f, x);
+                if self.drops[t] {
+                    let s = edit self.Address(r.at, false);
+                    edit self.Put(Op.Clone(self.Off(d), Small(s), Small(t)));
+                } else {
+                    edit self.Bring(self.offs[d], r.at, self.sizes[t]);
+                }
+            },
+            Inst.Take(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                edit self.Bring(self.offs[d], r.at, self.sizes[r.Type]);
+                if self.drops[r.Type] {
+                    edit self.Clear(r.at, self.sizes[r.Type]);
+                }
+            },
+            Inst.Store(x, o) => {
+                let r = edit self.Reach(p, f, x);
+                match r.at {
+                    Where.Slot(s) => {
+                        edit self.Give(p, o, r.Type, s);
+                    },
+                    Where.Past(_, _) => {
+                        let s = edit self.Have(p, o, r.Type);
+                        edit self.Take(r.at, s, self.sizes[r.Type]);
+                        edit self.Spent(o, r.Type);
+                    }
+                }
+            },
+            Inst.Peek(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                edit self.Bring(self.offs[d], r.at, self.sizes[r.Type]);
+            },
+            Inst.Ref(d, x) => {
+                edit self.Pass(p, f, Arg.Ref(x), 0, self.offs[d]);
+            },
+            Inst.Slice(d, x, a, n) => {
+                let r = edit self.Reach(p, f, x);
+                let i = edit self.Word(p, f, a);
+                let many = edit self.Word(p, f, n);
+                let to = self.offs[d];
+                let start = edit self.Address(r.at, false);
+                match p.Types[r.Type] {
+                    TyDef.Array(e, _) => {
+                        edit self.Put(Op.Cell(Small(to), Small(start), Small(i), Small(self.sizes[e]), 9223372036854775807));
+                    },
+                    TyDef.List(e) or TyDef.Slice(e) or TyDef.Raw(e) => {
+                        edit self.Put(Op.FreeAt(Small(to), Small(start), Small(i), self.sizes[e]));
+                    },
+                    _ => {
+                        edit self.Lack("porción de otra cosa");
+                    }
+                }
+                edit self.Put(Op.Copy8(Small(to + 8), Small(many)));
+            },
+            Inst.Drop(x) => {
+                let r = edit self.Reach(p, f, x);
+                if self.drops[r.Type] {
+                    let at = edit self.Address(r.at, false);
+                    edit self.Put(Op.Drop(Small(at), Small(r.Type)));
+                    edit self.Clear(r.at, self.sizes[r.Type]);
+                }
+            },
+            Inst.Bin(d, op, a, b, t) => {
+                edit self.Bin(p, f, d, op, a, b, t);
+            },
+            Inst.Un(d, sign, a, t) => {
+                let s = edit self.Have(p, a, t);
+                edit self.Put(if sign then Op.Negate(self.Off(d), Small(s), t) else Op.Not(self.Off(d), Small(s)));
+            },
+            Inst.Cast(d, a, t) => {
+                let s = edit self.Have(p, a, t);
+                edit self.Put(Op.Cast(self.Off(d), Small(s), Small(t), Small(self.TypeOf(p, f, d))));
+            },
+            Inst.Trunc(d, a, t) => {
+                let s = edit self.Have(p, a, t);
+                edit self.Put(Op.Trunc(self.Off(d), Small(s), Small(t), Small(self.TypeOf(p, f, d))));
+            },
+            Inst.Eq(d, a, b) => {
+                let x = edit self.Reach(p, f, a);
+                let y = edit self.Reach(p, f, b);
+                let s = edit self.Address(x.at, false);
+                let z = edit self.Address(y.at, false);
+                edit self.Put(Op.Same(self.Off(d), Small(s), Small(z), Small(x.Type)));
+            },
+            Inst.Cmp(d, a, b) => {
+                let x = edit self.Reach(p, f, a);
+                let y = edit self.Reach(p, f, b);
+                let s = edit self.Address(x.at, false);
+                let z = edit self.Address(y.at, false);
+                edit self.Put(Op.Order(self.Off(d), Small(s), Small(z), Small(x.Type)));
+            },
+            Inst.Hash(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Hash(self.Off(d), Small(s), Small(r.Type)));
+            },
+            Inst.Format(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Show(self.Off(d), Small(s), Small(r.Type)));
+            },
+            Inst.Print(x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Print(Small(s), Small(r.Type)));
+            },
+            Inst.Concat(d, parts) => {
+                // Las direcciones, seguidas.
+                let first = edit self.Temp();
+                for _ in 1..<parts.Len() {
+                    edit self.Temp();
+                }
+                let used = self.used;
+                for i in 0..<parts.Len() {
+                    edit self.Pass(p, f, Arg.Ref(parts[i]), 0, first + i * 8);
+                    self.used = used;
+                }
+                edit self.Put(Op.Join(self.Off(d), Small(first), Small(parts.Len())));
+            },
+            Inst.MakeStruct(d, ops) => {
+                let t = self.TypeOf(p, f, d);
+                match p.Types[t] {
+                    TyDef.Shared(e) => {
+                        let s = edit self.Have(p, ops[0], e);
+                        edit self.Put(Op.Common(self.Off(d), Small(s), Small(self.sizes[e]), 8));
+                        edit self.Spent(ops[0], e);
+                    },
+                    TyDef.Common(e) => {
+                        let s = edit self.Have(p, ops[0], e);
+                        edit self.Put(Op.Common(self.Off(d), Small(s), Small(self.sizes[e]), 16));
+                        edit self.Spent(ops[0], e);
+                    },
+                    TyDef.Struct(_, fields, close) => {
+                        if close {
+                            edit self.Put(Op.Set1(self.Off(d), 1));
+                        }
+                        for i in 0..<ops.Len() {
+                            edit self.Give(p, ops[i], fields[i].Type, self.offs[d] + p.Offset(t, i));
+                            self.used = 0;
+                        }
+                    },
+                    TyDef.Array(e, _) => {
+                        if ops.IsEmpty() {
+                            edit self.Put(Op.Zero(self.Off(d), self.sizes[t]));
+                        }
+                        for i in 0..<ops.Len() {
+                            edit self.Give(p, ops[i], e, self.offs[d] + i * self.sizes[e]);
+                            self.used = 0;
+                        }
+                    },
+                    _ => {
+                        edit self.Lack("MakeStruct de otra cosa");
+                    }
+                }
+            },
+            Inst.MakeEnum(d, v, ops) => {
+                let t = self.TypeOf(p, f, d);
+                let r = p.TagAt(t);
+                if self.drops[t] {
+                    edit self.Put(Op.Zero(self.Off(d), self.sizes[t]));
+                }
+                if r.Close {
+                    edit self.Put(Op.Set1(self.Off(d), 1));
+                }
+                edit self.Put(if r.Wide then Op.Set4(Small(self.offs[d] + r.Off), v) else Op.Set1(Small(self.offs[d] + r.Off), v));
+                for i in 0..<ops.Len() {
+                    let x = p.Inside(t, v, i);
+                    edit self.Give(p, ops[i], x.Type, self.offs[d] + x.Off);
+                    self.used = 0;
+                }
+            },
+            Inst.MakeList(d, ops) => {
+                let t = self.TypeOf(p, f, d);
+                match p.Types[t] {
+                    TyDef.List(e) => {
+                        if ops.IsEmpty() {
+                            edit self.Put(Op.Zero(self.Off(d), 24));
+                            return;
+                        }
+                        edit self.Put(Op.Room(self.Off(d), Small(ops.Len()), Small(self.sizes[e])));
+                        for i in 0..<ops.Len() {
+                            let s = edit self.Have(p, ops[i], e);
+                            edit self.Take(Where.Past(self.offs[d], i * self.sizes[e]), s, self.sizes[e]);
+                            edit self.Spent(ops[i], e);
+                            self.used = 0;
+                        }
+                    },
+                    _ => {
+                        edit self.Lack("MakeList de otra cosa");
+                    }
+                }
+            },
+            Inst.MakeClosure(d, args) => {
+                let t = self.TypeOf(p, f, d);
+                for i in 0..<args.Len() {
+                    let x = p.Part(t, i);
+                    edit self.Pass(p, f, args[i], x.Type, self.offs[d] + x.Off);
+                    self.used = 0;
+                }
+            },
+            Inst.Tag(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let g = p.TagAt(r.Type);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Tag4(self.Off(d), Small(s), Small(if g.Wide then -1 - g.Off else g.Off)));
+            },
+            Inst.Len(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                match p.Types[r.Type] {
+                    TyDef.Array(_, n) => {
+                        edit self.Put(Op.Set8(self.Off(d), I64(n)));
+                    },
+                    _ => {
+                        edit self.Bring(self.offs[d], Beyond(r.at, 8), 8);
+                    }
+                }
+            },
+            Inst.Push(x, o) => {
+                let r = edit self.Reach(p, f, x);
+                match p.Types[r.Type] {
+                    TyDef.List(e) => {
+                        let s = edit self.Have(p, o, e);
+                        let at = edit self.Address(r.at, false);
+                        if self.sizes[e] == 8 {
+                            edit self.Put(Op.Push8(Small(at), Small(s)));
+                        } else {
+                            edit self.Put(Op.Push(Small(at), Small(s), self.sizes[e]));
+                        }
+                        edit self.Spent(o, e);
+                    },
+                    TyDef.Regional(l) => {
+                        let e = ItemOf(p, l);
+                        let s = edit self.Have(p, o, e);
+                        let at = edit self.Address(r.at, false);
+                        let one = edit self.Temp();
+                        let ok = edit self.Temp();
+                        edit self.Put(Op.Set8(Small(one), 1));
+                        edit self.Area(at, one, self.sizes[e], ok, true);
+                        edit self.Put(Op.Push(Small(at), Small(s), self.sizes[e]));
+                        edit self.Spent(o, e);
+                    },
+                    _ => {
+                        edit self.Lack("Push en otra cosa");
+                    }
+                }
+            },
+            Inst.Call(d, g, args) => {
+                let there = p.Laid(g);
+                for i in 0..<args.Len() {
+                    edit self.Pass(p, f, args[i], p.Funcs[g].Locals[i].Type, self.size + there[i]);
+                    self.used = 0;
+                }
+                if self.far {
+                    var last = vm.Head;
+                    for i in 0..<args.Len() {
+                        let n = if p.Funcs[g].Locals[i].IsRef then 8 else self.sizes[p.Funcs[g].Locals[i].Type];
+                        last = if there[i] + n > last then there[i] + n else last;
+                    }
+                    self.most = if last > self.most then last else self.most;
+                    edit self.Put(Op.CallFar(Small(g), self.Off(d), Small(last)));
+                } else {
+                    edit self.Put(Op.Call(Small(g), self.Off(d)));
+                }
+            },
+            Inst.CallExt(d, name, args) => {
+                // Cada argumento en un sitio de paso: su dirección si va prestado o no cabe en una palabra.
+                let first = edit self.Temp();
+                for _ in 1..<args.Len() {
+                    edit self.Temp();
+                }
+                for i in 0..<args.Len() {
+                    match args[i] {
+                        Arg.Val(Opnd.Const(v)) => {
+                            match v {
+                                Value.Str(_) => {
+                                    let at = edit self.Temp();
+                                    edit self.Temp();
+                                    edit self.Temp();
+                                    edit self.Constant(p, v, self.text, at);
+                                    edit self.Put(Op.Lea(Small(first + i * 8), Small(at)));
+                                },
+                                Value.Float(x) => {
+                                    // El único número corto que se entrega fuera tal cual.
+                                    let bits = if name == "f32_bits" then I64(math.Bits32(F32(x))) else math.Bits(x).WrappingI64();
+                                    edit self.Put(Op.Set8(Small(first + i * 8), bits));
+                                },
+                                _ => {
+                                    edit self.Put(Op.Set8(Small(first + i * 8), WordOf(v)));
+                                }
+                            }
+                        },
+                        Arg.Val(Opnd.Local(l)) => {
+                            let n = self.sizes[self.TypeOf(p, f, l)];
+                            if n <= 8 {
+                                edit self.Put(Op.Set8(Small(first + i * 8), 0));
+                                let s = edit self.Whole(l, n);
+                                edit self.Move(first + i * 8, s, n);
+                            } else if self.refs[l] {
+                                edit self.Put(Op.Copy8(Small(first + i * 8), self.Off(l)));
+                            } else {
+                                edit self.Put(Op.Lea(Small(first + i * 8), self.Off(l)));
+                            }
+                        },
+                        Arg.Ref(_) => {
+                            edit self.Pass(p, f, args[i], 0, first + i * 8);
+                        }
+                    }
+                }
+                if name == "text_byte_len" {
+                    edit self.Put(Op.TextLen(self.Off(d), Small(first)));
+                    return;
+                }
+                if name == "task_hire" {
+                    edit self.Put(Op.Hire(Small(first)));
+                    return;
+                }
+                let n = raw.Find(name);
+                if n < 0 {
+                    edit self.Lack(name);
+                } else {
+                    edit self.Put(Op.Extern(self.Off(d), Small(first), Small(n)));
+                    if name.StartsWith("task_") {
+                        edit self.Put(Op.Tidy);
+                    }
+                }
+            },
+            Inst.Static(d, g) => {
+                edit self.Put(Op.Static(self.Off(d), Small(g)));
+            },
+            Inst.Raw(d, op, x, v) => {
+                edit self.Block(p, f, d, op, x, v);
+            },
+            Inst.MakeGen(d, args) => {
+                match p.Types[self.TypeOf(p, f, d)] {
+                    TyDef.Gen(g, _) => {
+                        edit self.Begin(p, f, d, g, args);
+                    },
+                    _ => {
+                        edit self.Lack("MakeGen de otra cosa");
+                    }
+                }
+            },
+            Inst.MakeFuture(d, g, args, _) => {
+                edit self.Begin(p, f, d, g, args);
+            },
+            Inst.Next(d, x) or Inst.Poll(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, true);
+                edit self.Put(if self.far then Op.ResumeFar(Small(s), self.Off(d)) else Op.Resume(Small(s), self.Off(d)));
+            },
+            Inst.Yield(o) => {
+                let t = p.Funcs[f].Item;
+                if p.Funcs[f].Result >= 0 {
+                    edit self.Put(Op.Pause);
+                } else {
+                    let s = edit self.Have(p, o, t);
+                    let gone = match o {
+                        Opnd.Local(l) => {
+                            value: self.drops[t] and not self.refs[l];
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                    edit self.Put(Op.Yield(Small(s), Small(p.Layout(t).Align), Small(self.sizes[t]), if gone then 1 else 0));
+                }
+            },
+            Inst.Finish(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, true);
+                edit self.Put(Op.Finish(self.Off(d), Small(s), Small(self.sizes[self.TypeOf(p, f, d)]), 0));
+                edit self.Clear(r.at, 8);
+            },
+            Inst.Gather(l, parts) => {
+                let t = self.TypeOf(p, f, l);
+                for i in 0..<parts.Len() {
+                    let r = edit self.Reach(p, f, parts[i]);
+                    edit self.Bring(self.backs[l] + p.Part(t, i).Off, r.at, self.sizes[r.Type]);
+                    self.used = 0;
+                }
+                edit self.Put(Op.Lea(self.Off(l), Small(self.backs[l])));
+            },
+            Inst.Wrap(l, v, x) => {
+                let t = self.TypeOf(p, f, l);
+                let g = p.TagAt(t);
+                let r = edit self.Reach(p, f, x);
+                edit self.Bring(self.backs[l] + p.Inside(t, v, 0).Off, r.at, self.sizes[r.Type]);
+                edit self.Put(if g.Wide then Op.Set4(Small(self.backs[l] + g.Off), v) else Op.Set1(Small(self.backs[l] + g.Off), v));
+                edit self.Put(Op.Lea(self.Off(l), Small(self.backs[l])));
+            },
+            Inst.Scatter(parts, l) => {
+                let t = self.TypeOf(p, f, l);
+                for i in 0..<parts.Len() {
+                    let r = edit self.Reach(p, f, parts[i]);
+                    let n = self.sizes[r.Type];
+                    let off = p.Part(t, i).Off;
+                    if self.refs[l] {
+                        let s = edit self.Temp();
+                        for _ in 1..<(n + 7) / 8 {
+                            edit self.Temp();
+                        }
+                        edit self.Bring(s, Where.Past(self.offs[l], off), n);
+                        edit self.Take(r.at, s, n);
+                    } else {
+                        edit self.Take(r.at, self.offs[l] + off, n);
+                    }
+                    self.used = 0;
+                }
+            },
+            Inst.Live(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                let kind = match p.Types[r.Type] {
+                    TyDef.Struct(_, _, close) => {
+                        value: if close then 1 else 0;
+                    },
+                    TyDef.Enum(_, _, close) => {
+                        value: if close then 1 else 0;
+                    },
+                    TyDef.Gen(_, _) or TyDef.Future(_) => {
+                        value: 8;
+                    },
+                    _ => {
+                        value: 0;
+                    }
+                };
+                edit self.Put(Op.Live(self.Off(d), Small(s), Small(kind)));
+            },
+            Inst.Lock(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, true);
+                let a = edit self.Temp();
+                edit self.Put(Op.Shift(Small(a), Small(s), 8));
+                edit self.Outer("lock", a, a);
+                edit self.Put(Op.Copy8(self.Off(d), Small(s)));
+            },
+            Inst.Last(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Last(self.Off(d), Small(s)));
+            },
+            Inst.Alone(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, true);
+                edit self.Put(Op.Alone(self.Off(d), Small(s)));
+            },
+            Inst.Unique(x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Unique(Small(s), Small(r.Type)));
+            },
+            Inst.Extend(x, y) => {
+                let r = edit self.Reach(p, f, x);
+                let q = edit self.Reach(p, f, y);
+                let s = edit self.Address(r.at, false);
+                let a = edit self.Address(q.at, false);
+                match p.Types[r.Type] {
+                    TyDef.List(e) => {
+                        edit self.Put(Op.Extend(Small(s), Small(a), e));
+                    },
+                    TyDef.Regional(l) => {
+                        let e = ItemOf(p, l);
+                        let n = edit self.Temp();
+                        let ok = edit self.Temp();
+                        edit self.Put(Op.Load8(Small(n), Small(a), 8));
+                        edit self.Area(s, n, self.sizes[e], ok, true);
+                        edit self.Put(Op.Extend(Small(s), Small(a), e));
+                    },
+                    _ => {
+                        edit self.Lack("Extend de otra cosa");
+                    }
+                }
+            },
+            Inst.Pop(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                let e = ItemOf(p, r.Type);
+                edit self.Put(Op.Pop(self.Off(d), Small(s), Small(p.Layout(e).Align), Small(self.sizes[e])));
+            },
+            Inst.Room(d, x, n) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                let k = edit self.Word(p, f, n);
+                match p.Types[r.Type] {
+                    TyDef.List(e) => {
+                        edit self.Put(Op.More(self.Off(d), Small(s), Small(k), self.sizes[e]));
+                    },
+                    TyDef.Regional(l) => {
+                        edit self.Area(s, k, self.sizes[ItemOf(p, l)], self.offs[d], false);
+                    },
+                    _ => {
+                        edit self.Lack("Room de otra cosa");
+                    }
+                }
+            },
+            Inst.OpenRegion(d, o) => {
+                let n = edit self.Word(p, f, o);
+                let a = edit self.Temp();
+                edit self.Put(Op.Copy8(Small(a), Small(n)));
+                edit self.Outer("area_open", self.offs[d], a);
+            },
+            Inst.MakeRegional(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, true);
+                edit self.Put(Op.Zero(self.Off(d), 24));
+                edit self.Put(Op.Copy8(Small(self.offs[d] + 24), Small(s)));
+            },
+            Inst.Left(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, true);
+                edit self.Outer("area_left", self.offs[d], s);
+            },
+            Inst.Jump(t) => {
+                edit self.Put(Op.Jump(t));
+            },
+            Inst.Br(o, a, b) => {
+                match o {
+                    Opnd.Local(l) => {
+                        let at = Small(edit self.Whole(l, 1));
+                        if a == pc + 1 {
+                            edit self.Put(Op.Unless(at, b));
+                        } else {
+                            edit self.Put(Op.If(at, a));
+                            if b != pc + 1 {
+                                edit self.Put(Op.Jump(b));
+                            }
+                        }
+                    },
+                    Opnd.Const(v) => {
+                        edit self.Put(Op.Jump(if WordOf(v) != 0 then a else b));
+                    }
+                }
+            },
+            Inst.Ret(o) => {
+                if self.far {
+                    edit self.Put(Op.End);
+                    return;
+                }
+                let t = p.Funcs[f].Ret;
+                let s = edit self.Have(p, o, t);
+                let n = self.sizes[t];
+                edit self.Put(if n == 8 then Op.Return8(Small(s)) else if n == 1 then Op.Return1(Small(s)) else Op.ReturnN(Small(s), Small(n)));
+            },
+            Inst.Fault(o) => {
+                let s = edit self.Have(p, o, self.text);
+                edit self.Put(Op.Fault(Small(s)));
+            },
+            Inst.Runs(_, _, _) => {},
+            Inst.Keep(id, o) => {
+                let first = edit self.Temp();
+                let work = edit self.Temp();
+                let i = edit self.Word(p, f, id);
+                edit self.Put(Op.Copy8(Small(first), Small(i)));
+                let s = edit self.Have(p, o, 0);
+                edit self.Put(Op.Copy8(Small(work), Small(s)));
+                match o {
+                    Opnd.Local(l) => {
+                        if not self.refs[l] {
+                            edit self.Clear(Where.Slot(self.offs[l]), 8);
+                        }
+                    },
+                    _ => {}
+                }
+                edit self.Put(Op.Extern(Small(first), Small(first), Small(raw.Find("task_keep"))));
+                edit self.Put(Op.Tidy);
+            },
+            Inst.Fetch(d, id) => {
+                let i = edit self.Word(p, f, id);
+                edit self.Put(Op.Extern(self.Off(d), Small(i), Small(raw.Find("task_fetch"))));
+            },
+            i => {
+                edit self.Lack(Called(i));
+            }
+        }
+    }
+    // Lo de fuera que puede fallar.
+    fn Outer(self: edit, name: view String, to: view I64, args: view I64) {
+        let n = raw.Find(name);
+        if n < 0 {
+            edit self.Lack(name);
+        } else {
+            edit self.Put(Op.Block(Small(to), Small(args), Small(n)));
+        }
+    }
+    // Busca sitio en una región para `n` más. `must`: si no hay, el programa falla.
+    fn Area(self: edit, list: view I64, n: view I64, each: view I64, to: view I64, must: view Bool) {
+        let a = edit self.Temp();
+        for _ in 0..<3 {
+            edit self.Temp();
+        }
+        edit self.Put(Op.Load8(Small(a), Small(list), 24));
+        edit self.Put(Op.Copy8(Small(a + 8), Small(list)));
+        edit self.Put(Op.Copy8(Small(a + 16), Small(n)));
+        edit self.Put(Op.Set8(Small(a + 24), each));
+        edit self.Outer("area_room", to, a);
+        if must {
+            let bad = edit self.Temp();
+            edit self.Put(Op.Not(Small(bad), Small(to)));
+            edit self.Put(Op.Skip(Small(bad)));
+            edit self.Outer("area_full", a, a);
+        }
+    }
+    fn Begin(self: edit, p: view Program, f: view I64, d: view I64, g: view I64, args: view List<Arg>) {
+        let there = p.Laid(g);
+        let made = edit self.Temp();
+        edit self.Put(Op.Frame(Small(made), Small(g)));
+        for i in 0..<args.Len() {
+            let x = p.Funcs[g].Locals[i];
+            let to = Where.Past(made, vm.Lead + there[i]);
+            match args[i] {
+                Arg.Val(o) => {
+                    let s = edit self.Have(p, o, x.Type);
+                    edit self.Take(to, s, self.sizes[x.Type]);
+                    edit self.Spent(o, x.Type);
+                },
+                Arg.Ref(_) => {
+                    let s = edit self.Temp();
+                    edit self.Pass(p, f, args[i], 0, s);
+                    edit self.Take(to, s, 8);
+                }
+            }
+            self.used = 1;
+        }
+        edit self.Put(Op.Copy8(self.Off(d), Small(made)));
+    }
+    fn Block(self: edit, p: view Program, f: view I64, d: view I64, op: view RawOp, x: view Option<Place>, v: view List<Opnd>) {
+        let to = self.offs[d];
+        match x {
+            Some(q) => {
+                if op.OfType() {
+                    let b = p.Funcs[f].Locals[q.Base].Type;
+                    let s = p.Layout(b);
+                    edit self.Put(Op.Set8(Small(to), match op {
+                        RawOp.Size => {
+                            value: s.Size;
+                        },
+                        RawOp.Align => {
+                            value: s.Align;
+                        },
+                        RawOp.Offset(i) => {
+                            value: p.Offset(b, i);
+                        },
+                        _ => {
+                            value: 0;
+                        }
+                    }));
+                    return;
+                }
+                let r = edit self.Reach(p, f, q);
+                let s = edit self.Address(r.at, false);
+                let a = edit self.Temp();
+                for _ in 0..<3 {
+                    edit self.Temp();
+                }
+                edit self.Put(Op.Copy8(Small(a), Small(s)));
+                let e = match p.Types[r.Type] {
+                    TyDef.Raw(e) or TyDef.List(e) => {
+                        value: e;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                if e >= 0 {
+                    edit self.Put(Op.Set8(Small(a + 8), self.sizes[e]));
+                }
+                for i in 0..<v.Len() {
+                    let put = Small(a + 16 + i * 8);
+                    if op == RawOp.Init and i == 1 {
+                        let s = edit self.Have(p, v[i], e);
+                        edit self.Put(Op.Lea(put, Small(s)));
+                    } else if e >= 0 {
+                        let s = edit self.Word(p, f, v[i]);
+                        edit self.Put(Op.Copy8(put, Small(s)));
+                    } else {
+                        let s = edit self.Have(p, v[i], r.Type);
+                        edit self.Move(a + 16 + i * 8, s, self.sizes[r.Type]);
+                    }
+                }
+                let kind = match p.Types[r.Type] {
+                    TyDef.Int(k) => {
+                        value: k.Name();
+                    },
+                    _ => {
+                        value: "";
+                    }
+                };
+                let name = match op {
+                    RawOp.Reserve => {
+                        value: "reserve";
+                    },
+                    RawOp.Resize => {
+                        value: "resize";
+                    },
+                    RawOp.TryRoom => {
+                        value: "tryroom";
+                    },
+                    RawOp.Release => {
+                        value: "release";
+                    },
+                    RawOp.Capacity => {
+                        value: "capacity";
+                    },
+                    RawOp.IsLive => {
+                        value: "live";
+                    },
+                    RawOp.Filled => {
+                        value: "filled";
+                    },
+                    RawOp.Init => {
+                        value: "init";
+                    },
+                    RawOp.Take => {
+                        value: "take";
+                    },
+                    RawOp.Span => {
+                        value: "span";
+                    },
+                    RawOp.Source => {
+                        value: "source";
+                    },
+                    RawOp.Mark => {
+                        value: "mark";
+                    },
+                    RawOp.Disown => {
+                        value: "disown";
+                    },
+                    RawOp.Age => {
+                        value: "age";
+                    },
+                    RawOp.Adopt => {
+                        value: "adopt";
+                    },
+                    RawOp.Lend(edits) => {
+                        value: if edits then "open" else "look";
+                    },
+                    RawOp.Return(edits) => {
+                        value: if edits then "opened" else "looked";
+                    },
+                    RawOp.AtomLoad => {
+                        value: "load_{kind}";
+                    },
+                    RawOp.AtomStore => {
+                        value: "store_{kind}";
+                    },
+                    RawOp.AtomCas => {
+                        value: "cas_{kind}";
+                    },
+                    RawOp.AtomAdd => {
+                        value: "add_{kind}";
+                    },
+                    RawOp.AtomSub => {
+                        value: "sub_{kind}";
+                    },
+                    _ => {
+                        value: "fence";
+                    }
+                };
+                edit self.Outer("raw_{name}", to, a);
+                if op == RawOp.Init {
+                    edit self.Spent(v[1], e);
+                }
+            },
+            None => {
+                edit self.Put(Op.Zero(Small(to), self.sizes[self.TypeOf(p, f, d)]));
+            }
+        }
+    }
+    fn Quick(self: edit, p: view Program, f: view I64, d: view I64, x: view Place) -> Bool {
+        match x.Proj[0] {
+            Proj.Index(o) => {
+                let l = p.Funcs[f].Locals[x.Base];
+                match p.Types[l.Type] {
+                    TyDef.List(_) or TyDef.Slice(_) => {
+                        let i = Small(edit self.Word(p, f, o));
+                        let s = self.Off(x.Base);
+                        let to = self.Off(d);
+                        if self.sizes[self.TypeOf(p, f, d)] == 8 {
+                            edit self.Put(if l.IsRef then Op.ItemAt8(to, s, i) else Op.Item8(to, s, i));
+                        } else {
+                            edit self.Put(if l.IsRef then Op.ItemAt1(to, s, i) else Op.Item1(to, s, i));
+                        }
+                        return true;
+                    },
+                    _ => {
+                        return false;
+                    }
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+}
+
+fn Beyond(at: view Where, n: view I64) -> Where {
+    return match at {
+        Where.Slot(s) => {
+            value: Where.Slot(s + n);
+        },
+        Where.Past(q, k) => {
+            value: Where.Past(q, k + n);
+        }
+    };
+}
+
+// De qué es una lista.
+fn ItemOf(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.List(e) or TyDef.Slice(e) or TyDef.Raw(e) => {
+            value: e;
+        },
+        TyDef.Regional(l) => {
+            value: ItemOf(p, l);
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+fn IsWord(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(k) => {
+            value: k == IntKind.I64;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn WordOf(v: view Value) -> I64 {
+    return match v {
+        Value.Int(n) => {
+            value: if n.Neg then n.Abs.BitNot().WrappingAdd(1).WrappingI64() else n.Abs.WrappingI64();
+        },
+        Value.Bool(b) => {
+            value: if b then 1 else 0;
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
+
+fn RealOf(v: view Value) -> F64 {
+    return match v {
+        Value.Int(n) => {
+            value: if n.Neg then -F64(n.Abs) else F64(n.Abs);
+        },
+        Value.Float(x) => {
+            value: x;
+        },
+        _ => {
+            value: 0.0;
+        }
+    };
+}
+
+// Dónde está una parte y de qué es. `Ref`: ahí hay una dirección.
+pub struct Piece {
+    pub Off: I64;
+    pub Type: I64;
+    pub Ref: Bool;
+}
+
+pub struct Tagged {
+    pub Off: I64;
+    pub Wide: Bool;
+    pub Close: Bool;
+}
+
+extend Program {
+    // Un campo de un struct o una captura de una closure.
+    pub fn Part(self: view, t: view I64, i: view I64) -> Piece with no_io {
+        match self.Types[t] {
+            TyDef.Struct(_, fields, _) => {
+                return Piece(self.Offset(t, i), fields[i].Type, false);
+            },
+            TyDef.Closure(_, caps) => {
+                var at = 0;
+                for k in 0..<caps.Len() {
+                    let n = self.Layout(caps[k].Type);
+                    at = Up(at, if caps[k].Ref then 8 else n.Align);
+                    if k == i {
+                        return Piece(at, caps[k].Type, caps[k].Ref);
+                    }
+                    at += if caps[k].Ref then 8 else n.Size;
+                }
+                Fail("captura que no está");
+            },
+            _ => {
+                Fail("campo de lo que no es un struct");
+            }
+        }
+    }
+    // Dónde va la etiqueta de un enum.
+    pub fn TagAt(self: view, t: view I64) -> Tagged with no_io {
+        match self.Types[t] {
+            TyDef.Enum(_, cases, close) => {
+                let wide = cases.Len() >= 255;
+                return Tagged(if not close then 0 else if wide then 4 else 1, wide, close);
+            },
+            _ => {
+                Fail("etiqueta de lo que no es un enum");
+            }
+        }
+    }
+    // Un dato de una variante.
+    pub fn Inside(self: view, t: view I64, v: view I64, i: view I64) -> Piece with no_io {
+        let g = self.TagAt(t);
+        match self.Types[t] {
+            TyDef.Enum(_, cases, _) => {
+                var most = 1;
+                for c in cases {
+                    for x in c.Parts {
+                        let a = self.Layout(x).Align;
+                        most = if a > most then a else most;
+                    }
+                }
+                let body = Up(g.Off + (if g.Wide then 4 else 1), most);
+                var at = 0;
+                for k in 0..<cases[v].Parts.Len() {
+                    let s = self.Layout(cases[v].Parts[k]);
+                    at = Up(at, s.Align);
+                    if k == i {
+                        return Piece(body + at, cases[v].Parts[k], false);
+                    }
+                    at += s.Size;
+                }
+                Fail("dato que no está");
+            },
+            _ => {
+                Fail("dato de lo que no es un enum");
+            }
+        }
+    }
+    // Dónde va cada local en el trozo de una llamada: los parámetros, los que se sueltan y los demás.
+    pub fn Laid(self: view, f: view I64) -> List<I64> with no_io {
+        var out: List<I64> = [];
+        for _ in self.Funcs[f].Locals {
+            edit out.Push(0);
+        }
+        var at = vm.Head;
+        for turn in 0..<3 {
+            for l in 0..<out.Len() {
+                let x = self.Funcs[f].Locals[l];
+                let kind = if l < self.Funcs[f].Params then 0 else if not x.IsRef and self.NeedsDrop(x.Type) then 1 else 2;
+                if kind == turn {
+                    let s = if x.IsRef then ir.Shape(8, 8) else self.Layout(x.Type);
+                    at = Up(at, s.Align);
+                    out[l] = at;
+                    at += s.Size;
+                }
+            }
+        }
+        return out;
+    }
+}
+
+fn Called(i: view Inst) -> String {
+    return match i {
+        Inst.Raw(_, op, _, _) => {
+            value: "Raw {op}";
+        },
+        Inst.Extend(_, _) => {
+            value: "Extend";
+        },
+        Inst.Room(_, _, _) => {
+            value: "Room";
+        },
+        Inst.Pop(_, _) => {
+            value: "Pop";
+        },
+        Inst.Static(_, _) => {
+            value: "Static";
+        },
+        Inst.MakeGen(_, _) or Inst.Next(_, _) or Inst.Yield(_) => {
+            value: "generador";
+        },
+        Inst.MakeFuture(_, _, _, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Keep(_, _) or Inst.Fetch(_, _) => {
+            value: "async";
+        },
+        Inst.CallC(_, _, _) => {
+            value: "CallC";
+        },
+        Inst.Unique(_) or Inst.Alone(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Live(_, _) => {
+            value: "Shared";
+        },
+        Inst.Gather(_, _) or Inst.Wrap(_, _, _) or Inst.Scatter(_, _) => {
+            value: "Gather";
+        },
+        _ => {
+            value: "región";
+        }
+    };
+}

@@ -155,6 +155,38 @@ Con el comprobador y el emisor encadenados, el compilador en Nexo escribe su pro
 
 Lo vigila `it_compiles_itself` en cada batería. Rust sigue haciendo falta: `nexo run`, la recarga, las órdenes y lanzar el compilador de C son suyos.
 
+### 2.9 Ejecutar sin construir (etapa E5, hecha)
+
+El `nexo run` en Nexo no es el de Rust traducido. Guarda los valores como un ejecutable y llama al mismo runtime en C para textos, archivos,
+red, tareas e hilos, así que esas 2.100 líneas de Rust no se pasan: sobran.
+
+| Con qué se compara con el `nexo run` de hoy | Iguales |
+|---|---:|
+| Los programas del repositorio que se pueden ejecutar: salida, fallo y su línea | 351 de 354 |
+| Programas al azar de `tests/fuzz.rs`, unos generados y otros de préstamos | 4.200 de 4.200 |
+| El compilador comprobándose a sí mismo | la misma IR |
+
+De los tres que no, uno juega con números al azar, otro guarda datos en la carpeta donde corre, y `partes.n` solo escribe distinto el error
+del comprobador, que es de E7. Con el detector de memoria no sale nada. El de carreras entre hilos encontró dos en el intérprete nuevo, y
+ya no avisa. El propio ensayo encontró un programa bueno que el comprobador rechazaba, en los dos compiladores: corregido.
+
+Tiempo entero, con el arranque, mediana de 3 a 7 vueltas alternadas en Linux x86-64. Los programas de las comparaciones guardadas no se han tocado:
+
+| Programa | Rust | Nexo | Veces |
+|---|---:|---:|---:|
+| Envíos, la referencia fija | 811 ms | 311 ms | 2,6 |
+| Envíos con préstamos | | | 2,3 |
+| Los de la comparación guardada (MATMUL, STENCIL, LEV, RADIX, BFS, KMP, MAP, CRC32, RLE) | | | 1,5 a 2,9 |
+| binary-trees, fannkuch, mandelbrot, nbody, spectral | | | 1,9 a 3,3 |
+| Bucles, llamadas y listas, sueltos | | | 2,9 a 5,3 |
+| El compilador comprobándose a sí mismo | 28,4 s | 7,8 s | 3,6 |
+
+La memoria es igual o menor en todos: 156 MB frente a 247 en el último. El compilador ya construido tarda lo mismo con el intérprete dentro:
+453 ms (p95 469) en comprobarse, y antes 451 (480).
+
+**Lo que pasa a otras etapas:** la recarga en marcha es E6. La consola y `nexo test` van con sus órdenes, en E7. Las bibliotecas de C no
+cambian: un programa que las usa ya se construye para ejecutarse.
+
 ## 3. Qué le falta a Nexo
 
 Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
@@ -275,9 +307,9 @@ Una pieza es lo que cierra una sesión: código, comparación, medidas y unión 
 | **E3** Pases de la IR **(hecha, con E4)** | Propiedad, marcos, cortes y el evaluador de `comptime`. Costes y confianza pasan a E7 | parte de 550 KB | 2 | misma IR a la salida, mismos errores |
 | **E4** Comprobar y bajar **(hecha)** | Tipos, traits, genéricos, préstamos, promesas, y pasar a IR | 282 KB y el resto de 550 | 5 | misma IR función a función, mismos errores con su texto |
 | **Hito (hecho)** | El compilador se compila a sí mismo | | 1 | tres generaciones (§6) |
-| **E5** Intérprete | `nexo run`, tareas, hilos, red, `nexo test`, consola | 211 KB | 3 | mismas salidas y fallos, más rápido o igual que hoy |
+| **E5** Intérprete **(hecha)** | `nexo run`, tareas, hilos y red. `nexo test` y la consola pasan a E7 | 211 KB | 3 | mismas salidas y fallos, más rápido o igual que hoy |
 | **E6** Recarga en caliente | Los tres niveles, en `nexo run` y en ejecutables | 179 KB | 2 | las pruebas de recarga de hoy, sin tocarlas |
-| **E7** Órdenes | `check`, `build`, `test`, `doc`, consola, módulo de Python; la caché, los costes, la confianza y `nexo.lock` | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
+| **E7** Órdenes | `check`, `build`, `run`, `test`, `doc`, consola, módulo de Python; la caché, los costes, la confianza y `nexo.lock` | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
 | **E8** El cambio | Sale Rust y entra Nexo | | 2 | todo a la vez, en los cuatro sistemas |
 
 **Por qué P va delante de todo:** es donde está el riesgo. Lleva reglas difíciles de verdad, no la forma: funciones genéricas con cotas,
@@ -293,8 +325,8 @@ closures, `async` y regiones; préstamos y promesas; mensajes exactos. Lleva una
 archivos salen iguales.
 
 **E5 no se traduce, se rediseña.** El intérprete de hoy tiene su propio runtime en Rust (texto, red, cifrado, tareas), que
-repite el de C. El nuevo usaría la memoria como la de C y llamaría al mismo runtime que los ejecutables. Desaparecen unas
-2.100 líneas en vez de pasarse, y `nexo run` y el ejecutable dejan de poder separarse en eso. Lo difícil son los hilos.
+repite el de C. El nuevo usa la memoria como la de C y llama al mismo runtime que los ejecutables. Desaparecen unas
+2.100 líneas en vez de pasarse, y `nexo run` y el ejecutable dejan de poder separarse en eso (§2.9).
 
 ### Qué queda fuera de Nexo en cada momento
 

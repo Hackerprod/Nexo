@@ -22,6 +22,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("persistent", include_str!("../std/persistent.n")),
     ("process", include_str!("../std/process.n")),
     ("random", include_str!("../std/random.n")),
+    ("raw", include_str!("../std/raw.n")),
     ("reload", include_str!("../std/reload.n")),
     ("shared", include_str!("../std/shared.n")),
     ("table", include_str!("../std/table.n")),
@@ -31,6 +32,9 @@ pub const MODULES: &[(&str, &str)] = &[
     ("time", include_str!("../std/time.n")),
     ("tls", include_str!("../std/tls.n")),
 ];
+
+/// `std.raw`, memoria por su dirección, es solo del compilador escrito en Nexo: para los demás no existe. Se construye con `NEXO_INTERNO=1`.
+pub fn hidden(name: &str) -> bool { name == "raw" && std::env::var_os("NEXO_INTERNO").is_none() }
 
 /// Qué archivos del programa son de la biblioteca. Un fallo dentro de ellos se señala en quien la llama: lo que
 /// está mal es lo que se le pidió.
