@@ -36,6 +36,10 @@
 @extern("spot_call") pub fn Call(i: view I64, to: view I64, args: view I64) with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_try") pub fn Try(i: view I64, to: view I64, args: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_said") pub fn Said() -> String with no_block, no_suspend, no_io;
+// Aparta sitio seguido sin gastarlo: `size` dice cuánto se quiere, y vuelve con cuánto hay. `Commit` pide que un trozo se pueda usar.
+@extern("spot_reserve") pub fn Reserve(size: edit I64) -> I64 with no_block, no_suspend, no_io;
+@extern("spot_commit") pub fn Commit(at: view I64, n: view I64) -> Bool with no_block, no_suspend, no_io;
+@extern("spot_unreserve") pub fn Unreserve(at: view I64, n: view I64) with no_alloc, no_block, no_suspend, no_io;
 // Lo que se suelta fuera de aquí: a quién llamar, y lo siguiente que se ha soltado (0, nada).
 @extern("spot_late") pub fn Late() -> I64 with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_left") pub fn Left() -> I64 with no_alloc, no_block, no_suspend, no_io;

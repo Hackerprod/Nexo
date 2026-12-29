@@ -10,13 +10,16 @@ use std.raw;
 use std.shared.Shared;
 use extension package.vm.flat.Program;
 
-// La pila de las llamadas: la misma que la de un ejecutable.
+// La pila de las llamadas: la misma que la de un ejecutable. Se pide de mega en mega.
 const stack: I64 = comptime 268435456;
 
 // Lo que cambia mientras se ejecuta. `fixed`: de cada constante que se lee donde está, dónde; 0 si aún no se ha pedido.
 struct State {
     fixed: List<I64>;
+    // La pila: dónde empieza, hasta dónde se puede usar ya y hasta dónde llegaría.
+    base: I64;
     end: I64;
+    limit: I64;
     whole: Shared<Whole>;
 }
 
@@ -34,14 +37,14 @@ pub fn Start(given: move Program, made: move Code) -> Result<(), String> with un
 }
 
 fn FromMain(p: view Program, code: view Code, shapes: view shape.Shapes, whole: view Shared<Whole>) -> Result<(), String> {
-    let base = raw.New(stack);
-    var st = NewState(whole, base + stack);
+    var st = NewState(whole);
+    let base = st.base;
     let ret = p.Funcs[p.Main].Ret;
     let result = raw.New(shapes.All[ret].Size + 8);
     match Nested(p, code, shapes, edit st, p.Main, [], result, base) {
         Ok(_) => {},
         Err(e) => {
-            raw.Quit(e, 101);
+            raw.Quit(if e.StartsWith("fallo: ") then e else "fallo: {e}", 101);
         }
     }
     match p.Types[ret] {
@@ -87,6 +90,9 @@ fn FromMain(p: view Program, code: view Code, shapes: view shape.Shapes, whole: 
 // Ejecuta una función entera, con sus argumentos de una palabra, en la pila libre desde `top`.
 fn Nested(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, f: view I64, args: view List<I64>, to: view I64, top: view I64) -> Result<(), String> {
     let made = code.Funcs[f];
+    if not Fits(edit st, top + made.Size) {
+        return Err("se agotó la pila de llamadas");
+    }
     raw.PutI64(top, 0, -1);
     raw.PutI64(top, 16, to);
     raw.PutI64(top, 24, f);
@@ -127,9 +133,12 @@ async fn Labor(whole: move Shared<Whole>, s: view I64) {
 }
 
 fn Alone(p: view Program, code: view Code, shapes: view shape.Shapes, whole: view Shared<Whole>, s: view I64) -> Result<(), String> {
-    let base = raw.New(stack);
-    var st = NewState(whole, base + stack);
+    var st = NewState(whole);
+    let base = st.base;
     let own = s + vm.Lead;
+    if not Fits(edit st, base) {
+        return Err("fallo: no queda memoria");
+    }
     raw.PutI64(own, 0, -1);
     raw.PutI64(own, 16, base);
     raw.PutI64(own, 32, base + 16);
@@ -142,16 +151,35 @@ fn Alone(p: view Program, code: view Code, shapes: view shape.Shapes, whole: vie
         }
     }
     Forget(p, code, shapes, edit st, s, base + 16)?;
-    raw.Free(base);
+    raw.Unreserve(st.base, st.limit - st.base);
     return Ok(());
 }
 
-fn NewState(whole: view Shared<Whole>, end: view I64) -> State {
-    var st = State([], end, whole);
+fn NewState(whole: view Shared<Whole>) -> State {
+    var size = stack;
+    let base = raw.Reserve(edit size);
+    var st = State([], base, base, base + size, whole);
     for _ in whole.Value.program.Funcs {
         edit st.fixed.Push(0);
     }
     return move st;
+}
+
+// ¿Llega la pila hasta ahí? Encima de cada llamada queda siempre un poco para lo que hace una instrucción.
+fn Fits(st: edit State, to: view I64) -> Bool {
+    let need = to + 65536;
+    if need <= st.end {
+        return true;
+    }
+    if need > st.limit {
+        return false;
+    }
+    let more = if need + 1048576 < st.limit then need + 1048576 else st.limit;
+    if not raw.Commit(st.end, more - st.end) {
+        return false;
+    }
+    st.end = more;
+    return true;
 }
 
 fn Said(p: view Program, code: view Code, msg: view String, at: view I64, fp: view I64) -> String {
@@ -517,7 +545,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 let from = code.Funcs[I64(raw.GetI64(fp, 24))].Size;
                 let next = raw.At(fp, from);
                 let made = code.Funcs[I64(g)];
-                if next + made.Size + 65536 > st.end {
+                if next + made.Size + 65536 > st.end and not Fits(edit st, next + made.Size) {
                     where_ = Entered(p, code, I64(g), pc);
                     frame = fp;
                     return Err("se agotó la pila de llamadas");
@@ -662,7 +690,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
             Op.CallFar(g, d, last) => {
                 let next = raw.GetI64(fp, 32);
                 let made = code.Funcs[I64(g)];
-                if next + made.Size + 65536 > st.end {
+                if next + made.Size + 65536 > st.end and not Fits(edit st, next + made.Size) {
                     where_ = Entered(p, code, I64(g), pc);
                     frame = fp;
                     return Err("se agotó la pila de llamadas");
@@ -691,7 +719,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     raw.PutI64(s, 16, to);
                     // Quien da valores a otro que da valores también se acaba la pila.
                     let top = Top(code, fp) + 256;
-                    if top + 65536 > st.end {
+                    if not Fits(edit st, top) {
                         where_ = Entered(p, code, raw.GetI64(s, 24), pc);
                         frame = fp;
                         return Err("se agotó la pila de llamadas");

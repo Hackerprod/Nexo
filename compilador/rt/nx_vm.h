@@ -309,6 +309,26 @@ static bool nx_spot_try(int64_t i,int64_t to,int64_t a){
   if(setjmp(j)){nx_catch=0;return false;}
   nx_vm_all[i].run((void*)(intptr_t)to,(int64_t*)(intptr_t)a); nx_catch=0; return true;
 }
+/* La pila de cada hilo del programa: se aparta entera y se gasta según crece. Con un límite de memoria se conforma con menos, y deja otro tanto. */
+#ifdef _WIN32
+#define NX_VM_MAP(n) VirtualAlloc(NULL,(size_t)(n),MEM_RESERVE,PAGE_READWRITE)
+#define NX_VM_UNMAP(p,n) VirtualFree(p,0,MEM_RELEASE)
+static bool nx_spot_commit(int64_t at,int64_t n){return VirtualAlloc((void*)(intptr_t)at,(size_t)n,MEM_COMMIT,PAGE_READWRITE)!=NULL;}
+#else
+static void* nx_vm_map(size_t n){void* p=mmap(NULL,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);return p==MAP_FAILED?NULL:p;}
+#define NX_VM_MAP(n) nx_vm_map((size_t)(n))
+#define NX_VM_UNMAP(p,n) munmap(p,(size_t)(n))
+static bool nx_spot_commit(int64_t at,int64_t n){(void)at;(void)n;return true;}
+#endif
+static int64_t nx_spot_reserve(int64_t* size){
+  for(;*size>=1<<20;*size/=2){
+    void *p=NX_VM_MAP(*size),*q=p?NX_VM_MAP(*size):NULL;
+    if(q){NX_VM_UNMAP(q,*size);return (int64_t)(intptr_t)p;}
+    if(p)NX_VM_UNMAP(p,*size);
+  }
+  nx_oom();
+}
+static void nx_spot_unreserve(int64_t at,int64_t n){(void)n;NX_VM_UNMAP((void*)(intptr_t)at,n);}
 /* Lo que el runtime suelta por su cuenta es del intérprete: se le deja apuntado. */
 static NX_LOCAL nx_i64s nx_vm_left;
 static void nx_vm_late(void* f){if(nx_vm_left.n==nx_vm_left.c)nx_vm_left.p=(nx_i64*)nx_array_grow(nx_vm_left.p,&nx_vm_left.c,8);nx_vm_left.p[nx_vm_left.n++]=(int64_t)(intptr_t)f;}
