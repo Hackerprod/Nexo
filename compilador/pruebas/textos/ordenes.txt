@@ -1,0 +1,207 @@
+=== pila
+use std.cli;
+fn Baja(n: view I64) -> I64 { if n == 0 { return 0; } return 1 + Baja(n - 1); }
+fn Main() { Print("{Baja(100)} {1.5} {cli.Args()}"); if cli.Args().Len() > 0 { Print(Baja(1000000000)); } }
+=== procesador
+fn Main() { var xs = [0.1, 0.2, 0.3, 0.4]; for i in 0..<Len(xs) { xs[i] += xs[i] * 3.0; } Print(xs); }
+=== límites
+-- bien.n
+use std.test;
+use std.app;
+struct Caso { n: I64; }
+impl test.Fixture for Caso { fn Prepare() -> Result<Caso, app.Error> { return Ok(Caso(1)); } }
+struct Otro { n: I64; }
+fn Main() {}
+@test(timeout: 5)
+fn TestCaso(c: view Caso) { AssertEq(c.n, 1); }
+@test(fails: "prueba")
+fn TestFalla(c: view Caso) { Fail("prueba {c.n}"); }
+@test(memory: 200)
+fn TestMemoria(c: view Caso) { AssertEq(c.n, 1); }
+-- lenta.n
+use std.test;
+use std.app;
+struct Caso { n: I64; }
+impl test.Fixture for Caso { fn Prepare() -> Result<Caso, app.Error> { return Ok(Caso(1)); } }
+struct Otro { n: I64; }
+fn Main() {}
+@test(timeout: 1)
+fn TestLenta(c: view Caso) { while c.n == 1 { } }
+-- mal.n
+use std.test;
+use std.app;
+struct Caso { n: I64; }
+impl test.Fixture for Caso { fn Prepare() -> Result<Caso, app.Error> { return Ok(Caso(1)); } }
+struct Otro { n: I64; }
+fn Main() {}
+@test(timeout: 5)
+fn TestOtro(c: view Otro) { AssertEq(c.n, 1); }
+-- nombres.n
+fn Test() { Fail("no"); }
+fn Testar() { Fail("no"); }
+fn Test3() {}
+fn TestValido() {}
+fn Main() {}
+-- ninguna.n
+fn Test() { Fail("no"); }
+fn Testar() { Fail("no"); }
+fn Main() {}
+=== ui
+-- ui/nexo.toml
+[package]
+name = "ui"
+version = "0.1.0"
+root = "ui.n"
+-- ui/ui.n
+pub fn Ancho() -> I64 with no_alloc, no_io, no_block, no_suspend { return 20; }
+-- app/nexo.toml
+[package]
+name = "app"
+version = "0.1.0"
+root = "main.n"
+
+[dependencies]
+ui = { path = "../ui" }
+-- app/main.n
+use ui;
+fn Main() { Print(ui.Ancho()); }
+=== retener
+fn Clave(i: view I64, largo: view I64) -> String {
+    return "{i}-{"p".Repeat(largo)}".SliceBytes(0, largo).Or("");
+}
+
+fn Main() {
+    let cola = "x".Repeat(33554432);
+    var hay: List<String> = [];
+    var bien: List<String> = [];
+    for i in 0..<40 {
+        // De cero a unos cuantos más de lo que cabe dentro del valor.
+        let clave = Clave(i, i);
+        edit bien.Push(clave);
+        edit bien.Push(clave);
+        edit bien.Push(clave);
+        edit bien.Push(clave);
+        let todo = "{clave}{cola}";
+        edit hay.Push(todo.Replace(cola, ""));
+        edit hay.Push(todo.SliceBytes(0, clave.ByteLen()).Or("").Compact());
+        edit bien.Push(clave);
+        var trozo = todo.SliceBytes(0, clave.ByteLen()).Or("");
+        trozo = trozo.Compact();
+        edit hay.Push(trozo);
+        var poco = "";
+        edit poco.Append(todo.RemoveSuffix(cola).Compact());
+        edit hay.Push(poco);
+        edit hay.Push(if i % 13 == 0 then todo.Replace("x", "").Compact() else clave);
+    }
+    AssertEq(hay, bien);
+    // Uno que ya es compacto se comparte: tampoco cabrían las copias.
+    let uno = "y".Repeat(67108864).Compact();
+    var iguales: List<String> = [];
+    for i in 0..<64 {
+        edit iguales.Push(uno.Compact());
+    }
+    AssertEq(iguales[63].ByteLen(), 67108864);
+    Print("bien");
+}
+=== compartir
+fn Mira(caso: view String, todo: view String, uno: view String) {
+    Print("{caso} {todo.ByteLen()} {uno.ByteLen()}");
+}
+
+fn Pasa(x: view String) -> String {
+    return x;
+}
+
+fn Main() {
+    let palabra = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".Repeat(2);
+    let todo = " {palabra} {palabra}\n{palabra},{palabra} {"x".Repeat(5000)}".Repeat(4);
+    let grande = "GRANDE".Repeat(5000);
+    Mira("igual asignar", todo, Pasa(todo));
+    Mira("igual mayusculas", grande, grande.ToUpper());
+    Mira("igual trim", todo, todo.Trim());
+    Mira("igual trimstart", todo, todo.TrimStart());
+    Mira("igual slice", todo, todo.SliceBytes(1, 25).Or(""));
+    Mira("igual prefijo", todo, todo.RemovePrefix(" "));
+    Mira("igual sufijo", todo, todo.RemoveSuffix("x"));
+    Mira("igual split", todo, todo.Split(",")[1]);
+    Mira("igual lines", todo, todo.Lines()[1]);
+    Mira("igual words", todo, todo.Words()[1]);
+    Mira("dentro slice", todo, todo.SliceBytes(1, 24).Or(""));
+    Mira("dentro compact", todo, todo.SliceBytes(1, 24).Or("").Compact());
+    Mira("justo compact", todo, todo.SliceBytes(1, 25).Or("").Compact());
+    Mira("justo compact largo", todo, todo.SliceBytes(1, 2000).Or("").Compact());
+    Mira("justo replace", todo, todo.Replace("x", ""));
+    Mira("propio repeat", palabra, palabra.Repeat(3));
+    Mira("propio padstart", palabra, palabra.PadStart(100));
+    Mira("propio minusculas", grande, grande.ToLower());
+    Mira("propio totext", todo, todo.ToBytes().ToText().Or(""));
+    Mira("propio union", todo, "{palabra}{todo}");
+}
+=== sonda
+
+ { nx_strbuf *a = nx_str_buf(l1), *b = nx_str_buf(l2); nx_i64 n = nx_str_n(l2);
+   fprintf(stderr, "%.*s %s\n", (int)nx_str_n(l0), nx_str_p(l0), nx_str_in(l2) ? "dentro" : !b ? "literal" : b == a ? "igual" : b->cap <= n * 2 + 64 ? "justo" : "propio"); }
+=== poco sitio
+-- nexo.toml
+[package]
+name = "app"
+version = "0.1.0"
+root = "main.n"
+
+[dependencies]
+ui = { path = "ui" }
+-- main.n
+use ui;
+
+fn Main() {
+    Print(ui.Uno());
+}
+-- ui/nexo.toml
+[package]
+name = "ui"
+version = "0.1.0"
+root = "ui.n"
+-- ui/ui.n
+pub fn Uno() -> I64 with no_alloc, no_io, no_block, no_suspend {
+    return 1;
+}
+=== sin sitio
+struct Pieza {
+    nombre: String;
+    lado: F64;
+}
+
+fn Main() {
+    var datos: Bytes = [1, 2, 3];
+    Print("{edit datos.TryReserve(67108864)} {datos} {datos.Capacity() < 1000}");
+    var piezas: List<Pieza> = [Pieza("una pieza con un nombre largo", 1.5)];
+    Print("{edit piezas.TryReserve(4000000)} {piezas[0].nombre}");
+    Print("{edit datos.TryReserve(1048576)} {datos.Capacity() >= 1048579}");
+    edit datos.Push(4);
+    Print(datos);
+}
+=== mismo
+-- app/nexo.toml
+[package]
+name = "app"
+version = "0.1.0"
+root = "main.n"
+
+[dependencies]
+ui = { path = "../ui" }
+-- app/main.n
+use std.cli;
+use ui;
+
+fn Main() {
+    Print(ui.Parte(cli.Get(0).Or("xx").ByteLen() - 2));
+}
+-- ui/nexo.toml
+[package]
+name = "ui"
+version = "0.1.0"
+root = "ui.n"
+-- ui/ui.n
+pub fn Parte(n: view I64) -> I64 with unrestricted {
+    return 12 / n;
+}

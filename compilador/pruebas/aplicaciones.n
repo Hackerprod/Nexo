@@ -1,0 +1,123 @@
+// Las tres aplicaciones de validación de `ejemplos/validacion`, con los dos motores: terminan bien, dicen sus errores, aguantan más de lo que admiten y
+// cierran sin dejar nada a medias. Sus reglas se prueban aparte, con `nexo test`.
+use package.ayuda;
+use package.ayuda.Ended;
+use package.ayuda.Talk;
+use std.fs;
+use std.test;
+
+fn Source(path: view String) -> String {
+    return ayuda.Here("ejemplos/validacion/{path}");
+}
+
+fn Engines(name: view String, dir: view String) -> List<List<String>> {
+    return ayuda.Engines(Source(name), dir).Map(fn(e: view) {
+        return if e.Len() == 1 then e else [e[0], e[1], e[2], "--"];
+    });
+}
+
+fn Run(engine: view List<String>, args: view List<String>) -> Ended {
+    return ayuda.Ran(ayuda.Launch(engine, args));
+}
+
+const Table: String = comptime "país  envíos  entregados    kg  importe\nCU         3           2   3.0    74.39\nMX         2           2  13.2    72.99\nCO         1           1   0.8    15.75\nDO         1           1   0.7    14.25\n";
+
+@test(timeout: 300)
+fn TestEnvios() {
+    let data = Source("envios/datos/envios.csv");
+    let tmp = test.TempDir();
+    let bad = "línea 6: no enviamos a `ZZ`\nlínea 9: `4x0` no es un número entero\nlínea 10: 95000 está fuera de lo que se admite\nlínea 11: tiene 3 campos y son 5\nlínea 13: no tiene guía\n";
+    AssertEq(ayuda.Both(Engines("envios/sencilla.n", tmp), [data]), Ended(0, Table, bad));
+    for engine in Engines("envios/main.n", tmp) {
+        AssertEq(Run(engine, [data, "--registro", "error"]), Ended(0, Table, ""));
+        var r = Run(engine, [data, data, "-f", "json"]);
+        test.Check(r.Code == 0 and r.Err.Lines().Len() == 17, "{r}");
+        test.Check(r.Out.StartsWith("{{\"leidas\":28,\"grupos\":[{{\"pais\":\"CU\",\"envios\":3,") and r.Out.Contains("su guía ya salió 14 líneas antes"), r.Out);
+        // Demasiadas líneas malas: ni informe, ni medio archivo.
+        let saved = "{tmp}/informe.txt";
+        AssertEq(Run(engine, [data, "--registro", "error", "--max-rechazos", "4", "-s", saved]), Ended(3, "", "error: {data}: hay más de 4 líneas malas\n"));
+        test.Check(not fs.Exists(saved));
+        AssertEq(Run(engine, [data, "--registro", "error", "-s", saved]), Ended(0, "", ""));
+        AssertEq(ayuda.Read(saved), Table);
+        ayuda.Remove(saved);
+        AssertEq(Run(engine, ["no-existe.csv"]).Code, 1);
+        AssertEq(Run(engine, [data, "--linea-max", "3"]).Code, 2);
+        // Un informe que no se pudo escribir entero no es un informe.
+        if ayuda.System() == "linux" {
+            var all = ["-c", "exec \"$0\" \"$@\" > /dev/full"];
+            edit all.Append(engine);
+            edit all.Append([data, "--registro", "error"]);
+            AssertEq(ayuda.Ran(ayuda.Program("sh", all)), Ended(1, "", "error: no se pudo escribir en la consola (-9002)\n"));
+        }
+    }
+}
+
+// Un servidor en marcha, y dónde escucha: es lo último de su primera línea.
+struct Running {
+    talk: Talk;
+    at: String;
+}
+
+fn Start(engine: view List<String>, args: view List<String>) -> Running {
+    var talk = ayuda.TalkTo(ayuda.Launch(engine, args));
+    let first = edit talk.Line();
+    return Running(move talk, first.Words().Last().Or(""));
+}
+
+@test(timeout: 300)
+fn TestAlmacen() {
+    let tmp = test.TempDir();
+    let servers = Engines("almacen/main.n", tmp);
+    ayuda.MakeDir("{tmp}/carga");
+    let loads = Engines("almacen/carga.n", "{tmp}/carga");
+    for i in 0..<2 {
+        var carrier = Start(servers[i], ["transportista", "--puerto", "0", "--espera", "3"]);
+        let base = ["servir", "--puerto", "0", "--transportista", carrier.at, "--articulos", "20"];
+        // Más ventas a la vez de las que se admiten: a unas se les dice que vuelvan, y las cuentas cuadran.
+        var some = base;
+        edit some.Append(["--ventas", "8"]);
+        var store = Start(servers[i], some);
+        var r = Run(loads[i], [store.at, "-c", "30", "-v", "5", "--articulos", "20"]);
+        test.Check(r.Code == 0 and r.Out.Contains("  201\n") and r.Out.Contains("  503\n") and r.Out.Contains("las cuentas cuadran"), "{r}");
+        // Se le pide que acabe: no deja nada apartado.
+        if ayuda.System() == "windows" {
+            edit store.talk.Stop();
+        } else {
+            AssertEq(ayuda.Ran(ayuda.Program("kill", ["-TERM", "{store.talk.Id()}"])).Code, 0);
+            let end = edit store.talk.End();
+            AssertEq(end, Ended(0, "Cerrado. Reservas sin acabar: 0\n", end.Err));
+        }
+        // El error de coordinación sembrado se ve desde fuera, y siempre: todos quieren lo mismo.
+        some = base;
+        edit some.Push("--sembrar-fallo");
+        store = Start(servers[i], some);
+        r = Run(loads[i], [store.at, "-c", "10", "-v", "3", "--articulos", "1", "--lectores", "0"]);
+        test.Check(r.Code == 4 and r.Out.Contains("  201\n"), "{r}");
+        edit store.talk.Stop();
+        edit carrier.talk.Stop();
+    }
+}
+
+@test(timeout: 300)
+fn TestTela() {
+    let tmp = test.TempDir();
+    AssertEq(ayuda.Both(Engines("tela/sencilla.n", tmp), []).Out, "el centro del borde de abajo está en 1.0028, 1.9285\n");
+    for engine in Engines("tela/main.n", tmp) {
+        let folder = "{tmp}/cuadros";
+        ayuda.MakeDir(folder);
+        for layout in ["filas", "columnas"] {
+            AssertEq(Run(engine, ["--puntos", layout, "--cortar", "200:10,7", "--cuadros", folder]), Ended(0, "paso 1000: 299 puntos, centro 0.9450, lo más bajo 1.9678\n10 cuadros guardados\n", ""));
+        }
+        AssertEq(test.Value(fs.ReadBytes("{folder}/001000.pgm")).Len(), 65551);
+        AssertEq(Run(engine, ["--dt", "0.2"]).Code, 4);
+        AssertEq(Run(engine, ["--maximo", "100"]).Code, 3);
+        AssertEq(Run(engine, ["--cortar", "5:3,3", "--cortar", "6:3,3"]).Code, 2);
+        AssertEq(Run(engine, ["--pasos", "100000000", "--tiempo", "100"]).Code, 5);
+        // Quien guarda los cuadros falla: el cálculo no se queda esperándolo.
+        ayuda.Remove(folder);
+        ayuda.MakeDir("{folder}/000100.pgm");
+        let r = Run(engine, ["--cuadros", folder]);
+        test.Check(r.Code == 1 and r.Out.StartsWith("paso 1000: ") and r.Err.Contains("000100.pgm"), "{r}");
+        ayuda.Remove(folder);
+    }
+}

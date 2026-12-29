@@ -1,0 +1,232 @@
+// Proyectos con `nexo.toml` y dependencias en carpetas de al lado: qué hace cada orden, qué dicen los errores y cuándo cambia `nexo.lock`. Las reglas del
+// lenguaje están en `contrato/`.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.fs;
+use std.test;
+
+fn Folder(name: view String) -> String {
+    let dir = test.TempDir();
+    ayuda.Lay(dir, ayuda.TextOf("paquetes", name));
+    return dir;
+}
+
+fn Nexo(dir: view String, args: view List<String>) -> Ended {
+    return ayuda.Said(dir, args);
+}
+
+fn Typed(dir: view String, input: view String) -> Ended {
+    var c = ayuda.Order(["repl"]);
+    ayuda.Within(edit c, dir);
+    edit c.Input(input.ToBytes());
+    return ayuda.Ran(c);
+}
+
+fn Manifest(name: view String, version: view String, root: view String, deps: view String) -> String {
+    return "[package]\nname = \"{name}\"\nversion = \"{version}\"\nroot = \"{root}\"\n\n[dependencies]\n{deps}";
+}
+
+fn Put(dir: view String, name: view String, content: view String) {
+    Drop(ayuda.Put(dir, name, content));
+}
+
+fn Read(dir: view String, name: view String) -> String {
+    return ayuda.Read("{dir}/{name}");
+}
+
+// Falla si no acaba con `code` o si entre lo que dice falta algo.
+fn Says(r: view Ended, code: view I64, parts: view List<String>) {
+    test.Check(r.Code == code, "{r}");
+    ayuda.Has("{r.Out}{r.Err}", parts);
+}
+
+fn TestCadaOrdenConoceElProyecto() {
+    let dir = Folder("tienda");
+    let shop = "{dir}/tienda";
+    AssertEq(Nexo(shop, ["run"]), Ended(0, "24.0 4.0 9 []\n", "nexo.lock: base 0.1.0: fijado\nnexo.lock: geometria 0.2.0: fijado\n"));
+    // Desde fuera, con argumentos, y desde una carpeta de dentro.
+    AssertEq(Nexo(dir, ["run", "tienda", "a", "b"]), Ended(0, "24.0 4.0 9 [a, b]\n", ""));
+    AssertEq(Nexo("{shop}/ejemplos", ["run"]).Out, "24.0 4.0 9 []\n");
+    // Otro programa de la carpeta usa el proyecto por su nombre.
+    AssertEq(Nexo(dir, ["run", "tienda/ejemplos/demo.n"]), Ended(0, "6.0\n", ""));
+    AssertEq(Nexo(shop, ["check"]), Ended(0, "sin errores\n", ""));
+    AssertEq(Nexo(dir, ["check", "tienda", "--json"]), Ended(0, "[]\n", ""));
+    Drop(ayuda.Good(shop, ["build"]));
+    AssertEq(ayuda.Ran(ayuda.Program(ayuda.Exe("{shop}/tienda"), [])).Out, "24.0 4.0 9 []\n");
+    AssertEq(Nexo(shop, ["fmt", "--check"]), Ended(0, "2 archivos, 0 sin formato\n", ""));
+    // Las pruebas de una dependencia son cosa suya.
+    Says(Nexo(shop, ["test"]), 0, ["bien   TestPrecio", "1 prueba: 1 bien"]);
+    Says(Nexo(dir, ["test"]), 0, ["geometria/src/formas.n\n  bien   formas.TestArea", "3 pruebas: 3 bien"]);
+    Says(Nexo(dir, ["test", "--doc"]), 0, ["2 pruebas: 2 bien"]);
+}
+
+fn TestLaConsolaVeLasDependencias() {
+    let dir = Folder("tienda");
+    let shop = "{dir}/tienda";
+    var r = Typed(shop, "use geo.Circulo;\nlet c = Circulo(2.0)\ngeo.Doble(c.Area())\ntienda.Precio(c)\nbase.Doble(1.0)\n:load ../geometria/src/formas.n\nCirculo(1.0).Area()\n");
+    test.Check(r.Code == 0 and r.Out == "c : Circulo\n24.0 : F64\n24.0 : F64\ncargado: ../geometria/src/formas.n\n3.0 : F64\n", "{r}");
+    ayuda.Has(r.Err, ["`base` no está entre las dependencias de `tienda`", "`base = {{ path = \"../base\" }}`"]);
+    r = Typed(shop, "geometria.Doble(1.0)\nuse color.Rojo;\n");
+    ayuda.Has(r.Err, ["en este proyecto se llama `geo`", "`mod color;`, y otro proyecto, en las dependencias"]);
+    Put(shop, "nexo.toml", "[package]\n");
+    Says(Typed(shop, "1\n"), 1, ["falta `name = "]);
+}
+
+fn TestUnProgramaSueltoSeDejaEnPaz() {
+    let dir = test.TempDir();
+    Put(dir, "a.n", "mod b;\n\nfn Main() {{\n    Print(b.Uno());\n}}\n");
+    Put(dir, "b.n", "pub fn Uno() -> I64 with unrestricted {{\n    return 1;\n}}\n");
+    // Puede haber un proyecto más arriba, pero no en las carpetas de estas pruebas.
+    AssertEq(Nexo(dir, ["run", "a.n"]), Ended(0, "1\n", ""));
+    test.Check(not fs.Exists("{dir}/nexo.lock"));
+    Says(Nexo(dir, ["run"]), 2, ["en esta carpeta no hay ningún nexo.toml"]);
+    Says(Nexo(dir, ["check", "."]), 2, ["en . no hay ningún nexo.toml"]);
+    // Sin dependencias no hay nada que fijar.
+    Put(dir, "nexo.toml", Manifest("suelto", "0.1.0", "a.n", ""));
+    AssertEq(Nexo(dir, ["run"]), Ended(0, "1\n", ""));
+    test.Check(not fs.Exists("{dir}/nexo.lock"));
+}
+
+// Un `nexo.lock` con las tablas mal puestas no vale, aunque dentro diga lo mismo: se señala, y no se toca (issue 74).
+fn TestNexoLockTieneSuFormaExacta() {
+    let shop = "{Folder("tienda")}/tienda";
+    Drop(Nexo(shop, ["check"]));
+    let good = Read(shop, "nexo.lock");
+    let parts = good.Split("[[package]]");
+    AssertEq(parts.Len(), 3);
+    var bad: List<String> = [];
+    var at: List<String> = [];
+    for h in ["[[packages]]", "[package]", "[[ui.package]]", "[[package.ui]]", "[[other]]", "[[Package]]"] {
+        edit bad.Push("{parts[0]}{h}{parts[1]}[[package]]{parts[2]}");
+        edit at.Push("nexo.lock:4:1");
+        edit bad.Push("{parts[0]}[[package]]{parts[1]}{h}{parts[2]}");
+        edit at.Push("nexo.lock:10:1");
+    }
+    edit bad.Push("{parts[0]}[[package]]{parts[1].Replace("name =", "nombre = 1\nname =")}[[package]]{parts[2]}");
+    edit at.Push("nexo.lock:5:1");
+    edit bad.Push(good.Replace("format = 1", "format = 1\notro = 2"));
+    edit at.Push("nexo.lock:3:1");
+    edit bad.Push("{good}\n[[package]]{parts[2]}");
+    edit at.Push("nexo.lock:");
+    for i in 0..<bad.Len() {
+        Put(shop, "nexo.lock", bad[i]);
+        for order in [["lock", "--check"], ["check"], ["run"]] {
+            let r = Nexo(shop, order);
+            test.Check(r.Code == 1 and r.Out.IsEmpty(), "{order} {r}\n{bad[i]}");
+            ayuda.Has(r.Err, ["este archivo no lo escribió Nexo", at[i]]);
+        }
+        AssertEq(Read(shop, "nexo.lock"), bad[i]);
+    }
+    // `nexo lock` lo vuelve a hacer.
+    AssertEq(Nexo(shop, ["lock"]).Code, 0);
+    AssertEq(Read(shop, "nexo.lock"), good);
+}
+
+fn TestNexoLockCambiaSoloSiSePide() {
+    let dir = Folder("tienda");
+    let shop = "{dir}/tienda";
+    Drop(Nexo(shop, ["check"]));
+    let first = Read(shop, "nexo.lock");
+    ayuda.Has(first, ["name = \"base\"\nversion = \"0.1.0\"\npath = \"../base\"\nchecksum = \"sha256:", "name = \"geometria\"\nversion = \"0.2.0\"\npath = \"../geometria\"\n"]);
+    test.Check(first.EndsWith("dependencies = [\"base\"]\n"), first);
+    AssertEq(Nexo(shop, ["lock", "--check"]), Ended(0, "todo está como en nexo.lock\n", ""));
+
+    // Cambiar el código con la misma versión no molesta al trabajar, y se puede preguntar.
+    let code = Read(dir, "base/base.n");
+    Put(dir, "base/base.n", code.Replace("x * 2.0", "x + x"));
+    AssertEq(Nexo(shop, ["check"]), Ended(0, "sin errores\n", ""));
+    AssertEq(Read(shop, "nexo.lock"), first);
+    AssertEq(Nexo(shop, ["lock", "--check"]), Ended(1, "base 0.1.0: su código ha cambiado\n", ""));
+    // Los saltos de línea de Windows no son un cambio.
+    Put(dir, "base/base.n", code.Replace("\n", "\r\n"));
+    AssertEq(Nexo(shop, ["lock", "--check"]).Code, 0);
+
+    // Una versión nueva se acepta a mano.
+    Put(dir, "base/nexo.toml", Manifest("base", "0.2.0", "base.n", ""));
+    var r = Nexo(shop, ["run"]);
+    test.Check(r.Code == 1 and r.Out.IsEmpty(), "{r}");
+    ayuda.Has(r.Err, ["error[NX-E1311]: `base` está fijado en la 0.1.0 y en ../base está la 0.2.0\n  --> nexo.lock:6:11", "ejecuta `nexo lock`"]);
+    AssertEq(Nexo(shop, ["check", "--json"]).Out.Split("NX-E1311").Len(), 2);
+    AssertEq(Nexo(shop, ["lock", "--check"]), Ended(1, "base: fijada la 0.1.0 y está la 0.2.0\n", ""));
+    AssertEq(Nexo(shop, ["lock"]), Ended(0, "base: de la 0.1.0 a la 0.2.0\n", ""));
+    AssertEq(Nexo(shop, ["run"]).Code, 0);
+
+    // Lo que se quita del manifiesto se quita solo; lo demás conserva su huella.
+    let before = Read(shop, "nexo.lock");
+    Put(dir, "extra/nexo.toml", Manifest("extra", "0.1.0", "extra.n", ""));
+    Put(dir, "extra/extra.n", "");
+    let geo = "geo = {{ path = \"../geometria\" }}\n";
+    Put(shop, "nexo.toml", Manifest("tienda", "1.0.0", "main.n", "{geo}extra = {{ path = \"../extra\" }}\n"));
+    AssertEq(Nexo(shop, ["check"]).Err, "nexo.lock: extra 0.1.0: fijado\n");
+    Put(shop, "nexo.toml", Manifest("tienda", "1.0.0", "main.n", geo));
+    AssertEq(Nexo(shop, ["check"]).Err, "nexo.lock: extra 0.1.0: ya no se usa\n");
+    AssertEq(Read(shop, "nexo.lock"), before);
+
+    // Un archivo estropeado se dice, y se rehace si se pide.
+    Put(shop, "nexo.lock", "<<<<<<< HEAD\nformat = 1\n");
+    r = Nexo(shop, ["check"]);
+    test.Check(r.Code == 1, "{r}");
+    ayuda.Has(r.Err, ["nexo.lock:1:1", "`nexo lock`"]);
+    AssertEq(Nexo(shop, ["lock"]).Code, 0);
+    AssertEq(Read(shop, "nexo.lock"), before);
+}
+
+// Cada caso se llama `línea:columna lo que dice`.
+fn TestLosErroresDelManifiestoDicenQueEscribir() {
+    let dir = test.TempDir();
+    Put(dir, "main.n", "fn Main() {{\n}}\n");
+    Put(dir, "x/nada.txt", "");
+    Put(dir, "x/y/nexo.toml", "[package]\nname = 1\n");
+    let cases = ayuda.Cases("paquetes_mal");
+    for c in cases {
+        let at = c.Name.IndexOf(" ").Or(0);
+        Put(dir, "nexo.toml", c.Text);
+        let r = Nexo(dir, ["check"]);
+        test.Check(r.Code == 1, "{c.Text}\n{r}");
+        ayuda.Has(r.Err, ["--> nexo.toml:{c.Name.SliceBytes(0, at).Or("")}\n", c.Name.SliceBytes(at + 1, c.Name.ByteLen()).Or("")]);
+        // Igual si se da el archivo.
+        AssertEq(Nexo(dir, ["check", "main.n"]).Err, r.Err);
+    }
+    AssertEq(cases.Len(), 18);
+    // El error de una dependencia se señala en su archivo.
+    Put(dir, "nexo.toml", Manifest("p", "0.1.0", "main.n", "a = {{ path = \"x/y\" }}\n"));
+    ayuda.Has(Nexo(dir, ["check", "--json"]).Out.Replace("//", "/"), ["\"file\":\"x/y/nexo.toml\",\"line\":2"]);
+}
+
+fn TestCambiarNombresSeQuedaEnLosPaquetesQueSeDan() {
+    let dir = Folder("nombres");
+    let lib = Read(dir, "lib/lib.n");
+    var r = Nexo(dir, ["fmt", "app", "--fix-names"]);
+    test.Check(r.Code == 0 and r.Out.Contains("`doble` ahora es `Doble`") and not r.Out.Contains("sumar"), "{r}");
+    AssertEq(Read(dir, "lib/lib.n"), lib);
+    ayuda.Has(Read(dir, "app/main.n"), ["return lib.sumar("]);
+    // Con las dos carpetas cambian las dos.
+    Says(Nexo(dir, ["fmt", ".", "--fix-names"]), 0, ["`sumar` ahora es `Sumar`, en 2 sitios"]);
+    AssertEq(Nexo(dir, ["run", "app"]).Out, "4\n");
+}
+
+// El ejemplo de la guía es el de `ejemplos/paquetes`, y hace lo que dice.
+fn TestElEjemploDeLaGuia() {
+    let guide = ayuda.Read(ayuda.Here("GUIA.md"));
+    let dir = test.TempDir();
+    for f in ["dinero/nexo.toml", "dinero/dinero.n", "dinero/moneda.n", "recibo/nexo.toml", "recibo/main.n", "recibo/nexo.lock"] {
+        let content = ayuda.Read(ayuda.Here("ejemplos/paquetes/{f}"));
+        if f.EndsWith("toml") or f == "recibo/main.n" {
+            test.Check(guide.Contains("```\n{content}```"), "la guía no enseña {f}");
+        }
+        Put(dir, f, content);
+    }
+    AssertEq(Nexo(dir, ["run", "recibo"]), Ended(0, "Total: 16,04 €\n", ""));
+    for order in [["lock", "recibo", "--check"], ["test"], ["fmt", ".", "--check"]] {
+        Drop(ayuda.Good(dir, order));
+    }
+    ayuda.Has(guide, ["$ nexo doc dinero.De\n{ayuda.Good("{dir}/recibo", ["doc", "dinero.De"])}```"]);
+}
+
+fn TestUnaDependenciaPuedeTraerSuC() {
+    let dir = Folder("con c");
+    let r = Nexo(dir, ["run", "app"]);
+    test.Check(r.Code == 0 and r.Out == "5\n", "{r}");
+    Put(dir, "sumas/nativo.c", "#include <stdint.h>\nint32_t sumar(int32_t a, int32_t b) {{ return b + a; }}\n");
+    AssertEq(Nexo(dir, ["lock", "app", "--check"]).Out, "sumas 0.1.0: su código ha cambiado\n");
+}

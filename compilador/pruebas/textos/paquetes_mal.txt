@@ -1,0 +1,94 @@
+=== 1:1 falta la tabla `[package]`
+
+=== 1:1 falta `root = "main.n"`
+[package]
+name = "p"
+version = "0.1.0"
+=== 2:8 `mi_app`
+[package]
+name = "mi-app"
+version = "0.1.0"
+root = "main.n"
+=== 2:8 ya significa algo
+[package]
+name = "std"
+version = "0.1.0"
+root = "main.n"
+=== 3:11 son tres números
+[package]
+name = "p"
+version = "1.0"
+root = "main.n"
+=== 4:8 de esta carpeta
+[package]
+name = "p"
+version = "0.1.0"
+root = "../main.n"
+=== 4:8 no existe el archivo principal, otro.n
+[package]
+name = "p"
+version = "0.1.0"
+root = "otro.n"
+=== 2:8 un texto va entre comillas: "p"
+[package]
+name = p
+=== 2:1 `[package]` no lleva `nombre`
+[package]
+nombre = "p"
+=== 1:1 va dentro de `[package]`
+name = "p"
+=== 5:1 no existe la tabla `dependences`
+[package]
+name = "p"
+version = "0.1.0"
+root = "main.n"
+[dependences]
+=== 6:5 falta decir en qué carpeta está `a`
+[package]
+name = "p"
+version = "0.1.0"
+root = "main.n"
+[dependencies]
+a = "1.0.0"
+=== 6:7 una dependencia no lleva `git`
+[package]
+name = "p"
+version = "0.1.0"
+root = "main.n"
+[dependencies]
+a = { git = "x" }
+=== 6:17 en una ruta usa `/`
+[package]
+name = "p"
+version = "0.1.0"
+root = "main.n"
+[dependencies]
+a = { path = "..\x" }
+=== 6:8 no existe la carpeta de `a`: falta
+[package]
+name = "p"
+version = "0.1.0"
+root = "main.n"
+[dependencies.a]
+path = "falta"
+=== 6:14 no un archivo
+[package]
+name = "p"
+version = "0.1.0"
+root = "main.n"
+[dependencies]
+a = { path = "main.n" }
+=== 6:14 en x no hay ningún `nexo.toml`
+[package]
+name = "p"
+version = "0.1.0"
+root = "main.n"
+[dependencies]
+a = { path = "x" }
+=== 6:1 un paquete no depende de sí mismo
+[package]
+name = "p"
+version = "0.1.0"
+root = "main.n"
+[dependencies]
+a = { path = "." }

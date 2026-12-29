@@ -1,0 +1,32 @@
+=== bien 1
+while at < s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }
+=== mal 2
+while s.ByteAt(at) != 90 and at < s.ByteLen() { at += 1; }
+=== mal 3
+while at <= s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }
+=== mal 4
+while at < s.ByteLen() { at += 1; n += I64(s.ByteAt(at)); }
+=== mal 5
+while at < s.ByteLen() + 1 { n += I64(s.ByteAt(at)); at += 1; }
+=== mal 6
+at = -1; while at < s.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }
+=== mal 7
+while at < s.ByteLen() { n += I64(s.ByteAt(at)); at -= 1; }
+=== mal 8
+at = 3; while at < s.ByteLen() { n += I64(s.ByteAt(at)); at = at.WrappingAdd(9223372036854775807); }
+=== mal 9
+while at < s.ByteLen() { n += I64(s.ByteAt(at)); at = at + 9223372036854775807; }
+=== mal 10
+while at < s.ByteLen() { Mueve(edit at); n += I64(s.ByteAt(at)); }
+=== mal 11
+while at < otro.ByteLen() { n += I64(s.ByteAt(at)); at += 1; }
+=== mal 12
+while at < s.ByteLen() or n == 1 { n += I64(s.ByteAt(at)); at += 1; if at == s.ByteLen() { n = 1; } }
+=== mal 13
+if at < s.ByteLen() { at = s.ByteLen(); } n += I64(s.ByteAt(at));
+=== mal 14
+var sigue = fn [edit at]() { at += 9; }; if s.ByteLen() > 0 { edit sigue(); } Drop(sigue); n += I64(s.ByteAt(at));
+=== mal 15
+for i in 0..<s.ByteLen() { s = s.SliceBytes(0, 2).Or(""); n += I64(s.ByteAt(i)); }
+=== mal 16
+at = 2; while at < s.ByteLen() { Acorta(edit s); n += I64(s.ByteAt(at)); at += 1; }

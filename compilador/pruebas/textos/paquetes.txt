@@ -1,0 +1,175 @@
+=== tienda
+-- base/nexo.toml
+[package]
+name = "base"
+version = "0.1.0"
+root = "base.n"
+
+[dependencies]
+-- base/base.n
+pub trait Medible {
+    fn Medir(self: view) -> F64;
+}
+
+pub fn Doble(x: view F64) -> F64 with unrestricted {
+    return x * 2.0;
+}
+
+fn TestDoble() {
+    AssertEq(Doble(1.0), 2.0);
+}
+-- geometria/nexo.toml
+[package]
+name = "geometria"
+version = "0.2.0"
+root = "src/geometria.n"
+
+[dependencies]
+base = { path = "../base" }
+-- geometria/src/geometria.n
+// Formas planas.
+//
+// ```nexo
+// use geometria.Circulo;
+//
+// fn Main() {
+//     Print(Circulo(1.0).Area());
+// }
+// ```
+// ```salida
+// 3.0
+// ```
+
+pub mod formas;
+
+pub use base.Doble;
+pub use package.formas.Circulo;
+-- geometria/src/formas.n
+use base.Medible;
+
+pub struct Circulo {
+    pub radio: F64;
+}
+
+extend Circulo {
+    pub fn Area(self: view) -> F64 with unrestricted {
+        return 3.0 * self.radio * self.radio;
+    }
+}
+
+impl Medible for Circulo {
+    fn Medir(self: view) -> F64 {
+        return self.Area();
+    }
+}
+
+extend I64 {
+    pub fn Cuadrado(self: view) -> I64 with unrestricted {
+        return self * self;
+    }
+}
+
+fn TestArea() {
+    AssertEq(Circulo(2.0).Area(), 12.0);
+}
+-- tienda/nexo.toml
+[package]
+name = "tienda"
+version = "1.0.0"
+root = "main.n"
+
+[dependencies]
+geo = { path = "../geometria", version = "0.2.0" }
+-- tienda/main.n
+use geo.Circulo;
+use extension geo.formas.I64;
+use std.cli;
+
+pub fn Precio(c: view Circulo) -> F64 with unrestricted {
+    return c.Area() * 2.0;
+}
+
+fn Main() {
+    Print("{Precio(Circulo(2.0))} {geo.Doble(2.0)} {3.Cuadrado()} {cli.Args()}");
+}
+
+fn TestPrecio() {
+    AssertEq(Precio(Circulo(1.0)), 6.0);
+}
+-- tienda/ejemplos/demo.n
+use geo;
+use tienda;
+
+fn Main() {
+    Print(tienda.Precio(geo.Circulo(1.0)));
+}
+-- tienda/LEEME.md
+```nexo
+use tienda;
+
+fn Main() {
+    Print(tienda.Precio(geo.Circulo(1.0)));
+}
+```
+```salida
+6.0
+```
+=== nombres
+-- lib/nexo.toml
+[package]
+name = "lib"
+version = "0.1.0"
+root = "lib.n"
+
+[dependencies]
+-- lib/lib.n
+pub fn sumar(a: view I64, b: view I64) -> I64 with unrestricted {
+    return a + b;
+}
+-- app/nexo.toml
+[package]
+name = "app"
+version = "0.1.0"
+root = "main.n"
+
+[dependencies]
+lib = { path = "../lib" }
+-- app/main.n
+fn doble(app: view I64) -> I64 {
+    return lib.sumar(app, app);
+}
+
+fn Main() {
+    Print(doble(2));
+}
+=== con c
+-- sumas/nexo.toml
+[package]
+name = "sumas"
+version = "0.1.0"
+root = "sumas.n"
+
+[dependencies]
+-- sumas/sumas.n
+@link("nativo.c") unsafe mod nativo;
+
+pub fn Sumar(a: view I32, b: view I32) -> I32 with unrestricted {
+    return nativo.Sumar(a, b);
+}
+-- sumas/nativo.n
+@extern("sumar") pub fn Sumar(a: view I32, b: view I32) -> I32 with unrestricted;
+-- sumas/nativo.c
+#include <stdint.h>
+int32_t sumar(int32_t a, int32_t b) { return a + b; }
+-- app/nexo.toml
+[package]
+name = "app"
+version = "0.1.0"
+root = "main.n"
+
+[dependencies]
+sumas = { path = "../sumas" }
+-- app/main.n
+fn Main() {
+    Print(sumas.Sumar(2, 3));
+}

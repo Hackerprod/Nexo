@@ -1,0 +1,426 @@
+// Las órdenes de `nexo` tal como se escriben: qué hacen, qué dicen y con qué código acaban. Casos que encontraron otros usándolo.
+use package.ayuda;
+use package.ayuda.Ended;
+use package.generadores.letras;
+use std.atomic;
+use std.fs;
+use std.test;
+use std.text;
+
+fn Nexo(dir: view String, args: view List<String>) -> Ended {
+    return ayuda.Said(dir, args);
+}
+
+fn Put(dir: view String, name: view String, content: view String) {
+    Drop(ayuda.Put(dir, name, content));
+}
+
+fn Text(name: view String) -> String {
+    return ayuda.TextOf("ordenes", name);
+}
+
+// Una carpeta nueva con los archivos de ese texto.
+fn Folder(name: view String) -> String {
+    let dir = test.TempDir();
+    ayuda.Lay(dir, Text(name));
+    return dir;
+}
+
+fn Exe(path: view String, args: view List<String>) -> Ended {
+    return ayuda.Ran(ayuda.Program(path, args));
+}
+
+// Lo que da `sh` en esa carpeta; `$0` es `nexo`.
+fn Shell(dir: view String, line: view String) -> Ended {
+    var c = ayuda.Program("sh", ["-c", line, ayuda.Nexo()]);
+    ayuda.Within(edit c, dir);
+    return ayuda.Ran(c);
+}
+
+fn OnLinux() -> Bool {
+    return ayuda.System() == "linux";
+}
+
+fn TestCadaOrdenSeExplica() {
+    let dir = test.TempDir();
+    for x in [["build", "--cc", "--emit-c", "--no-hot"], ["check", "--costs", "--trust", "--json"], ["run", "--no-hot", "--json", "ejecuta"], ["test", "--timeout", "--filter", "--doc"]] {
+        let r = Nexo(dir, [x[0], "--help"]);
+        test.Check(r.Code == 0 and r.Err.IsEmpty(), "{r}");
+        ayuda.Has(r.Out, x[1..<x.Len()].ToList());
+        // Lo de las demás no va.
+        AssertEq(r.Out.Lines().Filter(fn(l: view) { return l.StartsWith("  nexo "); }).Len(), 1);
+        AssertEq(Nexo(dir, [x[0], "-h"]), r);
+        AssertEq(Nexo(dir, ["help", x[0]]), r);
+    }
+    AssertEq(ayuda.Listed(dir).Len(), 0);
+    ayuda.Has(Nexo(dir, ["--help"]).Out, ["nexo repl"]);
+    AssertEq(Nexo(dir, ["build", "--ayuda"]).Code, 2);
+    AssertEq(Nexo(dir, ["help", "nada"]).Code, 2);
+    // Detrás del programa es suya.
+    Put(dir, "a.n", "use std.cli;\nfn Main() {{ Print(cli.Args()); }}\n");
+    AssertEq(Nexo(dir, ["run", "a.n", "--help"]).Out, "[--help]\n");
+    AssertEq(Nexo(dir, ["run", "a.n", "--", "-h"]).Out, "[-h]\n");
+}
+
+fn TestUnProyectoSeEjecutaConArgumentosYSinRuta() {
+    let dir = test.TempDir();
+    Put(dir, "p/nexo.toml", "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nroot = \"src/app.n\"\n");
+    Put(dir, "p/src/app.n", "use std.cli;\nfn Main() {{ Print(cli.Args()); }}\n");
+    let cases = [["[hola]", "--", "hola"], ["[-x, --]", "--", "-x", "--"], ["[]", "--"], ["[]"], ["[hola]", ".", "--", "hola"], ["[hola]", ".", "hola"], ["[-x]", "src/app.n", "--", "-x"]];
+    for hot in [true, false] {
+        for c in cases {
+            var args = if hot then ["run"] else ["run", "--no-hot"];
+            edit args.Append(c[1..<c.Len()]);
+            AssertEq(Nexo("{dir}/p", args), Ended(0, "{c[0]}\n", ""));
+        }
+    }
+    var r = Nexo(dir, ["run", "--", "hola"]);
+    test.Check(r.Code == 2 and r.Err.Contains("no hay ningún nexo.toml"), "{r}");
+    r = Nexo("{dir}/p", ["run", "--nada"]);
+    test.Check(r.Code == 2 and r.Err.Contains("opción desconocida: --nada"), "{r}");
+}
+
+// Un compilador de C que no va no es un fallo de Nexo.
+fn TestUnCompiladorDeCRotoNoSeAchacaANexo() {
+    if ayuda.System() == "windows" {
+        return;
+    }
+    let dir = test.TempDir();
+    Put(dir, "main.n", "fn Main() {{ Print(42); }}\n");
+    Put(dir, "cc-malo", "#!/bin/sh\nexec cc \"$@\" -include falta_esta_cabecera.h\n");
+    Put(dir, "cc-escogido", "#!/bin/sh\ncase \"$*\" in *programa.c*|*parte*) echo 'no me gusta' >&2; exit 1;; esac\nexec cc \"$@\"\n");
+    AssertEq(Shell(dir, "chmod 755 cc-malo cc-escogido").Code, 0);
+    let build = ["build", "--no-hot", "main.n", "-o", "x", "--cc"];
+    // En un `.c` y en varios.
+    for parts in [false, true] {
+        var args = build;
+        edit args.Push("{dir}/cc-malo");
+        if parts {
+            edit args.Push("--debug");
+        }
+        var c = ayuda.Order(args);
+        ayuda.Within(edit c, dir);
+        if parts {
+            edit c.Env("NEXO_UNIT", "1");
+        }
+        let r = ayuda.Ran(c);
+        test.Check(r.Code == 2 and not r.Err.Contains("error de Nexo"), "{r}");
+        ayuda.Has(r.Err, ["falta_esta_cabecera.h", "no es por el código de Nexo", "El código está en"]);
+    }
+    var args = build;
+    edit args.Push("{dir}/cc-escogido");
+    let r = Nexo(dir, args);
+    test.Check(r.Code == 2, "{r}");
+    ayuda.Has(r.Err, ["no me gusta", "Lo más probable es un error de Nexo"]);
+}
+
+// `--stack`: un programa pequeño cabe donde hay poco sitio, y agotar la pila se dice igual.
+@test(timeout: 120)
+fn TestLaPilaPuedeSerMasPequena() {
+    let dir = test.TempDir();
+    Put(dir, "main.n", Text("pila"));
+    let exe = "{dir}/x.exe";
+    for size in ["512K", "16"] {
+        for more in ["--debug", "--no-hot"] {
+            Drop(ayuda.Good(dir, ["build", "main.n", "-o", "x.exe", "--stack", size, more]));
+            AssertEq(Exe(exe, []), Ended(0, "100 1.5 []\n", ""));
+            let r = Exe(exe, ["mucho"]);
+            test.Check(r.Code == 101 and r.Err.Contains("se agotó la pila de llamadas"), "{size} {r}");
+        }
+        if OnLinux() {
+            AssertEq(Shell(dir, "ulimit -v 65536; ./x.exe").Out, "100 1.5 []\n");
+        }
+    }
+    for bad in ["0", "1K", "abc", "-5", "99999999999999999999", "20G", "", "ñ"] {
+        AssertEq("{bad} {Nexo(dir, ["build", "main.n", "--stack", bad]).Code}", "{bad} 2");
+    }
+    AssertEq(Nexo(dir, ["build", "main.n", "--stack"]).Code, 2);
+    test.Check(Nexo(dir, ["build", "main.n", "--stack", "16", "--emit-c"]).Out.StartsWith("#define NX_STACK_BYTES 16777216\n"));
+}
+
+// `--cpu`: el de este equipo sirve, y uno que no existe se dice sin culpar a Nexo.
+fn TestSePuedeElegirElProcesador() {
+    let dir = test.TempDir();
+    Put(dir, "main.n", Text("procesador"));
+    if ayuda.System() != "windows" {
+        Drop(ayuda.Good(dir, ["build", "main.n", "-o", "x.exe", "--cpu", "native"]));
+        AssertEq(Exe("{dir}/x.exe", []), Nexo(dir, ["run", "--no-hot", "main.n"]));
+    }
+    let r = Nexo(dir, ["build", "main.n", "-o", "x.exe", "--cpu", "no-existe"]);
+    test.Check(r.Code == 2 and not r.Err.Contains("error de Nexo"), "{r}");
+    for bad in ["-O0", "a b", "", "x;y"] {
+        AssertEq("{bad} {Nexo(dir, ["build", "main.n", "--cpu", bad]).Code}", "{bad} 2");
+    }
+}
+
+// `@test` vale en una prueba que recibe algo preparado, y sus límites se cumplen.
+fn TestUnaPruebaPreparadaPuedeTenerSusLimites() {
+    let dir = Folder("límites");
+    AssertEq(Nexo(dir, ["check", "bien.n"]).Code, 0);
+    var r = Nexo(dir, ["test", "bien.n"]);
+    test.Check(r.Code == 0 and r.Out.Contains("3 pruebas: 3 bien"), "{r}");
+    r = Nexo(dir, ["test", "lenta.n"]);
+    test.Check(r.Code == 1 and r.Out.Contains("FALLA"), "{r}");
+    r = Nexo(dir, ["check", "mal.n"]);
+    test.Check(r.Code == 1 and r.Err.Contains("NX-E0002") and r.Err.Contains("test.Fixture"), "{r}");
+    r = Nexo(dir, ["test", "nombres.n"]);
+    test.Check(r.Code == 0 and r.Out.Contains("2 pruebas: 2 bien"), "{r}");
+    r = Nexo(dir, ["test", "ninguna.n"]);
+    test.Check(r.Code == 2 and r.Err.Contains("`Testar` no lo son") and r.Err.Contains("test.Fixture"), "{r}");
+}
+
+fn Wide(n: view I64) -> String {
+    return "pub fn Ancho() -> I64 with no_alloc, no_io, no_block, no_suspend {{ return {n}; }}\n";
+}
+
+// Cambiar de carpeta una dependencia no tapa que su código sea otro.
+fn TestUnPaqueteMudadoConOtroCodigoDiceLasDosCosas() {
+    let dir = Folder("ui");
+    let app = "{dir}/app";
+    AssertEq(Nexo(app, ["lock"]).Code, 0);
+    let first = ayuda.Read("{app}/nexo.lock");
+    ayuda.CopyAll("{dir}/ui", "{dir}/otra/ui");
+    Put(app, "nexo.toml", ayuda.Read("{app}/nexo.toml").Replace("../ui", "../otra/ui"));
+    AssertEq(Nexo(app, ["lock", "--check"]), Ended(1, "ui 0.1.0: fijado en ../ui y está en ../otra/ui\n", ""));
+    Put(dir, "otra/ui/ui.n", Wide(21));
+    AssertEq(Nexo(app, ["lock", "--check"]), Ended(1, "ui 0.1.0: fijado en ../ui y está en ../otra/ui; su código ha cambiado\n", ""));
+    AssertEq(ayuda.Read("{app}/nexo.lock"), first);
+    AssertEq(Nexo(app, ["lock"]), Ended(0, "ui 0.1.0: ahora en ../otra/ui; su código ha cambiado\n", ""));
+    AssertEq(Nexo(app, ["lock", "--check"]).Code, 0);
+    Put(dir, "otra/ui/ui.n", Wide(22));
+    AssertEq(Nexo(app, ["lock"]).Out, "ui 0.1.0: su código ha cambiado\n");
+}
+
+// Una orden sin sitio para escribir ni un byte: así falla también para el administrador.
+fn Full(app: view String, args: view String) -> Ended {
+    return Shell(app, "trap '' XFSZ; ulimit -f 0; exec \"$0\" {args}");
+}
+
+// `nexo lock` que no puede escribir falla, y no estropea lo que había.
+fn TestNexoLockQueNoPuedeEscribirFalla() {
+    if ayuda.System() == "windows" {
+        return;
+    }
+    let dir = Folder("ui");
+    let app = "{dir}/app";
+    let lock = "{app}/nexo.lock";
+    var r = Full(app, "lock");
+    test.Check(r.Code == 1 and r.Out.IsEmpty() and r.Err.StartsWith("error: no puedo escribir nexo.lock"), "{r}");
+    test.Check(not fs.Exists(lock));
+    AssertEq(Nexo(app, ["lock"]).Code, 0);
+    let first = ayuda.Read(lock);
+    // Ya estaba como debe.
+    AssertEq(Full(app, "lock"), Ended(0, "todo está como en nexo.lock\n", ""));
+    Put(dir, "ui/ui.n", Wide(21));
+    r = Full(app, "lock");
+    test.Check(r.Code == 1 and r.Out.IsEmpty() and r.Err.StartsWith("error: no puedo escribir nexo.lock"), "{r}");
+    AssertEq(ayuda.Read(lock), first);
+    // No deja archivos a medias.
+    AssertEq(ayuda.Listed(app).Len(), 3);
+    // Una orden que solo lo usa avisa y sigue.
+    ayuda.Remove(lock);
+    r = Full(app, "run");
+    test.Check(r.Code == 0 and r.Out == "21\n" and r.Err.StartsWith("aviso: no puedo escribir nexo.lock"), "{r}");
+}
+
+// Un trozo guardado no guarda el texto grande del que sale: aquí serían más de 5 GB, y hay 1.
+fn TestLosTextosPequenosNoGuardanLosGrandes() {
+    if not OnLinux() {
+        return;
+    }
+    let dir = test.TempDir();
+    Put(dir, "main.n", Text("retener"));
+    Drop(ayuda.Good(dir, ["build", "--no-hot", "main.n", "-o", "x", "--stack", "16"]));
+    AssertEq(Shell(dir, "ulimit -v 1000000; ./x"), Ended(0, "bien\n", ""));
+}
+
+// Qué textos comparten la memoria de otro es lo que dice la guía. Se mira por dentro, en el C de una copia: ninguna función lo dice (issue 44).
+fn TestLosTextosCompartenLoQueDiceLaGuia() {
+    if ayuda.System() == "windows" {
+        return;
+    }
+    let dir = test.TempDir();
+    Put(dir, "main.n", Text("compartir"));
+    Drop(ayuda.Good(dir, ["build", "--no-hot", "--emit-c", "main.n", "-o", "x.c"]));
+    var found = 0;
+    var out: List<String> = [];
+    for l in ayuda.Read("{dir}/x.c").Split("\n") {
+        if l.Contains("_Mira(") and l.EndsWith("){{") {
+            found += 1;
+            edit out.Push("{l}{Text("sonda")}");
+        } else {
+            edit out.Push(l);
+        }
+    }
+    AssertEq(found, 1);
+    Put(dir, "x.c", text.Join(out, "\n"));
+    let made = Shell(dir, "cc -std=gnu11 -w -O1 -fno-strict-aliasing -ffp-contract=off -pthread x.c -o x -lm -ldl");
+    test.Check(made.Code == 0, "{made}");
+    let r = Exe("{dir}/x", []);
+    test.Check(r.Code == 0 and r.Err.Lines().Len() == 20, "{r}");
+    for line in r.Err.Lines() {
+        let words = line.Words();
+        let want = words[0];
+        let got = words[words.Len() - 1];
+        test.Check(want == got or (want == "propio" and got == "justo"), line);
+    }
+}
+
+// Con un límite de memoria `nexo` pide menos pila, y si ni así puede empezar lo dice, sin que se note en lo que no compila nada (issue 67).
+fn TestEmpiezaConPocoSitio() {
+    if not OnLinux() {
+        return;
+    }
+    let dir = Folder("poco sitio");
+    let tight = fn [copy dir](limit: view I64, args: view String) -> Ended {
+        return Shell(dir, "ulimit -v {limit}; exec \"$0\" {args}");
+    };
+    for limit in [600000, 1048576, 1572864] {
+        ayuda.Remove("{dir}/nexo.lock");
+        let r = tight(limit, "lock --check");
+        test.Check(r.Code == 1 and r.Err.IsEmpty(), "{limit}: {r}");
+        AssertEq(tight(limit, "lock").Code, 0);
+        AssertEq(tight(limit, "lock --check"), Ended(0, "todo está como en nexo.lock\n", ""));
+        AssertEq(tight(limit, "run"), Ended(0, "1\n", ""));
+        AssertEq(tight(limit, "run --no-hot"), Ended(0, "1\n", ""));
+    }
+    AssertEq(tight(60000, "--version"), Nexo(dir, ["--version"]));
+    AssertEq(tight(60000, "help check").Code, 0);
+    let r = tight(60000, "lock --check");
+    test.Check((r.Code == 0 and r.Err.IsEmpty()) or (r.Code == 2 and r.Out.IsEmpty() and r.Err.StartsWith("error: no queda memoria para empezar")), "{r}");
+}
+
+// `TryReserve` con un límite de verdad: da el error, no pierde nada, y el programa sigue (issue 70).
+fn TestUnaListaQueNoCabeEsUnError() {
+    if not OnLinux() {
+        return;
+    }
+    let dir = test.TempDir();
+    Put(dir, "main.n", Text("sin sitio"));
+    Drop(ayuda.Good(dir, ["build", "--no-hot", "main.n", "-o", "x", "--stack", "8"]));
+    AssertEq(Shell(dir, "ulimit -v 49152; ./x"), Ended(0, "Err(-9901) [1, 2, 3] true\nErr(-9901) una pieza con un nombre largo\nOk(()) true\n[1, 2, 3, 4]\n", ""));
+    test.Check(Nexo(dir, ["run", "main.n"]).Out.StartsWith("Ok(()) [1, 2, 3] false\n"));
+}
+
+// De qué código salió, sin que importe desde dónde se pregunta (issue 72).
+fn TestLaRevisionVaDentro() {
+    let dir = test.TempDir();
+    let short = Nexo(dir, ["version"]);
+    test.Check(short.Code == 0 and short.Err.IsEmpty() and short.Out.StartsWith("nexo ") and short.Out.Split(".").Len() == 3, "{short}");
+    AssertEq(Nexo(dir, ["--version"]), short);
+    let r = Nexo(dir, ["version", "--verbose"]);
+    let lines = r.Out.Lines();
+    test.Check(r.Code == 0 and lines.Len() == 3 and "{lines[0]}\n" == short.Out and lines[1].StartsWith("revisión: "), "{r}");
+    let revision = lines[1].RemovePrefix("revisión: ");
+    test.Check(["cambios sin guardar: no", "cambios sin guardar: sí", "cambios sin guardar: no se sabe"].Contains(lines[2]), "{r}");
+    let j = Nexo(dir, ["version", "--json"]);
+    ayuda.Has(j.Out, [if revision == "desconocida" then "\"revision\":null" else "\"revision\":\"{revision}\""]);
+    AssertEq(Nexo(dir, ["version", "--otra"]).Code, 2);
+}
+
+// El mismo código en dos carpetas da el mismo C y el mismo ejecutable, aunque se pida con la ruta entera, y un fallo dice su sitio (issue 64).
+fn TestSeConstruyeIgualEnCualquierCarpeta() {
+    let tmp = test.TempDir();
+    var made: List<String> = [];
+    var exes: List<Bytes> = [];
+    for name in ["raiz_uno", "raiz ñ dos"] {
+        let dir = "{tmp}/{name}";
+        ayuda.Lay(dir, Text("mismo"));
+        let map = "{dir}=codigo";
+        let build = ["build", "{dir}/app/main.n", "--map-path", map];
+        for more in [["--emit-c", "-o", "x.c"], ["--no-hot", "-o", "x.exe"]] {
+            var args = build;
+            edit args.Append(more);
+            Drop(ayuda.Good(dir, args));
+        }
+        let code = ayuda.Read("{dir}/x.c");
+        ayuda.Has(code, ["\"codigo/app/main.n\"", "\"codigo/ui/ui.n\""]);
+        test.Check(not code.Contains(name));
+        let bytes = test.Value(fs.ReadBytes("{dir}/x.exe"));
+        test.Check(not Holds(bytes, name.ToBytes()), name);
+        var r = Exe("{dir}/x.exe", []);
+        test.Check(r.Code == 101 and r.Err.Contains("codigo/ui/ui.n:2:"), "{r}");
+        edit made.Push(code);
+        edit exes.Push(bytes);
+        r = Nexo(dir, ["build", "app/main.n", "--map-path", map]);
+        test.Check(r.Code == 2 and r.Err.Contains("--no-hot"), "{r}");
+    }
+    test.Check(made[0] == made[1]);
+    // Los enlazadores de Windows y de macOS apuntan la hora o la carpeta por su cuenta.
+    if OnLinux() {
+        test.Check(exes[0] == exes[1]);
+    }
+}
+
+fn Holds(all: view Bytes, part: view Bytes) -> Bool {
+    for i in 0..<all.Len() - part.Len() + 1 {
+        if all[i] == part[0] and all[i..<i + part.Len()] == part[0..<part.Len()] {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Una letra se lee sin mirar otra vez si cabe solo cuando ya se ha mirado. Si no, falla en la misma línea interpretado que compilado (issue 41). Cada caso es lo
+// que hay en el bucle, y su nombre dice si acaba bien.
+@test(timeout: 120)
+fn TestUnaLetraFueraDelTextoFallaSiempre() {
+    let dir = test.TempDir();
+    let cases = ayuda.Cases("ordenes_letras");
+    ayuda.NoneWrong(ayuda.Wrong(cases.Len(), fn [copy cases, copy dir](n: view I64) -> String {
+        let body = cases[n].Text.Trim();
+        let changes = body.Contains("s = ") or body.Contains("edit s)");
+        let name = "l{n}.n";
+        Put(dir, name, "fn Mueve(at: edit I64) {{\n    at += 4;\n}}\nfn Acorta(s: edit String) {{\n    s = \"a\";\n}}\nfn Lee(s: {if changes then "edit" else "view"} String, otro: view String) -> I64 {{\n    var n = 0;\n    var at = 0;\n    {body}\n    return n + at;\n}}\nfn Main() {{\n    var s = \"abcd\";\n    Print(Lee({if changes then "edit s" else "s"}, \"abcdefgh\"));\n}}\n");
+        let run = Nexo(dir, ["run", "--no-hot", name]);
+        if run.Code != (if cases[n].Name.StartsWith("bien") then 0 else 101) {
+            return "{body}: {run}";
+        }
+        for hot in ["--hot", "--no-hot"] {
+            let exe = "l{n}{hot.ByteLen()}.exe";
+            var args = ["build", name, "-o", exe];
+            if hot == "--no-hot" {
+                edit args.Push(hot);
+            }
+            Drop(ayuda.Good(dir, args));
+            var c = ayuda.Program("{dir}/{exe}", []);
+            ayuda.Within(edit c, dir);
+            let r = ayuda.Ran(c);
+            if r != run {
+                return "{body}: {r} y con nexo run {run}";
+            }
+        }
+        return "";
+    }), cases.Len());
+    AssertEq(cases.Len(), 16);
+}
+
+// Lo mismo con funciones al azar: dan lo mismo o fallan en el mismo sitio.
+@test(timeout: 300)
+fn TestLasLetrasAlAzarSeLeenIgual() {
+    let dir = test.TempDir();
+    let seed = ayuda.Number("NEXO_SEMILLA", 1);
+    let programs = ayuda.Number("NEXO_PROGRAMAS", 3);
+    let good = atomic.New(0);
+    let bad = atomic.New(0);
+    for n in seed..<seed + programs {
+        let name = "a{n}.n";
+        Put(dir, name, letras.Program(n, 60));
+        Drop(ayuda.Good(dir, ["build", "--no-hot", name, "-o", "a{n}.exe"]));
+        ayuda.NoneWrong(ayuda.Wrong(60, fn [copy dir, copy name, copy n, copy good, copy bad](f: view I64) -> String {
+            for x in [["", "abc"], ["banana", "ab"], ["a".Repeat(30), "zzzzzzzz"]] {
+                let run = Nexo(dir, ["run", "--no-hot", name, "{f}", x[0], x[1]]);
+                var c = ayuda.Program("{dir}/a{n}.exe", ["{f}", x[0], x[1]]);
+                ayuda.Within(edit c, dir);
+                let r = ayuda.Ran(c);
+                if r != run {
+                    return "semilla {n}, F{f} con {x}: {r} y con nexo run {run}";
+                }
+                Drop(if run.Code == 0 then good.FetchAdd(1) else bad.FetchAdd(1));
+            }
+            return "";
+        }), 60);
+    }
+    // Que haya de los dos.
+    test.Check(good.Load() > 20 * programs and bad.Load() > 20 * programs, "{good.Load()} {bad.Load()}");
+}

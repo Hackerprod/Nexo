@@ -501,6 +501,10 @@ pub fn TalkTo(c: view process.Command) -> Talk with unrestricted {
 }
 
 extend Talk {
+    pub fn Id(self: view) -> I64 with unrestricted {
+        return self.child.Id();
+    }
+
     pub fn Tell(self: edit, bytes: view Slice<U8>) with unrestricted {
         test.Value(edit self.child.Write(bytes));
     }
