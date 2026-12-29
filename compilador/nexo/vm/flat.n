@@ -1,4 +1,5 @@
 // De la IR a instrucciones planas.
+use package.cgen.hot.{Doing, Outside};
 use package.hot;
 use package.ir;
 use package.ir.{Arg, At, Bin, Inst, IntKind, Loc, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
@@ -72,7 +73,7 @@ fn NewMaker(p: view Program, out: move Code) -> Maker {
 }
 
 pub fn Translate(p: view Program) -> Code with unrestricted {
-    var m = NewMaker(p, Code([], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0));
+    var m = NewMaker(p, Code([], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0, Doing(p)));
     for f in 0..<p.Funcs.Len() {
         edit m.out.Of.Push(f);
     }
@@ -87,6 +88,7 @@ pub fn Translate(p: view Program) -> Code with unrestricted {
 pub fn Grow(old: view Code, p: view Program, past: view List<I64>) -> Code with unrestricted {
     var m = NewMaker(p, old);
     m.out.Before = old.Funcs.Len();
+    m.out.Acts = Doing(p);
     let first = m.out.Of.Len();
     for f in first..<p.Funcs.Len() {
         edit m.out.Of.Push(m.out.Funcs.Len() + f - first);
@@ -1264,7 +1266,8 @@ extend Maker {
                 if n < 0 {
                     edit self.Lack(name);
                 } else {
-                    edit self.Put(Op.Extern(Small(self.To(d)), Small(first), Small(n)));
+                    // Donde no se espera a nada, no se mira si hay que parar.
+                    edit self.Put(if Outside(name) then Op.Extern(Small(self.To(d)), Small(first), Small(n)) else Op.Block(Small(self.To(d)), Small(first), Small(n)));
                     if name.StartsWith("task_") {
                         edit self.Put(Op.Tidy);
                     }

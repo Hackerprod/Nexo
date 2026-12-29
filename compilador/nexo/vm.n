@@ -211,6 +211,8 @@ pub struct Code {
     pub Looks: List<Look>;
     // Cuántas funciones había antes del último cambio.
     pub Before: I64;
+    // De cada función de la IR: ¿lee, escribe o espera?
+    pub Acts: List<Bool>;
 }
 
 // Ejecuta un programa. Con `hot`, sus cambios los trae quien los tenga (`turn.n`).

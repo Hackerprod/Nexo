@@ -40,6 +40,8 @@ pub struct State {
     // En qué bucles ya se sabe que no se puede: con cuántos cambios, y cuántas vueltas van.
     stuck: List<I64>;
     laps: List<I64>;
+    // Cuántas veces se le ha llamado sin parar.
+    skips: I64;
 }
 
 @derive(PartialEq)
@@ -465,7 +467,7 @@ pub fn NewState(whole: view Shared<Whole>, hot: view Option<Hot>) -> State with 
     let base = raw.Reserve(edit size);
     let word = raw.New(80);
     raw.Zero(word, 80);
-    var st = State([], base, base, base + size, whole, word, hot, 0, [], 0, Why.Done, 0, [], []);
+    var st = State([], base, base, base + size, whole, word, hot, 0, [], 0, Why.Done, 0, [], [], 0);
     match hot {
         Some(h) => {
             let turns = h.Turn;
@@ -882,7 +884,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                         frame = fp;
                         return Err("se agotó la pila de llamadas");
                     }
-                    if outer and raw.See(word) == 0 {
+                    if outer and raw.See(word) == 0 and Halts(code, edit st, I64(g)) {
                         where_ = Undone(st.whole.Value, now, fp);
                         frame = fp;
                         st.why = Why.Before;
@@ -1034,7 +1036,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     frame = fp;
                     return Err("se agotó la pila de llamadas");
                 }
-                if outer and raw.See(word) == 0 {
+                if outer and raw.See(word) == 0 and Halts(code, edit st, I64(g)) {
                     where_ = Undone(st.whole.Value, now, fp);
                     frame = fp;
                     st.why = Why.Before;
@@ -1220,6 +1222,17 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
         }
     }
     return Ok(());
+}
+
+// A este hilo le han llamado, y va a llamar a `g`. Si `g` solo calcula, no para, como un ejecutable: se le presta algo, y mientras lo tenga no se
+// puede cambiar. Si así pasan muchas, sí.
+fn Halts(code: view Code, st: edit State, g: view I64) -> Bool {
+    st.skips += 1;
+    if not code.Acts[code.Funcs[g].Func] and st.skips < 20000 {
+        return false;
+    }
+    st.skips = 0;
+    return true;
 }
 
 // Antes de la llamada de `at`, que ya tenía preparados sus argumentos: los vuelve a dejar donde estaban, y dice por dónde empieza.

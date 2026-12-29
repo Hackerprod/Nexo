@@ -497,17 +497,24 @@ fn Main() {
 }
 "#;
     let mut p = Live::start("texto", src);
-    // Cuántas vueltas son unos seis segundos aquí.
+    // Cuántas vueltas duran más que preparar el cambio depende de la máquina: si contesta antes de que entre, se deshace y se repite con más.
+    let (old, new) = ("Print(\"nota {s.ByteLen()}\");", "edit s.Append(\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"); Print(\"nota {s.ByteLen()}\");");
     let (mut turns, mut took) = (20_000u64, Duration::ZERO);
-    while took < Duration::from_millis(100) {
+    while took < Duration::from_secs(1) {
         turns *= 4;
         let start = std::time::Instant::now();
         assert_eq!((p.ask(&turns.to_string()), p.line()), ("nota 1".to_owned(), "97 1".to_owned()));
         took = start.elapsed();
     }
-    p.send(&((turns as f64 * 6.0 / took.as_secs_f64()) as u64).to_string());
-    let n = p.edit("Print(\"nota {s.ByteLen()}\");", "edit s.Append(\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"); Print(\"nota {s.ByteLen()}\");");
-    assert!(n.contains("\"applied\""), "{n}");
+    loop {
+        p.send(&turns.to_string());
+        let n = p.edit(old, new);
+        assert!(n.contains("\"applied\""), "{n}");
+        let Ok(early) = p.out.try_recv() else { break };
+        assert_eq!((early, p.line()), ("nota 1".to_owned(), "97 1".to_owned()));
+        assert!(p.edit(new, old).contains("\"applied\""));
+        turns *= 2;
+    }
     assert_eq!((p.line(), p.line()), ("nota 41".to_owned(), format!("{} 41", 97 + 40 * 98)));
     p.end();
 }

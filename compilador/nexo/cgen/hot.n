@@ -80,6 +80,16 @@ extend Copy {
 
 const acting: List<String> = comptime ["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_", "task_"];
 
+// ¿Lee, escribe o espera esa externa?
+pub fn Outside(name: view String) -> Bool with no_io {
+    for x in acting {
+        if name.StartsWith(x) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ¿Lee, escribe o espera?
 fn Acts(p: view Program, f: view Func, i: view Inst, does: view List<Bool>) -> Bool {
     match i {
@@ -90,12 +100,7 @@ fn Acts(p: view Program, f: view Func, i: view Inst, does: view List<Bool>) -> B
             return f.Result >= 0;
         },
         Inst.CallExt(_, n, _) => {
-            for x in acting {
-                if n.StartsWith(x) {
-                    return true;
-                }
-            }
-            return false;
+            return Outside(n);
         },
         Inst.Call(_, g, _) => {
             return does[g];
@@ -198,7 +203,8 @@ pub fn GenOf(types: view List<TyDef>, first: view I64, q: view Place) -> I64 wit
     };
 }
 
-pub fn NewPlan(p: view Program) -> Plan with no_io {
+// De cada función: ¿lee, escribe o espera, ella o a quien llama?
+pub fn Doing(p: view Program) -> List<Bool> with no_io {
     let n = p.Funcs.Len();
     var does = core.FillList(false, n);
     // A lo que llama C se entra por aquí o no se entra.
@@ -228,6 +234,12 @@ pub fn NewPlan(p: view Program) -> Plan with no_io {
             }
         }
     }
+    return does;
+}
+
+pub fn NewPlan(p: view Program) -> Plan with no_io {
+    let n = p.Funcs.Len();
+    let does = Doing(p);
     var plan = Plan([], core.FillList(-1, n), [], [], [], []);
     for i in 0..<n {
         edit plan.Heads.Push([]);
@@ -264,7 +276,7 @@ pub fn NewPlan(p: view Program) -> Plan with no_io {
     for i in 0..<n {
         edit plan.long.Push(not plan.Heads[i].IsEmpty());
     }
-    again = true;
+    var again = true;
     while again {
         again = false;
         for i in 0..<n {
