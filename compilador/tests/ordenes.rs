@@ -309,3 +309,32 @@ fn the_revision_goes_inside() {
     assert!(code == 0 && json.contains(&if revision == "desconocida" { "\"revision\":null".into() } else { format!("\"revision\":\"{revision}\"") }), "{json}");
     assert_eq!(nexo(&dir, &["version", "--otra"]).0, 2);
 }
+
+/// El mismo código en dos carpetas da el mismo C y el mismo ejecutable, aunque se pida con la ruta entera, y un fallo dice su sitio (issue 64).
+#[test]
+fn it_builds_the_same_anywhere() {
+    let files = [("app/nexo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nroot = \"main.n\"\n\n[dependencies]\nui = { path = \"../ui\" }\n"),
+        ("app/main.n", "use std.cli;\nuse ui;\n\nfn Main() {\n    Print(ui.Parte(cli.Get(0).Or(\"xx\").ByteLen() - 2));\n}\n"),
+        ("ui/nexo.toml", "[package]\nname = \"ui\"\nversion = \"0.1.0\"\nroot = \"ui.n\"\n"),
+        ("ui/ui.n", "pub fn Parte(n: view I64) -> I64 with unrestricted {\n    return 12 / n;\n}\n")];
+    let mut made = vec![];
+    for name in ["raiz_uno", "raiz ñ dos"] {
+        let dir = folder(name, &files);
+        let main = dir.join("app/main.n");
+        let map = format!("{}=codigo", dir.display());
+        let build = |more: &[&str]| { let r = nexo(&dir, &[&["build", main.to_str().unwrap(), "--map-path", &map], more].concat()); assert_eq!(r.0, 0, "{}", r.2); };
+        build(&["--emit-c", "-o", "x.c"]);
+        build(&["--no-hot", "-o", "x.exe"]);
+        let (code, exe) = (std::fs::read_to_string(dir.join("x.c")).unwrap(), std::fs::read(dir.join("x.exe")).unwrap());
+        assert!(code.contains("\"codigo/app/main.n\"") && code.contains("\"codigo/ui/ui.n\"") && !code.contains(name), "{}", &code[code.find("nx_files[]").unwrap()..][..300]);
+        assert!(!exe.windows(name.len()).any(|w| w == name.as_bytes()), "{name}");
+        let (status, _, err) = said(&mut Command::new(dir.join("x.exe")));
+        assert!(status == 101 && err.contains("codigo/ui/ui.n:2:"), "{err}");
+        made.push((code, exe));
+        let (status, _, err) = nexo(&dir, &["build", "app/main.n", "--map-path", &map]);
+        assert!(status == 2 && err.contains("--no-hot"), "{err}");
+    }
+    assert!(made[0].0 == made[1].0);
+    // Los enlazadores de Windows y de macOS apuntan la hora o la carpeta por su cuenta.
+    if cfg!(target_os = "linux") { assert!(made[0].1 == made[1].1); }
+}

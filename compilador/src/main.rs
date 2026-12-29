@@ -34,6 +34,8 @@ Nexo
         --stack MB     pila de cada hilo, en megas o como 512K; sin decirlo, 256
         --cpu NOMBRE   aprovecha las instrucciones de ese procesador, como x86-64-v3
                        o native; el ejecutable ya no vale en uno anterior
+        --map-path CARPETA=NOMBRE  con `--no-hot`, `--emit-c` o `--python`: las rutas que empiezan por esa
+                       carpeta salen en el ejecutable con ese nombre, y así sale igual en cualquier equipo
         -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo
         --times        cuánto tarda cada parte, y la memoria que usa
@@ -69,7 +71,7 @@ fn asks_help(order: &str, args: &[String]) -> bool {
         match a.as_str() {
             "--help" | "-h" => return true,
             "--" => return false,
-            "-o" | "--cc" | "-L" | "--filter" | "--timeout" | "--memory" | "--stack" | "--cpu" => { it.next(); }
+            "-o" | "--cc" | "-L" | "--filter" | "--timeout" | "--memory" | "--stack" | "--cpu" | "--map-path" => { it.next(); }
             x if order == "run" && !x.starts_with('-') => return false,
             _ => {}
         }
@@ -358,7 +360,8 @@ fn build_python(path: &str, project: Option<(PathBuf, String)>, mut o: toolchain
     let name = [".abi3.so", ".so", ".pyd", ".c"].iter().find_map(|e| file.strip_suffix(e)).unwrap_or(&file);
     if let Some(why) = python::bad_module(name) { return fail(why); }
     let src = match read(path) { Ok(s) => s, Err(c) => return c };
-    let (p, m) = match package::settled(Path::new(path)).and_then(|()| python::compile(path, &src, name)) { Ok(x) => x, Err(e) => return diag::report(&e, json) };
+    let (mut p, m) = match package::settled(Path::new(path)).and_then(|()| python::compile(path, &src, name)) { Ok(x) => x, Err(e) => return diag::report(&e, json) };
+    toolchain::rename(&mut p.files, &o.names);
     let code = cgen::generate_python(&p, &m);
     if emit {
         if o.output.as_os_str().is_empty() { print!("{code}"); return 0; }
@@ -504,6 +507,7 @@ fn order() -> u8 {
                     "-L" => match it.next() { Some(x) => o.folders.push(x.into()), None => { eprintln!("falta la carpeta después de -L"); return 2; } },
                     "--stack" => match it.next().ok_or("falta el tamaño después de --stack".to_owned()).and_then(|x| toolchain::stack_size(x)) { Ok(n) => o.stack = Some(n), Err(e) => { eprintln!("{e}"); return 2; } },
                     "--cpu" => match it.next().ok_or("falta el nombre después de --cpu".to_owned()).and_then(|x| toolchain::cpu_name(x)) { Ok(n) => o.cpu = Some(n), Err(e) => { eprintln!("{e}"); return 2; } },
+                    "--map-path" => match it.next().ok_or("falta `CARPETA=NOMBRE` después de --map-path".to_owned()).and_then(|x| toolchain::renamed(x)) { Ok(n) => o.names.push(n), Err(e) => { eprintln!("{e}"); return 2; } },
                     "--debug" => o.debug = true,
                     "--emit-c" => emit = true,
                     "--no-hot" => hot = false,
@@ -514,11 +518,13 @@ fn order() -> u8 {
                     x => path = Some(x.to_owned()),
                 }
             }
+            if !o.names.is_empty() && hot && !o.shared && !emit { eprintln!("`--map-path` va con `--no-hot`: un ejecutable que se puede cambiar en marcha guarda dónde está su código"); return 2; }
             if json && !o.shared { eprintln!("`--json` va con `--python`; para ver los errores de un programa en JSON, `nexo check --json`"); return 2; }
             if o.shared && o.stack.is_some() { eprintln!("`--stack` es de un ejecutable: un módulo de Python usa la pila de quien lo llama"); return 2; }
             let (path, project) = match program(path.as_deref(), "build programa.n [-o salida]", json) { Ok(p) => p, Err(c) => return c };
             if o.shared { return build_python(&path, project, o, emit, json); }
-            let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
+            let mut p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
+            toolchain::rename(&mut p.files, &o.names);
             o.links = p.links.clone();
             if emit {
                 if o.cpu.is_some() { eprintln!("`--cpu` es del compilador de C, y con `--emit-c` no se usa ninguno"); return 2; }

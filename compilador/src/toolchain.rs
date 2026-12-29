@@ -37,6 +37,49 @@ pub struct Options {
     pub stack: Option<u64>,
     /// Para qué procesador, y de ahí en adelante. Sin decirlo, cualquiera del sistema.
     pub cpu: Option<String>,
+    /// Con qué nombre salen en el ejecutable las rutas que empiezan así.
+    pub names: Vec<(String, String)>,
+}
+
+/// `--map-path /home/yo/juego=juego`.
+pub fn renamed(text: &str) -> Result<(String, String), String> {
+    let bad = |why: &str| Err(format!("`--map-path {text}`: {why}"));
+    let Some((from, to)) = text.split_once('=') else { return bad("se escribe `CARPETA=NOMBRE`") };
+    let from = plain(from);
+    let to = to.replace('\\', "/").trim_end_matches('/').to_owned();
+    if from.is_empty() { return bad("falta la carpeta"); }
+    if to == "std" || to.starts_with("std/") { return bad("`std` es la biblioteca"); }
+    Ok((from, to))
+}
+/// Con barras de las de siempre, y sin `.` ni `..` que sobren.
+fn plain(path: &str) -> String {
+    let clean = crate::package::clean(Path::new(path)).to_string_lossy().replace('\\', "/");
+    if clean.len() > 1 { clean.trim_end_matches('/').to_owned() } else { clean }
+}
+/// Cambia el principio de cada ruta por su nombre: así el mismo código da el mismo ejecutable esté donde esté. Vale el más largo que coincida.
+pub fn rename(files: &mut [(String, String)], names: &[(String, String)]) {
+    if names.is_empty() { return; }
+    for (name, _) in files.iter_mut().filter(|f| !f.0.starts_with("std/")) {
+        let path = plain(name);
+        let rest = |from: &str| { let rest = path.strip_prefix(from)?; if from.ends_with('/') { Some(rest) } else { rest.strip_prefix('/') } };
+        if let Some((rest, _, to)) = names.iter().filter_map(|(from, to)| Some((rest(from)?, from.len(), to))).max_by_key(|x| x.1) {
+            *name = if to.is_empty() { rest.to_owned() } else { format!("{to}/{rest}") };
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn paths_get_their_new_name() {
+        let names: Vec<_> = ["/a/b=x", "/a/b/c/=y/z/", "rel/./d/..=", "/solo=s"].iter().map(|n| super::renamed(n).unwrap()).collect();
+        for (path, want) in [("/a/b/m.n", "x/m.n"), ("/a/b/c/m.n", "y/z/m.n"), ("/a/bc/m.n", "/a/bc/m.n"), ("/a/b/c/../m.n", "x/m.n"), ("rel/m.n", "m.n"), ("std/fs.n", "std/fs.n"), ("/solo/ñ/m.n", "s/ñ/m.n"), ("m.n", "m.n")] {
+            let mut files = vec![(path.to_owned(), String::new())];
+            super::rename(&mut files, &names);
+            assert_eq!(files[0].0, want, "{path}");
+        }
+        for bad in ["", "/a", "=x", "/a=std", "/a=std/x"] { assert!(super::renamed(bad).is_err(), "{bad}"); }
+        assert_eq!(super::renamed("/=raiz").unwrap(), ("/".into(), "raiz".into()));
+    }
 }
 
 /// `--stack`: megas, o `512K`, `64M` y `1G`. Con menos de medio mega no queda sitio para lo que usa la biblioteca de C.

@@ -28,6 +28,8 @@
 - **Cada `cli.Exit` guarda su código y su mensaje**: se pueden hacer varios, también en varias tareas, y devolver el que toque.
 - **Un método por defecto de un trait promete solo lo que diga el trait**: una función genérica que prometía apoyándose en lo que hace el de por defecto ya no
   compila, porque otro tipo puede traer el suyo. Se arregla con `with` en la firma del método, dentro del trait.
+- `nexo build --map-path CARPETA=NOMBRE` cambia en el ejecutable el principio de las rutas del código: sale igual se compile donde se compile. `nexo version --verbose`
+  dice de qué revisión salió el compilador.
 - `nexo` empieza con menos memoria cuando hay un límite (`ulimit -v`), y `nexo.lock` se rechaza si sus tablas no son las que escribe Nexo.
 - **Más maneras de leer y escribir números**: `parse.F32` con un solo redondeo, `parse.U64`, `parse.LooseF64`, y `text.ReadF64` y `text.ReadF32`, que dicen dónde acaba el
   número y si se ha perdido algo, y leen también `0x1.8p+1`, `inf` y `nan` si se les pide. `text.General` escribe con las cifras que cuentan, como `%.9g`.
