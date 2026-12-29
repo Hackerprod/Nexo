@@ -1174,13 +1174,8 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
             Op.Print(a, t) => {
                 var out = "";
                 shapes.Show(p, I64(t), raw.GetI64(fp, I64(a)), edit out);
+                // Aquí no se mira si hay que parar: lo que queda de la instrucción no tiene dónde seguir en otra función, y enseguida viene un sitio que sí.
                 Print(out);
-                if outer and raw.See(word) == 0 {
-                    where_ = pc;
-                    frame = fp;
-                    st.why = Why.Called;
-                    return Ok(());
-                }
             },
             Op.Extern(a, b, n) => {
                 // Mientras espera, otro hilo puede mirar por dónde va.
