@@ -483,3 +483,99 @@ pub fn Pointed(e: view Told) -> String with unrestricted {
     // Las posiciones cuentan los bytes del archivo como está.
     return (test.Value(fs.ReadText(e.File)).SliceBytes(e.Start, e.End)).Or("?");
 }
+
+// Un programa en marcha con el que se habla: se le escribe y se lee lo que va diciendo, tantos bytes como se pidan.
+pub struct Talk {
+    child: process.Process;
+    got: Bytes;
+    // Lo que ha escrito en la de errores.
+    pub Err: Bytes;
+    over: Bool;
+}
+
+pub fn TalkTo(c: view process.Command) -> Talk with unrestricted {
+    var mine = c;
+    edit mine.PipeInput();
+    return Talk(test.Value(mine.StartPiped()), [], [], false);
+}
+
+extend Talk {
+    pub fn Tell(self: edit, bytes: view Slice<U8>) with unrestricted {
+        test.Value(edit self.child.Write(bytes));
+    }
+
+    pub fn Close(self: edit) with unrestricted {
+        test.Value(edit self.child.EndInput());
+    }
+
+    // Los `n` bytes siguientes de su salida, o los que haya si se acaba antes.
+    pub fn Take(self: edit, n: view I64) -> Bytes with unrestricted {
+        while self.got.Len() < n and edit self.more() {}
+        let end = if self.got.Len() < n then self.got.Len() else n;
+        let out = self.got[0..<end].ToList();
+        self.got = self.got[end..<self.got.Len()].ToList();
+        return out;
+    }
+
+    // Hasta el siguiente salto de línea, sin él.
+    pub fn Line(self: edit) -> String with unrestricted {
+        var at = 0;
+        while true {
+            while at < self.got.Len() and self.got[at] != 10 {
+                at += 1;
+            }
+            if at < self.got.Len() or not edit self.more() {
+                break;
+            }
+        }
+        return Clean(edit self.Take(at + 1)).Trim();
+    }
+
+    fn more(self: edit) -> Bool {
+        if self.over {
+            return false;
+        }
+        match test.Value(edit self.child.Read(-1)) {
+            process.Said.Out(b) => {
+                edit self.got.Append(b);
+            },
+            process.Said.Err(b) => {
+                edit self.Err.Append(b);
+            },
+            _ => {
+                self.over = true;
+            }
+        }
+        return not self.over;
+    }
+
+    // Lo que queda por decir y el código con que acaba.
+    pub fn End(self: edit) -> Ended with unrestricted {
+        edit self.Close();
+        while edit self.more() {}
+        return Ended(test.Value(edit self.child.Wait()), Clean(self.got), Clean(self.Err));
+    }
+
+    pub fn Stop(self: edit) with unrestricted {
+        test.Value(edit self.child.Stop());
+        Drop(edit self.child.Wait());
+    }
+}
+
+// Lo que escribe un programa, tal cual, con esa entrada.
+pub fn Fed(c: view process.Command, input: view Slice<U8>) -> process.Output with unrestricted {
+    var mine = c;
+    edit mine.Input(input);
+    return test.Value(mine.Output());
+}
+
+// Espera a que exista un archivo, medio minuto como mucho.
+pub fn Appears(path: view String) with unrestricted {
+    for _ in 0..<3000 {
+        if fs.Exists(path) {
+            return;
+        }
+        task.Run(task.Sleep(10));
+    }
+    Fail("no aparece {path}");
+}

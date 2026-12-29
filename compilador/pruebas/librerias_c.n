@@ -1,0 +1,89 @@
+// Un programa que usa una librería de C: compilada con él, estática y dinámica.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.env;
+use std.test;
+
+fn Folder() -> String {
+    let to = test.TempDir();
+    ayuda.CopyAll("c", to);
+    return to;
+}
+
+fn Expected() -> Ended {
+    return Ended(0, ayuda.Read("c/usa_panel.out"), "");
+}
+
+fn TestUnaLibreriaEnCFuente() {
+    AssertEq(ayuda.Said(Folder(), ["run", "usa_panel.n"]), Expected());
+}
+
+fn Sh(dir: view String, line: view String) {
+    var c = ayuda.Program("sh", ["-c", line]);
+    ayuda.Within(edit c, dir);
+    let r = ayuda.Ran(c);
+    test.Check(r.Code == 0, "{line}: {r}");
+}
+
+fn From(dir: view String, path: view String) -> Ended {
+    var c = ayuda.Program(path, []);
+    ayuda.Within(edit c, dir);
+    return ayuda.Ran(c);
+}
+
+fn TestLibreriasYaCompiladas() {
+    if env.IsWindows() {
+        return;
+    }
+    let dir = Folder();
+    let shared = if ayuda.System() == "macos" then "libvista.dylib" else "libvista.so";
+    Drop(ayuda.Put(dir, "usa_panel.n", ayuda.Read("{dir}/usa_panel.n").Replace("panel.c", "vista")));
+    Sh(dir, "cc -shared -fPIC -o {shared} panel.c");
+    AssertEq(ayuda.Said(dir, ["run", "usa_panel.n"]), Expected());
+    // El ejecutable la encuentra desde cualquier carpeta, y también si los dos se llevan juntos a otra.
+    Drop(ayuda.Good(dir, ["build", "usa_panel.n", "-o", "junto/salida"]));
+    AssertEq(From("/", "{dir}/junto/salida"), Expected());
+    Sh(dir, "mv {shared} junto");
+    AssertEq(From("/", "{dir}/junto/salida"), Expected());
+    Sh(dir, "mkdir otra && cc -c panel.c -o panel.o && ar rcs otra/libvista.a panel.o");
+    Drop(ayuda.Good(dir, ["build", "usa_panel.n", "-L", "otra", "-o", "salida"]));
+    AssertEq(From("/", "{dir}/salida"), Expected());
+}
+
+fn TestLosErroresSeExplican() {
+    let dir = Folder();
+    var count = 0;
+    for c in ayuda.Cases("librerias_c") {
+        if c.Name.StartsWith("mal ") {
+            count += 1;
+            ayuda.Lay(dir, c.Text);
+            let e = ayuda.Errors("{dir}/m.n");
+            test.Check(e.Map(fn(x: view) { return x.Code; }).Contains(ayuda.SplitAt(c.Name, "| ")[1]), "{c.Name}\n{c.Text}\n{e}");
+        }
+    }
+    AssertEq(count, 14);
+    // De una función de C se sabe lo que diga su contrato.
+    Drop(ayuda.Put(dir, "m.n", "unsafe mod lib;\nfn Cuenta() -> I32 with no_io, no_alloc {{ return lib.F(); }}\nfn Main() {{}}\n"));
+    Drop(ayuda.Put(dir, "lib.n", "@extern(\"f\") pub fn F() -> I32 with no_io, no_alloc;"));
+    AssertEq(ayuda.Errors("{dir}/m.n").Len(), 0);
+}
+
+fn TestLoQueFaltaYLosNulos() {
+    let dir = Folder();
+    Drop(ayuda.Put(dir, "m.n", "@link(\"panel.c\") unsafe mod lib;\nfn Main() {{ Print(lib.F(1)); }}\n"));
+    Drop(ayuda.Put(dir, "lib.n", "@extern(\"no_existe\") pub fn F(x: view I32) -> I32 with unrestricted;"));
+    var r = ayuda.Said(dir, ["build", "m.n"]);
+    test.Check(r.Code == 2 and r.Err.Contains("no están en las librerías de C (panel.c): no_existe"), "{r}");
+    Drop(ayuda.Put(dir, "m.n", "@link(\"panel.c\") unsafe mod panel;\nfn Main() {{ let p = panel.AbrirSiempre(\"\"); }}\n"));
+    r = ayuda.Said(dir, ["run", "m.n"]);
+    test.Check(r.Code == 101 and r.Err.Contains("fallo: `panel_abrir` devolvió un puntero nulo") and r.Err.Contains("m.n:2:"), "{r}");
+}
+
+// Funciones que las cabeceras del sistema ya declaran, con otros tipos.
+fn TestFuncionesDelSistema() {
+    let dir = Folder();
+    let link = if env.IsWindows() then "ws2_32" else "m";
+    Drop(ayuda.Put(dir, "m.n", "@link(\"{link}\") unsafe mod sis;\nfn Main() {{ sis.Puts(\"hola\"); Print(sis.Largo(\"año\")); Print(sis.Raiz(9.0)); Print(sis.Red(1)); Print(sis.Entorno(\"NO_ESTA_X\").IsNone()); }}\n"));
+    Drop(ayuda.Put(dir, "sis.n", ayuda.TextOf("librerias_c", "sistema")));
+    AssertEq(ayuda.Said(dir, ["run", "m.n"]), Ended(0, "hola\n4\n3.0\n256\ntrue\n", ""));
+}

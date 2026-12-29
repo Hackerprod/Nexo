@@ -1,0 +1,131 @@
+// `nexo run` y el ejecutable de `nexo build` deben dar la misma salida, los mismos errores y el mismo código en todos los programas del repositorio.
+//
+// La carpeta `datos` que haya al lado se copia donde corre cada programa. Junto a `x.n` puede haber `x.env.json` (entorno simulado), `x.in` (entrada),
+// `x.args` (uno por línea), `x.out` y `x.err` (lo esperado).
+use package.ayuda;
+use std.env;
+use std.fs;
+use std.process;
+use std.test;
+
+fn Sources() -> List<String> {
+    var out: List<String> = [];
+    for dir in ["pruebas/pasan", "pruebas/objetivo", "ejemplos", "pruebas/programas"] {
+        for n in ayuda.Listed(ayuda.Here(dir)) {
+            // Uno pide entrada (su copia con `.in` está en `programas`), otro usa el azar y otro es un servidor.
+            if ["21_aplicacion_registros.n", "adivina.n", "cache.n"].Contains(n) {
+                continue;
+            }
+            let path = ayuda.Here("{dir}/{n}");
+            // Un ejemplo de varios archivos es una carpeta con su `main.n`.
+            let file = if fs.Exists("{path}/main.n") then "{path}/main.n" else path;
+            // Los módulos no se ejecutan solos, y un servidor no acaba nunca: esos van en `red`.
+            if file.EndsWith(".n") {
+                let src = ayuda.Read(file);
+                if src.Contains("fn Main") and not src.Contains("http.Serve(") {
+                    edit out.Push(file);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+fn Side(source: view String, end: view String) -> Option<String> {
+    let path = ayuda.With(source, end);
+    return if fs.Exists(path) then Some(ayuda.Read(path)) else None;
+}
+
+fn Shown(o: view process.Output) -> String {
+    return "código {o.Code}\n{ayuda.Clean(o.Out)}--\n{ayuda.Clean(o.Err)}";
+}
+
+fn Same(a: view process.Output, b: view process.Output) -> Bool {
+    return a.Code == b.Code and a.Out == b.Out and a.Err == b.Err;
+}
+
+// Lo que no coincide, o nada.
+fn Compare(source: view String, tmp: view String) -> String {
+    let check = ayuda.Ran(ayuda.Order(["check", source]));
+    if check.Code != 0 {
+        return check.Err;
+    }
+    let input = if fs.Exists(ayuda.With(source, ".in")) then test.Value(fs.ReadBytes(ayuda.With(source, ".in"))) else [];
+    // `{dir}` es la carpeta del programa.
+    let args = (Side(source, ".args")).Or("").Lines().Map(fn [view source](a: view) {
+        return a.Replace("{{dir}}", ayuda.FolderOf(source));
+    });
+    let name = if ayuda.StemOf(source) == "main" then ayuda.NameOf(ayuda.FolderOf(source)) else ayuda.StemOf(source);
+    let exe = "{tmp}/{name}.exe";
+    let build = ayuda.Ran(ayuda.Order(["build", source, "-o", exe]));
+    if build.Code != 0 {
+        return ayuda.Short(build.Err, 2000);
+    }
+    let mocks = ayuda.With(source, ".env.json");
+    let ran = fn [view source, view input, view args, view name, view exe, view mocks, view tmp](engine: view String) -> process.Output {
+        var c = if engine == "exe" then ayuda.Program(exe, args) else ayuda.Launch([ayuda.Nexo(), "run", source], args);
+        if fs.Exists(mocks) {
+            edit c.Env("NEXO_MOCK_ENV", mocks);
+        }
+        // Cada motor en su carpeta, porque los programas pueden escribir archivos.
+        let place = "{tmp}/{name}-{engine}";
+        ayuda.Remove(place);
+        ayuda.MakeDir(place);
+        let data = "{ayuda.FolderOf(source)}/datos";
+        for f in ayuda.Listed(data) {
+            ayuda.CopyAll("{data}/{f}", "{place}/{f}");
+        }
+        ayuda.Within(edit c, place);
+        return ayuda.Fed(c, input);
+    };
+    let a = ran("run");
+    let b = ran("exe");
+    // Un programa que usa el azar o el reloj no repite ni consigo mismo: solo se mira el código.
+    let again = ran("run");
+    ayuda.Remove(exe);
+    if again.Out != a.Out and a.Code == b.Code {
+        return "";
+    }
+    if not Same(a, b) {
+        return "intérprete: {Shown(a)}\nejecutable: {Shown(b)}";
+    }
+    // Los errores esperados nombran el programa sin su carpeta.
+    let said = ayuda.Clean(a.Err).Replace("\\", "/").Replace("{ayuda.FolderOf(source)}/", "");
+    if (Side(source, ".err")).Or(said) != said {
+        return "no son los errores esperados: {Shown(a)}";
+    }
+    let out = ayuda.Clean(a.Out);
+    return if (Side(source, ".out")).Or(out) == out then "" else "no es la salida esperada: {Shown(a)}";
+}
+
+@test(timeout: 900, memory: 8000)
+fn TestElInterpreteYElEjecutableCoinciden() {
+    let tmp = test.TempDir();
+    let all = Sources();
+    test.Check(all.Len() > 90, "{all.Len()}");
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy tmp](k: view I64) -> String {
+        let why = Compare(all[k], "{tmp}/{k}");
+        return if why.IsEmpty() then "" else "== {all[k]}\n{why}";
+    });
+    ayuda.NoneWrong(wrong, all.Len());
+}
+
+// Lo mismo con índices calculados a punto de salirse: el ejecutable comprueba la suma junto con el límite.
+@test(timeout: 1800)
+fn TestLosIndicesFallanIgual() {
+    let source = ayuda.Here("pruebas/indices.n");
+    let engines = ayuda.Engines(source, test.TempDir());
+    let big = 4611686018427387904;
+    let edge = [-9223372036854775807 - 1, -9223372036854775807, -9223372036854775806, 9223372036854775807, 9223372036854775806, big, -big, -1, 0, 1, 2, 3];
+    // Con `NEXO_INDICES=1` se prueban todos en vez de una muestra.
+    let step = ayuda.Number("NEXO_INDICES", 61);
+    let count = (9 * 12 * 12 * 12 + step - 1) / step;
+    let wrong = ayuda.Wrong(count, fn [copy engines, copy edge, copy step](i: view I64) -> String {
+        let k = i * step;
+        let args = [k % 9, edge[k / 9 % 12], edge[k / 108 % 12], edge[k / 1296]].Map(fn(n: view) { return "{n}"; });
+        let a = ayuda.Ran(ayuda.Launch(engines[0], args));
+        let b = ayuda.Ran(ayuda.Launch(engines[1], args));
+        return if a == b then "" else "{args}\n{a}\n{b}";
+    });
+    ayuda.NoneWrong(wrong, count);
+}

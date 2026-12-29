@@ -1,0 +1,132 @@
+// `console.ReadLine`, escrita en Nexo sobre tres piezas del sistema: las mismas líneas en los dos motores, venga como venga la entrada.
+use package.ayuda;
+use std.test;
+
+// El programa en el intérprete, optimizado, sin optimizar y sin recarga.
+fn Engines(path: view String) -> List<List<String>> {
+    var out = [[ayuda.Nexo(), "run", path]];
+    let modes: List<List<String>> = [[], ["--debug"], ["--no-hot"]];
+    for i in 0..<modes.Len() {
+        edit out.Push([ayuda.Built(path, "{ayuda.With(path, "")}{i}", modes[i])]);
+    }
+    return out;
+}
+
+// Lo que escribe con esa entrada, que llega a trozos de ese tamaño.
+fn Feed(engine: view List<String>, input: view Bytes, step: view I64) -> String {
+    var t = ayuda.TalkTo(ayuda.Launch(engine, []));
+    var at = 0;
+    while at < input.Len() {
+        let end = if at + step < input.Len() then at + step else input.Len();
+        edit t.Tell(input[at..<end]);
+        at = end;
+    }
+    let r = edit t.End();
+    test.Check(r.Code == 0, "{r}");
+    return r.Out;
+}
+
+fn Line(l: view Slice<U8>) -> String {
+    return match l.ToText() {
+        Err(_) => {
+            value: "error -9120\n";
+        },
+        Ok(t) => {
+            value: if l.Len() < 60 then "{l.Len()} [{t}]\n" else "{l.Len()} {t.StartsWith("ñx")} {t.EndsWith("ñ")}\n";
+        }
+    };
+}
+
+// Lo que tiene que salir, dicho de la forma más simple.
+fn Expected(input: view Bytes) -> String {
+    var out = "";
+    var at = 0;
+    if input.Len() >= 3 and input[0] == 239 and input[1] == 187 and input[2] == 191 {
+        at = 3;
+    }
+    for i in at..<input.Len() {
+        if input[i] == 10 {
+            edit out.Append(Line(input[at..<(if i > at and input[i - 1] == 13 then i - 1 else i)]));
+            at = i + 1;
+        }
+    }
+    // Detrás del último salto solo hay otra línea si queda algo, aunque sea la marca sola.
+    let last = if input.IsEmpty() then false else input[input.Len() - 1] != 10;
+    if last {
+        edit out.Append(Line(input[at..<input.Len()]));
+    }
+    return "{out}fin\nfin\nfin\n".Replace("\r", "");
+}
+
+fn Long(n: view I64) -> String {
+    return "ñx{"ñ".Repeat(n)}\n";
+}
+
+@test(timeout: 300)
+fn TestTodaClaseDeLineas() {
+    let mark: Bytes = [239, 187, 191];
+    var mixed = mark;
+    edit mixed.Append("hola\r\n\nmañana\n".ToBytes());
+    edit mixed.Append([255, 10]);
+    edit mixed.Append("sigue\n".ToBytes());
+    edit mixed.Append(mark);
+    edit mixed.Append("no es la primera\n\r\ndos\r\r\nen \r medio\n".ToBytes());
+    edit mixed.Append([0, 10]);
+    // Más larga que lo que se lee de una vez, con un carácter partido por la mitad del corte, y otra mucho más.
+    for n in [32700, 32767, 32768, 100, 400000] {
+        edit mixed.Append(Long(n).ToBytes());
+    }
+    for i in 0..<5000 {
+        edit mixed.Append("línea {i}{"·".Repeat(i % 40)}\n".ToBytes());
+    }
+    edit mixed.Append("cortada ".ToBytes());
+    edit mixed.Append([195, 10]);
+    edit mixed.Append("sin salto final\r".ToBytes());
+    let cases: List<Bytes> = [mixed, [], [10], [13, 10], [13], mark, [239, 187, 191, 13, 10, 120], [239, 187, 10, 120], [120, 10, 195], Long(40).ToBytes()];
+    let engines = Engines(ayuda.Put(test.TempDir(), "clases.n", ayuda.TextOf("lineas", "clases")));
+    for e in 0..<engines.Len() {
+        for i in 0..<cases.Len() {
+            let want = Expected(cases[i]);
+            for step in [1048576, 4096, 777] {
+                let got = Feed(engines[e], cases[i], step);
+                if got != want {
+                    let a = got.Lines();
+                    let b = want.Lines();
+                    var k = 0;
+                    while k < a.Len() and k < b.Len() and a[k] == b[k] {
+                        k += 1;
+                    }
+                    Fail("motor {e}, entrada {i} en trozos de {step}: en la línea {k} sale {a.Get(k)} y se esperaba {b.Get(k)}");
+                }
+            }
+        }
+        // De una en una, letra a letra.
+        AssertEq(Feed(engines[e], "añ\r\n\n·".ToBytes(), 1), Expected("añ\r\n\n·".ToBytes()));
+    }
+}
+
+// Lo que se pregunta se ve antes de esperar la respuesta, también si la salida no es una pantalla.
+fn TestUnaPreguntaSeVeAntesDeEsperar() {
+    for engine in Engines(ayuda.Put(test.TempDir(), "pregunta.n", ayuda.TextOf("lineas", "pregunta"))) {
+        var t = ayuda.TalkTo(ayuda.Launch(engine, []));
+        AssertEq(ayuda.Clean(edit t.Take(3)), "0? ");
+        edit t.Tell("si\n".ToBytes());
+        AssertEq(ayuda.Clean(edit t.Take(8)), "<si>\n1? ");
+        // Dos de golpe: la segunda ya está leída cuando se pregunta.
+        edit t.Tell("a\nb\n".ToBytes());
+        AssertEq(ayuda.Clean(edit t.Take(11)), "<a>\n2? <b>\n");
+        AssertEq((edit t.End()).Code, 0);
+    }
+}
+
+// Varios hilos a la vez, con la entrada llegando a trozos: ninguna línea se pierde, se repite ni se mezcla con otra.
+@test(timeout: 300)
+fn TestLosHilosCompartenLaEntrada() {
+    let input = ayuda.Read("programas/lineas_hilos.in").ToBytes();
+    let want = ayuda.Read("programas/lineas_hilos.out");
+    for engine in Engines(ayuda.Put(test.TempDir(), "hilos.n", ayuda.Read("programas/lineas_hilos.n"))) {
+        for step in [1048576, 5000, 333] {
+            AssertEq(Feed(engine, input, step), want);
+        }
+    }
+}

@@ -1,0 +1,262 @@
+=== salida
+use std.cli;
+use std.console;
+use std.core;
+use std.fs;
+use std.task;
+use std.text;
+use std.time;
+
+// Sin reservar nada, con un trozo prestado.
+fn Vale(bytes: view Slice<U8>) -> Bool with no_alloc, no_io, no_block, no_suspend {
+    return text.CheckUtf8(bytes).IsOk();
+}
+
+// Un caso por trozo: cuántos bytes tiene, y ellos.
+fn Utf8(ruta: view String) -> Result<(), I64> {
+    let todo = fs.ReadBytes(ruta)?;
+    var at = 0;
+    var linea = "";
+    while at < todo.Len() {
+        let fin = at + 1 + I64(todo[at]);
+        let caso = todo[at + 1..<fin];
+        match text.CheckUtf8(caso) {
+            Ok(_) => {
+                edit linea.Append("bien\n");
+            },
+            Err(e) => {
+                edit linea.Append("{e.At} {e.Unfinished}\n");
+            }
+        }
+        if Vale(caso) != caso.ToText().IsOk() {
+            return Err(1);
+        }
+        at = fin;
+    }
+    console.Print(linea)?;
+    return Ok(());
+}
+
+fn Avisa() -> Result<(), I64> {
+    console.Print("listo")?;
+    Print("");
+    console.Flush()?;
+    while true {
+        match console.ReadLine()? {
+            Some(linea) => {
+                console.WriteBytes([0, 255, 13, 10])?;
+                console.Println(linea)?;
+                console.Flush()?;
+            },
+            None => {
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn Salen() -> Result<(), I64> {
+    var todos: Bytes = [];
+    for i in 0..<256 {
+        edit todos.Push(U8(i));
+    }
+    console.Print("a")?;
+    console.WriteBytes(todos)?;
+    console.WriteBytes([])?;
+    Print("b");
+    console.WriteBytes(todos[10..<14])?;
+    for i in 0..<1000 {
+        console.WriteBytes(todos)?;
+    }
+    return Ok(());
+}
+
+async fn Espera(ms: view I64) {
+    await task.Sleep(ms);
+}
+
+// Nadie lee: se sabe al vaciar, o antes.
+fn Cerrada() -> Result<(), I64> {
+    let linea = "x".Repeat(1000);
+    for i in 0..<100 {
+        console.Println(linea)?;
+        console.Flush()?;
+        task.Run(Espera(5));
+    }
+    return Ok(());
+}
+
+// Lo primero que se escribe ya no llega: se dice, y da tiempo a recoger lo suyo.
+fn Rota(largo: view Bool, ruta: view String) -> Result<(), I64> {
+    fs.WriteText(ruta, "a medias")?;
+    let trozo = core.FillList(U8(120), if largo then 300000 else 1);
+    let escrito = console.WriteBytes(trozo);
+    let salido = console.Flush();
+    // Ya se sabe: `Print` no acaba el programa.
+    Print("nadie");
+    fs.Delete(ruta)?;
+    let _ = console.PrintError("{escrito.IsErr()} {salido}");
+    return Ok(());
+}
+
+// Solo `Print`, que no puede decirlo: no sigue para siempre.
+fn Pregona() {
+    var i = 0;
+    while true {
+        Print(i);
+        i += 1;
+    }
+}
+
+fn Cierra(ruta: view String) -> Result<(), I64> {
+    var archivo = fs.OpenWrite(ruta)?;
+    edit archivo.Write([1, 2, 3])?;
+    Print(move archivo.Finish());
+    Print(fs.WriteText(ruta, "x"));
+    Print(fs.AppendBytes(ruta, [1]));
+    return Ok(());
+}
+
+fn Escribe(ruta: view String, partes: view I64) -> Result<(), I64> {
+    var trozo: Bytes = [];
+    for i in 0..<3000 {
+        edit trozo.Push((i * 7).WrappingU8());
+    }
+    var archivo = fs.OpenWrite(ruta)?;
+    for i in 0..<partes {
+        edit archivo.Write(trozo[i..<2000 + i])?;
+        edit archivo.Write([])?;
+    }
+    edit archivo.WriteText("ñ\r\n")?;
+    edit archivo.WriteText("")?;
+    return move archivo.Finish();
+}
+
+// Sale a medias: lo escrito está, y el archivo, cerrado.
+fn Medias(ruta: view fs.Path) -> Result<(), I64> {
+    var archivo = ruta.OpenWrite(append: true)?;
+    edit archivo.Write([1, 2, 3])?;
+    return Err(5);
+}
+
+fn Archivos(ruta: view String) -> Result<(), I64> {
+    for partes in [0, 1, 50] {
+        Escribe(ruta, partes)?;
+        Print(fs.Size(ruta)?);
+    }
+    AssertEq(Medias(fs.Path.New(ruta)?), Err(5));
+    let todo = fs.ReadBytes(ruta)?;
+    let n = todo.Len();
+    Print(todo[n - 7..<n]);
+    var bien = true;
+    for i in 0..<50 {
+        for k in 0..<2000 {
+            bien = bien and todo[i * 2000 + k] == ((i + k) * 7).WrappingU8();
+        }
+    }
+    Print(bien);
+    for i in 0..<9000 {
+        AssertEq(Medias(fs.Path.New(ruta)?), Err(5));
+    }
+    Print(fs.Size(ruta)? - n);
+    fs.Delete(ruta)?;
+    Print(fs.OpenWrite("{ruta}/no/esta").IsErr());
+    Print(fs.OpenWrite(".").IsErr());
+    let suelto: Bytes = [9, 8, 7, 6, 0];
+    fs.WriteBytes(ruta, suelto[1..<3])?;
+    fs.AppendBytes(ruta, suelto[2..<5])?;
+    fs.AppendBytes(ruta, suelto[2..<2])?;
+    fs.Path.New(ruta)?.AppendBytes(suelto)?;
+    Print(fs.ReadBytes(ruta)?);
+    fs.WriteBytes(ruta, [])?;
+    Print(fs.Size(ruta)?);
+    fs.Delete(ruta)?;
+    return Ok(());
+}
+
+fn Lleno() -> Result<(), I64> {
+    var archivo = fs.OpenWrite("/dev/full", append: true)?;
+    Print(edit archivo.Write([]));
+    return edit archivo.Write([1]);
+}
+
+fn Trabaja(n: view I64) -> I64 {
+    var x = n;
+    for i in 0..<20000000 {
+        x = x.WrappingMul(6364136223846793005).WrappingAdd(i);
+    }
+    return x;
+}
+
+fn Reloj() {
+    let nada = time.CpuTicks();
+    task.Run(Espera(300));
+    let dormido = time.CpuTicks() - nada;
+    let antes = time.Ticks();
+    var x = 0;
+    var hecho = 0;
+    // Hasta gastar 100 ms, tarde lo que tarde en una máquina ocupada.
+    while hecho < 100000000 {
+        x = Trabaja(x) % 1000;
+        hecho = time.CpuTicks() - nada - dormido;
+    }
+    let paso = time.Ticks() - antes;
+    // Con un solo hilo no puede gastar más de lo que pasa: se da un margen por los pasos del reloj.
+    Print("{dormido >= 0 and dormido < 200000000} {hecho <= paso + 50000000} {x >= -1000}");
+}
+
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    if args[0] == "utf8" {
+        return Utf8(args[1]);
+    }
+    if args[0] == "avisa" {
+        return Avisa();
+    }
+    if args[0] == "bytes" {
+        return Salen();
+    }
+    if args[0] == "cerrada" {
+        // Quien lo lanzó ya no lo espera: lo deja dicho.
+        let r = Cerrada();
+        fs.WriteText("{args[1]}.a", "{r}")?;
+        fs.Rename("{args[1]}.a", args[1])?;
+        return r;
+    }
+    if args[0] == "rota" {
+        return Rota(args[1] == "larga", args[2]);
+    }
+    if args[0] == "pregona" {
+        Pregona();
+        return Ok(());
+    }
+    if args[0] == "cierra" {
+        return Cierra(args[1]);
+    }
+    if args[0] == "lleno" {
+        return Lleno();
+    }
+    if args[0] == "reloj" {
+        Reloj();
+        return Ok(());
+    }
+    return Archivos(args[1]);
+}
+=== cierra
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+int close(int f) {
+    char from[64], to[4096];
+    snprintf(from, sizeof from, "/proc/self/fd/%d", f);
+    ssize_t n = readlink(from, to, sizeof to - 1);
+    int r = (int)syscall(SYS_close, f);
+    to[n > 0 ? n : 0] = 0;
+    if (!strstr(to, "fallo.bin")) return r;
+    (void)!write(2, "cierra\n", 7);
+    errno = EIO;
+    return -1;
+}

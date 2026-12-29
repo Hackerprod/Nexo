@@ -1,0 +1,226 @@
+// Lo que sale: bytes por la consola, avisos a otro programa, archivos por partes, y mirar si unos bytes son texto. En `nexo run` y en un ejecutable.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.core;
+use std.env;
+use std.fs;
+use std.parse;
+use std.test;
+use std.text;
+
+fn Engines(dir: view String) -> List<List<String>> {
+    return ayuda.Engines(ayuda.Put(dir, "salida.n", ayuda.TextOf("salida", "salida")), dir).Map(fn(e: view) {
+        return if e.Len() == 1 then e else [e[0], e[1], e[2], "--"];
+    });
+}
+
+// Cuántos bytes tiene un carácter que empieza así, y entre qué valores está el segundo. Es la tabla 3-7 de Unicode: los demás van de 128 a 191.
+fn Lead(b: view U8) -> List<I64> {
+    let n = I64(b);
+    if n < 128 {
+        return [1, 0, 0];
+    }
+    if n >= 194 and n <= 223 {
+        return [2, 128, 191];
+    }
+    if n >= 224 and n <= 239 {
+        return [3, if n == 224 then 160 else 128, if n == 237 then 159 else 191];
+    }
+    if n >= 240 and n <= 244 {
+        return [4, if n == 240 then 144 else 128, if n == 244 then 143 else 191];
+    }
+    return [0, 0, 0];
+}
+
+// Dónde deja de ser UTF-8, y si es porque se acaba a mitad de un carácter.
+fn Broken(c: view Bytes) -> String {
+    var at = 0;
+    while at < c.Len() {
+        let lead = Lead(c[at]);
+        if lead[0] == 0 {
+            return "{at} false";
+        }
+        for k in 1..<lead[0] {
+            if at + k == c.Len() {
+                return "{at} true";
+            }
+            let n = I64(c[at + k]);
+            if n < (if k == 1 then lead[1] else 128) or n > (if k == 1 then lead[2] else 191) {
+                return "{at} false";
+            }
+        }
+        at += lead[0];
+    }
+    return "bien";
+}
+
+// Todos los pares de bytes, los límites de cada tamaño, y mezclas.
+@test(timeout: 300)
+fn TestElUtf8SeMiraDondeSeRompe() {
+    let dir = test.TempDir();
+    var cases: List<Bytes> = [[]];
+    for a in 0..<256 {
+        edit cases.Push([U8(a)]);
+        for b in 0..<256 {
+            edit cases.Push([U8(a), U8(b)]);
+        }
+    }
+    let edges: Bytes = [0, 127, 128, 143, 144, 159, 160, 191, 192, 255];
+    for n in 224..<246 {
+        let a = U8(n);
+        for b in edges {
+            for c in edges {
+                edit cases.Push([a, b, c]);
+                for d in edges {
+                    edit cases.Push([a, b, c, d]);
+                    edit cases.Push([120, a, b, c, d, 121]);
+                }
+            }
+        }
+    }
+    let kinds: List<Bytes> = [[97], [0], [195, 177], [226, 130, 172], [240, 159, 152, 128], [244, 143, 191, 191], [237, 159, 191], [238, 128, 128], "ocho aes".ToBytes()];
+    var seed = 7;
+    let next = fn [edit seed](n: view I64) -> I64 {
+        seed = seed.WrappingMul(6364136223846793005).WrappingAdd(1442695040888963407);
+        return (seed / 8589934592 % n + n) % n;
+    };
+    for _ in 0..<20000 {
+        var one: Bytes = [];
+        for _ in 0..<edit next(40) {
+            edit one.Append(kinds[edit next(9)]);
+        }
+        let how = edit next(3);
+        if how == 0 {
+            one = one[0..<edit next(one.Len() + 1)].ToList();
+        } else if how == 1 and not one.IsEmpty() {
+            let at = edit next(one.Len());
+            one[at] = U8(edit next(256));
+        }
+        if one.Len() < 256 {
+            edit cases.Push(one);
+        }
+    }
+    var data: Bytes = [];
+    var want: List<String> = [];
+    for c in cases {
+        edit data.Push(U8(c.Len()));
+        edit data.Append(c);
+        edit want.Push(Broken(c));
+    }
+    let path = "{dir}/casos.bin";
+    test.Value(fs.WriteBytes(path, data));
+    let all = "{text.Join(want, "\n")}\n";
+    for e in Engines(dir) {
+        let r = ayuda.Ran(ayuda.Launch(e, ["utf8", path]));
+        AssertEq("{r.Code} {r.Err}", "0 ");
+        let got = r.Out.Lines();
+        for i in 0..<want.Len() {
+            test.Check(got[i] == want[i], "{cases[i]}: {got[i]} y se esperaba {want[i]}");
+        }
+        test.Check(r.Out == all);
+    }
+}
+
+// Quien espera la línea la recibe antes de mandar nada: si no saliera, esto no acabaría.
+fn TestUnaLineaLlegaAntesDeSeguir() {
+    for e in Engines(test.TempDir()) {
+        var t = ayuda.TalkTo(ayuda.Launch(e, ["avisa"]));
+        AssertEq(edit t.Line(), "listo");
+        for i in 0..<20 {
+            edit t.Tell("{i}\n".ToBytes());
+            var want: Bytes = [0, 255, 13, 10];
+            edit want.Append("{i}\n".ToBytes());
+            AssertEq(edit t.Take(want.Len()), want);
+        }
+        AssertEq(edit t.End(), Ended(0, "", ""));
+    }
+}
+
+// Los 256 bytes, ni uno más ni uno menos, en su orden con el texto.
+fn TestLosBytesSalenComoSon() {
+    let dir = test.TempDir();
+    var all: Bytes = [];
+    for i in 0..<256 {
+        edit all.Push(U8(i));
+    }
+    var want: Bytes = [97];
+    edit want.Append(all);
+    edit want.Append([98, 10, 10, 11, 12, 13]);
+    for _ in 0..<1000 {
+        edit want.Append(all);
+    }
+    for e in Engines(dir) {
+        let r = test.Value(ayuda.Launch(e, ["bytes"]).Output());
+        test.Check(r.Code == 0 and r.Out == want, "{e}: {r.Out.Len()} bytes en vez de {want.Len()}");
+        // Si quien lee se va, da error, y no se queda esperando.
+        let told = "{dir}/dicho.txt";
+        ayuda.Remove(told);
+        Drop(test.Value(ayuda.Launch(e, ["cerrada", told]).StartPiped()));
+        ayuda.Appears(told);
+        AssertEq(ayuda.Read(told), "Err(-9002)");
+    }
+}
+
+// Lo que pasa cuando nadie va a leer la salida, y ya se sabe antes de empezar. El código es el que da la consola: 128 más la señal, si la hubo.
+fn Gone(dir: view String, engine: view List<String>, args: view List<String>) -> Ended {
+    for n in ["sin", "codigo", "err"] {
+        ayuda.Remove("{dir}/{n}");
+    }
+    var all = ["-c", "{{ while [ ! -e sin ]; do sleep 0.01; done; \"$@\" 2> err; echo $? > codigo; }} | {{ exec 0<&-; : > sin; }}", "sh"];
+    edit all.Append(engine);
+    edit all.Append(args);
+    var c = ayuda.Program("sh", all);
+    ayuda.Within(edit c, dir);
+    Drop(ayuda.Ran(c));
+    return Ended(test.Value(parse.I64(ayuda.Read("{dir}/codigo").Trim())), "", ayuda.Read("{dir}/err"));
+}
+
+// Quien leía ya no está. Lo que da un resultado lo dice, y el programa sigue y limpia lo suyo; con `Print`, que no lo da, acaba.
+fn TestUnaTuberiaCerradaEsUnError() {
+    if env.IsWindows() {
+        return;
+    }
+    let dir = test.TempDir();
+    let path = "{dir}/a medias.txt";
+    for e in Engines(dir) {
+        for which in ["corta", "larga"] {
+            AssertEq(Gone(dir, e, ["rota", which, path]), Ended(1, "", "{which == "larga"} Err(-9002)\nerror: no se pudo escribir en la consola (-9002)\n"));
+            test.Check(not fs.Exists(path), which);
+        }
+        AssertEq(Gone(dir, e, ["pregona"]), Ended(141, "", ""));
+    }
+}
+
+// El sistema falla al cerrar: se dice, y se cierra una sola vez.
+fn TestCerrarMalSeDice() {
+    if ayuda.System() != "linux" {
+        return;
+    }
+    let dir = test.TempDir();
+    let code = ayuda.Put(dir, "cierra.c", ayuda.TextOf("salida", "cierra"));
+    let made = ayuda.Ran(ayuda.Program("cc", ["-shared", "-fPIC", "-o", "{dir}/cierra.so", code]));
+    test.Check(made.Code == 0, "{made}");
+    for e in Engines(dir) {
+        var c = ayuda.Launch(e, ["cierra", "{dir}/fallo.bin"]);
+        edit c.Env("LD_PRELOAD", "{dir}/cierra.so");
+        let r = ayuda.Ran(c);
+        AssertEq("{r.Out}{r.Err}", "Err(-9299)\nErr(-9299)\nErr(-9299)\ncierra\ncierra\ncierra\n");
+    }
+}
+
+fn TestLosArchivosSeEscribenPorPartes() {
+    let dir = test.TempDir();
+    for e in Engines(dir) {
+        AssertEq(ayuda.Ran(ayuda.Launch(e, ["archivos", "{dir}/ñ datos.bin"])), Ended(0, "4\n2004\n100004\n[195, 177, 13, 10, 1, 2, 3]\ntrue\n27000\ntrue\ntrue\n[8, 7, 7, 6, 0, 9, 8, 7, 6, 0]\n0\n", ""));
+        if ayuda.System() == "linux" {
+            let r = ayuda.Ran(ayuda.Launch(e, ["lleno"]));
+            test.Check(r.Code == 1 and r.Out == "Ok(())\n" and r.Err.Contains("no queda espacio en el disco: /dev/full (-9207)"), "{r}");
+        }
+    }
+}
+
+fn TestElRelojDelProcesadorSoloCuentaTrabajo() {
+    for e in Engines(test.TempDir()) {
+        AssertEq(ayuda.Ran(ayuda.Launch(e, ["reloj"])), Ended(0, "true true true\n", ""));
+    }
+}

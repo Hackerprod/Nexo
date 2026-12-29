@@ -1,0 +1,54 @@
+// La entrada y los archivos por partes: los bytes tal como están, con el tope que se pida, en `nexo run` y en un ejecutable.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.core;
+use std.fs;
+use std.test;
+
+fn Engines(dir: view String) -> List<List<String>> {
+    return ayuda.Engines(ayuda.Put(dir, "entrada.n", ayuda.TextOf("entrada", "partes")), dir).Map(fn(e: view) {
+        return if e.Len() == 1 then e else [e[0], e[1], e[2], "--"];
+    });
+}
+
+fn Said(engine: view List<String>, args: view List<String>, input: view Bytes) -> String {
+    let r = ayuda.Fed(ayuda.Launch(engine, args), input);
+    test.Check(r.Code == 0, "{args}: {ayuda.Clean(r.Err)}");
+    return ayuda.Clean(r.Out);
+}
+
+// Juntar los trozos da la entrada exacta, también con saltos de Windows, marcas, ceros, bytes que no son texto y letras partidas.
+fn TestLaEntradaLlegaComoEs() {
+    let inputs: List<Bytes> = ["v\n".ToBytes(), "v".ToBytes(), "v\r\n".ToBytes(), [239, 187, 191, 118, 10], [], [13], [97, 0, 98, 255, 195, 177, 240, 159, 152, 128, 122, 10, 10], core.FillList(U8(120), 200000)];
+    for e in Engines(test.TempDir()) {
+        for input in inputs {
+            for most in ["1", "7"] {
+                if input.Len() < 1000 or most == "7" {
+                    AssertEq(Said(e, ["todo", most], input), "{input} [] Err(-9212)\n");
+                }
+            }
+        }
+        AssertEq(Said(e, ["mezcla"], "uno\ndos\ntres\nx".ToBytes()), "Some(uno)\n3 [100, 111, 115]\nSome()\n6 [116, 114, 101, 115, 10, 120]\nNone\n");
+        var marked: Bytes = [239, 187, 191];
+        edit marked.Append("uno\nabc".ToBytes());
+        AssertEq(Said(e, ["mezcla"], marked), "Some(uno)\n3 [97, 98, 99]\nNone\n0 []\nNone\n");
+    }
+}
+
+// Un archivo por partes: el mismo contenido con cualquier tope, y cerrado al salir de la función por donde sea.
+fn TestLosArchivosLleganPorPartes() {
+    let dir = test.TempDir();
+    var data: Bytes = [];
+    for _ in 0..<500 {
+        edit data.Append([195, 177, 240, 159, 152, 128, 0, 97, 13, 10]);
+    }
+    for e in Engines(dir) {
+        for n in [data.Len(), 4096, 1, 0] {
+            let path = "{dir}/datos.bin";
+            test.Value(fs.WriteBytes(path, data[0..<n]));
+            let count = if n == 0 then 0 else 9000;
+            AssertEq(ayuda.Ran(ayuda.Launch(e, ["archivo", path])), Ended(0, "true\ntrue\ntrue\ntrue\ntrue\nErr(-9212)\nErr(-9201)\n{count}\n", ""));
+            test.Check(not fs.Exists(path));
+        }
+    }
+}
