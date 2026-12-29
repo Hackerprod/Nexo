@@ -387,7 +387,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     },
                     Err(_) => {
                         where_ = pc;
-                    frame = fp;
+                        frame = fp;
                         return Err("desbordamiento al sumar");
                     }
                 }
@@ -399,7 +399,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     },
                     Err(_) => {
                         where_ = pc;
-                    frame = fp;
+                        frame = fp;
                         return Err("desbordamiento al sumar");
                     }
                 }
@@ -411,7 +411,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     },
                     Err(_) => {
                         where_ = pc;
-                    frame = fp;
+                        frame = fp;
                         return Err("desbordamiento al restar");
                     }
                 }
@@ -423,7 +423,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     },
                     Err(_) => {
                         where_ = pc;
-                    frame = fp;
+                        frame = fp;
                         return Err("desbordamiento al multiplicar");
                     }
                 }
@@ -435,7 +435,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     },
                     Err(_) => {
                         where_ = pc;
-                    frame = fp;
+                        frame = fp;
                         return Err("desbordamiento al multiplicar");
                     }
                 }
