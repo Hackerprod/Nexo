@@ -37,7 +37,7 @@ use std.time;
 
 fn Main() {
     let args = cli.Args();
-    if args.Len() != 2 {
+    if args.Len() < 2 or (args.Len() > 2 and args[0] != "ejecutar") {
         Print("uso: volcar|leer|c|c-partes|comprobar LISTA, mirar|compilar PROGRAMA, o fmt ARCHIVO");
         return;
     }
