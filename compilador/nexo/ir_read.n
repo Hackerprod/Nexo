@@ -51,7 +51,7 @@ pub fn Read(src: move String) -> Program with no_io {
         let to = edit r.Int();
         edit upgrades.Push(Upgrade(from, to, edit r.Int()));
     }
-    return Program(move files, move types, move funcs, main, report, move foreign, move names, move upgrades);
+    return Program(move files, move types, move funcs, main, report, move foreign, move names, move upgrades, []);
 }
 
 extend Reader {

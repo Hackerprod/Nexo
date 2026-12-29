@@ -1,0 +1,161 @@
+// SHA-256 (FIPS 180-4).
+
+fn Primes(n: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    var x = 2;
+    while out.Len() < n {
+        var prime = true;
+        for p in out {
+            prime = prime and x % p != 0;
+        }
+        if prime {
+            edit out.Push(x);
+        }
+        x += 1;
+    }
+    return out;
+}
+
+// Los primeros 32 bits decimales de la raíz cuadrada o cúbica de `n`, uno a uno: el mayor número que, elevado, no pasa de `n`.
+fn Root(n: view I64, cube: view Bool) -> U32 {
+    var whole = 1;
+    while (if cube then (whole + 1) * (whole + 1) * (whole + 1) else (whole + 1) * (whole + 1)) <= n {
+        whole += 1;
+    }
+    // En trozos de 16 bits, para no pasar de un U64.
+    var digits: List<U64> = [0, 0, 0, U64(whole)];
+    for i in 0..<32 {
+        let at = 1 - i / 16;
+        let bit = U64(1).ShiftLeft(15 - i % 16);
+        digits[at + 1] += bit;
+        if not Fits(digits, n, cube) {
+            digits[at + 1] -= bit;
+        }
+    }
+    return (digits[2] * 65536 + digits[1]).WrappingU32();
+}
+
+fn Times(a: view List<U64>, b: view List<U64>) -> List<U64> {
+    var out: List<U64> = [];
+    for _ in 0..<a.Len() + b.Len() {
+        edit out.Push(0);
+    }
+    for i in 0..<a.Len() {
+        var carry: U64 = 0;
+        for j in 0..<b.Len() {
+            let x = out[i + j] + a[i] * b[j] + carry;
+            out[i + j] = x % 65536;
+            carry = x / 65536;
+        }
+        out[i + b.Len()] += carry;
+    }
+    return out;
+}
+
+// ¿Cabe `x`, con dos trozos decimales, elevado, en `n`?
+fn Fits(x: view List<U64>, n: view I64, cube: view Bool) -> Bool {
+    // `x[0]` no se usa: así el sitio 1 es el último trozo.
+    let y = [x[1], x[2], x[3]];
+    let two = Times(y, y);
+    let all = if cube then Times(two, y) else two;
+    let from = if cube then 6 else 4;
+    var whole: U64 = 0;
+    var i = all.Len() - 1;
+    while i >= from {
+        whole = whole * 65536 + all[i];
+        i -= 1;
+    }
+    if whole != U64(n) {
+        return whole < U64(n);
+    }
+    for k in 0..<from {
+        if all[k] != 0 {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Turn(x: view U32, n: view I64) -> U32 {
+    return x.ShiftRight(n).BitOr(x.ShiftLeft(32 - n));
+}
+
+// La huella de `data`, en hexadecimal.
+pub fn Of(data: view Slice<U8>) -> String with no_io {
+    let primes = Primes(64);
+    var k: List<U32> = [];
+    var h: List<U32> = [];
+    for i in 0..<64 {
+        edit k.Push(Root(primes[i], true));
+        if i < 8 {
+            edit h.Push(Root(primes[i], false));
+        }
+    }
+    var tail: List<U8> = [];
+    let whole = data.Len() / 64 * 64;
+    for i in whole..<data.Len() {
+        edit tail.Push(data[i]);
+    }
+    edit tail.Push(128);
+    while tail.Len() % 64 != 56 {
+        edit tail.Push(0);
+    }
+    let bits = U64(data.Len()) * 8;
+    for i in 0..<8 {
+        edit tail.Push(bits.ShiftRight(56 - i * 8).WrappingU8());
+    }
+    var w: List<U32> = [];
+    for _ in 0..<64 {
+        edit w.Push(0);
+    }
+    for b in 0..<whole / 64 {
+        Block(edit h, edit w, k, data, b * 64);
+    }
+    for b in 0..<tail.Len() / 64 {
+        Block(edit h, edit w, k, tail, b * 64);
+    }
+    var out = "";
+    for x in h {
+        for i in 0..<8 {
+            let d = I64(x.ShiftRight(28 - i * 4).BitAnd(15));
+            edit out.Append(("0123456789abcdef".SliceBytes(d, d + 1)).Or(""));
+        }
+    }
+    return out;
+}
+
+fn Block(h: edit List<U32>, w: edit List<U32>, k: view List<U32>, data: view Slice<U8>, at: view I64) {
+    for i in 0..<16 {
+        let j = at + i * 4;
+        w[i] = U32(data[j]).ShiftLeft(24).BitOr(U32(data[j + 1]).ShiftLeft(16)).BitOr(U32(data[j + 2]).ShiftLeft(8)).BitOr(U32(data[j + 3]));
+    }
+    for i in 16..<64 {
+        let a = w[i - 15];
+        let b = w[i - 2];
+        let x = Turn(a, 7).BitXor(Turn(a, 18)).BitXor(a.ShiftRight(3));
+        let y = Turn(b, 17).BitXor(Turn(b, 19)).BitXor(b.ShiftRight(10));
+        w[i] = w[i - 16].WrappingAdd(x).WrappingAdd(w[i - 7]).WrappingAdd(y);
+    }
+    var v = h;
+    for i in 0..<64 {
+        let e = v[4];
+        let a = v[0];
+        let x = Turn(e, 6).BitXor(Turn(e, 11)).BitXor(Turn(e, 25));
+        let choice = e.BitAnd(v[5]).BitXor(e.BitNot().BitAnd(v[6]));
+        let one = v[7].WrappingAdd(x).WrappingAdd(choice).WrappingAdd(k[i]).WrappingAdd(w[i]);
+        let y = Turn(a, 2).BitXor(Turn(a, 13)).BitXor(Turn(a, 22));
+        let most = a.BitAnd(v[1]).BitXor(a.BitAnd(v[2])).BitXor(v[1].BitAnd(v[2]));
+        let two = y.WrappingAdd(most);
+        v[7] = v[6];
+        v[6] = v[5];
+        v[5] = v[4];
+        v[4] = v[3].WrappingAdd(one);
+        v[3] = v[2];
+        v[2] = v[1];
+        v[1] = v[0];
+        v[0] = one.WrappingAdd(two);
+    }
+    for i in 0..<8 {
+        h[i] = h[i].WrappingAdd(v[i]);
+    }
+}

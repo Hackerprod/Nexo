@@ -151,7 +151,7 @@ pub fn Clean(p: view String) -> String with no_io {
     return "{Start(p)}{text.Join(out, Slash())}";
 }
 
-fn Absolute(p: view String) -> String with no_block, no_suspend {
+pub fn Absolute(p: view String) -> String with no_block, no_suspend {
     if Whole(p) {
         return Clean(p);
     }
@@ -201,7 +201,7 @@ fn Shown(p: view String) -> String {
     return if p.IsEmpty() then "." else p;
 }
 
-fn IsFile(p: view String) -> Bool with no_suspend {
+pub fn IsFile(p: view String) -> Bool with no_suspend {
     return fs.Exists(Shown(p)) and not fs.IsDir(Shown(p));
 }
 

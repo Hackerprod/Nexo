@@ -428,6 +428,9 @@ pub struct Checker {
     pub Gaps: List<MissingContract>;
     // Algún módulo usa funciones `async`: hace falta `std.task`.
     tasks: Bool;
+    pub Links: List<ir.Link>;
+    // Los textos de estos archivos, en vez de los del disco.
+    pub Open: Map<String, String>;
 }
 
 struct Activated {
@@ -446,7 +449,7 @@ pub const Root: I64 = comptime 1;
 const maxWeight: I64 = comptime 100000;
 
 pub fn New(library: move List<Source>) -> Checker with no_io {
-    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false);
+    return Checker([], move library, [], [], types.New(), [], [], [], [], [], NewMap(), [], NewMap(), [], [], [], NewMap(), [], 0, [], -1, -1, -1, -1, Lang(-1, -1, -1, -1, -1, [], []), [], [], NewMap(), NewMap(), [], [], NewMap(), [], NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), NewMap(), [], false, NoSpecial(), NewHooks(), NewDyns(), [], -1, [], NewMap(), NewMap(), [], false, false, [], -1, [], [], false, [], NewMap());
 }
 
 // El contrato de un trabajo `async`, como se escribe, con sus cuatro operaciones.
@@ -731,9 +734,9 @@ extend Checker {
         }
         for d in mods {
             match d {
-                Decl.Mod(n, public, foreign, _) => {
+                Decl.Mod(n, public, foreign, links) => {
                     let file = project.JoinPath(dir, "{n.Name}.n");
-                    let text = match fs.ReadText(file) {
+                    let text = match self.Read(file) {
                         Ok(t) => {
                             value: t;
                         },
@@ -744,6 +747,12 @@ extend Checker {
                     let full = "{self.Modules[m].Name}.{n.Name}";
                     let child = edit self.NewModule(full, m, file, text, edit decls);
                     self.Modules[child].Foreign = foreign;
+                    for l in links {
+                        let link = ir.Link(l, if project.Folder(path).IsEmpty() then "." else project.Folder(path));
+                        if not self.Links.Contains(link) {
+                            edit self.Links.Push(link);
+                        }
+                    }
                     collect.AddItem(edit self, m, n, Item.Module(child), public)?;
                     edit self.LoadChildren(child, file, edit decls)?;
                 },
@@ -751,6 +760,16 @@ extend Checker {
             }
         }
         return Ok(());
+    }
+    fn Read(self: view, path: view String) -> Result<String, I64> {
+        return match self.Open.Get(path) {
+            Some(t) => {
+                value: Ok(t);
+            },
+            None => {
+                value: fs.ReadText(path);
+            }
+        };
     }
     // Un error de un archivo que no es un módulo.
     fn Adopt(self: edit, e: view project.Rejected) -> Diag {
@@ -811,7 +830,7 @@ extend Checker {
         return Ok(());
     }
     fn LoadPackage(self: edit, p: view Package, decls: edit List<ModDecl>) -> Result<I64, Diag> {
-        let text = match fs.ReadText(p.Root) {
+        let text = match self.Read(p.Root) {
             Ok(t) => {
                 value: t;
             },

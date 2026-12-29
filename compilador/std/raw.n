@@ -122,6 +122,15 @@ pub fn Seat(i: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 pub fn Work(i: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_nap")
 pub fn Nap(micros: view I64) with no_alloc, no_suspend, no_io;
+// En qué se ejecuta: 0, Linux, 1, macOS, 2, Windows; y diez más si es ARM.
+@extern("spot_host")
+pub fn Host() -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Un archivo, con 0, queda como recién cambiado; una carpeta, con 1, solo para quien la tiene.
+@extern("spot_mark")
+pub fn Mark(path: view String, how: view I64) with no_alloc, no_suspend;
+// La carpeta en que corre este programa pasa a ser esa.
+@extern("spot_enter")
+pub fn Enter(path: view String) -> Bool with no_alloc, no_suspend;
 @extern("task_open")
 fn OpenTasks();
 @extern("task_new")

@@ -7,9 +7,12 @@
 //   mirar PROGRAMA   solo sus errores
 //   compilar PROGRAMA   su C, entero
 //   ejecutar [--no-hot] [--json] PROGRAMA   lo ejecuta, y si no se dice que no, con sus cambios según se guardan
+//   build [--debug] [--no-hot] [--cc RUTA] [-L CARPETA] [-o SALIDA] PROGRAMA   crea el ejecutable
+//   recarga CARPETA   prepara los cambios de un ejecutable en marcha: lo llama él
 //   recarga LISTA   de cada línea `programa<tabulador>texto<tabulador>texto<tabulador>…<tabulador>destino`: qué pasa al cambiar en marcha cada texto por el siguiente
 //   fmt ARCHIVO    el archivo con la forma oficial
 mod ast;
+mod cache;
 mod cgen;
 mod check;
 mod constants;
@@ -27,7 +30,10 @@ mod load;
 mod naming;
 mod parse;
 mod project;
+mod runtime;
+mod sha;
 mod toml;
+mod toolchain;
 mod types;
 mod vm;
 mod wide;
@@ -42,22 +48,36 @@ use std.time;
 
 fn Main() {
     let args = cli.Args();
+    if args.Len() >= 2 and args[0] == "build" {
+        match Build(args) {
+            Ok(_) => {},
+            Err(why) => {
+                PrintError(why).Or(());
+                raw.Quit("", 1);
+            }
+        }
+        return;
+    }
+    if args.Len() == 2 and args[0] == "recarga" and fs.IsDir(args[1]) {
+        PrintError(hot.native.Help(args[1])).Or(());
+        raw.Quit("", 2);
+    }
     if args.Len() < 2 or (args.Len() > 2 and args[0] != "ejecutar") {
         Print("uso: volcar|leer|c|c-partes|c-vivo|c-partes-vivo|comprobar|recarga LISTA, mirar|compilar PROGRAMA, o fmt ARCHIVO");
         return;
     }
     if args[0].StartsWith("c-") or args[0] == "c" {
         // El runtime va aparte: el ejecutable no lo lleva dentro todavía.
-        let core = Core();
-        let rest = Rest();
+        let core = runtime.Core();
+        let rest = runtime.Rest();
         for path in ((fs.ReadText(args[1])).Or("")).Lines() {
             let program = ir_read.Read((fs.ReadText(path)).Or(""));
             if args[0] == "c" {
                 fs.WriteText("{path}.c", cgen.Generate(program, core, rest)).Or(());
             } else if args[0] == "c-vivo" {
-                fs.WriteText("{path}.c", cgen.GenerateHot(program, core, rest, Runtime("hot"), "este")).Or(());
+                fs.WriteText("{path}.c", cgen.GenerateHot(program, core, rest, runtime.Hot(), "este")).Or(());
             } else if args[0] == "c-partes-vivo" {
-                let all = cgen.units.UnitsHot(program, 4000, core, rest, Runtime("hot"), "este");
+                let all = cgen.units.UnitsHot(program, 4000, core, rest, runtime.Hot(), "este");
                 fs.WriteText("{path}.c", text.Join(all.Or([]), "//-----\n")).Or(());
             } else if args[0] == "c-partes" {
                 // Con un límite pequeño, para que haya muchas.
@@ -101,7 +121,7 @@ fn Main() {
         match Checked(args[1]) {
             Ok(p) => {
                 if args[0] == "compilar" {
-                    Print(cgen.Generate(p, Core(), Rest()));
+                    Print(cgen.Generate(p, runtime.Core(), runtime.Rest()));
                 }
             },
             Err(e) => {
@@ -126,6 +146,10 @@ fn Main() {
         }
         match load.Compile(args[n]) {
             Ok(move p) => {
+                if not p.Foreign.IsEmpty() {
+                    // Una librería de C no se puede llamar desde aquí.
+                    raw.Quit("", Linked(p, args, n, fixed, json));
+                }
                 raw.Args(n + 1);
                 let whole = vm.turn.NewWhole(Shared(Value: move p));
                 let live: Option<vm.turn.Hot> = if fixed then None else Some(vm.turn.NewHot(whole, json));
@@ -174,6 +198,77 @@ fn Main() {
     }
 }
 
+fn Linked(p: view ir.Program, args: view List<String>, at: view I64, fixed: view Bool, json: view Bool) -> I64 {
+    var o = toolchain.Plain();
+    o.Debug = true;
+    o.Links = p.Links;
+    if not fixed {
+        o.Hot = hot.native.Id(args[at], p, o);
+        hot.native.Save(args[at], p, o);
+    }
+    return match toolchain.Run(p, o, args[at + 1..<args.Len()], json) {
+        Ok(code) => {
+            value: code;
+        },
+        Err(why) => {
+            PrintError("error: {why}").Or(());
+            value: 2;
+        }
+    };
+}
+
+fn Build(args: view List<String>) -> Result<(), String> {
+    var o = toolchain.Plain();
+    var path = "";
+    var fixed = false;
+    var i = 1;
+    while i < args.Len() {
+        let a = args[i];
+        i += 1;
+        if a == "--debug" {
+            o.Debug = true;
+        } else if a == "--no-hot" {
+            fixed = true;
+        } else if ["--cc", "-L", "-o"].Contains(a) {
+            if i == args.Len() {
+                return Err("falta lo que va detrás de {a}");
+            }
+            if a == "--cc" {
+                o.Cc = args[i];
+            } else if a == "-L" {
+                edit o.Folders.Push(args[i]);
+            } else {
+                o.Output = args[i];
+            }
+            i += 1;
+        } else {
+            path = a;
+        }
+    }
+    match load.Compile(path) {
+        Ok(p) => {
+            o.Links = p.Links;
+            if o.Output.IsEmpty() {
+                let stem = if path.EndsWith(".n") then (path.SliceBytes(0, path.ByteLen() - 2)).Or("") else path;
+                o.Output = if env.IsWindows() then "{stem}.exe" else stem;
+            }
+            if not fixed {
+                o.Hot = hot.native.Id(path, p, o);
+            }
+            toolchain.BuildProgram(p, o)?;
+            hot.native.Save(path, p, o);
+            return Ok(());
+        },
+        Err(bad) => {
+            var all: List<String> = [];
+            for e in bad.Errors {
+                edit all.Push(diag.Render(bad.Files, e));
+            }
+            return Err(text.Join(all, "\n"));
+        }
+    }
+}
+
 // La IR del programa, con sus constantes calculadas, o sus errores.
 fn Checked(path: view String) -> Result<ir.Program, String> {
     return CheckedAs(path, path);
@@ -203,7 +298,7 @@ fn Reloads(paths: view List<String>) -> String {
             let past = (env.Get("NEXO_PASADO")).IsSome();
             var session: Option<cgen.change.Session> = None;
             if not past {
-                session = Some(cgen.change.NewSession(p, cgen.change.Runtime(Core(), Rest(), Runtime("alive"))));
+                session = Some(cgen.change.NewSession(p, cgen.change.Runtime(runtime.Core(), runtime.Rest(), runtime.Alive())));
             }
             var unit = hot.NewUnit(Shared(Value: move p));
             var out = "";
@@ -255,19 +350,7 @@ fn Reloads(paths: view List<String>) -> String {
 
 // Sin lo que está escrito en C, que es igual en todos.
 fn Without(code: view String) -> String {
-    return code.Replace(Core(), "").Replace(Rest(), "");
-}
-
-fn Core() -> String {
-    return "{Runtime("core")}{Runtime("raw")}";
-}
-
-fn Rest() -> String {
-    return "{Runtime("std")}{Runtime("task")}{Runtime("tls")}{Runtime("net")}{Runtime("process")}{Runtime("vm")}";
-}
-
-fn Runtime(name: view String) -> String {
-    return (fs.ReadText("{(env.Get("NEXO_RT")).Or("rt")}/nx_{name}.h")).Or("");
+    return code.Replace(runtime.Core(), "").Replace(runtime.Rest(), "");
 }
 
 fn All(src: view String) -> String {

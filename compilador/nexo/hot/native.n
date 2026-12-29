@@ -1,0 +1,325 @@
+// La recarga de un ejecutable ya hecho (F0-D17 §7, H2), del lado de `nexo`.
+//
+// `build` deja en la carpeta de lo ya compilado, con el nombre que lleva dentro el ejecutable, con qué se hizo: los textos y las opciones (`Save`).
+// El ejecutable la busca al empezar; si no está, como en cualquier otro equipo, ahí se acaba. Si está, mira si cambian los archivos, y la primera
+// vez que pasa llama a `nexo recarga CARPETA` (`Help`), que vuelve a compilar lo de antes, lo compara con lo de ahora y escribe una biblioteca con
+// lo que cambia. Hablan por la entrada y la salida: la ruta de cada una, y si se ha cargado. Al acabar el programa se cierra la entrada, y acaba
+// también esto.
+use package.cache;
+use package.cgen;
+use package.cgen.change;
+use package.hot;
+use package.hot.{Next, watch};
+use package.hot.watch.{Not, Waiting};
+use package.ir;
+use package.ir.Program;
+use package.load;
+use package.project;
+use package.project.JoinPath;
+use package.runtime;
+use package.sha;
+use package.toolchain;
+use package.toolchain.Options;
+use std.console;
+use std.env;
+use std.fs;
+use std.parse;
+use std.process;
+use std.raw;
+use std.shared.Shared;
+use std.task;
+use std.text;
+use extension package.cgen.change.Session;
+use extension package.hot.watch.Waiting;
+
+// Cuántos ejecutables se recuerdan.
+const most: I64 = comptime 100;
+
+fn Here() -> String {
+    return match env.CurrentDir() {
+        Ok(d) => {
+            value: (d.ToText()).Or("");
+        },
+        Err(_) => {
+            value: "";
+        }
+    };
+}
+
+fn PartsOf(path: view String, p: view Program, o: view Options) -> List<String> {
+    var all = [toolchain.Version, Here(), path, if o.Debug then "debug" else "", o.Cc, if o.Stack == 0 then "" else "{o.Stack}", o.Cpu];
+    for f in p.Files {
+        if hot.Ours(f.Name) {
+            edit all.Push(f.Name);
+            edit all.Push(f.Text);
+        }
+    }
+    return all;
+}
+
+fn Pack(all: view List<String>) -> String {
+    var out = "";
+    for x in all {
+        edit out.Append("{x.ByteLen()}\n{x}\n");
+    }
+    return out;
+}
+
+fn Unpack(s: view String) -> Option<List<String>> {
+    var out: List<String> = [];
+    var at = 0;
+    while at < s.ByteLen() {
+        var end = at;
+        while end < s.ByteLen() and s.ByteAt(end) != 10 {
+            end += 1;
+        }
+        let n = parse.I64(s.SliceBytes(at, end).Value()?).Value()?;
+        edit out.Push(s.SliceBytes(end + 1, end + 1 + n).Value()?);
+        at = end + n + 2;
+    }
+    return Some(move out);
+}
+
+// El nombre de un ejecutable hecho con esto.
+pub fn Id(path: view String, p: view Program, o: view Options) -> String with no_suspend {
+    return (sha.Of(Pack(PartsOf(path, p, o)).ToBytes()).SliceBytes(0, 32)).Or("");
+}
+
+struct Old {
+    when: I64;
+    dir: String;
+}
+
+// Deja lo que hará falta. Si no se puede, el ejecutable va igual y no se recarga.
+pub fn Save(path: view String, p: view Program, o: view Options) with no_suspend {
+    let folder = cache.Open().Folder;
+    if folder.IsEmpty() or o.Hot.IsEmpty() {
+        return;
+    }
+    let all = JoinPath(folder, "vivo");
+    let dir = JoinPath(all, o.Hot);
+    let nexo = match env.Program() {
+        Ok(x) => {
+            value: (x.ToText()).Or("");
+        },
+        Err(_) => {
+            value: "";
+        }
+    };
+    if nexo.IsEmpty() or fs.CreateDir(dir).IsErr() {
+        return;
+    }
+    raw.Mark(dir, 1);
+    var list = "{nexo}\n";
+    for f in p.Files {
+        if hot.Ours(f.Name) {
+            edit list.Append("{project.Absolute(f.Name)}\n");
+        }
+    }
+    // `archivos` es lo último: si está, está todo.
+    if not Put(dir, "fuentes", Pack(PartsOf(path, p, o))) or not Put(dir, "archivos", list) {
+        console.PrintError("aviso: este ejecutable no se podrá cambiar en marcha: no se puede escribir en {dir}").Or(());
+        return;
+    }
+    var old: List<Old> = [];
+    for n in (fs.ListDir(all)).Or([]) {
+        let x = JoinPath(all, n);
+        match fs.Modified(JoinPath(x, "archivos")) {
+            Ok(when) => {
+                edit old.Push(Old(when, x));
+            },
+            Err(_) => {}
+        }
+    }
+    edit old.SortBy(fn(x: view Old) -> I64 {
+        return x.when;
+    });
+    for i in 0..<old.Len() - most {
+        for n in ["archivos", "fuentes"] {
+            fs.Delete(JoinPath(old[i].dir, n)).Or(());
+        }
+        fs.DeleteDir(old[i].dir).Or(());
+    }
+}
+
+fn Put(dir: view String, name: view String, text: view String) -> Bool {
+    let temp = JoinPath(dir, "{name}.{process.Id()}");
+    let to = JoinPath(dir, name);
+    for n in 0..<20 {
+        // En Windows, quien mira los archivos nuevos (el antivirus) puede tenerlo abierto un momento.
+        if n > 0 {
+            raw.Nap(5000 * n);
+        }
+        if fs.WriteText(temp, text).IsOk() {
+            if fs.Exists(to) {
+                fs.Delete(to).Or(());
+            }
+            if fs.Rename(temp, to).IsOk() {
+                return true;
+            }
+        }
+    }
+    fs.Delete(temp).Or(());
+    return false;
+}
+
+// El ejecutable en marcha.
+pub struct Running {
+    session: change.Session;
+    options: Options;
+    dir: String;
+    made: I64;
+    json: Bool;
+    heard: Shared<task.Mutex<List<String>>>;
+}
+
+extend Running {
+    fn Hear(self: view) -> String {
+        while true {
+            with self.heard.Value.Lock() as all {
+                if not all.IsEmpty() {
+                    let said = all[0];
+                    Drop(edit all.RemoveAt(0));
+                    return said;
+                }
+            }
+            raw.Nap(500);
+        }
+        return "";
+    }
+    pub fn Put(self: edit, next: view Next, wait: move Waiting) -> Result<I64, Not> with unrestricted {
+        let made = match self.session.Next(next.Unit.Program.Value, next.Unit.Past, next.Plan, self.json) {
+            Ok(Some(move x)) => {
+                value: move x;
+            },
+            Ok(None) => {
+                return Ok(0);
+            },
+            Err(why) => {
+                return Err(Not.Restart(why));
+            }
+        };
+        self.made += 1;
+        var o = self.options;
+        o.Shared = true;
+        o.Output = JoinPath(self.dir, "cambio{self.made}.{if env.IsWindows() then "dll" else if raw.Host() % 10 == 1 then "dylib" else "so"}");
+        match toolchain.Build(made.Code, o) {
+            Ok(_) => {},
+            Err(why) => {
+                return Err(Not.Restart(why));
+            }
+        }
+        var wait = move wait;
+        while true {
+            Print(o.Output);
+            console.Flush().Or(());
+            let said = edit self.Hear();
+            let more = (said.SliceBytes(2, said.ByteLen())).Or("");
+            if said.StartsWith("a") {
+                edit self.session.Loaded(made.Part);
+                return Ok((parse.I64(more.Trim())).Or(0));
+            }
+            if said.StartsWith("y") {
+                if not edit wait.More(more) {
+                    return Err(Not.Again);
+                }
+            } else if said.StartsWith("n") {
+                let x = more.Split("\t");
+                let rest = if x.Len() > 2 then text.Join(x[2..<x.Len()], "\t") else "";
+                return Err(Not.Value(x[0], x.Len() > 1 and x[1] == "1", rest));
+            } else {
+                return Err(Not.Restart("no se pudo cargar el cambio: {more}"));
+            }
+        }
+        return Err(Not.Again);
+    }
+}
+
+// Lo que contesta el programa. Cuando se cierra la entrada, ha acabado.
+async fn Listen(heard: move Shared<task.Mutex<List<String>>>, dir: move String) {
+    while true {
+        match console.ReadLine() {
+            Ok(Some(l)) => {
+                with heard.Value.Lock() as all {
+                    edit all.Push(l);
+                }
+            },
+            _ => {
+                break;
+            }
+        }
+    }
+    // En Windows lo cargado no se puede borrar hasta que el programa se ha ido del todo.
+    for _ in 0..<50 {
+        if toolchain.Empty(dir) {
+            break;
+        }
+        raw.Nap(40000);
+    }
+    raw.Quit("", 0);
+}
+
+// `nexo recarga CARPETA`: prepara los cambios de un ejecutable en marcha hasta que acaba. Si vuelve, es que no puede, y por qué.
+pub fn Help(dir: view String) -> String with unrestricted {
+    let all = (Unpack((fs.ReadText(JoinPath(dir, "fuentes"))).Or(""))).Or([]);
+    if all.Len() < 9 or all.Len() % 2 == 0 {
+        return "recarga: falta lo que dejó `nexo build`; constrúyelo otra vez";
+    }
+    if all[0] != toolchain.Version or not raw.Enter(all[1]) {
+        return "recarga: el ejecutable se hizo con otro Nexo, o en una carpeta que ya no está; constrúyelo otra vez";
+    }
+    let room = match toolchain.NewWorkspace() {
+        Ok(x) => {
+            value: x;
+        },
+        Err(_) => {
+            return "recarga: no se puede escribir en la carpeta de archivos temporales";
+        }
+    };
+    let heard: Shared<task.Mutex<List<String>>> = Shared(Value: task.NewMutex([]));
+    if not raw.Aside(Listen(heard, room)) {
+        Drop(toolchain.Empty(room));
+        return "recarga: el sistema no da más hilos";
+    }
+    var open: Map<String, String> = NewMap();
+    var i = 7;
+    while i < all.Len() {
+        edit open.Set(all[i], all[i + 1]);
+        i += 2;
+    }
+    let path = all[2];
+    let p = match load.CompileFrom(path, open.GetOr(path, ""), open) {
+        Ok(p) => {
+            value: p;
+        },
+        Err(_) => {
+            return Changed(room);
+        }
+    };
+    var same = 0;
+    for f in p.Files {
+        if hot.Ours(f.Name) {
+            if open.GetOr(f.Name, "") != f.Text {
+                return Changed(room);
+            }
+            same += 1;
+        }
+    }
+    if same != open.Len() {
+        return Changed(room);
+    }
+    let json = (env.Get("NEXO_RELOAD")).Or("") == "json";
+    var o = toolchain.Plain();
+    o.Debug = not all[3].IsEmpty();
+    o.Cc = all[4];
+    o.Stack = (parse.I64(all[5])).Or(0);
+    o.Cpu = all[6];
+    let session = change.NewSession(p, change.Runtime(runtime.Core(), runtime.Rest(), runtime.Alive()));
+    watch.Serve(Shared(Value: p), json, path, Running(move session, o, room, 0, json, heard));
+    return "";
+}
+
+fn Changed(room: view String) -> String {
+    Drop(toolchain.Empty(room));
+    return "recarga: el proyecto no es ya el de este ejecutable; constrúyelo otra vez";
+}

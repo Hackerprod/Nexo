@@ -1,0 +1,127 @@
+// Lo ya compilado de un programa grande, para no repetirlo.
+//
+// Cada archivo se llama como la huella de todo lo que decide lo que lleva: el texto del `.c`, el compilador, sus opciones y la versión de Nexo. No
+// hay nada que invalidar: si algo cambia, se busca otro nombre. `NEXO_CACHE` dice en qué carpeta, y `NEXO_CACHE=no` la quita.
+use package.project;
+use std.env;
+use std.fs;
+use std.process;
+use std.raw;
+use std.text;
+
+// Al pasar de esto se borra lo que hace más que no se usa, hasta quedar en tres cuartos.
+const most: I64 = comptime 1073741824;
+
+pub struct Cache {
+    // Vacía, si no hay dónde guardar: se compila todo, y ya está.
+    pub Folder: String;
+}
+
+pub fn Open() -> Cache with no_suspend {
+    var dir = Var("NEXO_CACHE");
+    if dir == "no" {
+        return Cache("");
+    }
+    if dir.IsEmpty() {
+        if env.IsWindows() {
+            dir = Under(Var("LOCALAPPDATA"), ["nexo", "cache"]);
+        } else if raw.Host() % 10 == 1 {
+            dir = Under(Var("HOME"), ["Library", "Caches", "nexo"]);
+        } else {
+            let own = Var("XDG_CACHE_HOME");
+            dir = if own.IsEmpty() then Under(Var("HOME"), [".cache", "nexo"]) else Under(own, ["nexo"]);
+        }
+    }
+    if dir.IsEmpty() or fs.CreateDir(dir).IsErr() {
+        return Cache("");
+    }
+    return Cache(project.Absolute(dir));
+}
+
+fn Var(name: view String) -> String {
+    return (env.Get(name)).Or("");
+}
+
+fn Under(dir: view String, names: view List<String>) -> String {
+    if dir.IsEmpty() {
+        return "";
+    }
+    var out = dir;
+    for n in names {
+        out = project.JoinPath(out, n);
+    }
+    return out;
+}
+
+extend Cache {
+    fn Path(self: view, key: view String) -> String {
+        return project.JoinPath(self.Folder, "{key}.o");
+    }
+    // Lo guardado con esa huella, que queda como recién usado; vacío, si no está.
+    pub fn Get(self: view, key: view String) -> String with no_suspend {
+        if self.Folder.IsEmpty() {
+            return "";
+        }
+        let path = self.Path(key);
+        if (fs.Size(path)).Or(0) == 0 {
+            return "";
+        }
+        raw.Mark(path, 0);
+        return path;
+    }
+    // Guarda un archivo entero o nada, aunque haya otro Nexo haciendo lo mismo.
+    pub fn Put(self: view, key: view String, made: view String) with no_suspend {
+        if self.Folder.IsEmpty() {
+            return;
+        }
+        let temp = "{project.JoinPath(self.Folder, key)}.{process.Id()}.tmp";
+        if Copied(made, temp).IsErr() or (not fs.Exists(self.Path(key)) and fs.Rename(temp, self.Path(key)).IsErr()) or fs.Exists(temp) {
+            fs.Delete(temp).Or(());
+        }
+    }
+    pub fn Forget(self: view, key: view String) with no_suspend {
+        if not self.Folder.IsEmpty() {
+            fs.Delete(self.Path(key)).Or(());
+        }
+    }
+    // Quita lo más viejo si ocupa demasiado.
+    pub fn Trim(self: view) with no_suspend {
+        if self.Folder.IsEmpty() {
+            return;
+        }
+        var files: List<File> = [];
+        var total = 0;
+        for n in (fs.ListDir(self.Folder)).Or([]) {
+            if n.EndsWith(".o") or n.EndsWith(".tmp") {
+                let path = project.JoinPath(self.Folder, n);
+                let size = (fs.Size(path)).Or(0);
+                edit files.Push(File((fs.Modified(path)).Or(0), size, path));
+                total += size;
+            }
+        }
+        if total <= most {
+            return;
+        }
+        edit files.SortBy(fn(f: view File) -> I64 {
+            return f.when;
+        });
+        for f in files {
+            if total <= most / 4 * 3 {
+                return;
+            }
+            if fs.Delete(f.path).IsOk() {
+                total -= f.size;
+            }
+        }
+    }
+}
+
+struct File {
+    when: I64;
+    size: I64;
+    path: String;
+}
+
+pub fn Copied(from: view String, to: view String) -> Result<(), I64> with no_suspend {
+    return fs.WriteBytes(to, fs.ReadBytes(from)?);
+}

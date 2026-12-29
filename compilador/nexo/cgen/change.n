@@ -120,7 +120,7 @@ fn NewPart(p: view Program, limit: view I64, plan: view Plan, before: view List<
     for t in list {
         edit defs.Push(hot.Moved(p.Types[t], to));
     }
-    var out = Part(move funcs, move order, [], NewMap(), NewMap(), of, NewMap(), p.Funcs.Len(), limit, Program([], move defs, [], 0, 0, [], [], []), move small);
+    var out = Part(move funcs, move order, [], NewMap(), NewMap(), of, NewMap(), p.Funcs.Len(), limit, Program([], move defs, [], 0, 0, [], [], [], []), move small);
     for k in 0..<plan.Slots.Len() {
         if has[plan.Slots[k]] {
             edit out.Slots.Push(Slot(k, plan.Slots[k]));

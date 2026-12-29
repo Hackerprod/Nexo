@@ -1,0 +1,958 @@
+// Del C al ejecutable: busca un compilador de C ya instalado y lo llama.
+//
+// Orden: `NEXO_CC` (o `--cc`), clang, gcc y, en Windows, el clang y el cl.exe de Visual Studio o Build Tools aunque no estén en el PATH.
+use package.cache;
+use package.cgen;
+use package.ir.{Link, Program};
+use package.project;
+use package.project.JoinPath;
+use package.runtime;
+use package.sha;
+use std.app;
+use std.env;
+use std.fs;
+use std.parse;
+use std.process;
+use std.raw;
+use std.shared.Shared;
+use std.task;
+use std.text;
+use std.time;
+use extension package.cache.Cache;
+
+pub const Version: String = comptime "0.9.0";
+
+pub struct Options {
+    pub Output: String;
+    // El compilador elegido a mano, o vacío.
+    pub Cc: String;
+    // Sin optimizar y con símbolos.
+    pub Debug: Bool;
+    // Las librerías de C que pide el programa, y dónde buscarlas además de en la carpeta de quien las pide.
+    pub Links: List<Link>;
+    pub Folders: List<String>;
+    // Una librería que carga otro programa, en vez de un ejecutable.
+    pub Shared: Bool;
+    // El nombre con el que un ejecutable que se puede cambiar en marcha busca lo que dejó `hot.native.Save`, o vacío.
+    pub Hot: String;
+    // Bytes de pila de cada hilo, o 0; y para qué procesador, o vacío.
+    pub Stack: I64;
+    pub Cpu: String;
+}
+
+pub fn Plain() -> Options with no_io {
+    return Options("", "", false, [], [], false, "", 0, "");
+}
+
+@derive(PartialEq)
+enum Style {
+    Gnu,
+    Msvc
+}
+
+struct Var {
+    name: String;
+    value: String;
+}
+
+struct Compiler {
+    program: String;
+    style: Style;
+    vars: List<Var>;
+}
+
+// Lo que escribió una orden, y si fue bien.
+struct Ran {
+    good: Bool;
+    text: String;
+}
+
+fn Windows() -> Bool {
+    return env.IsWindows();
+}
+
+fn Mac() -> Bool {
+    return raw.Host() % 10 == 1;
+}
+
+fn Linux() -> Bool {
+    return raw.Host() % 10 == 0;
+}
+
+fn Arm() -> Bool {
+    return raw.Host() / 10 == 1;
+}
+
+// El texto de lo que escribe otro programa, que en Windows puede no ser UTF-8.
+fn Lossy(b: view Bytes) -> String {
+    match b.ToText() {
+        Ok(t) => {
+            return t;
+        },
+        Err(_) => {}
+    }
+    var out = "";
+    for x in b {
+        edit out.Append(if x < 128 then (text.FromScalars([I64(x)])).Or("") else "?");
+    }
+    return out;
+}
+
+fn Ask(program: view String, args: view List<String>, folder: view String, vars: view List<Var>) -> Result<Ran, I64> {
+    var c = process.New(program);
+    for v in vars {
+        edit c.Env(v.name, v.value);
+    }
+    edit c.Args(args);
+    if not folder.IsEmpty() {
+        edit c.In(fs.Path.New(folder)?);
+    }
+    let out = c.Output()?;
+    return Ok(Ran(out.Code == 0, "{Lossy(out.Out)}{Lossy(out.Err)}"));
+}
+
+fn Need<T>(x: move Option<T>, why: view String) -> Result<T, String> {
+    return match move x {
+        Some(move v) => {
+            value: Ok(move v);
+        },
+        None => {
+            value: Err(why);
+        }
+    };
+}
+
+extend Compiler {
+    fn Do(self: view, folder: view String, args: view List<String>) -> Result<Ran, String> {
+        return match Ask(self.program, args, folder, self.vars) {
+            Ok(r) => {
+                value: Ok(r);
+            },
+            Err(e) => {
+                value: Err("no puedo ejecutar {self.program}: {app.Describe(e)}");
+            }
+        };
+    }
+}
+
+fn Missing() -> String {
+    let what = if Windows() then "Instala \"Build Tools para Visual Studio\" con la carga \"Desarrollo para el escritorio con C++\", o LLVM (clang), y repite la orden." else "Instala clang o gcc y repite la orden.";
+    return "no encuentro un compilador de C. {what} Si ya tienes uno en otra carpeta, indícalo con --cc RUTA";
+}
+
+// Lo que ocupa en C, sin contar la biblioteca, cada parte en que se divide un programa grande.
+const unit: I64 = comptime 400000;
+
+// Crea el ejecutable de un programa. Sin optimizar y si es grande, por partes: a la vez, y solo las que han cambiado. Optimizado va siempre en un
+// solo `.c`, para que el compilador de C pueda meter unas funciones en otras.
+pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
+    if o.Debug and not o.Shared {
+        let limit = match env.Get("NEXO_UNIT") {
+            Some(n) => {
+                value: (parse.I64(n)).Or(unit);
+            },
+            None => {
+                value: unit;
+            }
+        };
+        let parts = if o.Hot.IsEmpty() then cgen.units.Units(p, limit, runtime.Core(), runtime.Rest()) else cgen.units.UnitsHot(p, limit, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot);
+        match parts {
+            Some(all) => {
+                return BuildUnits(all, o);
+            },
+            None => {}
+        }
+    }
+    return Build(if o.Hot.IsEmpty() then cgen.Generate(p, runtime.Core(), runtime.Rest()) else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot), o);
+}
+
+// Las opciones de compilar, iguales con un `.c` y con muchos.
+fn Flags(style: view Style, o: view Options) -> List<String> {
+    let gnu = style == Style.Gnu;
+    var out = if gnu then ["-std=gnu11", "-w", "-fno-strict-aliasing", "-ffp-contract=off"] else ["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"];
+    edit out.Append(if gnu then (if o.Debug then ["-O0", "-g"] else ["-O3", "-DNDEBUG"]) else if o.Debug then ["/Od", "/Z7"] else ["/O2", "/DNDEBUG"]);
+    if o.Stack > 0 {
+        edit out.Push("{if gnu then "-D" else "/D"}NX_STACK_BYTES={o.Stack}");
+    }
+    if o.Cpu.IsEmpty() {
+        return out;
+    }
+    if gnu {
+        // En ARM, `-mcpu` elige el procesador y `-march`, la versión de las instrucciones.
+        edit out.Push("{if Arm() and not o.Cpu.StartsWith("armv") then "-mcpu=" else "-march="}{o.Cpu}");
+    } else if o.Cpu == "x86-64-v3" {
+        edit out.Push("/arch:AVX2");
+    } else if o.Cpu == "x86-64-v4" {
+        edit out.Push("/arch:AVX512");
+    }
+    return out;
+}
+
+// El compilador para esas opciones. Con el de Visual Studio no hay más procesadores que los que tienen su opción.
+fn Chosen(o: view Options) -> Result<Compiler, String> {
+    let c = Need(Find(o.Cc), Missing())?;
+    if c.style == Style.Msvc and not o.Cpu.IsEmpty() and not ["x86-64", "x86-64-v2", "x86-64-v3", "x86-64-v4"].Contains(o.Cpu) {
+        return Err("el compilador de Visual Studio solo admite en `--cpu` de `x86-64` a `x86-64-v4`, y se pide `{o.Cpu}`; con clang valen los demás");
+    }
+    return Ok(c);
+}
+
+fn Wrote(path: view String, text: view String) -> Result<(), String> {
+    return match fs.WriteText(path, text) {
+        Ok(_) => {
+            value: Ok(());
+        },
+        Err(e) => {
+            value: Err("no puedo escribir {path}: {app.Describe(e)}");
+        }
+    };
+}
+
+// Compila `code` y deja lo hecho en `o.Output`.
+pub fn Build(code: view String, o: view Options) -> Result<(), String> with unrestricted {
+    let c = Chosen(o)?;
+    let folder = NewWorkspace()?;
+    let source = JoinPath(folder, "programa.c");
+    let done = match Wrote(source, code) {
+        Ok(_) => {
+            value: Finish(c, folder, [source], o, code);
+        },
+        Err(e) => {
+            value: Err(Failed(e, false));
+        }
+    };
+    return Ended(folder, done);
+}
+
+// Un fallo, y si hay que dejar la carpeta para que se mire.
+struct Failed {
+    text: String;
+    keep: Bool;
+}
+
+fn Ended(folder: view String, done: view Result<(), Failed>) -> Result<(), String> {
+    match done {
+        Ok(_) => {
+            Empty(folder);
+            return Ok(());
+        },
+        Err(e) => {
+            if not e.keep {
+                Empty(folder);
+            }
+            return Err(e.text);
+        }
+    }
+}
+
+// ---- Por partes ----
+
+struct Piece {
+    path: String;
+    key: String;
+}
+
+struct Job {
+    c: Compiler;
+    folder: String;
+    cache: cache.Cache;
+    flags: List<String>;
+    // Con qué se compila.
+    how: String;
+    units: List<String>;
+    fresh: Bool;
+}
+
+fn One(j: view Job, i: view I64) -> Result<Piece, String> {
+    let key = sha.Of("{j.how}{j.units[i]}".ToBytes());
+    if not j.fresh {
+        let had = j.cache.Get(key);
+        if not had.IsEmpty() {
+            return Ok(Piece(had, key));
+        }
+    }
+    let source = JoinPath(j.folder, "parte{i}.c");
+    let made = JoinPath(j.folder, "parte{i}.o");
+    Wrote(source, j.units[i])?;
+    var args = j.flags;
+    edit args.Append(if j.c.style == Style.Gnu then ["-c", source, "-o", made] else ["/c", source, "/Fo{made}"]);
+    let r = j.c.Do(j.folder, args)?;
+    if not r.good {
+        return Err(r.text);
+    }
+    j.cache.Put(key, made);
+    return Ok(Piece(made, key));
+}
+
+async fn Work(j: move Shared<Job>, i: view I64) -> Result<Piece, String> {
+    return One(j.Value, i);
+}
+
+// Todas, tantas a la vez como procesadores.
+async fn Works(j: move Shared<Job>) -> Result<List<Piece>, String> {
+    var out: List<Piece> = [];
+    region r(capacity: 0, executor: migrable) {
+        var handles: List<TaskHandle<Result<Piece, String>>> = [];
+        for i in 0..<j.Value.units.Len() {
+            edit handles.Push(r.Spawn(Work(j, i)));
+        }
+        for h in await task.All(move handles) {
+            match h {
+                Completed(Ok(x)) => {
+                    edit out.Push(x);
+                },
+                Completed(Err(e)) => {
+                    return Err(e);
+                },
+                Cancelled => {
+                    return Err("");
+                }
+            }
+        }
+    }
+    return Ok(move out);
+}
+
+// Compila cada parte que no esté ya compilada, y las une. La primera es la que tiene `main`.
+fn BuildUnits(units: view List<String>, o: view Options) -> Result<(), String> {
+    let c = Chosen(o)?;
+    let folder = NewWorkspace()?;
+    // Un compilador que se actualiza cambia de fecha o de tamaño.
+    let real = (project.RealOf(c.program)).Or(c.program);
+    var how = "{Version} {real} {(fs.Size(real)).Or(0)} {(fs.Modified(real)).Or(0)}";
+    for v in c.vars {
+        edit how.Append(" {v.name}={v.value}");
+    }
+    edit how.Append(" {text.Join(Flags(c.style, o), " ")}\n");
+    let store = cache.Open();
+    var job = Job(c, folder, store, Flags(c.style, o), how, units, false);
+    let bad = JoinPath(folder, "parte*.c");
+    let made = match task.Run(Works(Shared(Value: job))) {
+        Ok(m) => {
+            value: m;
+        },
+        Err(e) => {
+            return Err(Rejected(c, o, bad, e));
+        }
+    };
+    edit store.Trim();
+    let code = text.Join(units, "\n");
+    var reused = false;
+    for x in made {
+        reused = reused or project.Folder(x.path) != folder;
+    }
+    let first = Finish(c, folder, PathsOf(made), o, code);
+    if first.IsOk() or not reused {
+        return Ended(folder, first);
+    }
+    // Algo de lo guardado puede estar roto, o haberse borrado mientras tanto.
+    for x in made {
+        store.Forget(x.key);
+    }
+    job.fresh = true;
+    return match task.Run(Works(Shared(Value: job))) {
+        Ok(m) => {
+            value: Ended(folder, Finish(c, folder, PathsOf(m), o, code));
+        },
+        Err(e) => {
+            value: Err(Rejected(c, o, bad, e));
+        }
+    };
+}
+
+fn PathsOf(all: view List<Piece>) -> List<String> {
+    var out: List<String> = [];
+    for x in all {
+        edit out.Push(x.path);
+    }
+    return out;
+}
+
+// ---- Errores ----
+
+// De quién es la culpa se sabe con un programa que no tiene nada de Nexo: si tampoco lo compila, es de ese compilador o de cómo se le llama.
+fn Rejected(c: view Compiler, o: view Options, code: view String, text: view String) -> String {
+    return match Works1(c, o) {
+        Some(false) => {
+            value: "el compilador de C ({c.program}) falló, y falla también con un programa de una línea: no es por el código de Nexo, sino por ese compilador, su configuración o las opciones pedidas. El código está en {code}\n{text}";
+        },
+        _ => {
+            value: "el compilador de C ({c.program}) no pudo compilar o enlazar el código generado, y uno de una línea sí. Lo más probable es un error de Nexo. El código está en {code}\n{text}";
+        }
+    };
+}
+
+// ¿Hace un ejecutable de un programa de una línea, con las mismas opciones? Nada, si no se puede probar.
+fn Works1(c: view Compiler, o: view Options) -> Option<Bool> {
+    let folder = NewWorkspace().Value()?;
+    let source = JoinPath(folder, "prueba.c");
+    let made = JoinPath(folder, if Windows() then "prueba.exe" else "prueba");
+    var args = Flags(c.style, o);
+    edit args.Push(source);
+    edit args.Append(if c.style == Style.Gnu then ["-o", made] else ["/Fe{made}"]);
+    let good = fs.WriteText(source, "#include <stdio.h>\nint main(void) {{ return puts(\"\") < 0; }}\n").IsOk();
+    let ran = c.Do(folder, args);
+    Empty(folder);
+    return match ran {
+        Ok(r) => {
+            value: if good then Some(r.good) else None;
+        },
+        Err(_) => {
+            value: None;
+        }
+    };
+}
+
+// Funciones que el enlazador no encontró.
+fn Lost(said: view String) -> List<String> {
+    let marks = [["undefined reference to `", "'"], ["undefined symbol: ", " "], ["external symbol ", " "], ["mbolo externo ", " "], ["  \"_", "\""]];
+    var out: List<String> = [];
+    for line in said.Lines() {
+        for m in marks {
+            match After(line, m[0]) {
+                Some(rest) => {
+                    let name = Before(rest, m[1]);
+                    let real = if name.StartsWith("__imp_") then Cut(name, 6) else name;
+                    if not out.Contains(real) {
+                        edit out.Push(real);
+                    }
+                    break;
+                },
+                None => {}
+            }
+        }
+    }
+    return out;
+}
+
+fn Cut(s: view String, from: view I64) -> String {
+    return (s.SliceBytes(from, s.ByteLen())).Or("");
+}
+
+fn After(s: view String, mark: view String) -> Option<String> {
+    return Some(Cut(s, s.IndexOf(mark)? + mark.ByteLen()));
+}
+
+fn Before(s: view String, mark: view String) -> String {
+    return (s.SliceBytes(0, (s.IndexOf(mark)).Or(s.ByteLen()))).Or("");
+}
+
+// ---- Enlazar ----
+
+// Lo que se le pasa al compilador por cada librería: `.c`, archivos ya compilados, las del sistema, que busca el enlazador, y las DLL que tienen que
+// estar junto al ejecutable.
+struct Linked {
+    sources: List<String>;
+    files: List<String>;
+    system: List<String>;
+    beside: List<String>;
+}
+
+fn Seek(folders: view List<String>, name: view String) -> Option<String> {
+    for f in folders {
+        let path = JoinPath(f, name);
+        if project.IsFile(path) {
+            return Some(path);
+        }
+    }
+    return None;
+}
+
+// La extensión de un archivo, en minúsculas, y lo de delante del punto.
+fn Kind(path: view String) -> String {
+    let name = NameOf(path);
+    let dot = (name.LastIndexOf(".")).Or(0);
+    return if dot == 0 then "" else Cut(name, dot + 1).ToLower();
+}
+
+fn Stem(path: view String) -> String {
+    let dot = (path.LastIndexOf(".")).Or(0);
+    return if Kind(path).IsEmpty() then path else (path.SliceBytes(0, dot)).Or("");
+}
+
+fn NameOf(path: view String) -> String {
+    let dir = project.Folder(path);
+    var name = Cut(path, dir.ByteLen());
+    while name.StartsWith("/") or (Windows() and name.StartsWith("\\")) {
+        name = Cut(name, 1);
+    }
+    return name;
+}
+
+fn LinksOf(o: view Options) -> Result<Linked, String> {
+    var out = Linked([], [], [], []);
+    for link in o.Links {
+        var folders = [project.Absolute(link.Dir)];
+        for f in o.Folders {
+            edit folders.Push(project.Absolute(f));
+        }
+        let lost = "no encuentro la librería \"{link.Name}\" en {text.Join(folders, ", ")}";
+        let kind = Kind(link.Name);
+        var found: Option<String> = None;
+        if kind == "c" {
+            edit out.sources.Push(Need(Seek(folders, link.Name), lost)?);
+            continue;
+        }
+        if kind == "dll" and Windows() {
+            found = Some(Need(Seek(folders, "{Stem(link.Name)}.lib"), "{lost}: para usar una DLL hace falta también su archivo .lib")?);
+        } else if ["lib", "a", "o", "obj", "so", "dylib", "dll"].Contains(kind) {
+            found = Some(Need(Seek(folders, link.Name), lost)?);
+        } else {
+            let dir = project.Folder(link.Name);
+            let name = NameOf(link.Name);
+            for n in if Windows() then ["{name}.lib"] else if Mac() then ["lib{name}.dylib", "lib{name}.a"] else ["lib{name}.so", "lib{name}.a"] {
+                if found.IsNone() {
+                    found = Seek(folders, JoinPath(dir, n));
+                }
+            }
+            if found.IsNone() and not dir.IsEmpty() {
+                return Err(lost);
+            }
+        }
+        match found {
+            Some(file) => {
+                let dll = "{Stem(file)}.dll";
+                if Windows() and project.IsFile(dll) {
+                    edit out.beside.Push(dll);
+                }
+                edit out.files.Push(file);
+            },
+            None => {
+                edit out.system.Push(link.Name);
+            }
+        }
+    }
+    return Ok(move out);
+}
+
+// Los archivos de una orden. Si son muchos van en una lista aparte: Windows no admite órdenes de más de 32.767 letras.
+fn Listed(c: view Compiler, folder: view String, sources: view List<String>) -> Result<List<String>, String> {
+    if sources.Len() < 50 {
+        return Ok(sources);
+    }
+    let list = JoinPath(folder, "partes.rsp");
+    var all = "";
+    for s in sources {
+        edit all.Append("\"{s}\"\n");
+    }
+    if c.style == Style.Gnu {
+        // Aquí `\` quita su sentido a lo que sigue.
+        Wrote(list, if Windows() then all.Replace("\\", "/") else all)?;
+        return Ok(["@{list}"]);
+    }
+    // cl la lee en la codificación de Windows, salvo que empiece con la marca de UTF-16.
+    var bytes: Bytes = [255, 254];
+    var at = 0;
+    while at < all.ByteLen() {
+        match text.ScalarAt(all, at) {
+            Some(x) => {
+                let code = x.Value;
+                for u in if code < 65536 then [code] else [55296 + (code - 65536) / 1024, 56320 + (code - 65536) % 1024] {
+                    edit bytes.Push((u % 256).WrappingU8());
+                    edit bytes.Push((u / 256).WrappingU8());
+                }
+                at = x.End;
+            },
+            None => {
+                break;
+            }
+        }
+    }
+    return match fs.WriteBytes(list, bytes) {
+        Ok(_) => {
+            value: Ok(["@{list}"]);
+        },
+        Err(e) => {
+            value: Err("no puedo escribir {list}: {app.Describe(e)}");
+        }
+    };
+}
+
+// Une lo que haya en `sources`, `.c` o ya compilado, con las librerías que pide el programa. `code` es su C.
+fn Finish(c: view Compiler, folder: view String, sources: view List<String>, o: view Options, code: view String) -> Result<(), Failed> {
+    let made = JoinPath(folder, if Windows() then "programa.exe" else "programa");
+    let ran = match Unite(c, folder, sources, o, made) {
+        Ok(r) => {
+            value: r;
+        },
+        Err(e) => {
+            return Err(Failed(e, false));
+        }
+    };
+    if not ran.good {
+        if o.Links.IsEmpty() {
+            return Err(Failed(Rejected(c, o, JoinPath(folder, "programa.c"), ran.text), true));
+        }
+        var links: List<String> = [];
+        for l in o.Links {
+            edit links.Push(l.Name);
+        }
+        var lost: List<String> = [];
+        for n in Lost(ran.text) {
+            // Con cl, el enlazador nombra el alias que pone el generador.
+            edit lost.Push(match After(code, "/alternatename:{n}=") {
+                Some(rest) => {
+                    value: Before(rest, "\"");
+                },
+                None => {
+                    value: n;
+                }
+            });
+        }
+        let all = text.Join(links, ", ");
+        return Err(Failed(if lost.IsEmpty() then "no pude compilar el programa con sus librerías de C ({all}):\n{ran.text}" else "no están en las librerías de C ({all}): {text.Join(lost, ", ")}", false));
+    }
+    return match Placed(folder, made, o) {
+        Ok(_) => {
+            value: Ok(());
+        },
+        Err(e) => {
+            value: Err(Failed(e, false));
+        }
+    };
+}
+
+fn Unite(c: view Compiler, folder: view String, sources: view List<String>, o: view Options, made: view String) -> Result<Ran, String> {
+    let linked = LinksOf(o)?;
+    let parts = Listed(c, folder, sources)?;
+    let ready = not sources.IsEmpty() and sources[0].EndsWith(".o");
+    var args: List<String> = [];
+    for f in Flags(c.style, o) {
+        if not ready or f != "/TC" {
+            edit args.Push(f);
+        }
+    }
+    if c.style == Style.Msvc {
+        if o.Shared {
+            edit args.Push("/LD");
+        }
+        edit args.Append(parts);
+        edit args.Append(linked.sources);
+        edit args.Push("/Fe{made}");
+        if not linked.files.IsEmpty() or not linked.system.IsEmpty() {
+            edit args.Push("/link");
+            edit args.Append(linked.files);
+            for n in linked.system {
+                edit args.Push("{n}.lib");
+            }
+        }
+        return c.Do(folder, args);
+    }
+    if o.Shared {
+        edit args.Append(["-shared", "-fvisibility=hidden"]);
+        if not Windows() {
+            // Lo que falte se dice ahora, y no al cargarla.
+            edit args.Push("-fPIC");
+            edit args.Append(if Mac() then ["-undefined", "dynamic_lookup"] else ["-Wl,-z,defs"]);
+        }
+    }
+    edit args.Append(parts);
+    edit args.Append(linked.sources);
+    edit args.Append(["-o", made]);
+    var folders: List<String> = [];
+    for f in linked.files {
+        let dir = project.Folder(f);
+        if folders.IsEmpty() or folders[folders.Len() - 1] != dir {
+            edit folders.Push(dir);
+        }
+        if Linux() and f.EndsWith(".so") {
+            // Con su ruta, una que no lleve escrito su nombre solo valdría mientras estuviera ahí.
+            edit args.Append(["-L", dir, "-l:{NameOf(f)}"]);
+        } else {
+            edit args.Push(f);
+        }
+    }
+    for n in linked.system {
+        edit args.Push("-l{n}");
+    }
+    if Windows() {
+        edit args.Push("-lws2_32");
+        return c.Do(folder, args);
+    }
+    for f in folders {
+        edit args.Push("-Wl,-rpath,{f}");
+    }
+    if not folders.IsEmpty() {
+        edit args.Push(if Mac() then "-Wl,-rpath,@loader_path" else "-Wl,-rpath,$ORIGIN");
+    }
+    edit args.Append(["-pthread", "-lm"]);
+    if Linux() {
+        edit args.Push("-ldl");
+    }
+    return c.Do(folder, args);
+}
+
+// Se compila aparte y se mueve al final: un fallo no estropea el ejecutable anterior.
+fn Placed(folder: view String, made: view String, o: view Options) -> Result<(), String> {
+    let linked = LinksOf(o)?;
+    if Mac() {
+        for f in linked.files {
+            ByFolder(f, made);
+        }
+    }
+    let dir = project.Folder(o.Output);
+    let why = "no puedo escribir {o.Output}: ";
+    let busy = if Windows() then ". ¿Está abierto?" else "";
+    if not dir.IsEmpty() {
+        Said(fs.CreateDir(dir), why, busy)?;
+    }
+    // Uno en marcha se puede quitar, pero no escribir encima.
+    if project.IsFile(o.Output) {
+        Said(fs.Delete(o.Output), why, busy)?;
+    }
+    if fs.Rename(made, o.Output).IsErr() {
+        Said(cache.Copied(made, o.Output), why, busy)?;
+        Said(fs.CopyRights(made, o.Output), why, busy)?;
+    }
+    for dll in linked.beside {
+        let to = JoinPath(dir, NameOf(dll));
+        if project.Absolute(to) != dll {
+            Said(cache.Copied(dll, to), "no puedo copiar {dll} a su lado: ", "")?;
+        }
+    }
+    return Ok(());
+}
+
+fn Said(done: view Result<(), I64>, before: view String, after: view String) -> Result<(), String> {
+    return match done {
+        Ok(_) => {
+            value: Ok(());
+        },
+        Err(e) => {
+            value: Err("{before}{app.Describe(e)}{after}");
+        }
+    };
+}
+
+// En macOS cada librería lleva escrito dónde se la busca. Si solo dice su nombre, como las que se acaban de hacer, se busca en la carpeta desde la
+// que se ejecuta el programa. Aquí pasa a buscarse, como en Linux, donde estaba y al lado del ejecutable.
+fn ByFolder(library: view String, made: view String) {
+    match Ask("otool", ["-D", library], "", []) {
+        Ok(r) => {
+            let lines = r.text.Lines();
+            if lines.Len() < 2 {
+                return;
+            }
+            let name = lines[1].Trim();
+            if not name.StartsWith("/") and not name.StartsWith("@") {
+                // Si no se puede, queda como lo dejó el enlazador.
+                Drop(Ask("install_name_tool", ["-change", name, "@rpath/{NameOf(library)}", made], "", []));
+            }
+        },
+        Err(_) => {}
+    }
+}
+
+// Compila en una carpeta de paso y ejecuta. Para programas que usan librerías de C. Da su código.
+pub fn Run(p: view Program, o: view Options, args: view List<String>, json: view Bool) -> Result<I64, String> with unrestricted {
+    let folder = NewWorkspace()?;
+    var o = o;
+    o.Output = JoinPath(folder, if Windows() then "programa.exe" else "programa");
+    let built = BuildProgram(p, o);
+    if built.IsErr() {
+        Drop(Empty(folder));
+        built?;
+    }
+    var c = process.New(o.Output);
+    edit c.Args(args);
+    if json {
+        edit c.Env("NEXO_RELOAD", "json");
+    }
+    let code = c.Run();
+    Drop(Empty(folder));
+    return match code {
+        Ok(n) => {
+            value: if n < 0 then Err("el programa se cerró de golpe (señal {-n})") else Ok(n);
+        },
+        Err(e) => {
+            value: Err("no puedo ejecutar el programa: {app.Describe(e)}");
+        }
+    };
+}
+
+// ---- La carpeta de paso ----
+
+pub fn NewWorkspace() -> Result<String, String> with no_suspend {
+    let all = match env.TempDir() {
+        Ok(d) => {
+            value: (d.ToText()).Or(".");
+        },
+        Err(_) => {
+            value: ".";
+        }
+    };
+    let path = JoinPath(all, "nexo-{process.Id()}-{time.Ticks()}");
+    return match fs.CreateDir(path) {
+        Ok(_) => {
+            value: Ok(path);
+        },
+        Err(e) => {
+            value: Err("no puedo crear {path}: {app.Describe(e)}");
+        }
+    };
+}
+
+// Quita una carpeta con lo que tenga. Dice si ya no está.
+pub fn Empty(dir: view String) -> Bool with no_suspend {
+    for n in (fs.ListDir(dir)).Or([]) {
+        let path = JoinPath(dir, n);
+        if fs.IsDir(path) {
+            Drop(Empty(path));
+        } else {
+            fs.Delete(path).Or(());
+        }
+    }
+    fs.DeleteDir(dir).Or(());
+    return not fs.Exists(dir);
+}
+
+// ---- Buscar el compilador ----
+
+fn Gnu(program: view String) -> Compiler {
+    return Compiler(program, Style.Gnu, []);
+}
+
+fn Find(chosen: view String) -> Option<Compiler> {
+    let name = if chosen.IsEmpty() then (env.Get("NEXO_CC")).Or("") else chosen;
+    let ready = (env.Get("INCLUDE")).IsSome();
+    if not name.IsEmpty() {
+        let found = InPath(name);
+        let stem = Stem(NameOf(name)).ToLower();
+        if stem != "cl" and stem != "clang-cl" {
+            return Some(Gnu(found.Or(name)));
+        }
+        var studio: Option<Compiler> = None;
+        if not ready {
+            studio = Studio(Roots());
+        }
+        return match studio {
+            Some(s) => {
+                value: Some(Compiler(found.Or(if stem == "cl" then s.program else name), Style.Msvc, s.vars));
+            },
+            None => {
+                value: Some(Compiler(found.Or(name), Style.Msvc, []));
+            }
+        };
+    }
+    for n in ["clang", "gcc", "cc"] {
+        match InPath(n) {
+            Some(x) => {
+                return Some(Gnu(x));
+            },
+            None => {}
+        }
+    }
+    if not Windows() {
+        return None;
+    }
+    if ready {
+        match InPath("cl") {
+            Some(x) => {
+                return Some(Compiler(x, Style.Msvc, []));
+            },
+            None => {}
+        }
+    }
+    let roots = Roots();
+    let studio = Studio(roots);
+    if studio.IsSome() {
+        // clang encuentra solo las bibliotecas de Visual Studio, pero las necesita.
+        var all = [JoinPath((env.Get("ProgramFiles")).Or(""), "LLVM\\bin\\clang.exe")];
+        for r in roots {
+            edit all.Push(JoinPath(r, "VC\\Tools\\Llvm\\{if Arm() then "ARM64" else "x64"}\\bin\\clang.exe"));
+        }
+        for x in all {
+            if project.IsFile(x) {
+                return Some(Gnu(x));
+            }
+        }
+    }
+    return studio;
+}
+
+fn InPath(name: view String) -> Option<String> {
+    if name.Contains("/") or name.Contains("\\") {
+        return if project.IsFile(name) then Some(project.Absolute(name)) else None;
+    }
+    let file = if Windows() and not name.ToLower().EndsWith(".exe") then "{name}.exe" else name;
+    for dir in env.Paths("PATH") {
+        match dir.ToText() {
+            Some(d) => {
+                let path = JoinPath(d, file);
+                if project.IsFile(path) {
+                    return Some(path);
+                }
+            },
+            None => {}
+        }
+    }
+    return None;
+}
+
+fn Programs() -> String {
+    return (env.Get("ProgramFiles(x86)")).Or("C:\\Program Files (x86)");
+}
+
+// Instalaciones de Visual Studio o Build Tools con C++, la más nueva primero.
+fn Roots() -> List<String> {
+    var out: List<String> = [];
+    let where_ = JoinPath(Programs(), "Microsoft Visual Studio\\Installer\\vswhere.exe");
+    match Ask(where_, ["-all", "-products", "*", "-prerelease", "-sort", "-utf8", "-property", "installationPath"], "", []) {
+        Ok(r) => {
+            for l in r.text.Lines() {
+                let path = l.Trim();
+                if not path.IsEmpty() and fs.IsDir(path) {
+                    edit out.Push(path);
+                }
+            }
+        },
+        Err(_) => {}
+    }
+    return out;
+}
+
+fn Studio(roots: view List<String>) -> Option<Compiler> {
+    for r in roots {
+        let c = Msvc(r);
+        if c.IsSome() {
+            return c;
+        }
+    }
+    return None;
+}
+
+// cl.exe con las rutas que pondría vcvars, sin pagar los segundos que tarda.
+fn Msvc(root: view String) -> Option<Compiler> {
+    let arch = if Arm() then "arm64" else "x64";
+    let tools = Newest(JoinPath(root, "VC\\Tools\\MSVC"), "bin\\Host{arch}\\{arch}\\cl.exe")?;
+    let kits = JoinPath(Programs(), "Windows Kits\\10");
+    let include = Newest(JoinPath(kits, "Include"), "um\\windows.h")?;
+    let lib = "{kits}\\Lib\\{NameOf(include)}";
+    let bin = "{tools}\\bin\\Host{arch}\\{arch}";
+    return Some(Compiler("{bin}\\cl.exe", Style.Msvc, [
+        Var("INCLUDE", "{tools}\\include;{include}\\ucrt;{include}\\um;{include}\\shared"),
+        Var("LIB", "{tools}\\lib\\{arch};{lib}\\ucrt\\{arch};{lib}\\um\\{arch}"),
+        Var("PATH", "{bin};{(env.Get("PATH")).Or("")}")
+    ]));
+}
+
+// La subcarpeta con el número de versión más alto que contiene `probe`.
+fn Newest(folder: view String, probe: view String) -> Option<String> {
+    var best: Option<String> = None;
+    var most: List<I64> = [];
+    for n in (fs.ListDir(folder)).Or([]) {
+        let path = JoinPath(folder, n);
+        if not project.IsFile(JoinPath(path, probe)) {
+            continue;
+        }
+        var numbers: List<I64> = [];
+        for x in n.Split(".") {
+            edit numbers.Push((parse.I64(x)).Or(0));
+        }
+        if best.IsNone() or numbers >= most {
+            best = Some(path);
+            most = move numbers;
+        }
+    }
+    return best;
+}

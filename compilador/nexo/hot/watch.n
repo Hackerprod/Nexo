@@ -3,7 +3,7 @@ use package.diag;
 use package.diag.Quote;
 use package.hot;
 use package.hot.{Next, Unit};
-use package.hot.morph.Plan;
+use package.hot.native.Running;
 use package.ir;
 use package.ir.Program;
 use package.load;
@@ -17,6 +17,7 @@ use std.raw;
 use std.shared.Shared;
 use std.text;
 use std.time;
+use extension package.hot.native.Running;
 use extension package.vm.turn.Hot;
 
 // Cómo está un archivo, sin leerlo. `When`: -1, si no está.
@@ -35,10 +36,16 @@ pub enum Not {
     Again
 }
 
+// Quién ejecuta el programa: este mismo `nexo`, o un ejecutable.
+pub enum To {
+    Here(Hot),
+    Out(Running)
+}
+
 struct Watcher {
     json: Bool;
     path: String;
-    live: Hot;
+    to: To;
     unit: Unit;
     // El texto con el que está hecho lo último que se compiló, y cómo estaba cada archivo.
     texts: List<ir.Text>;
@@ -52,13 +59,24 @@ pub fn Start(p: view Shared<Program>, json: view Bool, path: view String, live: 
 
 async fn Watch(p: move Shared<Program>, json: view Bool, path: move String, live: move Hot) {
     // Si cambió entre leerlo y llegar aquí, se verá en la primera vuelta.
-    var seen: List<Mark> = [];
     let texts = Own(p.Value.Files);
-    for f in texts {
-        edit seen.Push(Mark(f.Name, -2, 0));
-    }
-    var w = Watcher(json, path, live, hot.NewUnit(p), texts, move seen);
+    var w = Watcher(json, path, To.Here(live), hot.NewUnit(p), texts, Unseen(texts));
     edit w.Run();
+}
+
+// Lo mismo aquí, para un ejecutable en marcha, hasta que acabe.
+pub fn Serve(p: move Shared<Program>, json: view Bool, path: view String, out: move Running) with unrestricted {
+    let texts = Own(p.Value.Files);
+    var w = Watcher(json, path, To.Out(move out), hot.NewUnit(p), texts, Unseen(texts));
+    edit w.Run();
+}
+
+fn Unseen(files: view List<ir.Text>) -> List<Mark> {
+    var out: List<Mark> = [];
+    for f in files {
+        edit out.Push(Mark(f.Name, -2, 0));
+    }
+    return out;
 }
 
 fn Own(files: view List<ir.Text>) -> List<ir.Text> {
@@ -183,9 +201,17 @@ extend Watcher {
             self.Say("restart", said, ",\"code\":\"NX-E1701\",\"cause\":{Quote(bad[0].Cause)},\"changed_fields\":{Listed(fields)},\"changes\":[{text.Join(all, ",")}]");
             return;
         }
-        let next = hot.Merge(self.unit, new, true);
+        let here = match self.to {
+            To.Here(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        let next = hot.Merge(self.unit, new, here);
         let names = Listed(next.Names);
-        let put = self.Put(next);
+        let put = edit self.Put(next);
         match put {
             Ok(n) => {
                 self.unit = next.Unit;
@@ -212,57 +238,94 @@ extend Watcher {
         }
     }
     // Da cuántos valores ha convertido.
-    fn Put(self: view, next: view Next) -> Result<I64, Not> {
-        if not next.Unit.Program.Value.Foreign.IsEmpty() {
-            return Err(Not.Restart("ahora usa una librería de C"));
-        }
-        match next.Plan {
-            Some(plan) => {
-                return self.Turn(next, plan);
+    fn Put(self: edit, next: view Next) -> Result<I64, Not> {
+        let wait = NewWaiting(self.json, next, self.seen);
+        match edit self.to {
+            To.Out(edit x) => {
+                return edit x.Put(next, move wait);
             },
-            None => {
-                self.live.Put(next.Unit.Program, next.Unit.Past);
-                return Ok(0);
-            }
+            _ => {}
         }
+        return match self.to {
+            To.Here(live) => {
+                value: Turn(live, next, wait);
+            },
+            _ => {
+                value: Err(Not.Again);
+            }
+        };
     }
 }
 
-extend Watcher {
-    // Un cambio de tipos entra cuando nada a medias lo impide. Mientras, sigue el programa de antes.
-    fn Turn(self: view, next: view Next, plan: view Plan) -> Result<I64, Not> {
-        let start = time.Ticks();
-        var rest = 5000;
-        var told: Map<String, Bool> = NewMap();
-        var whole = self.live.With(next.Unit.Program, next.Unit.Past);
-        var st = run.NewState(whole, None);
-        var out: Result<I64, Not> = Err(Not.Again);
-        while true {
-            match alive.Turn(self.live, edit whole, plan, next.Unit.Past, edit st) {
-                Ok(n) => {
-                    out = Ok(n);
+fn Turn(live: view Hot, next: view Next, wait: move Waiting) -> Result<I64, Not> {
+    if not next.Unit.Program.Value.Foreign.IsEmpty() {
+        return Err(Not.Restart("ahora usa una librería de C"));
+    }
+    let plan = match next.Plan {
+        Some(c) => {
+            value: c;
+        },
+        None => {
+            live.Put(next.Unit.Program, next.Unit.Past);
+            return Ok(0);
+        }
+    };
+    var wait = move wait;
+    var whole = live.With(next.Unit.Program, next.Unit.Past);
+    var st = run.NewState(whole, None);
+    var out: Result<I64, Not> = Err(Not.Again);
+    while true {
+        match alive.Turn(live, edit whole, plan, next.Unit.Past, edit st) {
+            Ok(n) => {
+                out = Ok(n);
+                break;
+            },
+            Err(No.Never(name, up, why)) => {
+                out = Err(Not.Value(name, up, why));
+                break;
+            },
+            Err(No.Yet(why)) => {
+                if not edit wait.More(why) {
                     break;
-                },
-                Err(No.Never(name, up, why)) => {
-                    out = Err(Not.Value(name, up, why));
-                    break;
-                },
-                Err(No.Yet(why)) => {
-                    if time.Ticks() - start > 700000000 and not told.Has(why) {
-                        edit told.Set(why, true);
-                        self.Say("waiting", "recarga: el cambio de `{text.Join(plan.Names, "`, `")}` espera, y sigue en marcha el programa anterior: {why}", ",\"types\":{Listed(plan.Names)},\"reason\":{Quote(why)}");
-                    }
                 }
             }
-            raw.Nap(rest);
-            rest = if rest * 3 / 2 < 500000 then rest * 3 / 2 else 500000;
-            if self.seen != Marks(self.seen) {
-                // Hay otro cambio.
-                break;
-            }
         }
-        run.Close(st);
-        return out;
+    }
+    run.Close(st);
+    return out;
+}
+
+// La espera de un cambio de tipos: entra cuando nada a medias lo impide, y mientras sigue el programa de antes.
+pub struct Waiting {
+    json: Bool;
+    names: List<String>;
+    seen: List<Mark>;
+    start: I64;
+    rest: I64;
+    told: Map<String, Bool>;
+}
+
+fn NewWaiting(json: view Bool, next: view Next, seen: view List<Mark>) -> Waiting {
+    var names: List<String> = [];
+    match next.Plan {
+        Some(c) => {
+            names = c.Names;
+        },
+        None => {}
+    }
+    return Waiting(json, move names, seen, time.Ticks(), 5000, NewMap());
+}
+
+extend Waiting {
+    // Espera un poco. Falso: ya hay otro cambio.
+    pub fn More(self: edit, why: view String) -> Bool with unrestricted {
+        if time.Ticks() - self.start > 700000000 and not self.told.Has(why) {
+            edit self.told.Set(why, true);
+            console.PrintError(hot.Note(self.json, "waiting", "recarga: el cambio de `{text.Join(self.names, "`, `")}` espera, y sigue en marcha el programa anterior: {why}", ",\"types\":{Listed(self.names)},\"reason\":{Quote(why)}")).Or(());
+        }
+        raw.Nap(self.rest);
+        self.rest = if self.rest * 3 / 2 < 500000 then self.rest * 3 / 2 else 500000;
+        return self.seen == Marks(self.seen);
     }
 }
 

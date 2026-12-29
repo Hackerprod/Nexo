@@ -30,18 +30,18 @@ pub fn save(dir: &std::path::Path, text: &str) {
 pub fn start(dir: &std::path::Path) -> Command {
     let nexo = env!("CARGO_BIN_EXE_nexo");
     // `NEXO_EN_NEXO`: el compilador escrito en Nexo, ya hecho, en lugar de este.
-    if let Some(other) = std::env::var_os("NEXO_EN_NEXO").filter(|_| !NATIVE.get()) {
-        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut c = Command::new(other);
-        c.args(["ejecutar", "--json", "p.n"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).env("NEXO_STD", here.join("std")).env("NEXO_RT", here.join("rt"));
-        return c;
-    }
+    let other = std::env::var_os("NEXO_EN_NEXO");
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let set = |c: &mut Command| { c.current_dir(dir).env("NEXO_CACHE", dir.join("cache")); if other.is_some() { c.env("NEXO_STD", here.join("std")).env("NEXO_RT", here.join("rt")); } };
+    if let Some(other) = other.as_ref().filter(|_| !NATIVE.get()) { let mut c = Command::new(other); set(c.args(["ejecutar", "--json", "p.n"])); return c; }
     if !NATIVE.get() { let mut c = Command::new(nexo); c.args(["run", "--json", "p.n"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")); return c; }
     // `NEXO_UNIT`: sin optimizar y por partes, como un programa grande.
-    let o = Command::new(nexo).args(["build", "p.n", "-o", "p.exe"]).args(std::env::var_os("NEXO_UNIT").map(|_| "--debug")).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).output().unwrap();
+    let mut o = Command::new(other.as_deref().unwrap_or(nexo.as_ref()));
+    set(o.args(["build", "p.n", "-o", "p.exe"]).args(std::env::var_os("NEXO_UNIT").map(|_| "--debug")));
+    let o = o.output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let mut c = Command::new(dir.join("p.exe"));
-    c.current_dir(dir).env("NEXO_CACHE", dir.join("cache")).env("NEXO_RELOAD", "json");
+    set(c.env("NEXO_RELOAD", "json"));
     c
 }
 #[allow(dead_code)]

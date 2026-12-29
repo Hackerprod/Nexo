@@ -82,7 +82,7 @@ pub fn Finish(c: edit Checker, main: view Bool) -> Result<(), Diag> with no_io {
             }
         }
         if any {
-            let p = Program([], Lowered(edit c), [], 0, 0, [], [], []);
+            let p = Program([], Lowered(edit c), [], 0, 0, [], [], [], []);
             frames.Settle(edit c, p);
         }
     }
@@ -147,7 +147,7 @@ pub fn Whole(c: edit Checker) -> Result<Program, List<Diag>> with no_io {
             }
         });
     }
-    return Ok(Program(move files, move kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign, move names, c.Upgrades));
+    return Ok(Program(move files, move kinds, move funcs, if main < 0 then 0 else main, report, c.Foreign, move names, c.Upgrades, c.Links));
 }
 
 // El nombre de un tipo con sus módulos: no hay dos iguales. Una closure, por su función.

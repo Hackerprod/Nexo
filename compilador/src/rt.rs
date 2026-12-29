@@ -151,6 +151,9 @@ externs! {
     "spot_reserve" => |_, _| unreachable!("memoria por su dirección");
     "spot_unreserve" => |_, _| unreachable!("memoria por su dirección");
     "spot_args" => |_, _| unreachable!("memoria por su dirección");
+    "spot_host" => |_, _| unreachable!("memoria por su dirección");
+    "spot_mark" => |_, _| unreachable!("memoria por su dirección");
+    "spot_enter" => |_, _| unreachable!("memoria por su dirección");
     "spot_sit" => |_, _| unreachable!("memoria por su dirección");
     "spot_ring" => |_, _| unreachable!("memoria por su dirección");
     "spot_see" => |_, _| unreachable!("memoria por su dirección");

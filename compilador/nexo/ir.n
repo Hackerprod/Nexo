@@ -402,6 +402,14 @@ pub struct Program {
     pub Foreign: List<Foreign>;
     pub Names: List<String>;
     pub Upgrades: List<Upgrade>;
+    pub Links: List<Link>;
+}
+
+// Una librería de C que pide el programa, y la carpeta del archivo que la pide.
+@derive(PartialEq)
+pub struct Link {
+    pub Name: String;
+    pub Dir: String;
 }
 
 extend Program {

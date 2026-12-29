@@ -315,6 +315,7 @@ static bool nx_spot_try(int64_t i,int64_t to,int64_t a){
 #define NX_VM_UNMAP(p,n) VirtualFree(p,0,MEM_RELEASE)
 static bool nx_spot_commit(int64_t at,int64_t n){return VirtualAlloc((void*)(intptr_t)at,(size_t)n,MEM_COMMIT,PAGE_READWRITE)!=NULL;}
 #else
+#include <sys/mman.h>
 static void* nx_vm_map(size_t n){void* p=mmap(NULL,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);return p==MAP_FAILED?NULL:p;}
 #define NX_VM_MAP(n) nx_vm_map((size_t)(n))
 #define NX_VM_UNMAP(p,n) munmap(p,(size_t)(n))
@@ -391,6 +392,44 @@ static int64_t nx_spot_work(int64_t n){
 #endif
   return -1;
 }
+static int64_t nx_spot_host(void){
+#ifdef _WIN32
+  int64_t n=2;
+#elif defined(__APPLE__)
+  int64_t n=1;
+#else
+  int64_t n=0;
+#endif
+#if defined(__aarch64__)||defined(_M_ARM64)
+  n+=10;
+#endif
+  return n;
+}
+#if defined(NX_USE_spot_mark)||defined(NX_USE_spot_enter)
+#ifdef _WIN32
+static wchar_t* nx_vm_wide(const nx_str* s){char* z=nx_str_cz(s);int n=MultiByteToWideChar(CP_UTF8,0,z,-1,0,0);wchar_t* w=(wchar_t*)nx_alloc((size_t)n*sizeof *w);MultiByteToWideChar(CP_UTF8,0,z,-1,w,n);nx_free(z);return w;}
+#endif
+#endif
+#ifdef NX_USE_spot_enter
+static bool nx_spot_enter(const nx_str* s){
+#ifdef _WIN32
+  wchar_t* w=nx_vm_wide(s); bool ok=SetCurrentDirectoryW(w); nx_free(w); return ok;
+#else
+  char* z=nx_str_cz(s); bool ok=!chdir(z); nx_free(z); return ok;
+#endif
+}
+#endif
+#ifdef NX_USE_spot_mark
+static void nx_spot_mark(const nx_str* s,int64_t how){
+#ifdef _WIN32
+  wchar_t* w=nx_vm_wide(s); HANDLE h; FILETIME t;
+  if(!how&&(h=CreateFileW(w,FILE_WRITE_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,0,OPEN_EXISTING,0,0))!=INVALID_HANDLE_VALUE){GetSystemTimeAsFileTime(&t);SetFileTime(h,0,0,&t);CloseHandle(h);}
+  nx_free(w);
+#else
+  char* z=nx_str_cz(s); if(how)chmod(z,0700); else utimensat(AT_FDCWD,z,0,0); nx_free(z);
+#endif
+}
+#endif
 static void nx_spot_nap(int64_t us){nx_vm_nap((int)us);}
 /* Un hilo que no es del programa hace ese trabajo. Falso: el sistema no da más. */
 #if defined(NX_USE_spot_alone)&&defined(NX_THREADS)

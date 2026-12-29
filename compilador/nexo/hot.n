@@ -1,6 +1,7 @@
 // Recarga en caliente: qué cambios caben en un programa en marcha, cómo se une el programa nuevo al que corre, y por dónde sigue una función que
 // ya tiene otra. Es lo de `src/hot.rs`, que lo explica entero; `hot/morph.n` es `src/morph.rs`, los tipos que cambian.
 pub mod morph;
+pub mod native;
 pub mod tell;
 pub mod watch;
 use package.diag.Quote;
@@ -1507,7 +1508,7 @@ fn Joined(old: view Unit, op: view Program, new: view Program, keep: view Bool) 
     for u in new.Upgrades {
         edit upgrades.Push(Upgrade(ty[u.From], ty[u.To], to[u.Func]));
     }
-    let program = Shared(Value: Program(move files, move types, move funcs, to[new.Main], to[new.Report], move foreign, move full, move upgrades));
+    let program = Shared(Value: Program(move files, move types, move funcs, to[new.Main], to[new.Report], move foreign, move full, move upgrades, new.Links));
     // Un tipo al que se vuelve deja de estar gastado.
     var used = Falses(names.Len());
     for t in ty {
