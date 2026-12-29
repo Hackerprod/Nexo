@@ -120,7 +120,7 @@ El emisor en Nexo recibe el programa ya comprobado por Rust y escribe el mismo C
 | Lo mismo en varios `.c` | 327 ms (358), con un hilo | 364 ms (447), con cuatro |
 
 Al compararlos salió un fallo de Rust: el C de una misma función podía salir distinto de una vez a otra, según el orden de una tabla. Está
-corregido. La caché de lo ya compilado pasa a E7, con quien lanza el compilador de C.
+corregido. La caché de lo ya compilado se hizo en E6, con quien lanza el compilador de C.
 
 ### 2.7 Comprobar y bajar (etapas E3 y E4, hechas)
 
@@ -308,8 +308,8 @@ Una pieza es lo que cierra una sesión: código, comparación, medidas y unión 
 | **E4** Comprobar y bajar **(hecha)** | Tipos, traits, genéricos, préstamos, promesas, y pasar a IR | 282 KB y el resto de 550 | 5 | misma IR función a función, mismos errores con su texto |
 | **Hito (hecho)** | El compilador se compila a sí mismo | | 1 | tres generaciones (§6) |
 | **E5** Intérprete **(hecha)** | `nexo run`, tareas, hilos y red. `nexo test` y la consola pasan a E7 | 211 KB | 3 | mismas salidas y fallos, más rápido o igual que hoy |
-| **E6** Recarga en caliente | Los tres niveles, en `nexo run` y en ejecutables | 179 KB | 2 | las pruebas de recarga de hoy, sin tocarlas |
-| **E7** Órdenes | `check`, `build`, `run`, `test`, `doc`, consola, módulo de Python; la caché, los costes, la confianza y `nexo.lock` | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
+| **E6** Recarga en caliente **(hecha)** | Los tres niveles, en `nexo run` y en ejecutables. De E7 vinieron buscar el compilador de C, construir y la caché | 179 KB | 2 | las pruebas de recarga de hoy, sin tocarlas |
+| **E7** Órdenes | `check`, `build`, `run`, `test`, `doc`, consola, módulo de Python; los costes, la confianza y `nexo.lock` | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
 | **E8** El cambio | Sale Rust y entra Nexo | | 2 | todo a la vez, en los cuatro sistemas |
 
 **Por qué P va delante de todo:** es donde está el riesgo. Lleva reglas difíciles de verdad, no la forma: funciones genéricas con cotas,
@@ -344,9 +344,9 @@ repite el de C. El nuevo usa la memoria como la de C y llama al mismo runtime qu
 ### La recarga en caliente
 
 - **Mientras dure el paso** funciona como hoy, encendida de serie, en `nexo run` y en los ejecutables. No se toca.
-- **Al escribir C (E2)** el código que la recarga necesita se deja fuera con su sitio marcado, y se completa en E6.
+- **La nueva ya existe (E6, §2.10)**, en `nexo run` y en los ejecutables, y pasa las pruebas de hoy sin tocarlas.
 - **El cambio (E8) está cerrado** hasta que las pruebas de recarga de hoy pasen enteras con el compilador nuevo, sin costar más
-  que ahora. Si E6 se atasca, se retrasa el cambio, no se recorta la recarga.
+  que ahora.
 
 ## 6. Que se reproduce a sí mismo
 
