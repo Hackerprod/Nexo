@@ -217,6 +217,46 @@ quién sigue a medias, que en un cambio de tipos se sabe; se hará si un program
 **Lo que encontró en el compilador de hoy**, ya corregido en los dos y en `main` (07ac8865): se caía al recargar un programa con varias
 closures `async`, y tras una recarga una función a medias podía leer un texto con el tamaño que tenía antes de crecer.
 
+### 2.11 Las órdenes (etapa E7, hecha)
+
+El compilador en Nexo ya es un `nexo` entero: `run`, `check` (con `--costs`, `--trust` y `--expand`), `build` (con `--python`), `test`, `doc`,
+`fmt`, `lock`, `repl` y `version`. Con su ejecutable en el sitio del de Rust pasan todas las pruebas que usan el ejecutable, sin tocarlas, en
+Linux x86-64, Linux ARM y Windows. Quedan fuera dos, las de `nexo fmt --migrate`, que adapta programas viejos y no se pasa.
+
+| Con qué se compara | Iguales |
+|---|---:|
+| `check --costs`, `--trust` y `--expand`, en cada archivo del repositorio | 1.604 de 1.604 |
+| Cambiar todos los nombres de un programa sin cambiar lo que hace (`fmt --fix-names`) | 1.711 de 1.711 |
+| El C, los errores y lo que describe un módulo de Python | 117 de 117 |
+| La consola: programas escritos entrada a entrada | 328 de 331 |
+| La consola: sesiones al azar, con entradas que fallan a mitad | 699 de 700 |
+
+La consola no es la de Rust traducida: ejecuta lo mismo que `nexo run`. De las cuatro diferencias, dos son un fallo mientras hay tareas en
+otros hilos, que ahora acaba la consola en vez de seguir; otra es por qué salida se escribe la ayuda de `std.cli`; y la última, si se da por
+perdida una lista vacía que se movió antes de fallar.
+
+**Lo que tarda y gasta**, con la medida completa de `tests/escala.rs` (`against_another`): los dos por turnos, 20 a 40 vueltas, 10 al
+construir desde cero las 100.000 líneas y 2 al optimizarlas. Linux x86-64; el compilador de C es el mismo y va incluido:
+
+| Programa | Operación | Mediana, Nexo y Rust | × | p95, × | Memoria, × |
+|---|---|---:|---:|---:|---:|
+| Envíos | comprobar tras un cambio | 45 y 58 ms | 0,78 | 0,77 | 0,86 |
+| | construir desde cero | 965 y 982 ms | 0,98 | 1,08 | 0,97 |
+| | construir tras un cambio | 150 y 169 ms | 0,89 | 0,97 | 0,93 |
+| 10.000 líneas | comprobar tras un cambio | 83 y 115 ms | 0,72 | 0,73 | 0,86 |
+| | construir desde cero | 1.429 y 1.283 ms | 1,11 | 1,00 | 0,98 |
+| | construir tras un cambio | 223 y 270 ms | 0,82 | 0,80 | 0,94 |
+| 100.000 líneas | comprobar tras un cambio | 646 y 964 ms | 0,67 | 0,66 | 0,87 |
+| | construir desde cero | 6,2 y 6,4 s | 0,97 | 1,09 | 0,97 |
+| | construir tras un cambio | 1,19 y 1,80 s | 0,66 | 0,58 | 0,96 |
+| | construir optimizado | 95 y 94 s | 1,01 | (2 vueltas) | 0,90 |
+
+Los programas de las comparaciones guardadas, sin tocarlos: 65 de 65 dan el mismo C, así que sus ejecutables son los mismos. Con `nexo run`,
+el nuevo tarda entre 1,3 y 2,9 veces menos en los 16 que se miden (envíos, 223 ms frente a 547), con menos memoria o la misma.
+
+**Lo que encontraron las pruebas** en el intérprete de E5, que aún no se reparte: `math.Abs` con decimales no estaba hecho, y un
+desbordamiento al restar un número fijo decía «al sumar».
+
 ## 3. Qué le falta a Nexo
 
 Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
@@ -339,7 +379,7 @@ Una pieza es lo que cierra una sesión: código, comparación, medidas y unión 
 | **Hito (hecho)** | El compilador se compila a sí mismo | | 1 | tres generaciones (§6) |
 | **E5** Intérprete **(hecha)** | `nexo run`, tareas, hilos y red. `nexo test` y la consola pasan a E7 | 211 KB | 3 | mismas salidas y fallos, más rápido o igual que hoy |
 | **E6** Recarga en caliente **(hecha)** | Los tres niveles, en `nexo run` y en ejecutables. De E7 vinieron buscar el compilador de C, construir y la caché | 179 KB | 2 | las pruebas de recarga de hoy, sin tocarlas |
-| **E7** Órdenes | `check`, `build`, `run`, `test`, `doc`, consola, módulo de Python; los costes, la confianza y `nexo.lock` | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
+| **E7** Órdenes **(hecha)** | `check`, `build`, `run`, `test`, `doc`, consola, módulo de Python; los costes, la confianza y `nexo.lock` | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
 | **E8** El cambio | Sale Rust y entra Nexo | | 2 | todo a la vez, en los cuatro sistemas |
 
 **Por qué P va delante de todo:** es donde está el riesgo. Lleva reglas difíciles de verdad, no la forma: funciones genéricas con cotas,
