@@ -54,6 +54,9 @@ pub fn Better(p: move Program) -> Program with no_io {
             p.Funcs[f].Locals = again.locals;
             w = move again;
         }
+        if edit w.Unroll(p) {
+            edit w.Tidy(p);
+        }
         let same = edit w.Views(p, slices);
         edit w.Bounds(p, same);
         edit w.Hoist(p);
@@ -1935,6 +1938,57 @@ fn IsView(p: view Program, t: view I64) -> Bool {
     };
 }
 
+// Las vueltas de un bucle: quién las cuenta, desde cuánto, de cuánto en cuánto y cuántas son.
+struct Rounds {
+    what: I64;
+    from: I64;
+    step: I64;
+    times: I64;
+}
+
+// El otro lado de un salto.
+fn Other(x: view Inst, to: view I64) -> I64 {
+    return match x {
+        Inst.Br(_, a, b) => {
+            value: if a == to then b else a;
+        },
+        _ => {
+            value: to;
+        }
+    };
+}
+
+// ¿Se llega a ese lugar sin mirar ningún índice?
+fn Unwatched(q: view Place) -> Bool {
+    for x in q.Proj {
+        match x {
+            Proj.Field(_) or Proj.At(_) or Proj.Past(_, _) => {},
+            _ => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// El salto, con el bucle `l` en otro sitio: a lo de dentro, `by` más allá; a lo que va detrás, `more`.
+fn Moved(x: view Inst, l: view Loop, by: view I64, more: view I64) -> Inst {
+    let to = fn(t: view I64) -> I64 {
+        return if t > l.end then t + more else if t >= l.head then t + by else t;
+    };
+    return match x {
+        Inst.Jump(a) => {
+            value: Inst.Jump(to(a));
+        },
+        Inst.Br(o, a, b) => {
+            value: Inst.Br(o, to(a), to(b));
+        },
+        _ => {
+            value: x;
+        }
+    };
+}
+
 // Un local que vale lo que mide una vista.
 @derive(PartialEq)
 struct Equal {
@@ -3145,6 +3199,242 @@ extend Work {
             self.gone = core.FillList(false, self.code.Len());
             edit self.Insert(move extra, -1);
         }
+    }
+    // Un bucle corto que da pocas vueltas, y se sabe cuántas, se escribe entero: una copia por vuelta, cada una con su número.
+    fn Unroll(self: edit, p: view Program) -> Bool {
+        var did = false;
+        for round in 0..<32 {
+            edit self.Look(p);
+            edit self.Needs();
+            let loops = self.Loops();
+            var found = false;
+            for k in 0..<loops.Len() {
+                let l = loops[k];
+                // Solo los que no tienen otro dentro.
+                var inner = true;
+                for o in loops {
+                    inner = inner and (o.head == l.head or o.head < l.head or o.head > l.end);
+                }
+                if inner and l.end - l.head < 20 and self.Clean(l) {
+                    match self.RoundsOf(p, l) {
+                        Some(r) => {
+                            edit self.Written(l, r);
+                            found = true;
+                            did = true;
+                            break;
+                        },
+                        None => {}
+                    }
+                }
+            }
+            if not found {
+                break;
+            }
+        }
+        return did;
+    }
+    // El que cuenta, por dónde empieza, de cuánto en cuánto va y cuántas vueltas son.
+    fn RoundsOf(self: view, p: view Program, l: view Loop) -> Option<Rounds> {
+        let c = match self.code[l.end] {
+            Inst.Br(Opnd.Local(c), a, b) => {
+                value: if a == l.head and b != l.head then c else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if c < 0 {
+            return None;
+        }
+        var found: Option<Rounds> = None;
+        var top = 0;
+        match self.code[l.end - 1] {
+            Inst.Bin(d, Bin.Lt, Opnd.Local(i), Opnd.Const(Value.Int(n)), t) => {
+                if d == c and self.plain[i] and self.placed[i] == 0 and i >= self.params and p.Types[t] == TyDef.Int(ir.IntKind.I64) and n.Abs < 100000 {
+                    found = Some(Rounds(i, 0, 0, 0));
+                    top = ValueOf(n);
+                }
+            },
+            _ => {}
+        }
+        if self.reads[c] != 1 {
+            return None;
+        }
+        var r = found?;
+        // Dentro, nada que falle ni que llame, y solo un sitio que lo cambie, por el que se pasa siempre.
+        var last = -1;
+        for k in l.head..<l.end {
+            if not self.live[k] {
+                return None;
+            }
+            if k > l.head and self.targets[k] > 0 {
+                last = -1;
+            }
+            let x = self.code[k];
+            let quiet = match x {
+                Inst.Bin(d, op, a, b, _) => {
+                    if d == r.what {
+                        if r.step != 0 or op != Bin.WrapAdd or a != Opnd.Local(d) {
+                            return None;
+                        }
+                        r.step = match b {
+                            Opnd.Const(Value.Int(n)) => {
+                                value: if n.Neg or n.Abs > 1000 then 0 else I64(n.Abs);
+                            },
+                            _ => {
+                                value: 0;
+                            }
+                        };
+                        last = k;
+                    }
+                    value: Pure(p, x);
+                },
+                Inst.Copy(_, q) or Inst.Store(q, _) => {
+                    value: Unwatched(q);
+                },
+                Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Const(_, _) or Inst.Br(_, _, _) or Inst.Jump(_) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if not quiet or x.Dst() == r.what and k != last {
+                return None;
+            }
+            for t in hot.Nexts(x, k) {
+                if t == l.head or (t < l.head or t > l.end) and self.NeededAt(t, r.what) {
+                    return None;
+                }
+            }
+        }
+        if last < 0 or r.step <= 0 or self.NeededAt(Other(self.code[l.end], l.head), r.what) {
+            return None;
+        }
+        r.from = self.ComesWith(l, r.what)?;
+        var now = r.from + r.step;
+        r.times = 1;
+        while now < top and r.times <= 16 {
+            now += r.step;
+            r.times += 1;
+        }
+        return if r.times <= 16 and r.times * (l.end - l.head + 1) <= 160 then Some(r) else None;
+    }
+    // Con qué número se llega siempre a la entrada del bucle, si es uno.
+    fn ComesWith(self: view, l: view Loop, what: view I64) -> Option<I64> {
+        var from: List<List<I64>> = core.FillList([], self.code.Len() + 1);
+        for i in 0..<self.code.Len() {
+            if self.live[i] {
+                for t in hot.Nexts(self.code[i], i) {
+                    edit from[t].Push(i);
+                }
+            }
+        }
+        var seen = core.FillList(false, self.code.Len() + 1);
+        var left: List<I64> = [];
+        for i in from[l.head] {
+            if i < l.head or i > l.end {
+                edit left.Push(i);
+            }
+        }
+        var out: Option<I64> = None;
+        while not left.IsEmpty() {
+            let i = left[left.Len() - 1];
+            Drop(edit left.Pop());
+            if seen[i] {
+                continue;
+            }
+            seen[i] = true;
+            if self.code[i].Dst() == what {
+                let n = match self.code[i] {
+                    Inst.Store(_, Opnd.Const(Value.Int(n))) or Inst.Const(_, Value.Int(n)) => {
+                        if n.Abs > 100000 {
+                            return None;
+                        }
+                        value: ValueOf(n);
+                    },
+                    _ => {
+                        return None;
+                    }
+                };
+                if out != None and out != Some(n) {
+                    return None;
+                }
+                out = Some(n);
+                continue;
+            }
+            if i == 0 {
+                return None;
+            }
+            edit left.Append(from[i]);
+        }
+        return out;
+    }
+    fn Written(self: edit, l: view Loop, r: view Rounds) {
+        let n = self.locals.Len();
+        // Los que solo sirven dentro de una vuelta tienen otro nombre en cada una.
+        var own: List<I64> = [];
+        for k in l.head..<l.end {
+            let d = self.code[k].Dst();
+            if d < 0 or d == r.what or not self.plain[d] or own.Contains(d) or self.NeededAt(l.head, d) {
+                continue;
+            }
+            var only = true;
+            for j in l.head..=l.end {
+                for t in hot.Nexts(self.code[j], j) {
+                    only = only and (t >= l.head and t <= l.end or not self.NeededAt(t, d));
+                }
+            }
+            if only {
+                edit own.Push(d);
+            }
+        }
+        let long = l.end - l.head + 1;
+        let more = long * (r.times - 1);
+        var code: List<Inst> = [];
+        var locs: List<Loc> = [];
+        for i in 0..<l.head {
+            edit code.Push(Moved(self.code[i], l, 0, more));
+            edit locs.Push(self.locs[i]);
+        }
+        var now = r.from;
+        for t in 0..<r.times {
+            var values: List<Option<Opnd>> = core.FillList(None, n);
+            values[r.what] = Some(Opnd.Const(Value.Int(ir.Whole(now))));
+            var names: List<I64> = [];
+            for k in 0..<n {
+                edit names.Push(k);
+            }
+            var splice = hot.NewSplice(names, [], values);
+            if t > 0 {
+                for d in own {
+                    edit splice.Rename(d, self.locals.Len());
+                    edit self.locals.Push(self.locals[d]);
+                }
+            }
+            for k in l.head..=l.end {
+                let x = self.code[k];
+                edit locs.Push(self.locs[k]);
+                if k == l.end {
+                    let out = Other(x, l.head);
+                    edit code.Push(Inst.Jump(if t + 1 < r.times then l.head + long * (t + 1) else if out > l.end then out + more else out));
+                    continue;
+                }
+                if x.Dst() == r.what {
+                    now += r.step;
+                    edit splice.Reads(r.what, Some(Opnd.Const(Value.Int(ir.Whole(now)))));
+                    edit code.Push(Inst.Jump(code.Len() + 1));
+                    continue;
+                }
+                edit code.Push(Moved(edit splice.Inst(x), l, long * t, more));
+            }
+        }
+        for i in l.end + 1..<self.code.Len() {
+            edit code.Push(Moved(self.code[i], l, 0, more));
+            edit locs.Push(self.locs[i]);
+        }
+        self.code = move code;
+        self.locs = move locs;
     }
     // Los sitios de listas que se miran por índice en un bucle que no las alarga ni las cambia por otras: se ve una vez dónde empiezan y cuántos tienen.
     // Da los locales que ya valían eso mismo.
