@@ -365,8 +365,8 @@ fn Lacks(p: view Program, f: view Func, shapes: view Shapes) -> String {
             Inst.MakeList(_, ops) => {
                 value: if ops.IsEmpty() then "" else "MakeList";
             },
-            _ => {
-                value: "otra";
+            x => {
+                value: NameOf(x);
             }
         };
         if not why.IsEmpty() {
@@ -2709,6 +2709,188 @@ fn Jumps(x: view Inst) -> List<I64> {
         },
         _ => {
             value: [];
+        }
+    };
+}
+
+fn NameOf(x: view Inst) -> String {
+    return match x {
+        Inst.Low(_, _, _, _) => {
+            value: "Low";
+        },
+        Inst.Const(_, _) => {
+            value: "Const";
+        },
+        Inst.Copy(_, _) => {
+            value: "Copy";
+        },
+        Inst.Take(_, _) => {
+            value: "Take";
+        },
+        Inst.Store(_, _) => {
+            value: "Store";
+        },
+        Inst.Ref(_, _) => {
+            value: "Ref";
+        },
+        Inst.Peek(_, _) => {
+            value: "Peek";
+        },
+        Inst.Slice(_, _, _, _) => {
+            value: "Slice";
+        },
+        Inst.Drop(_) => {
+            value: "Drop";
+        },
+        Inst.Bin(_, _, _, _, _) => {
+            value: "Bin";
+        },
+        Inst.Un(_, _, _, _) => {
+            value: "Un";
+        },
+        Inst.Cast(_, _, _) => {
+            value: "Cast";
+        },
+        Inst.Trunc(_, _, _) => {
+            value: "Trunc";
+        },
+        Inst.Eq(_, _, _) => {
+            value: "Eq";
+        },
+        Inst.Cmp(_, _, _) => {
+            value: "Cmp";
+        },
+        Inst.Hash(_, _) => {
+            value: "Hash";
+        },
+        Inst.Veil(_, _) => {
+            value: "Veil";
+        },
+        Inst.Format(_, _) => {
+            value: "Format";
+        },
+        Inst.Concat(_, _) => {
+            value: "Concat";
+        },
+        Inst.MakeStruct(_, _) => {
+            value: "MakeStruct";
+        },
+        Inst.MakeEnum(_, _, _) => {
+            value: "MakeEnum";
+        },
+        Inst.MakeList(_, _) => {
+            value: "MakeList";
+        },
+        Inst.MakeClosure(_, _) => {
+            value: "MakeClosure";
+        },
+        Inst.MakeGen(_, _) => {
+            value: "MakeGen";
+        },
+        Inst.Gather(_, _) => {
+            value: "Gather";
+        },
+        Inst.Wrap(_, _, _) => {
+            value: "Wrap";
+        },
+        Inst.Scatter(_, _) => {
+            value: "Scatter";
+        },
+        Inst.MakeFuture(_, _, _, _) => {
+            value: "MakeFuture";
+        },
+        Inst.Poll(_, _) => {
+            value: "Poll";
+        },
+        Inst.Finish(_, _) => {
+            value: "Finish";
+        },
+        Inst.Keep(_, _) => {
+            value: "Keep";
+        },
+        Inst.Fetch(_, _) => {
+            value: "Fetch";
+        },
+        Inst.Runs(_, _, _) => {
+            value: "Runs";
+        },
+        Inst.Lock(_, _) => {
+            value: "Lock";
+        },
+        Inst.Last(_, _) => {
+            value: "Last";
+        },
+        Inst.Live(_, _) => {
+            value: "Live";
+        },
+        Inst.CallC(_, _, _) => {
+            value: "CallC";
+        },
+        Inst.OpenRegion(_, _) => {
+            value: "OpenRegion";
+        },
+        Inst.MakeRegional(_, _) => {
+            value: "MakeRegional";
+        },
+        Inst.Left(_, _) => {
+            value: "Left";
+        },
+        Inst.Raw(_, _, _, _) => {
+            value: "Raw";
+        },
+        Inst.Tag(_, _) => {
+            value: "Tag";
+        },
+        Inst.Call(_, _, _) => {
+            value: "Call";
+        },
+        Inst.Static(_, _) => {
+            value: "Static";
+        },
+        Inst.CallExt(_, _, _) => {
+            value: "CallExt";
+        },
+        Inst.Next(_, _) => {
+            value: "Next";
+        },
+        Inst.Len(_, _) => {
+            value: "Len";
+        },
+        Inst.Push(_, _) => {
+            value: "Push";
+        },
+        Inst.Extend(_, _) => {
+            value: "Extend";
+        },
+        Inst.Room(_, _, _) => {
+            value: "Room";
+        },
+        Inst.Alone(_, _) => {
+            value: "Alone";
+        },
+        Inst.Unique(_) => {
+            value: "Unique";
+        },
+        Inst.Pop(_, _) => {
+            value: "Pop";
+        },
+        Inst.Print(_) => {
+            value: "Print";
+        },
+        Inst.Jump(_) => {
+            value: "Jump";
+        },
+        Inst.Br(_, _, _) => {
+            value: "Br";
+        },
+        Inst.Ret(_) => {
+            value: "Ret";
+        },
+        Inst.Yield(_) => {
+            value: "Yield";
+        },
+        Inst.Fault(_) => {
+            value: "Fault";
         }
     };
 }
