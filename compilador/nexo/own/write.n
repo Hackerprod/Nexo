@@ -1034,6 +1034,31 @@ extend Gen {
             }
         }
     }
+    // Dónde está, si es de 64 bits, está en la memoria y la máquina puede hacer cuentas con él desde ahí.
+    fn Word(self: view, p: view Program, o: view Opnd) -> Option<Mem> {
+        if self.a.Arm {
+            return None;
+        }
+        return match o {
+            Opnd.Local(l) => {
+                let t = p.Funcs[self.f].Locals[l];
+                if t.IsRef or self.shapes.All[t.Type].Size != 8 {
+                    return None;
+                }
+                value: match self.homes[l] {
+                    Home.Slot(m) => {
+                        value: Some(m);
+                    },
+                    _ => {
+                        value: None;
+                    }
+                };
+            },
+            _ => {
+                value: None;
+            }
+        };
+    }
     // Un decimal, igual.
     fn Float(self: edit, p: view Program, o: view Opnd, t: view I64, scratch: view I64) -> I64 {
         let wide = IsWide(p, t);
@@ -3009,7 +3034,14 @@ extend Gen {
                 }
             },
             None => {
-                y = Rm.Reg(edit self.Int(p, b, second));
+                y = match self.Word(p, b) {
+                    Some(m) => {
+                        value: Rm.At(m);
+                    },
+                    None => {
+                        value: Rm.Reg(edit self.Int(p, b, second));
+                    }
+                };
             }
         }
         var same = match y {

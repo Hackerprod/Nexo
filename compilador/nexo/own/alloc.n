@@ -334,6 +334,13 @@ pub struct Spot {
     pub Second: I64;
 }
 
+// Un trozo del código al que solo se entra por arriba, y cuántas veces se entra.
+pub struct Ring {
+    pub From: I64;
+    pub To: I64;
+    pub Enter: I64;
+}
+
 // Un uso de un local: dónde, cuántas veces y si lo cambia.
 struct Site {
     at: I64;
@@ -349,9 +356,9 @@ struct Group {
 }
 
 // De cada local, su registro, o -1. Eligen primero los que más lo aprovechan: los que más se usan para lo que lo ocupan. `kinds`: 1, uno; 2, uno de
-// decimales; 3, dos, y el segundo se da en `Second`. `free`: los que se pueden usar; `kept`: los que respeta una llamada. `rings`: los bucles, los de
-// fuera antes: a quien no le llega registro para siempre se le busca para alguno.
-pub fn Give(f: view Func, rings: view List<Stay>, calls: view List<I64>, often: view List<I64>, needs: view List<Need>, kinds: view List<I64>, weight: view List<I64>, friends: view List<Friend>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> Given with no_io {
+// decimales; 3, dos, y el segundo se da en `Second`. `free`: los que se pueden usar; `kept`: los que respeta una llamada. `rings`: los bucles y
+// los trozos seguidos largos, los de fuera antes: a quien no le llega registro para siempre se le busca para alguno.
+pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: view List<I64>, needs: view List<Need>, kinds: view List<I64>, weight: view List<I64>, friends: view List<Friend>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> Given with no_io {
     let n = needs.Len();
     var out = Given(core.FillList(-1, n), core.FillList(-1, n), []);
     var groups: List<Group> = [];
@@ -412,7 +419,7 @@ pub fn Give(f: view Func, rings: view List<Stay>, calls: view List<I64>, often: 
         }
         if x.all.Len() == 1 {
             if not rings.IsEmpty() {
-                Within(x.all[0], sites, rings, hard, soft, often, kinds, free, kept, others, edit stays, edit out);
+                Within(x.all[0], sites, rings, hard, soft, kinds, free, kept, others, edit stays, edit out);
             }
             continue;
         }
@@ -423,7 +430,7 @@ pub fn Give(f: view Func, rings: view List<Stay>, calls: view List<I64>, often: 
         });
         for l in alone {
             if not Place([l], needs[l], weight[l], kinds, free, kept, others, edit stays, edit out) and not rings.IsEmpty() {
-                Within(l, sites, rings, hard, soft, often, kinds, free, kept, others, edit stays, edit out);
+                Within(l, sites, rings, hard, soft, kinds, free, kept, others, edit stays, edit out);
             }
         }
     }
@@ -459,7 +466,7 @@ fn Sites(f: view Func, often: view List<I64>, kinds: view List<I64>) -> List<Lis
 }
 
 // Un registro para `l` en los bucles donde salga a cuenta.
-fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Stay>, hard: view List<I64>, soft: view List<I64>, often: view List<I64>, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) {
+fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, hard: view List<I64>, soft: view List<I64>, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) {
     let all = sites[l];
     if all.Len() < 2 {
         return;
@@ -482,7 +489,7 @@ fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Stay>, har
         }
         let regs = if kinds[l] == 3 then 2 else 1;
         let calls = (soft[r.To + 1] - soft[r.From]) * (if fills then 2 else 1);
-        if gain <= (calls + often[r.From] / (if fills then 4 else 8)) * regs {
+        if gain <= (calls + r.Enter * (if fills then 2 else 1)) * regs {
             continue;
         }
         let stay = [Stay(r.From * 2, r.To * 2 + 2)];

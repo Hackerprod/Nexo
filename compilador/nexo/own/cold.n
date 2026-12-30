@@ -43,23 +43,18 @@ pub fn Doomed(code: view List<Inst>, live: view List<Bool>) -> List<Bool> with n
     return out;
 }
 
-// Los bucles en los que solo se entra por arriba, los que empiezan antes, antes, y los de fuera antes que los de dentro.
-pub fn Rings(code: view List<Inst>, live: view List<Bool>, often: view List<I64>) -> List<alloc.Stay> with no_io {
+// Los bucles en los que solo se entra por arriba y los trozos largos sin saltos: los que empiezan antes, antes, y los de fuera antes que los de dentro.
+pub fn Rings(code: view List<Inst>, live: view List<Bool>, often: view List<I64>) -> List<alloc.Ring> with no_io {
     let n = code.Len();
     var ends = core.FillList(-1, n + 1);
-    var none = true;
     for i in 0..<n {
         if live[i] and often[i] > 0 {
             for to in Jumps(code[i]) {
                 if to <= i and ends[to] < i {
                     ends[to] = i;
-                    none = false;
                 }
             }
         }
-    }
-    if none {
-        return [];
     }
     // Desde dónde se llega a cada sitio saltando: lo primero y lo último.
     var first = core.FillList(n, n + 1);
@@ -74,9 +69,19 @@ pub fn Rings(code: view List<Inst>, live: view List<Bool>, often: view List<I64>
             }
         }
     }
-    var out: List<alloc.Stay> = [];
+    var out: List<alloc.Ring> = [];
     for h in 0..<n {
         if ends[h] < 0 {
+            // Un trozo seguido: lo que se usa muchas veces ahí también merece un registro mientras dura.
+            if often[h] > 0 and (h == 0 or last[h] >= 0 or Jumps(code[h - 1]).Len() > 0) {
+                var k = h + 1;
+                while k < n and last[k] < 0 and Jumps(code[k - 1]).IsEmpty() {
+                    k += 1;
+                }
+                if k - h >= 24 {
+                    edit out.Push(alloc.Ring(h, k - 1, often[h]));
+                }
+            }
             continue;
         }
         var clean = true;
@@ -84,7 +89,7 @@ pub fn Rings(code: view List<Inst>, live: view List<Bool>, often: view List<I64>
             clean = clean and (last[k] < 0 or first[k] >= h and last[k] <= ends[h]);
         }
         if clean {
-            edit out.Push(alloc.Stay(h, ends[h]));
+            edit out.Push(alloc.Ring(h, ends[h], often[h] / 8));
         }
     }
     return out;
