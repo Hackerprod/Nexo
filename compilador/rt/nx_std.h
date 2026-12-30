@@ -528,7 +528,13 @@ static inline int64_t nx_os_real(const wchar_t *path, nx_u8s *out) {
     if (h == INVALID_HANDLE_VALUE) return nx_os_error();
     NX_ASK(GetFinalPathNameByHandleW(h, text, room, 0))
     int64_t failed = n ? 0 : nx_os_error();
-    if (n) nx_name(text, n, out);
+    /* El sistema la da con `\\?\` delante, y así no entiende `/` ni `..`: solo se deja si sin él no cabe en una ruta de las de siempre. */
+    DWORD skip = 0;
+    if (n > 6 && n < 264 && !wcsncmp(text, L"\\\\?\\", 4)) {
+        if (text[5] == L':') skip = 4;
+        else if (n > 8 && !wcsncmp(text + 4, L"UNC\\", 4)) { skip = 6; text[6] = L'\\'; }
+    }
+    if (n) nx_name(text + skip, n - skip, out);
     nx_free(text);
     CloseHandle(h);
     return failed;

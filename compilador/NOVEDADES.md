@@ -8,6 +8,7 @@ los ejecutables salen iguales. La última revisión con los dos compiladores tie
 - **`nexo run` va entre 1,5 y 5,3 veces más rápido** en los programas de cálculo, sin gastar más memoria, y guarda los valores igual que un ejecutable.
 - **Comprobar y construir programas grandes tarda menos**: comprobar 100.000 líneas, 0,65 s en vez de 0,96; construir tras un cambio, 1,2 en vez de 1,8.
 - **Se instala con `sh construir.sh`**, o con `construir.cmd` en Windows: unos dos minutos, y sin conexión.
+- En Windows, `fs.RealPath` da la ruta como se escribe siempre, `D:\carpeta`, sin `\\?\` delante.
 - Un programa que lanza otros desde varios hilos ya no falla de vez en cuando con «el archivo está en uso» al arrancar uno recién escrito.
 
 **Nuevo**

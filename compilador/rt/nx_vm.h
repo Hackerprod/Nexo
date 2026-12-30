@@ -12,6 +12,7 @@ static int64_t nx_spot_held(int64_t);
 static bool nx_spot_place(const nx_str*,const nx_str*);
 static bool nx_spot_enter(const nx_str*);
 static void nx_spot_nap(int64_t);
+static nx_str nx_spot_carried(const nx_str*);
 /* De `std/`: lo escribe `nexo interno externas` */
 static void nx_vm_app_detail(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_app_detail();}
 static void nx_vm_app_exit(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_exit(*(void**)(a+0),*(int64_t*)(a+1),*(bool*)(a+2));}
@@ -86,6 +87,7 @@ static void nx_vm_process_start(void* to,int64_t* a){(void)to;(void)a;__typeof__
 static void nx_vm_process_stop(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_stop(*(void**)(a+0));}
 static void nx_vm_process_wait(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_wait(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));}
 static void nx_vm_process_write(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_write(*(void**)(a+0),**(nx_part**)(a+1),*(bool*)(a+2));}
+static void nx_vm_spot_carried(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_spot_carried(*(void**)(a+0));}
 static void nx_vm_spot_enter(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_spot_enter(*(void**)(a+0));}
 static void nx_vm_spot_held(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_held(*(int64_t*)(a+0));}
 static void nx_vm_spot_host(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_host();}
@@ -273,6 +275,7 @@ NX_VM(process_start)
 NX_VM(process_stop)
 NX_VM(process_wait)
 NX_VM(process_write)
+NX_VM(spot_carried)
 NX_VM(spot_enter)
 NX_VM(spot_held)
 NX_VM(spot_host)
@@ -562,7 +565,7 @@ static nx_str nx_spot_carried(const nx_str* name){
 /* Ctrl+C para la entrada que se está ejecutando, no la sesión. La segunda vez, si la entrada no llega a enterarse (espera a la red, por ejemplo),
    sale. Sin nada en marcha, olvida lo que se llevaba escrito. */
 #ifdef NX_USE_spot_cut
-static volatile int64_t nx_vm_cut,nx_vm_busy,nx_vm_gone;
+static volatile int64_t nx_vm_busy,nx_vm_gone,nx_vm_desk;
 static const char* nx_vm_attend(void){
   if(!NX_SEE(nx_vm_busy)){NX_SHOW(nx_vm_gone,1);return "\nnexo> ";}
   if(NX_SEE(nx_vm_cut))return 0;
@@ -574,7 +577,7 @@ static BOOL WINAPI nx_vm_break(DWORD kind){const char* t; if(kind!=CTRL_C_EVENT)
 #include <signal.h>
 static void nx_vm_break(int s){const char* t=nx_vm_attend(); (void)s; if(!t)_exit(130); if(write(1,t,strlen(t))<0){}}
 #endif
-/* how: 0, atender a Ctrl+C; 1 y 2, empieza y acaba una entrada; 3, ¿hay que olvidar lo escrito?; 4, dónde se ve si hay que dejar la entrada. */
+/* how: 0, atender a Ctrl+C; 1 y 2, empieza y acaba una entrada; 3, ¿hay que olvidar lo escrito?; 4, dónde se ve si hay que dejar la entrada; 5, desde ahora esto es una consola. */
 static int64_t nx_spot_cut(int64_t how){
   int64_t r=0;
   if(how==0){
@@ -584,8 +587,53 @@ static int64_t nx_spot_cut(int64_t how){
     signal(SIGINT,nx_vm_break);
 #endif
   }else if(how==1){NX_SHOW(nx_vm_cut,0);NX_SHOW(nx_vm_busy,1);}else if(how==2){NX_SHOW(nx_vm_busy,0);NX_SHOW(nx_vm_cut,0);}
-  else if(how==3){r=NX_SEE(nx_vm_gone);NX_SHOW(nx_vm_gone,0);}else r=(int64_t)(intptr_t)&nx_vm_cut;
+  else if(how==3){r=NX_SEE(nx_vm_gone);NX_SHOW(nx_vm_gone,0);}else if(how==5)NX_SHOW(nx_vm_desk,1);else r=(int64_t)(intptr_t)&nx_vm_cut;
   return r;
+}
+#endif
+/* Falla un hilo de los de la consola: los demás dejan lo que hacen en cuanto lo ven, y quien los lanzó espera a que estén fuera. */
+#ifdef NX_USE_spot_fell
+static char* nx_vm_fall; /* por qué: lo dice el primero */
+static struct nx_vm_left{struct nx_vm_left* next;int64_t base,size,word;}* nx_vm_rests; /* las pilas, que se sueltan con todos fuera: otro puede tener algo prestado de ahí */
+static void nx_vm_hush(void){
+  int64_t i; nx_gate_close(); NX_SHOW(nx_vm_cut,1);
+  for(i=0;i<nx_home_n;i++){struct nx_home* h=nx_homes+i;if(h->polling)h->shake(h);else nx_bell_ring(&h->bell);}
+  nx_gate_open();
+}
+static bool nx_spot_fell(const nx_str* why,int64_t base,int64_t size,int64_t word){
+  struct nx_vm_left* l; char* z;
+  if(!NX_SEE(nx_vm_desk))return false;
+  l=(struct nx_vm_left*)nx_zalloc(sizeof *l); z=nx_str_cz(why); l->base=base; l->size=size; l->word=word;
+  nx_gate_close(); if(!nx_vm_fall){nx_vm_fall=z;z=0;} l->next=nx_vm_rests; nx_vm_rests=l; nx_gate_open();
+  nx_free(z); nx_vm_hush(); return true;
+}
+static nx_str nx_spot_fallen(void){
+  char* z; nx_str s; nx_gate_close(); z=nx_vm_fall; nx_vm_fall=0; nx_gate_open();
+  s=nx_str_new(z?z:"",z?(int64_t)strlen(z):0); nx_free(z); return s;
+}
+/* Cuántos hilos ha dejado, o -1 si en unos segundos alguno no se entera, porque espera a algo de fuera. */
+static int64_t nx_spot_halt(void){
+  int64_t i,n=0,waits=0; nx_post* p; struct nx_vm_left* l;
+  if(nx_tk.split){
+    nx_vm_hush();
+    for(i=1;i<NX_SEE(nx_home_n);i++)while(!NX_SEE(nx_homes[i].gone)){if(++waits>3000)return -1;nx_task_nap(1);}
+    n=nx_home_n;
+    for(i=0;i<n;i++){
+      if(i){
+#ifdef _WIN32
+        WaitForSingleObject(nx_homes[i].hand,INFINITE);CloseHandle(nx_homes[i].hand);
+#else
+        pthread_join(nx_homes[i].hand,0);
+#endif
+      }
+      while((p=nx_homes[i].first)!=0){nx_homes[i].first=p->next;nx_free(p->text);nx_free(p);}
+      nx_homes[i].last=0; nx_homes[i].idle=0;
+    }
+    NX_ADD(&nx_home_n,-n); nx_home_idle=0; nx_stuck=0; nx_tk.split=0; NX_SHOW(nx_vm_cut,0);
+    if(nx_tk.leave)nx_tk.leave();
+  }
+  while((l=nx_vm_rests)!=0){nx_vm_rests=l->next;NX_VM_UNMAP((void*)(intptr_t)l->base,l->size);nx_free((void*)(intptr_t)l->word);nx_free(l);}
+  return n;
 }
 #endif
 /* Falló una entrada: se cierra lo abierto que ninguna variable tiene, y se olvidan las tareas a medias. `false`: hay otros hilos en ello. */

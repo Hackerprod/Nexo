@@ -287,7 +287,16 @@ static void nx_process_become(char **words, char **vars, const char *dir, const 
     signal(SIGPIPE, SIG_DFL);
     NX_ENVIRON = vars;
     execvp(words[0], words);
-    /* Otro hilo de este programa acaba de escribir ese archivo, y un hijo suyo que aún no ha empezado lo tiene abierto: se le espera medio segundo. */
+    /* Otro hilo de este programa acaba de escribir ese archivo, y un hijo suyo que aún no ha empezado lo tiene abierto: se le espera medio segundo. Y este
+       suelta lo que se cerraría al empezar, que puede ser lo que espera el otro. */
+    if (errno == ETXTBSY) {
+        long most = sysconf(_SC_OPEN_MAX);
+        for (int f = 3; f < (most > 0 && most < 65536 ? most : 65536); f++) {
+            int flags = f == tell ? -1 : fcntl(f, F_GETFD);
+            if (flags >= 0 && (flags & FD_CLOEXEC)) close(f);
+        }
+        errno = ETXTBSY;
+    }
     for (int i = 0; i < 100 && errno == ETXTBSY; i++) {
         struct timespec rest = { 0, 5000000 };
         nanosleep(&rest, NULL);

@@ -145,6 +145,13 @@ static void nx_task_nap(nx_i64 ms) {
 #endif
   nx_hot_back();
 }
+/* La consola deja una entrada: sus hilos ya no esperan nada, y al acabar lo dicen en `gone` (nx_vm.h). */
+#ifdef NX_USE_spot_cut
+static volatile int64_t nx_vm_cut;
+#define NX_CUT_SHORT NX_SEE(nx_vm_cut)
+#else
+#define NX_CUT_SHORT 0
+#endif
 static nx_i64 nx_task_next(void) {
   nx_level* v = nx_tk.top;
   /* Aunque siempre haya alguna lista, los despertadores suenan y la red se mira. */
@@ -152,6 +159,7 @@ static nx_i64 nx_task_next(void) {
   for (;;) {
     nx_i64 w = -1;
 #ifdef NX_THREADS
+    if (nx_tk.split && NX_CUT_SHORT) return 0;
     nx_far_read();
     { nx_i64 id = nx_far_quit(); if (id) return id; }
 #endif
@@ -191,7 +199,7 @@ typedef HANDLE nx_hand;
 typedef pthread_t nx_hand;
 #endif
 static struct nx_home {
-  nx_post *first, *last; nx_bell bell; nx_bool idle, polling, leave;
+  nx_post *first, *last; nx_bell bell; nx_bool idle, polling, leave, gone;
   nx_i64 load; nx_future* boss; nx_hand hand; void (*shake)(struct nx_home*); nx_i64 fd;
 } nx_homes[NX_HOMES];
 static nx_i64 nx_home_n, nx_home_idle, nx_home_most;
@@ -274,7 +282,7 @@ static nx_bool nx_far_wait(nx_i64 ms) {
   if (me->leave) return 0;
   nx_hot_rest();
   nx_gate_close();
-  if (ms >= 0) {
+  if (NX_CUT_SHORT) go = 0; else if (ms >= 0) {
     if (ms > 60000) ms = 60000;
     if (!me->first && ms > 0) {
 #ifdef _WIN32
@@ -286,7 +294,7 @@ static nx_bool nx_far_wait(nx_i64 ms) {
 #endif
     }
   } else while (!me->first) {
-    if (nx_stuck && !nx_tk.home) { go = 0; break; }
+    if (nx_stuck && !nx_tk.home || NX_CUT_SHORT) { go = 0; break; }
     if (!me->idle) {
       me->idle = 1;
       if (++nx_home_idle == nx_home_n) { nx_stuck = 1; nx_bell_ring(&nx_homes[0].bell); continue; }
@@ -311,7 +319,7 @@ static void nx_far_work(nx_i64 home) {
   nx_tk.home = home; nx_tk.split = 1; nx_task_open();
   nx_hot_sit(&nx_tk); nx_hot_came(-1); nx_hot_back();
   b->run(b); b->drop(b);
-  nx_task_close(); nx_out_flush(); nx_hot_leave();
+  nx_task_close(); nx_out_flush(); nx_hot_leave(); NX_SHOW(nx_homes[home].gone, 1);
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_free(nx_tk.quits.p); nx_str_drop(&nx_last.detail);
   if (nx_tk.leave) nx_tk.leave();
   nx_heap_leave();

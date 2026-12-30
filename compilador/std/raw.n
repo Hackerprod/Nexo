@@ -147,9 +147,19 @@ pub fn Spent(part: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 // Un archivo de los que este ejecutable lleva dentro (`carried.n`), o nada.
 @extern("spot_carried")
 pub fn Carried(name: view String) -> String with no_block, no_suspend, no_io;
-// Para la consola. `how`: 0, atender a Ctrl+C; 1 y 2, empieza y acaba una entrada; 3, ¿hay que olvidar lo escrito?; 4, dónde se ve si hay que dejarla.
+// Para la consola. `how`: 0, atender a Ctrl+C; 1 y 2, empieza y acaba una entrada; 3, ¿hay que olvidar lo escrito?; 4, dónde se ve si hay que dejarla;
+// 5, esto es una consola: un hilo que falla no acaba el programa.
 @extern("spot_cut")
 pub fn Cut(how: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Un hilo de la consola ha fallado: los demás dejan lo que hacen. Falso: esto no es la consola. Lo que ocupaba se suelta con todos fuera.
+@extern("spot_fell")
+pub fn Fell(why: view String, base: view I64, size: view I64, word: view I64) -> Bool with no_block, no_suspend, no_io;
+// Por qué falló el primero, una sola vez, o nada.
+@extern("spot_fallen")
+pub fn Fallen() -> String with no_block, no_suspend, no_io;
+// Quien los lanzó espera a que estén todos fuera. Cuántos eran, o -1 si alguno no se entera.
+@extern("spot_halt")
+pub fn Halt() -> I64 with no_alloc, no_suspend, no_io;
 // El recurso de `at` se queda abierto en el próximo `Shut`, que cierra los demás y olvida las tareas a medias. Falso: hay otros hilos en ello.
 @extern("spot_spare")
 pub fn Spare(kind: view String, at: view I64) with no_alloc, no_block, no_suspend, no_io;
