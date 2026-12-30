@@ -182,6 +182,8 @@ pub struct Gen {
     blank: I64;
     // Dónde se apunta que se ha leído, escrito o esperado.
     did: I64;
+    // Es para Windows: cambia cómo se llega a lo de cada hilo, y que la pila se pide página a página.
+    windows: Bool;
 }
 
 fn KindOf(p: view Program, t: view I64) -> Option<IntKind> {
@@ -335,7 +337,7 @@ struct Move {
 }
 
 fn Touches(m: view Mem, r: view I64) -> Bool {
-    return m.Symbol < 0 and (m.Base == r or m.Index == r);
+    return (m.Symbol < 0 or m.Index == asm.Local) and (m.Base == r or m.Index == r);
 }
 
 fn Uses(m: view Move, r: view I64, float: view Bool) -> Bool {
@@ -384,9 +386,9 @@ pub fn Fits(p: view Program) -> Bool with no_io {
 
 // `stack`: cuánta pila se pide, o 0. `inside`: los archivos que lleva dentro, si es el compilador. `guide`: si se puede cambiar en marcha; `p` es
 // entonces el que dejó `hot.Prepared`.
-pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>, guide: view Option<Guide> = None) -> Out with no_io {
+pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>, guide: view Option<Guide> = None, windows: view Bool = false) -> Out with no_io {
     let hot = guide.IsSome();
-    var g = Fresh(p, hot);
+    var g = Fresh(p, hot, windows);
     edit g.Files(p, if hot then "nx_files0" else "nx_files");
     edit g.Carry(inside);
     match guide {
@@ -410,8 +412,8 @@ pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>,
 }
 
 // Lo que trae un cambio para un programa en marcha. Se escribe solo lo que hace falta, según se pide: `Drain` lo busca, y `Changed` acaba.
-pub fn Change(p: view Program, guide: view Guide) -> Gen with no_io {
-    var g = Fresh(p, true);
+pub fn Change(p: view Program, guide: view Guide, windows: view Bool) -> Gen with no_io {
+    var g = Fresh(p, true, windows);
     edit g.Files(p, "nx_files0");
     g.guide = guide.Hooks;
     g.slots = edit g.Outer("nx_slots");
@@ -420,7 +422,7 @@ pub fn Change(p: view Program, guide: view Guide) -> Gen with no_io {
     return move g;
 }
 
-fn Fresh(p: view Program, hot: view Bool) -> Gen {
+fn Fresh(p: view Program, hot: view Bool, windows: view Bool) -> Gen {
     var site = cgen.New(p, false);
     // Una de la biblioteca puede empezar por algo pegado del preludio: lo es si algo suyo está en la biblioteca.
     for f in 0..<p.Funcs.Len() {
@@ -428,7 +430,7 @@ fn Fresh(p: view Program, hot: view Bool) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0);
+    var g = Gen(asm.New(), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, windows);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -568,6 +570,10 @@ const third: I64 = comptime 2;
 extend Gen {
     // El símbolo de algo que no está aquí.
     fn Outer(self: edit, name: view String) -> I64 {
+        // En Windows, las de C se llaman de otra manera: el runtime tiene una de cada por medio.
+        if self.windows and not name.StartsWith("nx") {
+            return edit self.Outer("nxo_{name}");
+        }
         var id = self.ids.GetOr(name, -1);
         if id < 0 {
             id = self.names.Len();
@@ -695,13 +701,18 @@ extend Gen {
         return self.There(at);
     }
     // Una variable de este hilo; si el programa solo tiene uno, como las demás.
-    fn Own(self: edit, name: view String) -> Mem {
+    // `scratch`: un registro libre, que en Windows hace falta para llegar.
+    fn Own(self: edit, name: view String, scratch: view I64) -> Mem {
         var id = self.ids.GetOr(name, -1);
         if id < 0 {
             id = self.names.Len();
             edit self.ids.Set(name, id);
             edit self.names.Push(name);
             edit self.starts.Push(if self.threads then -2 else -1);
+        }
+        if self.threads and self.windows {
+            edit self.a.Locals(scratch);
+            return Mem(scratch, asm.Local, 1, 0, id);
         }
         return Mem(if self.threads then -1 else 0, -1, 1, 0, id);
     }
@@ -723,7 +734,7 @@ extend Gen {
             if self.from != 0 {
                 edit self.a.Load(reg, 8, false, Near(asm.Rbp, self.from));
             } else {
-                let m = edit self.Own("nx_caller");
+                let m = edit self.Own("nx_caller", reg);
                 edit self.a.Load(reg, 8, false, m);
             }
             return;
@@ -1462,6 +1473,27 @@ extend Gen {
         for i in 0..<4 {
             self.a.Code[depth + i] = down.ShiftRight(i * 8).WrappingU8();
         }
+        if self.windows and down >= 4096 {
+            edit self.Probe(depth - 3, down);
+        }
+    }
+
+    // En Windows hay que tocar la pila página a página, porque se pide así. Lo hace una llamada donde iba el `sub`, que vuelve con la pila ya bajada.
+    fn Probe(self: edit, at: view I64, size: view U32) {
+        let to = self.a.Code.Len() - at - 5;
+        self.a.Code[at] = 232;
+        for i in 0..<4 {
+            self.a.Code[at + 1 + i] = to.WrappingU32().ShiftRight(i * 8).WrappingU8();
+        }
+        self.a.Code[at + 5] = 102;
+        self.a.Code[at + 6] = 144;
+        // pop r11; mov eax, size; y mientras quede una página o más, bajarla y tocarla.
+        edit self.a.Code.Append([65, 91, 184]);
+        for i in 0..<4 {
+            edit self.a.Code.Push(size.ShiftRight(i * 8).WrappingU8());
+        }
+        edit self.a.Code.Append([72, 61, 0, 16, 0, 0, 114, 19, 72, 129, 236, 0, 16, 0, 0, 72, 133, 36, 36, 72, 45, 0, 16, 0, 0, 235, 229]);
+        edit self.a.Code.Append([72, 41, 196, 72, 133, 36, 36, 65, 255, 227]);
     }
 
     // Un generador empieza por donde lo dejó. Todo lo suyo está en su marco, que es de rbx.
@@ -1519,7 +1551,7 @@ extend Gen {
     // Apunta desde dónde se llamó a esta, que es de la biblioteca.
     fn Outside(self: edit) {
         self.from = edit self.Room(8);
-        let m = edit self.Own("nx_caller");
+        let m = edit self.Own("nx_caller", accumulator);
         edit self.a.Load(accumulator, 8, false, m);
         edit self.a.Store(8, Near(asm.Rbp, self.from), accumulator);
     }
@@ -1862,7 +1894,7 @@ extend Gen {
             last = i + 1;
         }
         if calls {
-            let m = edit self.Own("nx_stack_limit");
+            let m = edit self.Own("nx_stack_limit", accumulator);
             edit self.a.Alu(asm.Cmp, 8, asm.Rsp, Rm.At(m));
             self.pc = 0;
             let full = edit self.Fails("se agotó la pila de llamadas");
@@ -2261,7 +2293,7 @@ extend Gen {
                         edit self.site.Externs.Set("nx_task_new", true);
                     }
                     edit self.Site(p, accumulator, self.Loc(p, self.pc));
-                    let m = edit self.Own("nx_here");
+                    let m = edit self.Own("nx_here", second);
                     edit self.a.Store(8, m, accumulator);
                 }
                 edit self.Call(p, d, t, args, types, -1, "nx_{name}");
@@ -3071,7 +3103,8 @@ extend Gen {
         if g >= 0 {
             if self.site.Inner[g] {
                 edit self.Site(p, accumulator, self.Loc(p, self.pc));
-                let m = edit self.Own("nx_caller");
+                // Lo que se le da ya está en sus registros: queda uno de los que no guarda nadie.
+                let m = edit self.Own("nx_caller", 11);
                 edit self.a.Store(8, m, accumulator);
             }
             edit self.a.Call(g);
@@ -3659,7 +3692,17 @@ extend Gen {
             return From.Num(0);
         }
         if cgen.InLibrary(p, l) {
-            return From.At(if self.from != 0 then Near(asm.Rbp, self.from) else edit self.Own("nx_caller"), 8, false);
+            if self.from == 0 and self.threads and self.windows {
+                // Se está juntando lo que se da, y cualquier registro puede tener algo.
+                let at = Near(asm.Rbp, edit self.Room(16));
+                edit self.a.Store(8, Beyond(at, 8), 11);
+                let m = edit self.Own("nx_caller", 11);
+                edit self.a.Load(11, 8, false, m);
+                edit self.a.Store(8, at, 11);
+                edit self.a.Load(11, 8, false, Beyond(at, 8));
+                return From.At(at, 8, false);
+            }
+            return From.At(if self.from != 0 then Near(asm.Rbp, self.from) else edit self.Own("nx_caller", 0), 8, false);
         }
         return From.Num(self.site.Where(p, l).WrappingI64());
     }
@@ -5362,7 +5405,7 @@ extend Gen {
         if not self.framed {
             z = edit self.Listed(all);
         }
-        let calls = edit self.Own("nx_hot_calls");
+        var calls = edit self.Own("nx_hot_calls", accumulator);
         edit self.a.Load(accumulator, 8, false, calls);
         edit self.a.Store(8, q, accumulator);
         if whole {
@@ -5380,9 +5423,11 @@ extend Gen {
         }
         edit self.a.StoreK(8, Beyond(q, 24), 0);
         edit self.a.StoreK(4, Beyond(q, 48), if whole then h else 0);
+        calls = edit self.Own("nx_hot_calls", second);
         edit self.a.Lea(accumulator, q);
         edit self.a.Store(8, calls, accumulator);
         edit self.Inst(p, x);
+        calls = edit self.Own("nx_hot_calls", second);
         edit self.a.Load(accumulator, 8, false, q);
         edit self.a.Store(8, calls, accumulator);
         if not whole {

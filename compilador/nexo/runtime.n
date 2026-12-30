@@ -44,8 +44,20 @@ pub fn Module(name: view String) -> String with no_suspend {
     return Text("NEXO_STD", "std", "{name}.n");
 }
 
+// La carpeta que se pide en una variable del entorno en vez de lo que `nexo` lleva dentro. Vacía es como no decirla.
+pub fn Elsewhere(said: view String) -> Option<String> with no_suspend {
+    return match env.Get(said) {
+        Some(x) => {
+            value: if x.IsEmpty() then None else Some(x);
+        },
+        None => {
+            value: None;
+        }
+    };
+}
+
 fn Text(said: view String, folder: view String, name: view String) -> String {
-    let other = env.Get(said);
+    let other = Elsewhere(said);
     if other.IsNone() {
         let own = raw.Carried("{folder}/{name}");
         if not own.IsEmpty() {

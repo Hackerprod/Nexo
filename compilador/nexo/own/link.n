@@ -63,7 +63,7 @@ const runs: I64 = comptime 4;
 const threadly: I64 = comptime 1024;
 const empty: I64 = comptime 8;
 
-fn Get(b: view List<U8>, at: view I64, size: view I64) -> I64 {
+pub fn Get(b: view List<U8>, at: view I64, size: view I64) -> I64 with no_io {
     var out = U64(0);
     for i in 0..<size {
         out = out.BitOr(U64(b[at + i]).ShiftLeft(i * 8));
@@ -71,7 +71,7 @@ fn Get(b: view List<U8>, at: view I64, size: view I64) -> I64 {
     return out.WrappingI64();
 }
 
-fn NameAt(b: view List<U8>, at: view I64) -> String {
+pub fn NameAt(b: view List<U8>, at: view I64) -> String with no_io {
     var end = at;
     while b[end] != 0 {
         end += 1;
@@ -352,21 +352,21 @@ pub struct Linked {
     pub Sites: String;
 }
 
-fn Put(to: edit List<U8>, n: view I64, size: view I64) {
+pub fn Put(to: edit List<U8>, n: view I64, size: view I64) with no_io {
     let u = n.WrappingU64();
     for i in 0..<size {
         edit to.Push(u.ShiftRight(i * 8).WrappingU8());
     }
 }
 
-fn Poke(to: edit List<U8>, at: view I64, n: view I64, size: view I64) {
+pub fn Poke(to: edit List<U8>, at: view I64, n: view I64, size: view I64) with no_io {
     let u = n.WrappingU64();
     for i in 0..<size {
         to[at + i] = u.ShiftRight(i * 8).WrappingU8();
     }
 }
 
-fn Pad(to: edit List<U8>, align: view I64) {
+pub fn Pad(to: edit List<U8>, align: view I64) with no_io {
     while to.Len() % align != 0 {
         edit to.Push(0);
     }
@@ -865,7 +865,7 @@ fn Segment(head: edit List<U8>, x: view List<I64>) {
     Put(edit head, x[5], 8);
 }
 
-fn Up(n: view I64, align: view I64) -> I64 {
+pub fn Up(n: view I64, align: view I64) -> I64 with no_io {
     return if align <= 1 then n else (n + align - 1) / align * align;
 }
 

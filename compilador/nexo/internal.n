@@ -132,6 +132,38 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
         },
+        // Un ejecutable de Windows desde otro sistema, para probarlo: con el runtime ya compilado y la carpeta de bibliotecas de un Windows.
+        "windows" => {
+            if rest.Len() != 4 {
+                Print(usage);
+                return 2;
+            }
+            match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
+                Ok(p) => {
+                    var host = own.link.Host("", [], NewMap());
+                    for name in own.pe.Libraries {
+                        own.pe.Offered(edit host, (fs.ReadBytes("{rest[2]}/{name}")).Or([]), name);
+                    }
+                    let o = own.x64.Write(vm.inline.Inlined(p), 0, [], None, true);
+                    if rest[1] == "-" {
+                        Print("{o.Kind}");
+                        return 0;
+                    }
+                    match own.pe.Link(o, (fs.ReadBytes(rest[1])).Or([]), host) {
+                        Ok(x) => {
+                            return if (fs.WriteBytes(rest[3], x.Bytes)).IsOk() then 0 else 1;
+                        },
+                        Err(e) => {
+                            Print(e);
+                            return 1;
+                        }
+                    }
+                },
+                Err(_) => {
+                    return 1;
+                }
+            }
+        },
         // El runtime ya preparado para compilarse aparte.
         "resto" => {
             Print(own.rest.Source((numbers.I64((rest.Get(0)).Or(""))).Or(0)));

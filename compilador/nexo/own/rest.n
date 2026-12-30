@@ -43,6 +43,8 @@ pub fn Source(kind: view I64) -> String with no_suspend {
         edit out.Append(Seen(runtime.Hot()));
         edit out.Append(Seen(runtime.Alive()));
     }
+    // En Windows, lo primero que se ejecuta. En los demás lo pone la biblioteca de C del sistema.
+    edit out.Append("#ifdef _WIN32\n__declspec(dllimport) int __cdecl _initialize_narrow_environment(void);\nint main(int argc, char** argv);\nvoid nx_begin(void) {{ _initialize_narrow_environment(); exit(main(0, 0)); }}\nNXF void* nxo_memcpy(void* a, const void* b, size_t n) {{ return memcpy(a, b, n); }}\nNXF void* nxo_memset(void* a, int b, size_t n) {{ return memset(a, b, n); }}\nNXF double nxo_fmod(double a, double b) {{ return fmod(a, b); }}\nNXF float nxo_fmodf(float a, float b) {{ return fmodf(a, b); }}\n#ifdef __MINGW32__\nint fprintf(FILE* f, const char* s, ...) {{ va_list a; int n; va_start(a, s); n = __stdio_common_vfprintf(0, f, s, 0, a); va_end(a); return n; }}\nint snprintf(char* b, size_t m, const char* s, ...) {{ va_list a; int n; va_start(a, s); n = __stdio_common_vsprintf(2, b, m, s, 0, a); va_end(a); return n; }}\n#endif\n#endif\n");
     return out;
 }
 

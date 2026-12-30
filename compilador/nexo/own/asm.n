@@ -19,6 +19,9 @@ pub struct Mem {
     pub Symbol: I64;
 }
 
+// En `Index`: la base es donde empiezan las variables de este hilo, y el símbolo, una de ellas.
+pub const Local: I64 = comptime -2;
+
 pub fn Near(base: view I64, disp: view I64) -> Mem with no_io {
     return Mem(base, -1, 1, disp, -1);
 }
@@ -114,6 +117,16 @@ extend Asm {
     pub fn Here(self: edit, l: view I64) with no_io {
         self.labels[l] = self.Code.Len();
     }
+    // En Windows, dónde empiezan las variables de este hilo. El programa es siempre el primero de los que tienen.
+    pub fn Locals(self: edit, reg: view I64) with no_io {
+        edit self.B(101);
+        edit self.B(if reg >= 8 then 76 else 72);
+        edit self.B(139);
+        edit self.B(reg % 8 * 8 + 4);
+        edit self.B(37);
+        edit self.D(88);
+        edit self.Load(reg, 8, false, Near(reg, 0));
+    }
     // Pone los saltos, cuando ya se sabe dónde está todo.
     pub fn Close(self: edit) with no_io {
         for j in self.jumps {
@@ -186,6 +199,12 @@ extend Asm {
                 if m.Symbol >= 0 and m.Base < 0 {
                     edit self.B(g + 4);
                     edit self.B(37);
+                    edit self.Relocs.Push(Reloc(self.Code.Len(), m.Symbol, 23, m.Disp));
+                    edit self.D(0);
+                    return;
+                }
+                if m.Index == Local {
+                    edit self.B(128 + g + m.Base % 8);
                     edit self.Relocs.Push(Reloc(self.Code.Len(), m.Symbol, 23, m.Disp));
                     edit self.D(0);
                     return;

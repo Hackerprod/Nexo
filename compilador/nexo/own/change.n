@@ -68,7 +68,7 @@ pub fn Frame(g: edit Gen, p: view Program, guide: view Guide, f: view I64) -> I6
 
 // `p`: el que dejó `hot.Prepared`. `points`: si cambian tipos, lo que hay en marcha.
 pub fn Write(p: view Program, guide: view Guide, links: view List<Link>, points: view Option<alive.Points>, types: view Option<morph.Plan>, sites: view link.Sites) -> Result<Done, String> with no_io {
-    var g = x64.Change(p, guide);
+    var g = x64.Change(p, guide, false);
     var ends = Ends([], NewMap());
     var list: List<Word> = [];
     var frames: Map<I64, I64> = NewMap();
