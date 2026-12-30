@@ -452,6 +452,10 @@ extend Gen {
             LowOp.Bits => {
                 return "{d}={s.text};";
             },
+            LowOp.Own => {
+                let from = edit self.PlaceText(p, places[1], "NX_NO_SITE");
+                return "{s.text}={edit self.Copied(p, s.Type, from)};";
+            },
             LowOp.End => {
                 return edit self.Dropped(p, s.Type, s.text);
             },

@@ -48,6 +48,7 @@ static inline void nx_spot_unlast(int64_t at) { free(NX_TO(at)); }
 static inline int64_t nx_spot_free_cards(void) { return NX_ADDR(&nx_raw_spare); }
 static inline bool nx_spot_add_text(int64_t to, int64_t at, int64_t n) { return nx_texts_add_bytes(to, at, n); }
 static inline int64_t nx_spot_new(int64_t n) { return (int64_t)(intptr_t)nx_alloc((size_t)n); }
+static inline int64_t nx_spot_twin(int64_t from, int64_t n) { void* p = nx_alloc((size_t)n); memcpy(p, NX_AT(from, 0), (size_t)n); return NX_ADDR(p); }
 static inline int64_t nx_spot_grow(int64_t at, int64_t n) { return (int64_t)(intptr_t)nx_realloc(NX_TO(at), (size_t)n); }
 /* Las tres que pueden no dar nada: entonces dan 0. */
 static inline int64_t nx_spot_given(void* p) { if (p) NX_COUNT(); return (int64_t)(intptr_t)p; }

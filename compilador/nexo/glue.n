@@ -348,17 +348,14 @@ fn CopyOf(w: edit Build, p: view Program, t: view I64) {
             let some = edit w.When(Bin.Gt, Num(n), Int(0));
             let from = edit w.Word(a, 0);
             let size = edit w.Bin(Bin.WrapMul, Num(n), Int((p.Layout(e)).Size), w.b.Int);
-            let to = edit w.Ask("spot_new", [Num(size)], w.b.Int);
+            // Lo que no tiene nada que soltar se copia de una vez.
+            let to = if p.NeedsDrop(e) then edit w.Ask("spot_new", [Num(size)], w.b.Int) else edit w.Ask("spot_twin", [Num(from), Num(size)], w.b.Int);
             if p.NeedsDrop(e) {
                 let turn = edit w.Up(Num(n));
                 let x = edit w.Item(p, from, turn.i, e);
                 let y = edit w.Item(p, to, turn.i, e);
-                let own = edit w.New(e);
-                edit w.Do(Inst.Copy(own, At(x)));
-                edit w.Do(Inst.Store(At(y), Num(own)));
+                edit w.Low(-1, LowOp.Own, [At(y), At(x)], []);
                 edit w.Again(turn);
-            } else {
-                Drop(edit w.Ask("spot_copy", [Num(to), Num(from), Num(size)], w.b.Unit));
             }
             edit w.Low(r, LowOp.Words, [], [Num(to), Num(n), Num(n)]);
             edit w.Ret(Num(r));
@@ -368,9 +365,7 @@ fn CopyOf(w: edit Build, p: view Program, t: view I64) {
         TyDef.Array(e, n) => {
             edit w.Low(r, LowOp.Bits, [a], []);
             let turn = edit w.Up(Int(I64(n)));
-            let own = edit w.New(e);
-            edit w.Do(Inst.Copy(own, Part(a, Proj.At(Num(turn.i)))));
-            edit w.Do(Inst.Store(Part(At(r), Proj.At(Num(turn.i))), Num(own)));
+            edit w.Low(-1, LowOp.Own, [Part(At(r), Proj.At(Num(turn.i))), Part(a, Proj.At(Num(turn.i)))], []);
             edit w.Again(turn);
         },
         TyDef.Struct(_, _, _) or TyDef.Closure(_, _) => {
@@ -378,9 +373,7 @@ fn CopyOf(w: edit Build, p: view Program, t: view I64) {
             let parts = Fields(p, t);
             for i in 0..<parts.Len() {
                 if parts[i] >= 0 and p.NeedsDrop(parts[i]) {
-                    let own = edit w.New(parts[i]);
-                    edit w.Do(Inst.Copy(own, Part(a, Proj.Field(i))));
-                    edit w.Do(Inst.Store(Part(At(r), Proj.Field(i)), Num(own)));
+                    edit w.Low(-1, LowOp.Own, [Part(At(r), Proj.Field(i)), Part(a, Proj.Field(i))], []);
                 }
             }
         },
@@ -394,9 +387,7 @@ fn CopyOf(w: edit Build, p: view Program, t: view I64) {
                 let next = edit w.Case(tag, v);
                 for i in 0..<cases[v].Parts.Len() {
                     if p.NeedsDrop(cases[v].Parts[i]) {
-                        let own = edit w.New(cases[v].Parts[i]);
-                        edit w.Do(Inst.Copy(own, Part(a, Proj.Payload(v, i))));
-                        edit w.Do(Inst.Store(Part(At(r), Proj.Payload(v, i)), Num(own)));
+                        edit w.Low(-1, LowOp.Own, [Part(At(r), Proj.Payload(v, i)), Part(a, Proj.Payload(v, i))], []);
                     }
                 }
                 edit w.Ret(Num(r));

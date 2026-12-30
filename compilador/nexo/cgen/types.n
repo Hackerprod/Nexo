@@ -262,7 +262,7 @@ extend Gen {
                     let op = [glue.Glue.Copy, glue.Glue.Drop, glue.Glue.Eq, glue.Glue.Cmp, glue.Glue.Hash, glue.Glue.Format][x.Kind];
                     q.Funcs = [glue.Of(p, basics, op, t)];
                     let f = q.Funcs[0];
-                    var sign = "{self.Names[f.Ret]} {name}(";
+                    var sign = "{if f.Ret == basics.Unit then "void" else self.Names[f.Ret]} {name}(";
                     for i in 0..<f.Params {
                         edit sign.Append("{if i > 0 then "," else ""}{self.Declared(q, 0, i)} l{i}");
                     }

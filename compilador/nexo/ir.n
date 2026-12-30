@@ -413,6 +413,8 @@ pub enum LowOp {
     Point,
     // Los bits del lugar tal como están. Lo que haya que tener propio se escribe después encima.
     Bits,
+    // Escribe en el primer lugar una copia del segundo, sin mirar lo que hubiera.
+    Own,
     // Suelta el valor, y nadie vuelve a mirar el lugar: no queda vacío.
     End,
     // U64: ese hash, seguido del valor.

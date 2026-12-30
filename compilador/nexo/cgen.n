@@ -1023,9 +1023,15 @@ extend Gen {
             if targets[i] > 0 {
                 edit self.O.Append("B{i}:;");
             }
-            let said = edit self.Inst(p, i, f.Code[i], "NX_NO_SITE");
-            edit self.O.Append(said);
-            edit self.O.Append("\n");
+            match f.Code[i] {
+                Inst.Ret(Opnd.Const(Value.Unit)) => {
+                    edit self.O.Append("return;\n");
+                },
+                _ => {
+                    let said = edit self.Inst(p, i, f.Code[i], "NX_NO_SITE");
+                    edit self.O.Append("{said}\n");
+                }
+            }
         }
         edit self.O.Append("}}\n");
         self.Hot = hot;
