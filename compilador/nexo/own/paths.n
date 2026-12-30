@@ -1,7 +1,7 @@
 // Por dónde se pasa. Un resultado que se hace en un sitio y se mira en otro (`Ok(x)`, y luego `?`) deja un salto del que ya se sabe el destino: se va
 // allí de una vez, copiando lo poco que haya en medio. Y lo que está vacío se llegue por donde se llegue no hay que soltarlo.
 use package.hot;
-use package.ir.{Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Use, Value};
+use package.ir.{Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, TyDef, Use, Value};
 use package.wide;
 use std.core;
 
@@ -230,7 +230,7 @@ fn Compared(op: view Bin, a: view Value, b: view Value) -> Option<Value> {
 }
 
 // Lo que se puede escribir dos veces.
-fn Twice(x: view Inst) -> Bool {
+pub fn Twice(x: view Inst) -> Bool with no_io {
     return match x {
         Inst.Const(_, _) or Inst.Copy(_, _) or Inst.Take(_, _) or Inst.Store(_, _) or Inst.Drop(_) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Trunc(_, _, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Ref(_, _) or Inst.MakeStruct(_, _) or Inst.MakeEnum(_, _, _) => {
             value: true;
@@ -471,9 +471,19 @@ pub fn Empties(p: view Program, code: view List<Inst>, locals: view List<Local>,
     let n = code.Len();
     var out: List<I64> = [];
     var owns: List<Bool> = [];
+    // Los que hay que soltar aunque no lleven nada dentro.
+    var always: List<Bool> = [];
     var any = false;
     for l in locals {
         edit owns.Push(not l.IsRef and p.NeedsDrop(l.Type));
+        edit always.Push(match p.Types[l.Type] {
+            TyDef.Struct(_, _, close) or TyDef.Enum(_, _, close) => {
+                value: close;
+            },
+            _ => {
+                value: true;
+            }
+        });
     }
     for i in 0..<n {
         match code[i] {
@@ -519,7 +529,7 @@ pub fn Empties(p: view Program, code: view List<Inst>, locals: view List<Local>,
             }
             var now = blocks[b].full;
             for i in blocks[b].from..=blocks[b].to {
-                Fills(code[i], owns, edit now);
+                Fills(code[i], owns, always, edit now);
             }
             for t in hot.Nexts(code[blocks[b].to], blocks[b].to) {
                 if t >= n {
@@ -553,17 +563,18 @@ pub fn Empties(p: view Program, code: view List<Inst>, locals: view List<Local>,
                 },
                 _ => {}
             }
-            Fills(code[i], owns, edit now);
+            Fills(code[i], owns, always, edit now);
         }
     }
     return out;
 }
 
 // Qué queda lleno y qué vacío después de una instrucción. Ante la duda, lleno.
-fn Fills(x: view Inst, owns: view List<Bool>, now: edit List<U64>) {
+fn Fills(x: view Inst, owns: view List<Bool>, always: view List<Bool>, now: edit List<U64>) {
     var gone: List<I64> = [];
     match x {
-        Inst.Drop(q) or Inst.Take(_, q) => {
+        Inst.Take(_, _) => {},
+        Inst.Drop(q) => {
             if q.Proj.IsEmpty() and owns[q.Base] {
                 Put(edit now, q.Base, false);
             }
@@ -576,28 +587,79 @@ fn Fills(x: view Inst, owns: view List<Bool>, now: edit List<U64>) {
                     Put(edit now, u.At.Base, true);
                 }
             }
-            x.Moves(edit gone);
-            for l in gone {
-                if owns[l] {
-                    Put(edit now, l, false);
-                }
-            }
         }
     }
     let d = x.Dst();
-    if d >= 0 and owns[d] {
-        Put(edit now, d, true);
+    // Lo que solo lleva cosas que no hay que soltar es como si estuviera vacío.
+    let has = d >= 0 and owns[d] and Holds(x, owns, always, now);
+    x.Moves(edit gone);
+    match x {
+        Inst.Take(_, q) => {
+            if q.Proj.IsEmpty() {
+                edit gone.Push(q.Base);
+            }
+        },
+        _ => {}
     }
+    for l in gone {
+        if owns[l] {
+            Put(edit now, l, false);
+        }
+    }
+    if d >= 0 and owns[d] {
+        Put(edit now, d, has);
+    }
+}
+
+// ¿Lo que da puede tener algo que soltar?
+fn Holds(x: view Inst, owns: view List<Bool>, always: view List<Bool>, now: view List<U64>) -> Bool {
+    return match x {
+        Inst.Const(_, _) => {
+            value: false;
+        },
+        Inst.Take(_, q) => {
+            value: not q.Proj.IsEmpty() or not owns[q.Base] or Has(now, q.Base);
+        },
+        Inst.Store(_, o) => {
+            value: Full(o, owns, now);
+        },
+        Inst.MakeStruct(d, v) or Inst.MakeEnum(d, _, v) => {
+            value: always[d] or AnyFull(v, owns, now);
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+fn Full(o: view Opnd, owns: view List<Bool>, now: view List<U64>) -> Bool {
+    return match o {
+        Opnd.Local(l) => {
+            value: owns[l] and Has(now, l);
+        },
+        _ => {
+            value: false;
+        }
+    };
 }
 
 // ¿Puede quedarse con el lugar, o cambiarlo?
 fn Names(x: view Inst) -> Bool {
     return match x {
-        Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Tag(_, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Veil(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Live(_, _) => {
+        Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Tag(_, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Veil(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Live(_, _) or Inst.Store(_, _) or Inst.MakeStruct(_, _) or Inst.MakeEnum(_, _, _) => {
             value: false;
         },
         _ => {
             value: true;
         }
     };
+}
+
+fn AnyFull(v: view List<Opnd>, owns: view List<Bool>, now: view List<U64>) -> Bool {
+    for o in v {
+        if Full(o, owns, now) {
+            return true;
+        }
+    }
+    return false;
 }

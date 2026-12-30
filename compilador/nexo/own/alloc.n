@@ -106,13 +106,7 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
             if not live[i] {
                 continue;
             }
-            f.Code[i].Places(edit places);
-            match f.Code[i] {
-                Inst.Drop(q) => {
-                    edit places.Push(Use(q, false));
-                },
-                _ => {}
-            }
+            f.Code[i].Every(edit places);
             let dst = f.Code[i].Dst();
             for x in places {
                 let l = x.At.Base;

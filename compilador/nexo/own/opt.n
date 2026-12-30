@@ -93,7 +93,7 @@ fn Looks(x: view Inst) -> Bool {
 
 fn IsScalar(p: view Program, t: view I64) -> Bool {
     return match p.Types[t] {
-        TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 => {
+        TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 => {
             value: true;
         },
         _ => {
@@ -110,6 +110,10 @@ extend Work {
             edit self.Needs();
             var did = edit self.Forward();
             did = edit self.Copies() or did;
+            edit self.Compact();
+            edit self.Look(p);
+            did = edit self.Nearby() or did;
+            did = edit self.Placed(p) or did;
             edit self.Compact();
             edit self.Look(p);
             edit self.Needs();
@@ -165,7 +169,7 @@ extend Work {
             }
             let x = self.code[i];
             let looks = Looks(x);
-            x.Places(edit uses);
+            x.Every(edit uses);
             for u in uses {
                 if u.Write {
                     if not u.At.Proj.IsEmpty() {
@@ -340,6 +344,179 @@ extend Work {
         return did;
     }
 
+    // Lo mismo dentro de un trozo sin saltos, aunque esos locales se escriban más veces en otros sitios.
+    fn Nearby(self: edit) -> Bool {
+        var did = false;
+        var env: List<Twin> = [];
+        for i in 0..<self.code.Len() {
+            if self.targets[i] > 0 {
+                edit env.Clear();
+            }
+            if self.gone[i] {
+                continue;
+            }
+            var x = self.code[i];
+            if not env.IsEmpty() {
+                match CopyAt(x) {
+                    Some(c) => {
+                        for e in env {
+                            if e.local == c.from {
+                                x = Inst.Store(At(c.to), e.what);
+                                did = true;
+                                break;
+                            }
+                        }
+                    },
+                    None => {}
+                }
+                var some: List<I64> = [];
+                for o in inline.Operands(x) {
+                    match o {
+                        Opnd.Local(l) => {
+                            for e in env {
+                                if e.local == l {
+                                    edit self.splice.Reads(l, Some(e.what));
+                                    edit some.Push(l);
+                                    break;
+                                }
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                if not some.IsEmpty() {
+                    x = edit self.splice.Inst(x);
+                    did = true;
+                    for l in some {
+                        edit self.splice.Reads(l, None);
+                    }
+                }
+                self.code[i] = x;
+            }
+            // `not` antes de un salto: el salto, al revés.
+            if i > 0 and self.targets[i] == 0 and not self.gone[i - 1] {
+                match Turned(self.code[i - 1], x) {
+                    Some(y) => {
+                        self.code[i] = y;
+                        did = true;
+                    },
+                    None => {}
+                }
+            }
+            let d = x.Dst();
+            if d < 0 {
+                continue;
+            }
+            var k = 0;
+            while k < env.Len() {
+                if env[k].local == d or env[k].what == Opnd.Local(d) {
+                    Drop(edit env.RemoveAt(k));
+                } else {
+                    k += 1;
+                }
+            }
+            if not self.plain[d] {
+                continue;
+            }
+            match Small(x) {
+                Some(v) => {
+                    edit env.Push(Twin(d, Opnd.Const(v)));
+                },
+                None => {
+                    match CopyAt(x) {
+                        Some(c) => {
+                            if c.from != d and self.plain[c.from] and self.locals[c.from].Type == self.locals[d].Type {
+                                edit env.Push(Twin(d, Opnd.Local(c.from)));
+                            }
+                        },
+                        None => {}
+                    }
+                }
+            }
+        }
+        return did;
+    }
+    // Lo que se hace en un local solo para llevarlo a otro se hace en el otro. Vale para cualquier tipo.
+    fn Placed(self: edit, p: view Program) -> Bool {
+        let n = self.locals.Len();
+        var named = core.FillList(0, n);
+        // Los que alguien puede estar mirando con una referencia.
+        var seen = core.FillList(false, n);
+        for i in 0..<self.code.Len() {
+            if self.gone[i] or not self.live[i] {
+                continue;
+            }
+            for l in hot.Named(self.code[i], n) {
+                named[l] += Mentions(self.code[i], l);
+            }
+            match self.code[i] {
+                Inst.Ref(_, q) or Inst.Peek(_, q) or Inst.Slice(_, q, _, _) or Inst.Wrap(_, _, q) => {
+                    seen[q.Base] = true;
+                },
+                Inst.Gather(_, v) or Inst.Scatter(v, _) => {
+                    for q in v {
+                        seen[q.Base] = true;
+                    }
+                },
+                _ => {}
+            }
+        }
+        var did = false;
+        for i in 0..<self.code.Len() {
+            let t = self.code[i].Dst();
+            if self.gone[i] or t < self.params or named[t] != 2 or seen[t] or self.locals[t].IsRef or self.plain[t] {
+                continue;
+            }
+            var j = i + 1;
+            var to = -1;
+            while j < self.code.Len() and j < i + 8 and self.targets[j] == 0 {
+                if self.gone[j] {
+                    j += 1;
+                    continue;
+                }
+                match self.code[j] {
+                    Inst.Take(d, q) => {
+                        if q.Base == t and q.Proj.IsEmpty() {
+                            to = d;
+                        }
+                    },
+                    Inst.Store(q, Opnd.Local(l)) => {
+                        if l == t and q.Proj.IsEmpty() {
+                            to = q.Base;
+                        }
+                    },
+                    _ => {}
+                }
+                if to >= 0 or not self.Aside(self.code[j]) {
+                    break;
+                }
+                j += 1;
+            }
+            if to < 0 or self.locals[to].IsRef or seen[to] or self.locals[to].Type != self.locals[t].Type or Mentions(self.code[i], to) > 0 {
+                continue;
+            }
+            edit self.splice.Rename(t, to);
+            let new = edit self.splice.Inst(self.code[i]);
+            edit self.splice.Rename(t, t);
+            self.code[i] = new;
+            self.gone[j] = true;
+            did = true;
+        }
+        return did;
+    }
+    // Una cuenta que solo toca locales sueltos.
+    fn Aside(self: view, x: view Inst) -> Bool {
+        if not paths.Twice(x) {
+            return false;
+        }
+        for l in hot.Named(x, self.locals.Len()) {
+            if not self.plain[l] {
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Qué locales sueltos hacen falta al empezar cada bloque.
     fn Needs(self: edit) {
         let n = self.code.Len();
@@ -504,7 +681,7 @@ fn Ends(x: view Inst) -> Bool {
 // Los locales que lee, sueltos o no.
 fn ReadsOf(x: view Inst) -> List<I64> {
     var uses: List<Use> = [];
-    x.Places(edit uses);
+    x.Every(edit uses);
     var out: List<I64> = [];
     for u in uses {
         if not u.Write {
@@ -524,6 +701,27 @@ fn Clear(s: edit List<U64>, l: view I64) {
 
 fn Has(s: view List<U64>, l: view I64) -> Bool {
     return s[l / 64].ShiftRight(l % 64).BitAnd(1) == 1;
+}
+
+fn Turned(before: view Inst, x: view Inst) -> Option<Inst> {
+    match before {
+        Inst.Un(d, false, o, _) => {
+            match x {
+                Inst.Br(Opnd.Local(l), a, b) => {
+                    return if d == l and o != Opnd.Local(l) then Some(Inst.Br(o, b, a)) else None;
+                },
+                _ => {}
+            }
+        },
+        _ => {}
+    }
+    return None;
+}
+
+// Un local que ahora vale lo mismo que otro, o que un número.
+struct Twin {
+    local: I64;
+    what: Opnd;
 }
 
 struct Pass {
@@ -564,7 +762,7 @@ fn Small(x: view Inst) -> Option<Value> {
     match Given(x) {
         Some(v) => {
             return match v {
-                Value.Bool(_) => {
+                Value.Bool(_) or Value.Unit => {
                     value: Some(v);
                 },
                 Value.Int(n) => {

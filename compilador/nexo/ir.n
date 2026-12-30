@@ -911,6 +911,16 @@ extend Inst {
             }
         }
     }
+    // Los mismos, y también lo que se suelta: para lo que tenga que saber hasta cuándo hace falta cada local.
+    pub fn Every(self: view, out: edit List<Use>) with no_io {
+        self.Places(edit out);
+        match self {
+            Inst.Drop(q) => {
+                q.Uses(edit out);
+            },
+            _ => {}
+        }
+    }
     // Los locales de los que se lleva el valor.
     pub fn Moves(self: view, out: edit List<I64>) with no_io {
         edit out.Clear();
