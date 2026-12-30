@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
-use package.own.{cold, fronts, paths, quick, write};
+use package.own.{cold, fronts, merge, paths, quick, write};
 use package.vm.inline;
 use std.core;
 use std.math;
@@ -65,6 +65,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Verdicts(p);
         edit w.Elements(p);
         edit w.Lean(p);
+        edit w.Merge(p);
         edit w.Chill(p);
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
@@ -4075,6 +4076,24 @@ extend Work {
                 value: NotLess(o);
             }
         };
+    }
+    // Los que se pasan un valor entero de uno a otro, el mismo.
+    fn Merge(self: edit, p: view Program) {
+        edit self.Look(p);
+        match merge.Merge(p, self.code, self.locals, self.params, self.live) {
+            Some(m) => {
+                var splice = Same(self.locals.Len());
+                for l in 0..<self.locals.Len() {
+                    edit splice.Rename(l, m.Same[l]);
+                }
+                for i in 0..<self.code.Len() {
+                    self.gone[i] = self.gone[i] or m.Gone[i];
+                    self.code[i] = edit splice.Inst(self.code[i]);
+                }
+                edit self.Compact();
+            },
+            None => {}
+        }
     }
     // Lo que solo falla, al final.
     fn Chill(self: edit, p: view Program) {

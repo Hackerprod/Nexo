@@ -1,0 +1,305 @@
+// Un valor grande que pasa de un local a otro no se copia si el primero ya no hace falta: los dos son el mismo sitio.
+use package.hot;
+use package.ir.{Arg, At, Inst, Local, Opnd, Place, Program, TyDef, Use};
+use std.core;
+use std.math;
+
+const bits: I64 = comptime 64;
+// Con más que estos no se mira.
+const most: I64 = comptime 512;
+
+struct Pair {
+    to: I64;
+    from: I64;
+}
+
+// Con quién va cada local, y qué copias sobran; nada, si no hay ninguna.
+pub struct Merged {
+    pub Same: List<I64>;
+    pub Gone: List<Bool>;
+}
+
+pub fn Merge(p: view Program, code: view List<Inst>, locals: view List<Local>, params: view I64, live: view List<Bool>) -> Option<Merged> with no_io {
+    let n = locals.Len();
+    // Los que se copian enteros.
+    var number = core.FillList(-1, n);
+    var who: List<I64> = [];
+    var pairs: List<Pair> = [];
+    for i in 0..<code.Len() {
+        match MoveAt(p, locals, code[i]) {
+            Some(m) => {
+                if live[i] and Big(p, locals, params, m.to) and Big(p, locals, params, m.from) and locals[m.to].Type == locals[m.from].Type and m.to != m.from {
+                    edit pairs.Push(m);
+                    for l in [m.to, m.from] {
+                        if number[l] < 0 {
+                            number[l] = who.Len();
+                            edit who.Push(l);
+                        }
+                    }
+                }
+            },
+            None => {}
+        }
+    }
+    if pairs.IsEmpty() or who.Len() > most {
+        return None;
+    }
+    // A los que alguien puede señalar se los deja estar.
+    var places: List<Use> = [];
+    var shown = core.FillList(false, n);
+    for i in 0..<code.Len() {
+        if live[i] and Shows(p, code[i], locals) {
+            code[i].Every(edit places);
+            for u in places {
+                shown[u.At.Base] = true;
+            }
+        }
+    }
+    let words = (who.Len() + bits - 1) / bits;
+    // Dónde hace falta cada uno, hacia atrás hasta que no cambie nada.
+    var before: List<List<U64>> = core.FillList(core.FillList(0, words), code.Len() + 1);
+    var more = true;
+    while more {
+        more = false;
+        var i = code.Len() - 1;
+        while i >= 0 {
+            if live[i] {
+                var now = AfterAt(before, code[i], i, words);
+                let d = code[i].Dst();
+                if d >= 0 and number[d] >= 0 {
+                    let k = number[d];
+                    now[k / bits] = now[k / bits].BitAnd(U64(1).ShiftLeft(k % bits).BitNot());
+                }
+                code[i].Every(edit places);
+                for u in places {
+                    let k = number[u.At.Base];
+                    if k >= 0 and not (u.Write and u.At.Proj.IsEmpty()) {
+                        now[k / bits] = now[k / bits].BitOr(U64(1).ShiftLeft(k % bits));
+                    }
+                }
+                if now != before[i] {
+                    before[i] = move now;
+                    more = true;
+                }
+            }
+            i -= 1;
+        }
+    }
+    // Quién no puede compartir sitio con quién: el que se escribe, con todos los que siguen haciendo falta.
+    var clash: List<List<U64>> = core.FillList(core.FillList(0, words), who.Len());
+    for i in 0..<code.Len() {
+        if not live[i] {
+            continue;
+        }
+        let moved = match MoveAt(p, locals, code[i]) {
+            Some(m) => {
+                value: m.from;
+            },
+            None => {
+                value: -1;
+            }
+        };
+        let after = AfterAt(before, code[i], i, words);
+        code[i].Every(edit places);
+        let d = code[i].Dst();
+        for u in places {
+            if u.Write and number[u.At.Base] >= 0 {
+                Against(edit clash, number[u.At.Base], after);
+            }
+        }
+        if d >= 0 and number[d] >= 0 {
+            Against(edit clash, number[d], after);
+            // Lo que se lee para hacerlo sigue ahí mientras se hace.
+            for u in places {
+                let k = number[u.At.Base];
+                if k >= 0 and u.At.Base != d and u.At.Base != moved {
+                    Clash(edit clash, k, number[d]);
+                }
+            }
+        }
+    }
+    // Los que hacen falta nada más entrar están vacíos: cada uno, el suyo.
+    for k in 0..<who.Len() {
+        if Has(before[0], k) {
+            Against(edit clash, k, before[0]);
+        }
+    }
+    var group: List<I64> = [];
+    for k in 0..<who.Len() {
+        edit group.Push(k);
+    }
+    var any = false;
+    for m in pairs {
+        let a = group[number[m.to]];
+        let b = group[number[m.from]];
+        if shown[m.to] or shown[m.from] or a == b {
+            continue;
+        }
+        var free = true;
+        for x in 0..<who.Len() {
+            if group[x] != a {
+                continue;
+            }
+            for y in 0..<who.Len() {
+                if group[y] == b and Has(clash[x], y) {
+                    free = false;
+                }
+            }
+        }
+        if free {
+            for x in 0..<who.Len() {
+                if group[x] == b {
+                    group[x] = a;
+                }
+            }
+            any = true;
+        }
+    }
+    if not any {
+        return None;
+    }
+    var out = Merged([], core.FillList(false, code.Len()));
+    for l in 0..<n {
+        edit out.Same.Push(if number[l] >= 0 then who[group[number[l]]] else l);
+    }
+    for i in 0..<code.Len() {
+        match MoveAt(p, locals, code[i]) {
+            Some(m) => {
+                out.Gone[i] = m.to != m.from and out.Same[m.to] == out.Same[m.from];
+            },
+            None => {}
+        }
+    }
+    return Some(move out);
+}
+
+fn Has(s: view List<U64>, k: view I64) -> Bool {
+    return s[k / bits].BitAnd(U64(1).ShiftLeft(k % bits)) != 0;
+}
+
+fn Clash(clash: edit List<List<U64>>, a: view I64, b: view I64) {
+    if a != b {
+        clash[a][b / bits] = clash[a][b / bits].BitOr(U64(1).ShiftLeft(b % bits));
+        clash[b][a / bits] = clash[b][a / bits].BitOr(U64(1).ShiftLeft(a % bits));
+    }
+}
+
+fn Against(clash: edit List<List<U64>>, a: view I64, all: view List<U64>) {
+    for w in 0..<all.Len() {
+        var left = all[w];
+        while left != 0 {
+            Clash(edit clash, a, w * bits + math.TrailingZeros(left));
+            left = left.BitAnd(left - 1);
+        }
+    }
+}
+
+fn AfterAt(before: view List<List<U64>>, x: view Inst, i: view I64, words: view I64) -> List<U64> {
+    var out: List<U64> = core.FillList(0, words);
+    for t in hot.Nexts(x, i) {
+        if t < before.Len() {
+            for w in 0..<words {
+                out[w] = out[w].BitOr(before[t][w]);
+            }
+        }
+    }
+    return out;
+}
+
+fn MoveAt(p: view Program, locals: view List<Local>, x: view Inst) -> Option<Pair> {
+    return match x {
+        Inst.Take(d, q) => {
+            value: if q.Proj.IsEmpty() then Some(Pair(d, q.Base)) else None;
+        },
+        // Una copia de algo que hay que soltar son dos cosas.
+        Inst.Copy(d, q) => {
+            value: if q.Proj.IsEmpty() and not p.NeedsDrop(locals[d].Type) then Some(Pair(d, q.Base)) else None;
+        },
+        Inst.Store(q, Opnd.Local(s)) => {
+            value: if q.Proj.IsEmpty() then Some(Pair(q.Base, s)) else None;
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// ¿Va en la memoria, y no es de quien llama?
+fn Big(p: view Program, locals: view List<Local>, params: view I64, l: view I64) -> Bool {
+    return l >= params and not locals[l].IsRef and (match p.Types[locals[l].Type] {
+        TyDef.String or TyDef.List(_) or TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) or TyDef.Array(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    });
+}
+
+// ¿Puede quedar algo señalando a uno de los que nombra?
+fn Shows(p: view Program, x: view Inst, locals: view List<Local>) -> Bool {
+    return match x {
+        Inst.Store(_, _) or Inst.Take(_, _) or Inst.Copy(_, _) or Inst.Const(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) or Inst.Drop(_) or Inst.Push(_, _) or Inst.Print(_) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Hash(_, _) or Inst.MakeEnum(_, _, _) or Inst.MakeList(_, _) or Inst.Live(_, _) => {
+            value: false;
+        },
+        Inst.MakeStruct(d, _) => {
+            value: not Owns(p, locals[d].Type, 0);
+        },
+        Inst.Call(d, _, args) or Inst.CallExt(d, _, args) => {
+            var out = locals[d].IsRef or not Owns(p, locals[d].Type, 0);
+            for a in args {
+                let l = match a {
+                    Arg.Ref(q) => {
+                        value: q.Base;
+                    },
+                    Arg.Val(Opnd.Local(l)) => {
+                        value: l;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                // Ni en lo que da ni en lo que recibe hay dónde guardar una referencia.
+                out = out or l >= 0 and not Owns(p, locals[l].Type, 0);
+            }
+            value: out;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+// ¿Es de quien lo tiene todo lo que lleva, sin nada que señale a otro?
+fn Owns(p: view Program, t: view I64, deep: view I64) -> Bool {
+    if deep > 8 {
+        return false;
+    }
+    return match p.Types[t] {
+        TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.String => {
+            value: true;
+        },
+        TyDef.List(e) or TyDef.Array(e, _) => {
+            value: Owns(p, e, deep + 1);
+        },
+        TyDef.Struct(_, fields, _) => {
+            var all = true;
+            for f in fields {
+                all = all and Owns(p, f.Type, deep + 1);
+            }
+            value: all;
+        },
+        TyDef.Enum(_, cases, _) => {
+            var all = true;
+            for c in cases {
+                for x in c.Parts {
+                    all = all and Owns(p, x, deep + 1);
+                }
+            }
+            value: all;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
