@@ -276,7 +276,7 @@ extend Work {
             edit self.Look(p);
             edit self.Needs();
             did = edit self.Known(p) or did;
-            did = edit self.Follow() or did;
+            did = edit self.Follow(p) or did;
             edit self.Look(p);
             for i in (paths.Empties(p, self.code, self.locals, self.params, self.live, self.targets)).Drops {
                 self.gone[i] = true;
@@ -823,9 +823,58 @@ extend Work {
             edit self.Look(p);
         }
     }
+    // ¿Lo siguiente que decide un camino, desde ahí, es ese local?
+    fn Asked(self: view, from: view I64, l: view I64) -> Bool {
+        for i in from..<self.code.Len() {
+            match self.code[i] {
+                Inst.Br(o, _, _) => {
+                    return o == Opnd.Local(l);
+                },
+                Inst.Jump(_) or Inst.Ret(_) or Inst.Fault(_) => {
+                    return false;
+                },
+                _ => {
+                    if Mentions(self.code[i], l) > 0 {
+                        // Puede que decida lo que sale de él.
+                        return not IsStep(self.code[i]);
+                    }
+                }
+            }
+        }
+        return false;
+    }
     // Los saltos de los que ya se sabe a dónde van.
-    fn Follow(self: edit) -> Bool {
-        match paths.Follow(self.code, self.locs, self.live, self.targets, self.plain, self.most) {
+    fn Follow(self: edit, p: view Program) -> Bool {
+        // Dónde solo se elige entre dos valores ya hechos: eso se escribe sin saltar, y separar los dos caminos lo estropearía. Salvo que lo elegido sea
+        // justo por lo que se pregunta después.
+        let f = Func("", self.params, 0, self.locals, self.code, self.locs, -1, -1, -1);
+        var picks: List<Bool> = [];
+        for i in 0..<self.code.Len() {
+            let c = match self.code[i] {
+                Inst.Br(Opnd.Local(_), _, _) => {
+                    value: if self.live[i] then (match flow.ChoiceAt(p, f, self.live, self.targets, i) {
+                        Some(c) => {
+                            value: Some(c);
+                        },
+                        None => {
+                            value: flow.MaybeAt(p, f, self.targets, i);
+                        }
+                    }) else None;
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            edit picks.Push(match c {
+                Some(x) => {
+                    value: not self.Asked(x.End, x.Dst);
+                },
+                None => {
+                    value: false;
+                }
+            });
+        }
+        match paths.Follow(self.code, self.locs, self.live, self.targets, self.plain, picks, self.most) {
             Some(r) => {
                 self.code = r.Code;
                 self.locs = r.Locs;
@@ -911,6 +960,18 @@ fn Watches(x: view Inst) -> Bool {
 }
 
 // Cuántas veces nombra a `l`, contando si lo escribe.
+// ¿Es una suma o parecido? De ahí no sale por dónde seguir.
+fn IsStep(x: view Inst) -> Bool {
+    return match x {
+        Inst.Bin(_, Bin.Add, _, _, _) or Inst.Bin(_, Bin.WrapAdd, _, _, _) or Inst.Bin(_, Bin.Sub, _, _, _) or Inst.Bin(_, Bin.WrapSub, _, _, _) or Inst.Copy(_, _) or Inst.Store(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
 fn Mentions(x: view Inst, l: view I64) -> I64 {
     var n = if x.Dst() == l then 1 else 0;
     for r in ReadsOf(x) {

@@ -319,7 +319,7 @@ fn Trivial(p: view Path, at: view I64) -> Bool {
 }
 
 // Da el código nuevo si ha cambiado algo.
-pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>, targets: view List<I64>, plain: view List<Bool>, most: view I64) -> Option<Route> with no_io {
+pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>, targets: view List<I64>, plain: view List<Bool>, picks: view List<Bool>, most: view I64) -> Option<Route> with no_io {
     let n = code.Len();
     var heads = core.FillList(false, n + 1);
     for i in 0..<n {
@@ -377,7 +377,7 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
                 };
                 var to = [a, b];
                 var pieces: List<Path> = [];
-                if l >= 0 and room {
+                if l >= 0 and room and not picks[i] {
                     for k in 0..<2 {
                         if to[k] <= i {
                             continue;
