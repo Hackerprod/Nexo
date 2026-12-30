@@ -1,0 +1,503 @@
+// Las funciones pequeñas de la biblioteca, dentro de quien las llama. Un ejecutable no lo necesita, porque lo hace el compilador de C.
+//
+// Solo las de `std/`: no cambian mientras el programa corre, así que un cambio en marcha compara lo mismo que sin esto. Lo que falla dentro se dice donde
+// siempre, que es donde se llamó. Los locales de la copia van detrás de los que ya había.
+use package.hot;
+use package.ir;
+use package.ir.{Arg, At, Func, Inst, Loc, Local, Opnd, Place, Program, Proj, TyDef, Use, Value};
+
+// Más grande que esto, la llamada no se nota.
+const most: I64 = comptime 14;
+
+struct Known {
+    // 0, sin mirar; 1, mirándola; 2, no cabe; 3, sí.
+    state: I64;
+    // De cada parámetro: si se escribe en él, si se le nombra en un lugar y si se lee como valor.
+    writes: List<Bool>;
+    placed: List<Bool>;
+    read: List<Bool>;
+    // Escribe por alguno de sus parámetros prestados.
+    outside: Bool;
+    // El local que devuelve siempre, o -1.
+    gives: I64;
+}
+
+struct Inliner {
+    known: List<Known>;
+    done: List<Bool>;
+}
+
+pub fn Inlined(p: move Program) -> Program with no_io {
+    var p = move p;
+    var made = Inliner([], []);
+    for _ in p.Funcs {
+        edit made.known.Push(Known(0, [], [], [], false, -1));
+        edit made.done.Push(false);
+    }
+    for f in 0..<p.Funcs.Len() {
+        edit made.Into(edit p, f);
+    }
+    return move p;
+}
+
+fn Library(p: view Program, l: view Loc) -> Bool {
+    let f = I64(l.File);
+    return f < p.Files.Len() and p.Files[f].Library;
+}
+
+// Las de `std/` son o de la biblioteca o del preámbulo, que en los errores se nombra.
+fn Shared(p: view Program, l: view Loc) -> Bool {
+    let f = I64(l.File);
+    return f < p.Files.Len() and (p.Files[f].Library or p.Files[f].Name == "std/prelude.n");
+}
+
+fn Simple(i: view Inst, at: view I64) -> Bool {
+    return match i {
+        Inst.Yield(_) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) or Inst.Lock(_, _) or Inst.OpenRegion(_, _) or Inst.MakeFuture(_, _, _, _) or Inst.MakeGen(_, _) or Inst.CallC(_, _, _) => {
+            value: false;
+        },
+        // Sin bucles: en ellos se mira si hay que parar.
+        Inst.Jump(to) => {
+            value: to > at;
+        },
+        Inst.Br(_, a, b) => {
+            value: a > at and b > at;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+extend Inliner {
+    fn Look(self: edit, p: edit Program, g: view I64) -> Bool {
+        if self.known[g].state == 0 {
+            self.known[g].state = 1;
+            let k = edit self.Learn(edit p, g);
+            self.known[g] = k;
+        }
+        return self.known[g].state == 3;
+    }
+
+    fn Learn(self: edit, p: edit Program, g: view I64) -> Known {
+        let no = Known(2, [], [], [], false, -1);
+        let n = p.Funcs[g].Code.Len();
+        if n == 0 or n > most or p.Funcs[g].Item >= 0 or p.Funcs[g].Result >= 0 or not Shared(p, p.Funcs[g].Locs[0]) {
+            return no;
+        }
+        // Lo que ella llama, antes.
+        edit self.Into(edit p, g);
+        let f = p.Funcs[g];
+        if f.Code.Len() > most {
+            return no;
+        }
+        var k = Known(3, [], [], [], false, -1);
+        for _ in 0..<f.Params {
+            edit k.writes.Push(false);
+            edit k.placed.Push(false);
+            edit k.read.Push(false);
+        }
+        var rets = 0;
+        for i in 0..<f.Code.Len() {
+            let x = f.Code[i];
+            if not Simple(x, i) {
+                return no;
+            }
+            match x {
+                Inst.Ret(o) => {
+                    rets += 1;
+                    let l = match o {
+                        Opnd.Local(l) => {
+                            value: if l >= f.Params and not f.Locals[l].IsRef then l else -1;
+                        },
+                        _ => {
+                            value: -1;
+                        }
+                    };
+                    k.gives = if rets == 1 or l == k.gives then l else -1;
+                },
+                _ => {}
+            }
+            let named = hot.Named(x, f.Locals.Len());
+            let d = x.Dst();
+            for l in named {
+                if l >= f.Params {
+                    continue;
+                }
+                var asPlace = 0;
+                var asValue = 0;
+                Count(x, l, edit asPlace, edit asValue);
+                k.placed[l] = k.placed[l] or asPlace > 0;
+                k.read[l] = k.read[l] or asValue > 0;
+                if Changes(x, l) or d == l {
+                    k.writes[l] = true;
+                    if f.Locals[l].IsRef {
+                        k.outside = true;
+                    }
+                }
+            }
+        }
+        return k;
+    }
+
+    // Mete en la función `f` las que quepan de las que llama.
+    fn Into(self: edit, p: edit Program, f: view I64) {
+        if self.done[f] {
+            return;
+        }
+        self.done[f] = true;
+        var any = false;
+        for i in 0..<p.Funcs[f].Code.Len() {
+            let g = Callee(p.Funcs[f].Code[i]);
+            if g >= 0 and edit self.Look(edit p, g) {
+                any = true;
+            }
+        }
+        if not any {
+            return;
+        }
+        var code: List<Inst> = [];
+        var locs: List<Loc> = [];
+        var locals = p.Funcs[f].Locals;
+        // Dónde empieza ahora cada instrucción, y cuáles son saltos de los de antes.
+        var starts: List<I64> = [];
+        var jumps: List<I64> = [];
+        let old = p.Funcs[f].Code;
+        for i in 0..<old.Len() {
+            edit starts.Push(code.Len());
+            let g = Callee(old[i]);
+            if g >= 0 and self.known[g].state == 3 {
+                match old[i] {
+                    Inst.Call(d, _, args) => {
+                        Paste(p, p.Funcs[g], self.known[g], d, args, p.Funcs[f].Locs[i], edit code, edit locs, edit locals);
+                    },
+                    _ => {}
+                }
+                continue;
+            }
+            match old[i] {
+                Inst.Jump(_) or Inst.Br(_, _, _) => {
+                    edit jumps.Push(code.Len());
+                },
+                _ => {}
+            }
+            edit code.Push(old[i]);
+            edit locs.Push(p.Funcs[f].Locs[i]);
+        }
+        edit starts.Push(code.Len());
+        for j in jumps {
+            code[j] = match code[j] {
+                Inst.Jump(a) => {
+                    value: Inst.Jump(starts[a]);
+                },
+                Inst.Br(o, a, b) => {
+                    value: Inst.Br(o, starts[a], starts[b]);
+                },
+                _ => {
+                    value: code[j];
+                }
+            };
+        }
+        p.Funcs[f].Code = move code;
+        p.Funcs[f].Locs = move locs;
+        p.Funcs[f].Locals = move locals;
+    }
+}
+
+fn Callee(i: view Inst) -> I64 {
+    return match i {
+        Inst.Call(_, g, _) => {
+            value: g;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// Cuántas veces nombra la instrucción ese local en un lugar, y cuántas lo lee como valor.
+fn Count(x: view Inst, l: view I64, places: edit I64, values: edit I64) {
+    var uses: List<Use> = [];
+    x.Places(edit uses);
+    for u in uses {
+        if u.At.Base == l {
+            places += 1;
+        }
+    }
+    // `Places` da también los que se leen como valor: esos se quitan.
+    for o in Operands(x) {
+        match o {
+            Opnd.Local(n) => {
+                if n == l {
+                    values += 1;
+                    places -= 1;
+                }
+            },
+            _ => {}
+        }
+    }
+}
+
+fn Operands(x: view Inst) -> List<Opnd> {
+    var out: List<Opnd> = [];
+    match x {
+        Inst.Store(p, o) or Inst.Push(p, o) or Inst.Room(_, p, o) => {
+            Within(p, edit out);
+            edit out.Push(o);
+        },
+        Inst.Bin(_, _, a, b, _) or Inst.Keep(a, b) => {
+            edit out.Push(a);
+            edit out.Push(b);
+        },
+        Inst.Un(_, _, o, _) or Inst.Cast(_, o, _) or Inst.Trunc(_, o, _) or Inst.Br(o, _, _) or Inst.Ret(o) or Inst.Fault(o) or Inst.Fetch(_, o) => {
+            edit out.Push(o);
+        },
+        Inst.Raw(_, op, p, v) => {
+            match p {
+                Some(q) => {
+                    if not op.OfType() {
+                        Within(q, edit out);
+                    }
+                },
+                None => {}
+            }
+            edit out.Append(v);
+        },
+        Inst.MakeStruct(_, v) or Inst.MakeEnum(_, _, v) or Inst.MakeList(_, v) => {
+            edit out.Append(v);
+        },
+        Inst.Slice(_, p, a, b) => {
+            Within(p, edit out);
+            edit out.Push(a);
+            edit out.Push(b);
+        },
+        Inst.Eq(_, a, b) or Inst.Cmp(_, a, b) or Inst.Extend(a, b) => {
+            Within(a, edit out);
+            Within(b, edit out);
+        },
+        Inst.Concat(_, v) or Inst.Gather(_, v) or Inst.Scatter(v, _) => {
+            for p in v {
+                Within(p, edit out);
+            }
+        },
+        _ => {
+            let args = x.Args();
+            for a in args {
+                match a {
+                    Arg.Val(o) => {
+                        edit out.Push(o);
+                    },
+                    Arg.Ref(p) => {
+                        Within(p, edit out);
+                    }
+                }
+            }
+            if args.IsEmpty() {
+                var uses: List<Use> = [];
+                x.Places(edit uses);
+                // El primero es el lugar, y los demás, sus índices.
+                for i in 1..<uses.Len() {
+                    edit out.Push(Opnd.Local(uses[i].At.Base));
+                }
+            }
+        }
+    }
+    return out;
+}
+
+fn Within(p: view Place, out: edit List<Opnd>) {
+    for x in p.Proj {
+        match x {
+            Proj.Index(o) or Proj.At(o) => {
+                edit out.Push(o);
+            },
+            _ => {}
+        }
+    }
+}
+
+// ¿Puede cambiar lo que hay en ese local, o en lo que señala?
+fn Changes(x: view Inst, l: view I64) -> Bool {
+    return match x {
+        Inst.Copy(_, _) or Inst.Ret(_) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Veil(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Br(_, _, _) or Inst.Fault(_) or Inst.Const(_, _) or Inst.Static(_, _) or Inst.Live(_, _) or Inst.Alone(_, _) or Inst.Left(_, _) or Inst.Print(_) => {
+            value: false;
+        },
+        Inst.Store(p, _) => {
+            value: p.Base == l;
+        },
+        Inst.Raw(_, op, p, _) => {
+            value: match op {
+                ir.RawOp.Capacity or ir.RawOp.IsLive or ir.RawOp.Filled or ir.RawOp.Span or ir.RawOp.Source or ir.RawOp.Size or ir.RawOp.Align or ir.RawOp.Offset(_) or ir.RawOp.Age => {
+                    value: false;
+                },
+                _ => {
+                    value: match p {
+                        Some(q) => {
+                            value: q.Base == l;
+                        },
+                        None => {
+                            value: false;
+                        }
+                    };
+                }
+            };
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+fn Names(args: view List<Arg>, l: view I64, skip: view I64) -> Bool {
+    for i in 0..<args.Len() {
+        if i == skip {
+            continue;
+        }
+        var uses: List<Use> = [];
+        Inst.MakeClosure(-1, [args[i]]).Places(edit uses);
+        for u in uses {
+            if u.At.Base == l {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn Paste(p: view Program, g: view Func, k: view Known, d: view I64, args: view List<Arg>, at: view Loc, code: edit List<Inst>, locs: edit List<Loc>, locals: edit List<Local>) {
+    var to: List<I64> = [];
+    var spots: List<Option<Place>> = [];
+    var values: List<Option<Opnd>> = [];
+    var before: List<Inst> = [];
+    // Lo que se escribe en el resultado antes de acabar no lo ve nadie, si nadie más lo nombra.
+    let direct = k.gives >= 0 and g.Locals[k.gives].Type == locals[d].Type and not locals[d].IsRef and locals[d].Name.IsNone() and not Names(args, d, -1);
+    for i in 0..<g.Locals.Len() {
+        if direct and i == k.gives {
+            edit to.Push(d);
+            edit spots.Push(None);
+            edit values.Push(None);
+            continue;
+        }
+        var fresh = true;
+        var spot: Option<Place> = None;
+        var value: Option<Opnd> = None;
+        if i < g.Params {
+            match args[i] {
+                Arg.Ref(q) => {
+                    let whole = q.Proj.IsEmpty() and not p.NeedsDrop(g.Locals[i].Type);
+                    if Fixed(q) and (whole or not k.read[i]) {
+                        spot = Some(q);
+                        value = Some(Opnd.Local(q.Base));
+                        fresh = false;
+                    } else {
+                        edit before.Push(Inst.Ref(locals.Len(), q));
+                    }
+                },
+                Arg.Val(o) => {
+                    let still = not k.writes[i] and not p.NeedsDrop(g.Locals[i].Type);
+                    match o {
+                        Opnd.Const(_) => {
+                            if still and not k.placed[i] {
+                                value = Some(o);
+                                fresh = false;
+                            }
+                        },
+                        Opnd.Local(l) => {
+                            if still and not locals[l].IsRef and (locals[l].Name.IsNone() or not k.outside) and not Names(args, l, i) and l != d {
+                                value = Some(o);
+                                spot = Some(At(l));
+                                fresh = false;
+                            }
+                        }
+                    }
+                    if fresh {
+                        edit before.Push(Inst.Store(At(locals.Len()), o));
+                    }
+                }
+            }
+        }
+        edit spots.Push(move spot);
+        edit values.Push(move value);
+        if fresh {
+            edit to.Push(locals.Len());
+            edit locals.Push(Local(g.Locals[i].Type, g.Locals[i].IsRef, None));
+        } else {
+            // Nadie llega a usarlo.
+            edit to.Push(d);
+        }
+    }
+    for x in before {
+        edit code.Push(x);
+        edit locs.Push(at);
+    }
+    // Dónde empieza cada instrucción de la copia: devolver son dos, o ninguna si es la última.
+    var starts: List<I64> = [];
+    var n = code.Len();
+    let last = g.Code.Len() - 1;
+    let unit = match p.Types[g.Ret] {
+        TyDef.Unit => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+    for i in 0..<g.Code.Len() {
+        edit starts.Push(n);
+        match g.Code[i] {
+            Inst.Ret(_) => {
+                n += (if direct or unit then 0 else 1) + (if i == last then 0 else 1);
+            },
+            _ => {
+                n += 1;
+            }
+        }
+    }
+    let end = n;
+    var r = hot.NewSplice(to, spots, values);
+    for i in 0..<g.Code.Len() {
+        let loc = if Library(p, g.Locs[i]) then at else g.Locs[i];
+        match g.Code[i] {
+            Inst.Ret(o) => {
+                if not direct and not unit {
+                    match edit r.Inst(Inst.Ret(o)) {
+                        Inst.Ret(v) => {
+                            edit code.Push(Inst.Store(At(d), v));
+                            edit locs.Push(loc);
+                        },
+                        _ => {}
+                    }
+                }
+                if i != last {
+                    edit code.Push(Inst.Jump(end));
+                    edit locs.Push(loc);
+                }
+            },
+            Inst.Jump(a) => {
+                edit code.Push(Inst.Jump(starts[a]));
+                edit locs.Push(loc);
+            },
+            Inst.Br(o, a, b) => {
+                edit code.Push(edit r.Inst(Inst.Br(o, starts[a], starts[b])));
+                edit locs.Push(loc);
+            },
+            _ => {
+                edit code.Push(edit r.Inst(g.Code[i]));
+                edit locs.Push(loc);
+            }
+        }
+    }
+}
+
+// Un lugar que está siempre en el mismo sitio.
+fn Fixed(q: view Place) -> Bool {
+    for x in q.Proj {
+        match x {
+            Proj.Field(_) => {},
+            _ => {
+                return false;
+            }
+        }
+    }
+    return true;
+}

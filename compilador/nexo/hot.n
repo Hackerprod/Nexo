@@ -727,15 +727,23 @@ pub struct Renumber {
     ordered: Bool;
     locals: List<I64>;
     order: List<I64>;
+    // Lo que va en lugar de un local: otro lugar, donde se le nombra, o un valor, donde se lee. Vacías, nada.
+    spots: List<Option<Place>>;
+    values: List<Option<Opnd>>;
 }
 
 fn NewRenumber(types: view List<I64>, funcs: view List<I64>, bits: view Bool) -> Renumber {
-    return Renumber(types, funcs, [], bits, false, [], []);
+    return Renumber(types, funcs, [], bits, false, [], [], [], []);
 }
 
 // Con otros números para los tipos, las funciones y los locales.
 pub fn NewShift(types: view List<I64>, funcs: view List<I64>, locals: view List<I64>) -> Renumber with no_io {
-    return Renumber(types, funcs, [], false, true, locals, []);
+    return Renumber(types, funcs, [], false, true, locals, [], [], []);
+}
+
+// Para copiar el código de una función dentro de otra.
+pub fn NewSplice(locals: view List<I64>, spots: view List<Option<Place>>, values: view List<Option<Opnd>>) -> Renumber with no_io {
+    return Renumber([], [], [], false, true, locals, [], spots, values);
 }
 
 // Los locales de una instrucción, el que recibe el resultado el primero si lo hay.
@@ -763,6 +771,14 @@ extend Renumber {
     fn O(self: edit, o: view Opnd) -> Opnd {
         return match o {
             Opnd.Local(l) => {
+                if not self.values.IsEmpty() {
+                    match self.values[l] {
+                        Some(v) => {
+                            return v;
+                        },
+                        None => {}
+                    }
+                }
                 value: Opnd.Local(edit self.L(l));
             },
             Opnd.Const(v) => {
@@ -781,8 +797,19 @@ extend Renumber {
         };
     }
     fn P(self: edit, p: view Place) -> Place {
-        let base = edit self.L(p.Base);
+        var base = p.Base;
         var proj: List<Proj> = [];
+        if not self.spots.IsEmpty() and self.spots[p.Base].IsSome() {
+            match self.spots[p.Base] {
+                Some(at) => {
+                    base = at.Base;
+                    proj = at.Proj;
+                },
+                None => {}
+            }
+        } else {
+            base = edit self.L(p.Base);
+        }
         for x in p.Proj {
             edit proj.Push(match x {
                 Proj.Index(o) => {
@@ -905,6 +932,11 @@ extend Renumber {
                 let a2 = edit self.L(a);
                 let b2 = edit self.P(b);
                 return Inst.Hash(a2, b2);
+            },
+            Inst.Veil(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Veil(a2, b2);
             },
             Inst.Format(a, b) => {
                 let a2 = edit self.L(a);

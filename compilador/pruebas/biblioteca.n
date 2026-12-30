@@ -243,7 +243,7 @@ fn TestLasExternasAguantan() {
     }
     let tmp = test.TempDir();
     let exe = "{tmp}/driver";
-    let made = ayuda.Ran(ayuda.Program("cc", ["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-fsanitize=address,undefined", "-fno-sanitize-recover", "-I", ayuda.Here("rt"), "biblioteca/driver.c", "-o", exe, "-lm", "-pthread"]));
+    let made = ayuda.Ran(ayuda.Program("cc", ["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-Wno-array-bounds", "-Wno-unknown-warning-option", "-Wno-stringop-overflow", "-fsanitize=address,undefined", "-fno-sanitize-recover", "-I", ayuda.Here("rt"), "biblioteca/driver.c", "-o", exe, "-lm", "-pthread"]));
     test.Check(made.Code == 0, "{made}");
     for group in ayuda.Cases("../biblioteca/externas") {
         let rows = group.Text.RemoveSuffix("\n").Split("\n").Map(fn(l: view) {

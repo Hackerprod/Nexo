@@ -1,10 +1,33 @@
-/* Ejecuta externas de rt/nx_std.h leídas de la entrada, una por línea, y escribe el
+/* Ejecuta externas de rt/ leídas de la entrada, una por línea, y escribe el
  * resultado y los argumentos tal como quedan. Lo compara pruebas/biblioteca.n. */
 static const char* const nx_files[] = {"prueba", 0};
+#define NX_USE_lists_grow
 #include "nx_core.h"
+/* Lo que sale de Nexo no está escrito para leerse. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-label"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wmisleading-indentation"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#include "nx_texts.h"
+#pragma GCC diagnostic pop
+#include "nx_value.h"
+#include "nx_raw.h"
+#include "nx_spot.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-label"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wmisleading-indentation"
+#include "nx_lists.h"
+#pragma GCC diagnostic pop
 #include "nx_std.h"
 
 typedef struct { char k; nx_str s; int64_t i; double f; nx_strs ss; nx_i64s is; nx_u8s bs; nx_res r; } V;
+
+static void nx_strs_push(nx_strs* a, nx_str s) { if (a->n == a->c) NX_GROW(a->p, a->n, a->c, nx_str); a->p[a->n++] = s; }
+static void nx_i64s_push(nx_i64s* a, nx_i64 v) { if (a->n == a->c) NX_GROW(a->p, a->n, a->c, nx_i64); a->p[a->n++] = v; }
 
 static int hex(int c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
 static nx_str unhex(char **p) {

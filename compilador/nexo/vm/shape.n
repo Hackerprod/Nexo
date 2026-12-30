@@ -360,7 +360,7 @@ extend Shapes {
                 h = h.BitXor(U64(r.count).WrappingMul(11400714819323198485));
                 var i = 0;
                 while true {
-                    h = eval.Fold(h, Eight(r, i), Eight(r, i + 8));
+                    h = eval.Chunk(h, Eight(r, i), Eight(r, i + 8));
                     i += 16;
                     if i >= r.count {
                         return h;

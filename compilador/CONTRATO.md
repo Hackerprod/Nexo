@@ -225,6 +225,7 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 | T11 | Una vista exclusiva: nadie más mira la tabla, y la vista no sale de su bloque | CUMPLE | `t11_copia_independiente` `t11_leer_durante_la_vista` `t11_dos_vistas` `t11_crecer_durante_la_vista` `t11_vista_que_escapa` `t11_entregar_la_vista` `t11_closure_que_guarda_la_vista` `t11_vista_de_let` `t11_vista_sin_with` `t11_with_de_otra_cosa` |
 | T04 y T11 | Preparar la vista y cambiar por ella no reserva; crecer sí, y `no_alloc` lo rechaza | CUMPLE | `t11_vista_sin_reserva` `t04_tabla_que_crece_sin_reservar` |
 | T11 y D10 | Un valor de un mapa se mira y se cambia en su sitio, sin copiarlo, y mientras tanto nadie más toca el mapa | CUMPLE | `t11_mapa_en_su_sitio` `t11_mapa_mientras_se_cambia` `t11_mapa_solo_para_leer` |
+| D10 y D08 | Un mapa al que llegan claves elegidas para chocar no se hace lento, y sigue en su orden | CUMPLE | `d08_claves_que_chocan` |
 | T10 | Regiones por bloque: se leen como una lista, se devuelven enteras y la capacidad agotada se ve | CUMPLE | `t10_region` `t10_region_con_textos` `t10_region_llena` `t10_region_negativa` `t10_regiones_anidadas` |
 | T10 | Nada de una región sale de ella: directo, en un campo, un error, una closure, un `value:`, un generador u otra región | CUMPLE | `t10_escape_directo` `t10_escape_a_region_ajena` `t10_escape_en_campo` `t10_escape_en_error` `t10_escape_en_closure` `t10_closure_que_presta` `t10_escape_en_valor` `t10_generador_con_region` `t10_mezclar_regiones` `t10_guardar_la_region` `t10_soltar_la_region` `t10_lista_que_no_es_array` `t10_dos_veces_la_misma` `t10_region_inventada` |
 | T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | CUMPLE | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
@@ -454,11 +455,11 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 227 funciones externas distintas, en 250 declaraciones.
+Hay 244 funciones externas distintas, en 267 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 134 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 151 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 16 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 54 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
@@ -479,6 +480,8 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `f64_bits` | prelude | Memoria | nada más | Los bits de un decimal: hoja `ScalarBits` de D16 |
 | `f64_of_bits` | prelude | Memoria | nada más | El decimal que tiene esos bits: hoja `ScalarBits` de D16 |
 | `float_unsign` | math | Memoria | nada más | Apaga el bit del signo de un F64 o un F32 |
+| `hash_veil` | prelude | Memoria | nada más | El hash de una clave, empezando por un número que solo conoce este proceso |
+| `hash_veils` | prelude | Memoria | nada más | ¿Se puede esconder el hash de las claves? Al compilar, no |
 | `list_append` | prelude | Memoria | reserva memoria | Copia de una vez al final de una lista lo que mira una vista, con el sitio justo |
 | `list_room` | prelude | Memoria | reserva memoria | Guarda sitio de una vez para lo que se vaya a añadir a una lista |
 | `math_sqrt` | math | Memoria | nada más | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
@@ -516,10 +519,13 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `spot_call` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_carried` | raw | Memoria | reserva memoria | Da un archivo de los que el compilador lleva dentro |
 | `spot_commit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_compare` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_copy` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_cut` | raw | Memoria | nada más | Atiende a Ctrl+C en la consola interactiva, para el compilador |
+| `spot_down` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_drop_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_enter` | raw | Memoria | nada más | Cambia la carpeta en que corre el compilador |
+| `spot_fail` | raw | Memoria | nada más | Para el programa, desde el runtime |
 | `spot_fallen` | raw | Memoria | reserva memoria | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_fell` | raw | Memoria | nada más | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_find` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
@@ -547,6 +553,7 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `spot_nap` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_new` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_offline` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_out` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_part` | raw | Memoria | nada más | Cuenta lo que tarda cada parte de una compilación, para el compilador |
 | `spot_place` | raw | Memoria | nada más | Pone un archivo en el sitio de otro, para el compilador |
 | `spot_put_f32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -561,12 +568,15 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `spot_put_u64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_put_u8` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_quit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_read` | raw | Memoria | reserva memoria | Memoria por su dirección |
 | `spot_reserve` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_ring` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_said` | raw | Memoria | reserva memoria | Lo de fuera por su número, para el intérprete |
 | `spot_same_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_seat` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_see` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_seek` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_share` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_show` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_shut` | raw | Memoria | nada más | Cierra lo que dejó abierto una entrada de la consola que falló, para el compilador |
 | `spot_sit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
@@ -574,11 +584,19 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `spot_spent` | raw | Memoria | nada más | Cuenta lo que tarda cada parte de una compilación, para el compilador |
 | `spot_stop` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_stopping` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_swap` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_text` | raw | Memoria | reserva memoria | Memoria por su dirección, para el intérprete |
 | `spot_text_data` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_text_len` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_try` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_try_grow` | raw | Memoria | nada más | Amplía un trozo de memoria, o da 0 si no hay más |
+| `spot_try_new` | raw | Memoria | nada más | Pide memoria, o da 0 si no hay |
+| `spot_try_zero` | raw | Memoria | nada más | Pide memoria puesta a cero, o da 0 si no hay |
 | `spot_unreserve` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_unshare` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_unused` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_up` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_veil` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_work` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_zero` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `task_advance` | task | Memoria | reserva memoria, entra o sale del programa, puede esperar, se para a mitad | Avanza una función `async`: es del lenguaje |
@@ -756,14 +774,29 @@ A 26 de diciembre, con la 0.9. Lo que el propietario ha descartado o aplazado se
 
 **D16, las dos capas.**
 
-- `List`, `String` y las closures siguen dentro del compilador y de C (M09, M10). Una lista escrita en Nexo ya hace lo mismo, y más lenta al
-  añadir, copiar y quitar. `Map`, `Option` y `Result` ya están en Nexo.
+Cerradas el 30 de diciembre de 2026 por delegación del propietario, **salvo** lo que el generador de C todavía escribe para cada tipo. Es la primera etapa del
+backend propio, y no se emite código máquina hasta que esté en la IR, con una sola definición para `nexo run` y los ejecutables. Pieza a pieza:
+
+| Pieza | En Nexo | Falta (M10 y M13a siguen abiertos aquí) |
+|---|---|---|
+| `Map`, `Option`, `Result`, `Mutex`, tablas | todo lo suyo | |
+| `String` | guardarlo, copiar, trocear, juntar, comparar, su hash y construirlo (`rt/texts.n`) | |
+| Decimales y enteros a texto | todo (`rt/floats.n`, `rt/texts.n`) | |
+| Bloques de `std.mem` | abrir, meter, sacar, crecer, buscar y cerrar (`rt/blocks.n`) | prestar uno sin dueño (`nx_raw.h`), que va con el runtime |
+| Regiones | abrir y repartir (`rt/regions.n`) | |
+| `List` | crecer y guardar sitio (`rt/lists.n`) | añadir cuando hay sitio, copiarla y soltarla |
+| `Shared` | | crear, contar quién lo tiene, copiar y soltar |
+| Closures | | el registro con lo que capturan, llamarlas, copiarlas y soltarlas |
+| Cualquier tipo | | copiar, soltar, comparar, ordenar, resumir (hash) y mostrar un valor |
+
+`Shared` no puede pasar hoy con la capa baja: necesita que un tipo diga qué hacer al copiarse sin perder que copiarlo no reserva ni falla, y eso lo pone el
+compilador.
+
 - Los operadores de los números los hace el compilador, sin pasar por un trait escrito en Nexo (M09a).
 - De lo que se puede partir, queda el planificador de tareas, en 20 funciones externas. Leer líneas de la consola ya es Nexo.
   El planificador se queda fuera por ahora, medido: su cola y sus turnos, escritos en Nexo, cuestan 9 ns por turno en un ejecutable, de los 21 que
   cuesta hoy uno entero; pero en `nexo run` cada turno pasaría de 0,9 a unos 3 µs. Y necesita algo que Nexo no tiene: un estado propio de cada
   hilo al que lleguen `Spawn` y `Sleep` sin recibirlo. Los hilos, los cerrojos y la espera de la red seguirían fuera igual.
-- `Shared`, `Mutex`, las regiones y las tablas por columnas usan piezas del compilador, y no la capa baja (M13a, M14).
 - `const length: I64` se escribe `length: I64`: es una diferencia elegida, en «Decisiones».
 - `unsafe fn` y los bloques `unsafe { }`: descartados por el propietario. HTTP con TLS escrito en Nexo: propuesto en §12, sin aprobar.
 

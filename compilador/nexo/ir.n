@@ -433,6 +433,8 @@ pub enum Inst {
     Cmp(I64, Place, Place),
     // Hash estructural (U64); la fórmula está en `ARQUITECTURA.md`.
     Hash(I64, Place),
+    // El mismo, y empieza por un número al azar de este proceso: nadie de fuera puede saber qué valores chocan. Solo lo usan los mapas.
+    Veil(I64, Place),
     // Texto de un valor.
     Format(I64, Place),
     // Concatena String en orden, sin moverlos.
@@ -815,7 +817,7 @@ extend Inst {
                 a.Uses(edit out);
                 b.Uses(edit out);
             },
-            Inst.Copy(_, p) or Inst.Take(_, p) or Inst.Ref(_, p) or Inst.Peek(_, p) or Inst.Hash(_, p) or Inst.Format(_, p) or Inst.Tag(_, p) or Inst.Next(_, p) or Inst.Len(_, p) or Inst.Pop(_, p) or Inst.Print(p) or Inst.Unique(p) or Inst.Alone(_, p) or Inst.Wrap(_, _, p) or Inst.MakeRegional(_, p) or Inst.Left(_, p) or Inst.Live(_, p) or Inst.Poll(_, p) or Inst.Finish(_, p) or Inst.Lock(_, p) or Inst.Last(_, p) => {
+            Inst.Copy(_, p) or Inst.Take(_, p) or Inst.Ref(_, p) or Inst.Peek(_, p) or Inst.Hash(_, p) or Inst.Veil(_, p) or Inst.Format(_, p) or Inst.Tag(_, p) or Inst.Next(_, p) or Inst.Len(_, p) or Inst.Pop(_, p) or Inst.Print(p) or Inst.Unique(p) or Inst.Alone(_, p) or Inst.Wrap(_, _, p) or Inst.MakeRegional(_, p) or Inst.Left(_, p) or Inst.Live(_, p) or Inst.Poll(_, p) or Inst.Finish(_, p) or Inst.Lock(_, p) or Inst.Last(_, p) => {
                 p.Uses(edit out);
             },
             Inst.Store(p, o) => {
@@ -907,7 +909,7 @@ extend Inst {
     // El local que la instrucción escribe entero, o -1.
     pub fn Dst(self: view) -> I64 with no_io {
         return match self {
-            Inst.Const(l, _) or Inst.Copy(l, _) or Inst.Take(l, _) or Inst.Ref(l, _) or Inst.Peek(l, _) or Inst.Slice(l, _, _, _) or Inst.Bin(l, _, _, _, _) or Inst.Un(l, _, _, _) or Inst.Cast(l, _, _) or Inst.Trunc(l, _, _) or Inst.Eq(l, _, _) or Inst.Cmp(l, _, _) or Inst.Hash(l, _) or Inst.Format(l, _) or Inst.Concat(l, _) or Inst.MakeStruct(l, _) or Inst.MakeEnum(l, _, _) or Inst.MakeList(l, _) or Inst.MakeClosure(l, _) or Inst.MakeGen(l, _) or Inst.Tag(l, _) or Inst.Call(l, _, _) or Inst.Static(l, _) or Inst.CallExt(l, _, _) or Inst.Next(l, _) or Inst.Len(l, _) or Inst.Room(l, _, _) or Inst.Alone(l, _) or Inst.Pop(l, _) or Inst.Gather(l, _) or Inst.Wrap(l, _, _) or Inst.MakeFuture(l, _, _, _) or Inst.Poll(l, _) or Inst.Finish(l, _) or Inst.Fetch(l, _) or Inst.Lock(l, _) or Inst.Last(l, _) or Inst.Live(l, _) or Inst.CallC(l, _, _) or Inst.OpenRegion(l, _) or Inst.MakeRegional(l, _) or Inst.Left(l, _) or Inst.Raw(l, _, _, _) => {
+            Inst.Const(l, _) or Inst.Copy(l, _) or Inst.Take(l, _) or Inst.Ref(l, _) or Inst.Peek(l, _) or Inst.Slice(l, _, _, _) or Inst.Bin(l, _, _, _, _) or Inst.Un(l, _, _, _) or Inst.Cast(l, _, _) or Inst.Trunc(l, _, _) or Inst.Eq(l, _, _) or Inst.Cmp(l, _, _) or Inst.Hash(l, _) or Inst.Veil(l, _) or Inst.Format(l, _) or Inst.Concat(l, _) or Inst.MakeStruct(l, _) or Inst.MakeEnum(l, _, _) or Inst.MakeList(l, _) or Inst.MakeClosure(l, _) or Inst.MakeGen(l, _) or Inst.Tag(l, _) or Inst.Call(l, _, _) or Inst.Static(l, _) or Inst.CallExt(l, _, _) or Inst.Next(l, _) or Inst.Len(l, _) or Inst.Room(l, _, _) or Inst.Alone(l, _) or Inst.Pop(l, _) or Inst.Gather(l, _) or Inst.Wrap(l, _, _) or Inst.MakeFuture(l, _, _, _) or Inst.Poll(l, _) or Inst.Finish(l, _) or Inst.Fetch(l, _) or Inst.Lock(l, _) or Inst.Last(l, _) or Inst.Live(l, _) or Inst.CallC(l, _, _) or Inst.OpenRegion(l, _) or Inst.MakeRegional(l, _) or Inst.Left(l, _) or Inst.Raw(l, _, _, _) => {
                 value: l;
             },
             Inst.Store(p, _) => {

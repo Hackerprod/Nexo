@@ -72,13 +72,17 @@ fn NewMaker(p: view Program, out: move Code) -> Maker {
     return move m;
 }
 
+fn Leaves() -> List<I64> with unrestricted {
+    return [raw.Find("raw_init"), raw.Find("raw_take"), raw.Find("raw_span")];
+}
+
 // Un código sin ninguna función, para que crezca con lo que se escribe en la consola.
 pub fn Blank() -> Code with unrestricted {
-    return Code([], [], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0, [], true);
+    return Code([], [], [], [], [], [], raw.Find("raw_spot"), Leaves(), raw.Late(), [], [], [], 0, [], true);
 }
 
 pub fn Translate(p: view Program) -> Code with unrestricted {
-    var m = NewMaker(p, Code([], [], [], [], [], [], raw.Find("raw_spot"), raw.Late(), [], [], [], 0, Doing(p), false));
+    var m = NewMaker(p, Code([], [], [], [], [], [], raw.Find("raw_spot"), Leaves(), raw.Late(), [], [], [], 0, Doing(p), false));
     for f in 0..<p.Funcs.Len() {
         edit m.out.Of.Push(f);
     }
@@ -1056,6 +1060,11 @@ extend Maker {
                 let s = edit self.Address(r.at, false);
                 edit self.Put(Op.Hash(Small(self.To(d)), Small(s), Small(r.Type)));
             },
+            Inst.Veil(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Veil(Small(self.To(d)), Small(s), Small(r.Type)));
+            },
             Inst.Format(d, x) => {
                 let r = edit self.Reach(p, f, x);
                 let s = edit self.Address(r.at, false);
@@ -1610,7 +1619,38 @@ extend Maker {
                     return;
                 }
                 let r = edit self.Reach(p, f, q);
+                if op == RawOp.Capacity or op == RawOp.Filled {
+                    edit self.Bring(to, Beyond(r.at, if op == RawOp.Filled then 8 else 16), 8);
+                    return;
+                }
                 let s = edit self.Address(r.at, false);
+                match p.Types[r.Type] {
+                    TyDef.Raw(e) => {
+                        let each = self.sizes[e];
+                        match op {
+                            RawOp.Init => {
+                                let i = edit self.Word(p, f, v[0]);
+                                let x = edit self.Have(p, v[1], e);
+                                edit self.Put(Op.Init(Small(s), Small(i), Small(x), each));
+                                edit self.Spent(v[1], e);
+                                return;
+                            },
+                            RawOp.Take => {
+                                let i = edit self.Word(p, f, v[0]);
+                                edit self.Put(Op.Grab(Small(to), Small(s), Small(i), each));
+                                return;
+                            },
+                            RawOp.Span => {
+                                let i = edit self.Word(p, f, v[0]);
+                                let z = edit self.Word(p, f, v[1]);
+                                edit self.Put(Op.Span(Small(s), Small(i), Small(z)));
+                                return;
+                            },
+                            _ => {}
+                        }
+                    },
+                    _ => {}
+                }
                 let a = edit self.Temp();
                 for _ in 0..<3 {
                     edit self.Temp();

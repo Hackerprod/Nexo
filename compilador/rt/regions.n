@@ -1,0 +1,77 @@
+// Regiones: un bloque de tamaño fijo que se reparte hacia delante. Lo que se pide no se devuelve hasta que la región acaba.
+//
+// Delante de lo repartido van cuántos bytes hay y cuántos se han dado. Son 16, y así lo repartido queda alineado como lo que da `raw.New`.
+use std.raw;
+use std.raw.{At, GetI64, PutI64};
+
+const size: I64 = comptime 0;
+const given: I64 = comptime 8;
+const head: I64 = comptime 16;
+
+const most: I64 = comptime 9223372036854775807;
+
+// Hasta el siguiente múltiplo de 16.
+fn Even(n: view I64) -> I64 {
+    return n + (16 - n % 16) % 16;
+}
+
+pub fn Open(at: view U64, n: view I64) -> I64 with unrestricted {
+    if n < 0 {
+        raw.Fail(at, "una región no puede tener {n} bytes");
+    }
+    let r = raw.New(if n > most - head then most else n + head);
+    PutI64(r, size, n);
+    PutI64(r, given, 0);
+    return r;
+}
+
+pub fn Left(r: view I64) -> I64 with unrestricted {
+    let left = GetI64(r, size) - raw.Read(At(r, given));
+    return if left > 0 then left else 0;
+}
+
+// Sitio para `extra` elementos más en la lista de `l` (`p`, `n` y `c`, como en `lists.n`), de `each` bytes cada uno. Amplía donde está si es lo último
+// repartido; si no, se muda, y el hueco viejo se queda sin usar hasta que la región acabe. Dos hilos pueden pedir a la vez, cada uno para su lista: lo
+// dado solo crece, y si otro se adelanta se vuelve a mirar.
+pub fn Room(r: view I64, l: view I64, extra: view I64, each: view I64) -> Bool with unrestricted {
+    let at = GetI64(l, 0);
+    let n = GetI64(l, 8);
+    let c = GetI64(l, 16);
+    if c - n >= extra {
+        return true;
+    }
+    // Sin pasar de lo que cabe en un número, y contando con el redondeo.
+    let fits = (most - 16) / each;
+    if extra > fits - n {
+        return false;
+    }
+    let least = n + extra;
+    let twice = if c > fits / 2 then fits else c * 2;
+    let some = if least < 4 and fits >= 4 then 4 else least;
+    let many = if some > twice then some else twice;
+    let old = Even(c * each);
+    let all = GetI64(r, size);
+    while true {
+        let used = raw.Read(At(r, given));
+        let last = old > 0 and At(at, old) == At(r, head + used);
+        let from = if last then used - old else used;
+        let left = all - from;
+        let count = if left < 0 then -1 else if many <= left / each then many else if least <= left / each then least else -1;
+        if count < 0 {
+            return false;
+        }
+        if raw.Swap(At(r, given), used, from + Even(count * each)) {
+            let to = At(r, head + from);
+            if not last and n > 0 {
+                raw.Copy(to, at, n * each);
+            }
+            PutI64(l, 0, to);
+            PutI64(l, 16, count);
+            return true;
+        }
+    }
+}
+
+pub fn Full(at: view U64, r: view I64) with unrestricted {
+    raw.Fail(at, "la región está llena: quedan {Left(r)} bytes libres");
+}

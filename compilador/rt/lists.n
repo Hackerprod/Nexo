@@ -1,0 +1,80 @@
+// Cómo crece una `List`. Quien tiene una guarda seguidos `p`, `n` y `c`: dónde están los elementos, cuántos hay y para cuántos hay sitio. Aquí llega la
+// dirección de esos tres. Los elementos ocupan `each` bytes cada uno, y van seguidos.
+use std.raw;
+use std.raw.{At, GetI64, PutI64};
+
+const p: I64 = comptime 0;
+const n: I64 = comptime 8;
+const c: I64 = comptime 16;
+
+const most: I64 = comptime 9223372036854775807;
+
+// Los bytes de `count` elementos. Si no caben en un número, más de lo que hay.
+fn Bytes(count: view I64, each: view I64) -> I64 {
+    return if count > most / each then most else count * each;
+}
+
+// `n` y `extra` juntos, o el doble del sitio que hay si es más.
+fn Wide(r: view I64, extra: view I64) -> I64 {
+    let least = GetI64(r, n).SaturatingAdd(extra);
+    let twice = GetI64(r, c).SaturatingMul(2);
+    return if least > twice then least else twice;
+}
+
+fn Have(r: view I64, at: view I64, count: view I64) {
+    PutI64(r, p, at);
+    PutI64(r, c, count);
+}
+
+// Al doble, porque está llena. La primera vez, lo que de todas formas da el sistema.
+pub fn Grow(r: view I64, each: view I64) with unrestricted {
+    let was = GetI64(r, c);
+    let count = if was >= 4 then was.SaturatingMul(2) else if each < 8 then 32 / each else 4;
+    Have(r, raw.Grow(GetI64(r, p), Bytes(count, each)), count);
+}
+
+// Sitio para `extra` más: el justo si la lista es nueva.
+pub fn Room(r: view I64, each: view I64, extra: view I64) with unrestricted {
+    let count = Wide(r, extra);
+    Have(r, raw.Grow(GetI64(r, p), Bytes(count, each)), count);
+}
+
+fn Asked(r: view I64, each: view I64, count: view I64) -> Bool {
+    let at = raw.TryGrow(GetI64(r, p), Bytes(count, each));
+    if at == 0 {
+        return false;
+    }
+    Have(r, at, count);
+    return true;
+}
+
+// Lo mismo antes de un bucle que va a añadir `extra`. Si no se puede, la lista queda como estaba y el bucle la hará crecer poco a poco: puede que falle
+// por otra cosa mucho antes de necesitar tanto.
+pub fn Ahead(r: view I64, each: view I64, extra: view I64) -> Bool with unrestricted {
+    return Asked(r, each, Wide(r, extra));
+}
+
+// `List.TryReserve`: con el crecimiento de siempre o, si no lo hay, lo justo. Si no se puede, la lista queda como estaba.
+pub fn Try(r: view I64, each: view I64, extra: view I64) -> Bool with unrestricted {
+    return Asked(r, each, Wide(r, extra)) or Asked(r, each, GetI64(r, n).SaturatingAdd(extra));
+}
+
+// Añade `extra` elementos con todos los bits a cero. Una lista sin estrenar los pide así: de mucha memoria, el sistema la da ya a cero.
+pub fn Zeros(r: view I64, each: view I64, extra: view I64) -> Bool with unrestricted {
+    let count = GetI64(r, n);
+    if GetI64(r, c) == 0 and extra > 0 {
+        let at = raw.TryZero(Bytes(extra, each));
+        if at == 0 {
+            return false;
+        }
+        Have(r, at, extra);
+        PutI64(r, n, extra);
+        return true;
+    }
+    if extra > GetI64(r, c) - count and not Asked(r, each, Wide(r, extra)) {
+        return false;
+    }
+    raw.Zero(At(GetI64(r, p), count * each), extra * each);
+    PutI64(r, n, count + extra);
+    return true;
+}

@@ -1438,7 +1438,7 @@ extend Look {
                 return false;
             }
             match f.Code[k] {
-                Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Slice(_, _, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Tag(_, _) or Inst.Concat(_, _) or Inst.Print(_) => {},
+                Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Slice(_, _, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Veil(_, _) or Inst.Format(_, _) or Inst.Tag(_, _) or Inst.Concat(_, _) or Inst.Print(_) => {},
                 Inst.Store(q, _) or Inst.Ref(_, q) => {
                     if q.Base == base and not Plain(p, PlaceType(p, f, q), 0) {
                         return false;
@@ -2475,6 +2475,9 @@ extend Look {
             },
             Inst.Hash(d, q) => {
                 return Inst.Hash(d, (edit self.Spot(p, f, s, q)).at);
+            },
+            Inst.Veil(d, q) => {
+                return Inst.Veil(d, (edit self.Spot(p, f, s, q)).at);
             },
             Inst.Format(d, q) => {
                 return Inst.Format(d, (edit self.Spot(p, f, s, q)).at);

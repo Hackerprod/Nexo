@@ -21,6 +21,7 @@ mod ir;
 mod lex;
 mod load;
 mod lock;
+mod machine;
 mod naming;
 mod orders;
 mod parse;

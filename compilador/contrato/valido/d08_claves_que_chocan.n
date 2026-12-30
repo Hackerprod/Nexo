@@ -1,0 +1,61 @@
+// D08. Un mapa al que llegan claves elegidas para caer en el mismo sitio sigue en su orden y lo encuentra todo.
+//> 1500 true true
+//> 750 true false
+//> [300, 301, 302] 1500
+use std.map;
+
+// Las primeras claves cuyo hash acaba en once ceros.
+fn Elegidas(cuantas: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    var i = 0;
+    while out.Len() < cuantas {
+        if HashOf(i).BitAnd(2047) == 0 {
+            edit out.Push(i);
+        }
+        i += 1;
+    }
+    return out;
+}
+
+fn Estan(m: view Map<I64, String>, claves: view List<I64>) -> Bool {
+    for k in claves {
+        if m.GetOr(k, "") != "v{k}" {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Main() {
+    let claves = Elegidas(1500);
+    var m = map.New<I64, String>();
+    for k in claves {
+        edit m.Set(k, "v{k}");
+    }
+    Print("{m.Len()} {m.Keys() == claves} {Estan(m, claves)}");
+    // Al borrar, y al copiar, sigue igual.
+    for i in 0..<750 {
+        Drop(edit m.Remove(claves[i * 2]));
+    }
+    let otro = m;
+    var quedan: List<I64> = [];
+    for i in 0..<750 {
+        edit quedan.Push(claves[i * 2 + 1]);
+    }
+    Print("{otro.Len()} {otro.Keys() == quedan and Estan(otro, quedan)} {otro.Has(claves[0])}");
+    // Y con claves de bytes que solo se distinguen en los ocho primeros: los otros ocho son los que antes borraban el resto.
+    var bytes = map.New<List<U8>, I64>();
+    let final: List<U8> = [21, 124, 74, 127, 185, 121, 55, 158];
+    for i in 0..<1500 {
+        var k: List<U8> = [(i % 256).WrappingU8(), (i / 256).WrappingU8(), 0, 0, 0, 0, 0, 0];
+        for b in final {
+            edit k.Push(b);
+        }
+        edit bytes.Set(k, i);
+    }
+    var vistas: List<I64> = [];
+    for i in 300..<303 {
+        edit vistas.Push(bytes.Values()[i]);
+    }
+    Print("{vistas} {bytes.Len()}");
+}

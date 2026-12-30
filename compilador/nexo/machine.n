@@ -1,0 +1,290 @@
+// El runtime que está escrito en Nexo: los módulos de `rt/*.n`. Se pasan a C una vez, con `nexo interno runtime`, y ese C (`rt/nx_blocks.h`…) va dentro del compilador
+// como el que está escrito a mano. Así no cuesta nada a quien construye un programa, y `nexo run` llama a la misma función ya hecha.
+//
+// De cada módulo salen sus funciones, con nombres de C: `Open`, de `blocks.n`, es `nx_blocks_open`. Trabajan con direcciones (`std.raw`) y números.
+use package.ast.{Decl, FnDecl, TypeKind, Vis};
+use package.cgen;
+use package.check.Want;
+use package.lex;
+use package.load;
+use package.parse;
+use std.fs;
+use std.text;
+
+pub const Modules: List<String> = comptime ["texts", "lists", "blocks", "regions", "floats"];
+
+// Lo que se hace a cada paso con un `String` va siempre dentro de quien lo pide.
+const close: List<String> = comptime ["Inside", "Length", "Data", "Four", "Few", "Three", "Tag", "Small", "SmallWide", "Copy", "Close", "Slice", "Same", "Last", "Fold", "Chunk", "HashWord", "HashBytes"];
+
+// `OpenAll` es `open_all`.
+fn Snake(name: view String) -> String {
+    var out = "";
+    for k in name.Scalars() {
+        if k >= 65 and k <= 90 {
+            edit out.Append(if out.IsEmpty() then "" else "_");
+            edit out.Append((text.FromScalars([k + 32])).Or(""));
+        } else {
+            edit out.Append((text.FromScalars([k])).Or(""));
+        }
+    }
+    return out;
+}
+
+// Un valor cualquiera de ese tipo: `Main` llama a todas las públicas para que estén, y no se ejecuta.
+fn Any(f: view FnDecl, i: view I64) -> String {
+    match f.Params[i].Type {
+        Some(t) => {
+            match t.Kind {
+                TypeKind.Path(n, _) => {
+                    let name = n[n.Len() - 1].Name;
+                    return if name == "Bool" then "true" else if name == "String" then "\"\"" else if name.StartsWith("F") then "1.0" else "1";
+                },
+                _ => {}
+            }
+        },
+        None => {}
+    }
+    return "1";
+}
+
+// ¿Puede seguir un nombre de C con esta letra?
+fn InName(k: view I64) -> Bool {
+    return k == 95 or (k >= 48 and k <= 57) or (k >= 65 and k <= 90) or (k >= 97 and k <= 122);
+}
+
+// `code` con otros nombres. Lo que falla dentro no señala ningún sitio: quien llama dice el suyo.
+// `base`: va delante de la biblioteca, y a la memoria llega con lo de `nx_core.h`.
+fn Renamed(code: view String, names: view Map<String, String>, base: view Bool) -> String {
+    let b = code.ToBytes();
+    var out = "";
+    var from = 0;
+    var i = 0;
+    while i < b.Len() {
+        if not InName(I64(b[i])) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.Len() and InName(I64(b[i])) {
+            i += 1;
+        }
+        let word = (code.SliceBytes(start, i)).Or("");
+        match names.Get(word) {
+            Some(n) => {
+                edit out.Append((code.SliceBytes(from, start)).Or(""));
+                edit out.Append(n);
+                from = i;
+            },
+            None => {
+                if base and (word.StartsWith("nx_spot_") or word == "nx_u64_high") {
+                    edit out.Append((code.SliceBytes(from, start)).Or(""));
+                    edit out.Append("nx_lay_{word.SliceBytes(if word == "nx_u64_high" then 7 else 8, word.ByteLen()).Or("")}");
+                    from = i;
+                    continue;
+                }
+                let after = "(UINT64_C(";
+                if word.StartsWith("nx_fail") and (code.SliceBytes(i, i + after.ByteLen())).Or("") == after {
+                    edit out.Append((code.SliceBytes(from, i)).Or(""));
+                    edit out.Append("(NX_NO_SITE");
+                    i += after.ByteLen();
+                    while b[i] != 41 {
+                        i += 1;
+                    }
+                    i += 1;
+                    from = i;
+                }
+            }
+        }
+    }
+    edit out.Append((code.SliceBytes(from, code.ByteLen())).Or(""));
+    return out;
+}
+
+// Las palabras de un trozo de C.
+fn Words(code: view String) -> List<String> {
+    var out: List<String> = [];
+    let b = code.ToBytes();
+    var i = 0;
+    while i < b.Len() {
+        let start = i;
+        while i < b.Len() and InName(I64(b[i])) {
+            i += 1;
+        }
+        if i > start {
+            edit out.Push((code.SliceBytes(start, i)).Or(""));
+        }
+        i += 1;
+    }
+    return out;
+}
+
+// El C de un módulo, o por qué no.
+pub fn Made(name: view String, source: view String) -> Result<String, String> with unrestricted {
+    let toks = match lex.LexAll(0, source) {
+        Ok(move t) => {
+            value: move t;
+        },
+        Err(_) => {
+            return Err("no lo entiendo");
+        }
+    };
+    let parsed = parse.ParseAll(0, move toks);
+    var calls = "";
+    var public: List<String> = [];
+    for d in parsed.Decls {
+        match d {
+            Decl.Fn(f) => {
+                if f.Public == Vis.Own {
+                    continue;
+                }
+                edit public.Push(f.Name.Name);
+                var args: List<String> = [];
+                for i in 0..<f.Params.Len() {
+                    edit args.Push(Any(f, i));
+                }
+                let call = "{f.Name.Name}({text.Join(args, ", ")})";
+                edit calls.Append(if f.Ret.IsSome() then "Drop({call});" else "{call};");
+            },
+            _ => {}
+        }
+    }
+    let p = match load.CompileFor("{name}.n", "{source}\nuse std.time as itsClock;\nfn Main() {{ if itsClock.UnixMillis() < 0 {{ {calls} }} }}\n", Want.Main) {
+        Ok(p) => {
+            value: p;
+        },
+        Err(e) => {
+            return Err("tiene errores: {e.Errors[0].Msg}");
+        }
+    };
+    let q = cgen.PiecesOf(p, true, None);
+    // Desde las del módulo, todas a las que llaman, y sus textos.
+    var at: Map<String, I64> = NewMap();
+    for i in 0..<q.Funcs.Len() {
+        edit at.Set(q.Funcs[i].Name, i);
+    }
+    // Lo que no es una función: textos, tablas y tipos. De cada uno, dónde más se nombran otros.
+    var other: Map<String, String> = NewMap();
+    for x in q.Strings {
+        edit other.Set(x.Name, x.Text);
+    }
+    for x in q.Forwards {
+        edit other.Set(x.Name, "");
+    }
+    for x in q.Types {
+        edit other.Set(x.Name, x.Text);
+    }
+    var todo: List<String> = [];
+    for i in 0..<p.Funcs.Len() {
+        let f = p.Funcs[i];
+        if public.Contains(f.Name) and not f.Locs.IsEmpty() and not p.Files[I64(f.Locs[0].File)].Library {
+            edit todo.Push(q.Funcs[i].Name);
+        }
+    }
+    var names: Map<String, String> = NewMap();
+    // Las de este módulo se nombran por su nombre. Si una de la biblioteca se llama igual, lleva detrás su número.
+    var taken: Map<String, Bool> = NewMap();
+    while true {
+        match edit todo.Pop() {
+            Some(n) => {
+                if names.Has(n) {
+                    continue;
+                }
+                match at.Get(n) {
+                    Some(i) => {
+                        let own = "nx_{name}_{Snake(if i < p.Funcs.Len() then p.Funcs[i].Name.Replace(".", "_") else n)}";
+                        edit names.Set(n, if taken.Has(own) then "{own}_{i}" else own);
+                        edit taken.Set(own, true);
+                        for w in Words("{q.Funcs[i].Signature}{q.Funcs[i].Body}") {
+                            if at.Has(w) or other.Has(w) {
+                                edit todo.Push(w);
+                            }
+                        }
+                    },
+                    None => {
+                        edit names.Set(n, "nx_{name}_{n.RemovePrefix("nx_t_")}");
+                        for w in Words(other.GetOr(n, "")) {
+                            if other.Has(w) {
+                                edit todo.Push(w);
+                            }
+                        }
+                    }
+                }
+            },
+            None => {
+                break;
+            }
+        }
+    }
+    // El planificador, que está en C, también la usa.
+    var asked = if name == "lists" then ["defined(NX_USE_task_new)", "defined(NX_VM)"] else [];
+    for n in public {
+        edit asked.Push("defined(NX_USE_{name}_{Snake(n)})");
+    }
+    // Un `String` está en todos los programas.
+    let base = name == "texts";
+    let gate = if base then "" else "#if {text.Join(asked, " || ")}\n";
+    var out = "/* De rt/{name}.n: lo escribe `nexo interno runtime` */\n{gate}";
+    for x in q.Forwards {
+        if names.Has(x.Name) {
+            edit out.Append(Renamed(x.Text, names, base));
+        }
+    }
+    for x in q.Types {
+        if names.Has(x.Name) {
+            edit out.Append(Renamed(x.Text, names, base));
+        }
+    }
+    // Una corta va dentro de quien la llama. A las demás se llega pocas veces: lo de siempre lo hace el código del programa sin salir.
+    // Salvo escribir un número, que es todo el trabajo.
+    let far = if base or name == "floats" then "static" else "static NX_COLD";
+    let words = fn [view p, view far, view base](i: view I64) -> String {
+        return if i >= p.Funcs.Len() then far else if base and close.Contains(p.Funcs[i].Name) then "NX_INLINE" else if cgen.Small(i, p.Funcs[i]) then "static inline" else far;
+    };
+    for i in 0..<q.Funcs.Len() {
+        if names.Has(q.Funcs[i].Name) {
+            edit out.Append("{words(i)} {Renamed(q.Funcs[i].Signature, names, base)};\n");
+        }
+    }
+    for s in q.Strings {
+        if names.Has(s.Name) {
+            edit out.Append(Renamed(s.Text, names, base));
+        }
+    }
+    for i in 0..<q.Funcs.Len() {
+        let f = q.Funcs[i];
+        if names.Has(f.Name) {
+            edit out.Append("{words(i)} {Renamed("{f.Signature}{f.Body}", names, base)}");
+        }
+    }
+    edit out.Append(if base then "" else "#endif\n");
+    // Ninguna se llama a sí misma, y los programas dejan sitio para ellas.
+    return Ok(out.Replace(" if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail(NX_NO_SITE,\"se agotó la pila de llamadas\");\n", ""));
+}
+
+pub fn Write(root: view String, check: view Bool) -> I64 with unrestricted {
+    for name in Modules {
+        let now = match Made(name, (fs.ReadText("{root}/rt/{name}.n")).Or("")) {
+            Ok(c) => {
+                value: c;
+            },
+            Err(e) => {
+                Print("error: {root}/rt/{name}.n: {e}");
+                return 1;
+            }
+        };
+        let path = "{root}/rt/nx_{name}.h";
+        if now == (fs.ReadText(path)).Or("") {
+            continue;
+        }
+        if check {
+            Print("error: {path} no está al día con rt/{name}.n: `nexo interno runtime`");
+            return 1;
+        }
+        if fs.WriteText(path, now).IsErr() {
+            Print("error: no puedo escribir {path}");
+            return 1;
+        }
+        Print("cambiado {path}");
+    }
+    return 0;
+}

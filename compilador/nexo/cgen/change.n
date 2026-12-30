@@ -9,6 +9,8 @@ use package.cgen.units;
 use package.hot;
 use package.hot.morph;
 use package.hot.Pair;
+use package.load;
+use package.runtime;
 use package.ir.{Func, Inst, Loc, Program, TyDef};
 use extension package.cgen.hot.Gen;
 use std.core;
@@ -333,12 +335,16 @@ pub struct Change {
 // El programa de un ejecutable, que se construyó con el mismo.
 pub fn NewSession(p: view Program, runtime: view Runtime) -> Session with no_io {
     let q = cgen.PiecesOf(p, false, None);
+    var asked = NewMap<String, Bool>();
+    for x in q.Externs {
+        edit asked.Set(x, true);
+    }
     var symbols: List<String> = [];
     for x in BySymbol(p) {
         edit symbols.Push(x.Symbol);
     }
     let part = NewPart(p, p.Types.Len(), NewPlan(p), [], core.FillList(true, p.Funcs.Len()), NewMap(), NewMap());
-    return Session([part], q.Externs, move symbols, q.Externs.Contains("nx_task_send"), runtime, State(runtime.Rest));
+    return Session([part], cgen.Sorted(asked, true), move symbols, q.Externs.Contains("nx_task_send"), runtime, State(runtime.Rest));
 }
 
 // De un sitio, cuando se llega con ese número: lo que se da, y a qué copia se va o por qué no se puede. El que no es un bucle: `-1`.
@@ -787,6 +793,22 @@ fn Seek(s: view String, c: view U8, from: view I64, end: view I64) -> I64 {
     return i;
 }
 
+// Dónde acaba la función que se declara en `at`: en su misma línea, o en la que empieza por `}`.
+fn Closed(s: view String, at: view I64, end: view I64) -> I64 {
+    var i = Seek(s, 10, at, end);
+    let last = s.ByteAt(i - 1);
+    if last == 125 or last == 59 {
+        return i;
+    }
+    while i + 1 < end {
+        if s.ByteAt(i + 1) == 125 {
+            return i;
+        }
+        i = Seek(s, 10, i + 1, end);
+    }
+    return end;
+}
+
 fn State(rest: view String) -> Map<String, Bool> {
     var starts: List<I64> = [];
     let n = rest.ByteLen();
@@ -800,6 +822,11 @@ fn State(rest: view String) -> Map<String, Bool> {
     edit starts.Push(n);
     var chunks: List<Chunk> = [];
     var kept = NewMap<String, Bool>();
+    // Las que nombra una variable en su declaración, y no guardan nada: los tipos.
+    var types = NewMap<String, Bool>();
+    for w in ["nx_i64", "nx_u64", "nx_bool", "nx_str", "nx_unit"] {
+        edit types.Set(w, true);
+    }
     for k in 0..<starts.Len() - 1 {
         let from = starts[k];
         let end = starts[k + 1];
@@ -818,7 +845,7 @@ fn State(rest: view String) -> Map<String, Bool> {
                 a -= 1;
             }
             var words: List<String> = [];
-            WordsOf(rest, from, end, edit words);
+            WordsOf(rest, from, Closed(rest, at, end), edit words);
             edit chunks.Push(Chunk((rest.SliceBytes(a, to)).Or(""), move words));
         } else if not (rest.SliceBytes(from, at)).Or("").Contains("const ") {
             // Una variable. Las que comparte el ejecutable van con `NX_OWN`.
@@ -827,7 +854,9 @@ fn State(rest: view String) -> Map<String, Bool> {
             let close = Seek(rest, 125, from, end);
             WordsOf(rest, close, Seek(rest, 10, close, end), edit words);
             for w in words {
-                edit kept.Set(w, true);
+                if not types.Has(w) {
+                    edit kept.Set(w, true);
+                }
             }
         }
     }
@@ -852,4 +881,32 @@ fn State(rest: view String) -> Map<String, Bool> {
         }
     }
     return bad;
+}
+
+// Una que no guarda nada puede ir en el cambio aunque el ejecutable no la lleve.
+fn TestQueGuardaCadaFuncionDeLaBiblioteca() {
+    let kept = State(runtime.Rest());
+    for name in ["nx_floats_write_double", "nx_lists_grow", "nx_blocks_open", "nx_text_is_utf8", "nx_process_stop"] {
+        AssertEq("{name} {kept.GetOr(name, true)}", "{name} false");
+    }
+    for name in ["nx_task_new", "nx_net_open", "nx_tls_open"] {
+        AssertEq("{name} {kept.GetOr(name, true)}", "{name} true");
+    }
+}
+
+// Las busca por su orden: con una de más o de menos llamaría a otra.
+fn TestUnCambioConoceLasDelEjecutable() {
+    let p = match load.CompileFrom("p.n", "fn Main() {{\n    var xs: List<I64> = [];\n    for i in 0..<9 {{ edit xs.Push(i); }}\n    Print(\"{{xs.Len()}} {{1.5}}\");\n}}\n", NewMap()) {
+        Ok(p) => {
+            value: p;
+        },
+        Err(e) => {
+            Fail(e.Errors[0].Msg);
+            return;
+        }
+    };
+    let known = NewSession(p, Runtime("", "", "")).externs;
+    for quick in [false, true] {
+        AssertEq(cgen.PiecesOf(p, quick, Some(Shared(Value: NewPlan(p)))).Externs, known);
+    }
 }

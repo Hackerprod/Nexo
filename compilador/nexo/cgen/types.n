@@ -217,10 +217,10 @@ extend Gen {
                 return "nx_sb_i64({b},{at});";
             },
             TyDef.F32 => {
-                return "nx_sb_f32({b},{at});";
+                return "{{char z[560];nx_sb_put({b},z,{edit self.Machine("floats", "write_single")}(NX_ADDR(z),{at}));}}";
             },
             TyDef.F64 => {
-                return "nx_sb_f64({b},{at});";
+                return "{{char z[560];nx_sb_put({b},z,{edit self.Machine("floats", "write_double")}(NX_ADDR(z),{at}));}}";
             },
             TyDef.String => {
                 return "nx_sb_put({b},nx_str_p(&{at}),nx_str_n(&{at}));";
@@ -363,12 +363,12 @@ extend Gen {
             TyDef.Raw(e) => {
                 let each = edit self.Dropped(p, e, "a->p[i]");
                 if each.IsEmpty() {
-                    return "nx_raw_close(a->p);";
+                    return "{edit self.Machine("blocks", "close")}(NX_ADDR(a->p));";
                 }
-                return "nx_i64 i;if(!a->p)return;if(NX_RAW(a->p)->loose)for(i=a->c;i-->a->n;)if(nx_raw_has(a->p,a->c,i)){{{each}}}for(i=a->n;i-->0;){{{each}}}nx_raw_close(a->p);";
+                return "nx_i64 i;if(!a->p)return;if(NX_RAW(a->p)->loose)for(i=a->c;i-->a->n;)if({edit self.Machine("blocks", "loose")}(NX_ADDR(a->p),a->c,i)){{{each}}}for(i=a->n;i-->0;){{{each}}}{edit self.Machine("blocks", "close")}(NX_ADDR(a->p));";
             },
             TyDef.Region => {
-                return "nx_region_close(*a);";
+                return "nx_free(*a);";
             },
             // Lo suelta la función que lo hizo: solo ella sabe qué tiene dentro.
             TyDef.Future(_) => {

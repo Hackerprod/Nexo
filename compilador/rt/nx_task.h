@@ -16,6 +16,7 @@ typedef struct {
   struct nx_far* away; nx_bool sent; /* `far` es de windows.h. Con varios hilos: la hace otro (`sent`), o es de otro */
 } nx_task;
 typedef struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_bool split; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_deal;
+static void nx_task_push(nx_i64s* a, nx_i64 v) { if (a->n == a->c) NX_GROW(a->p, a->n, a->c, nx_i64); a->p[a->n++] = v; }
 static NX_LOCAL nx_deal nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen. `split`: reparte entre hilos, o es uno de ellos */
 /* Un número de tarea: su edad, de quién es (0, el hilo del programa) y su sitio. */
 #define NX_HOME_OF(id) ((id) >> 24 & 0xFF)
@@ -53,7 +54,7 @@ static nx_i64 nx_task_new_in(nx_level* v) {
   if (nx_tk.spare.n) i = nx_tk.spare.p[--nx_tk.spare.n];
   else {
     if (nx_tk.n == 0xFFFFFE) nx_panic("demasiadas tareas a la vez");
-    if (nx_tk.n == nx_tk.c) nx_tk.slots = (nx_task*)nx_array_grow(nx_tk.slots, &nx_tk.c, sizeof *nx_tk.slots);
+    if (nx_tk.n == nx_tk.c) NX_GROW(nx_tk.slots, nx_tk.n, nx_tk.c, nx_task);
     i = nx_tk.n++; memset(nx_tk.slots + i, 0, sizeof *nx_tk.slots);
     if (nx_tk.spare.c < nx_tk.n) { nx_tk.spare.p = (nx_i64*)nx_realloc(nx_tk.spare.p, nx_bytes(nx_tk.c, sizeof(nx_i64))); nx_tk.spare.c = nx_tk.c; }
   }
@@ -66,7 +67,7 @@ static void nx_task_free(nx_i64 id) {
 #ifdef NX_THREADS
   if (t->sent) { t->sent = 0; if (NX_ADD((nx_i64*)t->away, -1) == 0) nx_free(t->away); t->away = 0; }
 #endif
-  t->state = 0; t->level->alive--; nx_i64s_push(&nx_tk.spare, NX_PLACE_OF(id));
+  t->state = 0; t->level->alive--; nx_task_push(&nx_tk.spare, NX_PLACE_OF(id));
 }
 static nx_i64 nx_task_state(nx_i64 id) { nx_task* t = nx_task_slot(id); return t ? t->state : 0; }
 static nx_i64 nx_task_current(void) { return nx_tk.top ? nx_tk.top->current : 0; }
@@ -108,7 +109,7 @@ static void nx_task_alarm(nx_i64 at) {
   nx_i64 i, up; nx_alarm a; nx_level* v = nx_tk.top; nx_task* t = nx_task_slot(v->current);
   if (!t || t->alarm == at) return; /* ya está puesto */
   t->alarm = at;
-  if (v->an == v->ac) v->alarms = (nx_alarm*)nx_array_grow(v->alarms, &v->ac, sizeof *v->alarms);
+  if (v->an == v->ac) NX_GROW(v->alarms, v->an, v->ac, nx_alarm);
   a.at = at; a.id = v->current;
   for (i = v->an++; i > 0 && v->alarms[up = (i - 1) / 2].at > at; i = up) v->alarms[i] = v->alarms[up];
   v->alarms[i] = a;
@@ -132,7 +133,7 @@ static void nx_task_look(nx_i64 fd, uint8_t how, nx_i64 due) {
   nx_level* v = nx_tk.top; nx_task* t = nx_task_slot(v->current); if (!t) return;
   t->fd = fd; t->looking = how; t->due = due;
   if (t->listed) return;
-  if (v->wn == v->wc) v->watched = (nx_i64*)nx_array_grow(v->watched, &v->wc, sizeof *v->watched);
+  if (v->wn == v->wc) NX_GROW(v->watched, v->wn, v->wc, nx_i64);
   t->listed = 1; v->watched[v->wn++] = v->current;
 }
 #endif
@@ -245,7 +246,7 @@ static void nx_far_read(void) {
       f->id = nx_task_new_in(nx_tk.base); t = nx_task_slot(f->id);
       t->away = f; t->work = p->work; NX_ADD(&f->refs, 1); nx_task_wake(f->id); break;
     case NX_STOP: /* quieta, se suelta en cuanto se pueda; si está en marcha, lo verá al esperar */
-      if ((t = nx_task_slot(f->id)) != 0 && t->state == 1) { t->stop = 1; nx_i64s_push(&nx_tk.quits, f->id); }
+      if ((t = nx_task_slot(f->id)) != 0 && t->state == 1) { t->stop = 1; nx_task_push(&nx_tk.quits, f->id); }
       break;
     case NX_DONE:
       if ((t = nx_task_slot(f->receipt)) != 0) t->work = p->work; else if (p->work) p->work->drop(p->work);

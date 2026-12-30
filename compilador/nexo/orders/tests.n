@@ -800,7 +800,7 @@ pub fn Case(args: view List<String>) -> I64 with unrestricted {
                 raw.Offline();
             }
             raw.Args(6);
-            match vm.Start(vm.turn.NewWhole(Shared(Value: move p)), None) {
+            match vm.Start(vm.turn.NewWhole(Shared(Value: vm.inline.Inlined(move p))), None) {
                 Ok(_) => {},
                 Err(e) => {
                     Print(e);

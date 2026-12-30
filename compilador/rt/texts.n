@@ -1,0 +1,437 @@
+// Un `String`: UTF-8 que no cambia. Copiarlo y trocearlo comparten su búfer.
+//
+// Son tres números seguidos: dónde empieza, cuántos bytes son y en qué búfer están, o 0 si son de otro (un literal). Hasta 23 bytes van dentro del
+// propio valor, en el sitio de los tres, con ceros en lo que sobra: el último byte dice cuántos hay, con su bit alto a uno. Ningún puntero de un
+// programa lo tiene, así que basta mirar si el tercero, como número con signo, es negativo.
+//
+// Un búfer lleva delante cuántos textos lo tienen, cuántos bytes hay escritos y cuántos caben.
+use std.math;
+use std.raw;
+use std.raw.{At, GetI64, GetU64, GetU8, PutI64, PutU64, PutU8};
+
+const start: I64 = comptime 0;
+const count: I64 = comptime 8;
+const buffer: I64 = comptime 16;
+
+const holders: I64 = comptime 0;
+const used: I64 = comptime 8;
+const fits: I64 = comptime 16;
+const data: I64 = comptime 24;
+
+const short: I64 = comptime 23;
+const most: I64 = comptime 9223372036854775807;
+
+pub fn Inside(s: view I64) -> Bool with unrestricted {
+    return GetI64(s, buffer) < 0;
+}
+
+pub fn Length(s: view I64) -> I64 with unrestricted {
+    let b = GetU64(s, buffer);
+    return if b >= 9223372036854775808 then I64(b.ShiftRight(56).BitAnd(127)) else GetI64(s, count);
+}
+
+// Dónde están sus bytes.
+pub fn Data(s: view I64) -> I64 with unrestricted {
+    return if GetI64(s, buffer) < 0 then s else GetI64(s, start);
+}
+
+fn Four(p: view I64, off: view I64) -> U64 {
+    return U64(raw.GetU32(p, off));
+}
+
+// De 0 a 8 bytes como un número, sin leer ninguno más.
+fn Few(p: view I64, n: view I64) -> U64 {
+    if n >= 4 {
+        return if n == 8 then GetU64(p, 0) else Four(p, 0).BitOr(raw.Up(Four(p, n.WrappingSub(4)), n.WrappingMul(8).WrappingSub(32)));
+    }
+    if n == 0 {
+        return 0;
+    }
+    let half = I64(n.WrappingU64().ShiftRight(1));
+    let last = n.WrappingSub(1);
+    return U64(GetU8(p, 0)).BitOr(raw.Up(U64(GetU8(p, half)), half.WrappingMul(8))).BitOr(raw.Up(U64(GetU8(p, last)), last.WrappingMul(8)));
+}
+
+fn Three(out: view I64, a: view U64, b: view U64, c: view U64) {
+    PutU64(out, 0, a);
+    PutU64(out, 8, b);
+    PutU64(out, 16, c);
+}
+
+// El último byte, el que dice cuántos hay.
+fn Tag(n: view I64) -> U64 {
+    return n.WrappingU64().BitOr(128).ShiftLeft(56);
+}
+
+// Hasta 23 bytes, dentro del valor.
+pub fn Small(out: view I64, p: view I64, n: view I64) with unrestricted {
+    if n <= 8 {
+        Three(out, Few(p, n), 0, Tag(n));
+        return;
+    }
+    let last = GetU64(p, n.WrappingSub(8));
+    if n <= 16 {
+        Three(out, GetU64(p, 0), raw.Down(last, 128.WrappingSub(n.WrappingMul(8))), Tag(n));
+        return;
+    }
+    Three(out, GetU64(p, 0), GetU64(p, 8), raw.Down(last, 192.WrappingSub(n.WrappingMul(8))).BitOr(Tag(n)));
+}
+
+fn Keeps(first: view I64) -> List<U64> {
+    var out: List<U64> = [];
+    for n in 0..<24 {
+        let bytes = if n < first then 0 else if n > first + 8 then 8 else n - first;
+        edit out.Push(if bytes == 0 then 0 else U64(18446744073709551615).ShiftRight(64 - bytes * 8));
+    }
+    return out;
+}
+
+const keepsA: List<U64> = comptime Keeps(0);
+const keepsB: List<U64> = comptime Keeps(8);
+const keepsC: List<U64> = comptime Keeps(16);
+
+// Lo mismo cuando se pueden leer 24 bytes desde `p`: se leen todos y se borran los que sobran, sin mirar cuántos son. Cuántos son cambia de un trozo a
+// otro, y no se puede acertar.
+fn SmallWide(out: view I64, p: view I64, n: view I64) {
+    Three(out, GetU64(p, 0).BitAnd(keepsA[n]), GetU64(p, 8).BitAnd(keepsB[n]), GetU64(p, 16).BitAnd(keepsC[n]).BitOr(Tag(n)));
+}
+
+// ---- El búfer ----
+
+pub fn Buffer(size: view I64) -> I64 with unrestricted {
+    let b = raw.New(if size < 0 or size > most - data then most else size + data);
+    PutI64(b, holders, 1);
+    PutI64(b, used, 0);
+    PutI64(b, fits, size);
+    return b;
+}
+
+pub fn New(out: view I64, p: view I64, n: view I64) with unrestricted {
+    if n <= short {
+        Small(out, p, n);
+        return;
+    }
+    let b = Buffer(n);
+    raw.Copy(At(b, data), p, n);
+    PutI64(b, used, n);
+    PutI64(out, start, At(b, data));
+    PutI64(out, count, n);
+    PutI64(out, buffer, b);
+}
+
+pub fn Copy(out: view I64, s: view I64) with unrestricted {
+    let b = GetI64(s, buffer);
+    if b > 0 {
+        raw.Share(b);
+    }
+    Three(out, GetU64(s, 0), GetU64(s, 8), GetU64(s, 16));
+}
+
+pub fn Close(s: view I64) with unrestricted {
+    let b = GetI64(s, buffer);
+    if b > 0 and raw.Unshare(b) {
+        raw.Free(b);
+    }
+}
+
+// Un trozo corto se copia: así no retiene el texto del que sale, ni hay que contar que lo mira.
+pub fn Slice(out: view I64, s: view I64, from: view I64, n: view I64) with unrestricted {
+    if n <= short {
+        let p = At(Data(s), from);
+        if from <= Length(s).WrappingSub(24) {
+            SmallWide(out, p, n);
+        } else {
+            Small(out, p, n);
+        }
+        return;
+    }
+    let b = GetI64(s, buffer);
+    if b > 0 {
+        raw.Share(b);
+    }
+    PutI64(out, start, At(GetI64(s, start), from));
+    PutI64(out, count, n);
+    PutI64(out, buffer, b);
+}
+
+pub fn Same(a: view I64, b: view I64) -> Bool with unrestricted {
+    if Inside(a) and Inside(b) {
+        return GetU64(a, 0).BitXor(GetU64(b, 0)).BitOr(GetU64(a, 8).BitXor(GetU64(b, 8))).BitOr(GetU64(a, 16).BitXor(GetU64(b, 16))) == 0;
+    }
+    let n = Length(a);
+    if n != Length(b) {
+        return false;
+    }
+    let p = Data(a);
+    let q = Data(b);
+    if n <= 8 {
+        return Few(p, n) == Few(q, n);
+    }
+    return p == q or raw.Compare(p, q, n) == 0;
+}
+
+// Menos de 0, 0 o más: byte a byte, y si uno acaba antes, ese va delante.
+pub fn Order(a: view I64, b: view I64) -> I64 with unrestricted {
+    let x = Length(a);
+    let y = Length(b);
+    let side = raw.Compare(Data(a), Data(b), if x < y then x else y);
+    if side != 0 {
+        return side;
+    }
+    return if x < y then -1 else if x > y then 1 else 0;
+}
+
+// ¿Acaba este texto donde acaba lo escrito en su búfer, y sobra sitio para `n` más? Entonces se escribe detrás, sin que nadie lo vea.
+pub fn Last(s: view I64, n: view I64) -> Bool with unrestricted {
+    let b = GetI64(s, buffer);
+    return b > 0 and At(GetI64(s, start), GetI64(s, count)) == At(b, data.WrappingAdd(GetI64(b, used))) and raw.Unused(b) >= n;
+}
+
+// Varios seguidos, uno detrás de otro: `parts` es dónde está cada uno, y `desk`, 48 bytes para ir juntándolos. Añadir así al final de un texto
+// recién hecho no lo recopia.
+pub fn Join(out: view I64, desk: view I64, many: view I64, parts: view I64) with unrestricted {
+    var total = 0;
+    for i in 0..<many {
+        total = total.SaturatingAdd(Length(GetI64(parts, i * 8)));
+    }
+    if total <= short {
+        // Los que van dentro de su valor, casi todos, se copian enteros de una vez: lo que sobra lo tapa el siguiente.
+        var to = desk;
+        for i in 0..<many {
+            let s = GetI64(parts, i * 8);
+            let n = Length(s);
+            if Inside(s) {
+                Three(to, GetU64(s, 0), GetU64(s, 8), GetU64(s, 16));
+            } else {
+                raw.Copy(to, GetI64(s, start), n);
+            }
+            to = At(to, n);
+        }
+        SmallWide(out, desk, total);
+        return;
+    }
+    let first = GetI64(parts, 0);
+    let had = Length(first);
+    let grows = Last(first, total - had);
+    let old = GetI64(first, buffer);
+    let b = if grows then old else Buffer(if old != 0 then total.SaturatingMul(2) else total);
+    var at = if grows then GetI64(b, used) else 0;
+    if grows {
+        raw.Share(b);
+    }
+    let from = if grows then GetI64(first, start) else At(b, data);
+    PutI64(b, used, if grows then at + (total - had) else total);
+    for i in (if grows then 1 else 0)..<many {
+        let s = GetI64(parts, i * 8);
+        let n = Length(s);
+        raw.Copy(At(b, data + at), Data(s), n);
+        at += n;
+    }
+    PutI64(out, start, from);
+    PutI64(out, count, total);
+    PutI64(out, buffer, b);
+}
+
+// Pasa a tener su propio búfer, con sitio para `size`.
+fn Moved(s: view I64, size: view I64) -> I64 {
+    let n = Length(s);
+    let b = Buffer(size);
+    raw.Copy(At(b, data), Data(s), n);
+    PutI64(b, used, n);
+    Close(s);
+    PutI64(s, start, At(b, data));
+    PutI64(s, count, n);
+    PutI64(s, buffer, b);
+    return b;
+}
+
+fn AddMore(s: view I64, p: view I64, n: view I64) {
+    let had = Length(s);
+    if had == 0 {
+        Close(s);
+        New(s, p, n);
+        return;
+    }
+    let total = had.SaturatingAdd(n);
+    if total <= short {
+        if not Inside(s) {
+            let from = GetI64(s, start);
+            Close(s);
+            Small(s, from, had);
+        }
+        raw.Copy(At(s, had), p, n);
+        PutU8(s, short, (total + 128).WrappingU8());
+        return;
+    }
+    let b = Moved(s, if GetI64(s, buffer) != 0 then total.SaturatingMul(2) else total);
+    raw.Copy(At(b, data + had), p, n);
+    PutI64(b, used, total);
+    PutI64(s, count, total);
+}
+
+// Pone `n` bytes al final. En un bucle no recopia: se aprovecha el sitio que le sobra al valor o al búfer. Los bytes no son los de `s`.
+pub fn Add(s: view I64, p: view I64, n: view I64) with unrestricted {
+    if Last(s, n) {
+        let b = GetI64(s, buffer);
+        let at = GetI64(b, used);
+        raw.Copy(At(b, data.WrappingAdd(at)), p, n);
+        PutI64(b, used, at.WrappingAdd(n));
+        PutI64(s, count, GetI64(s, count).WrappingAdd(n));
+        return;
+    }
+    AddMore(s, p, n);
+}
+
+pub fn Append(s: view I64, other: view I64) with unrestricted {
+    let n = Length(other);
+    let b = GetI64(other, buffer);
+    // Añadir a uno vacío es quedarse con el otro, si es todo lo que hay en su búfer y no le sobra mucho sitio: un trozo retendría el resto.
+    if b > 0 and n > short and Length(s) == 0 and n == GetI64(b, used) and GetI64(b, fits) / 2 <= n + 32 and not Last(s, n) {
+        Close(s);
+        Copy(s, other);
+        return;
+    }
+    if n > 0 {
+        Add(s, Data(other), n);
+    }
+}
+
+// Sitio para `n` bytes más, si no lo hay ya.
+pub fn Room(s: view I64, n: view I64) with unrestricted {
+    let total = Length(s).SaturatingAdd(n);
+    if n <= 0 or total <= short or Last(s, n) {
+        return;
+    }
+    Done(Moved(s, total));
+}
+
+fn Done(_: view I64) {}
+
+// ---- Lo que construye un texto poco a poco: su búfer, o 0 si aún no hay, y si en vez de eso va directo a la salida ----
+
+const direct: I64 = comptime 8;
+
+// Sitio para `n` bytes más, y dónde está.
+fn Next(s: view I64, n: view I64) -> I64 {
+    var b = GetI64(s, 0);
+    if b == 0 {
+        b = Buffer(if n < 64 then 64 else n);
+        PutI64(s, 0, b);
+    }
+    let at = GetI64(b, used);
+    let size = GetI64(b, fits);
+    if size.WrappingSub(at) < n {
+        let least = at.SaturatingAdd(n);
+        let twice = size.SaturatingMul(2);
+        let more = if twice > least then twice else least;
+        b = raw.Grow(b, more.SaturatingAdd(data));
+        PutI64(b, fits, more);
+        PutI64(s, 0, b);
+    }
+    PutI64(b, used, at.WrappingAdd(n));
+    return At(b, data.WrappingAdd(at));
+}
+
+pub fn Put(s: view I64, p: view I64, n: view I64) with unrestricted {
+    if GetU8(s, direct) != 0 {
+        raw.Out(p, n);
+        return;
+    }
+    if n > 0 {
+        raw.Copy(Next(s, n), p, n);
+    }
+}
+
+pub fn Take(out: view I64, s: view I64) with unrestricted {
+    let b = GetI64(s, 0);
+    PutI64(s, 0, 0);
+    if b == 0 {
+        Three(out, 0, 0, Tag(0));
+        return;
+    }
+    let n = GetI64(b, used);
+    if n <= short {
+        Small(out, At(b, data), n);
+        raw.Free(b);
+        return;
+    }
+    PutI64(out, start, At(b, data));
+    PutI64(out, count, n);
+    PutI64(out, buffer, b);
+}
+
+// ---- Un entero ----
+
+// Sus cifras, que acaban en `end`. Da cuántas son: 20 como mucho.
+pub fn Digits(end: view I64, x: view U64) -> I64 with unrestricted {
+    var n = 0;
+    var left = x;
+    while left >= 100 {
+        let two = left % 100;
+        left /= 100;
+        n = n.WrappingAdd(2);
+        PutU8(end, 0.WrappingSub(n), (two / 10 + 48).WrappingU8());
+        PutU8(end, 1.WrappingSub(n), (two % 10 + 48).WrappingU8());
+    }
+    if left >= 10 {
+        n = n.WrappingAdd(1);
+        PutU8(end, 0.WrappingSub(n), (left % 10 + 48).WrappingU8());
+        left /= 10;
+    }
+    n = n.WrappingAdd(1);
+    PutU8(end, 0.WrappingSub(n), (left + 48).WrappingU8());
+    return n;
+}
+
+pub fn Signed(end: view I64, x: view I64) -> I64 with unrestricted {
+    if x >= 0 {
+        return Digits(end, x.WrappingU64());
+    }
+    let n = Digits(end, U64(0).WrappingSub(x.WrappingU64())).WrappingAdd(1);
+    PutU8(end, 0.WrappingSub(n), 45);
+    return n;
+}
+
+// ---- El número con el que un mapa busca una clave (fórmula en ARQUITECTURA.md) ----
+
+const by: U64 = comptime 11400714819323198485;
+
+// Las dos mitades del producto, mezcladas.
+fn Fold(a: view U64, b: view U64) -> U64 {
+    return math.MulHigh(a, b).BitXor(a.WrappingMul(b));
+}
+
+// Un trozo de 16 bytes. Lo que lleva `h` entra en los dos lados: si no, quien eligiera el segundo podría hacerlo cero y borrar todo lo demás.
+fn Chunk(h: view U64, a: view U64, b: view U64) -> U64 {
+    return Fold(h.BitXor(a), b.BitXor(by).BitXor(h.ShiftLeft(32).BitOr(h.ShiftRight(32))));
+}
+
+pub fn HashWord(h: view U64, x: view U64) -> U64 with unrestricted {
+    return Fold(h.BitXor(x), by);
+}
+
+// De 16 en 16 bytes; lo que falte del último trozo son ceros.
+pub fn HashBytes(h: view U64, at: view I64, n: view I64) -> U64 with unrestricted {
+    var now = h.BitXor(n.WrappingU64().WrappingMul(by));
+    var p = at;
+    var left = n;
+    while left > 16 {
+        now = Chunk(now, GetU64(p, 0), GetU64(p, 8));
+        p = At(p, 16);
+        left = left.WrappingSub(16);
+    }
+    if left <= 8 {
+        return Chunk(now, Few(p, left), 0);
+    }
+    return Chunk(now, GetU64(p, 0), raw.Down(GetU64(p, left.WrappingSub(8)), 128.WrappingSub(left.WrappingMul(8))));
+}
+
+pub fn HashText(h: view U64, s: view I64) -> U64 with unrestricted {
+    if not Inside(s) {
+        return HashBytes(h, GetI64(s, start), GetI64(s, count));
+    }
+    // Los del propio valor ya acaban en ceros.
+    let n = Length(s);
+    let now = Chunk(h.BitXor(n.WrappingU64().WrappingMul(by)), GetU64(s, 0), GetU64(s, 8));
+    return if n > 16 then Chunk(now, GetU64(s, 16).BitAnd(72057594037927935), 0) else now;
+}

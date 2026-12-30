@@ -3,6 +3,7 @@
 pub mod alive;
 pub mod empty;
 pub mod flat;
+pub mod inline;
 pub mod keep;
 pub mod run;
 pub mod shape;
@@ -116,6 +117,12 @@ pub enum Op {
     Static(I32, I32),
     // Un bloque de `std.mem`: qué se hace con él.
     Block(I32, I32, I32),
+    // Lo que más se hace con él, sin llamar si es en el final y no hay sueltos. Dónde está su dirección, qué sitio, el valor y cuánto ocupa.
+    Init(I32, I32, I32, I64),
+    // A dónde va el valor, la dirección, qué sitio y cuánto ocupa.
+    Grab(I32, I32, I32, I64),
+    // ¿Hay valor de uno a otro?
+    Span(I32, I32, I32),
     Finish(I32, I32, I32, I32),
     // Un `Shared` o un `Common` nuevo: el valor, cuánto ocupa y dónde va.
     Common(I32, I32, I32, I32),
@@ -140,6 +147,7 @@ pub enum Op {
     Same(I32, I32, I32, I32),
     Order(I32, I32, I32, I32),
     Hash(I32, I32, I32),
+    Veil(I32, I32, I32),
     Show(I32, I32, I32),
     // Los sitios con las direcciones de las partes, seguidos: el primero y cuántos.
     Join(I32, I32, I32),
@@ -212,6 +220,8 @@ pub struct Code {
     pub Names: List<String>;
     // El número de `raw_spot`.
     pub Spot: I64;
+    // Y los de `raw_init`, `raw_take` y `raw_span`.
+    pub Leaves: List<I64>;
     // A quién llama el runtime para soltar el trabajo de una función `async`.
     pub Late: I64;
     // De cada función, dónde empieza cada instrucción de la IR, y al final, dónde acaba.

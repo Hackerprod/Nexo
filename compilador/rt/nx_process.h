@@ -112,7 +112,7 @@ static inline wchar_t *nx_command_line(const nx_u8s *words) {
     return out;
 }
 /* Las variables de este programa con las de `vars` en su sitio, o NULL si no cambia ninguna. */
-static inline wchar_t *nx_block(const nx_u8s *vars) {
+static inline wchar_t *nx_env_block(const nx_u8s *vars) {
     if (!vars->n) return NULL;
     wchar_t *now = GetEnvironmentStringsW();
     if (!now) return NULL;
@@ -165,7 +165,7 @@ static inline int64_t nx_process_begin(NxProcess *p, const nx_u8s *words, const 
         info.StartupInfo.hStdOutput = give[1];
         info.StartupInfo.hStdError = give[2];
         info.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)nx_alloc(size);
-        wchar_t *line = nx_command_line(words), *block = nx_block(vars), *folder = dir->n ? nx_wide((const char *)dir->p, dir->n, 0) : NULL;
+        wchar_t *line = nx_command_line(words), *block = nx_env_block(vars), *folder = dir->n ? nx_wide((const char *)dir->p, dir->n, 0) : NULL;
         bool list = InitializeProcThreadAttributeList(info.lpAttributeList, 1, 0, &size);
         good = list && UpdateProcThreadAttribute(info.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, give, sizeof give, NULL, NULL)
             && CreateProcessW(NULL, line, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT, block, folder, &info.StartupInfo, &made);

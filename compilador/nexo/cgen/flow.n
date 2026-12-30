@@ -794,7 +794,7 @@ pub fn SteadyTexts(p: view Program, plan: view Option<Shared<hot.Plan>>) -> List
                 }
                 match x {
                     // Solo leen.
-                    Inst.Copy(_, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) => {},
+                    Inst.Copy(_, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Veil(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) => {},
                     Inst.Call(_, g, args) => {
                         for i in 0..<args.Len() {
                             match args[i] {

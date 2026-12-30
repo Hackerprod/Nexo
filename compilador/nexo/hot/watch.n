@@ -9,6 +9,7 @@ use package.ir.Program;
 use package.load;
 use package.vm.alive;
 use package.vm.alive.No;
+use package.vm.inline;
 use package.vm.run;
 use package.vm.turn.Hot;
 use std.console;
@@ -209,7 +210,7 @@ extend Watcher {
                 value: false;
             }
         };
-        let next = hot.Merge(self.unit, new, here);
+        let next = hot.Merge(self.unit, if here then inline.Inlined(new) else new, here);
         let names = Listed(next.Names);
         let put = edit self.Put(next);
         match put {

@@ -224,7 +224,8 @@ pub fn Apply(c: edit Checker, f: view I64) with no_io {
                 l = x;
                 args = [p, q];
             },
-            Inst.Hash(x, p) => {
+            // Quien escribe su propio `Hash` responde de él: ahí el velo no entra.
+            Inst.Hash(x, p) or Inst.Veil(x, p) => {
                 h = Hook.Hash;
                 l = x;
                 args = [p];

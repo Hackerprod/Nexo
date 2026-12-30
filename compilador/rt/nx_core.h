@@ -19,6 +19,7 @@
 #define NOMINMAX
 #endif
 #define _CRT_SECURE_NO_WARNINGS
+#define _CRT_RAND_S
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
@@ -244,7 +245,7 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #define NX_LOCAL
 #define NX_ADD(p, n) (*(p) += (n))
 #define NX_READ(p) (*(p))
-#define NX_SWAP_IF(p, old, new) (*(p) = (new), 1)
+#define NX_SWAP_IF(p, old, new) ((void)(old), *(p) = (new), 1)
 #define NX_PEEK(p) (*(p))
 #define NX_PUT(p, x) (*(p) = (x))
 #define nx_gate_close() ((void)0)
@@ -669,341 +670,6 @@ static size_t nx_bytes(nx_i64 n, size_t each) {
   return (size_t)n * each;
 }
 
-/* ---- String: UTF-8 inmutable. Copiar y trocear comparten el búfer ---- */
-/* Cuentas de lo que tienen varios a la vez. Con varios hilos son atómicas todas, en todo el programa: así
-   ninguna se toca de las dos formas. Lo que cuesta lo mide `medidas/contador.sh`. */
-#if defined(NX_ATOMIC) && defined(_MSC_VER) && !defined(__clang__)
-#define NX_HOLD(rc) ((void)NX_ADD(&(rc), 1))
-#define NX_LEAVE(rc) (NX_ADD(&(rc), -1) == 0)
-#define NX_ALONE(rc) (NX_READ(&(rc)) == 1)
-#elif defined(NX_ATOMIC)
-#define NX_HOLD(rc) ((void)__atomic_fetch_add(&(rc), 1, __ATOMIC_RELAXED))
-#define NX_LEAVE(rc) (__atomic_sub_fetch(&(rc), 1, __ATOMIC_ACQ_REL) == 0)
-#define NX_ALONE(rc) (__atomic_load_n(&(rc), __ATOMIC_ACQUIRE) == 1)
-#else
-#define NX_HOLD(rc) ((void)(rc)++)
-#define NX_LEAVE(rc) (--(rc) == 0)
-#define NX_ALONE(rc) ((rc) == 1)
-#endif
-typedef struct { nx_i64 rc, used, cap; char data[1]; } nx_strbuf;
-/* ¿Se puede escribir en el sitio que le sobra? Con varios hilos, solo si no lo tiene nadie más: otro podría estar
-   escribiendo detrás del mismo texto. */
-#ifdef NX_ATOMIC
-#define NX_SPARE(b) (NX_ALONE((b)->rc) ? (b)->cap - (b)->used : 0)
-#else
-#define NX_SPARE(b) ((b)->cap - (b)->used)
-#endif
-/* Hasta 23 bytes van dentro del propio valor, en el sitio de `p`, `n` y casi todo `b`, y lo que sobra a cero. El último byte,
-   el más alto de `b`, dice cuántos hay con su bit alto a uno: ningún puntero de un programa lo tiene, así que basta mirar si
-   `b`, como número con signo, es negativo. Con `b` a 0 el texto es de otro (un literal) o está vacío.
-   Nadie fuera de aquí mira `p` y `n`: se leen con nx_str_p y nx_str_n. */
-typedef struct { const char* p; nx_i64 n; nx_strbuf* b; } nx_str;
-typedef struct { nx_u64 w[3]; } nx_str_words;
-#define NX_SHORT 23
-_Static_assert(sizeof(nx_str) == 24 && sizeof(nx_str_words) == 24, "un texto corto no cabe en su sitio");
-#define NX_STR(s) { s, (nx_i64)sizeof(s) - 1, 0 }
-NX_INLINE nx_bool nx_str_in(const nx_str* s) { return (intptr_t)s->b < 0; }
-NX_INLINE nx_strbuf* nx_str_buf(const nx_str* s) { return nx_str_in(s) ? 0 : s->b; }
-NX_INLINE const char* nx_str_p(const nx_str* s) { return nx_str_in(s) ? (const char*)s : s->p; }
-NX_INLINE nx_i64 nx_str_n(const nx_str* s) { return nx_str_in(s) ? (nx_i64)((nx_u64)(intptr_t)s->b >> 56 & 127) : s->n; }
-NX_INLINE nx_u64 nx_load8(const void* p) { nx_u64 v; memcpy(&v, p, 8); return v; }
-NX_INLINE uint32_t nx_load4(const void* p) { uint32_t v; memcpy(&v, p, 4); return v; }
-/* De 0 a 8 bytes como un número, sin leer ninguno más. */
-NX_INLINE nx_u64 nx_load_few(const char* p, nx_i64 n) {
-  const uint8_t* u = (const uint8_t*)p;
-  if (n >= 4) return n == 8 ? nx_load8(p) : nx_load4(p) | (nx_u64)nx_load4(p + n - 4) << (8 * (n - 4));
-  return n ? u[0] | (nx_u64)u[n >> 1] << (8 * (n >> 1)) | (nx_u64)u[n - 1] << (8 * (n - 1)) : 0;
-}
-NX_INLINE nx_str nx_str_short(const char* p, nx_i64 n) { /* n <= NX_SHORT */
-  nx_str r; nx_str_words w;
-  if (n <= 8) { w.w[0] = nx_load_few(p, n); w.w[1] = w.w[2] = 0; }
-  else if (n <= 16) { w.w[0] = nx_load8(p); w.w[1] = nx_load8(p + n - 8) >> (8 * (16 - n)); w.w[2] = 0; }
-  else { w.w[0] = nx_load8(p); w.w[1] = nx_load8(p + 8); w.w[2] = nx_load8(p + n - 8) >> (8 * (24 - n)); }
-  w.w[2] |= (nx_u64)(128 | n) << 56;
-  memcpy(&r, &w, sizeof r); return r;
-}
-/* Lo mismo cuando se pueden leer 24 bytes desde `p`: se leen todos y se borran los que sobran, sin mirar cuántos son. Cuántos son cambia de un
-   trozo a otro, y no se puede acertar. */
-NX_INLINE nx_str nx_str_short_in(const char* p, nx_i64 n) {
-  static const uint8_t keep[48] = {255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255};
-  nx_str r; nx_str_words w; const uint8_t* m = keep + 24 - n;
-  w.w[0] = nx_load8(p) & nx_load8(m); w.w[1] = nx_load8(p + 8) & nx_load8(m + 8);
-  w.w[2] = (nx_load8(p + 16) & nx_load8(m + 16)) | (nx_u64)(128 | n) << 56;
-  memcpy(&r, &w, sizeof r); return r;
-}
-static nx_strbuf* nx_strbuf_new(nx_i64 cap) {
-  nx_strbuf* b = (nx_strbuf*)nx_alloc(offsetof(nx_strbuf, data) + nx_bytes(cap, 1));
-  b->rc = 1; b->used = 0; b->cap = cap; return b;
-}
-static nx_str nx_str_lit(const char* s) { nx_str r; r.p = s; r.n = (nx_i64)strlen(s); r.b = 0; return r; }
-static nx_str nx_str_new(const char* p, nx_i64 n) {
-  nx_str r;
-  if (n <= NX_SHORT) return nx_str_short(p, n);
-  r.n = n; r.b = nx_strbuf_new(n); memcpy(r.b->data, p, (size_t)n); r.b->used = n; r.p = r.b->data;
-  return r;
-}
-NX_INLINE nx_str nx_str_copy(const nx_str* s) { if ((intptr_t)s->b > 0) NX_HOLD(s->b->rc); return *s; }
-NX_INLINE void nx_str_drop(nx_str* s) { if ((intptr_t)s->b > 0 && NX_LEAVE(s->b->rc)) nx_free(s->b); }
-/* Un trozo corto se copia: así no retiene el texto del que sale, ni hay que contar que lo mira. */
-NX_INLINE nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) {
-  nx_str r;
-  if (len <= NX_SHORT) return from <= nx_str_n(s) - 24 ? nx_str_short_in(nx_str_p(s) + from, len) : nx_str_short(nx_str_p(s) + from, len);
-  r.p = s->p + from; r.n = len; r.b = s->b; if (r.b) NX_HOLD(r.b->rc); return r;
-}
-static char* nx_str_cz(const nx_str* s) { nx_i64 n = nx_str_n(s); char* z = (char*)nx_alloc((size_t)n + 1); memcpy(z, nx_str_p(s), (size_t)n); z[n] = 0; return z; }
-NX_INLINE nx_bool nx_str_eq(const nx_str* a, const nx_str* b) {
-  const char *p, *q; nx_i64 n;
-  if (nx_str_in(a) && nx_str_in(b)) return !(((nx_u64)(uintptr_t)a->p ^ (nx_u64)(uintptr_t)b->p) | (nx_u64)(a->n ^ b->n) | ((nx_u64)(uintptr_t)a->b ^ (nx_u64)(uintptr_t)b->b));
-  n = nx_str_n(a); if (n != nx_str_n(b)) return 0;
-  p = nx_str_p(a); q = nx_str_p(b);
-  if (n <= 8) return nx_load_few(p, n) == nx_load_few(q, n);
-  return p == q || memcmp(p, q, (size_t)n) == 0;
-}
-static int nx_str_cmp(const nx_str* a, const nx_str* b) {
-  nx_i64 x = nx_str_n(a), y = nx_str_n(b), n = x < y ? x : y; int c = n ? memcmp(nx_str_p(a), nx_str_p(b), (size_t)n) : 0;
-  return c ? (c < 0 ? -1 : 1) : x < y ? -1 : x > y;
-}
-/* ¿Acaba este texto donde acaba lo escrito en su búfer? Entonces, si sobra sitio, se escribe detrás sin que nadie lo vea. */
-NX_INLINE nx_bool nx_str_last(const nx_str* s, nx_i64 more) {
-  nx_strbuf* b = s->b; return (intptr_t)b > 0 && s->p + s->n == b->data + b->used && NX_SPARE(b) >= more;
-}
-/* Añadir al final de un texto recién construido es amortizado O(1). */
-static nx_str nx_str_concat(int count, const nx_str* const* s) {
-  nx_i64 total = 0, first = nx_str_n(s[0]); int i; nx_str r; nx_strbuf* b; char* to;
-  for (i = 0; i < count; i++) { nx_i64 n = nx_str_n(s[i]); if (n > INT64_MAX - total) nx_oom(); total += n; }
-  if (total <= NX_SHORT) {
-    /* Los que van dentro de su valor, casi todos, se copian enteros de una vez: lo que sobra lo tapa el siguiente. */
-    char all[2 * sizeof(nx_str)]; to = all;
-    for (i = 0; i < count; i++) {
-      nx_i64 n = nx_str_n(s[i]), k; const char* p;
-      if (nx_str_in(s[i])) memcpy(to, s[i], sizeof(nx_str)); else for (p = s[i]->p, k = 0; k < n; k++) to[k] = p[k];
-      to += n;
-    }
-    return nx_str_short(all, total);
-  }
-  if (nx_str_last(s[0], total - first)) {
-    b = s[0]->b; NX_HOLD(b->rc); r.p = s[0]->p; to = b->data + b->used; b->used += total - first; i = 1;
-  } else {
-    b = nx_strbuf_new(s[0]->b ? (total < INT64_MAX / 2 ? total * 2 : total) : total); b->used = total; r.p = to = b->data; i = 0;
-  }
-  for (; i < count; i++) { nx_i64 n = nx_str_n(s[i]); if (n) { memcpy(to, nx_str_p(s[i]), (size_t)n); to += n; } }
-  r.n = total; r.b = b; return r;
-}
-
-/* Constructor de texto: `nx_sb b = {0};` … `nx_sb_done(&b)`. Con `out`, lo que se le pone va
-   directo a la salida: imprimir un valor no reserva memoria. */
-typedef struct { nx_strbuf* b; nx_bool out; } nx_sb;
-static char* nx_sb_room(nx_sb* s, nx_i64 n) {
-  nx_i64 used, cap;
-  if (!s->b) s->b = nx_strbuf_new(n < 64 ? 64 : n);
-  used = s->b->used; cap = s->b->cap;
-  if (cap - used < n) {
-    if (n > INT64_MAX / 4 || cap > INT64_MAX / 4) nx_oom();
-    cap = cap * 2 > used + n ? cap * 2 : used + n;
-    s->b = (nx_strbuf*)nx_realloc(s->b, offsetof(nx_strbuf, data) + nx_bytes(cap, 1)); s->b->cap = cap;
-  }
-  return s->b->data + used;
-}
-static void nx_sb_put(nx_sb* s, const char* p, nx_i64 n) { if (s->out) nx_out_bytes(p, n); else if (n) { memcpy(nx_sb_room(s, n), p, (size_t)n); s->b->used += n; } }
-static void nx_sb_char(nx_sb* s, char c) { if (s->out) { nx_out_bytes(&c, 1); return; } *nx_sb_room(s, 1) = c; s->b->used++; }
-static void nx_sb_cstr(nx_sb* s, const char* p) { nx_sb_put(s, p, (nx_i64)strlen(p)); }
-static nx_str nx_sb_done(nx_sb* s) {
-  nx_str r; nx_strbuf* b = s->b; s->b = 0;
-  if (!b) return nx_str_short("", 0);
-  if (b->used <= NX_SHORT) { r = nx_str_short(b->data, b->used); nx_free(b); return r; }
-  r.p = b->data; r.n = b->used; r.b = b; return r;
-}
-#define NX_LINE (&(nx_sb){0, 1})
-static NX_NORETURN NX_COLD void nx_fail_str(nx_u64 at, const nx_str* s) { nx_fail(at, nx_str_cz(s)); }
-
-/* ---- List<T>: { T* p; nx_i64 n, c; } ---- */
-static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
-  if (*c > INT64_MAX / 2) nx_oom();
-  /* La primera vez, lo que de todas formas da `malloc`. */
-  *c = *c < 4 ? each < 8 ? 32 / (nx_i64)each : 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
-}
-/* Sitio para `extra` más: el justo si la lista es nueva. */
-static void* nx_array_room(void* p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
-  if (n > INT64_MAX / 4 || extra > INT64_MAX / 4) nx_oom();
-  *c = n + extra > *c * 2 ? n + extra : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
-}
-/* Lo mismo antes de un bucle que va a añadir `extra`. Si no se puede, la lista queda como estaba y el bucle la hará crecer poco a poco:
-   puede que falle por otra cosa mucho antes de necesitar tanto. Tampoco se piden de golpe más de NX_AHEAD bytes. */
-#define NX_AHEAD ((nx_u64)1 << 30)
-static nx_bool nx_array_ahead(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
-  nx_i64 to = n + extra > *c * 2 ? n + extra : *c * 2; void* q;
-  if (n > INT64_MAX / 4 || (nx_u64)to > (nx_u64)PTRDIFF_MAX / each) return 0;
-  q = nx_get_more(*p, (size_t)to * each); if (!q) return 0;
-  NX_COUNT(); *p = q; *c = to; return 1;
-}
-
-/* `List.TryReserve`: con el crecimiento de siempre o, si no lo hay, lo justo. Si no se puede, la lista queda como estaba. Lo que el
-   sistema no da no cuenta como reserva: no ha dado nada. */
-static nx_bool nx_array_try(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
-  void* q;
-  if (extra > INT64_MAX / 4) return 0;
-  if (nx_array_ahead(p, c, n, extra, each)) return 1;
-  if (n > INT64_MAX / 4 || (nx_u64)(n + extra) > (nx_u64)PTRDIFF_MAX / each) return 0;
-  q = nx_get_more(*p, (size_t)(n + extra) * each); if (!q) return 0;
-  NX_COUNT(); *p = q; *c = n + extra; return 1;
-}
-
-/* Añade `extra` elementos con todos los bits a cero. Una lista sin estrenar los pide así: de mucha memoria, el sistema la da ya a cero. */
-static nx_bool nx_array_zeros(void** p, nx_i64* c, nx_i64* n, nx_i64 extra, size_t each) {
-  if (!*c && extra > 0 && (nx_u64)extra <= (nx_u64)PTRDIFF_MAX / each) {
-    void* q = nx_get_zero((size_t)extra * each); if (!q) return 0;
-    NX_COUNT(); *p = q; *c = *n = extra; return 1;
-  }
-  if (extra > *c - *n && !nx_array_ahead(p, c, *n, extra, each)) return 0;
-  memset((char*)*p + (size_t)*n * each, 0, (size_t)extra * each); *n += extra; return 1;
-}
-
-/* ---- Regiones: un bloque de tamaño fijo que se reparte hacia delante ---- */
-typedef struct { nx_u64 cap, used; char data[1]; } nx_region_s;
-typedef nx_region_s* nx_region;
-/* 16 bytes de cabecera: lo repartido queda alineado como lo que da malloc. */
-#define NX_REGION_HEAD 16
-#define NX_REGION_ALIGN(n) (((n) + 15) & ~(nx_u64)15)
-#define NX_SAME_SIZE(a, b) _Static_assert((a) == (b), "el tamaño no es el previsto")
-static nx_region nx_region_open(nx_u64 at, nx_i64 cap) {
-  nx_region r;
-  if (cap < 0) { char b[64]; snprintf(b, sizeof b, "una región no puede tener %lld bytes", (long long)cap); nx_fail(at, b); }
-  r = (nx_region)nx_alloc(NX_REGION_HEAD + nx_bytes(cap, 1)); r->cap = (nx_u64)cap; r->used = 0; return r;
-}
-static void nx_region_close(nx_region r) { nx_free(r); }
-static nx_u64 nx_region_left(nx_region r) { nx_u64 used = (nx_u64)NX_READ(&r->used); return used < r->cap ? r->cap - used : 0; }
-/* Sitio para `extra` elementos más. Amplía donde está si es lo último repartido; si no, se
-   muda, y el hueco viejo se queda sin usar hasta que la región acabe. Dos hilos pueden pedir a
-   la vez, cada uno para su lista: `used` solo crece, y si otro se adelanta se vuelve a mirar. */
-static nx_bool nx_region_room(nx_region r, void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
-  nx_u64 old, used, at, want[2]; nx_bool last; int i;
-  if (*c - n >= extra) return 1;
-  if (extra > INT64_MAX - n) return 0;
-  old = NX_REGION_ALIGN((nx_u64)*c * each);
-  want[1] = (nx_u64)(n + extra);
-  want[0] = want[1] < 4 ? 4 : want[1];
-  if (want[0] < (nx_u64)*c * 2) want[0] = (nx_u64)*c * 2;
-  for (;;) {
-    used = (nx_u64)NX_READ(&r->used);
-    last = old && (char*)*p + old == (char*)r + NX_REGION_HEAD + used;
-    at = last ? used - old : used;
-    for (i = 0; i < 2 && !(at <= r->cap && want[i] <= (r->cap - at) / each); i++) {}
-    if (i == 2) return 0;
-    if (NX_SWAP_IF(&r->used, used, at + NX_REGION_ALIGN(want[i] * each))) {
-      char* to = (char*)r + NX_REGION_HEAD + at;
-      if (!last && n) memcpy(to, *p, (size_t)n * each);
-      *p = to; *c = (nx_i64)want[i]; return 1;
-    }
-  }
-}
-static NX_NORETURN NX_COLD void nx_fail_region(nx_u64 at, nx_region r) {
-  char b[96]; snprintf(b, sizeof b, "la región está llena: quedan %llu bytes libres", (unsigned long long)nx_region_left(r)); nx_fail(at, b);
-}
-
-/* List<String>, List<I64> y Bytes tienen nombre fijo porque los usa la biblioteca. */
-typedef struct { nx_str* p; nx_i64 n, c; } nx_strs;
-typedef struct { nx_i64* p; nx_i64 n, c; } nx_i64s;
-typedef struct { uint8_t* p; nx_i64 n, c; } nx_u8s;
-typedef struct { uint8_t* p; nx_i64 n; } nx_part; /* Slice<U8> */
-static void nx_strs_push(nx_strs* a, nx_str s) { if (a->n == a->c) a->p = (nx_str*)nx_array_grow(a->p, &a->c, sizeof s); a->p[a->n++] = s; }
-static void nx_i64s_push(nx_i64s* a, nx_i64 v) { if (a->n == a->c) a->p = (nx_i64*)nx_array_grow(a->p, &a->c, sizeof v); a->p[a->n++] = v; }
-static void nx_strs_drop(nx_strs* a) { while (a->n) nx_str_drop(&a->p[--a->n]); nx_free(a->p); a->p = 0; a->c = 0; }
-static void nx_i64s_drop(nx_i64s* a) { nx_free(a->p); a->p = 0; a->n = a->c = 0; }
-
-/* ---- Texto de los valores básicos ---- */
-static int nx_u64_text(char* end, nx_u64 u) { char* p = end; do { *--p = (char)('0' + u % 10); u /= 10; } while (u); return (int)(end - p); }
-static int nx_i64_text(char* end, nx_i64 v) {
-  int n = nx_u64_text(end, v < 0 ? (nx_u64)0 - (nx_u64)v : (nx_u64)v); if (v < 0) end[-++n] = '-'; return n;
-}
-static void nx_sb_i64(nx_sb* s, nx_i64 v) { char b[24]; int n = nx_i64_text(b + 24, v); nx_sb_put(s, b + 24 - n, n); }
-static void nx_sb_u64(nx_sb* s, nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); nx_sb_put(s, b + 24 - n, n); }
-/* El texto de un entero cabe siempre en el propio valor. */
-static nx_str nx_str_i64(nx_i64 v) { char b[24]; int n = nx_i64_text(b + 24, v); return nx_str_short(b + 24 - n, n); }
-static nx_str nx_str_u64(nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); return nx_str_short(b + 24 - n, n); }
-static void nx_out_i64(nx_i64 v) { char b[24]; int n = nx_i64_text(b + 24, v); nx_out_bytes(b + 24 - n, n); }
-static void nx_out_u64(nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); nx_out_bytes(b + 24 - n, n); }
-static nx_bool nx_same_float(const char* t, double x, nx_bool single) { return single ? strtof(t, 0) == (float)x : strtod(t, 0) == x; }
-/* Pasa t = "d.ddde±x" al siguiente número con los mismos dígitos; 0 si no hay. */
-static nx_bool nx_next_digits(char* t, int digits) {
-  char m[24]; int i, n, ex = atoi(strchr(t, 'e') + 1); nx_u64 d = 0;
-  for (i = 0; t[i] != 'e'; i++) if (t[i] >= '0' && t[i] <= '9') d = d * 10 + (nx_u64)(t[i] - '0');
-  n = nx_u64_text(m + 24, d + 1); if (n != digits) return 0;
-  snprintf(t, 40, "%c%s%.*se%d", m[24 - n], n > 1 ? "." : "", n - 1, m + 25 - n, ex); return 1;
-}
-/* Dígitos más cortos que vuelven al mismo valor y, entre ellos, los más próximos; un empate
-   exacto va hacia arriba, como en Rust. x > 0 y finito. Deja "d.ddde±x" en t. */
-static void nx_float_digits(char* t, double x, nx_bool single) {
-  int sure = single ? 6 : 15, most = single ? 9 : 17, p, e;
-  double low = single ? 1.17549435082228751e-38 : 2.2250738585072014e-308;
-  nx_bool uneven = frexp(x, &e) == 0.5; /* potencia de 2: el margen inferior es la mitad */
-  for (p = x < low ? 1 : sure; p <= most; p++) {
-    snprintf(t, 40, "%.*e", p - 1, x);
-    if (p < most && !nx_same_float(t, x, single)) {
-      if (uneven && nx_next_digits(t, p) && nx_same_float(t, x, single)) return;
-      continue;
-    }
-    if (uneven || p > sure) { /* ¿empate exacto entre este y el siguiente? */
-      char big[80], up[40]; int i = p + (p > 1);
-      snprintf(big, sizeof big, "%.*e", p + 24, x);
-      if (p == 1) i = 2;
-      if (big[i] == '5' && strspn(big + i + 1, "0") == 24 && (strcpy(up, t), !strncmp(big, t, (size_t)(p + (p > 1)))) && nx_next_digits(up, p) && nx_same_float(up, x, single)) strcpy(t, up);
-    }
-    return;
-  }
-}
-static int nx_float_text(char* out, double x, nx_bool single) { /* out: al menos 40 bytes */
-  char t[40], d[24]; int n = 0, k = 0, ex, i;
-  if (x != x) { memcpy(out, "NaN", 3); return 3; }
-  if (signbit(x)) { out[k++] = '-'; x = -x; }
-  if (x == 0) { memcpy(out + k, "0.0", 3); return k + 3; }
-  if (x > DBL_MAX) { memcpy(out + k, "inf", 3); return k + 3; }
-  nx_float_digits(t, x, single);
-  ex = atoi(strchr(t, 'e') + 1);
-  for (i = 0; t[i] != 'e'; i++) if (t[i] != '.' && t[i] != ',') d[n++] = t[i];
-  while (n > 1 && d[n - 1] == '0') n--;
-  if ((single ? (float)x < 1e-4f : x < 1e-4) || (single ? (float)x >= 1e16f : x >= 1e16)) {
-    out[k++] = d[0]; if (n > 1) { out[k++] = '.'; memcpy(out + k, d + 1, (size_t)n - 1); k += n - 1; }
-    return k + snprintf(out + k, 8, "e%d", ex);
-  }
-  if (ex < 0) { out[k++] = '0'; out[k++] = '.'; for (i = -1; i > ex; i--) out[k++] = '0'; memcpy(out + k, d, (size_t)n); return k + n; }
-  for (i = 0; i <= ex; i++) out[k++] = i < n ? d[i] : '0';
-  out[k++] = '.';
-  if (n <= ex + 1) out[k++] = '0'; else { memcpy(out + k, d + ex + 1, (size_t)(n - ex - 1)); k += n - ex - 1; }
-  return k;
-}
-static void nx_sb_f64(nx_sb* s, double x) { char b[64]; nx_sb_put(s, b, nx_float_text(b, x, 0)); }
-static void nx_sb_f32(nx_sb* s, float x) { char b[64]; nx_sb_put(s, b, nx_float_text(b, x, 1)); }
-
-/* ---- Hash estructural (fórmula en ARQUITECTURA.md) ---- */
-#define NX_HASH_SEED UINT64_C(0xcbf29ce484222325)
-#define NX_HASH_BY UINT64_C(0x9E3779B97F4A7C15)
-/* Las dos mitades del producto, mezcladas. */
-NX_INLINE nx_u64 nx_fold(nx_u64 a, nx_u64 b) {
-#if defined(_MSC_VER) && !defined(__clang__)
-  return a * b ^ __umulh(a, b);
-#else
-  unsigned __int128 x = (unsigned __int128)a * b; return (nx_u64)x ^ (nx_u64)(x >> 64);
-#endif
-}
-NX_INLINE nx_u64 nx_hash_u64(nx_u64 h, nx_u64 v) { return nx_fold(h ^ v, NX_HASH_BY); }
-static nx_u64 nx_hash_f64(nx_u64 h, double x) { nx_u64 v; if (x == 0) x = 0; memcpy(&v, &x, 8); return nx_hash_u64(h, v); }
-/* De 16 en 16 bytes; lo que falte del último trozo son ceros. */
-NX_INLINE nx_u64 nx_hash_bytes(nx_u64 h, const char* p, nx_i64 n) {
-  h ^= (nx_u64)n * NX_HASH_BY;
-  for (; n > 16; n -= 16, p += 16) h = nx_fold(h ^ nx_load8(p), nx_load8(p + 8) ^ NX_HASH_BY);
-  if (n <= 8) return nx_fold(h ^ nx_load_few(p, n), NX_HASH_BY);
-  return nx_fold(h ^ nx_load8(p), nx_load8(p + n - 8) >> (8 * (16 - n)) ^ NX_HASH_BY);
-}
-static nx_u64 nx_hash_str(nx_u64 h, const nx_str* s) {
-  nx_str_words w; nx_i64 n;
-  if (!nx_str_in(s)) return nx_hash_bytes(h, s->p, s->n);
-  /* Los del propio valor ya acaban en ceros. */
-  n = nx_str_n(s); memcpy(&w, s, sizeof w);
-  h = nx_fold(h ^ (nx_u64)n * NX_HASH_BY ^ w.w[0], w.w[1] ^ NX_HASH_BY);
-  return n > 16 ? nx_fold(h ^ (w.w[2] & UINT64_C(0xFFFFFFFFFFFFFF)), NX_HASH_BY) : h;
-}
-NX_INLINE nx_u64 nx_hash_end(nx_u64 h) { return h ^ h >> 32; }
-
 /* ---- Aritmética comprobada: nx_<op>_<tipo>(a, b, &r) devuelve 1 si desborda ---- */
 #define NX_SMALL(T, C, LO, HI) \
   NX_INLINE nx_bool nx_add_##T(C a, C b, C* r) { nx_i64 x = (nx_i64)a + b; *r = (C)x; return x < LO || x > HI; } \
@@ -1040,164 +706,69 @@ static NX_NORETURN NX_COLD void nx_fail_cast_i(nx_u64 at, nx_i64 v, nx_bool big,
   char b[96]; if (big) snprintf(b, sizeof b, "%llu no cabe en %s", (unsigned long long)v, to); else snprintf(b, sizeof b, "%lld no cabe en %s", (long long)v, to);
   nx_fail(at, b);
 }
-static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool single, const char* to) {
-  char b[96]; int n = nx_float_text(b, v, single); snprintf(b + n, sizeof b - n, " no cabe en %s", to); nx_fail(at, b);
+/* Con el número ya escrito. */
+static NX_NORETURN NX_COLD void nx_fail_cast_text(nx_u64 at, const char* v, nx_i64 n, const char* to) {
+  char b[96]; snprintf(b, sizeof b, "%.*s no cabe en %s", (int)n, v, to); nx_fail(at, b);
 }
 
-/* ---- Arranque: el programa corre en un hilo con pila grande y límite conocido ---- */
-/* Lo cambia `nexo build --stack`. El margen es para la biblioteca de C, que no mira cuánta queda: con una pila pequeña, la cuarta parte. */
-#ifndef NX_STACK_BYTES
-#define NX_STACK_BYTES ((size_t)256 << 20)
-#define NX_STACK_LEAST ((size_t)16 << 20) /* sin pedir una, el programa se conforma con menos si no queda sitio */
+/* ---- String: UTF-8 inmutable. Copiar y trocear comparten el búfer. Lo que se hace con él está en rt/texts.n ---- */
+/* Cuentas de lo que tienen varios a la vez. Con varios hilos son atómicas todas, en todo el programa: así
+   ninguna se toca de las dos formas. Lo que cuesta lo mide `medidas/contador.sh`. */
+#if defined(NX_ATOMIC) && defined(_MSC_VER) && !defined(__clang__)
+#define NX_HOLD(rc) ((void)NX_ADD(&(rc), 1))
+#define NX_LEAVE(rc) (NX_ADD(&(rc), -1) == 0)
+#define NX_ALONE(rc) (NX_READ(&(rc)) == 1)
+#elif defined(NX_ATOMIC)
+#define NX_HOLD(rc) ((void)__atomic_fetch_add(&(rc), 1, __ATOMIC_RELAXED))
+#define NX_LEAVE(rc) (__atomic_sub_fetch(&(rc), 1, __ATOMIC_ACQ_REL) == 0)
+#define NX_ALONE(rc) (__atomic_load_n(&(rc), __ATOMIC_ACQUIRE) == 1)
 #else
-#define NX_STACK_LEAST NX_STACK_BYTES
+#define NX_HOLD(rc) ((void)(rc)++)
+#define NX_LEAVE(rc) (--(rc) == 0)
+#define NX_ALONE(rc) ((rc) == 1)
 #endif
-#define NX_MARGIN_OF(n) ((n) / 4 < ((size_t)8 << 20) ? (n) / 4 : (size_t)8 << 20)
-#define NX_STACK_MARGIN NX_MARGIN_OF(NX_STACK_BYTES)
-NX_OWN(NX_STATE NX_LOCAL char* nx_stack_limit;)
-#ifndef NX_PYTHON
-#define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)
-#if !defined(NX_UNIT) && !defined(NX_GUEST)
-static int nx_program(void);
-#endif
+typedef struct { nx_i64 rc, used, cap; char data[1]; } nx_strbuf;
+/* ¿Se puede escribir en el sitio que le sobra? Con varios hilos, solo si no lo tiene nadie más: otro podría estar
+   escribiendo detrás del mismo texto. */
+#ifdef NX_ATOMIC
+#define NX_SPARE(b) (NX_ALONE((b)->rc) ? (b)->cap - (b)->used : 0)
 #else
-NX_OWN(NX_STATE NX_LOCAL char *nx_stack_from, *nx_stack_to;)
-#define NX_MY_STACK() (nx_sp() >= nx_stack_from && nx_sp() < nx_stack_to)
+#define NX_SPARE(b) ((b)->cap - (b)->used)
 #endif
+/* Cómo está hecho lo dice rt/texts.n: nadie fuera de ahí mira `p` y `n`, se leen con nx_str_p y nx_str_n. */
+typedef struct { const char* p; nx_i64 n; nx_strbuf* b; } nx_str;
+#define NX_SHORT 23
+_Static_assert(sizeof(nx_str) == 24 && offsetof(nx_strbuf, data) == 24, "un texto no es como lo ve rt/texts.n");
+#define NX_STR(s) { s, (nx_i64)sizeof(s) - 1, 0 }
 
-/* ---- Librerías de C ---- */
-/* Antes de salir de Nexo, que se vea lo ya escrito: C puede escribir también. */
-#ifdef NX_THREADS
-#define nx_c_go() nx_out_flush()
+/* ---- Memoria por su dirección, para lo que está escrito en Nexo y va aquí delante (std/raw.n) ----
+   Lo que falla ahí dentro no tiene sitio que señalar. */
+#define NX_ADDR(x) ((nx_i64)(intptr_t)(x))
+#define NX_NO_SITE UINT64_C(0)
+/* La cuenta se hace con el puntero: así el compilador de C sabe de quién es, y un valor que no sale de su función no pasa por la memoria. */
+#define NX_LAY(at, o) ((char*)(intptr_t)(at) + (o))
+#define NX_LAY_OF(K, C) \
+  NX_INLINE C nx_lay_get_##K(nx_i64 at, nx_i64 off) { C v; memcpy(&v, NX_LAY(at, off), sizeof v); return v; } \
+  NX_INLINE void nx_lay_put_##K(nx_i64 at, nx_i64 off, C v) { memcpy(NX_LAY(at, off), &v, sizeof v); }
+NX_LAY_OF(u8, uint8_t)
+NX_LAY_OF(u32, uint32_t)
+NX_LAY_OF(i64, nx_i64)
+NX_LAY_OF(u64, nx_u64)
+NX_INLINE nx_i64 nx_lay_at(nx_i64 at, nx_i64 off) { return NX_ADDR(NX_LAY(at, off)); }
+NX_INLINE nx_u64 nx_lay_up(nx_u64 x, nx_i64 n) { return x << (n & 63); }
+NX_INLINE nx_u64 nx_lay_down(nx_u64 x, nx_i64 n) { return x >> (n & 63); }
+#if defined(_MSC_VER) && !defined(__clang__)
+NX_INLINE nx_u64 nx_lay_high(nx_u64 a, nx_u64 b) { return __umulh(a, b); }
 #else
-#define nx_c_go() do { if (nx_olen) nx_out_flush(); } while (0)
+NX_INLINE nx_u64 nx_lay_high(nx_u64 a, nx_u64 b) { return (nx_u64)((unsigned __int128)a * b >> 64); }
 #endif
-/* Closures que C se ha guardado; se liberan cuando se cierra su dueño. */
-typedef struct nx_kept { struct nx_kept* next; void* owner; void* env; void (*drop)(void*); } nx_kept;
-NX_OWN(NX_STATE nx_kept* nx_keeps;)
-NX_INLINE void nx_c_keep(void* owner, void* env, void (*drop)(void*)) {
-  nx_kept* k = (nx_kept*)nx_alloc(sizeof *k);
-  k->next = nx_keeps; k->owner = owner; k->env = env; k->drop = drop; nx_keeps = k;
-}
-NX_INLINE void nx_c_drop(void* owner) {
-  nx_kept **at = &nx_keeps, *gone = 0, *k;
-  while ((k = *at)) { if (k->owner == owner) { *at = k->next; k->next = gone; gone = k; } else at = &k->next; }
-  while ((k = gone)) { gone = k->next; if (k->drop) k->drop(k->env); nx_free(k->env); nx_free(k); }
-}
-/* C llama a Nexo: solo vale en el hilo del programa. */
-NX_INLINE void nx_c_back(void) {
-  if (NX_UNLIKELY(!NX_MY_STACK())) {
-    fputs("fallo: la librería de C llamó a Nexo desde otro hilo\n", stderr); fflush(stderr); _Exit(101);
-  }
-}
-/* Texto para C. Con un cero dentro llegaría cortado. */
-NX_INLINE char* nx_c_text(nx_u64 at, const nx_str* s) {
-  if (nx_str_n(s) && memchr(nx_str_p(s), 0, (size_t)nx_str_n(s))) nx_fail(at, "el texto lleva un carácter nulo y C lo cortaría ahí");
-  return nx_str_cz(s);
-}
-static NX_COLD nx_str nx_c_string(const char* p) {
-  static const char bad[] = "\xEF\xBF\xBD";
-  const unsigned char* s = (const unsigned char*)(p ? p : "");
-  nx_sb b = {0};
-  while (*s) { /* lo que no sea UTF-8 se cambia por el signo de sustitución */
-    int n = *s < 0x80 ? 1 : *s >= 0xC2 && *s < 0xE0 ? 2 : *s >= 0xE0 && *s < 0xF0 ? 3 : *s >= 0xF0 && *s < 0xF5 ? 4 : 0, i;
-    for (i = 1; i < n; i++) if ((s[i] & 0xC0) != 0x80) { n = 0; break; }
-    if ((n == 3 && ((*s == 0xE0 && s[1] < 0xA0) || (*s == 0xED && s[1] > 0x9F))) || (n == 4 && ((*s == 0xF0 && s[1] < 0x90) || (*s == 0xF4 && s[1] > 0x8F)))) n = 0;
-    if (n) { nx_sb_put(&b, (const char*)s, n); s += n; } else { nx_sb_put(&b, bad, 3); s++; }
-  }
-  return nx_sb_done(&b);
-}
-#if !defined(NX_PYTHON) && !defined(NX_UNIT) && !defined(NX_GUEST)
-NX_OWN(NX_STATE int nx_status;)
-/* Un programa que va bien pero no pudo escribir su salida no acaba bien: quien la guardó en un disco lleno tiene un trozo. */
-static int nx_finish(int status) {
-  nx_out_flush();
-  if (status || !nx_out_failed()) return status;
-  if (nx_cut.gone) nx_cut_end();
-  fputs("error: no se pudo escribir en la consola (-9002)\n", stderr); return 1;
-}
-/* Con `nexo build --cpu`: qué instrucciones hacen falta y no hay, para decirlo en vez de cerrarse de golpe. */
-static const char* nx_cpu_lacks(void) {
-#if defined(_WIN32) && defined(__AVX512F__)
-  if (!IsProcessorFeaturePresent(41)) return "AVX-512";
-#endif
-#if defined(_WIN32) && defined(__AVX2__)
-  if (!IsProcessorFeaturePresent(40)) return "AVX2";
-#endif
-#if !defined(_WIN32) && defined(__x86_64__) && (defined(__AVX512F__) || defined(__AVX2__) || defined(__SSE4_2__))
-  __builtin_cpu_init();
-#ifdef __AVX512F__
-  if (!__builtin_cpu_supports("avx512f")) return "AVX-512";
-#endif
-#ifdef __AVX2__
-  if (!__builtin_cpu_supports("avx2")) return "AVX2";
-#endif
-#ifdef __SSE4_2__
-  if (!__builtin_cpu_supports("sse4.2")) return "SSE4.2";
-#endif
-#endif
-  return 0;
-}
-static nx_bool nx_cpu_bad(void) {
-  const char* what = nx_cpu_lacks();
-  if (what) fprintf(stderr, "error: este ejecutable se hizo para procesadores con %s, y este no lo tiene\n", what);
-  return what != 0;
-}
-#ifdef NX_THREADS
-#define NX_START() nx_mutex_make(&nx_gate)
-#define NX_END() nx_out_flush()
-#else
-#define NX_START() ((void)0)
-#define NX_END() ((void)0)
-#endif
-NX_STATE size_t nx_stack_got = NX_STACK_BYTES;
-#ifndef _WIN32
-#include <sys/mman.h>
-#endif
-#ifdef _WIN32
-static DWORD WINAPI nx_thread(LPVOID x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - nx_stack_got + NX_MARGIN_OF(nx_stack_got); nx_status = nx_program(); NX_END(); return 0; }
-int main(int argc, char** argv) {
-  HANDLE h; UINT cp;
-  if (nx_cpu_bad()) return 2;
-  nx_argc = argc; nx_argv = argv;
-  nx_tty = _isatty(_fileno(stdout)) != 0; nx_no_out = _fileno(stdout) < 0;
-  _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stderr), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
-  cp = GetConsoleOutputCP(); SetConsoleOutputCP(CP_UTF8);
-  while (!(h = CreateThread(NULL, nx_stack_got, nx_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL)) && nx_stack_got / 4 >= NX_STACK_LEAST) nx_stack_got /= 4;
-  if (!h) { fputs("error: no se pudo crear la pila del programa\n", stderr); return 2; }
-  WaitForSingleObject(h, INFINITE);
-  argc = nx_finish(nx_status);
-  if (cp) SetConsoleOutputCP(cp);
-  return argc;
-}
-#else
-static void nx_cut_seen(int s) { (void)s; } /* hace algo, aunque no sea nada: así lo que lance el programa empieza como siempre */
-static void nx_cut_begin(void) {
-  struct sigaction was, now;
-  if (sigaction(SIGPIPE, 0, &was) || was.sa_handler != SIG_DFL) return;
-  memset(&now, 0, sizeof now); now.sa_handler = nx_cut_seen; now.sa_flags = SA_RESTART;
-  nx_cut.mine = !sigaction(SIGPIPE, &now, 0);
-}
-static void* nx_thread(void* x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - nx_stack_got + NX_MARGIN_OF(nx_stack_got); nx_status = nx_program(); NX_END(); return 0; }
-int main(int argc, char** argv) {
-  pthread_attr_t a; pthread_t t;
-  if (nx_cpu_bad()) return 2;
-  nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0; nx_no_out = fcntl(1, F_GETFD) < 0;
-  nx_cut_begin();
-  if (pthread_attr_init(&a)) return 2;
-  /* Con un límite de memoria (`ulimit -v`), una pila que se lo lleva todo no sirve: tiene que quedar otra mitad para lo demás. Solo se reserva. */
-  for (;; nx_stack_got /= 4) {
-    size_t all = nx_stack_got + nx_stack_got / 2;
-    void* room = mmap(0, all, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    nx_bool last = nx_stack_got / 4 < NX_STACK_LEAST, good = room != MAP_FAILED || last;
-    if (room != MAP_FAILED) munmap(room, all);
-    good = good && !pthread_attr_setstacksize(&a, nx_stack_got) && !pthread_create(&t, &a, nx_thread, 0);
-    if (good) break;
-    if (!last) continue;
-    fputs("error: no se pudo crear la pila del programa\n", stderr); return 2;
-  }
-  pthread_join(t, 0);
-  return nx_finish(nx_status);
-}
-#endif
-#endif
+NX_INLINE void nx_lay_copy(nx_i64 to, nx_i64 from, nx_i64 n) { memmove(NX_LAY(to, 0), NX_LAY(from, 0), (size_t)n); }
+NX_INLINE nx_i64 nx_lay_compare(nx_i64 a, nx_i64 b, nx_i64 n) { return memcmp(NX_LAY(a, 0), NX_LAY(b, 0), (size_t)n); }
+NX_INLINE nx_i64 nx_lay_new(nx_i64 n) { return NX_ADDR(nx_alloc((size_t)n)); }
+NX_INLINE nx_i64 nx_lay_grow(nx_i64 at, nx_i64 n) { return NX_ADDR(nx_realloc(NX_LAY(at, 0), (size_t)n)); }
+NX_INLINE void nx_lay_free(nx_i64 at) { nx_free(NX_LAY(at, 0)); }
+NX_INLINE void nx_lay_share(nx_i64 at) { NX_HOLD(*(nx_i64*)(void*)NX_LAY(at, 0)); }
+NX_INLINE nx_bool nx_lay_unshare(nx_i64 at) { return NX_LEAVE(*(nx_i64*)(void*)NX_LAY(at, 0)); }
+NX_INLINE nx_i64 nx_lay_unused(nx_i64 at) { nx_strbuf* b = (nx_strbuf*)(void*)NX_LAY(at, 0); return NX_SPARE(b); }
+NX_INLINE void nx_lay_out(nx_i64 at, nx_i64 n) { nx_out_bytes(NX_LAY(at, 0), n); }
+
