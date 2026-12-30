@@ -1186,7 +1186,8 @@ extend Gen {
             return;
         }
         var at = 0;
-        while size - at >= 16 {
+        // Lo pequeño, de ocho en ocho: suele estar recién escrito así, y leer de una vez lo que se ha escrito en dos hace esperar a la máquina.
+        while size - at >= 16 and size > 48 {
             edit self.a.Both(Beyond(to, at), Beyond(from, at));
             at += 16;
         }
@@ -2516,7 +2517,7 @@ extend Gen {
                 if s.Close {
                     edit self.a.StoreK(1, at, 1);
                 }
-                edit self.a.StoreK(if s.Wide then 4 else 1, Beyond(at, s.Tag), v);
+                edit self.a.StoreK(self.TagSize(t, v), Beyond(at, s.Tag), v);
                 for i in 0..<ops.Len() {
                     edit self.Put(p, Beyond(at, s.Offs[v][i]), ops[i], Under(p, t, Proj.Payload(v, i)));
                 }
@@ -2690,6 +2691,15 @@ extend Gen {
                 edit self.More(p, x, d, t);
             }
         }
+    }
+    // De cuántos bytes se escribe la etiqueta de una variante: con los ocho primeros si no los usa nadie, para que después se puedan leer de una vez.
+    fn TagSize(self: view, t: view I64, v: view I64) -> I64 {
+        let s = self.shapes.All[t];
+        var free = s.Tag == 0 and s.Size >= 8 and not s.Close;
+        for o in s.Offs[v] {
+            free = free and o >= 8;
+        }
+        return if free then 8 else if s.Wide then 4 else 1;
     }
     // ¿Todo lo que hay en un tipo de entero está en el otro?
     fn Inside(self: view, p: view Program, from: view I64, to: view I64) -> Bool {
@@ -4685,7 +4695,7 @@ extend Gen {
             Inst.Wrap(_, k, q) => {
                 let to = edit self.Built(p, d, t);
                 let s = self.shapes.All[t];
-                edit self.a.StoreK(if s.Wide then 4 else 1, Beyond(to, s.Tag), k);
+                edit self.a.StoreK(self.TagSize(t, k), Beyond(to, s.Tag), k);
                 edit self.Hand(p, Beyond(to, s.Offs[k][0]), q, Under(p, t, Proj.Payload(k, 0)));
                 edit self.a.Lea(accumulator, to);
                 edit self.Keep(p, d, accumulator);

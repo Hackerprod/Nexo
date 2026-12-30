@@ -140,7 +140,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 Ok(p) => {
                     let q = if rest.Contains("opt") then own.opt.Better(p) else p;
                     for f in q.Funcs {
-                        if f.Name == rest[1] {
+                        if f.Name.Contains(rest[1]) {
                             Print("== {f.Name}, {f.Params} parámetros");
                             for l in 0..<f.Locals.Len() {
                                 Print("  l{l}: {f.Locals[l].Type} {q.Types[f.Locals[l].Type]}{if f.Locals[l].IsRef then " ref" else ""} {f.Locals[l].Name.Or("")}");
