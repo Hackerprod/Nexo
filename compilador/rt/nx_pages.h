@@ -33,7 +33,7 @@ static NX_NORETURN NX_COLD void nx_audit(nx_u64 at, const char* what, nx_u64 n) 
 /* `made`: hasta dónde se han preparado sus sitios. `cold`: vacío, y su memoria, menos la primera página, devuelta. */
 typedef struct nx_slab { struct nx_slab *next, *prev; void* free; uint32_t used, made, most, size; struct nx_heap_s* heap; nx_bool full, cold; } nx_slab;
 typedef struct nx_heap_s {
-  void* (*more)(size_t n); void (*less)(nx_slab* s); void (*away)(nx_slab* s, void* p);
+  void* (NX_ABI *more)(size_t n); void (NX_ABI *less)(nx_slab* s); void (NX_ABI *away)(nx_slab* s, void* p);
   uintptr_t base; char *at, *end; size_t had; /* el tramo, que es de todos, y lo que queda del último trozo que se le pidió */
   nx_slab* idle; size_t warm, live;
   nx_i64 back, taken;

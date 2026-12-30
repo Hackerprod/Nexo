@@ -27,7 +27,7 @@ typedef struct { nx_i64 off, size, to; int t; int flags, drop; } na_part;
 typedef struct { int from, n; nx_i64 tag; const char* bad; } na_variant;
 typedef struct {
   uint8_t kind, touched, deep, vivo; int elem; nx_i64 size, nsize, n, off, noff; /* `n`: cuántos en un `Array`, o los bytes de la etiqueta */
-  int from, parts; nx_bool (*up)(void*, void*); void (*drop)(void*); void (*undo)(void*); nx_bool counts; const char *name, *bad;
+  int from, parts; nx_bool (NX_ABI *up)(void*, void*); void (NX_ABI *drop)(void*); void (NX_ABI *undo)(void*); nx_bool counts; const char *name, *bad;
 } na_type;
 /* Un local en un sitio donde se está. `z`: cuál es en lo que da quien está ahí. `l`: su número, y `off`, dónde está en su marco si es `async`. `to`: el
    de la nueva, o -1. */
@@ -36,11 +36,11 @@ typedef struct { int part, slot, h, from, n, cross, entry, next, busy; const cha
 #ifdef NX_HOT_OWN
   const nxo_calm* calm; /* hasta uno vacío */
 #else
-  const char* (*calm)(void**);
+  const char* (NX_ABI *calm)(void**);
 #endif
 } na_point;
 /* Una función nueva para seguir por en medio. */
-typedef struct { void* go; void* (*make)(void** z, int entry, void* s, void* cell); int slot, locals, result; nx_i64 apart;
+typedef struct { void* go; void* (NX_ABI *make)(void** z, int entry, void* s, void* cell); int slot, locals, result; nx_i64 apart;
 #ifdef NX_HOT_OWN
   const nxo_frame* frame;
 #endif
@@ -48,7 +48,7 @@ typedef struct { void* go; void* (*make)(void** z, int entry, void* s, void* cel
 #ifdef NX_HOT_OWN
 /* Las tablas de un cambio del generador propio, que vienen en él. */
 struct na_tables {
-  const na_part* parts; const na_variant* variants; const na_type* types; void (*const* drops)(void*); const na_local* locals; const na_point* points; const na_cross* crosses; const int (*cares)[2];
+  const na_part* parts; const na_variant* variants; const na_type* types; void (NX_ABI *const* drops)(void*); const na_local* locals; const na_point* points; const na_cross* crosses; const int (*cares)[2];
   nx_i64 point_n, care_n, most; nx_hot_slot* const* slots;
 };
 #define na_parts (na_given->parts)
@@ -101,7 +101,7 @@ static void** na_put(na_map* m, void* k, void* v) {
 typedef struct { void** slot; int t, flags; nx_i64 n; void* now; /* si es de una constante */ } na_loan;
 typedef struct { char *old, *now; nx_i64 size; int t; } na_move; /* `t` -1: un trozo que va entero */
 typedef struct { char* p; nx_i64 n; } na_range;
-typedef struct { void (*drop)(void*); void* p; nx_bool own; } na_end;
+typedef struct { void (NX_ABI *drop)(void*); void* p; nx_bool own; } na_end;
 typedef struct { nx_hot_call* q; nx_future* f; const na_point* at; void** now; void** z; void* s; } na_frame;
 static struct {
   const nx_hot_live* live;
@@ -141,7 +141,7 @@ static void* na_new(nx_i64 size) {
 }
 static void na_loan_at(void** slot, int t, nx_i64 n, int flags) { na_loan* l = NA_PUSH(na.loans, na_loan); l->slot = slot; l->t = t; l->n = n; l->flags = flags; l->now = 0; }
 static void na_want(void* p) { *NA_PUSH(na.want, char*) = (char*)p; }
-static int na_order(const void* a, const void* b) { const char *x = *(char* const*)a, *y = *(char* const*)b; return x < y ? -1 : x > y; }
+static int NX_SYS na_order(const void* a, const void* b) { const char *x = *(char* const*)a, *y = *(char* const*)b; return x < y ? -1 : x > y; }
 /* ¿Apunta alguien ahí dentro? */
 static nx_bool na_wanted(const char* p, nx_i64 size) {
   size_t a = 0, b = na.want.n;
@@ -212,7 +212,7 @@ static nx_bool na_empty(int t, const char* p) {
 
 /* ---- Hacer los nuevos ---- */
 static void na_moved(char* old, char* now, nx_i64 size, int t) { na_move* m; if (na.still || !na_wanted(old, t < 0 ? size : 1)) return; m = NA_PUSH(na.moves, na_move); m->old = old; m->now = now; m->size = size; m->t = t; }
-static void na_end_with(void (*drop)(void*), void* p, na_vec* list, nx_bool own) { na_end* e; if (!drop || (na.still && list != &na.made)) return; e = (na_end*)na_push(list, sizeof(na_end)); e->drop = drop; e->p = p; e->own = own; }
+static void na_end_with(void (NX_ABI *drop)(void*), void* p, na_vec* list, nx_bool own) { na_end* e; if (!drop || (na.still && list != &na.made)) return; e = (na_end*)na_push(list, sizeof(na_end)); e->drop = drop; e->p = p; e->own = own; }
 /* Los punteros de algo que se ha copiado entero a `p`. */
 static void na_slots(int t, char* p) {
   const na_type* d; int i; nx_i64 k;
@@ -323,7 +323,7 @@ static void na_turn(int t, char* p, char* to, nx_i64 size) {
 /* ---- Lo que hay en marcha ---- */
 typedef struct { const void* p; int part, slot; nx_bool frame; } na_known;
 static na_known *na_slots_by, *na_runs_by, *na_drops_by; static size_t na_slot_n, na_run_n;
-static int na_by(const void* a, const void* b) { const char *x = (const char*)((const na_known*)a)->p, *y = (const char*)((const na_known*)b)->p; return x < y ? -1 : x > y; }
+static int NX_SYS na_by(const void* a, const void* b) { const char *x = (const char*)((const na_known*)a)->p, *y = (const char*)((const na_known*)b)->p; return x < y ? -1 : x > y; }
 static const na_known* na_who(const na_known* list, size_t n, const void* p) { na_known k; k.p = p; return n ? (const na_known*)bsearch(&k, list, n, sizeof k, na_by) : 0; }
 static void na_index(const nx_hot_live* v) {
   int i; size_t k, a = 0, b = 0;
@@ -336,7 +336,7 @@ static void na_index(const nx_hot_live* v) {
   }
   qsort(na_slots_by, na_slot_n, sizeof *na_slots_by, na_by); qsort(na_runs_by, na_run_n, sizeof *na_runs_by, na_by); qsort(na_drops_by, na_run_n, sizeof *na_drops_by, na_by);
 }
-static int na_point_order(const void* a, const void* b) {
+static int NX_SYS na_point_order(const void* a, const void* b) {
   const na_point *x = (const na_point*)a, *y = (const na_point*)b;
   return x->part != y->part ? (x->part < y->part ? -1 : 1) : x->slot != y->slot ? (x->slot < y->slot ? -1 : 1) : x->h != y->h ? (x->h < y->h ? -1 : 1) : 0;
 }
@@ -390,7 +390,7 @@ static void na_clean(void) {
 static na_vec na_last;
 static void na_finish(void) { size_t i; na_vec v = na_last; memset(&na_last, 0, sizeof na_last); for (i = 0; i < v.n; i++) { na_end* e = NA_AT(v, na_end, i); e->drop(e->p); if (e->own) nx_free(e->p); } nx_free(v.p); }
 
-static int na_moves_by(const void* a, const void* b) { const na_move *x = (const na_move*)a, *y = (const na_move*)b; return x->old < y->old ? -1 : x->old > y->old ? 1 : x->t - y->t; }
+static int NX_SYS na_moves_by(const void* a, const void* b) { const na_move *x = (const na_move*)a, *y = (const na_move*)b; return x->old < y->old ? -1 : x->old > y->old ? 1 : x->t - y->t; }
 /* A dónde ha ido lo que está en `p`. Donde estaba, si no se ha movido. */
 static void* na_now(char* p, const na_loan* l) {
   size_t a = 0, b = na.moves.n, i; nx_bool touched = l->t >= 0 && na_types[l->t].touched;

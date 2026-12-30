@@ -32,7 +32,7 @@ static nx_hot_part nx_hot_parts[NX_HOT_PARTS]; static int nx_hot_n;
 /* ---- Parar a todos los hilos para cambiar un tipo (H3) ----
    Cada uno se para solo: al empezar una vuelta de un bucle de los que se miran, porque entonces todos los sitios llevan a `nx_hot_park`, o mientras
    espera a algo de fuera. Lo que hay en marcha está en la lista de llamadas de cada hilo. */
-typedef struct nx_hot_end { struct nx_hot_end* next; void (*run)(void); } nx_hot_end;
+typedef struct nx_hot_end { struct nx_hot_end* next; void (NX_ABI *run)(void); } nx_hot_end;
 static nx_hot_end* nx_hot_ends; /* solo se toca con todos parados, o quien va a hacerlo */
 static void nx_hot_nap(int us) {
 #ifdef _WIN32
@@ -60,7 +60,7 @@ static void* nx_hot_park(int h, void** z, void* s, nx_hot_slot* k) {
   me->k = 0; go = q.go; NX_HOT_OUT(q);
   if (go == NX_HOT_BACK) go = 0;
   if (go) return go;
-  { void* (*way)(int, void**, void*, nx_hot_slot*) = NX_SEE(k->way); return !way || way == nx_hot_park ? 0 : way(h, z, s, k); }
+  { void* (NX_ABI *way)(int, void**, void*, nx_hot_slot*) = NX_SEE(k->way); return !way || way == nx_hot_park ? 0 : way(h, z, s, k); }
 }
 #ifdef NX_USE_task_new
 #define NX_HOT_DEAL (&nx_tk)
@@ -72,7 +72,7 @@ static nx_bool nx_hot_quiet(void) {
   nx_gate_close(); for (s = nx_hot_room.first; s; s = s->next) if (!NX_SEE(s->still)) yes = 0;
   nx_gate_open(); return yes;
 }
-static void nx_hot_tasks(void (*each)(void*)) {
+static void nx_hot_tasks(void (NX_ABI *each)(void*)) {
 #ifdef NX_USE_task_new
   nx_hot_seat* s; nx_i64 i;
   for (s = nx_hot_room.first; s; s = s->next) { nx_deal* d = (nx_deal*)s->tasks; for (i = 0; i < d->n; i++) if (d->slots[i].state && d->slots[i].work) each(d->slots[i].work); }
@@ -86,7 +86,7 @@ static void nx_hot_tasks(void (*each)(void*)) {
 
 /* Una llamada `async` a medias que sigue en otra función: su marco se queda donde está, porque alguien lo tiene, y lleva a uno nuevo. `cell`: el
    resultado ya no cabe donde lo dejaba la de antes, y está ahí. */
-typedef struct nx_hot_shell { nx_future* in; void *out, *cell; void (*drop)(void*); nx_future* of; struct nx_hot_shell* next; } nx_hot_shell;
+typedef struct nx_hot_shell { nx_future* in; void *out, *cell; void (NX_ABI *drop)(void*); nx_future* of; struct nx_hot_shell* next; } nx_hot_shell;
 static nx_hot_shell* nx_hot_done; /* las que acabaron con el resultado aparte: `out` ya no dice cuáles son */
 static nx_hot_shell* nx_hot_find(nx_future* v, nx_bool take) {
   nx_hot_shell **at, *w; nx_gate_close();
@@ -102,7 +102,7 @@ static nx_bool nx_hot_run_in(void* z) {
   v->out = w->out; v->drop = w->drop; nx_free(w->in); nx_free(w); return 0;
 }
 static void nx_hot_drop_in(void* z) {
-  nx_future* v = (nx_future*)z; nx_hot_shell* w = v->run == nx_hot_over ? nx_hot_find(v, 1) : (nx_hot_shell*)v->out; void (*drop)(void*) = w->drop;
+  nx_future* v = (nx_future*)z; nx_hot_shell* w = v->run == nx_hot_over ? nx_hot_find(v, 1) : (nx_hot_shell*)v->out; void (NX_ABI *drop)(void*) = w->drop;
   v->out = w->out; w->in->drop(w->in); nx_free(w); drop(v);
 }
 static void* nx_hot_wrap(void* z, void* in, void* cell) {
@@ -114,7 +114,7 @@ static void* nx_hot_inside(void* z) {
   if (v->run == nx_hot_run_in) w = (nx_hot_shell*)v->out; else if (v->run == nx_hot_over && v->drop == nx_hot_drop_in) w = nx_hot_find(v, 0);
   return w ? w->in : 0;
 }
-static void nx_hot_later(void (*f)(void)) { nx_hot_end **at = &nx_hot_ends, *e = (nx_hot_end*)nx_zalloc(sizeof *e); while (*at) at = &(*at)->next; e->run = f; *at = e; }
+static void nx_hot_later(void (NX_ABI *f)(void)) { nx_hot_end **at = &nx_hot_ends, *e = (nx_hot_end*)nx_zalloc(sizeof *e); while (*at) at = &(*at)->next; e->run = f; *at = e; }
 /* Una función sigue como estaba. Se dice una vez por cambio; se vuelve a intentar en cada vuelta. */
 static void nx_hot_keeps(const char* why) {
   static const char* said[256]; static int n; int i;
@@ -141,7 +141,7 @@ typedef int nx_hot_pipe; typedef char nx_hot_char;
 #ifdef NX_HOT_OWN
 /* Por dónde se sigue, en tablas (nexo/own/change.n). De cada número de sitio: si no se puede, por qué; lo que no puede quedar sin cerrar; y la función, o
    el marco nuevo si es `async`. */
-typedef struct { nx_i64 z; nx_bool (*calm)(void*); const char* note; } nxo_calm;
+typedef struct { nx_i64 z; nx_bool (NX_ABI *calm)(void*); const char* note; } nxo_calm;
 /* Un local en un marco nuevo: dónde va, cuál es en lo que se da, si es una referencia, y dónde está el suyo propio si no se da. */
 typedef struct { nx_i64 off, z, ref, own; } nxo_spot;
 typedef struct { nx_i64 size, result, n; const nxo_spot* puts; void *run, *drop; } nxo_frame;
@@ -150,7 +150,7 @@ typedef struct nxo_way { nx_i64 n; const nxo_step* steps; } nxo_way;
 static nx_future* nxo_frame_new(const nxo_frame* f, void** z) {
   char* g = (char*)nx_zalloc((size_t)f->size); nx_future* v = (nx_future*)(void*)g; nx_i64 i;
   for (i = 0; i < f->n; i++) { const nxo_spot* x = f->puts + i; void* p = z[x->z]; *(void**)(void*)(g + x->off) = x->ref ? (p ? *(void**)p : 0) : p ? p : (void*)(g + x->own); }
-  v->run = (nx_bool (*)(void*))f->run; v->drop = (void (*)(void*))f->drop; return v;
+  v->run = (nx_bool (NX_ABI *)(void*))f->run; v->drop = (void (NX_ABI *)(void*))f->drop; return v;
 }
 static void* nxo_hot_way(int h, void** z, void* s, nx_hot_slot* k) {
   const nxo_way* w = k->info; nx_i64 i, c;
@@ -165,7 +165,7 @@ static void* nxo_hot_way(int h, void** z, void* s, nx_hot_slot* k) {
 /* Lo que hay en un cambio. `table`: las funciones de aquí que usa, por dónde están desde `nx_hot_load`. */
 struct na_tables;
 typedef struct { const nx_hot_gen* gen; void** table; nx_i64 n; nx_u64 stamp; const struct na_tables* tables; } nxo_change;
-extern const nx_u64 nx_hot_stamp; static const struct na_tables* na_given; static const char* na_change(const nx_hot_live* live);
+extern const nx_u64 nx_hot_stamp; static const struct na_tables* na_given; static const char* NX_ABI na_change(const nx_hot_live* live);
 #endif
 static void nx_hot_put(const nx_hot_gen* g) {
   int i;
@@ -176,7 +176,7 @@ static void nx_hot_put(const nx_hot_gen* g) {
   nx_hot_fence();
   for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way, nxo_hot_way);
 #else
-  for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way, (void* (*)(int, void**, void*, nx_hot_slot*))g->ends[g->links[i].way]);
+  for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way, (void* (NX_ABI *)(int, void**, void*, nx_hot_slot*))g->ends[g->links[i].way]);
 #endif
   nx_hot_fence();
   for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->to, g->ends[g->links[i].to]);
@@ -239,9 +239,9 @@ static const char* nx_hot_load(const char* path) {
   g = start(&me);
 #endif
   if (!g->alive) { nx_hot_put(g); nx_hot_cold((void*)start); return "a 0"; }
-  { const char* said = "y está ocupado en algo de fuera que no acaba, como leer un archivo, o en una cuenta larga"; void* (**was)(int, void**, void*, nx_hot_slot*); nx_i64 n = 0, k; int t;
+  { const char* said = "y está ocupado en algo de fuera que no acaba, como leer un archivo, o en una cuenta larga"; void* (NX_ABI **was)(int, void**, void*, nx_hot_slot*); nx_i64 n = 0, k; int t;
     for (i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) n++;
-    was = (void* (**)(int, void**, void*, nx_hot_slot*))malloc((size_t)(n + 1) * sizeof *was); if (!was) return "e no queda memoria";
+    was = (void* (NX_ABI **)(int, void**, void*, nx_hot_slot*))malloc((size_t)(n + 1) * sizeof *was); if (!was) return "e no queda memoria";
     NX_SHOW(nx_hot_stop, 1); nx_hot_fence();
     for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) { was[n++] = nx_hot_parts[i].slots[k]->way; NX_SHOW(nx_hot_parts[i].slots[k]->way, nx_hot_park); }
     nx_hot_fence();

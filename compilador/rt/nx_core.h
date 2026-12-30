@@ -9,6 +9,12 @@
 #else
 #define NX_STATE static
 #endif
+/* Cómo se llama a lo que comparten el programa y esto: como siempre, salvo en Windows con el generador propio, que escribe para todos con el convenio de
+   los demás (nexo/own/rest.n). `NX_SYS`: a esta la llama el sistema. */
+#ifndef NX_ABI
+#define NX_ABI
+#endif
+#define NX_SYS
 #if defined(NX_UNIT) && !defined(NX_THREADS)
 /* sin nada del sistema: quien arranca es el principal */
 #elif defined(_WIN32)
@@ -44,7 +50,7 @@
 #if defined(NX_HOT) || defined(NX_VM)
 /* Un sitio del código por el que se pasa a la función nueva: dónde está, y cómo se sigue en ella desde un bucle. */
 typedef struct nx_hot_slot {
-  void* volatile to; void* (*volatile way)(int h, void** z, void* s, struct nx_hot_slot* k);
+  void* volatile to; void* (NX_ABI *volatile way)(int h, void** z, void* s, struct nx_hot_slot* k);
 #ifdef NX_HOT_OWN
   const struct nxo_way* info; /* el generador propio dice cómo se sigue con una tabla */
 #endif
@@ -73,11 +79,11 @@ typedef struct { int slot; void *run, *drop; } nx_hot_run;
 #define NX_SLOT_(f) f##_h
 typedef struct { nx_hot_slot* const* slots; const nx_hot_run* runs; } nx_hot_part;
 /* Con todos los hilos parados: lo que hay en marcha. `tasks` da los trabajos de todas las tareas. */
-typedef struct { nx_hot_seat* seats; const nx_hot_part* parts; int n; void (*tasks)(void (*each)(void*)); void* (*shell)(void*); void (*later)(void (*)(void)); struct nx_hot_still** still; } nx_hot_live;
+typedef struct { nx_hot_seat* seats; const nx_hot_part* parts; int n; void (NX_ABI *tasks)(void (NX_ABI *each)(void*)); void* (NX_ABI *shell)(void*); void (NX_ABI *later)(void (NX_ABI *)(void)); struct nx_hot_still** still; } nx_hot_live;
 /* Una copia de lo que alguien miraba de una constante cuando cambió su tipo. */
 typedef struct nx_hot_still { struct nx_hot_still* next; long long n; } nx_hot_still;
 /* `alive`: pone los valores vivos como los quiere lo nuevo. Da lo que se contesta a `nexo`, y si empieza por `a`, ya está hecho. */
-typedef struct { const char* const* files; nx_hot_part part; const nx_hot_link* links; void* const* ends; int n; const char* (*alive)(const nx_hot_live*); } nx_hot_gen;
+typedef struct { const char* const* files; nx_hot_part part; const nx_hot_link* links; void* const* ends; int n; const char* (NX_ABI *alive)(const nx_hot_live*); } nx_hot_gen;
 #endif
 #ifdef NX_GUEST /* una biblioteca cargada: el estado es el del programa */
 #define NX_OWN(...)
@@ -193,7 +199,7 @@ typedef void* nx_ptr; /* de una librería de C; 0 = vacío */
 typedef struct { nx_i64 id, tag; } nx_res;
 /* Una llamada `async` sin acabar: el principio de su marco. `run` la avanza y dice si se paró; `out` es
    donde deja el resultado; `drop` suelta lo que tenga y el marco. `kept`: el marco está dentro de quien la llamó, y no se libera. */
-typedef struct nx_future { nx_bool (*run)(void*); void (*drop)(void*); void* out; nx_bool kept; } nx_future;
+typedef struct nx_future { nx_bool (NX_ABI *run)(void*); void (NX_ABI *drop)(void*); void* out; nx_bool kept; } nx_future;
 #define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
 
 /* ---- Varios hilos: solo en los programas con `executor: migrable` ----
@@ -366,15 +372,15 @@ static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all
    Una posición empaqueta archivo (16 bits), línea (28) y columna (20). */
 NX_OWN(NX_STATE NX_LOCAL nx_u64 nx_here;) /* posición de la última llamada a la biblioteca */
 /* Recursos abiertos, para cerrarlos si el programa falla: del último al primero. */
-typedef struct { nx_res r; void (*drop)(nx_res); nx_i64 of; } nx_live;
+typedef struct { nx_res r; void (NX_ABI *drop)(nx_res); nx_i64 of; } nx_live;
 NX_OWN(NX_STATE nx_live* nx_opened; NX_STATE size_t nx_open_n, nx_open_c;)
-static void nx_track(nx_res r, void (*drop)(nx_res)) {
+static void nx_track(nx_res r, void (NX_ABI *drop)(nx_res)) {
   nx_gate_close();
   if (nx_open_n == nx_open_c) { size_t c = nx_open_c ? nx_open_c * 2 : 16; nx_live* p = (nx_live*)realloc(nx_opened, c * sizeof *p); if (!p) { nx_gate_open(); drop(r); return; } nx_opened = p; nx_open_c = c; }
   nx_opened[nx_open_n].r = r; nx_opened[nx_open_n].of = NX_SELF(); nx_opened[nx_open_n++].drop = drop;
   nx_gate_open();
 }
-static void nx_untrack(nx_i64 id, void (*drop)(nx_res)) {
+static void nx_untrack(nx_i64 id, void (NX_ABI *drop)(nx_res)) {
   size_t i; nx_gate_close();
   for (i = nx_open_n; i-- > 0;) if (nx_opened[i].r.id == id && nx_opened[i].drop == drop) {
     memmove(nx_opened + i, nx_opened + i + 1, (--nx_open_n - i) * sizeof *nx_opened); break;
@@ -392,7 +398,7 @@ static void nx_close_all(void) {
 #else
 static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_open_n]; o.drop(o.r); } }
 #endif
-static NX_LOCAL void (*nx_catch)(nx_u64 at, const char* msg);
+static NX_LOCAL void (NX_ABI *nx_catch)(nx_u64 at, const char* msg);
 static NX_NORETURN NX_COLD void nx_fail(nx_u64 at, const char* msg) {
   if (nx_catch) nx_catch(at, msg);
   nx_out_flush(); nx_close_all();

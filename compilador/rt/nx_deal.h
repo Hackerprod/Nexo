@@ -15,7 +15,7 @@ typedef struct {
   nx_i64 fd, due, watcher, alarm; nx_level* level; nx_future* work;
   struct nx_far* away; nx_bool sent; /* `far` es de windows.h. Con varios hilos: la hace otro (`sent`), o es de otro */
 } nx_task;
-typedef struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_bool split; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_deal;
+typedef struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_bool split; nx_i64s quits; void (NX_ABI *doze)(nx_i64 ms); void (NX_ABI *leave)(void); } nx_deal;
 static NX_LOCAL nx_deal nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen. `split`: reparte entre hilos, o es uno de ellos */
 /* Las formas que da por hechas rt/tasks.n. */
 _Static_assert(offsetof(nx_deal, spare) == 24 && offsetof(nx_deal, top) == 48 && offsetof(nx_deal, home) == 64, "el reparto no es como lo ve rt/tasks.n");
@@ -28,7 +28,7 @@ typedef struct { nx_i64 refs, from, receipt, to, id; } nx_far; /* `id`: el de la
 typedef struct nx_post { struct nx_post* next; nx_i64 what, id, state; nx_far* away; nx_future* work; char* text; nx_i64 size; nx_note_s last; } nx_post;
 typedef struct nx_home {
   nx_post *first, *last; nx_i64 idle, polling, leave, gone, load; nx_future* boss;
-  void (*shake)(struct nx_home*); nx_i64 fd;
+  void (NX_ABI *shake)(struct nx_home*); nx_i64 fd;
 } nx_home;
 #define NX_HOMES 65
 static struct { nx_i64 n, idle, most, stuck; nx_home at[NX_HOMES]; } nx_town;

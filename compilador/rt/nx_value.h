@@ -96,9 +96,9 @@ NX_OWN(NX_STATE NX_LOCAL char *nx_stack_from, *nx_stack_to;)
 #define nx_c_go() do { if (nx_olen) nx_out_flush(); } while (0)
 #endif
 /* Closures que C se ha guardado; se liberan cuando se cierra su dueño. */
-typedef struct nx_kept { struct nx_kept* next; void* owner; void* env; void (*drop)(void*); } nx_kept;
+typedef struct nx_kept { struct nx_kept* next; void* owner; void* env; void (NX_ABI *drop)(void*); } nx_kept;
 NX_OWN(NX_STATE nx_kept* nx_keeps;)
-NX_INLINE void nx_c_keep(void* owner, void* env, void (*drop)(void*)) {
+NX_INLINE void nx_c_keep(void* owner, void* env, void (NX_ABI *drop)(void*)) {
   nx_kept* k = (nx_kept*)nx_alloc(sizeof *k);
   k->next = nx_keeps; k->owner = owner; k->env = env; k->drop = drop; nx_keeps = k;
 }

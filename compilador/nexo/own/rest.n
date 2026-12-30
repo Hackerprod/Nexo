@@ -17,7 +17,7 @@ const hidden: String = comptime "__attribute__((visibility(\"hidden\")))";
 pub fn Source(kind: view I64) -> String with no_suspend {
     let rest = runtime.Rest();
     let core = runtime.Core();
-    var out = "#define NXF {hidden}\n#define NX_OUTSIDE\n{if Has(kind, Hot) then "NXF extern const char* const nx_files0[];\nNXF const char* const* nx_files=nx_files0;\n" else "NXF extern const char* const nx_files[];\n"}NXF extern const unsigned long long nx_stack_asked;\n{if kind % 2 == 1 then "#define NX_THREADS\n" else ""}{if kind / 2 % 2 == 1 then "#define NX_WATCH\n" else ""}{if Has(kind, Hot) then "#define NX_HOT\n#define NX_HOT_OWN\n" else ""}{if Has(kind, Machine) then "#define NX_VM\n#define NX_CARRIED\n" else ""}";
+    var out = "#ifdef _WIN32\n#define NX_ABI __attribute__((sysv_abi))\n#define NXF NX_ABI\n#else\n#define NXF {hidden}\n#endif\n#define NX_OUTSIDE\n{if Has(kind, Hot) then "NXF extern const char* const nx_files0[];\nNXF const char* const* nx_files=nx_files0;\n" else "NXF extern const char* const nx_files[];\n"}NXF extern const unsigned long long nx_stack_asked;\n{if kind % 2 == 1 then "#define NX_THREADS\n" else ""}{if kind / 2 % 2 == 1 then "#define NX_WATCH\n" else ""}{if Has(kind, Hot) then "#define NX_HOT\n#define NX_HOT_OWN\n" else ""}{if Has(kind, Machine) then "#define NX_VM\n#define NX_CARRIED\n" else ""}";
     edit out.Append("#define NX_STACK_BYTES (nx_stack_asked ? nx_stack_asked : (size_t)256 << 20)\n#define NX_STACK_LEAST (nx_stack_asked ? nx_stack_asked : (size_t)16 << 20)\n");
     var had: List<String> = [];
     for text in [rest, runtime.Own()] {
@@ -54,7 +54,9 @@ fn Letter(b: view U8) -> Bool {
     return b >= 97 and b <= 122 or b >= 65 and b <= 90 or b >= 48 and b <= 57 or b == 95;
 }
 
-// Lo que es de todo el archivo, a la vista: empieza en la primera columna. Y cuánta pila se pide no se sabe hasta que hay programa.
+// Lo que es de todo el archivo, a la vista: empieza en la primera columna. Y cuánta pila se pide no se sabe hasta que hay programa. Lo que llama el sistema
+// se queda como estaba.
 fn Seen(text: view String) -> String {
-    return text.Replace("\nstatic inline ", "\nNXF ").Replace("\nstatic ", "\nNXF ").Replace("NX_INLINE static inline __attribute__((always_inline,unused))", "NX_INLINE NXF __attribute__((unused))").Replace("nx_stack_got = NX_STACK_BYTES", "nx_stack_got").Replace("nx_vm_room=NX_STACK_BYTES", "nx_vm_room=(size_t)256 << 20").Replace("nx_argc = argc;", "nx_argc = argc; nx_stack_got = NX_STACK_BYTES;");
+    let all = text.Replace("\nstatic inline ", "\nNXF ").Replace("\nstatic ", "\nNXF ").Replace("NX_INLINE static inline __attribute__((always_inline,unused))", "NX_INLINE NXF __attribute__((unused))").Replace("nx_stack_got = NX_STACK_BYTES", "nx_stack_got").Replace("nx_vm_room=NX_STACK_BYTES", "nx_vm_room=(size_t)256 << 20").Replace("nx_argc = argc;", "nx_argc = argc; nx_stack_got = NX_STACK_BYTES;");
+    return all.Replace("\nNXF DWORD WINAPI", "\nstatic DWORD WINAPI").Replace("\nNXF BOOL WINAPI", "\nstatic BOOL WINAPI").Replace("\nNXF int NX_SYS", "\nstatic int NX_SYS");
 }
