@@ -1,0 +1,3 @@
+// D15. Tras la última declaración no puede quedar nada.
+//! NX-E0002 `sobra`
+fn Main() { } sobra

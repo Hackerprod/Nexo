@@ -22,6 +22,7 @@ Ninguna fase del roadmap está aprobada todavía: eso lo decide el propietario.
 
 ## Lo anterior
 
-Hasta la 0.9 el compilador estaba en Rust, y en la raíz había además un prototipo, el de la fase F0. Los dos están en la etiqueta `nexo-bootstrap-r0`:
-`git checkout nexo-bootstrap-r0`. [HANDOFF.md](HANDOFF.md), [Pending.md](Pending.md), [RECOVERY.md](RECOVERY.md) y `docs/validation` son de ese prototipo, y
+Hasta la 0.9 el compilador estaba en Rust, y en la raíz había además un prototipo, el de la fase F0. Los dos salieron de `main` con la 0.10. Que saliera
+también el prototipo se decidió el 30 de diciembre de 2026 por delegación del propietario: el roadmap lo define como desechable. Siguen en la historia:
+`git checkout 059be6b1` los da enteros y con sus pruebas. [HANDOFF.md](HANDOFF.md), [Pending.md](Pending.md), [RECOVERY.md](RECOVERY.md) y `docs/validation` son de ese prototipo, y
 las órdenes de `cargo` y de `scripts/` que nombran solo existen ahí.

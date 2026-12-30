@@ -259,7 +259,8 @@ desbordamiento al restar un número fijo decía «al sumar».
 
 ### 2.12 El cambio (etapa E8, hecha)
 
-En `main` ya no hay Rust: ni el compilador, ni sus pruebas, ni el prototipo de la raíz. La última revisión con los dos es `nexo-bootstrap-r0`.
+En `main` ya no hay Rust: ni el compilador, ni sus pruebas, ni el prototipo de la raíz. La última revisión con los dos es `90f6fb10`, la
+`nexo-bootstrap-r0` de D17; `059be6b1` tiene además el prototipo en su sitio y con sus pruebas. Las dos están en la historia de `main`.
 
 - **Se construye con solo un compilador de C**, desde una semilla de 2,5 MB: 1 min 46 s en Linux, o 16 s sin optimizar.
 - **Se reproduce:** tres generaciones seguidas escriben el mismo C, y es una prueba de las de siempre.
@@ -268,6 +269,9 @@ En `main` ya no hay Rust: ni el compilador, ni sus pruebas, ni el prototipo de l
 - **Frente al de Rust**, con la medida completa: en el peor caso, el mismo tiempo en la mediana, 0,98 veces en el p95 y 1,04 la memoria.
 - **Lo que salió al pasar las pruebas:** un programa que lanza otros desde varios hilos podía fallar al arrancar uno recién escrito, porque otro proceso lo tenía
   aún abierto para escribir. Les pasaba a todos los programas de Nexo. Corregido.
+- **Sigue abierto un corte de red en Windows.** Con las pruebas en Rust, una petición a un servidor de la misma máquina se cortó 2 de cada 15 vueltas. Con las
+  de Nexo no se ha repetido en 385 vueltas ni en 24.000 peticiones seguidas. No se sabe la causa ni se ha corregido nada: puede que solo salga con varias
+  pruebas a la vez, como las lanzaba cargo.
 
 ## 3. Qué le falta a Nexo
 
@@ -440,8 +444,8 @@ repite el de C. El nuevo usa la memoria como la de C y llama al mismo runtime qu
 Eso no descarta que Rust haya metido un fallo que se copie solo. Para eso, antes de retirarlo, se compila también por otro
 camino: el compilador en Nexo ejecutado con el `nexo run` de Rust. Tiene que dar el mismo C. A la velocidad medida serían minutos.
 
-En E8, además: Rust queda guardado con una etiqueta (`nexo-bootstrap-r0`) y sale de `main`; la semilla en C entra con las
-versiones; y el instalador pide un compilador de C en lugar de cargo. **Volver atrás** tras el cambio es volver a esa etiqueta.
+En E8, además: Rust queda en la historia, con su última revisión apuntada (`90f6fb10`), y sale de `main`; la semilla en C entra con las
+versiones; y el instalador pide un compilador de C en lugar de cargo. **Volver atrás** tras el cambio es volver a esa revisión.
 
 ## 7. Riesgos, y dónde pararía
 
@@ -477,6 +481,12 @@ Por delegación del propietario, el 29 de diciembre:
 
 4. **El orden sigue siendo este:** E6, E7, E8, las dos capas, el runtime de C a Nexo y el backend propio. El cifrado sigue siendo el del sistema.
 5. **Sin novedades grandes del lenguaje hasta tener el backend propio.** Solo arreglos y la biblioteca imprescindible.
+
+Por delegación del propietario, el 30 de diciembre:
+
+6. **El prototipo de la raíz sale de `main` con la E8**, y no solo el compilador en Rust: `src/`, `tests/`, `scripts/` y lo suyo. El roadmap lo define como
+   desechable, y §9.1 de los acuerdos pide no depender de Rust. Sus programas objetivo, los que pasaban y los que se rechazaban están en `compilador/pruebas`,
+   y cada regla que rechazaban tiene su programa en `compilador/contrato/invalido`, menos una: hoy un recurso sí puede ir en una lista.
 
 ## 9. Lo que sigue: E8 no es el final
 

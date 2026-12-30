@@ -1,0 +1,3 @@
+// D16. Una lista tiene elementos de un solo tipo.
+//! NX-E0102 `true`
+fn Main() { let x = [1, true]; }

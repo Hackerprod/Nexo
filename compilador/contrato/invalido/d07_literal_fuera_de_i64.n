@@ -1,0 +1,3 @@
+// D07. Un literal sin tipo a la vista es I64, y ahí tiene que caber.
+//! NX-E0107 `9223372036854775808`
+fn Main() { let a = 9223372036854775808; }

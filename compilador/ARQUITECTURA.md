@@ -45,7 +45,7 @@ construye el de este código, y con ese lo vuelve a construir, optimizado. Así 
 - **Para trabajar** basta con `--rapido`, unos segundos. Con uno ya construido, `NEXO_INTERNO=1 NEXO_STD=std NEXO_RT=rt hecho/nexo build --debug --no-hot
   nexo/main.n -o nexo-nuevo` hace otro. Sin `NEXO_STD` y `NEXO_RT` usaría la biblioteca que lleva dentro el que construye.
 - `pruebas/generaciones.n` lo construye tres veces seguidas: cada una escribe el mismo C.
-- Hasta la 0.9 el compilador estaba en Rust. La etiqueta `nexo-bootstrap-r0` es la última revisión con los dos. Ahí el `nexo run` de Rust ejecuta el compilador en
+- Hasta la 0.9 el compilador estaba en Rust. La revisión `90f6fb10`, la `nexo-bootstrap-r0` de D17, es la última con los dos. Ahí el `nexo run` de Rust ejecuta el compilador en
   Nexo y sale el mismo C, byte a byte: por ese otro camino se sabe que Rust no dejó dentro nada que se copie solo.
 
 ## `nexo run`
