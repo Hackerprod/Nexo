@@ -12,12 +12,21 @@ struct Run {
     shift: I64;
 }
 
+// `to` vale `from` por `by`.
+struct Time {
+    to: I64;
+    from: I64;
+    by: I64;
+}
+
 // En `At` se acaba de juntar un número de tipo `Type`, que está entero en ese lugar.
 pub struct Whole {
     pub At: I64;
     pub To: I64;
     pub From: Place;
     pub Type: I64;
+    // Si es uno de una fila de ellos: qué lugar ocupa en ella.
+    pub Row: Option<Proj>;
 }
 
 // Los bytes de un entero sin signo; 0 si es otra cosa.
@@ -90,11 +99,22 @@ fn Both(a: view Run, b: view Run) -> Option<Run> {
     return None;
 }
 
+// El lugar en la fila, si cada paso de la cuenta salta un número entero.
+fn RowOf(times: view List<Time>, r: view Run) -> Option<Proj> {
+    for t in times {
+        if r.index == Opnd.Local(t.to) and t.by == r.count and r.by % r.count == 0 {
+            return Some(if r.by == 0 then Proj.At(Opnd.Local(t.from)) else Proj.Past(Opnd.Local(t.from), r.by / r.count));
+        }
+    }
+    return None;
+}
+
 // `edges`: dónde empieza un trozo que se ejecuta seguido.
 pub fn Wholes(p: view Program, code: view List<Inst>, locals: view List<Local>, plain: view List<Bool>, edges: view List<Bool>) -> List<Whole> with no_io {
     var out: List<Whole> = [];
     var runs: List<Option<Run>> = core.FillList(None, locals.Len());
     var some = false;
+    var times: List<Time> = [];
     for i in 0..<code.Len() {
         let x = code[i];
         let still = match x {
@@ -111,6 +131,9 @@ pub fn Wholes(p: view Program, code: view List<Inst>, locals: view List<Local>, 
                 value: false;
             }
         };
+        if edges[i] {
+            edit times.Clear();
+        }
         if some and (edges[i] or not still) {
             runs = core.FillList(None, locals.Len());
             some = false;
@@ -119,6 +142,24 @@ pub fn Wholes(p: view Program, code: view List<Inst>, locals: view List<Local>, 
             continue;
         }
         let d = x.Dst();
+        if d >= 0 {
+            var k = 0;
+            while k < times.Len() {
+                if times[k].to == d or times[k].from == d {
+                    Drop(edit times.RemoveAt(k));
+                } else {
+                    k += 1;
+                }
+            }
+        }
+        match x {
+            Inst.Bin(_, Bin.WrapMul, Opnd.Local(a), Opnd.Const(Value.Int(n)), _) => {
+                if a != d and plain[a] and not n.Neg and n.Abs <= 8 {
+                    edit times.Push(Time(d, a, I64(n.Abs)));
+                }
+            },
+            _ => {}
+        }
         let run = match x {
             Inst.Copy(_, q) => {
                 value: ByteAt(p, locals, d, q);
@@ -182,7 +223,7 @@ pub fn Wholes(p: view Program, code: view List<Inst>, locals: view List<Local>, 
                 runs[d] = Some(r);
                 some = true;
                 if r.shift == 0 and r.count == wide and wide > 1 {
-                    edit out.Push(Whole(i, d, Place(r.base, [if r.by == 0 then Proj.At(r.index) else Proj.Past(r.index, r.by)]), locals[d].Type));
+                    edit out.Push(Whole(i, d, Place(r.base, [if r.by == 0 then Proj.At(r.index) else Proj.Past(r.index, r.by)]), locals[d].Type, RowOf(times, r)));
                 }
             },
             None => {}

@@ -1195,6 +1195,16 @@ fn Pure(p: view Program, x: view Inst) -> Bool {
     };
 }
 
+// El tipo de lo que señala a una fila de números de ese tipo, si lo hay.
+fn RowType(p: view Program, t: view I64) -> I64 {
+    for k in 0..<p.Types.Len() {
+        if p.Types[k] == TyDef.Array(t, 1) {
+            return k;
+        }
+    }
+    return -1;
+}
+
 // Un lugar al que se llega sin mirar ningún límite.
 fn Still(q: view Place) -> Bool {
     for x in q.Proj {
@@ -4840,14 +4850,57 @@ extend Work {
         if wholes.IsEmpty() {
             return;
         }
-        var extra: List<Extra> = [];
+        // Si se leen en fila, la fila se mira como de números de ese tamaño, y su dirección se toma donde nace la de los bytes.
+        var made = core.FillList(-1, self.locals.Len());
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if d >= 0 {
+                made[d] = if self.writes[d] == 1 then i else -1;
+            }
+        }
+        var begins: List<Extra> = [];
+        var rows: List<I64> = [];
         for w in wholes {
+            let row = RowType(p, w.Type);
+            let base = w.From.Base;
+            var r = -1;
+            if row >= 0 and made[base] >= 0 and base >= self.params {
+                match w.Row {
+                    Some(at) => {
+                        edit self.locals.Push(Local(row, true, None));
+                        r = self.locals.Len() - 1;
+                        edit begins.Push(Extra(made[base] + 1, [Inst.Ref(r, Place(base, [Proj.At(steps.Whole(0))]))]));
+                        self.code[w.At] = Inst.Copy(w.To, Place(r, [at]));
+                    },
+                    None => {}
+                }
+            }
+            edit rows.Push(r);
+        }
+        if not begins.IsEmpty() {
+            edit self.Advance(begins);
+            edit self.Look(p);
+        }
+        var extra: List<Extra> = [];
+        for k in 0..<wholes.Len() {
+            if rows[k] >= 0 {
+                continue;
+            }
+            let w = wholes[k];
+            var at = w.At;
+            for b in begins {
+                if b.at <= w.At {
+                    at += 1;
+                }
+            }
             edit self.locals.Push(Local(w.Type, true, None));
             let r = self.locals.Len() - 1;
-            self.code[w.At] = Inst.Copy(w.To, Place(r, []));
-            edit extra.Push(Extra(w.At, [Inst.Ref(r, w.From)]));
+            self.code[at] = Inst.Copy(w.To, Place(r, []));
+            edit extra.Push(Extra(at, [Inst.Ref(r, w.From)]));
         }
-        edit self.Insert(extra, -1);
+        if not extra.IsEmpty() {
+            edit self.Insert(extra, -1);
+        }
         edit self.Look(p);
         edit self.Needs();
         while edit self.Dead(p) {
