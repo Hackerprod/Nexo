@@ -103,6 +103,8 @@ Condiciones:
 - **`--debug` no puede acabar tardando más en construir que por C.**
 - **Tras las cuatro se vuelve a medir**, en calma y con los mismos quince programas sin tocar. Por encima de 1,5, se para y se decide con el desglose por programa y lo que
   costaría lo siguiente. Por debajo, se sigue hacia la barra de la sección 4, que no baja.
+- **Desde el 30 de diciembre a las 21:26 UTC manda el objetivo del propietario**, que sustituye al tope de 1,5: «Continúa B6 sin relajar el objetivo: mediana igual o mejor
+  que C optimizado, ningún programa más de un 10% por detrás y sin regresiones de memoria, corrección o recarga en caliente. Mantén C para producción hasta cumplirlo».
 
 ## 7. Riesgos, y dónde pararía
 
