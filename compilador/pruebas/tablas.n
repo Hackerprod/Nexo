@@ -32,6 +32,8 @@ fn TestDeTodasLasFormasSaleLoMismo() {
     let first = ayuda.Number("NEXO_SEMILLA", 1);
     let count = ayuda.Number("NEXO_TABLAS", 24);
     let tmp = test.TempDir();
-    let wrong = ayuda.Wrong(count, fn [copy first, copy tmp](k: view I64) -> String { return One(first + k, tmp); });
+    let wrong = ayuda.Wrong(count, fn [copy first, copy tmp](k: view I64) -> String {
+        return One(first + k, tmp);
+    });
     ayuda.NoneWrong(wrong, count);
 }

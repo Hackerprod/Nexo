@@ -522,7 +522,7 @@ extend Talk {
 
     // Los `n` bytes siguientes de su salida, o los que haya si se acaba antes.
     pub fn Take(self: edit, n: view I64) -> Bytes with unrestricted {
-        while self.got.Len() < n and edit self.more() {}
+        while self.got.Len() < n and edit self.More() {}
         let end = if self.got.Len() < n then self.got.Len() else n;
         let out = self.got[0..<end].ToList();
         self.got = self.got[end..<self.got.Len()].ToList();
@@ -536,14 +536,14 @@ extend Talk {
             while at < self.got.Len() and self.got[at] != 10 {
                 at += 1;
             }
-            if at < self.got.Len() or not edit self.more() {
+            if at < self.got.Len() or not edit self.More() {
                 break;
             }
         }
         return Clean(edit self.Take(at + 1)).Trim();
     }
 
-    fn more(self: edit) -> Bool {
+    fn More(self: edit) -> Bool {
         if self.over {
             return false;
         }
@@ -564,7 +564,7 @@ extend Talk {
     // Lo que queda por decir y el código con que acaba.
     pub fn End(self: edit) -> Ended with unrestricted {
         edit self.Close();
-        while edit self.more() {}
+        while edit self.More() {}
         return Ended(test.Value(edit self.child.Wait()), Clean(self.got), Clean(self.Err));
     }
 

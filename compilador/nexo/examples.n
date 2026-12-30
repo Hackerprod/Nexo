@@ -12,6 +12,7 @@ pub struct Example {
     // El bloque ```` ```salida ```` que sigue: su primera línea y su texto.
     pub Output: Option<Output>;
 }
+
 use std.test;
 
 @derive(PartialEq)

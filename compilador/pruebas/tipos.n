@@ -291,7 +291,9 @@ extend Turn {
 
     // El tipo de antes y cómo se pasa al nuevo.
     fn Upgrade(self: view, k: view I64, touched: view List<Bool>) -> String {
-        let was = text.Join(self.old[k].Map(fn [view touched](f: view) { return "{f.name}: {Written(f.shape, true, touched)};"; }), " ");
+        let was = text.Join(self.old[k].Map(fn [view touched](f: view) {
+            return "{f.name}: {Written(f.shape, true, touched)};";
+        }), " ");
         var before = "";
         var args: List<String> = [];
         for at in 0..<self.how[k].Len() {
@@ -337,10 +339,14 @@ const kinds: I64 = comptime 5;
 fn Source(types: view List<List<Field>>, extra: view String, state: view List<List<Val>>) -> String {
     var decls = "";
     for k in 0..<types.Len() {
-        let fields = types[k].Map(fn(f: view) { return "{f.name}: {Written(f.shape, false, [])};"; });
+        let fields = types[k].Map(fn(f: view) {
+            return "{f.name}: {Written(f.shape, false, [])};";
+        });
         edit decls.Append("@derive(Format)\nstruct T{k} {{ {text.Join(fields, " ")} }}\n");
     }
-    let all = text.Join(state.Map(fn [view types](v: view) { return Literal(kinds - 1, v, types); }), ", ");
+    let all = text.Join(state.Map(fn [view types](v: view) {
+        return Literal(kinds - 1, v, types);
+    }), ", ");
     return Program("{decls}{extra}", "var s: List<T{kinds - 1}> = [{all}];", "for x in s {{ Print(\"{{x}}\"); }} Print(\".\");");
 }
 
@@ -479,7 +485,9 @@ fn TestLosTiposAlAzarSonComoEmpezarDeNuevo() {
                 if not fits {
                     continue;
                 }
-                state = state.Map(fn [view turn](v: view) { return turn.Convert(kinds - 1, v); });
+                state = state.Map(fn [view turn](v: view) {
+                    return turn.Convert(kinds - 1, v);
+                });
                 types = turn.new;
                 let src = Source(types, extra, state);
                 let s = edit p.Change(src);

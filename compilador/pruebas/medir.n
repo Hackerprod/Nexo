@@ -1,0 +1,490 @@
+// Las medidas enteras, en tablas de Markdown. No son pruebas: piden la máquina libre y tardan. Desde esta carpeta:
+//
+//   nexo run medir.n escala [completa]            construir y comprobar programas de 10.000 y 100.000 líneas (`medidas/escala.md`)
+//   nexo run medir.n contra OTRO [completa]       este compilador y otro, con lo mismo y por turnos. Falla si pasa de 1,2 veces la mediana o el p95 del otro,
+//                                                 o de 1,3 veces su memoria
+//   nexo run medir.n velocidad [TEXTO]            los programas de `medidas/velocidad`, en Nexo, Rust y C++; con `NEXO_ANTES`, también con ese `nexo`. Con un
+//                                                 texto, solo los que lo llevan en el nombre
+mod ayuda;
+mod generadores;
+mod pares;
+mod proyecto;
+use package.generadores.{NewRng, corpus};
+use package.generadores.corpus.Corpus;
+use package.pares.Cost;
+use package.proyecto.Project;
+use std.cli;
+use std.env;
+use std.fs;
+use std.math;
+use std.parse;
+use std.text;
+use std.time;
+
+// Lo que tardó una orden cada vez, en milisegundos, y en qué partes.
+struct Times {
+    all: List<F64>;
+    parts: List<Spent>;
+    memory: F64;
+    // El compilador de C.
+    others: F64;
+}
+
+struct Spent {
+    name: String;
+    ms: F64;
+}
+
+fn NewTimes() -> Times {
+    return Times([], [], 0.0, 0.0);
+}
+
+extend Times {
+    // Ejecuta una orden con `--times` y la apunta.
+    fn Run(self: edit, p: view Project, args: view List<String>) -> ayuda.Ended {
+        var all = args;
+        edit all.Push("--times");
+        let from = time.Ticks();
+        let r = p.Run(all);
+        edit self.all.Push(F64(time.Ticks() - from) / 1000000.0);
+        for l in "{r.Out}\n{r.Err}".Lines() {
+            let said = l.Trim().Split(": ");
+            if said.Len() != 2 {
+                continue;
+            }
+            match parse.F64(said[1].RemoveSuffix(" ms")) {
+                Ok(n) => {
+                    if said[1].EndsWith(" ms") and said[0] != "total" {
+                        edit self.Spend(said[0], n);
+                    }
+                },
+                Err(_) => {}
+            }
+            match parse.F64(said[1].RemoveSuffix(" MB")) {
+                Ok(n) => {
+                    if not said[1].EndsWith(" MB") {
+                        continue;
+                    }
+                    if said[0].Contains("compilador de C") {
+                        self.others = math.Max(self.others, n);
+                    } else {
+                        self.memory = math.Max(self.memory, n);
+                    }
+                },
+                Err(_) => {}
+            }
+        }
+        return r;
+    }
+
+    fn Spend(self: edit, name: view String, ms: view F64) {
+        for i in 0..<self.parts.Len() {
+            if self.parts[i].name == name {
+                self.parts[i].ms += ms;
+                return;
+            }
+        }
+        edit self.parts.Push(Spent(name, ms));
+    }
+
+    // Lo que no pasa esa parte de las veces.
+    fn At(self: view, part: view F64) -> F64 {
+        return Quantile(self.all, part);
+    }
+
+    // `goal`: la meta y la puerta de §4.3, en segundos.
+    fn Row(self: view, name: view String, goal: view List<F64>) {
+        let t = self.At(0.95) / 1000.0;
+        let said = if goal.IsEmpty() then "" else Comma("{if t <= goal[0] then "llega a la meta" else if t <= goal[1] then "pasa la puerta" else "NO PASA"} (meta {goal[0]} s, puerta {goal[1]} s)");
+        Print("| {name} | {self.all.Len()} | {Seconds(self.At(0.5))} | {Seconds(self.At(0.95))} | {Seconds(self.At(1.0))} | {said} |");
+    }
+
+    fn Split(self: view, name: view String) {
+        var total = 0.0;
+        for t in self.all {
+            total += t;
+        }
+        var list = self.parts;
+        edit list.SortBy(fn(p: view Spent) -> F64 {
+            return -p.ms;
+        });
+        var out: List<String> = [];
+        for p in list {
+            if p.ms / total >= 0.005 {
+                edit out.Push("{p.name} {Short(p.ms / total * 100.0, 0)} %");
+            }
+        }
+        Print("- {name}: {text.Join(out, ", ")}.");
+    }
+}
+
+fn Quantile(all: view List<F64>, part: view F64) -> F64 {
+    var v = all;
+    edit v.Sort();
+    var k = 0;
+    while F64(k + 1) < F64(v.Len()) * part {
+        k += 1;
+    }
+    return v[k];
+}
+
+fn Short(x: view F64, digits: view I64) -> String {
+    return text.Fixed(x, digits).Replace(".", ",");
+}
+
+fn Comma(s: view String) -> String {
+    return s.Replace(".", ",");
+}
+
+fn Seconds(ms: view F64) -> String {
+    return "{Short(ms / 1000.0, 2)} s";
+}
+
+fn Must(r: view ayuda.Ended, code: view I64, what: view String) {
+    if r.Code != code {
+        Fail("{what}: {r}");
+    }
+}
+
+// ---- Escala ----
+
+const local: String = comptime "el cuerpo de una función";
+// Las clases de cambio de §4.3. La puerta rápida es para el cambio local; las demás se miden sin ella.
+const kinds: List<String> = comptime ["el cuerpo de una función", "unas líneas más, arriba del archivo", "una closure nueva", "la firma de una función pública", "los campos de un tipo del módulo", "los nombres de un tipo derivado", "un genérico que usan todos", "los campos de un tipo que usan todos"];
+
+fn Swap(s: view String, old: view String, new: view String) -> String {
+    if not s.Contains(old) {
+        Fail("no está {old}");
+    }
+    return s.Replace(old, new);
+}
+
+// Lo mismo, solo la primera vez que sale.
+fn First(s: view String, old: view String, new: view String) -> String {
+    let at = (s.IndexOf(old)).Or(-1);
+    if at < 0 {
+        Fail("no está {old}");
+    }
+    return "{(s.SliceBytes(0, at)).Or("")}{new}{(s.SliceBytes(at + old.ByteLen(), s.ByteLen())).Or("")}";
+}
+
+// Cambia el archivo `m{k}.n`, o `comun.n`, y cada vez de otra manera: `n` no se repite.
+fn Changed(c: view Corpus, kind: view I64, k: view I64, n: view I64) -> corpus.File {
+    let name = if kind < 6 then "m{k}.n" else "comun.n";
+    let s = c.Of(name);
+    // De uno a ciento un campos: los nombres no llegan al C, así que cada vez tiene que haber otra cantidad.
+    var fields = "";
+    var values = "";
+    for i in 0..<n % 101 + 1 {
+        edit fields.Append("    pub Extra{i}: I64;\n");
+        edit values.Append(", Extra{i}: 0");
+    }
+    return corpus.File(name, match kind {
+        0 => {
+            value: First(s, "    var x = a;", "    var x = a + {n};");
+        },
+        1 => {
+            value: First(s, "use std.json;", "// Nota {n}.\n{"\n".Repeat(1 + n % 3)}use std.json;");
+        },
+        2 => {
+            value: First(s, "    var t = n;", "    var t = [n].Map(fn(x: view) {{\n        return x + {n};\n    }})[0];");
+        },
+        3 => {
+            value: First(s, "pub fn Ajustar(a: view I64)", "pub fn Ajustar(a: view I64, extra: view I64 = {n})");
+        },
+        4 => {
+            value: Swap(First(s, "    id: I64;\n", "    id: I64;\n    nuevo{n}: I64;\n"), "(id: n % 10007", "(nuevo{n}: 1, id: n % 10007");
+        },
+        5 => {
+            value: Swap(s, "Nada", "Nada{n}");
+        },
+        6 => {
+            value: First(s, "suma = Mezclar(suma, x.Medida());", "suma = Mezclar(suma, x.Medida()).WrappingAdd({n});");
+        },
+        _ => {
+            value: Swap(First(s, "    pub Peso: I64;\n", "    pub Peso: I64;\n{fields}"), "Peso: peso)", "Peso: peso{values})");
+        }
+    });
+}
+
+// Cuántas compilaciones limpias, cambios de cada clase y veces optimizado, y meta y puerta de comprobar, de un cambio local y de construir desde cero.
+struct Size {
+    lines: I64;
+    clean: I64;
+    edits: I64;
+    optimized: I64;
+    check: List<F64>;
+    near: List<F64>;
+    whole: List<F64>;
+}
+
+fn Scale(tmp: view String, full: view Bool) {
+    let small = Size(10000, if full then 10 else 3, if full then 100 else 5, if full then 10 else 1, [0.5, 0.75], [2.0, 4.0], [30.0, 60.0]);
+    let large = Size(100000, if full then 10 else 1, if full then 100 else 3, if full then 2 else 0, [1.5, 2.0], [8.0, 15.0], [180.0, 300.0]);
+    for z in [small, large] {
+        let c = corpus.New(z.lines);
+        let p = proyecto.New("{tmp}/escala-{z.lines}");
+        c.Write(p.Dir);
+        var functions = 0;
+        for f in c.Files {
+            for l in f.Text.Lines() {
+                if l.TrimStart().RemovePrefix("pub ").RemovePrefix("gen ").StartsWith("fn ") {
+                    functions += 1;
+                }
+            }
+        }
+        Print("\n### {c.Lines()} líneas, {c.Modules()} módulos, {functions} funciones\n\n| Operación | Veces | Mediana | p95 | Máximo | §4.3 |\n|---|---:|---:|---:|---:|---|");
+        let slow = ["build", "main.n", "-o", "programa.exe", "--debug"];
+        let quick = ["build", "main.n", "-o", "programa.exe"];
+        var zero = NewTimes();
+        var best = NewTimes();
+        for _ in 0..<z.clean {
+            ayuda.Remove("{p.Dir}/cache");
+            Must(edit zero.Run(p, slow), 0, "desde cero");
+        }
+        zero.Row("construir desde cero, sin optimizar", z.whole);
+        let expected = p.Result();
+        Must(expected, 0, "el programa");
+        let objects = p.Cached();
+        var size = 0;
+        for o in objects {
+            size += (fs.Size(o)).Or(0);
+        }
+        for _ in 0..<z.optimized {
+            Must(edit best.Run(p, quick), 0, "optimizado");
+        }
+        if z.optimized > 0 {
+            best.Row("construir desde cero, optimizado", z.whole);
+            AssertEq(p.Result(), expected);
+        }
+        var same = NewTimes();
+        for _ in 0..<(if z.edits < 10 then z.edits else 10) {
+            Must(edit same.Run(p, slow), 0, "sin cambios");
+        }
+        same.Row("construir sin haber cambiado nada", []);
+        var r = NewRng(1, 0);
+        var n = 0;
+        var near = NewTimes();
+        for kind in 0..<kinds.Len() {
+            var t = NewTimes();
+            for i in 0..<z.edits {
+                n += 1;
+                let new = Changed(c, kind, edit r.Below(c.Modules()), n);
+                p.Write(new.Name, new.Text);
+                Must(edit t.Run(p, slow), 0, kinds[kind]);
+                // El último del proyecto pequeño, además, tiene que hacer lo que dice el intérprete.
+                if i == z.edits - 1 and z.lines == 10000 {
+                    AssertEq(p.Result(), p.Run(["run", "main.n"]));
+                }
+                p.Write(new.Name, c.Of(new.Name));
+            }
+            t.Row("construir tras un cambio: {kinds[kind]}", if kinds[kind] == local then z.near else []);
+            if kinds[kind] == local {
+                near = move t;
+            }
+        }
+        var good = NewTimes();
+        var bad = NewTimes();
+        for _ in 0..<z.edits {
+            n += 1;
+            let k = edit r.Below(c.Modules());
+            let name = "m{k}.n";
+            p.Write(name, First(c.Of(name), "    var x = a;", "    var x = a + {n};"));
+            Must(edit good.Run(p, ["check", "main.n"]), 0, "comprobar");
+            p.Write(name, First(c.Of(name), "    return comun.Mezclar(x, y);", "    return comun.Mezclar(x, \"{n}\");"));
+            Must(edit bad.Run(p, ["check", "main.n"]), 1, "comprobar un error");
+            p.Write(name, c.Of(name));
+        }
+        good.Row("comprobar tras cambiar una función", z.check);
+        bad.Row("comprobar tras equivocarse en una función", z.check);
+        Print("");
+        zero.Split("Desde cero, sin optimizar");
+        if z.optimized > 0 {
+            best.Split("Desde cero, optimizado");
+        }
+        near.Split("Tras un cambio local");
+        good.Split("Comprobar");
+        Print("- Memoria, como mucho: {Short(good.memory, 0)} MB al comprobar, {Short(zero.memory, 0)} MB al construir{if best.others > 0.0 then ", y {Short(best.others, 0)} MB el compilador de C al optimizar" else ""}.");
+        Print("- Lo ya compilado: {objects.Len()} partes, {size / 1048576} MB.");
+        ayuda.Remove(p.Dir);
+    }
+}
+
+// ---- Contra otro ----
+
+struct Sample {
+    name: String;
+    files: List<corpus.File>;
+    main: String;
+    rounds: I64;
+}
+
+fn Folder(path: view String) -> List<corpus.File> {
+    var out: List<corpus.File> = [];
+    for n in ayuda.Listed(ayuda.Here(path)) {
+        if n.EndsWith(".n") {
+            edit out.Push(corpus.File(n, ayuda.Read(ayuda.Here("{path}/{n}"))));
+        }
+    }
+    return out;
+}
+
+struct Task {
+    what: String;
+    count: I64;
+    args: List<String>;
+    clean: Bool;
+    change: Bool;
+}
+
+fn Against(tmp: view String, other: view String, full: view Bool) -> Bool {
+    var samples = [Sample("envíos", Folder("ejemplos/validacion/envios"), "main.n", 40), Sample("transacciones", Folder("medidas/velocidad/transacciones"), "otra.n", 40), Sample("sintético, 10.000 líneas", corpus.New(10000).Files, "main.n", 40)];
+    if full {
+        edit samples.Push(Sample("sintético, 100.000 líneas", corpus.New(100000).Files, "main.n", 20));
+    }
+    Print("\n| Programa | Operación | Veces | Mediana | Otro | × | p95 | Otro | × | MB | Otro | × |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
+    var worst = [0.0, 0.0, 0.0];
+    for i in 0..<samples.Len() {
+        let s = samples[i];
+        var both = [proyecto.New("{tmp}/contra-{i}-0"), proyecto.New("{tmp}/contra-{i}-1")];
+        both[1].Nexo = other;
+        for k in 0..<2 {
+            both[k].Main = s.main;
+            for f in s.files {
+                both[k].Write(f.Name, f.Text);
+            }
+        }
+        // El archivo que se cambia: el más largo que no sea el principal, y por qué línea.
+        var touched = corpus.File("", "");
+        for f in s.files {
+            if (s.files.Len() == 1 or f.Name != s.main) and f.Text.ByteLen() > touched.Text.ByteLen() {
+                touched = f;
+            }
+        }
+        let rounds = if full then s.rounds else (s.rounds + 1) / 2;
+        let debug = ["build", s.main, "-o", "programa.exe", "--debug"];
+        var tasks = [Task("comprobar tras un cambio", rounds, ["check", s.main], false, true), Task("construir desde cero", (rounds + 1) / 2, debug, true, false), Task("construir tras un cambio", rounds, debug, false, true)];
+        if full {
+            edit tasks.Push(Task("construir optimizado", if s.rounds < 40 then 2 else 10, ["build", s.main, "-o", "programa.exe"], true, false));
+        }
+        for t in tasks {
+            var a = NewTimes();
+            var b = NewTimes();
+            for n in 0..<t.count {
+                for k in [n % 2, 1 - n % 2] {
+                    if t.clean {
+                        ayuda.Remove("{both[k].Dir}/cache");
+                    }
+                    if t.change {
+                        both[k].Write(touched.Name, "// Vuelta {n}.\n{touched.Text}");
+                    }
+                    Must(if k == 0 then edit a.Run(both[k], t.args) else edit b.Run(both[k], t.args), 0, "{s.name}, {t.what}");
+                }
+            }
+            if t.args[0] == "build" {
+                AssertEq(both[0].Result(), both[1].Result());
+            }
+            let times = [a.At(0.5) / b.At(0.5), a.At(0.95) / b.At(0.95), a.memory / math.Max(b.memory, 1.0)];
+            for k in 0..<3 {
+                worst[k] = math.Max(worst[k], times[k]);
+            }
+            let ms = fn(x: view F64) -> String {
+                return "{Short(x, 0)} ms";
+            };
+            Print("| {s.name} | {t.what} | {t.count} | {ms(a.At(0.5))} | {ms(b.At(0.5))} | {Short(times[0], 2)} | {ms(a.At(0.95))} | {ms(b.At(0.95))} | {Short(times[1], 2)} | {Short(a.memory, 0)} | {Short(b.memory, 0)} | {Short(times[2], 2)} |");
+        }
+        ayuda.Remove(both[0].Dir);
+        ayuda.Remove(both[1].Dir);
+    }
+    Print("\nLo peor: {Short(worst[0], 2)} veces la mediana, {Short(worst[1], 2)} el p95 y {Short(worst[2], 2)} la memoria.");
+    return worst[0] <= 1.2 and worst[1] <= 1.2 and worst[2] <= 1.3;
+}
+
+// ---- Velocidad ----
+
+fn Middle(all: view List<Cost>) -> Cost {
+    var seconds: List<F64> = [];
+    var megas: List<F64> = [];
+    for c in all {
+        edit seconds.Push(c.Seconds);
+        edit megas.Push(c.Megas);
+    }
+    return Cost(Quantile(seconds, 0.5), Quantile(megas, 0.5));
+}
+
+fn Speed(tmp: view String, only: view String) {
+    var whom = ["nexo"];
+    if (env.Get("NEXO_ANTES")).IsSome() {
+        edit whom.Push("antes");
+    }
+    for x in [["rust", "rustc"], ["c++", if ayuda.System() == "windows" then "cl" else "g++"]] {
+        if pares.Has(x[1]) {
+            edit whom.Push(x[0]);
+        }
+    }
+    let dir = "{tmp}/velocidad";
+    ayuda.MakeDir(dir);
+    pares.Shipments("{dir}/envios.csv", 1000000);
+    let meter = pares.Meter(dir);
+    let all = pares.All().Filter(fn [view only](p: view pares.Pair) -> Bool {
+        return p.Name.Contains(only);
+    });
+    for p in all {
+        pares.Make(p, dir, whom);
+    }
+    Print("| Programa | Nexo antes | Nexo | Rust | C++ | Nexo / Rust | Nexo / C++ |\n|---|---|---|---|---|---|---|");
+    for p in all {
+        var costs: List<List<Cost>> = [];
+        for _ in whom {
+            edit costs.Push([]);
+        }
+        // La primera vuelta no cuenta.
+        pares.Round(p, dir, meter, whom, edit costs, true);
+        for i in 0..<whom.Len() {
+            edit costs[i].Clear();
+        }
+        for _ in 0..<9 {
+            pares.Round(p, dir, meter, whom, edit costs, true);
+        }
+        var cells: List<String> = [];
+        var times: List<String> = [];
+        for who in ["antes", "nexo", "rust", "c++"] {
+            match whom.IndexOf(who) {
+                Some(i) => {
+                    let c = Middle(costs[i]);
+                    edit cells.Push("{Short(c.Seconds, 3)} s, {Short(c.Megas, 0)} MB");
+                    edit times.Push(Short(Middle(costs[0]).Seconds / c.Seconds, 2));
+                },
+                None => {
+                    edit cells.Push("—");
+                    edit times.Push("—");
+                }
+            }
+        }
+        Print("| {p.Name} | {text.Join(cells, " | ")} | {times[2]} | {times[3]} |");
+    }
+}
+
+fn Main() {
+    let args = cli.Args();
+    let full = args.Contains("completa");
+    let tmp = ayuda.Here("pruebas/.medidas");
+    ayuda.MakeDir(tmp);
+    match (args.Get(0)).Or("") {
+        "escala" => {
+            Scale(tmp, full);
+        },
+        "contra" => {
+            if not Against(tmp, args[1], full) {
+                Fail("se pasa del límite");
+            }
+        },
+        "velocidad" => {
+            Speed(tmp, (args.Get(1)).Or(""));
+        },
+        _ => {
+            Print("uso: nexo run medir.n escala [completa] | contra OTRO [completa] | velocidad [TEXTO]");
+        }
+    }
+    ayuda.Remove(tmp);
+}

@@ -13,7 +13,9 @@ async fn Work(from: move fs.Path, to: move fs.Path) -> Result<(), I64> {
         edit c.Args(["dice"]);
         edit c.NoInput();
         let r = c.Output()?;
-        if r.Code != 0 { return Err(r.Code); }
+        if r.Code != 0 {
+            return Err(r.Code);
+        }
         await task.Yield();
     }
     return Ok(());
@@ -22,8 +24,17 @@ async fn Work(from: move fs.Path, to: move fs.Path) -> Result<(), I64> {
 async fn All(paths: move List<fs.Path>) {
     region r(capacity: 0, executor: migrable) {
         var hands: List<TaskHandle<Result<(), I64>>> = [];
-        for k in 1..<paths.Len() { edit hands.Push(r.Spawn(Work(paths[0], paths[k]))); }
-        for x in await task.All(move hands) { match x { Completed(n) => { Print(n); }, Cancelled => {} } }
+        for k in 1..<paths.Len() {
+            edit hands.Push(r.Spawn(Work(paths[0], paths[k])));
+        }
+        for x in await task.All(move hands) {
+            match x {
+                Completed(n) => {
+                    Print(n);
+                },
+                Cancelled => {}
+            }
+        }
     }
 }
 

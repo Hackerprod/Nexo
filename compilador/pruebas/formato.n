@@ -144,10 +144,7 @@ fn TestLosNombresCambianEnTodoElPrograma() -> Result<(), app.Error> {
     ayuda.Has(r.Out, ["prog.n:8:8: `caja` ahora es `Caja`, en 4 sitios\n", "comun.n:2:12: `punto` ahora es `Punto`, en 4 sitios\n"]);
     AssertEq(r.Err, "prog.n:10:19: `Campo_a` se queda así y no `campoA`: sale al mostrar el valor, por su `@derive`\nprog.n:15:4: `test_uno` se queda así y no `TestUno`: `nexo test` la tomaría por una prueba\n");
     AssertEq(ayuda.Said(d, ["run", "prog.n"]), before);
-    ayuda.Has(ayuda.Read("{d}/prog.n"), [
-        "use red.http.LeerTodo as leer;", "struct Caja<T, n: I64>", "Caja<I64, n: 4>", "fn Medir<T: ConArea>(cosa: view T) -> F64 where T: Copy", "type Salida = F64;", "cosa.AreaTotal(miFactor: 2.0)",
-        "fn [view i](otraX: view I64)", "Some(elValor)", "// Mi_caja"
-    ]);
+    ayuda.Has(ayuda.Read("{d}/prog.n"), ["use red.http.LeerTodo as leer;", "struct Caja<T, n: I64>", "Caja<I64, n: 4>", "fn Medir<T: ConArea>(cosa: view T) -> F64 where T: Copy", "type Salida = F64;", "cosa.AreaTotal(miFactor: 2.0)", "fn [view i](otraX: view I64)", "Some(elValor)", "// Mi_caja"]);
     AssertEq(fs.ReadBytes("{d}/comun.n")?, "{mark}@derive(PartialEq)\r\npub struct Punto {{ pub X: F64 }}\r\npub fn DobleDe(x: view I64) -> I64 with unrestricted {{ return x * 2; }}\r\n".ToBytes());
     AssertEq(ayuda.Listed(d).Len(), 4);
     // Ya no queda nada que cambiar.
@@ -177,10 +174,7 @@ fn TestLoQueOtrosVenConservaSuNombre() {
     var before = ayuda.Said(d, ["run", "a.n"]);
     var r = ayuda.Said(d, ["fmt", "--fix-names", "a.n"]);
     test.Check(r.Code == 0 and r.Out.StartsWith("a.n:3:8: `dato_uno` ahora es `DatoUno`, en 2 sitios\nformateado"), "{r}");
-    ayuda.Has(r.Err, [
-        "`mi_campo` se queda así y no `MiCampo`: sale en su JSON", "`otro_campo` se queda", "`color` se queda así y no `Color`: sale al mostrar el valor", "`rojo_claro` se queda",
-        "`main` se queda así y no `Main`: el programa empezaría por ella"
-    ]);
+    ayuda.Has(r.Err, ["`mi_campo` se queda así y no `MiCampo`: sale en su JSON", "`otro_campo` se queda", "`color` se queda así y no `Color`: sale al mostrar el valor", "`rojo_claro` se queda", "`main` se queda así y no `Main`: el programa empezaría por ella"]);
     AssertEq(ayuda.Said(d, ["run", "a.n"]), before);
     // Con su nombre en JSON puesto, o fuera de él, el de aquí ya se puede cambiar; si también se imprime, no.
     ayuda.Put(d, "a.n", ayuda.TextOf("formato", "se ve con nombre"));
@@ -194,12 +188,16 @@ fn TestLoQueOtrosVenConservaSuNombre() {
 fn TestUnModuloDeVariosCambiaConTodosSusProgramas() {
     let d = test.TempDir();
     ayuda.Lay(d, ayuda.TextOf("formato", "compartido"));
-    let was = ["uno.n", "dos.n", "comun.n"].Map(fn [copy d](n: view) { return ayuda.Read("{d}/{n}"); });
+    let was = ["uno.n", "dos.n", "comun.n"].Map(fn [copy d](n: view) {
+        return ayuda.Read("{d}/{n}");
+    });
     for given in ["uno.n", "comun.n"] {
         let r = ayuda.Said(d, ["fmt", "--fix-names", given]);
         test.Check(r.Code == 1 and r.Err.Contains("`comun.n` es un módulo de `dos.n`"), "{r}");
     }
-    AssertEq(["uno.n", "dos.n", "comun.n"].Map(fn [copy d](n: view) { return ayuda.Read("{d}/{n}"); }), was);
+    AssertEq(["uno.n", "dos.n", "comun.n"].Map(fn [copy d](n: view) {
+        return ayuda.Read("{d}/{n}");
+    }), was);
     // Un programa con errores tampoco deja cambiar los demás.
     let broken = ayuda.Put(d, "roto.n", "fn Main() {{ x; }}\n");
     var r = ayuda.Said(d, ["fmt", "--fix-names", "."]);
@@ -237,12 +235,7 @@ fn TestSeAnadenLosContratosQueFaltan() {
     test.Check(r.Code == 1 and r.Err.Contains("a.n:1:8: `A` es pública y no dice qué promete\n") and r.Err.Lines().Len() == 14, "{r}");
     AssertEq(ayuda.Said(d, ["fmt", "--add-contracts", "a.n"]), Ended(0, "formateado: a.n, con 14 contratos más\n1 archivo, 1 cambiado\n", ""));
     let resumed = "with {{create(unrestricted), resume(no_io), cancel(unrestricted), drop(unrestricted)}} {{";
-    ayuda.Has(ayuda.Read("{d}/a.n"), [
-        "pub fn A() with unrestricted {{}}", "with {{create(unrestricted), copy(unrestricted), call(no_io), drop(unrestricted)}}>(f: view T) -> I64 with unrestricted where T: Copy {{",
-        "pub fn C() -> I64 with no_io {{", "\nfn D<F: CallMut() with {{call(unrestricted)}}>(f: edit F) {{", "pub gen fn G() -> I64 with unrestricted {{", "pub F: dyn ({whole});", "    f: dyn ({once});",
-        "    pub fn M(self: view) -> I64 with unrestricted {{", "    fn F(self: view);", "    fn P(self: view, f: view dyn ({whole}));", "pub async fn H() -> I64 {resumed}", "pub async fn J() -> I64 {resumed}",
-        "pub async fn K() -> dyn ({whole}) with {{create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}} {{", "let f: dyn ({once}) = fn() {{"
-    ]);
+    ayuda.Has(ayuda.Read("{d}/a.n"), ["pub fn A() with unrestricted {{}}", "with {{create(unrestricted), copy(unrestricted), call(no_io), drop(unrestricted)}}>(f: view T) -> I64 with unrestricted where T: Copy {{", "pub fn C() -> I64 with no_io {{", "\nfn D<F: CallMut() with {{call(unrestricted)}}>(f: edit F) {{", "pub gen fn G() -> I64 with unrestricted {{", "pub F: dyn ({whole});", "    f: dyn ({once});", "    pub fn M(self: view) -> I64 with unrestricted {{", "    fn F(self: view);", "    fn P(self: view, f: view dyn ({whole}));", "pub async fn H() -> I64 {resumed}", "pub async fn J() -> I64 {resumed}", "pub async fn K() -> dyn ({whole}) with {{create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}} {{", "let f: dyn ({once}) = fn() {{"]);
     Drop(ayuda.Good(d, ["check", "a.n"]));
     Drop(ayuda.Good(d, ["fmt", "--check", "--add-contracts", "a.n"]));
     // Dos contratos que acaban en el mismo sitio: el de dentro va antes.

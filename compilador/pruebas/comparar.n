@@ -122,7 +122,9 @@ fn TestLosIndicesFallanIgual() {
     let count = (9 * 12 * 12 * 12 + step - 1) / step;
     let wrong = ayuda.Wrong(count, fn [copy engines, copy edge, copy step](i: view I64) -> String {
         let k = i * step;
-        let args = [k % 9, edge[k / 9 % 12], edge[k / 108 % 12], edge[k / 1296]].Map(fn(n: view) { return "{n}"; });
+        let args = [k % 9, edge[k / 9 % 12], edge[k / 108 % 12], edge[k / 1296]].Map(fn(n: view) {
+            return "{n}";
+        });
         let a = ayuda.Ran(ayuda.Launch(engines[0], args));
         let b = ayuda.Ran(ayuda.Launch(engines[1], args));
         return if a == b then "" else "{args}\n{a}\n{b}";

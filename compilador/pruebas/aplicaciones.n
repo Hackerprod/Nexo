@@ -20,16 +20,16 @@ fn Run(engine: view List<String>, args: view List<String>) -> Ended {
     return ayuda.Ran(ayuda.Launch(engine, args));
 }
 
-const Table: String = comptime "país  envíos  entregados    kg  importe\nCU         3           2   3.0    74.39\nMX         2           2  13.2    72.99\nCO         1           1   0.8    15.75\nDO         1           1   0.7    14.25\n";
+const table: String = comptime "país  envíos  entregados    kg  importe\nCU         3           2   3.0    74.39\nMX         2           2  13.2    72.99\nCO         1           1   0.8    15.75\nDO         1           1   0.7    14.25\n";
 
 @test(timeout: 300)
 fn TestEnvios() {
     let data = Source("envios/datos/envios.csv");
     let tmp = test.TempDir();
     let bad = "línea 6: no enviamos a `ZZ`\nlínea 9: `4x0` no es un número entero\nlínea 10: 95000 está fuera de lo que se admite\nlínea 11: tiene 3 campos y son 5\nlínea 13: no tiene guía\n";
-    AssertEq(ayuda.Both(Engines("envios/sencilla.n", tmp), [data]), Ended(0, Table, bad));
+    AssertEq(ayuda.Both(Engines("envios/sencilla.n", tmp), [data]), Ended(0, table, bad));
     for engine in Engines("envios/main.n", tmp) {
-        AssertEq(Run(engine, [data, "--registro", "error"]), Ended(0, Table, ""));
+        AssertEq(Run(engine, [data, "--registro", "error"]), Ended(0, table, ""));
         var r = Run(engine, [data, data, "-f", "json"]);
         test.Check(r.Code == 0 and r.Err.Lines().Len() == 17, "{r}");
         test.Check(r.Out.StartsWith("{{\"leidas\":28,\"grupos\":[{{\"pais\":\"CU\",\"envios\":3,") and r.Out.Contains("su guía ya salió 14 líneas antes"), r.Out);
@@ -38,7 +38,7 @@ fn TestEnvios() {
         AssertEq(Run(engine, [data, "--registro", "error", "--max-rechazos", "4", "-s", saved]), Ended(3, "", "error: {data}: hay más de 4 líneas malas\n"));
         test.Check(not fs.Exists(saved));
         AssertEq(Run(engine, [data, "--registro", "error", "-s", saved]), Ended(0, "", ""));
-        AssertEq(ayuda.Read(saved), Table);
+        AssertEq(ayuda.Read(saved), table);
         ayuda.Remove(saved);
         AssertEq(Run(engine, ["no-existe.csv"]).Code, 1);
         AssertEq(Run(engine, [data, "--linea-max", "3"]).Code, 2);

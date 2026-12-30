@@ -372,11 +372,7 @@ fn TestSeLeeLoQueEscribeNexo() {
 }
 
 fn TestLosErroresDicenDonde() {
-    for x in [
-        ["a = 1\na = 2", "a", "dos veces"], ["a = x", "x", "no es un valor"], ["a", "", "falta `=`"], ["a = \"x", "\"", "comillas"], ["a = 1 b", "b", "sobra"], ["[a]\n[a]", "[a]", "ya está"],
-        ["a = \"..\\geo\"", "\\g", "barra"], ["a = ", "", "falta el valor"], ["a = [1 2]", "2", "falta `,`"], ["a.b = 1", ".", "punto"], ["[a", "", "falta `]`"], ["= 1", "=", "un nombre"],
-        ["á = 1", "á", "un nombre"]
-    ] {
+    for x in [["a = 1\na = 2", "a", "dos veces"], ["a = x", "x", "no es un valor"], ["a", "", "falta `=`"], ["a = \"x", "\"", "comillas"], ["a = 1 b", "b", "sobra"], ["[a]\n[a]", "[a]", "ya está"], ["a = \"..\\geo\"", "\\g", "barra"], ["a = ", "", "falta el valor"], ["a = [1 2]", "2", "falta `,`"], ["a.b = 1", ".", "punto"], ["[a", "", "falta `]`"], ["= 1", "=", "un nombre"], ["á = 1", "á", "un nombre"]] {
         match Parse(x[0]) {
             Ok(_) => {
                 Fail("se da por bueno: {x[0]}");

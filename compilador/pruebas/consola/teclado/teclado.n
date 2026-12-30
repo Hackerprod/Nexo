@@ -1,4 +1,8 @@
-@extern("teclado_abrir") pub fn Abrir() -> Bool with unrestricted;
-@extern("teclado_teclear") pub fn Teclear(text: view String) -> Bool with unrestricted;
-@extern("teclado_atender") pub fn Atender(yes: view Bool) -> Bool with unrestricted;
-@extern("teclado_cortar") pub fn Cortar(id: view I64) -> Bool with unrestricted;
+@extern("teclado_abrir")
+pub fn Abrir() -> Bool with unrestricted;
+@extern("teclado_teclear")
+pub fn Teclear(text: view String) -> Bool with unrestricted;
+@extern("teclado_atender")
+pub fn Atender(yes: view Bool) -> Bool with unrestricted;
+@extern("teclado_cortar")
+pub fn Cortar(id: view I64) -> Bool with unrestricted;

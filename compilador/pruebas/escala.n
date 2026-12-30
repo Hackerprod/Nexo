@@ -151,16 +151,7 @@ fn TestLoDesmesuradoTieneLimites() {
         edit chain.Append("struct S{i + 1} {{\n    a: S{i};\n    b: S{i};\n}}\n");
     }
     let p = proyecto.New(test.TempDir());
-    for x in [
-        Outsized("una lista de 40.000 números", "fn Main() {{\n    let xs = [{Each(39999, "#, ")}7];\n    Print(xs.Len());\n}}\n", None),
-        Outsized("4.000 funciones", "{Each(4000, "fn F#(x: view I64) -> I64 {{\n    return x + #;\n}}\n")}fn Main() {{\n    var t = 0;\n{Each(4000, "    t += F#(t % 7);\n")}    Print(t);\n}}\n", None),
-        Outsized("2.000 tipos con su trait", "trait M {{\n    fn V(self: view) -> I64;\n}}\n{Each(2000, "struct S# {{\n    a: I64;\n}}\nimpl M for S# {{\n    fn V(self: view) -> I64 {{\n        return self.a + #;\n    }}\n}}\n")}fn G<T: M>(x: view T) -> I64 {{\n    return x.V();\n}}\nfn Main() {{\n    var t = 0;\n{Each(2000, "    t += G(S#(#));\n")}    Print(t);\n}}\n", None),
-        Outsized("un `match` de 1.000 variantes derivadas", "@derive(Format, PartialEq, Order, Hash)\nenum E {{\n{Each(1000, "    V#(I64),\n").RemoveSuffix(",\n")}\n}}\nfn N(e: view E) -> I64 {{\n    return match e {{\n{Each(1000, "        E.V#(x) => {{\n            value: x + #;\n        }},\n").RemoveSuffix(",\n")}\n    }};\n}}\nfn Main() {{\n    Print(N(E.V3(4)));\n}}\n", None),
-        Outsized("un genérico que se pide siempre más grande", Grows("F(U(x), n - 1)"), Some("")),
-        Outsized("un tipo que se dobla cada vez", Grows("F(P(x, x), n - 1)"), Some("demasiado grande")),
-        Outsized("un genérico que se abre en dos cada vez", Grows("F(U(x), n - 1) + F([Len([n])], n - 1) + F(Some(x), n - 1)"), Some("")),
-        Outsized("una cadena de structs que se doblan", "{chain}fn F(x: view S60) {{\n}}\nfn Main() {{\n    Print(1);\n}}\n", Some("es demasiado grande"))
-    ] {
+    for x in [Outsized("una lista de 40.000 números", "fn Main() {{\n    let xs = [{Each(39999, "#, ")}7];\n    Print(xs.Len());\n}}\n", None), Outsized("4.000 funciones", "{Each(4000, "fn F#(x: view I64) -> I64 {{\n    return x + #;\n}}\n")}fn Main() {{\n    var t = 0;\n{Each(4000, "    t += F#(t % 7);\n")}    Print(t);\n}}\n", None), Outsized("2.000 tipos con su trait", "trait M {{\n    fn V(self: view) -> I64;\n}}\n{Each(2000, "struct S# {{\n    a: I64;\n}}\nimpl M for S# {{\n    fn V(self: view) -> I64 {{\n        return self.a + #;\n    }}\n}}\n")}fn G<T: M>(x: view T) -> I64 {{\n    return x.V();\n}}\nfn Main() {{\n    var t = 0;\n{Each(2000, "    t += G(S#(#));\n")}    Print(t);\n}}\n", None), Outsized("un `match` de 1.000 variantes derivadas", "@derive(Format, PartialEq, Order, Hash)\nenum E {{\n{Each(1000, "    V#(I64),\n").RemoveSuffix(",\n")}\n}}\nfn N(e: view E) -> I64 {{\n    return match e {{\n{Each(1000, "        E.V#(x) => {{\n            value: x + #;\n        }},\n").RemoveSuffix(",\n")}\n    }};\n}}\nfn Main() {{\n    Print(N(E.V3(4)));\n}}\n", None), Outsized("un genérico que se pide siempre más grande", Grows("F(U(x), n - 1)"), Some("")), Outsized("un tipo que se dobla cada vez", Grows("F(P(x, x), n - 1)"), Some("demasiado grande")), Outsized("un genérico que se abre en dos cada vez", Grows("F(U(x), n - 1) + F([Len([n])], n - 1) + F(Some(x), n - 1)"), Some("")), Outsized("una cadena de structs que se doblan", "{chain}fn F(x: view S60) {{\n}}\nfn Main() {{\n    Print(1);\n}}\n", Some("es demasiado grande"))] {
         p.Write("main.n", x.source);
         let start = time.Ticks();
         let r = p.Run(["check", "main.n"]);

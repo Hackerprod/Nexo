@@ -23,32 +23,12 @@ fn TestUnProgramaConSuPropiaConfianza() {
     AssertEq(Said(dir, ["lock"]).Code, 0);
     let plain = Said(dir, ["check", "--trust", "main.n"]);
     AssertEq(plain.Code, 0);
-    for want in [
-        "c.n: módulo de confianza, con la librería de C `m`\n",
-        "  1: `Raiz` llama a `sqrt`, de C; se cree que cumple `no_io`, `no_alloc`, `no_block`\n      la llama `Raiz`\n",
-        "  2: `Otra` llama a `fabs`, de C, que no promete nada\n      la llama `Main`\n",
-        "  3: `Nunca` llama a `free`, de C, que no promete nada\n  4: `Cosa` se cierra con `cerrar`, de C\n",
-        "dentro.n: módulo de confianza, del paquete `caja` 2.1.0\n",
-        "  4: `Una` es Nexo, y usa `std.mem.Allocate`, `std.mem.Init`, `std.mem.Take`\n      la llama `Main`\n",
-        "  9: `Suelta` es Nexo, y usa `std.mem.Take`\n",
-        "`mem_take`"
-    ] {
+    for want in ["c.n: módulo de confianza, con la librería de C `m`\n", "  1: `Raiz` llama a `sqrt`, de C; se cree que cumple `no_io`, `no_alloc`, `no_block`\n      la llama `Raiz`\n", "  2: `Otra` llama a `fabs`, de C, que no promete nada\n      la llama `Main`\n", "  3: `Nunca` llama a `free`, de C, que no promete nada\n  4: `Cosa` se cierra con `cerrar`, de C\n", "dentro.n: módulo de confianza, del paquete `caja` 2.1.0\n", "  4: `Una` es Nexo, y usa `std.mem.Allocate`, `std.mem.Init`, `std.mem.Take`\n      la llama `Main`\n", "  9: `Suelta` es Nexo, y usa `std.mem.Take`\n", "`mem_take`"] {
         test.Check(plain.Out.Contains(want), "falta {want}\n{plain.Out}");
     }
     let json = Said(dir, ["check", "--trust", "--json", "main.n"]);
     AssertEq(json.Code, 0);
-    for want in [
-        "\"errors\":[]",
-        "\"links\":[\"m\"],\"package\":{{\"name\":\"app\",\"version\":\"1.0.0\",\"checksum\":\"sha256:",
-        "\"package\":{{\"name\":\"caja\",\"version\":\"2.1.0\",\"checksum\":\"sha256:",
-        "\"name\":\"c.Raiz\",\"kind\":\"c\",\"symbol\":\"sqrt\",\"module\":\"c\",\"file\":\"c.n\",\"line\":1,",
-        "\"signature\":\"@extern(\\\"sqrt\\\") pub fn Raiz(x: view F64) -> F64 with no_io, no_alloc, no_block\",\"effects\":[],\"promises\":[\"no_io\",\"no_alloc\",\"no_block\"]",
-        "\"effects\":[\"alloc\",\"io\",\"block\"],\"promises\":[\"unrestricted\"]",
-        "\"hooks\":[{{\"does\":\"drop\",\"type\":\"Cosa\"}}]",
-        "\"name\":\"caja.dentro.Suelta\",\"kind\":\"trusted\",\"symbol\":null",
-        "\"name\":\"std.mem.Take\",\"kind\":\"runtime\",\"symbol\":\"mem_take\",\"module\":\"std.mem\"",
-        "\"used\":true,\"used_by\":[\"caja.dentro.Suelta\",\"caja.dentro.Una\"]"
-    ] {
+    for want in ["\"errors\":[]", "\"links\":[\"m\"],\"package\":{{\"name\":\"app\",\"version\":\"1.0.0\",\"checksum\":\"sha256:", "\"package\":{{\"name\":\"caja\",\"version\":\"2.1.0\",\"checksum\":\"sha256:", "\"name\":\"c.Raiz\",\"kind\":\"c\",\"symbol\":\"sqrt\",\"module\":\"c\",\"file\":\"c.n\",\"line\":1,", "\"signature\":\"@extern(\\\"sqrt\\\") pub fn Raiz(x: view F64) -> F64 with no_io, no_alloc, no_block\",\"effects\":[],\"promises\":[\"no_io\",\"no_alloc\",\"no_block\"]", "\"effects\":[\"alloc\",\"io\",\"block\"],\"promises\":[\"unrestricted\"]", "\"hooks\":[{{\"does\":\"drop\",\"type\":\"Cosa\"}}]", "\"name\":\"caja.dentro.Suelta\",\"kind\":\"trusted\",\"symbol\":null", "\"name\":\"std.mem.Take\",\"kind\":\"runtime\",\"symbol\":\"mem_take\",\"module\":\"std.mem\"", "\"used\":true,\"used_by\":[\"caja.dentro.Suelta\",\"caja.dentro.Una\"]"] {
         test.Check(json.Out.Contains(want), "falta {want}\n{json.Out}");
     }
     // Lo que no usa nadie de la biblioteca no se dice.

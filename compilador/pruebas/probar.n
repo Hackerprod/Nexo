@@ -42,7 +42,9 @@ fn Lines(out: view String, from: view I64, to: view I64, without: view String = 
 }
 
 fn Same(got: view List<String>, name: view String, r: view Ended) {
-    let want = Text(name).Lines().Map(fn(l: view) { return l.Trim(); });
+    let want = Text(name).Lines().Map(fn(l: view) {
+        return l.Trim();
+    });
     test.Check(got == want, "{text.Join(got, "\n")}\n---\n{r}");
 }
 
@@ -71,18 +73,15 @@ fn TestFallosQueSeEsperanYLimitesPropios() {
 fn TestLasFuncionesQueNoPuedenSerPruebasSeDicen() {
     let r = Nexo(Folder("no_pruebas"), ["--filter", "TestF"]);
     test.Check(r.Code == 0 and r.Out == "a.n\n  bien   TestF\n\n1 prueba: 1 bien\n", "{r}");
-    Same(r.Err.Lines().Map(fn(l: view) { return l.Split(". Una prueba")[0]; }), "no_pruebas sale", r);
+    Same(r.Err.Lines().Map(fn(l: view) {
+        return l.Split(". Una prueba")[0];
+    }), "no_pruebas sale", r);
 }
 
 fn TestJsonDiceLoMismo() {
     let r = Nexo(Folder("json"), ["--json", "--filter", "TestR"]);
     AssertEq(r.Code, 1);
-    ayuda.Has(r.Out, [
-        "{{\"passed\":0,\"failed\":1,\"ms\":",
-        "\"tests\":[{{\"name\":\"TestResta\",\"file\":\"suma.n\",\"line\":12,\"column\":4,\"fails\":null,\"passed\":false,\"failure\":{{\"kind\":\"failure\",\"message\":\"AssertEq: -1 no es igual a 1\",\"file\":\"suma.n\",\"line\":14,\"column\":5}},\"stdout\":\"antes\\n\",\"stderr\":\"\",\"ms\":",
-        "\"errors\":[{{\"code\":\"NX-E0102\",",
-        "\"warnings\":[\"suma.n:34:4: "
-    ]);
+    ayuda.Has(r.Out, ["{{\"passed\":0,\"failed\":1,\"ms\":", "\"tests\":[{{\"name\":\"TestResta\",\"file\":\"suma.n\",\"line\":12,\"column\":4,\"fails\":null,\"passed\":false,\"failure\":{{\"kind\":\"failure\",\"message\":\"AssertEq: -1 no es igual a 1\",\"file\":\"suma.n\",\"line\":14,\"column\":5}},\"stdout\":\"antes\\n\",\"stderr\":\"\",\"ms\":", "\"errors\":[{{\"code\":\"NX-E0102\",", "\"warnings\":[\"suma.n:34:4: "]);
 }
 
 fn TestSiNoHayNadaQueProbarNoEstaBien() {
@@ -102,7 +101,9 @@ fn TestLosModulosSePruebanUnaVezDesdeSuPrograma() {
     for x in [["TestMain red.TestRed red.http.TestHttp TestOtro"], ["red.http.TestHttp", "red/http.n"], ["red.http.TestHttp", "red"], ["red.TestRed red.http.TestHttp", "red.n"], ["TestOtro red.TestRed red.http.TestHttp", "otro.n"]] {
         let r = Nexo(dir, x[1..<x.Len()].ToList());
         AssertEq(r.Code, 0);
-        AssertEq(text.Join(Lines(r.Out, 2, 2).Map(fn(l: view) { return l.RemovePrefix("bien   "); }), " "), x[0]);
+        AssertEq(text.Join(Lines(r.Out, 2, 2).Map(fn(l: view) {
+            return l.RemovePrefix("bien   ");
+        }), " "), x[0]);
     }
 }
 

@@ -18,6 +18,7 @@ mod errores;
 mod escala;
 mod formato;
 mod fuzz;
+mod generaciones;
 mod generadores;
 mod guia;
 mod librerias_c;

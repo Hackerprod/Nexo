@@ -223,7 +223,9 @@ fn First() -> I64 {
 fn Refused(file: view String) -> List<String> {
     return match ayuda.Limited(ayuda.Order(["check", file, "--json"]), 60000) {
         Some(r) => {
-            value: if r.Code == 0 then [] else if r.Code == 1 then ayuda.ToldIn(r.Out).Map(fn(e: view) { return "{e.Code} {e.Text}"; }) else ["! {Shown(r)}"];
+            value: if r.Code == 0 then [] else if r.Code == 1 then ayuda.ToldIn(r.Out).Map(fn(e: view) {
+                return "{e.Code} {e.Text}";
+            }) else ["! {Shown(r)}"];
         },
         None => {
             value: ["! no acaba"];

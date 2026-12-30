@@ -114,12 +114,18 @@ fn TestLaTablaDiceLaVerdad() {
     var rows = [0, 0, 0];
     let states = ["CUMPLE", "PARCIAL", "FALTA"];
     for line in ayuda.Read(table).Lines() {
-        let cells = line.Split("|").Map(fn(c: view) { return c.Trim(); });
+        let cells = line.Split("|").Map(fn(c: view) {
+            return c.Trim();
+        });
         if cells.Len() != 6 or not states.Contains(cells[3].Split(" ")[0]) {
             edit out.Append("{line}\n");
             continue;
         }
-        let names = cells[4].Split(" ").Map(fn(n: view) { return n.Replace("`", ""); }).Filter(fn(n: view) { return not n.IsEmpty(); });
+        let names = cells[4].Split(" ").Map(fn(n: view) {
+            return n.Replace("`", "");
+        }).Filter(fn(n: view) {
+            return not n.IsEmpty();
+        });
         test.Check(not names.IsEmpty(), "fila sin programas: {line}");
         var why = "";
         var failed = 0;

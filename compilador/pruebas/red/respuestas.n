@@ -7,7 +7,9 @@ use std.task;
 fn Fixed(path: view String, head: view Bool) -> Option<Bytes> {
     let ok = "HTTP/1.1 200 OK\r\n";
     return match path {
-        "/largo" => { value: Some("{ok}Content-Type: text/plain\r\nContent-Length: 5\r\n\r\n{if head then "" else "hola!"}".ToBytes()); },
+        "/largo" => {
+            value: Some("{ok}Content-Type: text/plain\r\nContent-Length: 5\r\n\r\n{if head then "" else "hola!"}".ToBytes());
+        },
         // Cada ñ va partida entre dos trozos.
         "/trozos" => {
             var b = "{ok}transfer-encoding: Chunked\r\n\r\n4;a=b\r\nniñ\r\n1\r\no\r\n3\r\n: ".ToBytes();
@@ -17,21 +19,41 @@ fn Fixed(path: view String, head: view Bool) -> Option<Bytes> {
             edit b.Append("\r\n0\r\nX: 1\r\n\r\n".ToBytes());
             value: Some(b);
         },
-        "/final" => { value: Some("HTTP/1.0 200 OK\r\nContent-Type: x\r\n\r\nhasta el final".ToBytes()); },
-        "/aviso" => { value: Some("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 \r\nContent-Length: 0\r\n\r\n".ToBytes()); },
-        "/nada" => { value: Some("HTTP/1.1 204 No Content\r\n\r\n".ToBytes()); },
-        "/perdido" => { value: Some("HTTP/1.1 404 No\r\nContent-Length: 2\r\n\r\nno".ToBytes()); },
-        "/salta" => { value: Some("HTTP/1.1 302 Found\r\nLocation: /largo\r\nContent-Length: 0\r\n\r\n".ToBytes()); },
-        "/grande" => { value: Some("{ok}Content-Length: 200000\r\n\r\n{"z".Repeat(200000)}".ToBytes()); },
-        "/cortado" => { value: Some("{ok}Content-Length: 9\r\n\r\nmedio".ToBytes()); },
-        "/roto" => { value: Some("HOLA\r\n\r\n".ToBytes()); },
+        "/final" => {
+            value: Some("HTTP/1.0 200 OK\r\nContent-Type: x\r\n\r\nhasta el final".ToBytes());
+        },
+        "/aviso" => {
+            value: Some("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 \r\nContent-Length: 0\r\n\r\n".ToBytes());
+        },
+        "/nada" => {
+            value: Some("HTTP/1.1 204 No Content\r\n\r\n".ToBytes());
+        },
+        "/perdido" => {
+            value: Some("HTTP/1.1 404 No\r\nContent-Length: 2\r\n\r\nno".ToBytes());
+        },
+        "/salta" => {
+            value: Some("HTTP/1.1 302 Found\r\nLocation: /largo\r\nContent-Length: 0\r\n\r\n".ToBytes());
+        },
+        "/grande" => {
+            value: Some("{ok}Content-Length: 200000\r\n\r\n{"z".Repeat(200000)}".ToBytes());
+        },
+        "/cortado" => {
+            value: Some("{ok}Content-Length: 9\r\n\r\nmedio".ToBytes());
+        },
+        "/roto" => {
+            value: Some("HOLA\r\n\r\n".ToBytes());
+        },
         "/binario" => {
             var b = "{ok}Content-Length: 2\r\n\r\n".ToBytes();
             edit b.Append([255, 254]);
             value: Some(b);
         },
-        "/dos" => { value: Some("{ok}Content-Length: 1\r\nContent-Length: 2\r\n\r\nab".ToBytes()); },
-        _ => { value: None; }
+        "/dos" => {
+            value: Some("{ok}Content-Length: 1\r\nContent-Length: 2\r\n\r\nab".ToBytes());
+        },
+        _ => {
+            value: None;
+        }
     };
 }
 
@@ -40,12 +62,18 @@ fn Answer(c: edit net.Connection) -> Result<(), I64> {
     var size = 0;
     while true {
         let line = (edit c.ReadLine()?).Or("");
-        if line.IsEmpty() { break; }
-        if line.StartsWith("Content-Length: ") { size = parse.I64(line.RemovePrefix("Content-Length: "))?; }
+        if line.IsEmpty() {
+            break;
+        }
+        if line.StartsWith("Content-Length: ") {
+            size = parse.I64(line.RemovePrefix("Content-Length: "))?;
+        }
         edit lines.Push(line);
     }
     let body = edit c.ReadBytes(size)?;
-    if lines.IsEmpty() { return Ok(()); }
+    if lines.IsEmpty() {
+        return Ok(());
+    }
     let path = lines[0].Split(" ")[1];
     if path == "/lento" {
         edit c.Write("HTTP/1.1 200 OK\r\nContent-Le")?;
@@ -53,12 +81,18 @@ fn Answer(c: edit net.Connection) -> Result<(), I64> {
         return Ok(());
     }
     match Fixed(path, lines[0].StartsWith("HEAD")) {
-        Some(b) => { return edit c.WriteBytes(b); },
+        Some(b) => {
+            return edit c.WriteBytes(b);
+        },
         None => {}
     }
     // Lo que ha llegado, en un encabezado.
     var seen = "";
-    for l in lines { if not l.StartsWith("Host") { edit seen.Append("{l} | "); } }
+    for l in lines {
+        if not l.StartsWith("Host") {
+            edit seen.Append("{l} | ");
+        }
+    }
     edit seen.Append(body);
     return edit c.Write("HTTP/1.1 200 OK\r\nX-Largo: {seen.ByteLen()}\r\nContent-Type: {seen}\r\nContent-Length: 0\r\n\r\n");
 }
@@ -71,10 +105,17 @@ fn Main() -> Result<(), I64> {
         match door.Accept(timeoutMs: 120000) {
             Ok(move c) => {
                 var mine = move c;
-                match Answer(edit mine) { Ok(_) => {}, Err(e) => { console.PrintError("no puede contestar: {e}")?; } }
+                match Answer(edit mine) {
+                    Ok(_) => {},
+                    Err(e) => {
+                        console.PrintError("no puede contestar: {e}")?;
+                    }
+                }
             },
             // Nadie llama: ya no hace falta.
-            Err(_) => { return Ok(()); }
+            Err(_) => {
+                return Ok(());
+            }
         }
     }
 }

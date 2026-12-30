@@ -48,7 +48,9 @@ fn Pythons() -> List<Python> {
             Ok(o) => {
                 let said = o.Out.ToText().Or("").Trim();
                 let words = said.Split(" ");
-                if o.Code == 0 and words.Len() > 2 and words[1] == "1" and not found.Map(fn(p: view) { return p.version; }).Contains(words[0]) {
+                if o.Code == 0 and words.Len() > 2 and words[1] == "1" and not found.Map(fn(p: view) {
+                    return p.version;
+                }).Contains(words[0]) {
                     edit found.Push(Python(words[0], said.RemovePrefix("{words[0]} 1 ")));
                 }
             },
@@ -120,11 +122,7 @@ fn TestSeEscribenLasFirmas() {
     test.Check(r.Code == 0 and r.Out.StartsWith("{{\"module\":\"otro\",\"files\":[\"fuera"), "{r}");
     ayuda.Has(r.Out, ["{{\"name\":\"Media\",\"params\":\"datos: list[float] | tuple[float, ...]\",\"returns\":\"float\",\"raises\":\"NexoError\",\"nexo\":\"pub fn Media(datos: view List<F64>) -> Result<F64, Fallo> with no_alloc, no_block, no_suspend, no_io\"}}"]);
     let stub = ayuda.Read("{dir}/fuera/otro.pyi");
-    ayuda.Has(stub, [
-        "class NexoError(Exception):", "def Sumar(a: int, b: int = 10) -> int:\n    \"\"\"Suma dos enteros.\n    Falla si se desborda.\n",
-        "def Saludo(nombre: str, veces: int = 1, from_: bool = False) -> str:", "def Bytes(d: bytes | memoryview) -> bytes:",
-        "def Buscar(xs: list[str] | tuple[str, ...], x: str) -> int | None:", "def Decir(x: str | None = None) -> None:"
-    ]);
+    ayuda.Has(stub, ["class NexoError(Exception):", "def Sumar(a: int, b: int = 10) -> int:\n    \"\"\"Suma dos enteros.\n    Falla si se desborda.\n", "def Saludo(nombre: str, veces: int = 1, from_: bool = False) -> str:", "def Bytes(d: bytes | memoryview) -> bytes:", "def Buscar(xs: list[str] | tuple[str, ...], x: str) -> int | None:", "def Decir(x: str | None = None) -> None:"]);
     test.Check(not stub.Contains("Privada"));
     for p in Pythons() {
         let e = Run(p, dir, ["-c", "import ast; ast.parse(open('fuera/otro.pyi', encoding='utf-8').read())"]);

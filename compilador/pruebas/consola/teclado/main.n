@@ -1,6 +1,7 @@
 // Ctrl+C en `nexo repl`, con un teclado de verdad. Recibe `nexo` y algo que no acaba: lo teclea, lo corta y sigue. Escribe lo que dice la consola, y acaba con
 // su código.
-@link("teclado.c") unsafe mod teclado;
+@link("teclado.c")
+unsafe mod teclado;
 
 use std.cli;
 use std.console;
@@ -31,7 +32,9 @@ fn Main() -> Result<(), I64> {
                     step = 1;
                 }
             },
-            process.Said.Err(b) => { edit err.Append(b); },
+            process.Said.Err(b) => {
+                edit err.Append(b);
+            },
             process.Said.Quiet => {
                 if step != 1 {
                     edit p.Stop()?;
@@ -41,7 +44,9 @@ fn Main() -> Result<(), I64> {
                 AssertEq(teclado.Teclear("n >= 0\n:quit\n"), true);
                 step = 2;
             },
-            process.Said.End => { break; }
+            process.Said.End => {
+                break;
+            }
         }
     }
     Print(out.ToText()?);

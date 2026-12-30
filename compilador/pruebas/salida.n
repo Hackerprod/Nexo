@@ -56,7 +56,7 @@ fn Broken(c: view Bytes) -> String {
 
 // Todos los pares de bytes, los límites de cada tamaño, y mezclas.
 @test(timeout: 300)
-fn TestElUtf8SeMiraDondeSeRompe() {
+fn TestLasLetrasSeMiranDondeSeRompen() {
     let dir = test.TempDir();
     var cases: List<Bytes> = [[]];
     for a in 0..<256 {

@@ -1,7 +1,8 @@
 // Lanza un programa y escribe su código, los microsegundos de procesador que ha gastado y los bytes que ha llegado a ocupar. Uso: medidor [una-cpu] SALIDA
 // PROGRAMA ARGUMENTOS…, donde SALIDA es el archivo para lo que escriba. Es un proceso aparte, y pequeño: en Linux, lo que ocupa quien lanza cuenta en lo que
 // ocupa lo lanzado.
-@link("medidor.c") unsafe mod medidor;
+@link("medidor.c")
+unsafe mod medidor;
 
 use std.cli;
 
@@ -9,9 +10,13 @@ fn Main() {
     let args = cli.Args();
     let alone = args[0] == "una-cpu";
     // Si no se puede dejar en una sola, se mide igual.
-    if alone { Drop(medidor.UnaCpu()); }
+    if alone {
+        Drop(medidor.UnaCpu());
+    }
     let from = if alone then 1 else 0;
-    for a in args[from + 1..<args.Len()] { medidor.Palabra(a); }
+    for a in args[from + 1..<args.Len()] {
+        medidor.Palabra(a);
+    }
     let code = medidor.Lanzar(args[from]);
     Print("{code} {medidor.Micros()} {medidor.Bytes()}");
 }

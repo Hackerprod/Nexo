@@ -4,8 +4,14 @@
 #define nx_vm_bytes(to,x) do{__typeof__(x) r_=x;memcpy(to,&r_,sizeof r_);}while(0)
 #include <setjmp.h>
 typedef struct{void* p;nx_i64 n,c;} nx_vm_list;
-static int64_t nx_spot_part(int64_t),nx_spot_spent(int64_t),nx_spot_mark(const nx_str*,int64_t),nx_spot_host(void),nx_spot_held(int64_t);
-static bool nx_spot_place(const nx_str*,const nx_str*),nx_spot_enter(const nx_str*); static void nx_spot_nap(int64_t);
+static int64_t nx_spot_part(int64_t);
+static int64_t nx_spot_spent(int64_t);
+static int64_t nx_spot_mark(const nx_str*,int64_t);
+static int64_t nx_spot_host(void);
+static int64_t nx_spot_held(int64_t);
+static bool nx_spot_place(const nx_str*,const nx_str*);
+static bool nx_spot_enter(const nx_str*);
+static void nx_spot_nap(int64_t);
 /* De `std/`: lo escribe `nexo interno externas` */
 static void nx_vm_app_detail(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_app_detail();}
 static void nx_vm_app_exit(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_exit(*(void**)(a+0),*(int64_t*)(a+1),*(bool*)(a+2));}

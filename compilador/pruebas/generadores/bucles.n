@@ -71,7 +71,9 @@ extend Gen {
     }
 
     fn Leaf(self: edit, t: view String) -> String {
-        let known = self.temps.Filter(fn [view t](v: view) { return v.kind == t; });
+        let known = self.temps.Filter(fn [view t](v: view) {
+            return v.kind == t;
+        });
         let d = edit self.r.Below(10);
         if d == 0 {
             let c = edit self.r.Below(4);
@@ -90,7 +92,9 @@ extend Gen {
             let i = edit self.Index();
             return if t == "I64" then "g[{i}].y" else "g[{i}].x";
         }
-        let of = self.lists.Filter(fn [view t](l: view) { return l.kind == t; });
+        let of = self.lists.Filter(fn [view t](l: view) {
+            return l.kind == t;
+        });
         let l = (edit self.r.Pick(of)).name;
         let i = edit self.Index();
         return "{l}[{i}]";
@@ -206,7 +210,9 @@ extend Gen {
             edit self.Line("let {name}: {t} = {v};");
             edit self.temps.Push(Held(name, t, false));
         } else if d < 14 {
-            let x = edit self.r.Pick(self.temps.Filter(fn(v: view) { return v.open; }));
+            let x = edit self.r.Pick(self.temps.Filter(fn(v: view) {
+                return v.open;
+            }));
             let v = edit self.Expr(x.kind, deep);
             let op = edit self.r.Pick(["+=", "+=", "+=", "-=", "="]);
             edit self.Line("{x.name} {op} {v};");
@@ -332,7 +338,9 @@ pub fn Program(seed: view I64, funcs: view I64) -> String with unrestricted {
         }
     }
     edit g.Line("var g: List<S> = [];\n    for _ in 0..<n + 2 {{ edit g.Push(S(U32(edit r.Below(90)), edit r.Below(90))); }}\n    var p: List<U32> = [];\n    var q: List<I64> = [];\n    for i in 0..<edit r.Below(9) {{ edit p.Push(1); edit q.Push(i); }}\n    var o = edit r.Below(4);\n    var u: U32 = U32(edit r.Below(9));");
-    let given = text.Join(lists.Map(fn(l: view) { return "edit {l.name}"; }), ", ");
+    let given = text.Join(lists.Map(fn(l: view) {
+        return "edit {l.name}";
+    }), ", ");
     for k in 0..<funcs {
         edit g.Line("if which == {k} {{ F{k}({given}, edit g, edit p, edit q, edit o, edit u, n, w, k); }}");
     }

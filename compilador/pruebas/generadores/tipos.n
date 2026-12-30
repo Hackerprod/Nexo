@@ -239,7 +239,9 @@ extend Gen {
         }
         if copy and edit self.r.Chance(35) {
             match edit self.Read(t) {
-                Some(p) => { return p; },
+                Some(p) => {
+                    return p;
+                },
                 None => {}
             }
         }
@@ -253,7 +255,9 @@ extend Gen {
             let i = edit self.One(found);
             if i >= 0 {
                 match edit self.Call(i, deep - 1) {
-                    Some(c) => { return c; },
+                    Some(c) => {
+                        return c;
+                    },
                     None => {}
                 }
             }
@@ -339,7 +343,9 @@ extend Gen {
         if d == 11 and k == "I64" {
             let e = edit self.Type(1);
             match edit self.Read("List<{e}>") {
-                Some(p) => { return "Len({p})"; },
+                Some(p) => {
+                    return "Len({p})";
+                },
                 None => {}
             }
         }
@@ -469,8 +475,12 @@ extend Gen {
                     edit args.Push(edit self.Expr(t, deep));
                 } else {
                     let place = match edit self.Read(t) {
-                        Some(p) => { value: if (edit self.r.Chance(60)) or not self.Copies(t) then p else ""; },
-                        None => { value: ""; }
+                        Some(p) => {
+                            value: if (edit self.r.Chance(60)) or not self.Copies(t) then p else "";
+                        },
+                        None => {
+                            value: "";
+                        }
                     };
                     let arg = if place.IsEmpty() then edit self.Expr(t, deep) else place;
                     // Lo que se presta para leer no lo pueden cambiar ni mover los argumentos que van detrás.
@@ -796,8 +806,12 @@ extend Gen {
         }
         edit self.Line("match {word}{v.name} {{");
         self.tab += 1;
-        let before = self.vars.Map(fn(x: view) { return x.alive; });
-        var dead = before.Map(fn(_: view) { return false; });
+        let before = self.vars.Map(fn(x: view) {
+            return x.alive;
+        });
+        var dead = before.Map(fn(_: view) {
+            return false;
+        });
         // A veces varios casos comparten el mismo: con un dato del mismo tipo de cada uno, si lo tienen, o sin ninguno.
         var groups: List<List<Case>> = [];
         for a in arms {
@@ -816,7 +830,11 @@ extend Gen {
             }
             var heads: List<String> = [];
             for g in group {
-                var parts = if several then g.fields.Map(fn(_: view) { return "_"; }) else names.Map(fn [view word](n: view) { return "{word}{n}"; });
+                var parts = if several then g.fields.Map(fn(_: view) {
+                    return "_";
+                }) else names.Map(fn [view word](n: view) {
+                    return "{word}{n}";
+                });
                 if several and not shared.IsEmpty() {
                     var all: List<I64> = [];
                     for k in 0..<g.fields.Len() {

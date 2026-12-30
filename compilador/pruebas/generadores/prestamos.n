@@ -35,14 +35,30 @@ struct Lend {
 
 fn Letter(what: view Is) -> String {
     return match what {
-        Is.Data => { value: "x"; },
-        Is.Fun => { value: "k"; },
-        Is.Opt => { value: "o"; },
-        Is.List => { value: "l"; },
-        Is.Box => { value: "c"; },
-        Is.Work => { value: "w"; },
-        Is.View => { value: "v"; },
-        Is.Gone => { value: "g"; }
+        Is.Data => {
+            value: "x";
+        },
+        Is.Fun => {
+            value: "k";
+        },
+        Is.Opt => {
+            value: "o";
+        },
+        Is.List => {
+            value: "l";
+        },
+        Is.Box => {
+            value: "c";
+        },
+        Is.Work => {
+            value: "w";
+        },
+        Is.View => {
+            value: "v";
+        },
+        Is.Gone => {
+            value: "g";
+        }
     };
 }
 
@@ -92,7 +108,9 @@ extend Lend {
         }
         if self.slices and edit self.r.Chance(12) {
             match edit self.Any(Is.View) {
-                Some(v) => { return v; },
+                Some(v) => {
+                    return v;
+                },
                 None => {}
             }
         }
@@ -103,7 +121,9 @@ extend Lend {
         let d = edit self.r.Below(12);
         if d == 0 {
             match edit self.Any(Is.Fun) {
-                Some(k) => { return "move {k}"; },
+                Some(k) => {
+                    return "move {k}";
+                },
                 None => {}
             }
         }
@@ -205,8 +225,12 @@ extend Lend {
         let found = edit self.Any(what);
         let other = if d == 21 then edit self.Any(Is.List) else None;
         let v = match found {
-            Some(v) => { value: v; },
-            None => { return; }
+            Some(v) => {
+                value: v;
+            },
+            None => {
+                return;
+            }
         };
         if d < 15 {
             let f = edit self.Fun();
@@ -297,14 +321,20 @@ extend Lend {
                 edit self.Line("var {w} = Some(Cuenta({x}, Suma({x})));");
             } else {
                 match edit self.Any(Is.Work) {
-                    Some(w) => { edit self.Line("{w} = Some(Cuenta({x}, Suma({x})));"); },
+                    Some(w) => {
+                        edit self.Line("{w} = Some(Cuenta({x}, Suma({x})));");
+                    },
                     None => {}
                 }
             }
         } else if d == 31 and self.waits {
             match edit self.Any(Is.Work) {
-                Some(w) => { edit self.Line("match Replace(edit {w}, None) {{ Some(move t) => {{ Print(await move t); }}, None => {{}} }}"); },
-                None => { edit self.Line("await task.Yield();"); }
+                Some(w) => {
+                    edit self.Line("match Replace(edit {w}, None) {{ Some(move t) => {{ Print(await move t); }}, None => {{}} }}");
+                },
+                None => {
+                    edit self.Line("await task.Yield();");
+                }
             }
         } else if d == 32 and self.waits and self.loops == 0 {
             edit self.Region(k);
@@ -349,7 +379,9 @@ extend Lend {
             }
         }
         match edit self.Any(Is.Fun) {
-            Some(f) => { edit self.Line("Print({f}());"); },
+            Some(f) => {
+                edit self.Line("Print({f}());");
+            },
             None => {}
         }
     }
@@ -358,7 +390,9 @@ extend Lend {
     fn View(self: edit, k: view I64) {
         let found = if edit self.r.Chance(65) then edit self.Any(Is.View) else None;
         let v = match found {
-            Some(v) => { value: v; },
+            Some(v) => {
+                value: v;
+            },
             None => {
                 match NotQ(edit self.Any(Is.Data)) {
                     Some(x) => {
@@ -411,11 +445,21 @@ pub fn Case(seed: view I64) -> String with unrestricted {
         if edit g.r.Chance(50) {
             let x = v.name;
             match v.what {
-                Is.View => { edit g.Line("Mismo({x}, e{x});"); },
-                Is.Fun => { edit g.Line("Print({x}());"); },
-                Is.List => { edit g.Line("for h in {x} {{ Print(h()); }}"); },
-                Is.Opt => { edit g.Line("match {x} {{ Some(h) => {{ Print(h()); }}, None => {{}} }}"); },
-                Is.Box => { edit g.Line("Print(({x}.a)());"); },
+                Is.View => {
+                    edit g.Line("Mismo({x}, e{x});");
+                },
+                Is.Fun => {
+                    edit g.Line("Print({x}());");
+                },
+                Is.List => {
+                    edit g.Line("for h in {x} {{ Print(h()); }}");
+                },
+                Is.Opt => {
+                    edit g.Line("match {x} {{ Some(h) => {{ Print(h()); }}, None => {{}} }}");
+                },
+                Is.Box => {
+                    edit g.Line("Print(({x}.a)());");
+                },
                 _ => {}
             }
         }

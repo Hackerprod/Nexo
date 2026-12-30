@@ -48,7 +48,9 @@ fn TestCadaOrdenSeExplica() {
         test.Check(r.Code == 0 and r.Err.IsEmpty(), "{r}");
         ayuda.Has(r.Out, x[1..<x.Len()].ToList());
         // Lo de las demás no va.
-        AssertEq(r.Out.Lines().Filter(fn(l: view) { return l.StartsWith("  nexo "); }).Len(), 1);
+        AssertEq(r.Out.Lines().Filter(fn(l: view) {
+            return l.StartsWith("  nexo ");
+        }).Len(), 1);
         AssertEq(Nexo(dir, [x[0], "-h"]), r);
         AssertEq(Nexo(dir, ["help", x[0]]), r);
     }

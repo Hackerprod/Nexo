@@ -15,11 +15,21 @@ fn Main() -> Result<(), I64> {
     for seed in 1..<parse.I64(args[1])? + 1 {
         console.Println("#### {seed}")?;
         console.Println(match args[0] {
-            "bucles" => { value: bucles.Program(seed, 24); },
-            "letras" => { value: letras.Program(seed, 12); },
-            "prestamos" => { value: prestamos.Case(seed); },
-            "tipos" => { value: tipos.Program(seed); },
-            _ => { value: tablas.Program(seed, args[0]); }
+            "bucles" => {
+                value: bucles.Program(seed, 24);
+            },
+            "letras" => {
+                value: letras.Program(seed, 12);
+            },
+            "prestamos" => {
+                value: prestamos.Case(seed);
+            },
+            "tipos" => {
+                value: tipos.Program(seed);
+            },
+            _ => {
+                value: tablas.Program(seed, args[0]);
+            }
         })?;
     }
     return Ok(());

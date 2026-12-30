@@ -9,7 +9,7 @@ use std.task;
 use std.test;
 use std.time;
 
-const Seen: String = comptime "/largo: 200 true tipo=Some(text/plain) [hola!]\n/trozos: 200 true tipo=None [niño: ñ]\n/final: 200 true tipo=Some(x) [hasta el final]\n/aviso: 201 true tipo=None []\n/nada: 204 true tipo=None []\n/perdido: 404 false tipo=None [no]\n/salta: 302 false tipo=None []\n/grande: 200 true tipo=None [200000 bytes]\n/cortado: la conexión se cortó\n/roto: HTTP mal escrito\n/binario: el contenido no es texto UTF-8\n/lento: se agotó el tiempo de espera\n/dos: HTTP mal escrito\neco: 200 true tipo=Some(POST /eco?a=%C3%B1%20b HTTP/1.1 | Content-Type: text/plain | Content-Length: 7 | Connection: close | ¡hola!) []\notro: 200 true tipo=Some(PURGE /eco HTTP/1.1 | X-Uno: 1 | Connection: close |) []\ncabeza: 200 true tipo=Some(text/plain) []\ncolado: encabezado no válido\nhttps: nadie atiende en esa dirección\nsin http: la URL tiene que ser como `https://equipo/ruta`\nusuario: la URL tiene que ser como `https://equipo/ruta`\n";
+const seen: String = comptime "/largo: 200 true tipo=Some(text/plain) [hola!]\n/trozos: 200 true tipo=None [niño: ñ]\n/final: 200 true tipo=Some(x) [hasta el final]\n/aviso: 201 true tipo=None []\n/nada: 204 true tipo=None []\n/perdido: 404 false tipo=None [no]\n/salta: 302 false tipo=None []\n/grande: 200 true tipo=None [200000 bytes]\n/cortado: la conexión se cortó\n/roto: HTTP mal escrito\n/binario: el contenido no es texto UTF-8\n/lento: se agotó el tiempo de espera\n/dos: HTTP mal escrito\neco: 200 true tipo=Some(POST /eco?a=%C3%B1%20b HTTP/1.1 | Content-Type: text/plain | Content-Length: 7 | Connection: close | ¡hola!) []\notro: 200 true tipo=Some(PURGE /eco HTTP/1.1 | X-Uno: 1 | Connection: close |) []\ncabeza: 200 true tipo=Some(text/plain) []\ncolado: encabezado no válido\nhttps: nadie atiende en esa dirección\nsin http: la URL tiene que ser como `https://equipo/ruta`\nusuario: la URL tiene que ser como `https://equipo/ruta`\n";
 
 fn TestElClienteLeeTodaClaseDeRespuestas() {
     let tmp = test.TempDir();
@@ -18,7 +18,7 @@ fn TestElClienteLeeTodaClaseDeRespuestas() {
     let base = "http://127.0.0.1:{edit server.Line()}";
     for e in engines {
         let r = ayuda.Ran(ayuda.Launch(e, [base]));
-        test.Check(r.Out == Seen, "{r}");
+        test.Check(r.Out == seen, "{r}");
     }
     edit server.Stop();
 }
@@ -100,19 +100,7 @@ fn TestElServidorObjetivoContesta() {
         AssertEq(Status(Ask(port, "GET /otra HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".ToBytes())), "404");
         test.Check(time.Ticks() - start < 3000000000, "una conexión callada para el servidor");
         for x in [
-            ["400", "GET /salud HTTP/1.1\r\n\r\n"],
-            ["200", "GET /salud HTTP/1.0\r\n\r\n"],
-            ["505", "GET /salud HTTP/2.0\r\nHost: a\r\n\r\n"],
-            ["400", "GET /%zz HTTP/1.1\r\nHost: a\r\n\r\n"],
-            ["400", "GET  /salud HTTP/1.1\r\nHost: a\r\n\r\n"],
-            ["400", "GET /salud HTTP/1.1\r\nHost : a\r\n\r\n"],
-            ["400", "GET /salud HTTP/1.1\r\nHost: a\r\n doblado\r\n\r\n"],
-            ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n1"],
-            ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +1\r\n\r\n1"],
-            ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"],
-            ["400", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"],
-            ["400", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabXX\r\n0\r\n\r\n"],
-            ["413", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFFFF\r\n"],
+            ["400", "GET /salud HTTP/1.1\r\n\r\n"], ["200", "GET /salud HTTP/1.0\r\n\r\n"], ["505", "GET /salud HTTP/2.0\r\nHost: a\r\n\r\n"], ["400", "GET /%zz HTTP/1.1\r\nHost: a\r\n\r\n"], ["400", "GET  /salud HTTP/1.1\r\nHost: a\r\n\r\n"], ["400", "GET /salud HTTP/1.1\r\nHost : a\r\n\r\n"], ["400", "GET /salud HTTP/1.1\r\nHost: a\r\n doblado\r\n\r\n"], ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n1"], ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: +1\r\n\r\n1"], ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"], ["400", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"], ["400", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nabXX\r\n0\r\n\r\n"], ["413", "POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFFFFFFF\r\n"],
             // La ú partida: el cuerpo no es texto.
             ["400", "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\nñandú"]
         ] {
@@ -168,16 +156,7 @@ fn TestElTableroSeSirveASiMismo() {
     for e in ayuda.Engines(ayuda.Here("ejemplos/tablero.n"), tmp) {
         ayuda.Remove(saved);
         var b = Open(e, saved);
-        for x in [
-            ["0", "creada la 1\n", "crear", "Comprar piñones", "alta"],
-            ["0", "creada la 2\n", "crear", "Leer", "normal"],
-            ["1", "error: 400: el texto está vacío\n", "crear", " ", "normal"],
-            ["0", "[x] 1. Comprar piñones (!)\n", "hecha", "1"],
-            ["1", "error: 404: no hay tarea 7\n", "hecha", "7"],
-            [],
-            ["0", "borrada: [ ] 2. Leer\n", "borrar", "2"],
-            ["0", "[x] 1. Comprar piñones (!)\n", "lista"]
-        ] {
+        for x in [["0", "creada la 1\n", "crear", "Comprar piñones", "alta"], ["0", "creada la 2\n", "crear", "Leer", "normal"], ["1", "error: 400: el texto está vacío\n", "crear", " ", "normal"], ["0", "[x] 1. Comprar piñones (!)\n", "hecha", "1"], ["1", "error: 404: no hay tarea 7\n", "hecha", "7"], [], ["0", "borrada: [ ] 2. Leer\n", "borrar", "2"], ["0", "[x] 1. Comprar piñones (!)\n", "lista"]] {
             if x.IsEmpty() {
                 edit b.talk.Stop();
                 b = Open(e, saved);

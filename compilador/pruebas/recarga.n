@@ -235,7 +235,7 @@ fn TestTrasCambiosAlAzarEsComoEmpezarDeNuevo() {
 
 // Un programa grande, por partes, que reparte tareas entre hilos y usa una librería de C: todas las partes ven igual lo que es de cada hilo, y la que
 // lleva la lista de la recarga declara lo de C. gcc y clang no se quejan de lo mismo, así que se prueba con los dos.
-fn TestUnProgramaPorPartesConHilosYC() {
+fn TestUnProgramaPorPartesConHilosYConC() {
     let dir = test.TempDir();
     ayuda.Lay(dir, Program("partes"));
     for cc in ["gcc", "clang"] {

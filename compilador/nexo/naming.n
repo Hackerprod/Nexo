@@ -389,10 +389,7 @@ extend Checked {
 // ---- Pruebas ----
 
 fn TestComoSeConvierteUnNombre() {
-    for x in [
-        ["HTTPServer", "HttpServer", "httpServer"], ["read_text", "ReadText", "readText"], ["max_connections", "MaxConnections", "maxConnections"], ["I64", "I64", "i64"], ["x", "X", "x"],
-        ["GET", "Get", "get"], ["vx2", "Vx2", "vx2"]
-    ] {
+    for x in [["HTTPServer", "HttpServer", "httpServer"], ["read_text", "ReadText", "readText"], ["max_connections", "MaxConnections", "maxConnections"], ["I64", "I64", "i64"], ["x", "X", "x"], ["GET", "Get", "get"], ["vx2", "Vx2", "vx2"]] {
         AssertEq(Convert(x[0], Style.Pascal), x[1]);
         AssertEq(Convert(x[0], Style.Camel), x[2]);
         AssertEq(Convert(x[1], Style.Pascal), x[1]);

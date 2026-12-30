@@ -70,7 +70,9 @@ fn TestCadaAfirmacionSeCumple() {
 }
 
 fn Words(j: view json.Json) -> List<String> {
-    return j.Items().Map(fn(x: view) { return (x.AsText()).Or(""); });
+    return j.Items().Map(fn(x: view) {
+        return (x.AsText()).Or("");
+    });
 }
 
 // Si se dice que una función no reserva, tampoco con ninguno de los tipos con que se usa, y puede prometer `no_alloc` (issue 73).

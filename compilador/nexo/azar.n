@@ -40,10 +40,7 @@ fn Ints() -> List<IntKind> {
 }
 
 fn Ops() -> List<Bin> {
-    return [
-        Bin.Add, Bin.Sub, Bin.Mul, Bin.Div, Bin.Rem, Bin.Lt, Bin.Le, Bin.Gt, Bin.Ge, Bin.Eq, Bin.Ne, Bin.WrapAdd, Bin.WrapSub, Bin.WrapMul, Bin.OverAdd, Bin.OverSub,
-        Bin.OverMul
-    ];
+    return [Bin.Add, Bin.Sub, Bin.Mul, Bin.Div, Bin.Rem, Bin.Lt, Bin.Le, Bin.Gt, Bin.Ge, Bin.Eq, Bin.Ne, Bin.WrapAdd, Bin.WrapSub, Bin.WrapMul, Bin.OverAdd, Bin.OverSub, Bin.OverMul];
 }
 
 struct Builder {

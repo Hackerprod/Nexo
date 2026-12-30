@@ -903,7 +903,9 @@ pub fn Marks(c: edit Checker) -> List<List<I64>> with no_io {
     let m = NewModel(edit c);
     var out: List<List<I64>> = [];
     for k in 0..<m.steps.Len() {
-        var mine = m.dead[k].Map(fn(d: view) { return if d then Anything else 0; });
+        var mine = m.dead[k].Map(fn(d: view) {
+            return if d then Anything else 0;
+        });
         if not mine.IsEmpty() {
             for s in m.steps[k] {
                 var most = match s.own {

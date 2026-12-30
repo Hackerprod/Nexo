@@ -98,10 +98,18 @@ fn Arguments(p: view Pair, dir: view String, nexo: view Bool) -> List<String> {
     }
     var out = ["{dir}/{p.Name}.bin"];
     match p.Name {
-        "MATMUL" => { edit out.Push("512"); },
-        "STENCIL" => { edit out.Append(["2048", "2048"]); },
-        "LEV" => { edit out.Append(["10000", "10000"]); },
-        "KMP" => { edit out.Push("{dir}/KMP.pat"); },
+        "MATMUL" => {
+            edit out.Push("512");
+        },
+        "STENCIL" => {
+            edit out.Append(["2048", "2048"]);
+        },
+        "LEV" => {
+            edit out.Append(["10000", "10000"]);
+        },
+        "KMP" => {
+            edit out.Push("{dir}/KMP.pat");
+        },
         _ => {}
     }
     return out;
@@ -133,8 +141,12 @@ pub fn Round(p: view Pair, dir: view String, meter: view String, whom: view List
 pub fn Least(costs: view List<Cost>) -> Cost with unrestricted {
     var out = costs[0];
     for c in costs {
-        if c.Seconds < out.Seconds { out.Seconds = c.Seconds; }
-        if c.Megas < out.Megas { out.Megas = c.Megas; }
+        if c.Seconds < out.Seconds {
+            out.Seconds = c.Seconds;
+        }
+        if c.Megas < out.Megas {
+            out.Megas = c.Megas;
+        }
     }
     return out;
 }
@@ -155,17 +167,39 @@ pub fn Shipments(path: view String, lines: view I64) with unrestricted {
         let price = i * 191 % 999999;
         let done = if i % 3 > 0 then "si" else "no";
         edit out.Append(match i % 500 {
-            0 => { value: "{id};ZZ;{weight};{price};{done}\n"; },
-            25 => { value: "{id};{country};4x0;{price};{done}\n"; },
-            50 => { value: "{id};{country};{weight};-1;{done}\n"; },
-            75 => { value: "PKG-{Digits(i - 1)};{country};{weight};{price};{done}\n"; },
-            100 => { value: " ;{country};{weight};{price};{done}\n"; },
-            125 => { value: "{id};{country};70001;{price};{done}\n"; },
-            150 => { value: "{id};{country};{weight}\n"; },
-            175 => { value: "{id};{country};{weight};9999999999999999999;{done}\n"; },
-            200 => { value: "# observacion\n"; },
-            225 => { value: "\n"; },
-            _ => { value: "{id};{country};{weight};{price};{done}\n"; }
+            0 => {
+                value: "{id};ZZ;{weight};{price};{done}\n";
+            },
+            25 => {
+                value: "{id};{country};4x0;{price};{done}\n";
+            },
+            50 => {
+                value: "{id};{country};{weight};-1;{done}\n";
+            },
+            75 => {
+                value: "PKG-{Digits(i - 1)};{country};{weight};{price};{done}\n";
+            },
+            100 => {
+                value: " ;{country};{weight};{price};{done}\n";
+            },
+            125 => {
+                value: "{id};{country};70001;{price};{done}\n";
+            },
+            150 => {
+                value: "{id};{country};{weight}\n";
+            },
+            175 => {
+                value: "{id};{country};{weight};9999999999999999999;{done}\n";
+            },
+            200 => {
+                value: "# observacion\n";
+            },
+            225 => {
+                value: "\n";
+            },
+            _ => {
+                value: "{id};{country};{weight};{price};{done}\n";
+            }
         });
     }
     test.Value(fs.WriteText(path, out));
@@ -221,14 +255,20 @@ fn Input(name: view String, dir: view String) {
     var out: Bytes = [];
     match name {
         "MATMUL" => {
-            for _ in 0..<2 * 512 * 512 { edit out.Push(U8(edit r.Next() % 16)); }
+            for _ in 0..<2 * 512 * 512 {
+                edit out.Push(U8(edit r.Next() % 16));
+            }
         },
         "STENCIL" => {
-            for _ in 0..<2048 * 2048 { edit out.Push(Low(edit r.Next())); }
+            for _ in 0..<2048 * 2048 {
+                edit out.Push(Low(edit r.Next()));
+            }
         },
         "LEV" => {
             let letters = "ACGT".ToBytes();
-            for _ in 0..<20000 { edit out.Push(letters[I64(edit r.Next() % 4)]); }
+            for _ in 0..<20000 {
+                edit out.Push(letters[I64(edit r.Next() % 4)]);
+            }
         },
         "RADIX" => {
             for i in 0..<3000000 {
@@ -239,7 +279,9 @@ fn Input(name: view String, dir: view String) {
         "BFS" => {
             for i in 0..<300000 {
                 Put32(edit out, U32((i + 1) % 300000));
-                for _ in 1..<8 { Put32(edit out, edit r.Next() % 300000); }
+                for _ in 1..<8 {
+                    Put32(edit out, edit r.Next() % 300000);
+                }
             }
         },
         "KMP" => {
@@ -261,7 +303,9 @@ fn Input(name: view String, dir: view String) {
             }
         },
         "CRC32" => {
-            for _ in 0..<32 * 1048576 { edit out.Push(Low(edit r.Next())); }
+            for _ in 0..<32 * 1048576 {
+                edit out.Push(Low(edit r.Next()));
+            }
         },
         _ => {
             var left = 16 * 1048576;

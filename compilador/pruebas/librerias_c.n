@@ -58,7 +58,9 @@ fn TestLosErroresSeExplican() {
             count += 1;
             ayuda.Lay(dir, c.Text);
             let e = ayuda.Errors("{dir}/m.n");
-            test.Check(e.Map(fn(x: view) { return x.Code; }).Contains(ayuda.SplitAt(c.Name, "| ")[1]), "{c.Name}\n{c.Text}\n{e}");
+            test.Check(e.Map(fn(x: view) {
+                return x.Code;
+            }).Contains(ayuda.SplitAt(c.Name, "| ")[1]), "{c.Name}\n{c.Text}\n{e}");
         }
     }
     AssertEq(count, 14);

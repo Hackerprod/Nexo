@@ -38,7 +38,9 @@ fn TestFallaEnSuVuelta() {
     }
     let wrong = ayuda.Wrong(asked.Len(), fn [copy asked, copy file, copy dir, copy ways, copy why](k: view I64) -> String {
         let x = asked[k];
-        let args = x.Map(fn(v: view) { return "{v}"; });
+        let args = x.Map(fn(v: view) {
+            return "{v}";
+        });
         let want = ayuda.Ran(ayuda.Launch([ayuda.Nexo(), "run", file], args));
         // Sin nada malo dentro del bucle, acaba. Con una o dos vueltas, `Suma` y `Capa` no llegan a desbordarse.
         if x[2] == x[1] {
