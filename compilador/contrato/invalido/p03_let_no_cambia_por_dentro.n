@@ -1,0 +1,3 @@
+// P03. Tampoco se cambia una parte de lo declarado con `let`.
+//! NX-E0105 `x[0][0]`
+fn Main() { let x = [[1]]; x[0][0] = 2; }

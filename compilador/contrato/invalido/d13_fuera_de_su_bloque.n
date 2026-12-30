@@ -1,0 +1,3 @@
+// D13. Un nombre no vale fuera del bloque que lo declara.
+//! NX-E0101 `r`
+fn Main() { { let r = MockOpen(1); } Inspect(r); }

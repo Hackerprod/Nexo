@@ -14,7 +14,7 @@ No se crea una rev 0.3.
 - **Escribir:** `nexo/` y `std/` solo pueden usar lo que acepta la semilla. Está explicado en `compilador/ARQUITECTURA.md`, en «Construirlo».
 - **Una regla nueva o cambiada** lleva su programa en `compilador/contrato/`, el válido y el que se rechaza, y su fila en `compilador/CONTRATO.md`.
 
-Lo de abajo que habla de `cargo`, `nextest`, `scripts/` y de los cortes de F0 es del prototipo en Rust, que está en la etiqueta `nexo-bootstrap-r0`. De eso
+Lo de abajo que habla de `cargo`, `nextest`, `scripts/` y de los cortes de F0 es del prototipo en Rust, que está en `git checkout 059be6b1`. De eso
 siguen valiendo los principios: autoridad delegada, independencia al validar, robustez sin diferir deuda y las reglas de máquina compartida.
 
 ## Roles
