@@ -23,7 +23,7 @@ use std.time;
 use std.test;
 use extension package.cache.Cache;
 
-pub const Version: String = comptime "0.9.0";
+pub const Version: String = comptime "0.10.0";
 
 pub struct Options {
     pub Output: String;
