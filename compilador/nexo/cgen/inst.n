@@ -348,8 +348,10 @@ extend Gen {
         match p.Types[t] {
             TyDef.Raw(e) => {
                 if checked {
-                    let fail = self.Failing("nx_blocks_missing({at},{index},{s}.c);");
-                    edit self.O.Append("if(NX_UNLIKELY({self.Sum(o)}((nx_u64)({index})>=(nx_u64){s}.n&&!nx_blocks_loose(NX_ADDR({s}.p),{s}.c,{index})))){fail}");
+                    let missing = edit self.Block("missing");
+                    let loose = edit self.Block("loose");
+                    let fail = self.Failing("{missing}({at},{index},{s}.c);");
+                    edit self.O.Append("if(NX_UNLIKELY({self.Sum(o)}((nx_u64)({index})>=(nx_u64){s}.n&&!{loose}(NX_ADDR({s}.p),{s}.c,{index})))){fail}");
                     edit self.Settle(o);
                 }
                 return Spot("{s}.p[{index}]", e);
@@ -1134,7 +1136,7 @@ extend Gen {
                 return "{d}.p=0;{d}.n={d}.c=0;";
             },
             RawOp.Release => {
-                return "nx_blocks_release({at},NX_ADDR({b}.p),{b}.n);{self.Cleared(p, t, b)}{d}=0;";
+                return "{edit self.Block("release")}({at},NX_ADDR({b}.p),{b}.n);{self.Cleared(p, t, b)}{d}=0;";
             },
             RawOp.Capacity => {
                 return "{d}={b}.c;";
@@ -1156,20 +1158,20 @@ extend Gen {
         let i = edit self.Loose(p, v[0]);
         match op {
             RawOp.Resize => {
-                return "{{nx_block q={{{b}.p,{b}.n,{b}.c}};{d}=nx_blocks_resize({at},NX_ADDR(&q),sizeof({c}),{i});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
+                return "{{nx_block q={{{b}.p,{b}.n,{b}.c}};{d}={edit self.Block("resize")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
             },
             RawOp.TryRoom => {
                 return "{{nx_i64 k={i};{d}=k<={b}.c-{b}.n||nx_array_try((void**)&{b}.p,&{b}.c,{b}.n,k,sizeof({c}));}}";
             },
             RawOp.IsLive => {
-                return "{d}=(nx_u64)({i})<(nx_u64){b}.n||nx_blocks_loose(NX_ADDR({b}.p),{b}.c,{i});";
+                return "{d}=(nx_u64)({i})<(nx_u64){b}.n||{edit self.Block("loose")}(NX_ADDR({b}.p),{b}.c,{i});";
             },
             RawOp.Init => {
                 let w = edit self.Val(p, v[1], e);
-                return "if(NX_UNLIKELY(({i})!={b}.n||({i})>={b}.c||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};nx_blocks_put({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n++;{b}.p[{i}]={w.Text};{self.Emptied(p, w)}{d}=0;";
+                return "if(NX_UNLIKELY(({i})!={b}.n||({i})>={b}.c||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Block("put")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n++;{b}.p[{i}]={w.Text};{self.Emptied(p, w)}{d}=0;";
             },
             RawOp.Take => {
-                return "if(NX_UNLIKELY(({i})!={b}.n-1||({i})<0||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};nx_blocks_out({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n--;{d}={b}.p[{i}];";
+                return "if(NX_UNLIKELY(({i})!={b}.n-1||({i})<0||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Block("out")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n--;{d}={b}.p[{i}];";
             },
             RawOp.Mark => {
                 return "if({b}.p)NX_RAW({b}.p)->source={i};{d}=0;";
@@ -1185,10 +1187,10 @@ extend Gen {
         let j = edit self.Loose(p, v[1]);
         return match op {
             RawOp.Reserve => {
-                value: "{{nx_block q;{d}=nx_blocks_open(NX_ADDR(&q),sizeof({c}),{i},{j});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
+                value: "{{nx_block q;{d}={edit self.Block("open")}(NX_ADDR(&q),sizeof({c}),{i},{j});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
             },
             RawOp.Span => {
-                value: "if(NX_UNLIKELY(({i})<0||({j})<({i})||({j})>{b}.n)){{nx_block q={{{b}.p,{b}.n,{b}.c}};nx_blocks_span({at},NX_ADDR(&q),{i},{j});}}{d}=0;";
+                value: "if(NX_UNLIKELY(({i})<0||({j})<({i})||({j})>{b}.n)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Block("span")}({at},NX_ADDR(&q),{i},{j});}}{d}=0;";
             },
             RawOp.Adopt => {
                 value: "{{void* q=nx_raw_adopt({at},{i},{j},&{b}.n,&{b}.c);{b}.p=({c}*)q;}}{d}=0;";

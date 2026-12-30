@@ -120,6 +120,7 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
     let parsed = parse.ParseAll(0, move toks);
     var calls = "";
     var said: Map<String, Bool> = NewMap();
+    var public: List<String> = [];
     for d in parsed.Decls {
         match d {
             Decl.Fn(f) => {
@@ -127,6 +128,7 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
                 if f.Public == Vis.Own {
                     continue;
                 }
+                edit public.Push(f.Name.Name);
                 var args: List<String> = [];
                 for i in 0..<f.Params.Len() {
                     edit args.Push(Any(f, i));
@@ -187,7 +189,11 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
             }
         }
     }
-    var out = "/* De rt/{name}.n: lo escribe `nexo interno runtime` */\n#ifdef NX_USE_{name}\n";
+    var asked: List<String> = [];
+    for n in public {
+        edit asked.Push("defined(NX_USE_{name}_{Snake(n)})");
+    }
+    var out = "/* De rt/{name}.n: lo escribe `nexo interno runtime` */\n#if {text.Join(asked, " || ")}\n";
     // Una corta va dentro de quien la llama. A las demás se llega pocas veces: lo de siempre lo hace el código del programa sin salir.
     let words = fn [view p](i: view I64) -> String {
         return if i < p.Funcs.Len() and cgen.Small(i, p.Funcs[i]) then "static inline" else "static NX_COLD";

@@ -1,5 +1,5 @@
 /* De rt/blocks.n: lo escribe `nexo interno runtime` */
-#ifdef NX_USE_blocks
+#if defined(NX_USE_blocks_open) || defined(NX_USE_blocks_close) || defined(NX_USE_blocks_missing) || defined(NX_USE_blocks_loose) || defined(NX_USE_blocks_span) || defined(NX_USE_blocks_resize) || defined(NX_USE_blocks_put) || defined(NX_USE_blocks_out) || defined(NX_USE_blocks_release)
 static inline nx_u64 nx_blocks_bit(nx_i64 l0);
 static inline nx_i64 nx_blocks_word(nx_i64 l0,nx_i64 l1);
 static inline nx_bool nx_blocks_has(nx_i64 l0,nx_i64 l1);

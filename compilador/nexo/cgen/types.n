@@ -363,9 +363,9 @@ extend Gen {
             TyDef.Raw(e) => {
                 let each = edit self.Dropped(p, e, "a->p[i]");
                 if each.IsEmpty() {
-                    return "nx_blocks_close(NX_ADDR(a->p));";
+                    return "{edit self.Block("close")}(NX_ADDR(a->p));";
                 }
-                return "nx_i64 i;if(!a->p)return;if(NX_RAW(a->p)->loose)for(i=a->c;i-->a->n;)if(nx_blocks_loose(NX_ADDR(a->p),a->c,i)){{{each}}}for(i=a->n;i-->0;){{{each}}}nx_blocks_close(NX_ADDR(a->p));";
+                return "nx_i64 i;if(!a->p)return;if(NX_RAW(a->p)->loose)for(i=a->c;i-->a->n;)if({edit self.Block("loose")}(NX_ADDR(a->p),a->c,i)){{{each}}}for(i=a->n;i-->0;){{{each}}}{edit self.Block("close")}(NX_ADDR(a->p));";
             },
             TyDef.Region => {
                 return "nx_region_close(*a);";

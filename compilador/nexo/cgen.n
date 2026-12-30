@@ -137,24 +137,13 @@ pub struct Gen {
     pub RootsOf: I64;
 }
 
-// Lo que se dice antes del runtime. Si el programa reparte tareas entre hilos, se prepara para ellos; y si es el intérprete, para pararlos (rt/nx_vm.h).
-// Y qué módulos de los escritos en Nexo hacen falta.
-pub fn Ahead(p: view Program, externs: view List<String>) -> String with no_io {
-    var blocks = externs.Contains("nx_spot_hold");
-    for t in p.Types {
-        match t {
-            TyDef.Raw(_) => {
-                blocks = true;
-            },
-            _ => {}
-        }
-    }
-    let threads = if externs.Contains("nx_spot_hold") then "#define NX_THREADS\n#define NX_VM\n" else if externs.Contains("nx_task_send") then "#define NX_THREADS\n" else "";
-    return "{threads}{if blocks then "#define NX_USE_blocks\n" else ""}";
+// Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos; y si es el intérprete, para pararlos (rt/nx_vm.h).
+pub fn Threads(externs: view List<String>) -> String with no_io {
+    return if externs.Contains("nx_spot_hold") then "#define NX_THREADS\n#define NX_VM\n" else if externs.Contains("nx_task_send") then "#define NX_THREADS\n" else "";
 }
 
 // De `nx_vm.h`: lo que solo está si alguien lo pide.
-const always: List<String> = comptime ["nx_app_interrupt",  "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
+const always: List<String> = comptime ["nx_app_interrupt", "nx_blocks_close", "nx_blocks_loose", "nx_blocks_missing", "nx_blocks_open", "nx_blocks_out", "nx_blocks_put", "nx_blocks_release", "nx_blocks_resize", "nx_blocks_span",  "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
 
 // Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
 pub fn Generate(p: view Program, core: view String, rest: view String, quick: view Bool = true) -> String with no_io {
@@ -190,7 +179,7 @@ fn Write(p: view Program, core: view String, rest: view String, runtime: view St
     } else {
         edit out.Append(q.Files);
     }
-    edit out.Append(Ahead(p, q.Externs));
+    edit out.Append(Threads(q.Externs));
     edit out.Append(core);
     edit out.Append("static NX_LOCAL nx_u64 nx_caller;\n");
     match plan {
@@ -304,6 +293,12 @@ fn Pieced(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>
 }
 
 extend Gen {
+    // Una función de `rt/blocks.n`, que hay que llevar.
+    pub fn Block(self: edit, name: view String) -> String with no_io {
+        let full = "nx_blocks_{name}";
+        edit self.Externs.Set(full, true);
+        return full;
+    }
     // Todas, y detrás, quien suelta el marco de cada función `async`.
     pub fn Functions(self: edit, p: view Program) -> List<Function> with no_io {
         var funcs: List<Function> = [];
