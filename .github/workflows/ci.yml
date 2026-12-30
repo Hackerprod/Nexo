@@ -221,6 +221,21 @@ jobs:
           for uno in huellas-*-uno; do
             e=${uno#huellas-}; e=${e%-uno}
             if diff "$uno/huellas.txt" "huellas-$e-otra-carpeta/huellas.txt"; then echo "$e: iguales, $(wc -l < "$uno/huellas.txt")"
-            else echo "$e: DISTINTOS"; mal=1; fi
+            else
+              echo "$e: DISTINTOS"; mal=1
+              python3 -I - "$uno/huellas" "huellas-$e-otra-carpeta/huellas" <<'FIN'
+          import os, sys
+          a, b = sys.argv[1:]
+          for f in sorted(os.listdir(a)):
+              x, y = (open(os.path.join(d, f), "rb").read() for d in (a, b))
+              if x == y: continue
+              sitios = []
+              for i in (i for i in range(min(len(x), len(y))) if x[i] != y[i]):
+                  if sitios and i - sitios[-1][1] < 16: sitios[-1][1] = i
+                  else: sitios.append([i, i])
+              print(f, len(x), len(y), "en", len(sitios), "sitios")
+              for i, j in sitios[:6]: print("  ", hex(i), x[max(i - 24, 0):j + 9][:90], y[max(i - 24, 0):j + 9][:90])
+          FIN
+            fi
           done
           [ -z "$mal" ]
