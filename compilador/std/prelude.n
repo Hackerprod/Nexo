@@ -98,8 +98,8 @@ extend Result<T, E> {
     }
 }
 
-// Lo que la biblioteca pide a cada texto. `ByteAt` da -1 fuera. En un ejecutable, un trozo de `Cut` de más de 23 bytes comparte la
-// memoria del texto y la mantiene mientras exista; uno más corto se copia dentro de su valor. En `nexo run` se copian todos.
+// Lo que la biblioteca pide a cada texto. `ByteAt` da -1 fuera. Un trozo de `Cut` de más de 23 bytes comparte la memoria del texto y la
+// mantiene mientras exista; uno más corto se copia dentro de su valor.
 @extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
 // Deja sitio para esos bytes más: ampliar una vez es más rápido que hacerlo a trozos.
 @extern("text_room") fn Room(text: edit String, bytes: view I64);

@@ -741,6 +741,31 @@ typedef struct { const char* p; nx_i64 n; nx_strbuf* b; } nx_str;
 _Static_assert(sizeof(nx_str) == 24 && offsetof(nx_strbuf, data) == 24, "un texto no es como lo ve rt/texts.n");
 #define NX_STR(s) { s, (nx_i64)sizeof(s) - 1, 0 }
 
+/* Los búferes de texto que alguien ha pedido mirar, con su número (`test.StorageOf`). Solo está en los programas que lo usan. */
+#if defined(NX_WATCH) || defined(NX_VM) || defined(NX_GUEST)
+typedef struct { nx_i64 at, id; } nx_watched;
+typedef struct { nx_watched* p; nx_i64 n, c, last; } nx_watch_s;
+NX_OWN(NX_STATE nx_watch_s nx_watch;)
+#ifdef NX_GUEST
+#define NX_WATCHES() ((nx_watch_s*)nx_host->at(28))
+#else
+#define NX_WATCHES() (&nx_watch)
+#endif
+static NX_COLD void nx_text_gone(nx_i64 at) {
+  nx_watch_s* w = NX_WATCHES(); nx_i64 i;
+  nx_gate_close();
+  for (i = w->n; i-- > 0;) if (w->p[i].at == at) { w->p[i] = w->p[w->n - 1]; NX_ADD(&w->n, -1); break; }
+  nx_gate_open();
+}
+#ifdef NX_GUEST
+#define NX_GONE(at) do { if (NX_WATCHES()) nx_text_gone(at); } while (0)
+#else
+#define NX_GONE(at) do { if (NX_UNLIKELY(NX_READ(&nx_watch.n))) nx_text_gone(at); } while (0)
+#endif
+#else
+#define NX_GONE(at) ((void)0)
+#endif
+
 /* ---- Memoria por su dirección, para lo que está escrito en Nexo y va aquí delante (std/raw.n) ----
    Lo que falla ahí dentro no tiene sitio que señalar. */
 #define NX_ADDR(x) ((nx_i64)(intptr_t)(x))
@@ -766,7 +791,7 @@ NX_INLINE void nx_lay_copy(nx_i64 to, nx_i64 from, nx_i64 n) { memmove(NX_LAY(to
 NX_INLINE nx_i64 nx_lay_compare(nx_i64 a, nx_i64 b, nx_i64 n) { return memcmp(NX_LAY(a, 0), NX_LAY(b, 0), (size_t)n); }
 NX_INLINE nx_i64 nx_lay_new(nx_i64 n) { return NX_ADDR(nx_alloc((size_t)n)); }
 NX_INLINE nx_i64 nx_lay_grow(nx_i64 at, nx_i64 n) { return NX_ADDR(nx_realloc(NX_LAY(at, 0), (size_t)n)); }
-NX_INLINE void nx_lay_free(nx_i64 at) { nx_free(NX_LAY(at, 0)); }
+NX_INLINE void nx_lay_free(nx_i64 at) { NX_GONE(at); nx_free(NX_LAY(at, 0)); }
 NX_INLINE void nx_lay_share(nx_i64 at) { NX_HOLD(*(nx_i64*)(void*)NX_LAY(at, 0)); }
 NX_INLINE nx_bool nx_lay_unshare(nx_i64 at) { return NX_LEAVE(*(nx_i64*)(void*)NX_LAY(at, 0)); }
 NX_INLINE nx_i64 nx_lay_unused(nx_i64 at) { nx_strbuf* b = (nx_strbuf*)(void*)NX_LAY(at, 0); return NX_SPARE(b); }

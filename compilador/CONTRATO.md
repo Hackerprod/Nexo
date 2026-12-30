@@ -177,6 +177,7 @@ argumentos.
 | T24 | `std.cli`: cada argumento que no vale se explica, con cómo se usa, y termina con código 2 | CUMPLE | `t24_cli_errores` `t24_cli_uso_que_no_vale` `t24_cli_rutas` |
 | T24 | `std.cli`: la ayuda sale sola de lo declarado y termina con código 0; `cli.Exit` da el código que se pida, sin saltarse la limpieza | CUMPLE | `t24_cli_ayuda` `t24_cli_ayuda_sale` `t24_cli_codigo_de_salida` |
 | T21 y T24 | `std.cli` con acentos, eñes y otros alfabetos en nombres, letras y valores | CUMPLE | `t24_cli_unicode` |
+| T21 | Una prueba ve qué memoria retiene un texto, y cuándo la suelta el último que la tenía | CUMPLE | `t21_donde_esta_un_texto` |
 | T24 | `std.cli`: declarar o pedir mal es un fallo del programa, señalado donde se escribió | CUMPLE | `t24_cli_mal_declarado` `t24_cli_valor_sin_declarar` |
 | T24 | `std.log`: niveles, campos con su tipo y una línea por registro, en texto o en JSON | CUMPLE | `t24_log_niveles` `t24_log_campos` `t24_log_json` `t24_log_consola` |
 | T24 y §6.7 | `std.log`: los secretos marcados y los campos de `hide` no se escriben, tampoco con una derivación general | CUMPLE | `t24_log_secretos` `t24_log_secreto_a_json` |
@@ -304,8 +305,8 @@ diferencias, las tres más estrictas:
 
 ### Qué textos comparten memoria
 
-P04 y P06: dónde vive un texto es cosa del ejecutable y no cambia lo que hace el programa, así que ninguna función lo dice. Lo que sí se promete, para poder
-guardar trozos sin guardar lo grande, está en la guía («Memoria», en los textos) y lo comprueba por dentro `TestLosTextosCompartenLoQueDiceLaGuia`, en
+P04 y P06: dónde vive un texto no cambia lo que hace el programa. Solo lo dice `test.StorageOf`, para las pruebas: qué búfer tiene, cuánto ocupa y si alguien lo
+retiene aún (`t21_donde_esta_un_texto`). Un programa que no la usa no lleva nada de eso. Lo que se promete, para poder guardar trozos sin guardar lo grande, está en la guía («Memoria», en los textos) y lo comprueba por dentro `TestLosTextosCompartenLoQueDiceLaGuia`, en
 `pruebas/ordenes.n`:
 
 - Un trozo de más de 23 bytes, de `SliceBytes`, `Trim`, `Split`, `Lines`, `Words` y demás, mantiene viva la memoria del texto entero.
@@ -426,12 +427,12 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 244 funciones externas distintas, en 267 declaraciones.
+Hay 246 funciones externas distintas, en 270 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
 | Memoria | 151 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 16 | Guardan algo que dura más que quien lo apunta |
+| Estado | 18 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 54 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
@@ -580,7 +581,7 @@ Hay 244 funciones externas distintas, en 267 declaraciones.
 | `text_byte_at` | prelude | Memoria | nada más | Lee un byte del texto |
 | `text_byte_len` | prelude | Memoria | nada más | Lee un campo del valor |
 | `text_find_byte` | prelude | Memoria | nada más | Buscar un byte. En Nexo se puede, pero byte a byte es bastante más lento que `memchr`, y todo lo que busca texto pasa por aquí |
-| `text_held` | prelude | Memoria | nada más | Lee cuánta memoria mantiene ocupada un texto |
+| `text_held` | prelude, test | Memoria | nada más | Lee cuánta memoria mantiene ocupada un texto |
 | `text_is_utf8` | text | Memoria | nada más | Mira si unos bytes son UTF-8, de 32 en 32 mientras son ASCII |
 | `text_room` | prelude | Memoria | reserva memoria | Amplía el sitio que le sobra a un texto |
 | `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. Uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
@@ -605,6 +606,8 @@ Hay 244 funciones externas distintas, en 267 declaraciones.
 | `mock_next` | prelude | Estado | entra o sale del programa | Recursos de mentira para las pruebas del lenguaje |
 | `mock_open` | prelude | Estado | entra o sale del programa | Abre un recurso de mentira: `MockOpen`, de las pruebas del lenguaje |
 | `mock_print` | prelude | Estado | entra o sale del programa | Escribe el número de una petición de mentira |
+| `text_alive` | test | Estado | nada más | Mira si sigue ocupado un búfer de texto que se está siguiendo |
+| `text_origin` | test | Estado | nada más | Apunta el búfer de un texto, para saber cuándo se suelta: solo lo usa `test.StorageOf` |
 | `app_interrupt` | http | Sistema | entra o sale del programa | Ctrl+C y la señal de terminar |
 | `cli_arg` | cli | Sistema | reserva memoria, entra o sale del programa | Un argumento de los que se dieron al programa, en bytes |
 | `console_fill` | console | Sistema | entra o sale del programa, puede esperar | Lee un trozo de la consola |

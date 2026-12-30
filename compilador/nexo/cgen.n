@@ -137,9 +137,14 @@ pub struct Gen {
     pub RootsOf: I64;
 }
 
-// Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos; y si es el intérprete, para pararlos (rt/nx_vm.h).
+// Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos; si mira dónde están sus textos, para apuntarlo; y si es el intérprete,
+// para todo y para parar los hilos (rt/nx_vm.h).
 pub fn Threads(externs: view List<String>) -> String with no_io {
-    return if externs.Contains("nx_spot_hold") then "#define NX_THREADS\n#define NX_VM\n" else if externs.Contains("nx_task_send") then "#define NX_THREADS\n" else "";
+    if externs.Contains("nx_spot_hold") {
+        return "#define NX_THREADS\n#define NX_VM\n";
+    }
+    let watch = if externs.Contains("nx_text_origin") then "#define NX_WATCH\n" else "";
+    return if externs.Contains("nx_task_send") then "#define NX_THREADS\n{watch}" else watch;
 }
 
 // De `nx_vm.h`: lo que solo está si alguien lo pide.

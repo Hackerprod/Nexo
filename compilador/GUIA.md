@@ -95,7 +95,7 @@ Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, 
 | Cualquiera de 23 bytes o menos | Dentro del propio valor: no mantiene nada |
 
 Para guardar mucho tiempo un trozo de algo grande, guarda lo que devuelve `Compact()`: `trozo = trozo.Compact();`. Su memoria no pasa nunca del doble de sus
-bytes y 64, así que suelta la del texto grande.
+bytes y 64, así que suelta la del texto grande. Desde una prueba se puede comprobar: `test.StorageOf` dice qué búfer tiene un texto y si sigue ocupado.
 
 **Letras.** `Graphemes()` da las letras de un texto, cada una como otro texto, y así se comparan con `==` y `<`. No hay
 `'a'`.
@@ -2787,6 +2787,9 @@ se puede ejecutar, porque lleva parámetros que no se pueden preparar o devuelve
   golpe, las demás siguen. Lo que escribe solo se enseña si falla.
 - Las rutas parten de la carpeta del archivo principal del programa. Para escribir archivos, `test.TempDir()` da una
   carpeta vacía que se borra al acabar.
+- `test.StorageOf(texto)` dice dónde está un texto, para comprobar que un resultado no arrastra lo grande de lo que salió: si es de un literal, va dentro del
+  valor o tiene búfer, cuál (`Id`) y cuántos bytes ocupa (`Capacity`). `IsLive()` contesta después si ese búfer sigue ocupado. Dos textos con el mismo `Id`
+  comparten memoria, y un `Id` no se repite. Mirarlo no lo retiene, y un programa que no la usa no paga nada.
 - Lo que una prueba necesita preparado lo recibe como parámetro, si su tipo implementa `test.Fixture`. `nexo test` lo
   prepara para cada prueba, aparte, y lo suelta al acabar; si el tipo tiene `impl Resource`, lo recoge. Si `Prepare` falla,
   la prueba falla y lo dice. Si la prueba se para de golpe, el proceso acaba sin recoger, pero la carpeta de `TempDir`
@@ -3044,7 +3047,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 | `std.net` | Conexiones TCP: `Listen`, `Connect`; para `async`, `Open` y `Next` |
 | `std.tls` | En quién se confía, `Trust`, y con qué certificado se sirve, `Identity` |
 | `std.task` | Trabajos `async`: `Run`, `Sleep`, `Yield`, `All`, `Timeout`, `NewMutex`, `NewChannel`, `Actor` |
-| `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` y `Fixture` |
+| `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir`, `Fixture`, y `StorageOf` para ver dónde está un texto |
 | `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
 | `std.reload` | `Upgrade`: pasar un valor vivo al tipo nuevo, al cambiar un programa en marcha |
 

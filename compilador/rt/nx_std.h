@@ -1015,6 +1015,35 @@ static inline nx_res nx_mock_open(int64_t tag) {
 }
 static inline nx_res nx_mock_blocking_open(int64_t tag) { return nx_mock_open(tag); }
 static inline void nx_mock_inspect(const nx_res *r) { nx_mock_event("inspect", r); }
+/* De dónde salen los bytes de un texto: 0, del programa; -1, del propio valor; y si no, el número de su búfer, que no se repite. */
+#if defined(NX_WATCH) || defined(NX_VM)
+static inline int64_t nx_text_origin(const nx_str *s) {
+    nx_watch_s *w = NX_WATCHES();
+    int64_t i, id = 0, at;
+    if (nx_str_in(s)) return -1;
+    if (!s->b) return 0;
+    at = NX_ADDR(s->b);
+    nx_gate_close();
+    for (i = 0; i < w->n && !id; i++) if (w->p[i].at == at) id = w->p[i].id;
+    if (!id) {
+        if (w->n == w->c) NX_GROW(w->p, w->n, w->c, nx_watched);
+        w->p[w->n].at = at;
+        id = w->p[w->n].id = ++w->last;
+        NX_ADD(&w->n, 1);
+    }
+    nx_gate_open();
+    return id;
+}
+static inline nx_bool nx_text_alive(int64_t id) {
+    nx_watch_s *w = NX_WATCHES();
+    int64_t i;
+    nx_bool found = 0;
+    nx_gate_close();
+    for (i = 0; i < w->n && !found; i++) found = w->p[i].id == id;
+    nx_gate_open();
+    return found;
+}
+#endif
 static inline nx_str nx_test_dir(void) {
     const char *path = getenv("NEXO_TEST_DIR");
     return path ? nx_str_new(path, (int64_t)strlen(path)) : nx_str_lit("");

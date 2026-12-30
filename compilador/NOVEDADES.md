@@ -7,6 +7,7 @@
 - **Más runtime en Nexo**: los textos, los decimales, las regiones, los bloques de memoria y cómo crece una lista ya no están en C. Siguen en
   el compilador, hasta que tenga su propio generador de código: copiar, soltar, comparar y mostrar un valor de cada tipo, añadir a una lista con sitio,
   `Shared` y las closures.
+- **`test.StorageOf(texto)`** dice desde una prueba qué memoria tiene un texto, si la comparte con otro y si ya se ha soltado.
 - `nexo run` va hasta 1,2 veces más rápido en programas que usan mucho la biblioteca.
 - Una función genérica que llama a otra promete `no_alloc`, `no_io` y lo demás con los tipos y las funciones que le da, también de una en otra, y no con lo
   que haría cualquiera: `r.OrErr(42)` ya cabe donde cabía `r.MapErr(…)`.

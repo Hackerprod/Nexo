@@ -1,0 +1,75 @@
+// `test.StorageOf` dice de dónde salen los bytes de un texto, y si alguien los sigue reteniendo.
+use std.test;
+use std.test.{Origin, Storage};
+
+struct Rule {
+    name: String;
+    value: String;
+}
+
+fn Big(n: view I64) -> String {
+    return "{"color: red; ".Repeat(n)}fin";
+}
+
+fn Parse(css: view String, compact: view Bool) -> Rule {
+    let piece = css.SliceBytes(0, 40).Or("");
+    return Rule("regla", if compact then piece.Compact() else piece);
+}
+
+fn Show(name: view String, s: view Storage) {
+    Print("{name}: {s.Origin} {s.Length} de {s.Capacity}, {s.IsLive()}");
+}
+
+fn Main() {
+    Show("escrito", test.StorageOf("un texto escrito en el programa, y largo"));
+    Show("corto", test.StorageOf("{"ab".Repeat(3)}"));
+
+    // Dos trozos de uno grande son el mismo búfer, que sigue ocupado hasta que se va el último.
+    var parts: List<String> = [];
+    var source = test.StorageOf("");
+    {
+        let css = Big(100000);
+        source = test.StorageOf(css);
+        edit parts.Push(css.SliceBytes(10, 60).Or(""));
+        edit parts.Push(css.SliceBytes(100, 160).Or(""));
+    }
+    let first = test.StorageOf(parts[0]);
+    Print("mismo búfer: {first.Id == source.Id} {test.StorageOf(parts[1]).Id == source.Id}");
+    Print("retiene {first.Capacity >= 1000000} para {first.Length}");
+    Drop(edit parts.Pop());
+    Print("queda uno: {source.IsLive()}");
+    Drop(edit parts.Pop());
+    Print("ninguno: {source.IsLive()}");
+
+    // La misma memoria otra vez es otro búfer.
+    var seen: List<I64> = [];
+    for i in 0..<100 {
+        let s = "vuelta {i}: con más de veintitrés bytes";
+        let at = test.StorageOf(s);
+        Check(at.IsLive() and not seen.Contains(at.Id));
+        edit seen.Push(at.Id);
+    }
+    Print("{seen.Len()} búferes distintos");
+
+    // Un resultado que arrastra lo que leyó, y otro que no.
+    for compact in [false, true] {
+        let css = Big(100000);
+        let rule = Parse(css, compact);
+        let from = test.StorageOf(css);
+        Drop(move css);
+        let value = test.StorageOf(rule.value);
+        Print("{rule.name}: arrastra {from.IsLive()}, el mismo {value.Id == from.Id}, pequeño {value.Capacity <= 2 * value.Length + 64}");
+    }
+
+    // Al crecer, el de antes se suelta.
+    var s = Big(3);
+    let before = test.StorageOf(s);
+    edit s.Append(Big(50));
+    Print("creció: {before.IsLive()} {test.StorageOf(s).IsLive()}");
+}
+
+fn Check(ok: view Bool) {
+    if not ok {
+        Fail("no se cumple");
+    }
+}

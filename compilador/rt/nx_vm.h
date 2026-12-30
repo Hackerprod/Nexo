@@ -118,12 +118,14 @@ static void nx_vm_task_wake(void* to,int64_t* a){(void)to;(void)a;nx_task_wake(*
 static void nx_vm_task_watch(void* to,int64_t* a){(void)to;(void)a;nx_task_watch(*(int64_t*)(a+0));}
 static void nx_vm_test_dir(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_test_dir();}
 static void nx_vm_text_add_bytes(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_text_add_bytes(*(void**)(a+0),**(nx_part**)(a+1));}
+static void nx_vm_text_alive(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_text_alive(*(int64_t*)(a+0));}
 static void nx_vm_text_append(void* to,int64_t* a){(void)to;(void)a;nx_text_append(*(void**)(a+0),*(void**)(a+1));}
 static void nx_vm_text_byte_at(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_byte_at(*(void**)(a+0),*(int64_t*)(a+1));}
 static void nx_vm_text_byte_len(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_byte_len(*(void**)(a+0));}
 static void nx_vm_text_find_byte(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_find_byte(*(void**)(a+0),*(int64_t*)(a+1),*(int64_t*)(a+2),*(int64_t*)(a+3));}
 static void nx_vm_text_held(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_held(*(void**)(a+0));}
 static void nx_vm_text_is_utf8(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_text_is_utf8(**(nx_part**)(a+0));}
+static void nx_vm_text_origin(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_origin(*(void**)(a+0));}
 static void nx_vm_text_room(void* to,int64_t* a){(void)to;(void)a;nx_text_room(*(void**)(a+0),*(int64_t*)(a+1));}
 static void nx_vm_text_slice(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_text_slice(*(void**)(a+0),*(int64_t*)(a+1),*(int64_t*)(a+2));}
 static void nx_vm_text_to_bytes(void* to,int64_t* a){(void)to;(void)a;__typeof__(nx_text_to_bytes(*(void**)(a+0))) r=nx_text_to_bytes(*(void**)(a+0));memcpy(to,&r,sizeof r);}
@@ -307,12 +309,14 @@ NX_VM(task_wake)
 NX_VM(task_watch)
 NX_VM(test_dir)
 NX_VM(text_add_bytes)
+NX_VM(text_alive)
 NX_VM(text_append)
 NX_VM(text_byte_at)
 NX_VM(text_byte_len)
 NX_VM(text_find_byte)
 NX_VM(text_held)
 NX_VM(text_is_utf8)
+NX_VM(text_origin)
 NX_VM(text_room)
 NX_VM(text_slice)
 NX_VM(text_to_bytes)
