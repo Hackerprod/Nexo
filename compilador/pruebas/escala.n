@@ -119,7 +119,7 @@ fn TestEscribirUnProgramaGrandeCuestaMenosQueComprobarlo() {
     let written = p.Run(["build", "main.n", "--emit-c", "--times", "-o", "x.c"]);
     AssertEq(written.Code, 0);
     let a = Took("{checked.Out}{checked.Err}", "total");
-    let b = Took("{written.Out}{written.Err}", "escribir C");
+    let b = Took("{written.Out}{written.Err}", "escribir el código");
     test.Check(b < a * 1.5, "comprobarlo tarda {a} ms y escribirlo {b}");
 }
 

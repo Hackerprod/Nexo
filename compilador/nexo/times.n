@@ -14,7 +14,7 @@ pub const Types: I64 = comptime 8;
 pub const Write: I64 = comptime 9;
 pub const Compile: I64 = comptime 10;
 pub const Link: I64 = comptime 11;
-const names: List<String> = comptime ["arrancar", "leer y analizar", "escribir lo derivado", "nombres y firmas", "comprobar lo genérico", "comprobar funciones", "rematar funciones", "promesas", "tipos y constantes", "escribir C", "compilar C", "enlazar"];
+const names: List<String> = comptime ["arrancar", "leer y analizar", "escribir lo derivado", "nombres y firmas", "comprobar lo genérico", "comprobar funciones", "rematar funciones", "promesas", "tipos y constantes", "escribir el código", "compilar C", "enlazar"];
 
 // Desde ahora se cuenta, en este hilo.
 pub fn Start() with no_io {

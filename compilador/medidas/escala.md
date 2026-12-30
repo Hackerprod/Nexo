@@ -95,6 +95,25 @@ se comparan segundo a segundo.
 - Al medir salió un fallo de la 0.9.0, ya corregido: escribir el C con la recarga encendida crecía con el cuadrado del programa. Con 100.000
   líneas, construir tras cambiar una función tardaba 12,41 s, y desde cero, 20,06. `pruebas/escala.n` lo vigila.
 
+## Con el generador propio
+
+30 de diciembre de 2026, Linux x86-64, cuatro procesadores Intel Xeon a 2,1 GHz. Desde ese día, `nexo build --debug` escribe el ejecutable sin compilador de C.
+«Antes» es 608c995e, por turnos en la misma máquina (`medir.n contra`): diez construcciones limpias y veinte cambios de cada uno.
+
+| Programa | Operación | Antes, mediana | Ahora | Antes, p95 | Ahora |
+|---|---|---:|---:|---:|---:|
+| envíos | construir desde cero | 1,54 s | 0,10 s | 2,06 s | 0,13 s |
+| envíos | construir tras un cambio | 0,21 s | 0,09 s | 0,24 s | 0,12 s |
+| transacciones | construir desde cero | 1,76 s | 0,12 s | 2,07 s | 0,14 s |
+| transacciones | construir tras un cambio | 0,25 s | 0,11 s | 0,26 s | 0,11 s |
+| sintético, 10.000 líneas | construir desde cero | 1,88 s | 0,17 s | 2,03 s | 0,20 s |
+| sintético, 10.000 líneas | construir tras un cambio | 0,32 s | 0,17 s | 0,35 s | 0,24 s |
+
+- Comprobar tarda lo mismo. La memoria de `nexo` al construir desde cero sube como mucho un 25 % (de 32 a 40 MB en envíos), y ya no hace falta la del compilador de C.
+- Con 100.000 líneas, la medida corta: 1,25 s desde cero y entre 1,2 y 1,7 s tras cualquier cambio, también el de un tipo que usan todos. Son 252 MB.
+- No se guarda nada de una vez para otra: siempre se escribe entero, así que da igual qué haya cambiado.
+- Optimizar sigue yendo por C, y tarda lo que antes.
+
 ## Windows, en el PC del propietario
 
 Intel Core i7-13700F, Windows, el compilador de C de Visual Studio (`cl`). 24 de diciembre de 2026, la medida corta.

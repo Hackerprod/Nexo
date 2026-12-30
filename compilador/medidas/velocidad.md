@@ -329,3 +329,29 @@ la lectura en C y en Rust; «ahora», escrita en Nexo. La entrada es un archivo 
 
 - El intérprete varía hasta un 20 % de una vez a otra en esta máquina: ahí no se distingue el antes del ahora.
 - Leer y escribir gana más porque la salida se muestra al ir a esperar más entrada, y no antes de cada línea.
+
+## Lo que escribe el generador propio
+
+30 de diciembre de 2026, Linux x86-64, cuatro procesadores Intel Xeon a 2,1 GHz. Los programas de siempre, sin tocarlos. Milisegundos de procesador, la mediana de cinco
+vueltas por turnos. «C» es lo mismo por C con `clang -O3`, que es lo que sale de `nexo build`.
+
+| Programa | Propio | C | × |
+|---|---:|---:|---:|
+| CRC32 | 185 | 184 | 1,01 |
+| MATMUL | 111 | 98 | 1,13 |
+| kmp | 192 | 152 | 1,26 |
+| claves | 1098 | 808 | 1,36 |
+| listas | 978 | 701 | 1,39 |
+| radix | 108 | 71 | 1,53 |
+| palabras | 584 | 368 | 1,59 |
+| bfs | 206 | 129 | 1,60 |
+| envíos con vistas | 138 | 78 | 1,76 |
+| RLE | 129 | 51 | 2,55 |
+| cuerpos | 482 | 186 | 2,59 |
+| MAP | 480 | 178 | 2,70 |
+| STENCIL | 277 | 83 | 3,33 |
+| LEV | 661 | 173 | 3,82 |
+| envíos | 493 | 97 | 5,07 |
+
+- La mediana es 1,60. El generador propio aún no optimiza nada: por eso solo se usa con `--debug`, donde lo que hay enfrente es el C sin optimizar, que tarda más en
+  todos ellos. `nexo build` sigue por C hasta que se cumpla la barra de `docs/proposals/backend-plan.md`.

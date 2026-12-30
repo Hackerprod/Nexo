@@ -52,6 +52,8 @@ Cada una se cierra con las pruebas enteras en los cuatro sistemas y se une a `ma
   pruebas de recarga pasan con los tres motores, y un cambio pequeño entra en unas 3 décimas de segundo, cuando por C es cerca de 1.
 - **B5**, hecha en Windows x86-64, Linux arm64 y macOS arm64: construyen y recargan sin compilador de C. Lo que cambia entre ellos está en
   «El generador propio» de `ARQUITECTURA.md`.
+- **Las barras de desarrollo se cumplen** (`medidas/escala.md`, `medidas/velocidad.md`): construir desde cero tarda entre 11 y 16 veces menos que por C y tras un
+  cambio, la mitad; y ningún programa de los guardados va más lento que con el C sin optimizar.
 
 **Un cambio de diseño en la B3.** Decía que lo que hoy es C y llama al sistema se escribiría ya en Nexo. En su lugar, ese C se compila una sola vez, al
 construir `nexo`, y va dentro de él (`runtime/N.o`, uno por cada combinación de hilos y vigilancia). `nexo build --debug` lo une con el programa, así que
