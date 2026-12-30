@@ -1,0 +1,107 @@
+// Un bucle que recorre una lista no vuelve a calcular en cada vuelta dónde está cada elemento. Lo que se suma al contador y no cambia se suma una vez, antes de
+// entrar; y si un elemento no mide 1, 2, 4 u 8 bytes, que es lo que sabe multiplicar un acceso, se lleva su dirección, que avanza a la vez que el contador.
+use package.ir.{Bin, Inst, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+
+// `at` vale lo que un contador, más lo que hay en esos locales, más `by`.
+pub struct Line {
+    pub Count: I64;
+    pub Still: List<I64>;
+    pub By: I64;
+}
+
+// Un contador: el local, dónde avanza y cuánto.
+pub struct Count {
+    pub Of: I64;
+    pub At: I64;
+    pub By: I64;
+}
+
+// Los accesos que van juntos: la vista, el contador y lo que se le suma.
+pub struct Row {
+    pub View: I64;
+    pub Count: I64;
+    pub Still: List<I64>;
+    pub Uses: List<Use>;
+}
+
+pub struct Use {
+    pub At: I64;
+    pub By: I64;
+}
+
+pub fn Whole(n: view I64) -> Opnd with no_io {
+    return Opnd.Const(Value.Int(if n < 0 then Num(true, U64(-n)) else Num(false, U64(n))));
+}
+
+// El lugar que mira o cambia, si es de los que se saben cambiar.
+pub fn PlaceIn(x: view Inst) -> Option<Place> with no_io {
+    return match x {
+        Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Ref(_, q) or Inst.Tag(_, q) or Inst.Raw(_, RawOp.Lanes(_), Some(q), _) => {
+            value: Some(q);
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+pub fn With(x: view Inst, q: view Place) -> Inst with no_io {
+    return match x {
+        Inst.Copy(d, _) => {
+            value: Inst.Copy(d, q);
+        },
+        Inst.Store(_, o) => {
+            value: Inst.Store(q, o);
+        },
+        Inst.Ref(d, _) => {
+            value: Inst.Ref(d, q);
+        },
+        Inst.Tag(d, _) => {
+            value: Inst.Tag(d, q);
+        },
+        Inst.Raw(d, op, _, v) => {
+            value: Inst.Raw(d, op, Some(q), v);
+        },
+        _ => {
+            value: x;
+        }
+    };
+}
+
+// `a = a + n`, sin más.
+pub fn Advances(x: view Inst) -> Option<Count> with no_io {
+    return match x {
+        Inst.Bin(d, op, Opnd.Local(a), Opnd.Const(Value.Int(n)), _) => {
+            value: if d == a and n.Abs < 1000000 and (op == Bin.WrapAdd or op == Bin.Add) then Some(Count(d, -1, if n.Neg then -I64(n.Abs) else I64(n.Abs))) else None;
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// De cada tipo, el de una fila de esos valores, que es lo que hay donde señala una dirección; -1 si no es una vista.
+pub fn RowsOf(p: edit Program) -> List<I64> with no_io {
+    var out: List<I64> = [];
+    for t in 0..<p.Types.Len() {
+        let e = match p.Types[t] {
+            TyDef.Slice(e) => {
+                value: e;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if e < 0 {
+            edit out.Push(-1);
+            continue;
+        }
+        edit p.Types.Push(TyDef.Array(e, 1));
+        edit out.Push(p.Types.Len() - 1);
+    }
+    return out;
+}
+
+pub fn IsEasy(size: view I64) -> Bool with no_io {
+    return size == 1 or size == 2 or size == 4 or size == 8;
+}

@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
-use package.own.{cold, fronts, merge, paths, quick, ranges, reads, write};
+use package.own.{cold, fronts, merge, paths, quick, ranges, reads, steps, write};
 use package.vm.inline;
 use std.core;
 use std.math;
@@ -28,6 +28,7 @@ pub fn Better(p: move Program) -> Program with no_io {
     p = inline.Wide(move p);
     let bytes = BytesOf(edit p);
     let slices = SlicesOf(edit p);
+    let rows = steps.RowsOf(edit p);
     let looks = reads.Readers(p);
     for f in 0..<p.Funcs.Len() {
         if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() {
@@ -67,6 +68,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Turn(p);
         edit w.Verdicts(p);
         edit w.Elements(p);
+        edit w.Steps(p, rows);
         edit w.Lean(p);
         edit w.Merge(p);
         edit w.Chill(p);
@@ -4406,6 +4408,313 @@ extend Work {
             }
         }
         return false;
+    }
+
+    // Las direcciones que solo cambian con el contador de un bucle (`steps.n`).
+    fn Steps(self: edit, p: view Program, rows: view List<I64>) {
+        var any = false;
+        for _ in 0..<24 {
+            if not (edit self.StepsOne(p, rows)) {
+                break;
+            }
+            any = true;
+        }
+        if any {
+            edit self.Look(p);
+            edit self.Needs();
+            Drop(edit self.Dead(p));
+            edit self.Compact();
+        }
+    }
+    fn StepsOne(self: edit, p: view Program, rows: view List<I64>) -> Bool {
+        edit self.Look(p);
+        self.makers = core.FillList(-1, self.locals.Len());
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if self.live[i] and d >= 0 and self.writes[d] == 1 {
+                self.makers[d] = i;
+            }
+        }
+        let all = self.Loops();
+        for l in all {
+            var inner = self.Clean(l);
+            for m in all {
+                inner = inner and (m.head < l.head or m.end > l.end or m.head == l.head);
+            }
+            if inner and edit self.Stepped(p, l, rows) {
+                return true;
+            }
+        }
+        return false;
+    }
+    fn Stepped(self: edit, p: view Program, l: view Loop, rows: view List<I64>) -> Bool {
+        var set = core.FillList(0, self.locals.Len());
+        for i in l.head..=l.end {
+            if self.live[i] and self.code[i].Dst() >= 0 {
+                set[self.code[i].Dst()] += 1;
+            }
+        }
+        var counts: List<steps.Count> = [];
+        for i in l.head..=l.end {
+            if self.live[i] {
+                match steps.Advances(self.code[i]) {
+                    Some(c) => {
+                        if set[c.Of] == 1 and self.plain[c.Of] {
+                            edit counts.Push(steps.Count(c.Of, i, c.By));
+                        }
+                    },
+                    None => {}
+                }
+            }
+        }
+        if counts.IsEmpty() {
+            return false;
+        }
+        var found: List<steps.Row> = [];
+        for i in l.head..=l.end {
+            if not self.live[i] {
+                continue;
+            }
+            match steps.PlaceIn(self.code[i]) {
+                Some(q) => {
+                    if self.locals[q.Base].IsRef or set[q.Base] > 0 or rows[self.locals[q.Base].Type] < 0 or q.Proj.IsEmpty() {
+                        continue;
+                    }
+                    let line = match q.Proj[0] {
+                        Proj.At(o) => {
+                            value: self.LineOf(o, 0, i, l, counts, set, 0);
+                        },
+                        Proj.Past(o, by) => {
+                            value: self.LineOf(o, by, i, l, counts, set, 0);
+                        },
+                        _ => {
+                            value: None;
+                        }
+                    };
+                    match line {
+                        Some(at) => {
+                            var seen = false;
+                            for edit r in found {
+                                if r.View == q.Base and r.Count == at.Count and r.Still == at.Still {
+                                    edit r.Uses.Push(steps.Use(i, at.By));
+                                    seen = true;
+                                }
+                            }
+                            if not seen {
+                                edit found.Push(steps.Row(q.Base, at.Count, at.Still, [steps.Use(i, at.By)]));
+                            }
+                        },
+                        None => {}
+                    }
+                },
+                None => {}
+            }
+        }
+        var before: List<Inst> = [];
+        var extra: List<Extra> = [];
+        for r in found {
+            let row = rows[self.locals[r.View].Type];
+            let item = match p.Types[row] {
+                TyDef.Array(e, _) => {
+                    value: e;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            let easy = steps.IsEasy(p.Layout(item).Size);
+            if easy and r.Still.IsEmpty() {
+                continue;
+            }
+            var int = -1;
+            for c in counts {
+                if c.Of == r.Count {
+                    int = self.locals[c.Of].Type;
+                }
+            }
+            // Dónde empieza: lo que no cambia y, si la dirección avanza, también el contador.
+            var sum = if easy then r.Still[0] else r.Count;
+            for k in (if easy then 1 else 0)..<r.Still.Len() {
+                edit self.locals.Push(Local(int, false, None));
+                let next = self.locals.Len() - 1;
+                edit before.Push(Inst.Bin(next, Bin.WrapAdd, Opnd.Local(sum), Opnd.Local(r.Still[k]), int));
+                sum = next;
+            }
+            edit self.locals.Push(Local(row, true, None));
+            let at = self.locals.Len() - 1;
+            edit before.Push(Inst.Ref(at, Place(r.View, [Proj.At(Opnd.Local(sum))])));
+            for u in r.Uses {
+                match steps.PlaceIn(self.code[u.At]) {
+                    Some(q) => {
+                        var proj = [if easy then (if u.By == 0 then Proj.At(Opnd.Local(r.Count)) else Proj.Past(Opnd.Local(r.Count), u.By)) else Proj.Past(steps.Whole(0), u.By)];
+                        edit proj.Append(q.Proj[1..<q.Proj.Len()].ToList());
+                        self.code[u.At] = steps.With(self.code[u.At], Place(at, move proj));
+                    },
+                    None => {}
+                }
+            }
+            if not easy {
+                for c in counts {
+                    if c.Of == r.Count {
+                        edit extra.Push(Extra(c.At + 1, [Inst.Ref(at, Place(at, [Proj.Past(steps.Whole(0), c.By)]))]));
+                    }
+                }
+            }
+        }
+        if before.IsEmpty() {
+            return false;
+        }
+        edit self.gone.Clear();
+        for _ in 0..<self.code.Len() {
+            edit self.gone.Push(false);
+        }
+        // Lo de dentro se pone antes, que lo de delante mueve los sitios.
+        edit self.Advance(extra);
+        edit self.gone.Clear();
+        for _ in 0..<self.code.Len() {
+            edit self.gone.Push(false);
+        }
+        edit self.Insert([Extra(l.head, move before)], l.end + extra.Len());
+        return true;
+    }
+    // Pone cada una detrás de la que ya hay en `at - 1`, dentro del mismo trozo: quien salte a `at` no pasa por ella.
+    fn Advance(self: edit, extra: view List<Extra>) {
+        var code: List<Inst> = [];
+        var locs: List<Loc> = [];
+        var starts: List<I64> = [];
+        for i in 0..<self.code.Len() {
+            edit starts.Push(code.Len());
+            edit code.Push(self.code[i]);
+            edit locs.Push(self.locs[i]);
+            for x in extra {
+                if x.at == i + 1 {
+                    for y in x.code {
+                        edit code.Push(y);
+                        edit locs.Push(self.locs[i]);
+                    }
+                }
+            }
+        }
+        edit starts.Push(code.Len());
+        for k in 0..<code.Len() {
+            let new = match code[k] {
+                Inst.Jump(a) => {
+                    value: Inst.Jump(starts[a]);
+                },
+                Inst.Br(o, a, b) => {
+                    value: Inst.Br(o, starts[a], starts[b]);
+                },
+                _ => {
+                    value: code[k];
+                }
+            };
+            code[k] = new;
+        }
+        self.code = move code;
+        self.locs = move locs;
+    }
+    // Lo que vale `o` en `at`, si es un contador más algo que no cambia.
+    fn LineOf(self: view, o: view Opnd, by: view I64, at: view I64, l: view Loop, counts: view List<steps.Count>, set: view List<I64>, deep: view I64) -> Option<steps.Line> {
+        let x = match o {
+            Opnd.Local(x) => {
+                value: x;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if x < 0 or deep > 6 {
+            return None;
+        }
+        for c in counts {
+            if c.Of == x {
+                return Some(steps.Line(x, [], by));
+            }
+        }
+        if set[x] != 1 or self.writes[x] != 1 or not self.plain[x] {
+            return None;
+        }
+        let made = self.makers[x];
+        if made < l.head or made >= at or not self.Passes(l, made, at) {
+            return None;
+        }
+        return match self.code[made] {
+            Inst.Bin(_, op, a, b, _) => {
+                if op != Bin.WrapAdd and op != Bin.Add and op != Bin.WrapSub and op != Bin.Sub {
+                    return None;
+                }
+                let less = op == Bin.WrapSub or op == Bin.Sub;
+                match b {
+                    Opnd.Const(Value.Int(n)) => {
+                        if n.Abs > 1000000 {
+                            return None;
+                        }
+                        let k = if n.Neg == less then I64(n.Abs) else -I64(n.Abs);
+                        return self.Same(self.LineOf(a, by + k, made, l, counts, set, deep + 1), made, at, counts);
+                    },
+                    _ => {}
+                }
+                if less {
+                    return None;
+                }
+                for k in 0..<2 {
+                    let one = if k == 0 then a else b;
+                    let other = if k == 0 then b else a;
+                    match other {
+                        Opnd.Local(s) => {
+                            if set[s] > 0 or not self.plain[s] {
+                                continue;
+                            }
+                            match self.Same(self.LineOf(one, by, made, l, counts, set, deep + 1), made, at, counts) {
+                                Some(line) => {
+                                    var more = line;
+                                    edit more.Still.Push(s);
+                                    edit more.Still.SortBy(fn(z: view I64) -> I64 {
+                                        return z;
+                                    });
+                                    return Some(more);
+                                },
+                                None => {}
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                value: None;
+            },
+            _ => {
+                value: None;
+            }
+        };
+    }
+    // Si entre medias avanza el contador, ya no es lo mismo.
+    fn Same(self: view, line: view Option<steps.Line>, from: view I64, to: view I64, counts: view List<steps.Count>) -> Option<steps.Line> {
+        match line {
+            Some(x) => {
+                for c in counts {
+                    if c.Of == x.Count and c.At > from and c.At < to {
+                        return None;
+                    }
+                }
+                return Some(x);
+            },
+            None => {
+                return None;
+            }
+        }
+    }
+    // ¿Se pasa siempre por `at` antes de llegar a `to`, en cada vuelta?
+    fn Passes(self: view, l: view Loop, at: view I64, to: view I64) -> Bool {
+        for i in l.head..<at {
+            if self.live[i] {
+                for t in hot.Nexts(self.code[i], i) {
+                    if t > at and t <= to {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     // Si se mira varias veces el mismo elemento de una lista, se busca una vez.
