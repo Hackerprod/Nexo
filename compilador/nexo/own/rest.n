@@ -43,5 +43,5 @@ fn Letter(b: view U8) -> Bool {
 
 // Lo que es de todo el archivo, a la vista: empieza en la primera columna. Y cuánta pila se pide no se sabe hasta que hay programa.
 fn Seen(text: view String) -> String {
-    return text.Replace("\nstatic inline ", "\nNXF ").Replace("\nstatic ", "\nNXF ").Replace("NX_INLINE static inline __attribute__((always_inline,unused))", "NX_INLINE NXF __attribute__((unused))").Replace("nx_stack_got = NX_STACK_BYTES", "nx_stack_got").Replace("nx_argc = argc;", "nx_argc = argc; nx_stack_got = NX_STACK_BYTES;");
+    return text.Replace("\nstatic inline ", "\nNXF ").Replace("\nstatic ", "\nNXF ").Replace("NX_INLINE static inline __attribute__((always_inline,unused))", "NX_INLINE NXF __attribute__((unused))").Replace("nx_stack_got = NX_STACK_BYTES", "nx_stack_got").Replace("nx_vm_room=NX_STACK_BYTES", "nx_vm_room=(size_t)256 << 20").Replace("nx_argc = argc;", "nx_argc = argc; nx_stack_got = NX_STACK_BYTES;");
 }

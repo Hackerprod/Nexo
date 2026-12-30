@@ -1,0 +1,667 @@
+// El enlazador: con lo que escribe `x64.n` y el runtime, que llega como un objeto ELF ya compilado, hace un ejecutable de Linux x86-64. No llama a nadie.
+//
+// Sale en tres trozos: lo que solo se lee, el código y los datos. Es independiente de dónde se cargue, y lo que lleva direcciones queda de solo lectura al
+// arrancar, como hacen los enlazadores de siempre. De la biblioteca de C del sistema se importa cada función por su nombre.
+use package.own.x64.{InData, Out};
+
+// De la máquina donde se construye: quién carga los ejecutables y qué bibliotecas piden.
+pub struct Host {
+    pub Loader: String;
+    pub Needed: List<String>;
+}
+
+struct Section {
+    name: String;
+    kind: I64;
+    flags: I64;
+    at: I64;
+    size: I64;
+    link: I64;
+    info: I64;
+    align: I64;
+}
+
+struct Symbol {
+    name: String;
+    info: I64;
+    section: I64;
+    value: I64;
+}
+
+struct Rela {
+    at: I64;
+    kind: I64;
+    symbol: I64;
+    more: I64;
+}
+
+// Un objeto, ya leído. `relocs`: los de cada sección.
+struct Object {
+    bytes: List<U8>;
+    sections: List<Section>;
+    symbols: List<Symbol>;
+    relocs: List<List<Rela>>;
+    // Los que se ven desde fuera, por su nombre.
+    named: Map<String, I64>;
+}
+
+const page: I64 = comptime 4096;
+const writes: I64 = comptime 1;
+const loads: I64 = comptime 2;
+const runs: I64 = comptime 4;
+const threadly: I64 = comptime 1024;
+const empty: I64 = comptime 8;
+
+fn Get(b: view List<U8>, at: view I64, size: view I64) -> I64 {
+    var out = U64(0);
+    for i in 0..<size {
+        out = out.BitOr(U64(b[at + i]).ShiftLeft(i * 8));
+    }
+    return out.WrappingI64();
+}
+
+fn NameAt(b: view List<U8>, at: view I64) -> String {
+    var end = at;
+    while b[end] != 0 {
+        end += 1;
+    }
+    return match b[at..<end].ToList().ToText() {
+        Ok(t) => {
+            value: t;
+        },
+        Err(_) => {
+            value: "";
+        }
+    };
+}
+
+fn IsElf(b: view List<U8>) -> Bool {
+    return b.Len() > 64 and b[0] == 127 and b[1] == 69 and b[2] == 76 and b[3] == 70 and b[4] == 2 and Get(b, 18, 2) == 62;
+}
+
+fn Read(b: view List<U8>) -> Option<Object> {
+    if not IsElf(b) {
+        return None;
+    }
+    var out = Object(b, [], [], [], NewMap());
+    let table = Get(b, 40, 8);
+    let count = Get(b, 60, 2);
+    let titles = Get(b, table + Get(b, 62, 2) * 64 + 24, 8);
+    for i in 0..<count {
+        let h = table + i * 64;
+        edit out.sections.Push(Section(NameAt(b, titles + Get(b, h, 4)), Get(b, h + 4, 4), Get(b, h + 8, 8), Get(b, h + 24, 8), Get(b, h + 32, 8), Get(b, h + 40, 4), Get(b, h + 44, 4), Get(b, h + 48, 8)));
+        edit out.relocs.Push([]);
+    }
+    for i in 0..<count {
+        let s = out.sections[i];
+        if s.kind == 2 {
+            let names = out.sections[s.link].at;
+            for k in 0..<s.size / 24 {
+                let at = s.at + k * 24;
+                let info = Get(b, at + 4, 1);
+                let x = Symbol(NameAt(b, names + Get(b, at, 4)), info, Get(b, at + 6, 2), Get(b, at + 8, 8));
+                if info >= 16 and x.section != 0 {
+                    edit out.named.Set(x.name, k);
+                }
+                edit out.symbols.Push(x);
+            }
+        } else if s.kind == 4 {
+            var all: List<Rela> = [];
+            for k in 0..<s.size / 24 {
+                let at = s.at + k * 24;
+                edit all.Push(Rela(Get(b, at, 8), Get(b, at + 8, 4), Get(b, at + 12, 4), Get(b, at + 16, 8)));
+            }
+            out.relocs[s.info] = move all;
+        }
+    }
+    return Some(move out);
+}
+
+// Lo mismo que pide un ejecutable de esta máquina.
+pub fn HostOf(b: view List<U8>) -> Option<Host> with no_io {
+    if not IsElf(b) {
+        return None;
+    }
+    var out = Host("", []);
+    var dynamic = 0;
+    var size = 0;
+    var parts: List<List<I64>> = [];
+    for i in 0..<Get(b, 56, 2) {
+        let h = Get(b, 32, 8) + i * 56;
+        let at = Get(b, h + 8, 8);
+        match Get(b, h, 4) {
+            1 => {
+                edit parts.Push([at, Get(b, h + 16, 8), Get(b, h + 32, 8)]);
+            },
+            2 => {
+                dynamic = at;
+                size = Get(b, h + 32, 8);
+            },
+            3 => {
+                out.Loader = NameAt(b, at);
+            },
+            _ => {}
+        }
+    }
+    var strings = 0;
+    for i in 0..<size / 16 {
+        if Get(b, dynamic + i * 16, 8) == 5 {
+            let there = Get(b, dynamic + i * 16 + 8, 8);
+            for p in parts {
+                if there >= p[1] and there < p[1] + p[2] {
+                    strings = there - p[1] + p[0];
+                }
+            }
+        }
+    }
+    for i in 0..<size / 16 {
+        if Get(b, dynamic + i * 16, 8) == 1 and strings > 0 {
+            edit out.Needed.Push(NameAt(b, strings + Get(b, dynamic + i * 16 + 8, 8)));
+        }
+    }
+    return if out.Loader.IsEmpty() or out.Needed.IsEmpty() then None else Some(move out);
+}
+
+// Lo que se va montando.
+struct Work {
+    o: Object;
+    out: List<U8>;
+    // Dónde acaba cada sección del objeto; -1, si no hace falta.
+    places: List<I64>;
+    // Lo que se importa, en orden, y cuál es cada uno.
+    imports: List<String>;
+    weak: List<Bool>;
+    ids: Map<String, I64>;
+    // Símbolos del objeto que se buscan por la tabla de direcciones, y en qué hueco.
+    slots: Map<I64, I64>;
+    slotted: List<I64>;
+    table: I64;
+    jumps: I64;
+    relas: List<U8>;
+    code: I64;
+    data: I64;
+    tls: I64;
+    tlsSize: I64;
+}
+
+fn Put(to: edit List<U8>, n: view I64, size: view I64) {
+    let u = n.WrappingU64();
+    for i in 0..<size {
+        edit to.Push(u.ShiftRight(i * 8).WrappingU8());
+    }
+}
+
+fn Poke(to: edit List<U8>, at: view I64, n: view I64, size: view I64) {
+    let u = n.WrappingU64();
+    for i in 0..<size {
+        to[at + i] = u.ShiftRight(i * 8).WrappingU8();
+    }
+}
+
+fn Pad(to: edit List<U8>, align: view I64) {
+    while to.Len() % align != 0 {
+        edit to.Push(0);
+    }
+}
+
+extend Work {
+    fn Import(self: edit, name: view String, weak: view Bool) -> I64 {
+        var id = self.ids.GetOr(name, -1);
+        if id < 0 {
+            id = self.imports.Len();
+            edit self.ids.Set(name, id);
+            edit self.imports.Push(name);
+            edit self.weak.Push(weak);
+        }
+        return id;
+    }
+    // Las secciones de esta clase que hacen falta, una detrás de otra.
+    fn Lay<F: Call(view Section) -> Bool with {call(no_suspend)}>(self: edit, wants: view F) {
+        for i in 0..<self.o.sections.Len() {
+            let s = self.o.sections[i];
+            if self.places[i] != -2 or not wants(s) {
+                continue;
+            }
+            Pad(edit self.out, if s.align > 0 then s.align else 1);
+            self.places[i] = self.out.Len();
+            if s.kind == empty {
+                for _ in 0..<s.size {
+                    edit self.out.Push(0);
+                }
+            } else {
+                edit self.out.Append(self.o.bytes[s.at..<s.at + s.size]);
+            }
+        }
+    }
+    // Una dirección que solo se sabe al cargar.
+    fn Later(self: edit, at: view I64, to: view I64) {
+        Put(edit self.relas, at, 8);
+        Put(edit self.relas, 8, 8);
+        Put(edit self.relas, to, 8);
+        Poke(edit self.out, at, to, 8);
+    }
+    // Dónde está un símbolo del objeto; si es de fuera, el salto que lleva a él.
+    fn Address(self: view, k: view I64, o: view Out, own: view Map<String, I64>) -> I64 {
+        let s = self.o.symbols[k];
+        if s.section == 0 {
+            let id = own.GetOr(s.name, -1);
+            return if id >= 0 then Start(self, o, id) else self.jumps + self.ids.GetOr(s.name, 0) * 8;
+        }
+        return self.places[s.section] + s.value;
+    }
+    fn Relocate(self: edit, o: view Out, own: view Map<String, I64>) -> Option<String> {
+        for i in 0..<self.o.sections.Len() {
+            if self.places[i] < 0 {
+                continue;
+            }
+            let all = self.o.relocs[i];
+            for r in all {
+                let at = self.places[i] + r.at;
+                let s = self.o.symbols[r.symbol];
+                let there = self.Address(r.symbol, o, own);
+                let outside = s.section == 0 and not own.Has(s.name);
+                match r.kind {
+                    1 => {
+                        if outside {
+                            Put(edit self.relas, at, 8);
+                            Put(edit self.relas, 1, 4);
+                            Put(edit self.relas, self.ids.GetOr(s.name, 0) + 1, 4);
+                            Put(edit self.relas, r.more, 8);
+                        } else {
+                            edit self.Later(at, there + r.more);
+                        }
+                    },
+                    2 or 4 => {
+                        Poke(edit self.out, at, there + r.more - at, 4);
+                    },
+                    9 or 41 or 42 => {
+                        let slot = self.table + (if outside then self.ids.GetOr(s.name, 0) else self.imports.Len() + self.slots.GetOr(r.symbol, 0)) * 8;
+                        Poke(edit self.out, at, slot + r.more - at, 4);
+                    },
+                    23 => {
+                        Poke(edit self.out, at, there + r.more - self.tls - self.tlsSize, 4);
+                    },
+                    24 => {
+                        Poke(edit self.out, at, there + r.more - at, 8);
+                    },
+                    _ => {
+                        return Some("una dirección de la clase {r.kind}, que no se conoce, en {self.o.sections[i].name}");
+                    }
+                }
+            }
+        }
+        return None;
+    }
+}
+
+// Dónde está un símbolo de lo nuestro.
+fn Start(w: view Work, o: view Out, id: view I64) -> I64 {
+    let at = o.Starts[id];
+    if at >= InData {
+        return w.data + at - InData;
+    }
+    if at >= 0 {
+        return w.code + at;
+    }
+    let k = w.o.named.GetOr(o.Names[id], -1);
+    if k >= 0 {
+        let s = w.o.symbols[k];
+        return w.places[s.section] + s.value;
+    }
+    return w.jumps + w.ids.GetOr(o.Names[id], 0) * 8;
+}
+
+fn IsText(s: view Section) -> Bool {
+    return s.flags / runs % 2 == 1;
+}
+
+fn IsThread(s: view Section) -> Bool {
+    return s.flags / threadly % 2 == 1;
+}
+
+fn IsWritten(s: view Section) -> Bool {
+    return s.flags % 2 == 1;
+}
+
+// Tiene direcciones y no cambia después de cargarse.
+fn IsFixed(s: view Section) -> Bool {
+    return IsWritten(s) and not IsThread(s) and s.name.StartsWith(".data.rel.ro");
+}
+
+// `names`: con los nombres de las funciones, para depurar.
+pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bool) -> Result<List<U8>, String> with no_suspend {
+    var object = match Read(runtime) {
+        Some(x) => {
+            value: x;
+        },
+        None => {
+            return Err("el runtime no es un objeto de esta máquina");
+        }
+    };
+    var places: List<I64> = [];
+    for _ in object.sections {
+        edit places.Push(-1);
+    }
+    var w = Work(move object, [], move places, [], [], NewMap(), NewMap(), [], 0, 0, [], 0, 0, 0, 0);
+    var own = NewMap<String, I64>();
+    for i in 0..<o.Names.Len() {
+        if o.Starts[i] >= 0 {
+            edit own.Set(o.Names[i], i);
+        }
+    }
+
+    // Lo que hace falta: se tira del hilo desde `main` y desde lo que pide lo nuestro.
+    var todo: List<I64> = [];
+    let start = edit w.Import("__libc_start_main", false);
+    let first = w.o.named.GetOr("main", -1);
+    if first < 0 {
+        return Err("el runtime no tiene `main`");
+    }
+    edit todo.Push(w.o.symbols[first].section);
+    for i in 0..<o.Names.Len() {
+        if o.Starts[i] >= 0 {
+            continue;
+        }
+        let k = w.o.named.GetOr(o.Names[i], -1);
+        if k >= 0 {
+            edit todo.Push(w.o.symbols[k].section);
+        } else if o.Names[i].StartsWith("nx") {
+            return Err("el runtime no tiene `{o.Names[i]}`");
+        } else {
+            Drop(edit w.Import(o.Names[i], false));
+        }
+    }
+    var later = 0;
+    while true {
+        let i = match edit todo.Pop() {
+            Some(x) => {
+                value: x;
+            },
+            None => {
+                break;
+            }
+        };
+        if i >= w.places.Len() or w.places[i] != -1 {
+            continue;
+        }
+        w.places[i] = -2;
+        let all = w.o.relocs[i];
+        for r in all {
+            let s = w.o.symbols[r.symbol];
+            let slot = r.kind == 9 or r.kind == 41 or r.kind == 42;
+            if r.kind == 1 {
+                later += 1;
+            }
+            if s.section == 0 {
+                if not own.Has(s.name) {
+                    if s.name.StartsWith("nx") {
+                        return Err("nadie tiene `{s.name}`, que pide el runtime");
+                    }
+                    Drop(edit w.Import(s.name, s.info / 16 == 2));
+                }
+            } else {
+                edit todo.Push(s.section);
+            }
+            if slot and (s.section != 0 or own.Has(s.name)) and not w.slots.Has(r.symbol) {
+                edit w.slots.Set(r.symbol, w.slotted.Len());
+                edit w.slotted.Push(r.symbol);
+            }
+        }
+    }
+    let outside = w.imports.Len();
+    let relas = later + o.Fixes.Len() + outside + w.slotted.Len();
+
+    // ---- Lo que solo se lee ----
+    let heads = 9;
+    for _ in 0..<64 + heads * 56 {
+        edit w.out.Push(0);
+    }
+    let loader = w.out.Len();
+    edit w.out.Append(host.Loader.ToBytes());
+    edit w.out.Push(0);
+    var strings: List<U8> = [0];
+    var needed: List<I64> = [];
+    for n in host.Needed {
+        edit needed.Push(strings.Len());
+        edit strings.Append(n.ToBytes());
+        edit strings.Push(0);
+    }
+    Pad(edit w.out, 8);
+    let symbols = w.out.Len();
+    for _ in 0..<24 {
+        edit w.out.Push(0);
+    }
+    for i in 0..<outside {
+        Put(edit w.out, strings.Len(), 4);
+        Put(edit w.out, if w.weak[i] then 32 else 16, 1);
+        Put(edit w.out, 0, 3);
+        Put(edit w.out, 0, 8);
+        Put(edit w.out, 0, 8);
+        edit strings.Append(w.imports[i].ToBytes());
+        edit strings.Push(0);
+    }
+    // Una tabla de búsqueda sin nada que encontrar, que hay cargadores que la quieren.
+    let search = w.out.Len();
+    Put(edit w.out, 1, 4);
+    Put(edit w.out, outside + 1, 4);
+    for _ in 0..<outside + 2 {
+        Put(edit w.out, 0, 4);
+    }
+    let said = w.out.Len();
+    edit w.out.Append(strings);
+    Pad(edit w.out, 8);
+    let fixed = w.out.Len();
+    for _ in 0..<relas * 24 {
+        edit w.out.Push(0);
+    }
+    edit w.Lay(fn(s: view Section) -> Bool {
+        return not IsText(s) and not IsWritten(s);
+    });
+    let readEnd = w.out.Len();
+
+    // ---- El código ----
+    Pad(edit w.out, page);
+    let text = w.out.Len();
+    // Donde empieza todo: lo mismo que hace `_start` de la biblioteca de C.
+    edit w.out.Append([49, 237, 73, 137, 209, 94, 72, 137, 226, 72, 131, 228, 240, 80, 84, 69, 49, 192, 49, 201, 72, 141, 61, 0, 0, 0, 0, 255, 21, 0, 0, 0, 0, 244]);
+    Pad(edit w.out, 8);
+    w.jumps = w.out.Len();
+    for _ in 0..<outside {
+        edit w.out.Append([255, 37, 0, 0, 0, 0, 102, 144]);
+    }
+    Pad(edit w.out, 16);
+    w.code = w.out.Len();
+    edit w.out.Append(o.Asm.Code);
+    edit w.Lay(IsText);
+    let textEnd = w.out.Len();
+
+    // ---- Los datos ----
+    Pad(edit w.out, page);
+    let written = w.out.Len();
+    var tlsAlign = 1;
+    for i in 0..<w.places.Len() {
+        if w.places[i] == -2 and IsThread(w.o.sections[i]) and w.o.sections[i].align > tlsAlign {
+            tlsAlign = w.o.sections[i].align;
+        }
+    }
+    Pad(edit w.out, tlsAlign);
+    w.tls = w.out.Len();
+    edit w.Lay(fn(s: view Section) -> Bool {
+        return IsThread(s) and s.kind != empty;
+    });
+    let tlsEnd = w.out.Len();
+    // Lo que empieza a cero de cada hilo no ocupa sitio, solo tiene lugar en su copia.
+    var tlsSize = tlsEnd - w.tls;
+    for i in 0..<w.places.Len() {
+        let s = w.o.sections[i];
+        if w.places[i] == -2 and IsThread(s) {
+            tlsSize = Up(tlsSize, s.align);
+            w.places[i] = w.tls + tlsSize;
+            tlsSize += s.size;
+        }
+    }
+    w.tlsSize = Up(tlsSize, tlsAlign);
+    Pad(edit w.out, 16);
+    w.data = w.out.Len();
+    edit w.out.Append(o.Data);
+    edit w.Lay(IsFixed);
+    Pad(edit w.out, 8);
+    w.table = w.out.Len();
+    for _ in 0..<outside + w.slotted.Len() {
+        Put(edit w.out, 0, 8);
+    }
+    let dynamic = w.out.Len();
+    for n in needed {
+        Put(edit w.out, 1, 8);
+        Put(edit w.out, n, 8);
+    }
+    for x in [[4, search], [5, said], [6, symbols], [10, strings.Len()], [11, 24], [7, fixed], [8, relas * 24], [9, 24], [30, 8], [1879048187, 134217729], [21, 0], [0, 0]] {
+        Put(edit w.out, x[0], 8);
+        Put(edit w.out, x[1], 8);
+    }
+    let dynamicEnd = w.out.Len();
+    Pad(edit w.out, page);
+    let fixedEnd = w.out.Len();
+    edit w.Lay(fn(s: view Section) -> Bool {
+        return s.kind != empty;
+    });
+    let dataEnd = w.out.Len();
+    var end = dataEnd;
+    for i in 0..<w.places.Len() {
+        if w.places[i] == -2 {
+            let s = w.o.sections[i];
+            end = Up(end, s.align);
+            w.places[i] = end;
+            end += s.size;
+        }
+    }
+
+    // ---- Las direcciones ----
+    for i in 0..<outside {
+        Put(edit w.relas, w.table + i * 8, 8);
+        Put(edit w.relas, 6, 4);
+        Put(edit w.relas, i + 1, 4);
+        Put(edit w.relas, 0, 8);
+        let at = w.jumps + i * 8;
+        Poke(edit w.out, at + 2, w.table + i * 8 - at - 6, 4);
+    }
+    for i in 0..<w.slotted.Len() {
+        let there = w.Address(w.slotted[i], o, own);
+        edit w.Later(w.table + (outside + i) * 8, there);
+    }
+    for x in o.Fixes {
+        let there = Start(w, o, x.Symbol);
+        edit w.Later(w.data + x.At, there + x.More);
+    }
+    let main = w.places[w.o.symbols[first].section] + w.o.symbols[first].value;
+    Poke(edit w.out, text + 23, main - text - 27, 4);
+    Poke(edit w.out, text + 29, w.table + start * 8 - text - 33, 4);
+    for r in o.Asm.Relocs {
+        let at = w.code + r.At;
+        let there = Start(w, o, r.Symbol) + r.More;
+        Poke(edit w.out, at, if r.Kind == 23 then there - w.tls - w.tlsSize else there - at, 4);
+    }
+    match edit w.Relocate(o, own) {
+        Some(e) => {
+            return Err(e);
+        },
+        None => {}
+    }
+    for i in 0..<w.relas.Len() {
+        w.out[fixed + i] = w.relas[i];
+    }
+
+    // ---- La cabecera ----
+    var head: List<U8> = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    Put(edit head, 3, 2);
+    Put(edit head, 62, 2);
+    Put(edit head, 1, 4);
+    Put(edit head, text, 8);
+    Put(edit head, 64, 8);
+    Put(edit head, 0, 8);
+    Put(edit head, 0, 4);
+    Put(edit head, 64, 2);
+    Put(edit head, 56, 2);
+    Put(edit head, heads, 2);
+    Put(edit head, 64, 2);
+    Put(edit head, 0, 4);
+    // Clase, permisos (1 ejecutar, 2 escribir, 4 leer), de dónde, cuánto en el archivo, cuánto en la memoria, alineación.
+    for x in [[6, 4, 64, heads * 56, heads * 56, 8], [3, 4, loader, host.Loader.ByteLen() + 1, host.Loader.ByteLen() + 1, 1], [1, 4, 0, readEnd, readEnd, page], [1, 5, text, textEnd - text, textEnd - text, page], [1, 6, written, dataEnd - written, end - written, page], [2, 6, dynamic, dynamicEnd - dynamic, dynamicEnd - dynamic, 8], [7, 4, w.tls, tlsEnd - w.tls, w.tlsSize, tlsAlign], [1685382481, 6, 0, 0, 0, 16], [1685382482, 4, written, fixedEnd - written, fixedEnd - written, 1]] {
+        Put(edit head, x[0], 4);
+        Put(edit head, x[1], 4);
+        Put(edit head, x[2], 8);
+        Put(edit head, x[2], 8);
+        Put(edit head, x[2], 8);
+        Put(edit head, x[3], 8);
+        Put(edit head, x[4], 8);
+        Put(edit head, x[5], 8);
+    }
+    for i in 0..<head.Len() {
+        w.out[i] = head[i];
+    }
+    if names {
+        Names(edit w, o, text, textEnd);
+    }
+    return Ok(w.out);
+}
+
+fn Up(n: view I64, align: view I64) -> I64 {
+    return if align <= 1 then n else (n + align - 1) / align * align;
+}
+
+// Los nombres de las funciones, detrás de todo: no se cargan.
+fn Names(w: edit Work, o: view Out, text: view I64, textEnd: view I64) {
+    var symbols: List<U8> = [];
+    for _ in 0..<24 {
+        edit symbols.Push(0);
+    }
+    var strings: List<U8> = [0];
+    for i in 0..<o.Names.Len() {
+        if o.Starts[i] >= 0 and o.Starts[i] < InData {
+            Named(edit symbols, edit strings, o.Names[i], w.code + o.Starts[i]);
+        }
+    }
+    for s in w.o.symbols {
+        if s.info % 16 == 2 and s.section > 0 and s.section < w.places.Len() and w.places[s.section] >= 0 {
+            Named(edit symbols, edit strings, s.name, w.places[s.section] + s.value);
+        }
+    }
+    var titles: List<U8> = [0];
+    for t in [".text", ".symtab", ".strtab", ".shstrtab"] {
+        edit titles.Append(t.ToBytes());
+        edit titles.Push(0);
+    }
+    Pad(edit w.out, 8);
+    let at = w.out.Len();
+    edit w.out.Append(symbols);
+    edit w.out.Append(strings);
+    edit w.out.Append(titles);
+    Pad(edit w.out, 8);
+    let table = w.out.Len();
+    // Nombre, clase, permisos, dirección, de dónde, cuánto, con cuál va, cuántos son solo suyos, alineación, tamaño de cada uno.
+    for x in [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 1, 6, text, text, textEnd - text, 0, 0, 16, 0], [7, 2, 0, 0, at, symbols.Len(), 3, 1, 8, 24], [15, 3, 0, 0, at + symbols.Len(), strings.Len(), 0, 0, 1, 0], [23, 3, 0, 0, at + symbols.Len() + strings.Len(), titles.Len(), 0, 0, 1, 0]] {
+        Put(edit w.out, x[0], 4);
+        Put(edit w.out, x[1], 4);
+        for k in 2..<6 {
+            Put(edit w.out, x[k], 8);
+        }
+        Put(edit w.out, x[6], 4);
+        Put(edit w.out, x[7], 4);
+        Put(edit w.out, x[8], 8);
+        Put(edit w.out, x[9], 8);
+    }
+    Poke(edit w.out, 40, table, 8);
+    Poke(edit w.out, 60, 5, 2);
+    Poke(edit w.out, 62, 4, 2);
+}
+
+fn Named(symbols: edit List<U8>, strings: edit List<U8>, name: view String, at: view I64) {
+    Put(edit symbols, strings.Len(), 4);
+    Put(edit symbols, 18, 1);
+    Put(edit symbols, 0, 1);
+    Put(edit symbols, 1, 2);
+    Put(edit symbols, at, 8);
+    Put(edit symbols, 0, 8);
+    edit strings.Append(name.ToBytes());
+    edit strings.Push(0);
+}
