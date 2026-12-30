@@ -20,6 +20,9 @@ on:
       sueltos:
         description: cada trabajo construye el suyo y no espera a nadie (si o no); para cuando GitHub tarda en dar una máquina
         default: "no"
+      cc:
+        description: el compilador de C de las pruebas, como gcc o cl; vacío, el que elija nexo
+        default: ""
       iguales:
         description: en vez de las pruebas, construir en dos equipos limpios y comparar los ejecutables (si o no)
         default: "no"
@@ -28,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}-${{ inputs.sueltos }}-${{ inputs.iguales }}
+  group: ci-${{ github.ref }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}-${{ inputs.sueltos }}-${{ inputs.iguales }}-${{ inputs.cc }}
   cancel-in-progress: true
 
 jobs:
@@ -125,6 +128,7 @@ jobs:
       - name: Pruebas
         env:
           PRUEBAS: ${{ matrix.pruebas }}
+          NEXO_CC: ${{ inputs.cc }}
           VUELTAS: ${{ inputs.vueltas }}
         run: |
           probar() {
