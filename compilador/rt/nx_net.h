@@ -81,6 +81,7 @@ static inline int64_t nx_net_now(void) {
 #endif
 }
 static inline int64_t nx_net_failure(int e) {
+    if (getenv("CORTE")) { fprintf(stderr, "[errno %d]\n", e); }
     switch (e) {
     case NX_E(ECONNREFUSED): return NX_REFUSED;
     case NX_E(ETIMEDOUT): return NX_TIMEOUT;

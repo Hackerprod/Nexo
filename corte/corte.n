@@ -1,0 +1,103 @@
+use std.cli;
+use std.console;
+use std.http;
+use std.net;
+use std.task;
+use std.time;
+
+// Como `pruebas/red/respuestas.n`: contesta y cierra. Con `modo` 1, cierra con Finish.
+fn Serve(door: move net.Listener, times: view I64, mode: view I64) {
+    for _ in 0..<times {
+        match door.Accept(timeoutMs: 20000) {
+            Ok(move c) => {
+                var mine = move c;
+                while true {
+                    match edit mine.ReadLine() {
+                        Ok(Some(l)) => {
+                            if l.IsEmpty() {
+                                break;
+                            }
+                        },
+                        Ok(None) => {
+                            Print("servidor: se fue antes");
+                            break;
+                        },
+                        Err(e) => {
+                            Print("servidor: {e}");
+                            break;
+                        }
+                    }
+                }
+                match edit mine.Write("HTTP/1.0 200 OK\r\nContent-Type: x\r\n\r\nhasta el final") {
+                    Ok(_) => {},
+                    Err(e) => {
+                        Print("servidor al escribir: {e}");
+                    }
+                }
+                if mode == 1 {
+                    (move mine).Finish();
+                }
+            },
+            Err(e) => {
+                Print("servidor al aceptar: {e}");
+            }
+        }
+    }
+}
+
+fn Main() {
+    let args = cli.Args();
+    if args[0] == "servir" {
+        let door = net.Listen("127.0.0.1:0").Or(Fail("no puedo"));
+        Print(door.Port());
+        console.Flush().Or(());
+        Serve(move door, 3000, if args[1] == "1" then 1 else 0);
+        return;
+    }
+    let port = args[1];
+    var bad = 0;
+    for i in 0..<3000 {
+        if args[0] == "http" {
+            match http.Get("http://127.0.0.1:{port}/final") {
+                Ok(r) => {
+                    if r.Body.ByteLen() != 14 {
+                        bad += 1;
+                        Print("{i}: {r.Body.ByteLen()} bytes");
+                    }
+                },
+                Err(e) => {
+                    bad += 1;
+                    Print("{i}: {e}");
+                }
+            }
+        } else {
+            match net.Connect("127.0.0.1:{port}") {
+                Ok(move c) => {
+                    var mine = move c;
+                    (edit mine.Write("GET /final HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")).Or(());
+                    var got = 0;
+                    while true {
+                        match edit mine.ReadLine() {
+                            Ok(Some(l)) => {
+                                got += l.ByteLen();
+                            },
+                            Ok(None) => {
+                                break;
+                            },
+                            Err(e) => {
+                                bad += 1;
+                                Print("{i}: {e} tras {got} bytes");
+                                break;
+                            }
+                        }
+                    }
+                },
+                Err(e) => {
+                    bad += 1;
+                    Print("{i}: conectar {e}");
+                }
+            }
+        }
+    }
+    Print("{args[0]}: {bad} de 3000");
+}
