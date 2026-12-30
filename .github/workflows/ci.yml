@@ -17,12 +17,15 @@ on:
       velocidad:
         description: medir también la velocidad (si o no)
         default: "no"
+      sueltos:
+        description: cada trabajo construye el suyo y no espera a nadie (si o no); para cuando GitHub tarda en dar una máquina
+        default: "no"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}
+  group: ci-${{ github.ref }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}-${{ inputs.sueltos }}
   cancel-in-progress: true
 
 jobs:
@@ -53,6 +56,7 @@ jobs:
 
   construir:
     needs: plan
+    if: ${{ inputs.sueltos != 'si' }}
     name: construir (${{ matrix.equipo }})
     runs-on: ${{ matrix.maquina }}
     timeout-minutes: 30
@@ -97,15 +101,21 @@ jobs:
         working-directory: .
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.sueltos != 'si' }}
+        continue-on-error: true
         with:
           name: nexo-${{ matrix.equipo }}
           path: compilador
+      - name: Desde la semilla, si no lo ha construido nadie
+        run: |
+          if [ -f nexo.tar.gz ]; then tar xzf nexo.tar.gz
+          elif [ "$RUNNER_OS" = Windows ]; then cmd //c construir.cmd
+          else sh construir.sh; fi
       - name: El cifrado, que macOS no trae
         if: startsWith(matrix.equipo, 'mac')
         run: brew list openssl@3 > /dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q openssl@3
       - name: El equipo
         run: |
-          tar xzf nexo.tar.gz
           uname -a; (cc --version; clang --version; openssl version; python3 --version; ulimit -a) 2>&1 || true
       - name: Pruebas
         env:
