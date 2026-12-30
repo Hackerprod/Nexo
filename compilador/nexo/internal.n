@@ -16,6 +16,7 @@ use package.azar;
 use package.ast.{Decl, FnDecl, Mode, Type, TypeKind};
 use package.carried;
 use package.cgen;
+use package.ir;
 use package.lex;
 use package.load;
 use package.machine;
@@ -123,10 +124,33 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
             match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
                 Ok(p) => {
                     let start = time.Ticks();
-                    let o = own.write.Write(vm.inline.Inlined(p), 0, [], None, if rest.Len() == 3 then 10 else 0);
+                    let o = own.write.Write(if rest.Contains("opt") then own.opt.Better(p) else vm.inline.Inlined(p), 0, [], None, if rest.Contains("arm") then 10 else 0);
                     let bytes = own.obj.Write(o);
                     Print("{o.Starts.Len()} símbolos, {o.Asm.Code.Len()} bytes de código, {o.Data.Len()} de datos, {time.Ticks() - start}");
                     return if (fs.WriteBytes("{rest[1]}.o", bytes)).IsOk() and (fs.WriteText("{rest[1]}.c", own.rest.Source(o.Kind))).IsOk() then 0 else 1;
+                },
+                Err(_) => {
+                    return 1;
+                }
+            }
+        },
+        // La IR de las funciones con ese nombre: `ir PROGRAMA NOMBRE`, y `opt` para verla como la recibe el generador al optimizar.
+        "ir" => {
+            match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
+                Ok(p) => {
+                    let q = if rest.Contains("opt") then own.opt.Better(p) else p;
+                    for f in q.Funcs {
+                        if f.Name == rest[1] {
+                            Print("== {f.Name}, {f.Params} parámetros");
+                            for l in 0..<f.Locals.Len() {
+                                Print("  l{l}: {f.Locals[l].Type} {q.Types[f.Locals[l].Type]}{if f.Locals[l].IsRef then " ref" else ""} {f.Locals[l].Name.Or("")}");
+                            }
+                            for i in 0..<f.Code.Len() {
+                                Print("{i}: {f.Code[i]}");
+                            }
+                        }
+                    }
+                    return 0;
                 },
                 Err(_) => {
                     return 1;

@@ -758,6 +758,14 @@ fn To(v: view List<I64>, i: view I64) -> I64 {
 }
 
 extend Renumber {
+    // Desde ahora, donde diga `l` va `to`.
+    pub fn Rename(self: edit, l: view I64, to: view I64) with no_io {
+        self.locals[l] = to;
+    }
+    // Y donde se lea `l`, ese valor.
+    pub fn Reads(self: edit, l: view I64, v: view Option<Opnd>) with no_io {
+        self.values[l] = v;
+    }
     fn L(self: edit, l: view I64) -> I64 {
         if not self.ordered {
             return l;

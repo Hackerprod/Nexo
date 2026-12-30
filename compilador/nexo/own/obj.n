@@ -31,6 +31,13 @@ struct Part {
 pub fn Write(o: view Out) -> List<U8> with no_io {
     var names: List<U8> = [0];
     var symbols: List<U8> = [];
+    var all: List<I64> = [];
+    for at in o.Starts {
+        if at >= 0 and at < InData {
+            edit all.Push(at);
+        }
+    }
+    edit all.Sort();
     for _ in 0..<24 {
         edit symbols.Push(0);
     }
@@ -44,7 +51,9 @@ pub fn Write(o: view Out) -> List<U8> with no_io {
         Put(edit symbols, if at == -1 and not o.Names[i].StartsWith("nx") then 0 else 2, 1);
         Put(edit symbols, if there then 2 else if at >= 0 then 1 else 0, 2);
         Put(edit symbols, if there then at - InData else if at >= 0 then at else 0, 8);
-        Put(edit symbols, 0, 8);
+        // Hasta la siguiente: así quien mira dónde se va el tiempo sabe de quién es cada instrucción.
+        let next = if at >= 0 and not there then After(all, at) else all.Len();
+        Put(edit symbols, if at < 0 or there then 0 else (if next < all.Len() then all[next] else o.Asm.Code.Len()) - at, 8);
     }
     var relocs: List<U8> = [];
     for r in o.Asm.Relocs {
@@ -120,4 +129,19 @@ pub fn Write(o: view Out) -> List<U8> with no_io {
         out[i] = head[i];
     }
     return out;
+}
+
+// El primero de `all`, que va en orden, mayor que `at`.
+fn After(all: view List<I64>, at: view I64) -> I64 {
+    var low = 0;
+    var high = all.Len();
+    while low < high {
+        let mid = (low + high) / 2;
+        if all[mid] > at {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    return low;
 }

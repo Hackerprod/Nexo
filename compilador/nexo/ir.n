@@ -68,7 +68,7 @@ extend IntKind {
 }
 
 // Un entero de más de 64 bits: el signo aparte. El cero no lleva signo.
-@derive(PartialEq, Hash)
+@derive(PartialEq, Hash, Format)
 pub struct Num {
     pub Neg: Bool;
     pub Abs: U64;
@@ -134,28 +134,28 @@ extend Num {
 }
 
 // Lo que sabe un tipo ya concreto. Un número nombra otro tipo de `Program.Types`.
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub struct Member {
     pub Name: String;
     pub Type: I64;
 }
 
 // `Labels`: cómo se llama cada dato, si tienen nombre.
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub struct Case {
     pub Name: String;
     pub Parts: List<I64>;
     pub Labels: List<String>;
 }
 
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub struct Cap {
     pub Name: String;
     pub Ref: Bool;
     pub Type: I64;
 }
 
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub enum TyDef {
     Unit,
     Bool,
@@ -203,6 +203,7 @@ pub enum TyDef {
     Handle(name: String, close: Option<String>)
 }
 
+@derive(Format)
 pub enum Value {
     Unit,
     Bool(Bool),
@@ -269,14 +270,14 @@ impl PartialEq for Value {
     }
 }
 
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub enum Opnd {
     // Valor del local. Si su tipo tiene algo que soltar, lo mueve y lo deja vacío. Si el local es `IsRef`, lee el escalar apuntado.
     Local(I64),
     Const(Value)
 }
 
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub enum Proj {
     // Campo de un struct, captura de una closure, variable de un generador parado, o valor de un `Held` o de un `Common`.
     Field(I64),
@@ -288,7 +289,7 @@ pub enum Proj {
     Payload(I64, I64)
 }
 
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub struct Place {
     pub Base: I64;
     pub Proj: List<Proj>;
@@ -298,7 +299,7 @@ pub fn At(l: view I64) -> Place with no_io {
     return Place(l, []);
 }
 
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub enum Arg {
     Val(Opnd),
     // Puntero al lugar; el parámetro correspondiente es `IsRef`.
@@ -403,7 +404,7 @@ extend RawOp {
 }
 
 // Lo que solo usan las funciones de `glue.n`: un valor por dentro. Los datos de `Low` son sus lugares y sus números.
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub enum LowOp {
     // I64: la palabra que dice de un valor que es dueño de memoria. De una lista, dónde está, cuántos tiene y cuántos caben; de lo demás, dónde está.
     Word(I64),
@@ -424,7 +425,7 @@ pub enum LowOp {
     Say(String)
 }
 
-@derive(PartialEq)
+@derive(PartialEq, Format)
 pub enum Inst {
     // Destino, o -1.
     Low(I64, LowOp, List<Place>, List<Opnd>),

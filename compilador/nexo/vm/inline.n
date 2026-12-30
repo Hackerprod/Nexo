@@ -8,6 +8,10 @@ use package.ir.{Arg, At, Func, Inst, Loc, Local, Opnd, Place, Program, Proj, TyD
 
 // Más grande que esto, la llamada no se nota.
 const most: I64 = comptime 14;
+// Para lo optimizado: también las del programa, y aunque tengan bucles.
+const wide: I64 = comptime 40;
+// Hasta dónde se deja crecer una función por pegar otras en ella.
+const full: I64 = comptime 4000;
 
 struct Known {
     // 0, sin mirar; 1, mirándola; 2, no cabe; 3, sí.
@@ -23,6 +27,9 @@ struct Known {
 }
 
 struct Inliner {
+    most: I64;
+    // Todas, y no solo las pequeñas de `std/`.
+    all: Bool;
     known: List<Known>;
     done: List<Bool>;
     // De cada función, dónde queda cada una de sus instrucciones de antes, y detrás del final.
@@ -35,9 +42,20 @@ pub fn Inlined(p: move Program) -> Program with no_io {
     return move p;
 }
 
+// Para un ejecutable optimizado que no se puede cambiar en marcha.
+pub fn Wide(p: move Program) -> Program with no_io {
+    var p = move p;
+    Drop(Paste1(edit p, [], wide, true));
+    return move p;
+}
+
 // Lo mismo, sin pegar las de `sealed`, que alguien tiene que poder encontrar. Da dónde ha quedado cada instrucción de cada función.
 pub fn Pasted(p: edit Program, sealed: view List<Bool>) -> List<List<I64>> with no_io {
-    var made = Inliner([], [], []);
+    return Paste1(edit p, sealed, most, false);
+}
+
+fn Paste1(p: edit Program, sealed: view List<Bool>, size: view I64, all: view Bool) -> List<List<I64>> {
+    var made = Inliner(size, all, [], [], []);
     for f in 0..<p.Funcs.Len() {
         edit made.known.Push(Known(if f < sealed.Len() and sealed[f] then 2 else 0, [], [], [], false, -1));
         edit made.done.Push(false);
@@ -66,17 +84,17 @@ fn Shared(p: view Program, l: view Loc) -> Bool {
     return f < p.Files.Len() and (p.Files[f].Library or p.Files[f].Name == "std/prelude.n");
 }
 
-fn Simple(i: view Inst, at: view I64) -> Bool {
+fn Simple(i: view Inst, at: view I64, loops: view Bool) -> Bool {
     return match i {
         Inst.Yield(_) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) or Inst.Lock(_, _) or Inst.OpenRegion(_, _) or Inst.MakeFuture(_, _, _, _) or Inst.MakeGen(_, _) or Inst.CallC(_, _, _) => {
             value: false;
         },
         // Sin bucles: en ellos se mira si hay que parar.
         Inst.Jump(to) => {
-            value: to > at;
+            value: loops or to > at;
         },
         Inst.Br(_, a, b) => {
-            value: a > at and b > at;
+            value: loops or a > at and b > at;
         },
         _ => {
             value: true;
@@ -97,13 +115,13 @@ extend Inliner {
     fn Learn(self: edit, p: edit Program, g: view I64) -> Known {
         let no = Known(2, [], [], [], false, -1);
         let n = p.Funcs[g].Code.Len();
-        if n == 0 or n > most or p.Funcs[g].Item >= 0 or p.Funcs[g].Result >= 0 or not Shared(p, p.Funcs[g].Locs[0]) {
+        if n == 0 or n > self.most or p.Funcs[g].Item >= 0 or p.Funcs[g].Result >= 0 or not self.all and not Shared(p, p.Funcs[g].Locs[0]) {
             return no;
         }
         // Lo que ella llama, antes.
         edit self.Into(edit p, g);
         let f = p.Funcs[g];
-        if f.Code.Len() > most {
+        if f.Code.Len() > self.most {
             return no;
         }
         var k = Known(3, [], [], [], false, -1);
@@ -115,7 +133,7 @@ extend Inliner {
         var rets = 0;
         for i in 0..<f.Code.Len() {
             let x = f.Code[i];
-            if not Simple(x, i) {
+            if not Simple(x, i, self.all) {
                 return no;
             }
             match x {
@@ -181,7 +199,7 @@ extend Inliner {
         for i in 0..<old.Len() {
             edit starts.Push(code.Len());
             let g = Callee(old[i]);
-            if g >= 0 and self.known[g].state == 3 {
+            if g >= 0 and self.known[g].state == 3 and code.Len() < full {
                 match old[i] {
                     Inst.Call(d, _, args) => {
                         Paste(p, p.Funcs[g], self.known[g], d, args, p.Funcs[f].Locs[i], edit code, edit locs, edit locals);
