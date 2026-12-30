@@ -67,6 +67,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Lean(p);
         edit w.Merge(p);
         edit w.Chill(p);
+        edit w.Early(p);
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
         p.Funcs[f].Locals = w.locals;
@@ -4276,6 +4277,67 @@ extend Work {
             self.code[l.end] = end;
             edit self.Insert([Extra(l.end, move code)], -1);
             return true;
+        }
+        return false;
+    }
+
+    // Lo que se pregunta al empezar cada vuelta y siempre contesta lo mismo, preguntado una vez antes de la primera.
+    fn Early(self: edit, p: view Program) {
+        var more = true;
+        while more {
+            more = edit self.EarlyOne(p);
+        }
+    }
+    fn EarlyOne(self: edit, p: view Program) -> Bool {
+        edit self.Look(p);
+        edit self.Needs();
+        for l in self.Loops() {
+            if not self.Clean(l) {
+                continue;
+            }
+            var set = core.FillList(false, self.locals.Len());
+            for i in l.head..=l.end {
+                if self.live[i] and self.code[i].Dst() >= 0 {
+                    set[self.code[i].Dst()] = true;
+                }
+            }
+            // Lo que hace cada vuelta antes de llegar a la pregunta: nada que se note.
+            var made: List<I64> = [];
+            var i = l.head;
+            while i < l.end {
+                let x = self.code[i];
+                let next = match x {
+                    Inst.Jump(t) => {
+                        value: if t > i then t else l.end;
+                    },
+                    Inst.Br(Opnd.Local(c), yes, no) => {
+                        let stays = (yes > i and yes <= l.end) != (no > i and no <= l.end);
+                        let out = if yes > i and yes <= l.end then no else yes;
+                        var clean = stays and self.plain[c] and not set[c] and (out < l.head or out > l.end);
+                        for d in made {
+                            clean = clean and not self.NeededAt(out, d);
+                        }
+                        if clean {
+                            self.code[i] = Inst.Jump(if out == no then yes else no);
+                            edit self.Insert([Extra(l.head, [x])], l.end);
+                            let far = if out > l.head then out + 1 else out;
+                            self.code[l.head] = if out == no then Inst.Br(Opnd.Local(c), l.head + 1, far) else Inst.Br(Opnd.Local(c), far, l.head + 1);
+                            return true;
+                        }
+                        value: l.end;
+                    },
+                    _ => {
+                        let d = x.Dst();
+                        if d >= 0 and self.plain[d] and Pure(p, x) {
+                            edit made.Push(d);
+                            value: i + 1;
+                        } else {
+                            value: l.end;
+                        }
+                    }
+                };
+                i = next;
+            }
         }
         return false;
     }
