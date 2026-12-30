@@ -81,17 +81,26 @@ fn Turn(x: view U32, n: view I64) -> U32 {
     return x.ShiftRight(n).BitOr(x.ShiftLeft(32 - n));
 }
 
-// La huella de `data`, en hexadecimal.
-pub fn Of(data: view Slice<U8>) -> String with no_io {
+// Las constantes: por dónde se empieza, y la de cada vuelta.
+struct Start {
+    h: List<U32>;
+    k: List<U32>;
+}
+
+fn Begun() -> Start {
     let primes = Primes(64);
-    var k: List<U32> = [];
-    var h: List<U32> = [];
+    var out = Start([], []);
     for i in 0..<64 {
-        edit k.Push(Root(primes[i], true));
+        edit out.k.Push(Root(primes[i], true));
         if i < 8 {
-            edit h.Push(Root(primes[i], false));
+            edit out.h.Push(Root(primes[i], false));
         }
     }
+    return out;
+}
+
+fn Sum(start: view Start, data: view Slice<U8>) -> List<U32> {
+    var h = start.h;
     var tail: List<U8> = [];
     let whole = data.Len() / 64 * 64;
     for i in whole..<data.Len() {
@@ -110,17 +119,39 @@ pub fn Of(data: view Slice<U8>) -> String with no_io {
         edit w.Push(0);
     }
     for b in 0..<whole / 64 {
-        Block(edit h, edit w, k, data, b * 64);
+        Block(edit h, edit w, start.k, data, b * 64);
     }
     for b in 0..<tail.Len() / 64 {
-        Block(edit h, edit w, k, tail, b * 64);
+        Block(edit h, edit w, start.k, tail, b * 64);
     }
+    return h;
+}
+
+// La huella de `data`, en hexadecimal.
+pub fn Of(data: view Slice<U8>) -> String with no_io {
     var out = "";
-    for x in h {
+    for x in Sum(Begun(), data) {
         for i in 0..<8 {
             let d = I64(x.ShiftRight(28 - i * 4).BitAnd(15));
             edit out.Append(("0123456789abcdef".SliceBytes(d, d + 1)).Or(""));
         }
+    }
+    return out;
+}
+
+// La de cada trozo de `size` bytes, una detrás de otra, en bytes.
+pub fn Each(data: view Slice<U8>, size: view I64) -> List<U8> with no_io {
+    let start = Begun();
+    var out: List<U8> = [];
+    var at = 0;
+    while at < data.Len() {
+        let end = if at + size < data.Len() then at + size else data.Len();
+        for x in Sum(start, data[at..<end]) {
+            for i in 0..<4 {
+                edit out.Push(x.ShiftRight(24 - i * 8).WrappingU8());
+            }
+        }
+        at = end;
     }
     return out;
 }

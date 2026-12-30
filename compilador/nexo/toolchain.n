@@ -252,7 +252,7 @@ const unit: I64 = comptime 400000;
 // ¿Hay generador propio para esta máquina? En Windows hace falta además que `nexo` lleve dentro el runtime, o un clang que lo compile: otros compiladores
 // no saben llamar a las funciones como él.
 pub fn OwnHere(o: view Options) -> Bool with unrestricted {
-    return raw.Host() % 10 == 0 or raw.Host() == 2 and (HasReady() or Clang(o).IsSome());
+    return raw.Host() % 10 == 0 or raw.Host() == 11 or raw.Host() == 2 and (HasReady() or Clang(o).IsSome());
 }
 
 // ¿Lo escribe entero el generador propio (`own/`), sin compilador de C? Sin optimizar, si no se ha pedido nada que sea de ese compilador.
@@ -378,11 +378,10 @@ pub fn Build(code: view String, o: view Options) -> Result<(), String> with unre
 fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Link);
     let runtime = Ready(made.Kind, o)?;
-    let host = if Windows() then System()? else Machine()?;
-    let linked = if Windows() then package.own.pe.Link(made, runtime, host)? else package.own.link.Link(made, runtime, host, o.Debug)?;
+    let linked = if Mac() then package.own.macho.Link(made, runtime)? else if Windows() then package.own.pe.Link(made, runtime, System()?)? else package.own.link.Link(made, runtime, Machine()?, o.Debug)?;
     let folder = NewWorkspace()?;
     let there = JoinPath(folder, if Windows() then "programa.exe" else "programa");
-    let done = if (fs.WriteBytes(there, linked.Bytes)).IsOk() and (Windows() or (fs.CopyRights("/proc/self/exe", there)).IsOk()) then Placed(folder, there, o) else Err("no puedo escribir en {folder}");
+    let done = if (fs.WriteBytes(there, linked.Bytes)).IsOk() and (Windows() or (fs.CopyRights(Self(), there)).IsOk()) then Placed(folder, there, o) else Err("no puedo escribir en {folder}");
     Empty(folder);
     if not o.Hot.IsEmpty() and done.IsOk() {
         hot.native.SaveSites(o.Hot, linked.Sites);
@@ -396,6 +395,21 @@ fn Changing(p: view Program, o: view Options) -> package.own.x64.Out {
     var q = p;
     let guide = package.own.hot.Prepared(edit q, cgen.hot.NewPlan(p), NewMap(), o.Hot);
     return package.own.x64.Write(q, o.Stack, [], Some(guide), raw.Host());
+}
+
+// El ejecutable de `nexo`.
+fn Self() -> String {
+    if Linux() {
+        return "/proc/self/exe";
+    }
+    return match env.Program() {
+        Ok(p) => {
+            value: (p.ToText()).Or("");
+        },
+        Err(_) => {
+            value: "";
+        }
+    };
 }
 
 // Cómo se cargan los ejecutables en esta máquina: lo que dice el del propio compilador y las bibliotecas del sistema que tiene cargadas. Se guarda.
@@ -517,7 +531,7 @@ fn Made(kind: view I64, o: view Options) -> Result<Bytes, String> {
     let c = if Windows() then Need(Clang(o), Missing())? else Chosen(o)?;
     let code = package.own.rest.Source(kind);
     var flags = ["-std=gnu11", "-O2", "-ffunction-sections", "-fdata-sections", "-fno-common", "-fno-strict-aliasing", "-ffp-contract=off", "-w"];
-    edit flags.Append(if Windows() then ["-D_UCRT", "-D__USE_MINGW_ANSI_STDIO=0"] else ["-fPIC", "-ftls-model=local-exec", "-fno-asynchronous-unwind-tables"]);
+    edit flags.Append(if Windows() then ["-D_UCRT", "-D__USE_MINGW_ANSI_STDIO=0"] else if Mac() then ["-fPIC", "-fno-asynchronous-unwind-tables"] else ["-fPIC", "-ftls-model=local-exec", "-fno-asynchronous-unwind-tables"]);
     if Linux() and Arm() {
         // Si no, las cuentas entre hilos llaman a una biblioteca del compilador, que aquí no se enlaza.
         edit flags.Push("-mno-outline-atomics");

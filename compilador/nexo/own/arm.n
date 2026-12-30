@@ -1,11 +1,11 @@
 // Las mismas instrucciones que `asm.n`, en arm64. Quien las pide habla de los registros de x86-64 por su número; aquí se dice cuál es cada uno.
 //
 // Lo que se da a una función va en x0, x1…, como en C, y lo que da, en x0 y x1: al volver se pasa a los que hacen de rax y rdx, y al revés antes de
-// acabar. De paso quedan x9, x12, x16 y x17, que nadie más usa. Una cuenta con algo de la memoria son dos: aquí la memoria solo se lee y se escribe.
+// acabar. De paso quedan x9, x12, x13, x16 y x17, que nadie más usa. Una cuenta con algo de la memoria son dos: aquí la memoria solo se lee y se escribe.
 use package.own.asm;
 use package.own.asm.{Asm, Mem, Reloc, Rm};
 
-const registers: List<I64> = comptime [8, 3, 2, 19, 31, 29, 1, 0, 4, 5, 10, 11, 20, 21, 22, 23, 6, 7];
+const registers: List<I64> = comptime [8, 3, 2, 19, 31, 29, 1, 0, 4, 5, 10, 11, 20, 21, 22, 23, 6, 7, 13];
 // Los de paso, y el que siempre es cero o la pila, según la instrucción.
 const near: I64 = comptime 16;
 const value: I64 = comptime 17;
@@ -106,9 +106,40 @@ struct Spot {
     shift: I64;
 }
 
+// Las dos mitades de dónde está lo que describe una variable de cada hilo, en macOS.
+pub const PageOwn: I64 = comptime 1275;
+pub const LowOwn: I64 = comptime 1277;
+
+// Un lugar que se va a usar dos veces, o con algo ya en los de paso: preguntar por él los cambia.
+fn Settled(a: edit Asm, m: view Mem) -> Mem {
+    if not a.Mac or m.Symbol < 0 or m.Base >= 0 {
+        return m;
+    }
+    Symbol(edit a, R(18), m);
+    return asm.Near(18, 0);
+}
+
 fn Symbol(a: edit Asm, to: view I64, m: view Mem) {
     if m.Base < 0 {
         // Una variable de cada hilo.
+        if a.Mac {
+            // Lo que hay en ella dice a qué función preguntar, que solo cambia x0, x16 y x17.
+            Copy(edit a, spare, 0);
+            edit a.Relocs.Push(Reloc(a.Code.Len(), m.Symbol, PageOwn, 0));
+            W(edit a, 2415919104);
+            edit a.Relocs.Push(Reloc(a.Code.Len(), m.Symbol, LowOwn, 0));
+            W(edit a, 2432696320);
+            W(edit a, 4181721088 + other);
+            W(edit a, 3594452992 + other * 32);
+            if to != 0 {
+                Copy(edit a, to, 0);
+                Copy(edit a, 0, spare);
+            }
+            if m.Disp != 0 {
+                Step(edit a, to, to, m.Disp);
+            }
+            return;
+        }
         W(edit a, 3577466944 + to);
         edit a.Relocs.Push(Reloc(a.Code.Len(), m.Symbol, 549, m.Disp));
         W(edit a, 2436890624 + to * 32 + to);
@@ -279,7 +310,8 @@ pub fn Store(a: edit Asm, size: view I64, m: view Mem, source: view I64) with no
     Access(edit a, 0, size, false, R(source), m);
 }
 
-pub fn StoreK(a: edit Asm, size: view I64, m: view Mem, n: view I64) with no_io {
+pub fn StoreK(a: edit Asm, size: view I64, where_: view Mem, n: view I64) with no_io {
+    let m = Settled(edit a, where_);
     if n == 0 {
         Access(edit a, 0, size, false, zero, m);
         return;
@@ -330,7 +362,8 @@ pub fn AluK(a: edit Asm, op: view I64, size: view I64, b: view Rm, n: view I64) 
             }
             ReckonK(edit a, op, size, R(r), R(r), n);
         },
-        Rm.At(m) => {
+        Rm.At(there) => {
+            let m = Settled(edit a, there);
             Access(edit a, 1, size, false, value, m);
             ReckonK(edit a, op, size, value, value, n);
             if op != asm.Cmp {
@@ -341,7 +374,8 @@ pub fn AluK(a: edit Asm, op: view I64, size: view I64, b: view Rm, n: view I64) 
 }
 
 // Lo de la memoria, más un registro.
-pub fn AddTo(a: edit Asm, m: view Mem, x: view I64) with no_io {
+pub fn AddTo(a: edit Asm, there: view Mem, x: view I64) with no_io {
+    let m = Settled(edit a, there);
     Access(edit a, 1, 8, false, value, m);
     Reckon(edit a, asm.Add, 8, value, value, R(x));
     Access(edit a, 0, 8, false, value, m);
@@ -728,11 +762,11 @@ pub fn XorF(a: edit Asm, x: view I64, y: view I64) with no_io {
 
 // ---- Al enlazar ----
 
-fn Said(b: view List<U8>, at: view I64) -> I64 {
+pub fn Said(b: view List<U8>, at: view I64) -> I64 with no_io {
     return I64(b[at]) + I64(b[at + 1]) * 256 + I64(b[at + 2]) * 65536 + I64(b[at + 3]) * 16777216;
 }
 
-fn Say(b: edit List<U8>, at: view I64, word: view I64) {
+pub fn Say(b: edit List<U8>, at: view I64, word: view I64) with no_io {
     let u = word.WrappingU32();
     for i in 0..<4 {
         b[at + i] = u.ShiftRight(i * 8).WrappingU8();

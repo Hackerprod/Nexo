@@ -8,4 +8,5 @@ pub mod obj;
 pub mod rest;
 pub mod link;
 pub mod change;
+pub mod macho;
 pub mod pe;

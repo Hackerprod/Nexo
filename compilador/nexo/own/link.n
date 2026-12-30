@@ -1037,6 +1037,13 @@ pub struct Sites {
     threads: Map<String, I64>;
 }
 
+extend Sites {
+    // Una función o una variable de cada hilo.
+    pub fn At(self: view, name: view String) -> Option<I64> with no_io {
+        return if self.funcs.Has(name) then self.funcs.Get(name) else self.threads.Get(name);
+    }
+}
+
 pub fn SitesFrom(said: view String) -> Option<Sites> with no_io {
     var out = Sites(StampOf(said), NewMap(), NewMap());
     for l in said.Lines() {

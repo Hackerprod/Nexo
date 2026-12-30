@@ -431,7 +431,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {

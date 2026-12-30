@@ -5,14 +5,11 @@ use package.hot.morph;
 use package.ir.Program;
 use package.own.hot.Guide;
 use package.own.link;
+use package.own.macho;
 use package.own.pe;
 use package.own.x64;
 use package.own.x64.{Gen, Word};
 use std.raw;
-
-fn Windows() -> Bool {
-    return raw.Host() % 10 == 2;
-}
 
 // Lo que tiene que estar cerrado para poder seguir: cuál es de lo que se da, de qué tipo, y qué se dice si no lo está.
 pub struct Calm {
@@ -160,7 +157,7 @@ pub fn Write(p: view Program, guide: view Guide, links: view List<Link>, points:
     // La tabla de lo que está en el ejecutable la pone quien enlaza.
     let change = edit g.Lay([Word.There(whole), Word.N8(0), Word.N8(0), Word.N8(sites.Stamp), Word.There(tables)]);
     let out = edit g.Changed(change);
-    let bytes = if Windows() then pe.Change(out, sites)? else link.Change(out, sites)?;
+    let bytes = if raw.Host() % 10 == 2 then pe.Change(out, sites)? else if raw.Host() % 10 == 1 then macho.Change(out, sites)? else link.Change(out, sites)?;
     var has: List<Bool> = [];
     for f in 0..<p.Funcs.Len() {
         edit has.Push(g.Has(f));

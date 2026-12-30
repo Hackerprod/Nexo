@@ -77,10 +77,12 @@ pub struct Asm {
     // Solo en arm64: si la función es tan larga que un salto con condición puede no llegar, y qué puso los avisos.
     pub Far: Bool;
     pub Last: I64;
+    // En macOS, dónde está lo de cada hilo lo dice una función.
+    pub Mac: Bool;
 }
 
-pub fn New(arm: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0);
+pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
+    return Asm([], [], [], [], arm, false, 0, mac);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {

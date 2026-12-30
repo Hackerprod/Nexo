@@ -147,7 +147,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                     for kind in own.rest.Carried {
                         edit made.Push(carried.Piece("runtime/{kind}.o", (fs.ReadBytes("{rest[2]}/{kind}.o")).Or([])));
                     }
-                    let o = own.x64.Write(vm.inline.Inlined(p), 0, if carried.Asked(p) then carried.Pieces(p, made) else [], None, if windows then 2 else 10);
+                    let o = own.x64.Write(vm.inline.Inlined(p), 0, if carried.Asked(p) then carried.Pieces(p, made) else [], None, if windows then 2 else if rest[0] == "mac" then 11 else 10);
                     let given = (fs.ReadBytes("{rest[2]}/{o.Kind}.o")).Or([]);
                     var host = own.link.Host("/lib/ld-linux-aarch64.so.1", [], NewMap());
                     if windows {
@@ -160,7 +160,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                             own.link.Offered(edit host, (fs.ReadBytes("{rest[4]}/{name}")).Or([]), name);
                         }
                     }
-                    match if windows then own.pe.Link(o, given, host) else own.link.Link(o, given, host, true) {
+                    match if rest[0] == "mac" then own.macho.Link(o, given) else if windows then own.pe.Link(o, given, host) else own.link.Link(o, given, host, true) {
                         Ok(x) => {
                             return if (fs.WriteBytes(rest[3], x.Bytes)).IsOk() then 0 else 1;
                         },
