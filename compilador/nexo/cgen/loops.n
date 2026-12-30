@@ -942,8 +942,8 @@ struct Look {
     entry: List<I64>;
 }
 
-pub fn PlanOf(p: view Program, f: view Func, w: view Counted) -> Option<Plan> with no_io {
-    match LookAt(p, f, w, true) {
+pub fn PlanOf(p: view Program, f: view Func, w: view Counted, any: view Bool = false) -> Option<Plan> with no_io {
+    match LookAt(p, f, w, true, any) {
         Some(x) => {
             var out = x;
             // Sin nada que mirar después no hacen falta tandas.
@@ -961,17 +961,18 @@ pub fn PlanOf(p: view Program, f: view Func, w: view Counted) -> Option<Plan> wi
             return Some(out);
         },
         None => {
-            return LookAt(p, f, w, false);
+            return LookAt(p, f, w, false, any);
         }
     }
 }
 
 // Lo mismo, dejando cada cuenta que se pueda salir con su comprobación.
-pub fn Checked(p: view Program, f: view Func, w: view Counted) -> Option<Plan> with no_io {
-    return LookAt(p, f, w, false);
+pub fn Checked(p: view Program, f: view Func, w: view Counted, any: view Bool = false) -> Option<Plan> with no_io {
+    return LookAt(p, f, w, false, any);
 }
 
-fn LookAt(p: view Program, f: view Func, w: view Counted, late: view Bool) -> Option<Plan> {
+// `any`: también si no se ahorra ninguna comprobación.
+fn LookAt(p: view Program, f: view Func, w: view Counted, late: view Bool, any: view Bool) -> Option<Plan> {
     let from = w.Head + 2;
     let end = w.Latch - 1;
     // Lo que puede llegar al final de la vuelta. Lo demás sale del bucle: se deja en la otra copia.
@@ -1025,7 +1026,7 @@ fn LookAt(p: view Program, f: view Func, w: view Counted, late: view Bool) -> Op
             return None;
         }
     }
-    if not l.useful or l.code.IsEmpty() {
+    if not (l.useful or any) or l.code.IsEmpty() {
         return None;
     }
     let fours = edit l.Fours(p, f);

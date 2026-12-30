@@ -97,6 +97,8 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
     var plans: List<Option<Plan>> = [];
     var counts: List<Option<Counted>> = [];
     var any = false;
+    // Los que no tienen nada que comprobar.
+    var bare = core.FillList(false, n);
     for k in 0..<n {
         edit plans.Push(None);
         edit counts.Push(None);
@@ -105,11 +107,14 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
         }
         match loops.CountedAt(p, p.Funcs[f], live, k) {
             Some(c) => {
-                let plan = loops.Checked(p, p.Funcs[f], c);
+                // El que solo rellena no tiene nada que comprobar, y puede ir de varios en varios.
+                let some = loops.Checked(p, p.Funcs[f], c);
+                let only = some.IsNone() and Saves(code, k, c.Latch);
+                let plan = if only then loops.Checked(p, p.Funcs[f], c, true) else some;
                 match plan {
                     Some(x) => {
-                        let bare = x.Needs.IsEmpty() and x.Lists.IsEmpty() and x.Grown.IsEmpty();
-                        if not bare or Saves(code, k, c.Latch) {
+                        if only or not x.Needs.IsEmpty() or not x.Lists.IsEmpty() or not x.Grown.IsEmpty() {
+                            bare[k] = only;
                             plans[k] = plan;
                             counts[k] = Some(c);
                             any = true;
@@ -146,14 +151,14 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
                     Some(c) => {
                         edit w.Here(doors[k]);
                         w.at = p.Funcs[f].Locs[k];
-                        match loops.PlanOf(p, p.Funcs[f], c) {
+                        match loops.PlanOf(p, p.Funcs[f], c, bare[k]) {
                             Some(x) => {
                                 edit w.Weave(edit p, f, c, x, facts);
                             },
                             None => {}
                         }
                         // Sin nada que comprobar, el de siempre ya es el rápido.
-                        if not (plan.Needs.IsEmpty() and plan.Lists.IsEmpty() and plan.Grown.IsEmpty()) {
+                        if not bare[k] {
                             edit w.Copy(edit p, f, c, plan, doors, facts);
                         }
                     },
@@ -257,6 +262,15 @@ fn Saves(code: view List<Inst>, from: view I64, to: view I64) -> Bool {
                 }
             },
             _ => {}
+        }
+    }
+    return false;
+}
+
+fn Sets(code: view List<Inst>, l: view I64) -> Bool {
+    for x in code {
+        if x.Dst() == l {
+            return true;
         }
     }
     return false;
@@ -604,6 +618,18 @@ extend Writer {
             let l = self.locals[list.Base];
             if list.Steps.IsEmpty() and not l.IsRef and SliceItem(p, l.Type) >= 0 {
                 edit views.Push(list.Base);
+            }
+        }
+        // Las que se recorren sin tener que comprobar nada no están en `Lists`.
+        for x in code {
+            match x {
+                Inst.Copy(_, q) or Inst.Store(q, _) => {
+                    let l = self.locals[q.Base];
+                    if q.Proj.Len() == 1 and not l.IsRef and SliceItem(p, l.Type) >= 0 and not views.Contains(q.Base) and not Sets(code, q.Base) {
+                        edit views.Push(q.Base);
+                    }
+                },
+                _ => {}
             }
         }
         var kept: List<Bool> = [];
