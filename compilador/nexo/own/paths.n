@@ -489,10 +489,15 @@ fn Has(s: view List<U64>, l: view I64) -> Bool {
     return s[l / 64].ShiftRight(l % 64).BitAnd(1) == 1;
 }
 
-// Qué instrucciones sueltan algo que está vacío se llegue por donde se llegue: sobran.
-pub fn Empties(p: view Program, code: view List<Inst>, locals: view List<Local>, params: view I64, live: view List<Bool>, targets: view List<I64>) -> List<I64> with no_io {
+// Lo que suelta algo que está vacío se llegue por donde se llegue, que sobra, y lo que pasa a otro local algo que no lleva nada que soltar.
+pub struct Hollow {
+    pub Drops: List<I64>;
+    pub Moves: List<I64>;
+}
+
+pub fn Empties(p: view Program, code: view List<Inst>, locals: view List<Local>, params: view I64, live: view List<Bool>, targets: view List<I64>) -> Hollow with no_io {
     let n = code.Len();
-    var out: List<I64> = [];
+    var out = Hollow([], []);
     var owns: List<Bool> = [];
     // Los que hay que soltar aunque no lleven nada dentro.
     var always: List<Bool> = [];
@@ -512,6 +517,9 @@ pub fn Empties(p: view Program, code: view List<Inst>, locals: view List<Local>,
         match code[i] {
             Inst.Drop(q) => {
                 any = any or live[i] and q.Proj.IsEmpty() and owns[q.Base];
+            },
+            Inst.Take(_, _) or Inst.Store(_, Opnd.Local(_)) => {
+                any = true;
             },
             _ => {}
         }
@@ -581,7 +589,17 @@ pub fn Empties(p: view Program, code: view List<Inst>, locals: view List<Local>,
             match code[i] {
                 Inst.Drop(q) => {
                     if q.Proj.IsEmpty() and owns[q.Base] and not Has(now, q.Base) {
-                        edit out.Push(i);
+                        edit out.Drops.Push(i);
+                    }
+                },
+                Inst.Take(_, q) => {
+                    if q.Proj.IsEmpty() and not (owns[q.Base] and Has(now, q.Base)) {
+                        edit out.Moves.Push(i);
+                    }
+                },
+                Inst.Store(_, Opnd.Local(l)) => {
+                    if not (owns[l] and Has(now, l)) {
+                        edit out.Moves.Push(i);
                     }
                 },
                 _ => {}

@@ -108,6 +108,10 @@ struct Work {
     // Las que se van a quitar.
     gone: List<Bool>;
     plain: List<Bool>;
+    // Los sueltos y los demás que nadie mira con una referencia ni cambian por partes: se sabe dónde hacen falta.
+    held: List<Bool>;
+    // Los que pasan de un sitio a otro algo que no lleva nada que soltar.
+    hollow: List<I64>;
     // De cada local suelto: cuántas veces se lee, cuántas de ellas en un lugar y no como valor, y cuántas se escribe.
     reads: List<I64>;
     placed: List<I64>;
@@ -128,7 +132,7 @@ struct Block {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()));
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()));
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -163,7 +167,34 @@ fn IsScalar(p: view Program, t: view I64) -> Bool {
 }
 
 extend Work {
+    // Llevarse un número es copiarlo, y soltarlo, nada.
+    fn Plainly(self: edit, p: view Program) {
+        for i in 0..<self.code.Len() {
+            let new = match self.code[i] {
+                Inst.Take(d, q) => {
+                    value: if IsScalar(p, self.locals[d].Type) and not self.locals[d].IsRef then Inst.Copy(d, q) else self.code[i];
+                },
+                _ => {
+                    value: self.code[i];
+                }
+            };
+            self.code[i] = new;
+        }
+        edit self.Look(p);
+        for i in 0..<self.code.Len() {
+            match self.code[i] {
+                Inst.Drop(q) => {
+                    if q.Proj.IsEmpty() and not self.locals[q.Base].IsRef and not p.NeedsDrop(self.locals[q.Base].Type) {
+                        self.gone[i] = true;
+                    }
+                },
+                _ => {}
+            }
+        }
+        edit self.Compact();
+    }
     fn Tidy(self: edit, p: view Program) {
+        edit self.Plainly(p);
         for _ in 0..<6 {
             let before = self.code.Len();
             edit self.Look(p);
@@ -179,13 +210,14 @@ extend Work {
             edit self.Needs();
             did = edit self.Follow() or did;
             edit self.Look(p);
-            for i in paths.Empties(p, self.code, self.locals, self.params, self.live, self.targets) {
+            for i in (paths.Empties(p, self.code, self.locals, self.params, self.live, self.targets)).Drops {
                 self.gone[i] = true;
                 did = true;
             }
             edit self.Compact();
             edit self.Look(p);
             edit self.Needs();
+            self.hollow = (paths.Empties(p, self.code, self.locals, self.params, self.live, self.targets)).Moves;
             did = edit self.Dead(p) or did;
             edit self.Compact();
             edit self.Look(p);
@@ -218,8 +250,10 @@ extend Work {
         self.reads = core.FillList(0, n);
         self.placed = core.FillList(0, n);
         self.writes = core.FillList(0, n);
+        self.held = [];
         for l in self.locals {
             edit self.plain.Push(not l.IsRef and IsScalar(p, l.Type));
+            edit self.held.Push(not l.IsRef);
         }
         var uses: List<Use> = [];
         for i in 0..<self.code.Len() {
@@ -231,6 +265,9 @@ extend Work {
             let looks = Looks(x);
             x.Every(edit uses);
             for u in uses {
+                if u.Write and not u.At.Proj.IsEmpty() or not Watches(x) {
+                    self.held[u.At.Base] = false;
+                }
                 if u.Write {
                     if not u.At.Proj.IsEmpty() {
                         self.plain[u.At.Base] = false;
@@ -273,6 +310,9 @@ extend Work {
             if d >= 0 {
                 self.writes[d] += 1;
             }
+        }
+        for l in 0..<n {
+            self.held[l] = self.held[l] or self.plain[l];
         }
     }
 
@@ -637,11 +677,11 @@ extend Work {
                 var i = self.blocks[b].to;
                 while i >= self.blocks[b].from {
                     let d = self.code[i].Dst();
-                    if d >= 0 and self.plain[d] {
+                    if d >= 0 and self.held[d] {
                         Clear(edit now, d);
                     }
                     for l in ReadsOf(self.code[i]) {
-                        if self.plain[l] {
+                        if self.held[l] {
                             Set(edit now, l);
                         }
                     }
@@ -701,24 +741,55 @@ extend Work {
         }
     }
 
+    // Un valor que nadie va a mirar y que, si no se hace, no deja nada sin soltar.
+    fn Bare(self: view, p: view Program, x: view Inst, hollow: view Bool) -> Bool {
+        return match x {
+            Inst.Take(_, _) or Inst.Store(_, Opnd.Local(_)) => {
+                value: hollow;
+            },
+            Inst.Const(_, _) => {
+                value: true;
+            },
+            Inst.MakeEnum(d, _, v) or Inst.MakeStruct(d, v) => {
+                value: not PartsOf(p, self.locals[d].Type).IsEmpty() and self.Numbers(v);
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    fn Numbers(self: view, v: view List<Opnd>) -> Bool {
+        for o in v {
+            match o {
+                Opnd.Local(l) => {
+                    if not self.plain[l] {
+                        return false;
+                    }
+                },
+                _ => {}
+            }
+        }
+        return true;
+    }
     // Lo que se calcula y nadie lee, si calcularlo no puede fallar.
     fn Dead(self: edit, p: view Program) -> Bool {
         var did = false;
+        let hollow = self.hollow;
         for b in 0..<self.blocks.Len() {
             var now = self.After(b);
             var i = self.blocks[b].to;
             while i >= self.blocks[b].from {
                 let x = self.code[i];
                 let d = x.Dst();
-                if d >= 0 and self.plain[d] and not Has(now, d) and Pure(p, x) {
+                if d >= 0 and self.held[d] and not Has(now, d) and (if self.plain[d] then Pure(p, x) else self.Bare(p, x, hollow.Contains(i))) {
                     self.gone[i] = true;
                     did = true;
                 } else {
-                    if d >= 0 and self.plain[d] {
+                    if d >= 0 and self.held[d] {
                         Clear(edit now, d);
                     }
                     for l in ReadsOf(x) {
-                        if self.plain[l] {
+                        if self.held[l] {
                             Set(edit now, l);
                         }
                     }
@@ -728,6 +799,18 @@ extend Work {
         }
         return did;
     }
+}
+
+// ¿Solo mira o mueve los lugares que nombra, y no se queda con ninguno?
+fn Watches(x: view Inst) -> Bool {
+    return match x {
+        Inst.Copy(_, _) or Inst.Take(_, _) or Inst.Store(_, _) or Inst.Drop(_) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.MakeStruct(_, _) or Inst.MakeEnum(_, _, _) or Inst.Ret(_) or Inst.Br(_, _, _) or Inst.Const(_, _) or Inst.Fault(_) or Inst.Push(_, _) or Inst.Jump(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }
 
 // Cuántas veces nombra a `l`, contando si lo escribe.
