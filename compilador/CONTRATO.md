@@ -817,10 +817,10 @@ A 26 de diciembre, con la 0.9. Lo que el propietario ha descartado o aplazado se
 
 **D16, las dos capas.**
 
-Cerradas el 30 de diciembre de 2026 por delegación del propietario, **salvo** lo que el generador de C todavía escribe para cada tipo. Es la primera etapa del
-backend propio, y no se emite código máquina hasta que esté en la IR, con una sola definición para `nexo run` y los ejecutables. Pieza a pieza:
+Cerradas el 30 de diciembre de 2026 por delegación del propietario. Lo que se hace con un valor de cada tipo, que escribía el generador de C, está en la IR
+(`glue.n`), con una sola definición para `nexo run` y los ejecutables: era la puerta de entrada del generador propio. Pieza a pieza:
 
-| Pieza | En Nexo | Falta (M10 y M13a siguen abiertos aquí) |
+| Pieza | En Nexo | Instrucciones sueltas, que pone cada generador |
 |---|---|---|
 | `Map`, `Option`, `Result`, `Mutex`, tablas | todo lo suyo | |
 | `String` | guardarlo, copiar, trocear, juntar, comparar, su hash y construirlo (`rt/texts.n`) | |
@@ -828,13 +828,13 @@ backend propio, y no se emite código máquina hasta que esté en la IR, con una
 | Bloques de `std.mem` | todo, también los que se quedan sin dueño (`rt/blocks.n`) | |
 | Tareas | el reparto entero, con uno o varios hilos (`rt/tasks.n`) | |
 | Regiones | abrir y repartir (`rt/regions.n`) | |
-| `List` | crecer y guardar sitio (`rt/lists.n`) | añadir cuando hay sitio, copiarla y soltarla |
-| `Shared` | | crear, contar quién lo tiene, copiar y soltar |
-| Closures | | el registro con lo que capturan, llamarlas, copiarlas y soltarlas |
-| Cualquier tipo | | copiar, soltar, comparar, ordenar, resumir (hash) y mostrar un valor |
+| `List` | crecer y guardar sitio (`rt/lists.n`); copiarla, soltarla y copiar varios elementos seguidos (`glue.n`) | añadir cuando hay sitio, y sacar el último |
+| `Shared` | copiarlo, soltarlo y separarlo de los demás (`glue.n`) | crearlo, y mirar si lo tiene solo uno |
+| Closures | son un registro y una función en la IR (M10); el registro se copia y se suelta como cualquier otro (`glue.n`) | llamar a la función, como a otra cualquiera |
+| Cualquier tipo | copiar, soltar, comparar, ordenar, resumir (hash) y mostrar un valor (`glue.n`) | |
 
-`Shared` no puede pasar hoy con la capa baja: necesita que un tipo diga qué hacer al copiarse sin perder que copiarlo no reserva ni falla, y eso lo pone el
-compilador.
+`List` y `Shared` siguen siendo tipos del compilador, y no de `std/`: un tipo de la biblioteca no puede decir qué hacer al copiarse sin perder que copiarlo no
+reserva ni falla (M13a queda abierto en eso).
 
 - Los operadores de los números los hace el compilador, sin pasar por un trait escrito en Nexo (M09a).
 - El planificador de tareas ya es Nexo (`rt/tasks.n`), con una sola definición para `nexo run` y los ejecutables. Lo que está ya pasado a C no se interpreta, y

@@ -5,9 +5,9 @@
 - **Escribir un decimal tarda entre 6 y 20 veces menos**, con las mismas cifras de siempre.
 - **Un mapa aguanta claves elegidas para hacerlo lento**, como las que puede mandar alguien a un servidor: 20.000 pasan de 567 ms a 1. El orden no cambia.
 - **Más runtime en Nexo**: la memoria, el reparto de tareas entre hilos, los textos, los decimales, las regiones, los bloques, lo que se lee de la consola y cómo
-  crece una lista ya no están en C. Lo que sigue en C, y por qué, está en `ARQUITECTURA.md`. Siguen en
-  el compilador, hasta que tenga su propio generador de código: copiar, soltar, comparar y mostrar un valor de cada tipo, añadir a una lista con sitio,
-  `Shared` y las closures.
+  crece una lista ya no están en C. Lo que sigue en C, y por qué, está en `ARQUITECTURA.md`.
+- **Copiar, soltar, comparar, ordenar y escribir un valor está hecho una sola vez** para `nexo run` y para los ejecutables. Es el primer paso del generador de
+  código propio. De paso, soltar datos con cientos de miles de niveles ya no falla en `nexo run` por falta de pila.
 - **`test.StorageOf(texto)`** dice desde una prueba qué memoria tiene un texto, si la comparte con otro y si ya se ha soltado.
 - `nexo run` va hasta 1,2 veces más rápido en programas que usan mucho la biblioteca.
 - Una función genérica que llama a otra promete `no_alloc`, `no_io` y lo demás con los tipos y las funciones que le da, también de una en otra, y no con lo
