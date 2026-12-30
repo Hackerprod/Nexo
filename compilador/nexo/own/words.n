@@ -231,3 +231,106 @@ pub fn Wholes(p: view Program, code: view List<Inst>, locals: view List<Local>, 
     }
     return out;
 }
+
+// Una fila de comparaciones, byte a byte y seguidos, entre dos sitios: desde `At`, `Count` de ellas; a la primera que no salga igual se va a `Out`, y si salen todas, a `Next`.
+pub struct Fence {
+    pub At: I64;
+    pub Count: I64;
+    pub A: Place;
+    pub B: Place;
+    pub First: I64;
+    pub Second: I64;
+    pub Index: Opnd;
+    pub Other: Opnd;
+    pub Out: I64;
+    pub Next: I64;
+}
+
+struct Picket {
+    a: Run;
+    b: Run;
+    out: I64;
+    next: I64;
+}
+
+// `once`: los locales que se escriben una vez y se leen otra.
+fn PicketAt(p: view Program, code: view List<Inst>, locals: view List<Local>, once: view List<Bool>, i: view I64) -> Option<Picket> {
+    if i + 3 >= code.Len() {
+        return None;
+    }
+    match code[i] {
+        Inst.Copy(a, q) => {
+            match code[i + 1] {
+                Inst.Copy(b, r) => {
+                    match code[i + 2] {
+                        Inst.Bin(c, op, Opnd.Local(x), Opnd.Local(y), _) => {
+                            match code[i + 3] {
+                                Inst.Br(Opnd.Local(t), yes, no) => {
+                                    if t != c or a == b or x != a or y != b or op != Bin.Ne and op != Bin.Eq or not once[a] or not once[b] or not once[c] {
+                                        return None;
+                                    }
+                                    match ByteAt(p, locals, a, q) {
+                                        Some(m) => {
+                                            match ByteAt(p, locals, b, r) {
+                                                Some(n) => {
+                                                    return Some(if op == Bin.Ne then Picket(m, n, yes, no) else Picket(m, n, no, yes));
+                                                },
+                                                None => {}
+                                            }
+                                        },
+                                        None => {}
+                                    }
+                                },
+                                _ => {}
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        },
+        _ => {}
+    }
+    return None;
+}
+
+pub fn Fences(p: view Program, code: view List<Inst>, locals: view List<Local>, once: view List<Bool>, targets: view List<I64>) -> List<Fence> with no_io {
+    var out: List<Fence> = [];
+    var i = 0;
+    while i < code.Len() {
+        match PicketAt(p, code, locals, once, i) {
+            Some(f) => {
+                var n = 1;
+                var next = f.next;
+                while n < 64 and next == i + n * 4 and next < code.Len() and targets[next] == 1 {
+                    match PicketAt(p, code, locals, once, next) {
+                        Some(g) => {
+                            if g.out != f.out or g.a.base != f.a.base or g.a.index != f.a.index or g.a.by != f.a.by + n or g.b.base != f.b.base or g.b.index != f.b.index or g.b.by != f.b.by + n {
+                                break;
+                            }
+                            next = g.next;
+                            n += 1;
+                        },
+                        None => {
+                            break;
+                        }
+                    }
+                }
+                if n > 1 {
+                    edit out.Push(Fence(i, n, Place(f.a.base, []), Place(f.b.base, []), f.a.by, f.b.by, f.a.index, f.b.index, f.out, next));
+                }
+                i += n * 4;
+            },
+            None => {
+                i += 1;
+            }
+        }
+    }
+    return out;
+}
+
+// El byte que está a `by` de `index`.
+pub fn Beyond(q: view Place, index: view Opnd, by: view I64) -> Place with no_io {
+    return Place(q.Base, [if by == 0 then Proj.At(index) else Proj.Past(index, by)]);
+}

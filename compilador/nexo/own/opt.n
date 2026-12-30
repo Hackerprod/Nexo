@@ -29,6 +29,7 @@ pub fn Better(p: move Program) -> Program with no_io {
     p = inline.Wide(move p, sole);
     Unused(edit p);
     let bytes = BytesOf(edit p);
+    let wide = WordsOf(edit p);
     let slices = SlicesOf(edit p);
     let rows = steps.RowsOf(edit p);
     let looks = reads.Readers(p);
@@ -74,6 +75,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Thin(p, rows);
         edit w.Lean(p);
         edit w.Joined(p);
+        edit w.Abreast(p, wide);
         edit w.Merge(p);
         edit w.Chill(p);
         edit w.Early(p);
@@ -82,6 +84,25 @@ pub fn Better(p: move Program) -> Program with no_io {
         p.Funcs[f].Locals = w.locals;
     }
     return move p;
+}
+
+// Los tipos de los enteros sin signo de dos, cuatro y ocho bytes.
+fn WordsOf(p: edit Program) -> List<I64> {
+    var out: List<I64> = [];
+    for k in [ir.IntKind.U16, ir.IntKind.U32, ir.IntKind.U64] {
+        var at = -1;
+        for t in 0..<p.Types.Len() {
+            if at < 0 and p.Types[t] == TyDef.Int(k) {
+                at = t;
+            }
+        }
+        if at < 0 {
+            edit p.Types.Push(TyDef.Int(k));
+            at = p.Types.Len() - 1;
+        }
+        edit out.Push(at);
+    }
+    return out;
 }
 
 // El tipo de los bytes de un texto, sin copiarlos.
@@ -348,8 +369,18 @@ extend Work {
             let x = self.code[i];
             let looks = Looks(x);
             x.Every(edit uses);
+            let cuts = match x {
+                Inst.Slice(_, _, _, _) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            };
             for u in uses {
-                if u.Write and not u.At.Proj.IsEmpty() or not Watches(x) {
+                // Lo que se hace con los elementos de una vista no la cambia a ella, ni nadie se queda con dónde está.
+                let through = IsView(p, self.locals[u.At.Base].Type) and (not u.At.Proj.IsEmpty() or cuts and not u.Write);
+                if not through and (u.Write and not u.At.Proj.IsEmpty() or not Watches(x)) {
                     self.held[u.At.Base] = false;
                 }
                 if u.Write {
@@ -1179,7 +1210,8 @@ fn ReadsOf(x: view Inst) -> List<I64> {
     x.Every(edit uses);
     var out: List<I64> = [];
     for u in uses {
-        if not u.Write {
+        // Quien escribe una parte deja el resto como estaba, y a los elementos de una vista se llega con ella.
+        if not u.Write or not u.At.Proj.IsEmpty() {
             edit out.Push(u.At.Base);
         }
     }
@@ -1927,22 +1959,38 @@ extend Work {
             }
         };
     }
+
+    // Una vista que es otra: la misma, o de la primera a la última. -1 si no lo es.
+    fn Mate(self: view, p: view Program, x: view Inst) -> I64 {
+        let d = x.Dst();
+        if d < self.params or not self.held[d] or self.writes[d] != 1 or not IsView(p, self.locals[d].Type) {
+            return -1;
+        }
+        let v = match x {
+            Inst.Store(q, Opnd.Local(l)) => {
+                value: if q.Proj.IsEmpty() then l else -1;
+            },
+            Inst.Slice(_, q, Opnd.Const(Value.Int(zero)), Opnd.Local(n)) => {
+                value: if zero.Abs == 0 and q.Proj.IsEmpty() and self.plain[n] and self.writes[n] == 1 and n >= self.params and self.makers[n] >= 0 and self.code[self.makers[n]] == Inst.Len(n, q) then q.Base else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        return if v >= 0 and v != d and self.held[v] and self.writes[v] == (if v < self.params then 0 else 1) and self.locals[v].Type == self.locals[d].Type then v else -1;
+    }
     fn Again(self: edit, p: view Program) -> Bool {
         var did = false;
         var twins: List<Twins> = [];
-        let roots = self.Roots();
-        // De cada bloque, desde cuál se llega, si es uno solo.
-        var from = core.FillList(-1, self.blocks.Len());
-        from[0] = -2;
-        for b in 0..<self.blocks.Len() {
-            let last = self.blocks[b].to;
-            for t in hot.Nexts(self.code[last], last) {
-                if t < self.code.Len() {
-                    let k = self.of[t];
-                    from[k] = if from[k] == -1 then b else -2;
-                }
+        self.makers = core.FillList(-1, self.locals.Len());
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if d >= 0 {
+                self.makers[d] = i;
             }
         }
+        let roots = self.Roots();
+        let from = self.Alones();
         var known: List<Option<Facts>> = core.FillList(None, self.blocks.Len());
         for b in 0..<self.blocks.Len() {
             // Solo si va antes: así ya se sabe.
@@ -1950,6 +1998,11 @@ extend Work {
             for i in self.blocks[b].from..=self.blocks[b].to {
                 let x = edit self.Loose(self.code[i], facts, p, edit did);
                 self.code[i] = x;
+                let whole = self.Mate(p, x);
+                if whole >= 0 {
+                    edit twins.Push(Twins(x.Dst(), whole));
+                    continue;
+                }
                 if Repeats(self, p, x) {
                     match Find(facts, x) {
                         Some(l) => {
@@ -1980,12 +2033,16 @@ extend Work {
         }
         if not twins.IsEmpty() {
             var names = Same(self.locals.Len());
-            // Al revés: la primera de todas es la que queda.
+            // Si la otra es a su vez copia, la primera de todas es la que queda.
             for k in 0..<twins.Len() {
-                let t = twins[twins.Len() - 1 - k];
-                for j in 0..<twins.Len() {
-                    if twins[j].copy == t.from {
-                        twins[twins.Len() - 1 - k].from = twins[j].from;
+                var more = true;
+                while more {
+                    more = false;
+                    for j in 0..<twins.Len() {
+                        if twins[j].copy == twins[k].from {
+                            twins[k].from = twins[j].from;
+                            more = true;
+                        }
                     }
                 }
             }
@@ -2007,6 +2064,22 @@ extend Work {
             did = true;
         }
         return did;
+    }
+
+    // De cada bloque, desde cuál se llega, si es uno solo.
+    fn Alones(self: view) -> List<I64> {
+        var from = core.FillList(-1, self.blocks.Len());
+        from[0] = -2;
+        for b in 0..<self.blocks.Len() {
+            let last = self.blocks[b].to;
+            for t in hot.Nexts(self.code[last], last) {
+                if t < self.code.Len() {
+                    let k = self.of[t];
+                    from[k] = if from[k] == -1 then b else -2;
+                }
+            }
+        }
+        return from;
     }
 
     // De quién sale cada local que señala a otro: dos que salen de sitios distintos no se tocan. -1, no se sabe.
@@ -2155,6 +2228,21 @@ fn ValueOf(n: view Num) -> I64 {
 
 fn Two(n: view I64) -> I64 {
     return I64(U64(1).ShiftLeft(n));
+}
+
+// Un número comparado con él mismo.
+fn Itself(op: view Bin) -> Option<Bool> {
+    return match op {
+        Bin.Eq or Bin.Le or Bin.Ge => {
+            value: Some(true);
+        },
+        Bin.Ne or Bin.Lt or Bin.Gt => {
+            value: Some(false);
+        },
+        _ => {
+            value: None;
+        }
+    };
 }
 
 fn Always(op: view Bin, r: view Reach, k: view I64) -> Option<Bool> {
@@ -3295,12 +3383,53 @@ extend Work {
     fn Lean(self: edit, p: view Program) {
         edit self.Look(p);
         edit self.Needs();
-        // Quién vale otro más un número, en el trozo que se recorre.
+        // Quién vale otro más un número, en el trozo que se recorre. A uno al que solo se llega desde otro de antes le vale lo de ese.
+        var from = self.Alones();
+        // A la entrada de un bucle le vale además lo que no cambia dentro.
+        var within: List<Option<Loop>> = core.FillList(None, self.blocks.Len());
+        for l in self.Loops() {
+            let b = self.of[l.head];
+            if from[b] >= 0 or not self.Clean(l) {
+                continue;
+            }
+            var before = -1;
+            for k in 0..<self.blocks.Len() {
+                let last = self.blocks[k].to;
+                if self.live[last] and (last < l.head or last > l.end) and (hot.Nexts(self.code[last], last)).Contains(l.head) {
+                    before = if before == -1 then k else -2;
+                }
+            }
+            if before >= 0 and before < b {
+                from[b] = before;
+                within[b] = Some(l);
+            }
+        }
+        var ends: List<List<Sum>> = core.FillList([], self.blocks.Len());
         var sums: List<Sum> = [];
         var any = false;
         for i in 0..<self.code.Len() {
-            if self.targets[i] > 0 or i > 0 and Ends(self.code[i - 1]) {
-                edit sums.Clear();
+            let b = self.of[i];
+            if i == self.blocks[b].from {
+                if b > 0 {
+                    ends[b - 1] = move sums;
+                }
+                sums = if from[b] >= 0 and from[b] < b then ends[from[b]] else [];
+                match within[b] {
+                    Some(l) => {
+                        for k in l.head..=l.end {
+                            let d = self.code[k].Dst();
+                            var j = 0;
+                            while j < sums.Len() {
+                                if self.live[k] and (sums[j].at == d or sums[j].from == d) {
+                                    Drop(edit sums.RemoveAt(j));
+                                } else {
+                                    j += 1;
+                                }
+                            }
+                        }
+                    },
+                    None => {}
+                }
             }
             let x = self.code[i];
             let new = match x {
@@ -3416,6 +3545,9 @@ extend Work {
         }
         for i in 0..<self.code.Len() {
             let said = match self.code[i] {
+                Inst.Bin(d, op, Opnd.Local(l), Opnd.Local(m), t) => {
+                    value: if l == m and self.live[i] and self.plain[l] and self.plain[d] and KindOf(p, t).IsSome() then Itself(op) else None;
+                },
                 Inst.Bin(d, op, Opnd.Local(l), Opnd.Const(Value.Int(n)), _) => {
                     value: if self.live[i] and self.plain[l] and self.plain[d] and self.writes[l] == 1 and n.Abs < 4611686018427387904 then Always(op, self.Span(p, l, made[l], 4), if n.Neg then -I64(n.Abs) else I64(n.Abs)) else None;
                 },
@@ -5098,6 +5230,51 @@ extend Work {
             edit self.Look(p);
             edit self.Needs();
         }
+    }
+    // Varios bytes seguidos que se comparan uno a uno con otros tantos, y que con el primero distinto van al mismo sitio, se comparan de una vez.
+    fn Abreast(self: edit, p: view Program, wide: view List<I64>) {
+        edit self.Look(p);
+        edit self.Straight(p);
+        edit self.Look(p);
+        var once: List<Bool> = [];
+        for l in 0..<self.locals.Len() {
+            edit once.Push(l >= self.params and self.plain[l] and self.reads[l] == 1 and self.writes[l] == 1);
+        }
+        let fences = words.Fences(p, self.code, self.locals, once, self.targets);
+        if fences.IsEmpty() {
+            return;
+        }
+        for f in fences {
+            let last = f.At + f.Count * 4;
+            let cond = self.code[f.At + 2].Dst();
+            let loc = self.locs[f.At + 2];
+            var at = f.At;
+            var k = 0;
+            while k < f.Count {
+                let left = f.Count - k;
+                // Si lo que queda no llena un número, se vuelve a mirar algo de lo anterior.
+                let e = if left >= 8 or left > 4 and f.Count >= 8 then 2 else if left >= 4 or left > 2 and f.Count >= 4 then 1 else 0;
+                let size = [2, 4, 8][e];
+                let from = if left >= size then k else f.Count - size;
+                k = from + size;
+                let first = self.locals.Len();
+                for ref in [true, true, false, false] {
+                    edit self.locals.Push(Local(wide[e], ref, None));
+                }
+                self.code[at] = Inst.Ref(first, words.Beyond(f.A, f.Index, f.First + from));
+                self.code[at + 1] = Inst.Ref(first + 1, words.Beyond(f.B, f.Other, f.Second + from));
+                self.code[at + 2] = Inst.Copy(first + 2, Place(first, []));
+                self.code[at + 3] = Inst.Copy(first + 3, Place(first + 1, []));
+                self.code[at + 4] = Inst.Bin(cond, Bin.Ne, Opnd.Local(first + 2), Opnd.Local(first + 3), wide[e]);
+                self.code[at + 5] = Inst.Br(Opnd.Local(cond), f.Out, if k < f.Count then at + 6 else f.Next);
+                at += 6;
+            }
+            for i in f.At..<last {
+                self.locs[i] = loc;
+                self.gone[i] = i >= at;
+            }
+        }
+        edit self.Compact();
     }
     // ¿Se llega a ese elemento en cada acceso sin ninguna cuenta aparte ni nada que comprobar?
     fn Reachable(self: view, p: view Program, g: view Element) -> Bool {
