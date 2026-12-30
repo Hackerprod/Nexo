@@ -318,19 +318,30 @@ fn Trivial(p: view Path, at: view I64) -> Bool {
     return p.to == at and p.code.IsEmpty();
 }
 
+struct Later {
+    which: I64;
+    after: I64;
+    path: Path;
+}
+
 // Da el código nuevo si ha cambiado algo.
 pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>, targets: view List<I64>, plain: view List<Bool>, picks: view List<Bool>, most: view I64) -> Option<Route> with no_io {
     let n = code.Len();
     var heads = core.FillList(false, n + 1);
+    // Desde dónde se vuelve por última vez a cada uno.
+    var latch = core.FillList(-1, n + 1);
     for i in 0..<n {
         if live[i] {
             for t in hot.Nexts(code[i], i) {
                 if t <= i {
                     heads[t] = true;
+                    latch[t] = i;
                 }
             }
         }
     }
+    // Lo que va detrás de un bucle, y no entre su cabeza y lo que hace: qué sitio de `extra` es y detrás de qué va.
+    var later: List<Later> = [];
     var out = Route([], []);
     var starts: List<I64> = [];
     // Los saltos que se escriben van a instrucciones de antes; los que van a un trozo nuevo, a `n + 1 + ` cuál.
@@ -338,6 +349,12 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
     var did = false;
     var env = Env([], []);
     for i in 0..<n {
+        for x in later {
+            if x.after == i - 1 {
+                extra[x.which] = out.Code.Len();
+                edit out.Append(x.path);
+            }
+        }
         edit starts.Push(out.Code.Len());
         if not live[i] {
             continue;
@@ -399,6 +416,19 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
                     }
                 }
                 edit out.Add(Inst.Br(o, to[0], to[1]), locs[i]);
+                let end = if i > 0 and heads[i - 1] and a == i + 1 then latch[i - 1] else -1;
+                let past = end > i and end + 1 < n and (match code[end] {
+                    Inst.Jump(_) => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                });
+                if past and pieces.Len() == 1 and to[0] == a {
+                    edit later.Push(Later(extra.Len() - 1, end, pieces[0]));
+                    continue;
+                }
                 for k in 0..<pieces.Len() {
                     extra[extra.Len() - pieces.Len() + k] = out.Code.Len();
                     edit out.Append(pieces[k]);
