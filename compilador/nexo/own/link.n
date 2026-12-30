@@ -2,7 +2,8 @@
 //
 // Sale en tres trozos: lo que solo se lee, el código y los datos. Es independiente de dónde se cargue, y lo que lleva direcciones queda de solo lectura al
 // arrancar, como hacen los enlazadores de siempre. De la biblioteca de C del sistema se importa cada función por su nombre.
-use package.own.x64.{InData, Out};
+use package.own.rest.Hot;
+use package.own.x64.{InBlank, InData, Out};
 use std.parse;
 use std.text;
 
@@ -341,6 +342,14 @@ struct Work {
     data: I64;
     tls: I64;
     tlsSize: I64;
+    // Lo nuestro que empieza a cero.
+    blank: I64;
+}
+
+// Un ejecutable y, si se puede cambiar en marcha, dónde ha quedado cada cosa del runtime.
+pub struct Linked {
+    pub Bytes: List<U8>;
+    pub Sites: String;
 }
 
 fn Put(to: edit List<U8>, n: view I64, size: view I64) {
@@ -456,6 +465,9 @@ extend Work {
 // Dónde está un símbolo de lo nuestro.
 fn Start(w: view Work, o: view Out, id: view I64) -> I64 {
     let at = o.Starts[id];
+    if at >= InBlank {
+        return w.blank + at - InBlank;
+    }
     if at >= InData {
         return w.data + at - InData;
     }
@@ -478,6 +490,11 @@ fn IsThread(s: view Section) -> Bool {
     return s.flags / threadly % 2 == 1;
 }
 
+// ¿Va en el programa, o solo cuenta algo de él?
+fn Holds(s: view Section) -> Bool {
+    return s.flags / loads % 2 == 1;
+}
+
 fn IsWritten(s: view Section) -> Bool {
     return s.flags % 2 == 1;
 }
@@ -488,7 +505,7 @@ fn IsFixed(s: view Section) -> Bool {
 }
 
 // `names`: con los nombres de las funciones, para depurar.
-pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bool) -> Result<List<U8>, String> with no_suspend {
+pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bool) -> Result<Linked, String> with no_suspend {
     var object = match Read(runtime) {
         Some(x) => {
             value: x;
@@ -501,7 +518,7 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     for _ in object.sections {
         edit places.Push(-1);
     }
-    var w = Work(move object, [], move places, [], [], NewMap(), NewMap(), [], 0, 0, [], 0, 0, 0, 0);
+    var w = Work(move object, [], move places, [], [], NewMap(), NewMap(), [], 0, 0, [], 0, 0, 0, 0, 0);
     var own = NewMap<String, I64>();
     for i in 0..<o.Names.Len() {
         if o.Starts[i] >= 0 {
@@ -528,6 +545,15 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
             return Err("el runtime no tiene `{o.Names[i]}`");
         } else {
             Drop(edit w.Import(o.Names[i], false));
+        }
+    }
+    // Lo que traiga un cambio puede pedir cualquier cosa del runtime.
+    let hot = o.Kind / Hot % 2 == 1;
+    if hot {
+        for i in 0..<w.o.sections.Len() {
+            if Holds(w.o.sections[i]) {
+                edit todo.Push(i);
+            }
         }
     }
     var later = 0;
@@ -751,6 +777,8 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
             end += s.size;
         }
     }
+    w.blank = Up(end, 64);
+    end = w.blank + o.Blank;
 
     // ---- Las direcciones ----
     for i in 0..<outside {
@@ -818,7 +846,13 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     if names {
         Names(edit w, o, text, textEnd);
     }
-    return Ok(w.out);
+    var sites = "";
+    if hot {
+        sites = SitesOf(w);
+        let id = (o.Names.IndexOf("nx_hot_stamp")).Or(0);
+        Poke(edit w.out, Start(w, o, id), StampOf(sites), 8);
+    }
+    return Ok(Linked(w.out, sites));
 }
 
 fn Up(n: view I64, align: view I64) -> I64 {
@@ -880,4 +914,36 @@ fn Named(symbols: edit List<U8>, strings: edit List<U8>, name: view String, at: 
     Put(edit symbols, 0, 8);
     edit strings.Append(name.ToBytes());
     edit strings.Push(0);
+}
+
+// Dónde está cada función del runtime desde `nx_hot_load`, y cada variable de un hilo desde donde acaba lo suyo. De lo de fuera, el salto que lleva a ello.
+fn SitesOf(w: view Work) -> String {
+    var from = 0;
+    var all: List<String> = [];
+    for s in w.o.symbols {
+        if s.name == "nx_hot_load" {
+            from = w.places[s.section] + s.value;
+        }
+    }
+    for s in w.o.symbols {
+        if s.section == 0 or s.section >= w.places.Len() or not s.name.StartsWith("nx") or w.places[s.section] < 0 {
+            continue;
+        }
+        let at = w.places[s.section] + s.value;
+        edit all.Push(if IsThread(w.o.sections[s.section]) then "{s.name} t {at - w.tls - w.tlsSize}" else "{s.name} f {at - from}");
+    }
+    for i in 0..<w.imports.Len() {
+        edit all.Push("{w.imports[i]} f {w.jumps + i * 8 - from}");
+    }
+    edit all.Sort();
+    return text.Join(all, "\n");
+}
+
+// Con qué ejecutable va un cambio.
+pub fn StampOf(sites: view String) -> I64 with no_io {
+    var h: U64 = 14695981039346656037;
+    for i in 0..<sites.ByteLen() {
+        h = h.BitXor(U64(sites.ByteAt(i))).WrappingMul(1099511628211);
+    }
+    return h.WrappingI64();
 }

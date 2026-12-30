@@ -1,6 +1,7 @@
 /* Recarga en caliente de un ejecutable (F0-D17 §7, H2). Va detrás de todo lo demás, solo en el principal. Lo que se carga lo prepara
    `nexo` (nexo/hot/native.n) con lo que escribe nexo/cgen/hot.n.
    Sin la carpeta que dejó `nexo build` en este equipo, y de este usuario, aquí no pasa nada: ni un hilo, ni se mira otra vez. */
+#ifndef NX_HOT_OWN
 static void* nx_hot_at(int i) {
   switch (i) {
 #ifdef NX_THREADS
@@ -24,6 +25,7 @@ static void* nx_hot_at(int i) {
     default: return 0;
   }
 }
+#endif
 #define NX_HOT_PARTS 4096
 static nx_hot_part nx_hot_parts[NX_HOT_PARTS]; static int nx_hot_n;
 
@@ -121,8 +123,10 @@ static void nx_hot_keeps(const char* why) {
   if (i == n && n < 256) { said[n++] = why; fprintf(stderr, "%s\n", why); fflush(stderr); }
   nx_gate_open();
 }
+#ifndef NX_HOT_OWN
 static const nx_hot_host nx_hot_lend = {nx_hot_at, nx_hot_ext, nx_hot_keeps, 0, 0, fwrite, fflush, 0, fputs, fprintf, exit, malloc, calloc, realloc, free, nx_hot_wrap, nx_hot_hold};
 static int nx_hot_bad(FILE* f) { return ferror(f); }
+#endif
 
 #ifdef _WIN32
 typedef HANDLE nx_hot_pipe; typedef WCHAR nx_hot_char;
@@ -134,11 +138,46 @@ typedef HANDLE nx_hot_pipe; typedef WCHAR nx_hot_char;
 typedef int nx_hot_pipe; typedef char nx_hot_char;
 #endif
 #define NX_HOT_PATH 2048
+#ifdef NX_HOT_OWN
+/* Por dónde se sigue, en tablas (nexo/own/change.n). De cada número de sitio: si no se puede, por qué; lo que no puede quedar sin cerrar; y la función, o
+   el marco nuevo si es `async`. */
+typedef struct { nx_i64 z; nx_bool (*calm)(void*); const char* note; } nxo_calm;
+/* Un local en un marco nuevo: dónde va, cuál es en lo que se da, si es una referencia, y dónde está el suyo propio si no se da. */
+typedef struct { nx_i64 off, z, ref, own; } nxo_spot;
+typedef struct { nx_i64 size, result, n; const nxo_spot* puts; void *run, *drop; } nxo_frame;
+typedef struct { nx_i64 h; const char* note; nx_i64 n; const nxo_calm* calms; void* go; const nxo_frame* frame; } nxo_step;
+typedef struct nxo_way { nx_i64 n; const nxo_step* steps; } nxo_way;
+static nx_future* nxo_frame_new(const nxo_frame* f, void** z) {
+  char* g = (char*)nx_zalloc((size_t)f->size); nx_future* v = (nx_future*)(void*)g; nx_i64 i;
+  for (i = 0; i < f->n; i++) { const nxo_spot* x = f->puts + i; void* p = z[x->z]; *(void**)(void*)(g + x->off) = x->ref ? (p ? *(void**)p : 0) : p ? p : (void*)(g + x->own); }
+  v->run = (nx_bool (*)(void*))f->run; v->drop = (void (*)(void*))f->drop; return v;
+}
+static void* nxo_hot_way(int h, void** z, void* s, nx_hot_slot* k) {
+  const nxo_way* w = k->info; nx_i64 i, c;
+  for (i = 0; i < w->n; i++) if (w->steps[i].h == h) {
+    const nxo_step* t = w->steps + i;
+    if (t->note) { nx_hot_keeps(t->note); return 0; }
+    for (c = 0; c < t->n; c++) if (!t->calms[c].calm(z[t->calms[c].z])) { nx_hot_keeps(t->calms[c].note); return 0; }
+    return t->frame ? nx_hot_wrap(s, nxo_frame_new(t->frame, z), 0) : t->go;
+  }
+  return 0;
+}
+/* Lo que hay en un cambio. `table`: las funciones de aquí que usa, por dónde están desde `nx_hot_load`. */
+struct na_tables;
+typedef struct { const nx_hot_gen* gen; void** table; nx_i64 n; nx_u64 stamp; const struct na_tables* tables; } nxo_change;
+extern const nx_u64 nx_hot_stamp; static const struct na_tables* na_given; static const char* na_change(const nx_hot_live* live);
+#endif
 static void nx_hot_put(const nx_hot_gen* g) {
   int i;
   nx_hot_parts[nx_hot_n++] = g->part;
   nx_files = g->files;
+#ifdef NX_HOT_OWN
+  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->info = (const nxo_way*)g->ends[g->links[i].way];
+  nx_hot_fence();
+  for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way, nxo_hot_way);
+#else
   for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way, (void* (*)(int, void**, void*, nx_hot_slot*))g->ends[g->links[i].way]);
+#endif
   nx_hot_fence();
   for (i = 0; i < g->n; i++) NX_SHOW(nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->to, g->ends[g->links[i].to]);
 }
@@ -172,7 +211,13 @@ static void nx_hot_cold(void* now) { (void)now; }
 /* Carga una biblioteca y pone lo suyo en su sitio. Da lo que se contesta a `nexo`: `a` y cuántos valores ha convertido, `e` y el fallo, `y` y por qué
    todavía no, o `n` y qué valor no se puede convertir. Se puede volver a intentar con la misma. */
 static const char* nx_hot_load(const char* path) {
-  static char bad[1024]; static nx_hot_host me; static nx_hot_still* stills; 
+  static char bad[1024]; static nx_hot_still* stills;
+#ifdef NX_HOT_OWN
+  static nx_hot_gen mine;
+#else
+  static nx_hot_host me;
+#endif
+ 
   const nx_hot_gen* (*start)(const nx_hot_host*); const nx_hot_gen* g; int i; void* lib;
   if (nx_hot_n == NX_HOT_PARTS) return "e van demasiados cambios";
 #ifdef _WIN32
@@ -184,8 +229,15 @@ static const char* nx_hot_load(const char* path) {
   start = (const nx_hot_gen* (*)(const nx_hot_host*))dlsym(lib, "nx_hot_begin");
 #endif
   if (!start) return "e no es un cambio de Nexo";
+#ifdef NX_HOT_OWN
+  { nxo_change* c = (nxo_change*)(void*)start; nx_i64 k;
+    if (c->stamp != nx_hot_stamp) return "e el cambio es de otro ejecutable";
+    if (c->n) { for (k = 0; k < c->n; k++) c->table[k] = (char*)c->table[k] + (intptr_t)nx_hot_load; c->n = 0; }
+    mine = *c->gen; mine.alive = c->tables ? na_change : 0; g = &mine; na_given = c->tables; }
+#else
   if (!me.at) { me = nx_hot_lend; me.out = stdout; me.err = stderr; me.bad = nx_hot_bad; }
   g = start(&me);
+#endif
   if (!g->alive) { nx_hot_put(g); nx_hot_cold((void*)start); return "a 0"; }
   { const char* said = "y está ocupado en algo de fuera que no acaba, como leer un archivo, o en una cuenta larga"; void* (**was)(int, void**, void*, nx_hot_slot*); nx_i64 n = 0, k; int t;
     for (i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) n++;

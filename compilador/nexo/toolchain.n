@@ -4,6 +4,7 @@
 use package.cache;
 use package.carried;
 use package.cgen;
+use package.hot;
 use package.ir.{Link, Program, Text};
 use package.project;
 use package.project.JoinPath;
@@ -253,7 +254,7 @@ const unit: I64 = comptime 400000;
 fn Alone(p: view Program, o: view Options) -> Bool {
     let said = (env.Get("NEXO_PROPIO")).Or("");
     let asked = said == "1" or o.Debug and said != "0" and o.Cc.IsEmpty() and (env.Get("NEXO_UNIT")).IsNone();
-    return asked and raw.Host() == 0 and not o.Shared and o.Hot.IsEmpty() and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.x64.Fits(p);
+    return asked and raw.Host() == 0 and not o.Shared and (o.Hot.IsEmpty() or not carried.Asked(p)) and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.x64.Fits(p);
 }
 
 // Crea el ejecutable de un programa. Sin optimizar y si es grande, por partes: a la vez, y solo las que han cambiado. Optimizado va siempre en un
@@ -261,10 +262,11 @@ fn Alone(p: view Program, o: view Options) -> Bool {
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Write);
     if Alone(p, o) {
-        let made = package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else []);
+        let made = if o.Hot.IsEmpty() then package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else []) else Changing(p, o);
         times.Back(before);
         return OwnBuild(made, o);
     }
+    hot.native.SaveSites(o.Hot, "");
     if o.Debug and not o.Shared {
         let limit = match env.Get("NEXO_UNIT") {
             Some(n) => {
@@ -371,13 +373,23 @@ fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), Strin
     let before = times.In(times.Link);
     let runtime = Ready(made.Kind, o)?;
     let host = Machine()?;
-    let bytes = package.own.link.Link(made, runtime, host, o.Debug)?;
+    let linked = package.own.link.Link(made, runtime, host, o.Debug)?;
     let folder = NewWorkspace()?;
     let there = JoinPath(folder, "programa");
-    let done = if (fs.WriteBytes(there, bytes)).IsOk() and (fs.CopyRights("/proc/self/exe", there)).IsOk() then Placed(folder, there, o) else Err("no puedo escribir en {folder}");
+    let done = if (fs.WriteBytes(there, linked.Bytes)).IsOk() and (fs.CopyRights("/proc/self/exe", there)).IsOk() then Placed(folder, there, o) else Err("no puedo escribir en {folder}");
     Empty(folder);
+    if not o.Hot.IsEmpty() and done.IsOk() {
+        hot.native.SaveSites(o.Hot, linked.Sites);
+    }
     times.Back(before);
     return done;
+}
+
+// Lo que escribe el generador propio para un ejecutable que se puede cambiar en marcha.
+fn Changing(p: view Program, o: view Options) -> package.own.x64.Out {
+    var q = p;
+    let guide = package.own.hot.Prepared(edit q, cgen.hot.NewPlan(p), NewMap(), o.Hot);
+    return package.own.x64.Write(q, o.Stack, [], Some(guide));
 }
 
 // Cómo se cargan los ejecutables en esta máquina: lo que dice el del propio compilador y las bibliotecas del sistema que tiene cargadas. Se guarda.

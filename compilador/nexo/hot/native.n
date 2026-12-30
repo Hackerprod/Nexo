@@ -135,10 +135,24 @@ pub fn Save(path: view String, p: view Program, o: view Options) with no_suspend
         return x.when;
     });
     for i in 0..<old.Len() - most {
-        for n in ["archivos", "fuentes"] {
+        for n in ["archivos", "fuentes", "sitios"] {
             fs.Delete(JoinPath(old[i].dir, n)).Or(());
         }
         fs.DeleteDir(old[i].dir).Or(());
+    }
+}
+
+// Dónde quedó cada función del runtime en un ejecutable hecho sin compilador de C: sus cambios las llaman por ahí. Vacío, si se hizo con él.
+pub fn SaveSites(id: view String, sites: view String) with no_suspend {
+    let folder = cache.Open().Folder;
+    if folder.IsEmpty() or id.IsEmpty() {
+        return;
+    }
+    let dir = JoinPath(JoinPath(folder, "vivo"), id);
+    if sites.IsEmpty() {
+        fs.Delete(JoinPath(dir, "sitios")).Or(());
+    } else if fs.CreateDir(dir).IsOk() {
+        Drop(Put(dir, "sitios", sites));
     }
 }
 

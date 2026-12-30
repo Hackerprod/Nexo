@@ -32,9 +32,48 @@ typedef struct {
 /* Un local en un sitio donde se está. `z`: cuál es en lo que da quien está ahí. `l`: su número, y `off`, dónde está en su marco si es `async`. `to`: el
    de la nueva, o -1. */
 typedef struct { int t, flags, z, l, to; nx_i64 off, size, nsize; } na_local;
-typedef struct { int part, slot, h, from, n, cross, entry, next, busy; const char* why; const char* (*calm)(void**); } na_point;
+typedef struct { int part, slot, h, from, n, cross, entry, next, busy; const char* why;
+#ifdef NX_HOT_OWN
+  const nxo_calm* calm; /* hasta uno vacío */
+#else
+  const char* (*calm)(void**);
+#endif
+} na_point;
 /* Una función nueva para seguir por en medio. */
-typedef struct { void* go; void* (*make)(void** z, int entry, void* s, void* cell); int slot, locals, result; nx_i64 apart; } na_cross;
+typedef struct { void* go; void* (*make)(void** z, int entry, void* s, void* cell); int slot, locals, result; nx_i64 apart;
+#ifdef NX_HOT_OWN
+  const nxo_frame* frame;
+#endif
+} na_cross;
+#ifdef NX_HOT_OWN
+/* Las tablas de un cambio del generador propio, que vienen en él. */
+struct na_tables {
+  const na_part* parts; const na_variant* variants; const na_type* types; void (*const* drops)(void*); const na_local* locals; const na_point* points; const na_cross* crosses; const int (*cares)[2];
+  nx_i64 point_n, care_n, most; nx_hot_slot* const* slots;
+};
+#define na_parts (na_given->parts)
+#define na_variants (na_given->variants)
+#define na_types (na_given->types)
+#define na_drops (na_given->drops)
+#define na_locals (na_given->locals)
+#define na_points (na_given->points)
+#define na_crosses (na_given->crosses)
+#define na_cares (na_given->cares)
+#define na_point_n (na_given->point_n)
+#define na_care_n (na_given->care_n)
+#define NA_MOST (na_given->most)
+#define nx_hot_all (na_given->slots)
+static const char* na_calm(const nxo_calm* c, void** z) { for (; c->calm; c++) if (z[c->z] && !c->calm(z[c->z])) return c->note; return 0; }
+/* Un marco nuevo por el que se sigue en medio. */
+static void* na_make(const na_cross* c, void** z, int entry, void* s, void* cell) {
+  nx_future* v = nxo_frame_new(c->frame, z);
+  v->out = *(void**)(void*)((char*)v + c->frame->result); *(int*)(void*)((char*)v + sizeof(nx_future)) = entry < 0 ? -1 : -2 - entry;
+  nx_hot_wrap(s, v, cell); return v;
+}
+#else
+#define na_calm(calm, z) ((calm)(z))
+#define na_make(c, z, entry, s, cell) ((c)->make((z), (entry), (s), (cell)))
+#endif
 
 static nx_bool na_refused(const nx_str* why);
 /* ---- Aquí van las tablas ---- */
@@ -445,7 +484,7 @@ static const char* na_change(const nx_hot_live* live) {
       }
       if (x->to >= 0 && z) z[x->to] = to;
     }
-    if (c && at->calm && (bad = at->calm(where)) != 0) na_yet(bad);
+    if (c && at->calm && (bad = na_calm(at->calm, where)) != 0) na_yet(bad);
     *NA_AT(na.targets, void*, na.targets.n - 2) = z; *NA_AT(na.targets, void*, na.targets.n - 1) = cell;
   }
   na_constants();
@@ -463,7 +502,7 @@ static const char* na_change(const nx_hot_live* live) {
     if (!c) { if (f.q && !f.s && !f.now) f.q->go = NX_HOT_BACK; continue; }
     if (f.s) {
       nx_future* v = f.q ? (nx_future*)f.s : f.at->h == NA_DONE ? f.f : (nx_future*)f.s;
-      void* g = c->make(z, f.at->entry, v, cell);
+      void* g = na_make(c, z, f.at->entry, v, cell);
       if (f.at->h == NA_DONE) { nx_future* o = v; o->run(o); }
       if (f.q) { f.q->now = (void**)g; f.q->k = (nx_hot_slot*)nx_hot_all[c->slot]; f.q->h = f.at->next; f.q->go = (void*)f.s; }
     } else { f.q->z[0] = z; f.q->now = z; f.q->k = (nx_hot_slot*)nx_hot_all[c->slot]; f.q->h = f.at->next; f.q->go = c->go; f.q->out = cell; }

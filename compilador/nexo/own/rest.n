@@ -6,6 +6,8 @@ use package.runtime;
 pub const Threads: I64 = comptime 1;
 pub const Watch: I64 = comptime 2;
 pub const Machine: I64 = comptime 4;
+// Que se puede cambiar en marcha: siempre con hilos, porque hay uno mirando los archivos.
+pub const Hot: I64 = comptime 8;
 
 const hidden: String = comptime "__attribute__((visibility(\"hidden\")))";
 
@@ -13,7 +15,7 @@ const hidden: String = comptime "__attribute__((visibility(\"hidden\")))";
 pub fn Source(kind: view I64) -> String with no_suspend {
     let rest = runtime.Rest();
     let core = runtime.Core();
-    var out = "#define NXF {hidden}\n#define NX_OUTSIDE\nNXF extern const char* const nx_files[];\nNXF extern const unsigned long long nx_stack_asked;\n{if kind % 2 == 1 then "#define NX_THREADS\n" else ""}{if kind / 2 % 2 == 1 then "#define NX_WATCH\n" else ""}{if kind >= Machine then "#define NX_VM\n#define NX_CARRIED\n" else ""}";
+    var out = "#define NXF {hidden}\n#define NX_OUTSIDE\n{if Has(kind, Hot) then "NXF extern const char* const nx_files0[];\nNXF const char* const* nx_files=nx_files0;\n" else "NXF extern const char* const nx_files[];\n"}NXF extern const unsigned long long nx_stack_asked;\n{if kind % 2 == 1 then "#define NX_THREADS\n" else ""}{if kind / 2 % 2 == 1 then "#define NX_WATCH\n" else ""}{if Has(kind, Hot) then "#define NX_HOT\n#define NX_HOT_OWN\n" else ""}{if Has(kind, Machine) then "#define NX_VM\n#define NX_CARRIED\n" else ""}";
     edit out.Append("#define NX_STACK_BYTES (nx_stack_asked ? nx_stack_asked : (size_t)256 << 20)\n#define NX_STACK_LEAST (nx_stack_asked ? nx_stack_asked : (size_t)16 << 20)\n");
     var had: List<String> = [];
     for text in [rest, runtime.Own()] {
@@ -24,7 +26,7 @@ pub fn Source(kind: view I64) -> String with no_suspend {
             }
             let name = (part.SliceBytes(0, n)).Or("");
             // Lo de `spot_` es del intérprete.
-            if n > 0 and not had.Contains(name) and (kind >= Machine or not name.StartsWith("spot_")) {
+            if n > 0 and not had.Contains(name) and (Has(kind, Machine) or not name.StartsWith("spot_")) {
                 edit had.Push(name);
                 edit out.Append("#define NX_USE_{name}\n");
             }
@@ -34,7 +36,16 @@ pub fn Source(kind: view I64) -> String with no_suspend {
     edit out.Append("NXF NX_LOCAL nx_u64 nx_caller;\n");
     edit out.Append(Seen(rest));
     edit out.Append(Seen(runtime.Own()));
+    if Has(kind, Hot) {
+        edit out.Append("extern nx_hot_slot* const nx_hot_all[];extern const nx_hot_run nx_hot_mine[];extern const char nx_hot_id[];\n");
+        edit out.Append(Seen(runtime.Hot()));
+        edit out.Append(Seen(runtime.Alive()));
+    }
     return out;
+}
+
+fn Has(kind: view I64, what: view I64) -> Bool {
+    return kind / what % 2 == 1;
 }
 
 fn Letter(b: view U8) -> Bool {

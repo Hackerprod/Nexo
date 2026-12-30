@@ -43,7 +43,12 @@
 /* Recarga en caliente: rt/nx_hot.h. El intérprete (rt/nx_vm.h) para a los hilos de su programa con lo mismo. */
 #if defined(NX_HOT) || defined(NX_VM)
 /* Un sitio del código por el que se pasa a la función nueva: dónde está, y cómo se sigue en ella desde un bucle. */
-typedef struct nx_hot_slot { void* volatile to; void* (*volatile way)(int h, void** z, void* s, struct nx_hot_slot* k); } nx_hot_slot;
+typedef struct nx_hot_slot {
+  void* volatile to; void* (*volatile way)(int h, void** z, void* s, struct nx_hot_slot* k);
+#ifdef NX_HOT_OWN
+  const struct nxo_way* info; /* el generador propio dice cómo se sigue con una tabla */
+#endif
+} nx_hot_slot;
 /* Una llamada que puede tardar, mientras dura: de qué sitio y en qué punto, y dónde están los locales de quien la hace (H3). Si al volver hay `go`, se
    sigue ahí; con NX_HOT_BACK, solo ha cambiado a dónde apuntan. `now`: los de la que sigue. `out`: dónde espera ella el resultado. */
 typedef struct nx_hot_call { struct nx_hot_call* prev; nx_hot_slot* k; void** z; void* go; void** now; void* out; int h; } nx_hot_call;

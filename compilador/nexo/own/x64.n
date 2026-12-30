@@ -3,12 +3,14 @@
 // Un entero en un registro está siempre extendido a 64 bits según su signo. rax, rcx, rdx, xmm0 y xmm1 son de paso: ningún local vive en ellos.
 use package.carried;
 use package.cgen;
+use package.cgen.hot.{After, Given, Role};
 use package.ir;
 use package.glue;
 use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Local, Loc, LowOp, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.alloc;
 use package.own.asm;
 use package.own.asm.{Asm, Mem, Near, Rm};
+use package.own.hot.{Guide, Hooks, NoHooks};
 use package.own.rest;
 use std.map;
 use std.math;
@@ -92,9 +94,26 @@ pub struct Out {
     pub Fixes: List<Fix>;
     // Qué runtime necesita: lo que suma `rest.n`.
     pub Kind: I64;
+    // Cuánto ocupa lo que empieza a cero y se escribe.
+    pub Blank: I64;
+    // Un cambio para un programa en marcha, y no un programa: qué hay en los datos que mire quien lo carga, o -1.
+    pub Change: I64;
 }
 
 pub const InData: I64 = comptime 1099511627776;
+pub const InBlank: I64 = comptime 2199023255552;
+
+// Lo que se escribe seguido en los datos, cada cosa alineada a su tamaño, como una estructura de C.
+pub enum Word {
+    N1(I64),
+    N4(I64),
+    N8(I64),
+    // Algo que ya está en los datos, y un símbolo. -1: nada.
+    There(I64),
+    Symbol(I64),
+    Beyond(I64, I64),
+    Text(String)
+}
 
 // Un puntero que hay en los datos, en `At`: a ese símbolo, y `More` más allá.
 pub struct Fix {
@@ -110,7 +129,7 @@ struct Blob {
     count: I64;
 }
 
-struct Gen {
+pub struct Gen {
     a: Asm;
     names: List<String>;
     starts: List<I64>;
@@ -155,6 +174,13 @@ struct Gen {
     threads: Bool;
     // La comparación que espera al salto que viene: 0 a 15, o -1; 16 y 17, iguales y distintos en decimales.
     fused: I64;
+    // Si se puede cambiar en marcha: lo que se mira en cada función, los sitios y lo de la función de ahora.
+    guide: List<Hooks>;
+    hooks: Hooks;
+    slots: I64;
+    blank: I64;
+    // Dónde se apunta que se ha leído, escrito o esperado.
+    did: I64;
 }
 
 fn KindOf(p: view Program, t: view I64) -> Option<IntKind> {
@@ -355,8 +381,10 @@ pub fn Fits(p: view Program) -> Bool with no_io {
     return true;
 }
 
-// `stack`: cuánta pila se pide, o 0. `inside`: los archivos que lleva dentro, si es el compilador.
-pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>) -> Out with no_io {
+// `stack`: cuánta pila se pide, o 0. `inside`: los archivos que lleva dentro, si es el compilador. `guide`: si se puede cambiar en marcha; `p` es
+// entonces el que dejó `hot.Prepared`.
+pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>, guide: view Option<Guide> = None) -> Out with no_io {
+    let hot = guide.IsSome();
     var site = cgen.New(p, false);
     // Una de la biblioteca puede empezar por algo pegado del preludio: lo es si algo suyo está en la biblioteca.
     for f in 0..<p.Funcs.Len() {
@@ -364,7 +392,7 @@ pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>)
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), Threads(p), -1);
+    var g = Gen(asm.New(), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -378,8 +406,14 @@ pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>)
     }
     let base = edit g.Outer("nxo_data");
     g.starts[base] = InData;
-    edit g.Files(p);
+    edit g.Files(p, if hot then "nx_files0" else "nx_files");
     edit g.Carry(inside);
+    match guide {
+        Some(x) => {
+            edit g.Guided(p, x);
+        },
+        None => {}
+    }
     let asked = edit g.Outer("nx_stack_asked");
     let room = edit g.Zone(8, 8);
     g.starts[asked] = InData + room;
@@ -412,7 +446,7 @@ pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>)
     }
     edit g.a.Close();
     let kind = if g.ids.Has("nx_spot_hold") then rest.Threads + rest.Machine else (if g.threads then rest.Threads else 0) + (if g.ids.Has("nx_text_origin") then rest.Watch else 0);
-    return Out(g.a, g.names, g.starts, g.data, g.fixes, kind);
+    return Out(g.a, g.names, g.starts, g.data, g.fixes, if hot then kind / 2 % 2 * rest.Watch + rest.Threads + rest.Hot else kind, g.blank, -1);
 }
 
 // Además de las de `Glue`: quien suelta el marco de una llamada, y quien suelta un trabajo, un generador o un recurso.
@@ -1246,6 +1280,8 @@ fn Not(how: view I64) -> I64 {
 extend Gen {
     fn Func(self: edit, p: view Program, f: view I64) {
         self.f = f;
+        self.hooks = if self.first == 0 and f < self.guide.Len() then self.guide[f] else NoHooks();
+        self.did = 0;
         self.frame = 0;
         self.out = 0;
         self.tails = [];
@@ -1258,12 +1294,21 @@ extend Gen {
         self.cells = NewMap();
         let live = cgen.flow.Live(p.Funcs[f].Code);
         self.targets = cgen.flow.Targets(p.Funcs[f].Code, live);
+        for x in self.hooks.Into.Entries() {
+            self.targets[x.Value] += 1;
+        }
         edit self.Share(p, f, live);
         self.labels = [];
         for i in 0..=p.Funcs[f].Code.Len() {
             edit self.labels.Push(if self.targets[i] > 0 then edit self.a.Label() else -1);
         }
         self.starts[self.first + f] = edit self.a.Aligned();
+        if self.hooks.Enters and not self.framed {
+            // Si ya hay otra, se salta a ella con lo mismo que se ha recibido.
+            let other = edit self.Later(20, Opnd.Const(Value.Unit), Near(0, 0), "");
+            edit self.a.AluK(asm.Cmp, 8, Rm.At(self.SlotAt(0)), 0);
+            edit self.a.JumpIf(asm.NotSame, other);
+        }
         edit self.a.Push(asm.Rbp);
         edit self.a.Move(asm.Rbp, asm.Rsp);
         for r in self.saved {
@@ -1281,13 +1326,20 @@ extend Gen {
         } else {
             edit self.Enter(p, f, live);
         }
+        if not self.framed {
+            edit self.Still0();
+        }
         for i in 0..<p.Funcs[f].Code.Len() {
             if self.labels[i] >= 0 {
                 edit self.a.Here(self.labels[i]);
             }
             if live[i] {
                 self.pc = i;
-                edit self.Inst(p, p.Funcs[f].Code[i]);
+                if self.guide.IsEmpty() {
+                    edit self.Inst(p, p.Funcs[f].Code[i]);
+                } else {
+                    edit self.Watched(p, p.Funcs[f].Code[i]);
+                }
             }
         }
         var k = 0;
@@ -1309,6 +1361,7 @@ extend Gen {
         let g = p.Funcs[f];
         let at = (edit self.FrameOf(p, f)).at;
         edit self.a.Move(asm.Rbx, asm.Rdi);
+        edit self.Still0();
         if g.Result < 0 {
             self.given = edit self.Room(8);
             edit self.a.Store(8, Near(asm.Rbp, self.given), asm.Rsi);
@@ -1333,9 +1386,27 @@ extend Gen {
                 _ => {}
             }
         }
+        for x in self.hooks.Into.Entries() {
+            edit self.a.AluK(asm.Cmp, 4, Rm.Reg(accumulator), -2 - x.Key);
+            edit self.a.JumpIf(asm.Same, self.labels[x.Value]);
+        }
         edit self.a.Set(accumulator, 0);
         edit self.Leave();
         edit self.a.Here(first);
+        if self.hooks.Enters and g.Result >= 0 {
+            // Empieza ahora: si ya hay otra, se empieza en esa.
+            let past = edit self.a.Label();
+            edit self.a.AluK(asm.Cmp, 8, Rm.At(self.SlotAt(0)), 0);
+            edit self.a.JumpIf(asm.Same, past);
+            var all: List<I64> = [];
+            for l in 0..<g.Params {
+                edit all.Push(l);
+            }
+            edit all.Push(g.Result);
+            let z = edit self.Listed(all);
+            edit self.Ways(-1, z);
+            edit self.a.Here(past);
+        }
     }
     // Apunta desde dónde se llamó a esta, que es de la biblioteca.
     fn Outside(self: edit) {
@@ -1438,6 +1509,21 @@ extend Gen {
                 },
                 _ => {}
             }
+        }
+        // Lo que se da a quien siga por aquí tiene que estar en algún sitio.
+        for x in self.hooks.Heads.Entries() {
+            calls[x.Key] = 2;
+            for l in x.Value.Given {
+                kinds[l] = 0;
+            }
+        }
+        for x in self.hooks.Calls.Entries() {
+            for g in x.Value.Given {
+                kinds[g.Local] = 0;
+            }
+        }
+        if self.hooks.Result >= 0 {
+            kinds[self.hooks.Result] = 0;
         }
         var wanted: List<Bool> = [];
         for l in 0..<n {
@@ -1705,6 +1791,10 @@ extend Gen {
                 let m = edit self.Lettered(t.text);
                 edit self.a.Lea(asm.Rsi, m);
                 edit self.Dies("nx_fail");
+            },
+            // Lo que se sustituye por otra función.
+            20 => {
+                edit self.a.Do(0, 255, 4, 4, Rm.At(self.SlotAt(0)));
             },
             // Un índice.
             1 => {
@@ -4620,7 +4710,7 @@ extend Gen {
         return out;
     }
     // Las rutas de los archivos, que se dicen al fallar.
-    fn Files(self: edit, p: view Program) {
+    fn Files(self: edit, p: view Program, name: view String) {
         var all: List<I64> = [];
         for f in p.Files {
             edit all.Push(edit self.Letters(f.Name));
@@ -4629,7 +4719,7 @@ extend Gen {
         for i in 0..<all.Len() {
             edit self.fixes.Push(Fix(at + i * 8, self.base, all[i]));
         }
-        let id = edit self.Outer("nx_files");
+        let id = edit self.Outer(name);
         self.starts[id] = InData + at;
     }
     // Los archivos que van dentro: nombre, datos con su tamaño delante, y así hasta un nulo.
@@ -4844,6 +4934,9 @@ extend Gen {
         let there = Near(asm.Rbp, -size);
         let words = Near(asm.Rbp, -size - 24);
         edit self.a.AluK(asm.Sub, 8, Rm.Reg(asm.Rsp), Up(size + 24, 16));
+        if not self.guide.IsEmpty() {
+            edit self.Reaches("nx_hot_start");
+        }
         let memory = InMemory(p, t, self.shapes);
         if memory {
             edit self.a.Lea(asm.Rdi, there);
@@ -4930,5 +5023,291 @@ fn Lay(to: edit Blob, at: view I64, one: view Blob) {
     }
     for i in 0..<one.bytes.Len() {
         to.bytes[at + i] = one.bytes[i];
+    }
+}
+
+// ---- Lo que se puede cambiar en marcha ----
+const each: I64 = comptime 24;
+
+extend Gen {
+    // La parte `k` del sitio de esta función: por cuál se sigue, cómo y con qué tabla.
+    fn SlotAt(self: view, k: view I64) -> Mem {
+        return Mem(0, -1, 1, self.hooks.Slot * each + k, self.slots);
+    }
+    // Aún no se ha leído, escrito ni esperado.
+    fn Still0(self: edit) {
+        if not self.hooks.Heads.IsEmpty() {
+            self.did = edit self.Room(8);
+            edit self.a.StoreK(8, Near(asm.Rbp, self.did), 0);
+        }
+    }
+    // Una lista de dónde está cada uno de esos locales, acabada en cero. Da dónde queda.
+    fn Listed(self: edit, all: view List<I64>) -> Mem {
+        let z = Near(asm.Rbp, edit self.Room(all.Len() * 8 + 8));
+        for i in 0..<all.Len() {
+            let m = self.Slot(all[i]);
+            if self.hooks.Lent.Has(all[i]) {
+                edit self.a.Load(accumulator, 8, false, m);
+            } else {
+                edit self.a.Lea(accumulator, m);
+            }
+            edit self.a.Store(8, Beyond(z, i * 8), accumulator);
+        }
+        edit self.a.StoreK(8, Beyond(z, all.Len() * 8), 0);
+        return z;
+    }
+    // Pregunta por dónde se sigue desde el sitio `h`. Con marco propio, si se sigue en otra, ya no vuelve; sin él, lo deja en rax.
+    fn Ways(self: edit, h: view I64, z: view Mem) {
+        edit self.a.Set(asm.Rdi, h);
+        edit self.a.Lea(asm.Rsi, z);
+        if self.framed {
+            edit self.a.Move(third, asm.Rbx);
+        } else {
+            edit self.a.Set(third, 0);
+        }
+        edit self.a.Lea(second, self.SlotAt(0));
+        edit self.a.Do(0, 255, 4, 2, Rm.At(self.SlotAt(8)));
+        if self.framed {
+            let past = edit self.a.Label();
+            edit self.a.Test(8, accumulator, accumulator);
+            edit self.a.JumpIf(asm.Same, past);
+            edit self.Reruns();
+            edit self.a.Here(past);
+        }
+    }
+    // El trabajo lleva ya a otra función: se sigue en ella.
+    fn Reruns(self: edit) {
+        edit self.a.Move(asm.Rdi, asm.Rbx);
+        edit self.a.Do(0, 255, 4, 2, Rm.At(Near(asm.Rbx, 0)));
+        edit self.Leave();
+    }
+    // Sigue en la que hay en rax, con lo de `z`, y acaba con lo que dé ella.
+    fn GoOn(self: edit, p: view Program, z: view Mem) {
+        if self.hooks.Copied {
+            // Lo deja donde lo iba a dejar esta: la referencia que va detrás de los locales.
+            edit self.a.Lea(asm.Rdi, z);
+            edit self.a.Load(asm.Rsi, 8, false, self.Slot(self.hooks.Result));
+            edit self.a.Do(0, 255, 4, 2, Rm.Reg(accumulator));
+            edit self.a.Set(accumulator, 0);
+            edit self.Leave();
+            return;
+        }
+        let t = p.Funcs[self.f].Ret;
+        edit self.a.Lea(asm.Rdi, z);
+        if self.hidden != 0 {
+            edit self.a.Load(asm.Rsi, 8, false, Near(asm.Rbp, self.hidden));
+            edit self.a.Do(0, 255, 4, 2, Rm.Reg(accumulator));
+            edit self.a.Load(accumulator, 8, false, Near(asm.Rbp, self.hidden));
+            edit self.Leave();
+            return;
+        }
+        let at = Near(asm.Rbp, edit self.Room(16));
+        edit self.a.Lea(asm.Rsi, at);
+        edit self.a.Do(0, 255, 4, 2, Rm.Reg(accumulator));
+        if IsFloat(p, t) {
+            edit self.a.LoadF(0, IsWide(p, t), at);
+        } else if (KindOf(p, t)).IsSome() {
+            edit self.a.Load(accumulator, self.shapes.All[t].Size, IsSigned(p, t), at);
+        } else {
+            let classes = Classes(p, t);
+            var ints = 0;
+            var reals = 0;
+            for k in 0..<classes.Len() {
+                if classes[k] == 0 {
+                    edit self.a.Load(if ints == 0 then accumulator else third, 8, false, Beyond(at, k * 8));
+                    ints += 1;
+                } else {
+                    edit self.a.LoadF(reals, true, Beyond(at, k * 8));
+                    reals += 1;
+                }
+            }
+        }
+        edit self.Leave();
+    }
+    // Una instrucción, y lo que se mira antes y después.
+    fn Watched(self: edit, p: view Program, x: view Inst) {
+        let i = self.pc;
+        match self.hooks.Heads.Get(i) {
+            Some(h) => {
+                let past = edit self.a.Label();
+                let did = Near(asm.Rbp, self.did);
+                edit self.a.AluK(asm.Cmp, 1, Rm.At(did), 0);
+                edit self.a.JumpIf(asm.Same, past);
+                edit self.a.StoreK(8, did, 0);
+                edit self.a.AluK(asm.Cmp, 8, Rm.At(self.SlotAt(8)), 0);
+                edit self.a.JumpIf(asm.Same, past);
+                let z = edit self.Listed(h.Given);
+                edit self.Ways(h.At, z);
+                if not self.framed {
+                    edit self.a.Test(8, accumulator, accumulator);
+                    edit self.a.JumpIf(asm.Same, past);
+                    edit self.GoOn(p, z);
+                }
+                edit self.a.Here(past);
+            },
+            None => {}
+        }
+        match self.hooks.Calls.Get(i) {
+            Some(w) => {
+                edit self.Meanwhile(p, x, After(w.At), w.Given);
+            },
+            None => {
+                edit self.Inst(p, x);
+            }
+        }
+        if self.hooks.Does.Has(i) {
+            edit self.a.StoreK(1, Near(asm.Rbp, self.did), 1);
+        }
+    }
+    // Una llamada que puede tardar: mientras dura, está apuntado qué hay aquí (`nx_hot_call`), y al volver se mira si ha cambiado.
+    fn Meanwhile(self: edit, p: view Program, x: view Inst, h: view I64, given: view List<Given>) {
+        let g = p.Funcs[self.f];
+        let q = Near(asm.Rbp, edit self.Room(56));
+        let whole = not self.framed or g.Result >= 0;
+        var z = Near(0, 0);
+        var into = -1;
+        if not self.framed {
+            var all: List<I64> = [];
+            for x in given {
+                if x.Role == Role.Into {
+                    into = x.Local;
+                } else {
+                    edit all.Push(x.Local);
+                }
+            }
+            z = edit self.Listed(all);
+        }
+        let calls = edit self.Own("nx_hot_calls");
+        edit self.a.Load(accumulator, 8, false, calls);
+        edit self.a.Store(8, q, accumulator);
+        if whole {
+            edit self.a.Lea(accumulator, self.SlotAt(0));
+            edit self.a.Store(8, Beyond(q, 8), accumulator);
+            if self.framed {
+                edit self.a.Store(8, Beyond(q, 16), asm.Rbx);
+            } else {
+                edit self.a.Lea(accumulator, z);
+                edit self.a.Store(8, Beyond(q, 16), accumulator);
+            }
+        } else {
+            edit self.a.StoreK(8, Beyond(q, 8), 0);
+            edit self.a.StoreK(8, Beyond(q, 16), 0);
+        }
+        edit self.a.StoreK(8, Beyond(q, 24), 0);
+        edit self.a.StoreK(4, Beyond(q, 48), if whole then h else 0);
+        edit self.a.Lea(accumulator, q);
+        edit self.a.Store(8, calls, accumulator);
+        edit self.Inst(p, x);
+        edit self.a.Load(accumulator, 8, false, q);
+        edit self.a.Store(8, calls, accumulator);
+        if not whole {
+            return;
+        }
+        let past = edit self.a.Label();
+        edit self.a.AluK(asm.Cmp, 8, Rm.At(Beyond(q, 24)), 0);
+        edit self.a.JumpIf(asm.Same, past);
+        if self.framed {
+            edit self.Reruns();
+        } else {
+            // Con un 1, solo ha cambiado a dónde apuntan los locales, y ya está hecho.
+            edit self.a.AluK(asm.Cmp, 8, Rm.At(Beyond(q, 24)), 1);
+            edit self.a.JumpIf(asm.Same, past);
+            if into >= 0 {
+                let none = edit self.a.Label();
+                let size = if g.Locals[into].IsRef then 8 else self.shapes.All[g.Locals[into].Type].Size;
+                edit self.a.AluK(asm.Cmp, 8, Rm.At(Beyond(q, 40)), 0);
+                edit self.a.JumpIf(asm.Same, none);
+                var from = self.Slot(into);
+                if self.hooks.Lent.Has(into) {
+                    edit self.a.Load(third, 8, false, from);
+                    from = Near(third, 0);
+                }
+                edit self.a.Load(second, 8, false, Beyond(q, 40));
+                edit self.Bytes(Near(second, 0), from, if self.hooks.Lent.Has(into) then self.shapes.All[g.Locals[into].Type].Size else size);
+                edit self.a.Here(none);
+            }
+            edit self.a.Load(accumulator, 8, false, Beyond(q, 24));
+            edit self.GoOn(p, z);
+        }
+        edit self.a.Here(past);
+    }
+    // Los sitios del programa, y con qué nombre se encuentra lo que hace falta para cambiarlo.
+    fn Guided(self: edit, p: view Program, x: view Guide) {
+        self.guide = x.Hooks;
+        self.slots = edit self.Outer("nx_slots");
+        self.starts[self.slots] = InBlank;
+        self.blank = x.Plan.Slots.Len() * each + each;
+        var all: List<Word> = [];
+        var runs: List<Word> = [];
+        for i in 0..<x.Plan.Slots.Len() {
+            let f = x.Plan.Slots[i];
+            edit all.Push(Word.Beyond(self.slots, i * each));
+            if p.Funcs[f].Result >= 0 {
+                edit runs.Append([Word.N4(i), Word.Symbol(f), Word.Symbol(edit self.Made(closer, f))]);
+            }
+        }
+        edit all.Push(Word.N8(0));
+        edit runs.Append([Word.N4(0), Word.N8(0), Word.N8(0)]);
+        edit self.Known("nx_hot_all", all);
+        edit self.Known("nx_hot_mine", runs);
+        // Lo pone quien enlaza, cuando sabe dónde queda todo.
+        edit self.Known("nx_hot_stamp", [Word.N8(0)]);
+        let id = edit self.Letters(x.Id);
+        self.starts[edit self.Outer("nx_hot_id")] = InData + id;
+    }
+    // Escribe eso en los datos. Da dónde.
+    pub fn Lay(self: edit, all: view List<Word>) -> I64 with no_io {
+        var fixed: List<Word> = [];
+        for w in all {
+            // Los textos van antes, para que lo demás quede seguido.
+            edit fixed.Push(match w {
+                Word.Text(s) => {
+                    value: Word.There(edit self.Letters(s));
+                },
+                _ => {
+                    value: w;
+                }
+            });
+        }
+        let at = edit self.Zone(8, 0);
+        for w in fixed {
+            match w {
+                Word.N1(n) => {
+                    edit self.data.Push(n.WrappingU8());
+                },
+                Word.N4(n) => {
+                    let q = edit self.Zone(4, 4);
+                    edit self.Poke(q, n, 4);
+                },
+                Word.N8(n) => {
+                    let q = edit self.Zone(8, 8);
+                    edit self.Poke(q, n, 8);
+                },
+                Word.There(to) => {
+                    let q = edit self.Zone(8, 8);
+                    if to >= 0 {
+                        edit self.fixes.Push(Fix(q, self.base, to));
+                    }
+                },
+                Word.Symbol(s) => {
+                    let q = edit self.Zone(8, 8);
+                    if s >= 0 {
+                        edit self.fixes.Push(Fix(q, s, 0));
+                    }
+                },
+                Word.Beyond(s, more) => {
+                    let q = edit self.Zone(8, 8);
+                    edit self.fixes.Push(Fix(q, s, more));
+                },
+                Word.Text(_) => {}
+            }
+        }
+        return at;
+    }
+    // Lo mismo, con ese nombre.
+    fn Known(self: edit, name: view String, all: view List<Word>) {
+        let at = edit self.Lay(all);
+        let id = edit self.Outer(name);
+        self.starts[id] = InData + at;
     }
 }

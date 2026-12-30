@@ -1,0 +1,398 @@
+// Lo que cambia en el código de un programa que se puede cambiar en marcha, para el generador propio: dónde se mira en cada función (`cgen/hot.n` lo
+// decide), con los números que tienen ahora las instrucciones y los locales, y las copias que siguen a mitad de otra.
+//
+// Una copia trabaja con los locales de la que deja, donde estén. En C son punteros; aquí, se reescribe su IR: cada local de fuera pasa a ser una
+// referencia, y así el resto del generador no sabe nada de esto.
+use package.cgen.hot.{Copy, Head, Given, Plan, Role, Wait};
+use package.glue.Basics;
+use package.glue;
+use package.hot;
+use package.ir;
+use package.ir.{At, Bin, Func, Inst, Loc, Local, LowOp, Opnd, Place, Program, TyDef, Value};
+use package.vm.inline;
+use std.core;
+
+// Lo que hay que hacer en una función. `Slot`: cuál es su sitio, o -1. Los números de instrucción y de local son los de ahora, salvo `Head.At` y `Wait.At`,
+// que se quedan como eran porque son los que dicen dónde se está.
+pub struct Hooks {
+    pub Slot: I64;
+    // Al empezar se mira si ya hay otra.
+    pub Enters: Bool;
+    pub Heads: Map<I64, Head>;
+    pub Calls: Map<I64, Wait>;
+    // Tras cuáles se ha leído, escrito o esperado.
+    pub Does: Map<I64, Bool>;
+    // Es una copia: recibe dónde están los locales y dónde dejar el resultado.
+    pub Copied: Bool;
+    // Los que son de otra, y aquí solo se sabe dónde están.
+    pub Lent: Map<I64, Bool>;
+    // Por dónde se puede entrar, y en qué instrucción está cada entrada, si tiene su propio marco.
+    pub Into: Map<I64, I64>;
+    // La referencia a donde se deja lo que da, o -1.
+    pub Result: I64;
+    // Cuántos locales tenía. Los de detrás no los conoce nadie más.
+    pub Count: I64;
+    // De una con marco: dónde está cada uno que viene de fuera.
+    pub Spots: List<Spot>;
+}
+
+// Un local que viene de fuera. `At`: cuál es en el marco; `From`, en qué puesto se da; `Ref`: si ya era una referencia; `Own`: el suyo, o -1.
+pub struct Spot {
+    pub At: I64;
+    pub From: I64;
+    pub Ref: Bool;
+    pub Own: I64;
+}
+
+pub struct Guide {
+    pub Plan: Plan;
+    pub Hooks: List<Hooks>;
+    // Con qué nombre se encuentra lo que hace falta para cambiarlo.
+    pub Id: String;
+}
+
+pub fn NoHooks() -> Hooks with no_io {
+    return Hooks(-1, false, NewMap(), NewMap(), NewMap(), false, NewMap(), NewMap(), -1, 0, []);
+}
+
+// Pega lo pequeño, sin tocar lo que se mira, y prepara cada función. `p` queda como lo escribirá el generador.
+pub fn Prepared(p: edit Program, plan: move Plan, copies: view Map<I64, Copy>, id: view String) -> Guide with no_io {
+    var sealed = core.FillList(false, p.Funcs.Len());
+    for f in 0..<p.Funcs.Len() {
+        sealed[f] = plan.Looks(f) or plan.Long(f) or copies.Has(f);
+    }
+    let starts = inline.Pasted(edit p, sealed);
+    let b = Common(edit p);
+    var all: List<Hooks> = [];
+    for f in 0..<p.Funcs.Len() {
+        var h = NoHooks();
+        h.Slot = plan.Slot(f);
+        h.Count = p.Funcs[f].Locals.Len();
+        h.Enters = plan.Looks(f) and not copies.Has(f);
+        for x in plan.Heads[f] {
+            edit h.Heads.Set(starts[f][x.At], x);
+        }
+        for x in plan.Calls[f] {
+            edit h.Calls.Set(starts[f][x.At], x);
+        }
+        if not plan.Heads[f].IsEmpty() {
+            for i in 0..<starts[f].Len() - 1 {
+                if plan.Does(f, i) {
+                    edit h.Does.Set(starts[f][i], true);
+                }
+            }
+        }
+        match copies.Get(f) {
+            Some(c) => {
+                h = Lend(edit p, b, f, c, move h, starts[f]);
+            },
+            None => {}
+        }
+        edit all.Push(move h);
+    }
+    return Guide(move plan, move all, id);
+}
+
+// Los tipos que hacen falta para las copias, aunque el programa no los use.
+fn Common(p: edit Program) -> Basics {
+    let b = glue.BasicsOf(p);
+    var out = b;
+    if b.Unit < 0 {
+        out.Unit = p.Types.Len();
+        edit p.Types.Push(TyDef.Unit);
+    }
+    if b.Bool < 0 {
+        out.Bool = p.Types.Len();
+        edit p.Types.Push(TyDef.Bool);
+    }
+    if b.Int < 0 {
+        out.Int = p.Types.Len();
+        edit p.Types.Push(TyDef.Int(ir.IntKind.I64));
+    }
+    return out;
+}
+
+struct Lender {
+    locals: List<Local>;
+    code: List<Inst>;
+    locs: List<Loc>;
+    loc: Loc;
+    b: Basics;
+}
+
+extend Lender {
+    fn Do(self: edit, x: move Inst) {
+        edit self.code.Push(move x);
+        edit self.locs.Push(self.loc);
+    }
+    fn New(self: edit, t: view I64, ref: view Bool) -> I64 {
+        edit self.locals.Push(Local(t, ref, None));
+        return self.locals.Len() - 1;
+    }
+    // La palabra que hay en `from + k * 8`, que son un local y un número.
+    fn Word(self: edit, from: view I64, k: view I64) -> I64 {
+        let at = edit self.New(self.b.Int, false);
+        edit self.Do(Inst.Bin(at, Bin.WrapAdd, Opnd.Local(from), Number(k * 8), self.b.Int));
+        let there = edit self.New(self.b.Int, true);
+        edit self.Do(Inst.Low(there, LowOp.Point, [], [Opnd.Local(at)]));
+        let out = edit self.New(self.b.Int, false);
+        edit self.Do(Inst.Copy(out, At(there)));
+        return out;
+    }
+    // El local `l`, que es una referencia, apunta ahí; o a lo que apunta lo que hay ahí, si ya lo era.
+    fn Point(self: edit, l: view I64, at: view I64, ref: view Bool) {
+        let there = if ref then edit self.Word(at, 0) else at;
+        edit self.Do(Inst.Low(l, LowOp.Point, [], [Opnd.Local(there)]));
+    }
+    // Un salto que se completa al saber a dónde.
+    fn Unless(self: edit, l: view I64) -> I64 {
+        let h = self.code.Len();
+        edit self.Do(Inst.Br(Opnd.Local(l), h + 1, -1));
+        return h;
+    }
+    fn Land(self: edit, h: view I64) {
+        let here = self.code.Len();
+        self.code[h] = match self.code[h] {
+            Inst.Br(o, a, _) => {
+                value: Inst.Br(o, a, here);
+            },
+            _ => {
+                value: Inst.Jump(here);
+            }
+        };
+    }
+}
+
+fn Number(n: view I64) -> Opnd {
+    return Opnd.Const(Value.Int(ir.Whole(n)));
+}
+
+// La copia `f`, con sus locales de fuera como referencias. Sin marco propio, recibe `z`, dónde está cada uno, y dónde dejar lo que da.
+fn Lend(p: edit Program, b: view Basics, f: view I64, c: view Copy, given: move Hooks, starts: view List<I64>) -> Hooks {
+    var h = given;
+    let g = p.Funcs[f];
+    let n = g.Locals.Len();
+    let framed = g.Item >= 0;
+    let by = if framed then 0 else 2;
+    var w = Lender([], [], [], if g.Locs.IsEmpty() then Loc(0, 0, 0) else g.Locs[0], b);
+    if not framed {
+        edit w.locals.Push(Local(b.Int, false, None));
+        edit w.locals.Push(Local(b.Int, false, None));
+    }
+    // Los que pegar funciones añadió detrás no son de nadie más.
+    var lent = core.FillList(false, n);
+    var to: List<I64> = [];
+    for l in 0..<n {
+        let mine = l >= h.Count or not c.Lends(l);
+        lent[l] = not mine and not g.Locals[l].IsRef;
+        edit w.locals.Push(Local(g.Locals[l].Type, g.Locals[l].IsRef or lent[l], g.Locals[l].Name));
+        edit to.Push(l + by);
+        if lent[l] {
+            edit h.Lent.Set(l + by, true);
+        }
+    }
+    let result = if framed then -1 else edit w.New(g.Ret, true);
+    var spots: List<Spot> = [];
+    // En cuál de los locales de fuera se mira, y el propio de cada uno por si no se da.
+    let all = c.Into.IsSome();
+    var z = 0;
+    if not framed and all {
+        // El que se da es el de quien ha cambiado los valores, y está en el primero.
+        z = edit w.Word(0, 0);
+    }
+    for l in 0..<h.Count {
+        if not c.Lends(l) {
+            continue;
+        }
+        let from = if all then l else c.Where(l);
+        let ref = g.Locals[l].IsRef;
+        let own = if all and not ref then edit w.New(g.Locals[l].Type, false) else -1;
+        if framed {
+            edit spots.Push(Spot(l, from, ref, own));
+            continue;
+        }
+        let at = edit w.Word(z, from);
+        if not all {
+            edit w.Point(l + by, at, ref);
+            continue;
+        }
+        let some = edit w.New(b.Bool, false);
+        edit w.Do(Inst.Bin(some, Bin.Ne, Opnd.Local(at), Number(0), b.Int));
+        let no = edit w.Unless(some);
+        edit w.Point(l + by, at, ref);
+        let past = w.code.Len();
+        edit w.Do(Inst.Jump(-1));
+        edit w.Land(no);
+        if ref {
+            edit w.Do(Inst.Low(l + by, LowOp.Point, [], [Number(0)]));
+        } else {
+            edit w.Do(Inst.Ref(l + by, At(own)));
+        }
+        edit w.Land(past);
+    }
+    // Las entradas: cuál, detrás de los locales. Los saltos se completan cuando se sabe dónde queda cada una.
+    var entries: List<I64> = [];
+    if not framed {
+        if c.Apart {
+            let there = edit w.Word(z, h.Count);
+            edit w.Do(Inst.Low(result, LowOp.Point, [], [Opnd.Local(there)]));
+        } else {
+            edit w.Do(Inst.Low(result, LowOp.Point, [], [Opnd.Local(1)]));
+        }
+        if all {
+            let which = edit w.Word(z, h.Count + 1);
+            for x in c.Into.Or([]) {
+                let is = edit w.New(b.Bool, false);
+                edit w.Do(Inst.Bin(is, Bin.Eq, Opnd.Local(which), Number(x), b.Int));
+                edit entries.Push(w.code.Len());
+                edit w.Do(Inst.Br(Opnd.Local(is), -1, w.code.Len() + 1));
+            }
+        }
+    }
+    // El cuerpo.
+    var there: List<I64> = [];
+    var jumps: List<I64> = [];
+    let none = core.FillList<Option<Place>>(None, n);
+    for i in 0..<g.Code.Len() {
+        let x = g.Code[i];
+        edit there.Push(w.code.Len());
+        w.loc = g.Locs[i];
+        var values = core.FillList<Option<Opnd>>(None, n);
+        for o in inline.Operands(x) {
+            match o {
+                Opnd.Local(l) => {
+                    if lent[l] and values[l].IsNone() {
+                        let t = edit w.New(g.Locals[l].Type, false);
+                        edit w.Do(if p.NeedsDrop(g.Locals[l].Type) then Inst.Take(t, At(l + by)) else Inst.Copy(t, At(l + by)));
+                        values[l] = Some(Opnd.Local(t));
+                    }
+                },
+                _ => {}
+            }
+        }
+        var names = to;
+        var places = none;
+        for l in 0..<n {
+            if lent[l] {
+                places[l] = Some(At(l + by));
+            }
+        }
+        let d = x.Dst();
+        let apart = d >= 0 and lent[d];
+        if apart {
+            names[d] = edit w.New(g.Locals[d].Type, false);
+        }
+        var r = hot.NewSplice(names, places, values);
+        let main = w.code.Len();
+        match x {
+            Inst.Ret(o) => {
+                if framed {
+                    edit w.Do(edit r.Inst(x));
+                } else {
+                    match edit r.Inst(x) {
+                        Inst.Ret(v) => {
+                            if g.Ret != b.Unit {
+                                edit w.Do(Inst.Store(At(result), v));
+                            }
+                        },
+                        _ => {}
+                    }
+                    edit w.Do(Inst.Ret(Opnd.Const(Value.Unit)));
+                }
+            },
+            Inst.Jump(_) or Inst.Br(_, _, _) => {
+                edit jumps.Push(w.code.Len());
+                edit w.Do(edit r.Inst(x));
+            },
+            _ => {
+                edit w.Do(edit r.Inst(x));
+            }
+        }
+        if apart {
+            edit w.Do(Inst.Store(At(d + by), Opnd.Local(names[d])));
+        }
+        // Lo que se mira en una llamada va con la llamada, y no con lo que se prepara para ella.
+        match edit h.Calls.Remove(i) {
+            Some(c) => {
+                edit h.Calls.Set(-main - 1, Wait(c.At, Shifted(c.Given, by, if apart then names[d] else -1)));
+            },
+            None => {}
+        }
+        match edit h.Does.Remove(i) {
+            Some(_) => {
+                edit h.Does.Set(-main - 1, true);
+            },
+            None => {}
+        }
+    }
+    edit there.Push(w.code.Len());
+    for j in jumps {
+        w.code[j] = match w.code[j] {
+            Inst.Jump(a) => {
+                value: Inst.Jump(there[a]);
+            },
+            Inst.Br(o, a, b) => {
+                value: Inst.Br(o, there[a], there[b]);
+            },
+            x => {
+                value: x;
+            }
+        };
+    }
+    let into = c.Into.Or([]);
+    for k in 0..<into.Len() {
+        let at = there[starts[into[k]]];
+        if framed {
+            edit h.Into.Set(into[k], at);
+            continue;
+        }
+        w.code[entries[k]] = match w.code[entries[k]] {
+            Inst.Br(o, _, b) => {
+                value: Inst.Br(o, at, b);
+            },
+            x => {
+                value: x;
+            }
+        };
+    }
+    h.Calls = Turned(move h.Calls);
+    h.Does = Turned(move h.Does);
+    var heads: Map<I64, Head> = NewMap();
+    for x in h.Heads.Entries() {
+        var mine: List<I64> = [];
+        for l in x.Value.Given {
+            edit mine.Push(l + by);
+        }
+        edit heads.Set(there[x.Key], Head(x.Value.At, move mine));
+    }
+    h.Heads = move heads;
+    h.Copied = true;
+    h.Result = result;
+    h.Spots = move spots;
+    p.Funcs[f] = Func(g.Name, if framed then g.Params else 2, if framed then g.Ret else b.Unit, move w.locals, move w.code, move w.locs, g.Item, g.Result, g.Closer);
+    return move h;
+}
+
+// `into`: dónde deja ahora lo que da, si no es en el de siempre.
+fn Shifted(all: view List<Given>, by: view I64, into: view I64) -> List<Given> {
+    var out: List<Given> = [];
+    for x in all {
+        edit out.Push(Given(if x.Role == Role.Into and into >= 0 then into else x.Local + by, x.Role, x.There));
+    }
+    return out;
+}
+
+// Mientras se cambian los números, los nuevos van en negativo.
+fn Turned<T>(m: move Map<I64, T>) -> Map<I64, T> {
+    var from = move m;
+    var out: Map<I64, T> = NewMap();
+    for k in from.Keys() {
+        match edit from.Remove(k) {
+            Some(move x) => {
+                edit out.Set(-k - 1, move x);
+            },
+            None => {}
+        }
+    }
+    return move out;
+}

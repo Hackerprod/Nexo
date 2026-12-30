@@ -25,19 +25,34 @@ struct Known {
 struct Inliner {
     known: List<Known>;
     done: List<Bool>;
+    // De cada función, dónde queda cada una de sus instrucciones de antes, y detrás del final.
+    starts: List<List<I64>>;
 }
 
 pub fn Inlined(p: move Program) -> Program with no_io {
     var p = move p;
-    var made = Inliner([], []);
-    for _ in p.Funcs {
-        edit made.known.Push(Known(0, [], [], [], false, -1));
+    Drop(Pasted(edit p, []));
+    return move p;
+}
+
+// Lo mismo, sin pegar las de `sealed`, que alguien tiene que poder encontrar. Da dónde ha quedado cada instrucción de cada función.
+pub fn Pasted(p: edit Program, sealed: view List<Bool>) -> List<List<I64>> with no_io {
+    var made = Inliner([], [], []);
+    for f in 0..<p.Funcs.Len() {
+        edit made.known.Push(Known(if f < sealed.Len() and sealed[f] then 2 else 0, [], [], [], false, -1));
         edit made.done.Push(false);
+        var same: List<I64> = [];
+        if not sealed.IsEmpty() {
+            for i in 0..=p.Funcs[f].Code.Len() {
+                edit same.Push(i);
+            }
+        }
+        edit made.starts.Push(move same);
     }
     for f in 0..<p.Funcs.Len() {
         edit made.Into(edit p, f);
     }
-    return move p;
+    return move made.starts;
 }
 
 fn Library(p: view Program, l: view Loc) -> Bool {
@@ -201,6 +216,7 @@ extend Inliner {
         p.Funcs[f].Code = move code;
         p.Funcs[f].Locs = move locs;
         p.Funcs[f].Locals = move locals;
+        self.starts[f] = move starts;
     }
 }
 
@@ -238,7 +254,7 @@ fn Count(x: view Inst, l: view I64, places: edit I64, values: edit I64) {
     }
 }
 
-fn Operands(x: view Inst) -> List<Opnd> {
+pub fn Operands(x: view Inst) -> List<Opnd> with no_io {
     var out: List<Opnd> = [];
     match x {
         Inst.Store(p, o) or Inst.Push(p, o) or Inst.Room(_, p, o) => {

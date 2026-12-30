@@ -35,7 +35,7 @@ use std.time;
 
 const from: String = comptime "/* De `std/`: lo escribe `nexo interno externas` */\n";
 const to: String = comptime "/* Hasta aquí */\n";
-const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | runtime [--check] [CARPETA] | inventario [--check] | renombrar PROGRAMA… | nombres PROGRAMA SEMILLA VECES CARPETA | c PROGRAMA | propio PROGRAMA SALIDA | auditado PROGRAMA EXE | azar SEMILLA [EXE] | consola | entradas PROGRAMA";
+const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | runtime [--check] [CARPETA] | inventario [--check] | renombrar PROGRAMA… | nombres PROGRAMA SEMILLA VECES CARPETA | c PROGRAMA | propio PROGRAMA SALIDA | resto CLASE | auditado PROGRAMA EXE | azar SEMILLA [EXE] | consola | entradas PROGRAMA";
 
 pub fn Order(args: view List<String>) -> I64 with unrestricted {
     if args.IsEmpty() {
@@ -131,6 +131,11 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                     return 1;
                 }
             }
+        },
+        // El runtime ya preparado para compilarse aparte.
+        "resto" => {
+            Print(own.rest.Source((numbers.I64((rest.Get(0)).Or(""))).Or(0)));
+            return 0;
         },
         "auditado" => {
             if rest.Len() != 2 {
