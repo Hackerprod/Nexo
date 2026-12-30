@@ -8,7 +8,7 @@ cd pruebas && nexo run medir.n escala
 ```
 
 Con `completa` detrás hace lo que pide el plan, cien cambios de cada clase y diez compilaciones limpias, y tarda más de
-una hora. El programa es **sintético**: lo escribe `pruebas/escala/corpus.n`, con módulos distintos entre sí, tipos con código
+una hora. El programa es **sintético**: lo escribe `pruebas/generadores/corpus.n`, con módulos distintos entre sí, tipos con código
 derivado, traits y genéricos, préstamos, closures, generadores y errores, y todo lo que declara se ejecuta. Mide capacidad; no
 dice cómo es el día a día con un programa de verdad de ese tamaño, que el plan pide para F6.
 

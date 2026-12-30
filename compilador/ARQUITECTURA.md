@@ -173,7 +173,7 @@ los demás errores. `cgen/python.n` escribe por cada función la de C que la lla
 - **La salida va a `sys.stdout`**, y escribir ahí puede dar paso a otro hilo que entre en el módulo. `nx_out` guarda y repone lo
   que es de la llamada. No se suelta el GIL en ningún otro sitio: el contador de los textos no es atómico.
 - Un valor por defecto, aunque sea un literal, se pide con la función de su constante.
-- El texto de un `Err` lo da una función de la IR (`text_of`), porque puede ser un `Format` del programa.
+- El texto de un `Err` lo da una función de la IR, porque puede ser un `Format` del programa.
 
 ## Formateador
 
@@ -257,8 +257,8 @@ contrato. Una clave desconocida es un error, no se ignora.
 `docs.n` parte del programa comprobado: el comprobador dice qué es público, de dónde viene un `pub use` y de quién es cada
 `extend`. Las firmas y los comentarios se leen del texto con la forma de `nexo fmt`, así que salen igual los escriba quien los
 escriba, y la línea se da en el archivo original. De una dependencia se compila solo ella: su documentación no puede
-depender de que el programa que se está escribiendo compile. `LANGUAGE` son las funciones que no están en `std/`; una prueba
-las compara con `INTRINSICS`.
+depender de que el programa que se está escribiendo compile. `docs.language` son las funciones que no están en `std/`; una prueba
+las compara con `lower.Intrinsics`.
 
 ## Consola
 
