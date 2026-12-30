@@ -1,0 +1,65 @@
+// D07, T07. Un bucle que suma elemento a elemento da lo mismo que uno a uno, también cuando los números rozan el límite, y si uno se sale el programa
+// para en él.
+//> 0 6 297 true
+//> 4294967295 4294967292 true
+//> 1 2 100 true
+//x 101
+//~ fallo: desbordamiento al sumar en d07_desborde_en_un_bucle_largo.n:16:16
+fn Triple(s: view List<U32>, t: edit List<U32>) {
+    for i in 0..<Len(s) {
+        t[i] = s[i] * 3;
+    }
+}
+
+fn Une(a: view List<U32>, b: view List<U32>, t: edit List<U32>) {
+    for i in 0..<Len(a) {
+        t[i] = a[i] + b[i];
+    }
+}
+
+fn Sube(a: edit List<U32>) {
+    for i in 0..<Len(a) {
+        a[i] = a[i] + 1;
+    }
+}
+
+fn Fila(n: view I64, primero: view U32, paso: view U32) -> List<U32> {
+    var out: List<U32> = [];
+    var x = primero;
+    for _ in 0..<n {
+        edit out.Push(x);
+        x = x.WrappingAdd(paso);
+    }
+    return out;
+}
+
+fn Main() {
+    let a = Fila(100, 0, 1);
+    var t = Fila(100, 0, 0);
+    Triple(a, edit t);
+    var bien = true;
+    for i in 0..<100 {
+        bien = bien and t[i] == U32(i) * 3;
+    }
+    Print("{t[0]} {t[2]} {t[99]} {bien}");
+    // Casi en el límite, sin pasarse: lo rápido no lo sabe y lo repite despacio.
+    let alto = Fila(100, 4294967295, 4294967295);
+    let cero = Fila(100, 0, 0);
+    Une(alto, cero, edit t);
+    bien = true;
+    for i in 0..<100 {
+        bien = bien and t[i] == alto[i];
+    }
+    Print("{t[0]} {t[3]} {bien}");
+    // Sobre sí misma.
+    var b = a;
+    Sube(edit b);
+    bien = true;
+    for i in 0..<100 {
+        bien = bien and b[i] == U32(i) + 1;
+    }
+    Print("{b[0]} {b[1]} {b[99]} {bien}");
+    var malo = a;
+    malo[61] = 4294967295;
+    Une(a, malo, edit t);
+}
