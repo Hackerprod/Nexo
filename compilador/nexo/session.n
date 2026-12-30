@@ -86,6 +86,7 @@ pub struct Report {
 }
 
 pub fn NewSession(graph: view List<Package>) -> Session with no_io {
+    Drop(raw.Cut(5));
     return Session([], None, None, None, [], NewMap(), graph);
 }
 
@@ -590,15 +591,35 @@ struct Stop {
 }
 
 // Sigue por `from`, y dice con qué acabó.
-fn Goes(st: edit run.State, whole: view Shared<Whole>, main: view I64, there: view List<I64>, from: view I64) -> Option<Stop> {
+// Antes de mirar cómo ha quedado todo, los demás hilos tienen que haberlo dejado. Cuántos eran.
+fn Broke(text: view String) -> I64 {
+    let others = raw.Halt();
+    if others < 0 {
+        raw.Quit(text, 101);
+    }
+    Drop(raw.Fallen());
+    return others;
+}
+
+fn Goes(st: edit run.State, whole: view Shared<Whole>, main: view I64, there: view List<I64>, from: view I64, end: view I64) -> Option<Stop> {
     let base = run.Ground(edit st, whole.Value.Code.Funcs[main].Size);
     raw.PutI64(base, there[0], quiet);
     raw.PutText(raw.At(base, there[1]), silent);
     match run.Resume(edit st, whole, main, from) {
         Err(e) => {
-            return Some(Stop(e, Some(run.Clear(edit st))));
+            let far = raw.Fallen();
+            let others = Broke(if far.IsEmpty() then e else far);
+            var wreck = run.Clear(edit st);
+            wreck.Torn = wreck.Torn or others > 0 or not far.IsEmpty();
+            return Some(Stop(if far.IsEmpty() then e else far, Some(wreck)));
         },
         Ok(_) => {}
+    }
+    // Un hilo que falló cuando aquí ya no había nada que mirar.
+    let late = raw.Fallen();
+    if not late.IsEmpty() {
+        Broke(late);
+        return Some(Stop(late, Some(run.Wreck(end, true))));
     }
     let code = raw.GetI64(base, there[0]);
     if code != quiet {
@@ -694,7 +715,7 @@ extend Session {
                     raw.Copy(was, base, end);
                     raw.Zero(raw.At(base, mid), end - mid);
                 }
-                match Goes(edit st, whole, ready.main, there, ready.from) {
+                match Goes(edit st, whole, ready.main, there, ready.from, ready.end) {
                     None => {
                         for i in ready.before..<ready.names.Len() {
                             if ready.names[i].Name != "_" {
@@ -820,7 +841,7 @@ extend Session {
                         match whole {
                             Some(w) => {
                                 let there = w.Value.Program.Value.Laid(w.Value.Code.Funcs[r.main].Func);
-                                match Goes(edit st, w, r.main, there, r.end) {
+                                match Goes(edit st, w, r.main, there, r.end, r.end) {
                                     Some(stop) => {
                                         out = stop.text;
                                     },

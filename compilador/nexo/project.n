@@ -69,7 +69,7 @@ fn IsSlash(b: view U8) -> Bool {
     return b == 47 or b == 92 and env.IsWindows();
 }
 
-// Cuánto ocupa el principio de una ruta entera: `/`, y en Windows `D:\` o `\\equipo\carpeta\`. 0 si no lo es.
+// Cuánto ocupa el principio de una ruta entera: `/`, y en Windows `D:\`, `\\equipo\carpeta\` o `\`, que es del disco en que se esté. 0 si no lo es.
 fn Head(p: view String) -> I64 {
     if not env.IsWindows() {
         return if p.StartsWith("/") then 1 else 0;
@@ -77,8 +77,11 @@ fn Head(p: view String) -> I64 {
     if p.ByteLen() > 2 and p.ByteAt(1) == 58 and IsSlash(p.ByteAt(2)) {
         return 3;
     }
-    if p.ByteLen() < 3 or not IsSlash(p.ByteAt(0)) or not IsSlash(p.ByteAt(1)) {
+    if p.IsEmpty() or not IsSlash(p.ByteAt(0)) {
         return 0;
+    }
+    if p.ByteLen() < 3 or not IsSlash(p.ByteAt(1)) {
+        return 1;
     }
     var left = 2;
     for i in 2..<p.ByteLen() {
@@ -90,6 +93,11 @@ fn Head(p: view String) -> I64 {
         }
     }
     return p.ByteLen();
+}
+
+// El disco de una ruta de Windows, `D:`, si lo dice.
+fn Disk(p: view String) -> String {
+    return if Head(p) == 3 and p.ByteAt(1) == 58 then (p.SliceBytes(0, 2)).Or("") else "";
 }
 
 fn Whole(p: view String) -> Bool {
@@ -119,7 +127,7 @@ fn Steps(p: view String) -> List<String> {
 }
 
 pub fn JoinPath(dir: view String, name: view String) -> String with no_io {
-    return if dir.IsEmpty() or Whole(name) then name else if IsSlash(dir.ByteAt(dir.ByteLen() - 1)) then "{dir}{name}" else "{dir}{Slash()}{name}";
+    return if Whole(name) then "{if env.IsWindows() and Head(name) == 1 then Disk(dir) else ""}{name}" else if dir.IsEmpty() then name else if IsSlash(dir.ByteAt(dir.ByteLen() - 1)) then "{dir}{name}" else "{dir}{Slash()}{name}";
 }
 
 // Sin la terminación de su nombre: `a/b.n` es `a/b`.
@@ -171,7 +179,7 @@ pub fn Clean(p: view String) -> String with no_io {
 }
 
 pub fn Absolute(p: view String) -> String with no_block, no_suspend {
-    if Whole(p) {
+    if Whole(p) and not (env.IsWindows() and Head(p) == 1) {
         return Clean(p);
     }
     let here = match env.CurrentDir() {
@@ -588,6 +596,12 @@ fn TestLasRutasSonCortas() {
     }
     for x in [["x/y", "x/z", "../z"], ["", "a/b", "a/b"], ["a/b", "a/b", ""], ["a", "", ".."]] {
         AssertEq(Slashes(Between(x[0], x[1])), x[2]);
+    }
+    if env.IsWindows() {
+        for x in [["D:/a", "/b", "D:/b"], ["", "/b", "/b"], ["D:/a", "b", "D:/a/b"], ["D:/a", "E:/b", "E:/b"]] {
+            AssertEq(Slashes(Clean(JoinPath(x[0], x[1]))), x[2]);
+        }
+        test.Check(Head(Absolute("/b")) == 3, Absolute("/b"));
     }
 }
 

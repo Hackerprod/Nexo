@@ -443,6 +443,11 @@ async fn Labor(whole: move Shared<Whole>, hot: move Option<Hot>, s: view I64) {
     }
 }
 
+fn Works(st: edit State, s: view I64, own: view I64) -> Result<(), String> {
+    Drive(edit st, raw.GetI64(own, 40), own)?;
+    return Forget(edit st, s, st.base + 16);
+}
+
 fn Alone(whole: view Shared<Whole>, hot: view Option<Hot>, s: view I64) -> Result<(), String> {
     var st = NewState(whole, hot);
     let base = st.base;
@@ -453,8 +458,16 @@ fn Alone(whole: view Shared<Whole>, hot: view Option<Hot>, s: view I64) -> Resul
     raw.PutI64(own, 0, -1);
     raw.PutI64(own, 16, base);
     raw.PutI64(own, 32, base + 16);
-    Drive(edit st, raw.GetI64(own, 40), own)?;
-    Forget(edit st, s, base + 16)?;
+    match Works(edit st, s, own) {
+        Ok(_) => {},
+        Err(e) => {
+            if raw.Fell(e, st.base, st.limit - st.base, st.word) {
+                let _ = Clear(edit st);
+                return Ok(());
+            }
+            return Err(e);
+        }
+    }
     if st.hot.IsSome() {
         raw.Sit(0);
     }

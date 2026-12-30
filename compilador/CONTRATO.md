@@ -424,11 +424,11 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 224 funciones externas distintas, en 247 declaraciones.
+Hay 227 funciones externas distintas, en 250 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 131 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 134 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 16 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 54 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
@@ -490,6 +490,8 @@ Hay 224 funciones externas distintas, en 247 declaraciones.
 | `spot_cut` | raw | Memoria | nada más | Atiende a Ctrl+C en la consola interactiva, para el compilador |
 | `spot_drop_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_enter` | raw | Memoria | nada más | Cambia la carpeta en que corre el compilador |
+| `spot_fallen` | raw | Memoria | reserva memoria | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
+| `spot_fell` | raw | Memoria | nada más | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_find` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_free` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_get_f32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -504,6 +506,7 @@ Hay 224 funciones externas distintas, en 247 declaraciones.
 | `spot_get_u8` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_go` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_grow` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_halt` | raw | Memoria | nada más | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_held` | raw | Memoria | nada más | La memoria que ocupa un proceso, para el compilador |
 | `spot_hold` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_hold_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
