@@ -2766,6 +2766,22 @@ extend Gen {
         }
         var how = self.fused;
         self.fused = -1;
+        // Un uno o un cero ya es la respuesta, o su contraria.
+        if (Whole(c.Yes) == Some(1) and Whole(c.No) == Some(0)) or (Whole(c.Yes) == Some(0) and Whole(c.No) == Some(1)) {
+            let same = Whole(c.Yes) == Some(1);
+            let to = self.To(c.Dst);
+            if how < 0 {
+                let r = edit self.Int(p, c.If, accumulator);
+                edit self.a.Move(to, r);
+                if not same {
+                    edit self.a.AluK(asm.Xor, 4, Rm.Reg(to), 1);
+                }
+            } else {
+                edit self.a.SetIf(if same then how else Not(how), to);
+            }
+            edit self.Keep(p, c.Dst, to);
+            return c.End;
+        }
         if how < 0 {
             let r = edit self.Int(p, c.If, accumulator);
             edit self.a.Test(4, r, r);
