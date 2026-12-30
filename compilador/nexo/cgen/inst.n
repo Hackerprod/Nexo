@@ -411,6 +411,10 @@ extend Gen {
     }
     // Expresión: ¿caben `n` elementos más en la lista `s`, que está en una región?
     fn Room(self: edit, p: view Program, t: view I64, s: view String, n: view String) -> String {
+        return "({n}<={s}.f0.c-{s}.f0.n||{edit self.Stretch(p, t, s, n)})";
+    }
+    // Lo mismo, cuando ya se sabe que no caben en lo que tiene.
+    fn Stretch(self: edit, p: view Program, t: view I64, s: view String, n: view String) -> String {
         return "{edit self.Machine("regions", "room")}(NX_ADDR({s}.r),NX_ADDR(&{s}.f0),{n},sizeof({self.Names[Inner(p, Inner(p, t))]}))";
     }
 
@@ -825,7 +829,7 @@ extend Gen {
                 let v = edit self.Val(p, o, e);
                 let after = self.Emptied(p, v);
                 if regional {
-                    return "if(NX_UNLIKELY({s.text}.f0.n=={s.text}.f0.c)&&!{edit self.Room(p, s.Type, s.text, "1")}){edit self.Machine("regions", "full")}({at},NX_ADDR({s.text}.r));{s.text}.f0.p[{s.text}.f0.n++]={v.Text};{after}";
+                    return "if(NX_UNLIKELY({s.text}.f0.n=={s.text}.f0.c)&&!{edit self.Stretch(p, s.Type, s.text, "1")}){edit self.Machine("regions", "full")}({at},NX_ADDR({s.text}.r));{s.text}.f0.p[{s.text}.f0.n++]={v.Text};{after}";
                 }
                 let c = self.Names[e];
                 return "if(NX_UNLIKELY({s.text}.n=={s.text}.c)){{nx_block q={{{s.text}.p,{s.text}.n,{s.text}.c}};{edit self.Machine("lists", "grow")}(NX_ADDR(&q),sizeof({c}));{s.text}.p=({c}*)q.p;{s.text}.c=q.c;}}{s.text}.p[{s.text}.n++]={v.Text};{after}";
