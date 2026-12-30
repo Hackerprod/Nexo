@@ -479,7 +479,13 @@ extend Gen {
                             let said = (edit self.Val(p, v, loops.PlaceType(p, f, q))).Text;
                             edit self.O.Append("const uint32_t zj{g}_{at}=(uint8_t)({said});");
                             if n == 3 {
-                                edit self.O.Append("nx_put4(zj{g},zj{g}_0,zj{g}_1,zj{g}_2,zj{g}_3);");
+                                let joined = "nx_put4(zj{g},zj{g}_0,zj{g}_1,zj{g}_2,zj{g}_3);";
+                                if plan.Fours[g].Woven {
+                                    let loose = "zj{g}[0]=(uint8_t)zj{g}_0;zj{g}[1]=(uint8_t)zj{g}_1;zj{g}[2]=(uint8_t)zj{g}_2;zj{g}[3]=(uint8_t)zj{g}_3;";
+                                    edit self.O.Append("\n#if defined(__GNUC__)&&!defined(__clang__)\n {loose}\n#else\n {joined}\n#endif\n");
+                                } else {
+                                    edit self.O.Append(joined);
+                                }
                             }
                             written = true;
                         }

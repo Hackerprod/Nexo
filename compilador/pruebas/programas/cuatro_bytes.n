@@ -33,6 +33,63 @@ fn Color(src: view Slice<U8>, dst: edit Slice<U8>) {
     }
 }
 
+// Solo cambian de sitio: de dos en dos, de cuatro en cuatro y de ocho en ocho (issue 89).
+fn GrisAlfa(src: view Slice<U8>, dst: edit Slice<U8>) with no_alloc, no_block, no_suspend, no_io {
+    for i in 0..<Len(dst) / 4 {
+        let v = src[2 * i];
+        dst[4 * i] = v;
+        dst[4 * i + 1] = v;
+        dst[4 * i + 2] = v;
+        dst[4 * i + 3] = src[2 * i + 1];
+    }
+}
+
+fn Rojo(src: view Slice<U8>, dst: edit Slice<U8>) {
+    for i in 0..<Len(dst) / 4 {
+        let v = src[4 * i];
+        let a = src[4 * i + 3];
+        dst[4 * i + 3] = a;
+        dst[4 * i] = v;
+        dst[4 * i + 1] = v;
+        dst[4 * i + 2] = v;
+    }
+}
+
+fn Mitad(src: view Slice<U8>, dst: edit Slice<U8>) {
+    for i in 0..<Len(dst) / 4 {
+        let v = src[8 * i + 1];
+        dst[4 * i] = v;
+        dst[4 * i + 1] = src[8 * i + 3];
+        dst[4 * i + 2] = v;
+        dst[4 * i + 3] = src[8 * i + 7];
+    }
+}
+
+// Desde un sitio cualquiera de las dos listas, con una vuelta suelta al final, y sin tocar lo de los lados.
+fn Trenzas() {
+    for n in [0, 1, 3, 4, 5, 16, 17, 33, 255, 257, 300] {
+        var src = core.FillList(U8(0), 5 + 8 * n + 11);
+        for i in 0..<Len(src) {
+            src[i] = (i * 37 + 11).WrappingU8();
+        }
+        var dst = core.FillList(U8(199), 7 + 4 * n + 13);
+        var out: List<I64> = [];
+        GrisAlfa(src[5..<5 + 2 * n], edit dst[7..<7 + 4 * n]);
+        edit out.Push(Suma(dst));
+        for i in 0..<n {
+            AssertEq(dst[7 + 4 * i..<11 + 4 * i], [src[5 + 2 * i], src[5 + 2 * i], src[5 + 2 * i], src[6 + 2 * i]][0..<4]);
+        }
+        Rojo(src[3..<3 + 4 * n], edit dst[7..<7 + 4 * n]);
+        edit out.Push(Suma(dst));
+        Mitad(src[1..<1 + 8 * n], edit dst[7..<7 + 4 * n]);
+        edit out.Push(Suma(dst));
+        for i in 0..<20 {
+            AssertEq(dst[if i < 7 then i else 4 * n + i], U8(199));
+        }
+        Print("{n} {out}");
+    }
+}
+
 // Lee lo que acaba de escribir: no se pueden juntar.
 fn Cadena(dst: edit Slice<U8>) {
     for i in 1..<Len(dst) / 4 {
@@ -121,6 +178,7 @@ fn Main() {
     Rellena(edit p, 2, 4278255873);
     Rellena(edit p, 5, 197121);
     Print("{p.puntos[78..<90]} {p.puntos[230..<240]} {Suma(p.puntos)}");
+    Trenzas();
     // Falla en el segundo byte de la última vuelta, con lo anterior escrito.
     Gris(src, edit dst[33..<300]);
 }
