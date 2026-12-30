@@ -360,6 +360,107 @@ pub fn Take(out: view I64, s: view I64) with unrestricted {
     PutI64(out, buffer, b);
 }
 
+// ---- UTF-8 ----
+
+// Se mira byte a byte sin ningún salto: cada uno da una fila con el estado siguiente de cada estado, de seis en seis bits, y el estado es cuánto
+// desplazarla. Con texto que no es solo inglés, un salto por letra no se acierta casi nunca. 0: está mal, y de ahí no sale; 6: hasta aquí, bien.
+fn Rows() -> List<U64> {
+    // Hasta qué byte, sin él, vale cada fila.
+    let ends = [128, 144, 160, 192, 194, 224, 225, 237, 238, 240, 241, 244, 245, 256];
+    let each: List<U64> = [384, 5067374519672832, 79989776080896, 79178027261952, 0, 768, 1920, 1152, 2304, 1152, 2688, 1536, 3072, 0];
+    var out: List<U64> = [];
+    for i in 0..<ends.Len() {
+        while out.Len() < ends[i] {
+            edit out.Push(each[i]);
+        }
+    }
+    return out;
+}
+
+const rows: List<U64> = comptime Rows();
+
+const highs: U64 = comptime 9259542123273814144;
+
+pub fn Valid(p: view I64, n: view I64) -> Bool with unrestricted {
+    var state: U64 = 6;
+    var at = 0;
+    while true {
+        // Lo normal es que casi todo sea ASCII: de 32 en 32, y luego de ocho en ocho.
+        while n.WrappingSub(at) >= 32 and GetU64(p, at).BitOr(GetU64(p, at.WrappingAdd(8))).BitOr(GetU64(p, at.WrappingAdd(16))).BitOr(GetU64(p, at.WrappingAdd(24))).BitAnd(highs) == 0 {
+            at = at.WrappingAdd(32);
+        }
+        if n.WrappingSub(at) < 32 {
+            while n.WrappingSub(at) >= 8 and GetU64(p, at).BitAnd(highs) == 0 {
+                at = at.WrappingAdd(8);
+            }
+        }
+        if at == n {
+            return true;
+        }
+        // Y aquí, lo que no: hasta que un trozo acabe donde acaba una letra.
+        while true {
+            let end = if n.WrappingSub(at) < 32 then n else at.WrappingAdd(32);
+            while at < end {
+                state = raw.Down(rows[I64(GetU8(p, at))], state.WrappingI64());
+                at = at.WrappingAdd(1);
+            }
+            state = state.BitAnd(63);
+            if state == 0 {
+                return false;
+            }
+            if at == n {
+                return state == 6;
+            }
+            if state == 6 {
+                break;
+            }
+        }
+    }
+}
+
+// Añade esos bytes si son UTF-8. Si no, no toca nada.
+pub fn AddBytes(s: view I64, p: view I64, n: view I64) -> Bool with unrestricted {
+    if n <= short and Length(s) == 0 {
+        // Un campo corto, lo más frecuente: si es ASCII, ya está comprobado y guardado.
+        let a = if n <= 8 then Few(p, n) else GetU64(p, 0);
+        let last = if n <= 8 then U64(0) else GetU64(p, n.WrappingSub(8));
+        let b = if n <= 16 then raw.Down(last, 128.WrappingSub(n.WrappingMul(8))) else GetU64(p, 8);
+        let c = if n <= 16 then U64(0) else raw.Down(last, 192.WrappingSub(n.WrappingMul(8)));
+        if a.BitOr(b).BitOr(c).BitAnd(highs) == 0 {
+            Close(s);
+            Three(s, a, b, c.BitOr(Tag(n)));
+            return true;
+        }
+    }
+    if not Valid(p, n) {
+        return false;
+    }
+    if n > 0 {
+        Add(s, p, n);
+    }
+    return true;
+}
+
+// ¿Empieza ahí una letra, o acaba el texto?
+fn Between(p: view I64, n: view I64, at: view I64) -> Bool {
+    return at == 0 or at == n or (at > 0 and at < n and GetU8(p, at).BitAnd(192) != 128);
+}
+
+// Un trozo, o nada si no empieza y acaba donde una letra.
+pub fn Cut(out: view I64, s: view I64, from: view I64, to: view I64) with unrestricted {
+    let n = Length(s);
+    if from == 0 and to == n {
+        Copy(out, s);
+        return;
+    }
+    let p = Data(s);
+    if from < 0 or to < from or not Between(p, n, from) or not Between(p, n, to) {
+        Three(out, 0, 0, Tag(0));
+        return;
+    }
+    Slice(out, s, from, to.WrappingSub(from));
+}
+
 // ---- Un entero ----
 
 // Sus cifras, que acaban en `end`. Da cuántas son: 20 como mucho.

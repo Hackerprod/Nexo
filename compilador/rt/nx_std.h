@@ -50,19 +50,6 @@ enum {
 
 /* ---- Ayudas ---- */
 
-static inline void nx_sb_scalar(nx_sb *b, uint32_t c) {
-    char s[4];
-    int n;
-    if (c < 0x80) { s[0] = (char)c; n = 1; }
-    else if (c < 0x800) { s[0] = (char)(0xC0 | c >> 6); s[1] = (char)(0x80 | (c & 63)); n = 2; }
-    else if (c < 0x10000) {
-        s[0] = (char)(0xE0 | c >> 12); s[1] = (char)(0x80 | (c >> 6 & 63)); s[2] = (char)(0x80 | (c & 63)); n = 3;
-    } else {
-        s[0] = (char)(0xF0 | c >> 18); s[1] = (char)(0x80 | (c >> 12 & 63));
-        s[2] = (char)(0x80 | (c >> 6 & 63)); s[3] = (char)(0x80 | (c & 63)); n = 4;
-    }
-    nx_sb_put(b, s, n);
-}
 /* Cambia el valor de un parámetro `edit`. */
 static inline void nx_put_str(nx_str *out, nx_str value) {
     nx_str_drop(out);
@@ -90,59 +77,6 @@ static NX_COLD uint64_t nx_veil_first(void) {
 }
 static inline uint64_t nx_hash_veil(void) { uint64_t v = (uint64_t)NX_READ(&nx_veil_now); return v ? v : nx_veil_first(); }
 static inline bool nx_hash_veils(void) { return true; }
-
-/* ---- UTF-8 ---- */
-
-/* Un escalar de texto ya válido; avanza *at. */
-static inline uint32_t nx_scalar(const char *text, int64_t *at) {
-    const unsigned char *p = (const unsigned char *)text + *at;
-    if (p[0] < 0x80) { *at += 1; return p[0]; }
-    if (p[0] < 0xE0) { *at += 2; return (uint32_t)(p[0] & 31) << 6 | (p[1] & 63u); }
-    if (p[0] < 0xF0) { *at += 3; return (uint32_t)(p[0] & 15) << 12 | (uint32_t)(p[1] & 63) << 6 | (p[2] & 63u); }
-    *at += 4;
-    return (uint32_t)(p[0] & 7) << 18 | (uint32_t)(p[1] & 63) << 12 | (uint32_t)(p[2] & 63) << 6 | (p[3] & 63u);
-}
-/* Mira UTF-8 byte a byte sin ningún salto: cada byte da una fila con el estado siguiente de cada estado, de seis en seis bits, y el estado es cuánto
-   desplazarla. Con texto que no es solo inglés, un salto por letra no se acierta casi nunca. 0: está mal, y de ahí no sale; 6: hasta aquí, bien. */
-#define NX_2(x) x, x
-#define NX_4(x) NX_2(x), NX_2(x)
-#define NX_8(x) NX_4(x), NX_4(x)
-#define NX_16(x) NX_8(x), NX_8(x)
-#define NX_32(x) NX_16(x), NX_16(x)
-#define NX_64(x) NX_32(x), NX_32(x)
-static const uint64_t nx_utf8_rows[256] = {
-  NX_64(0x180u),NX_64(0x180u),
-  NX_16(0x1200c012306000u),
-  NX_16(0x48c012306000u),
-  NX_32(0x480312306000u),
-  NX_2(0),
-  NX_16(0x300u),NX_8(0x300u),NX_4(0x300u),NX_2(0x300u),
-  0x780u,
-  NX_8(0x480u),NX_4(0x480u),
-  0x900u,
-  NX_2(0x480u),
-  0xa80u,
-  NX_2(0x600u),0x600u,
-  0xc00u,
-  NX_8(0),NX_2(0),0
-};
-static inline bool nx_utf8_valid(const char *p, int64_t n) {
-    const unsigned char *u = (const unsigned char *)p;
-    uint64_t state = 6, all[4], eight;
-    int64_t at = 0, end;
-    for (;;) {
-        /* Lo normal es que casi todo sea ASCII: de 32 en 32, y luego de ocho en ocho. */
-        while (at + 32 <= n && (memcpy(all, p + at, 32), !((all[0] | all[1] | all[2] | all[3]) & 0x8080808080808080u))) at += 32;
-        if (at + 32 > n) while (at + 8 <= n && (memcpy(&eight, p + at, 8), !(eight & 0x8080808080808080u))) at += 8;
-        if (at == n) return true;
-        /* Y aquí, lo que no: hasta que un trozo acabe donde acaba una letra. */
-        do {
-            for (end = n - at < 32 ? n : at + 32; at < end; at++) state = nx_utf8_rows[u[at]] >> (state & 63);
-            if (!(state & 63)) return false;
-        } while (at < n && (state & 63) != 6);
-        if (at == n) return (state & 63) == 6;
-    }
-}
 
 /* ---- Errores ---- */
 
@@ -229,11 +163,7 @@ static inline nx_str nx_app_exit_text(int64_t code) {
 
 /* ---- Texto ---- */
 
-static inline bool nx_boundary(const nx_str *s, int64_t at) {
-    int64_t n = nx_str_n(s);
-    return at == 0 || at == n || (at > 0 && at < n && (nx_str_p(s)[at] & 0xC0) != 0x80);
-}
-static inline bool nx_text_is_utf8(nx_part bytes) { return nx_utf8_valid((const char *)bytes.p, bytes.n); }
+static inline bool nx_text_is_utf8(nx_part bytes) { return nx_texts_valid(NX_ADDR(bytes.p), bytes.n); }
 static inline int64_t nx_text_byte_len(const nx_str *s) { return nx_str_n(s); }
 NX_INLINE int64_t nx_byte_at(const char *p, int64_t n, int64_t at) { return (uint64_t)at < (uint64_t)n ? (unsigned char)p[at] : -1; }
 static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) { return nx_byte_at(nx_str_p(s), nx_str_n(s), at); }
@@ -253,11 +183,7 @@ NX_INLINE int64_t nx_find_byte(const char *p, int64_t n, int64_t byte, int64_t f
 static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from, int64_t end) { return nx_find_byte(nx_str_p(s), nx_str_n(s), byte, from, end); }
 /* Lo que ocupa su búfer, aunque de él solo se vea un trozo. */
 static inline int64_t nx_text_held(const nx_str *s) { nx_strbuf *b = nx_str_buf(s); return b ? b->cap : 0; }
-static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) {
-    if (start == 0 && end == nx_str_n(s)) return nx_str_copy(s);
-    if (start < 0 || end < start || !nx_boundary(s, start) || !nx_boundary(s, end)) return nx_str_lit("");
-    return nx_str_slice(s, start, end - start);
-}
+static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) { nx_str r; nx_texts_cut(NX_ADDR(&r), NX_ADDR(s), start, end); return r; }
 /* Añade al final. En un bucle no recopia: se aprovecha el sitio que le sobra al valor o al búfer. */
 static inline void nx_text_put(nx_str *s, const char *p, int64_t n) { nx_texts_add(NX_ADDR(s), NX_ADDR(p), n); }
 static inline void nx_text_append(nx_str *s, const nx_str *other) { nx_texts_append(NX_ADDR(s), NX_ADDR(other)); }
@@ -284,21 +210,7 @@ static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     return out;
 }
 /* Añade los bytes si son UTF-8. Si no, no toca nada. */
-static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
-    if (bytes.n <= NX_SHORT && !nx_str_n(out)) {
-        /* Un campo corto, lo más frecuente: si es ASCII, ya está comprobado y guardado. */
-        nx_str made = nx_str_short((const char *)bytes.p, bytes.n);
-        uint64_t part[3];
-        memcpy(part, &made, sizeof part);
-        if (!((part[0] | part[1] | (part[2] & 0x0080FFFFFFFFFFFFu)) & 0x8080808080808080u)) {
-            nx_put_str(out, made);
-            return true;
-        }
-    }
-    if (!nx_utf8_valid((const char *)bytes.p, bytes.n)) return false;
-    if (bytes.n) nx_text_put(out, (const char *)bytes.p, bytes.n);
-    return true;
-}
+static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) { return nx_texts_add_bytes(NX_ADDR(out), NX_ADDR(bytes.p), bytes.n); }
 
 /* ---- Sistema: lo único que cambia entre Windows y el resto ---- */
 

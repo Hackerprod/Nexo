@@ -10,7 +10,6 @@ static nx_str nx_str_lit(const char* s) { nx_str r; r.p = s; r.n = (nx_i64)strle
 static nx_str nx_str_new(const char* p, nx_i64 n) { nx_str r; nx_texts_new(NX_ADDR(&r), NX_ADDR(p), n); return r; }
 NX_INLINE nx_str nx_str_copy(const nx_str* s) { if ((intptr_t)s->b > 0) NX_HOLD(s->b->rc); return *s; }
 NX_INLINE void nx_str_drop(nx_str* s) { nx_texts_close(NX_ADDR(s)); }
-NX_INLINE nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) { nx_str r; nx_texts_slice(NX_ADDR(&r), NX_ADDR(s), from, len); return r; }
 static char* nx_str_cz(const nx_str* s) { nx_i64 n = nx_str_n(s); char* z = (char*)nx_alloc((size_t)n + 1); memcpy(z, nx_str_p(s), (size_t)n); z[n] = 0; return z; }
 NX_INLINE nx_bool nx_str_eq(const nx_str* a, const nx_str* b) { return nx_texts_same(NX_ADDR(a), NX_ADDR(b)); }
 static int nx_str_cmp(const nx_str* a, const nx_str* b) { nx_i64 c = nx_texts_order(NX_ADDR(a), NX_ADDR(b)); return c < 0 ? -1 : c > 0; }
