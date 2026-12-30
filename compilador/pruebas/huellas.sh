@@ -11,6 +11,11 @@ for p in calculo registros particulas servidor cache validacion/envios/main vali
   n=$(echo $p | tr / -)
   hecho/nexo build --emit-c ejemplos/$p.n -o hecho/huellas/$n.c > /dev/null
   hecho/nexo build --no-hot ejemplos/$p.n -o hecho/huellas/$n.exe > /dev/null
-  hecho/nexo build --no-hot --debug ejemplos/$p.n -o hecho/huellas/$n-debug.exe > /dev/null
-  for x in $n.c $n.exe $n-debug.exe; do echo "$(suma hecho/huellas/$x) $x"; done
+  # En macOS, uno con símbolos apunta la hora y la carpeta de paso de lo que lo formó.
+  mas=
+  if [ "$(uname)" != Darwin ]; then
+    mas=$n-debug.exe
+    hecho/nexo build --no-hot --debug ejemplos/$p.n -o hecho/huellas/$mas > /dev/null
+  fi
+  for x in $n.c $n.exe $mas; do echo "$(suma hecho/huellas/$x) $x"; done
 done

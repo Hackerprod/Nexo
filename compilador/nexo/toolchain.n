@@ -797,6 +797,13 @@ fn Unite(c: view Compiler, folder: view String, sources: view List<String>, o: v
     }
     if Windows() {
         edit args.Push("-lws2_32");
+        // Sin la hora ni la carpeta de paso, y así el mismo código da el mismo ejecutable. Cada enlazador lo dice a su manera.
+        let target = c.Do(folder, ["-dumpmachine"])?.text;
+        if target.Contains("msvc") {
+            edit args.Append(["-Wl,/Brepro", "-Wl,/PDBALTPATH:%_PDB%"]);
+        } else if target.Contains("mingw") or target.Contains("windows-gnu") {
+            edit args.Push("-Wl,--no-insert-timestamp");
+        }
         return c.Do(folder, args);
     }
     for f in folders {
