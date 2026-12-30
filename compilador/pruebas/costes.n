@@ -185,7 +185,7 @@ fn TestUnResultadoSePasaDerecho() {
 // Cuatro bytes seguidos van juntos, menos con gcc si solo cambian de sitio: ahí los junta él, y mejor (issue 89).
 fn TestLosBytesTrenzadosVanSueltosConGcc() {
     let code = CodeOf("cuatro_bytes");
-    for x in ["Gris 0", "Color 0", "GrisAlfa 1", "Rojo 1", "Mitad 1"] {
+    for x in ["Gris 0", "Color 0", "GrisAlfa 1", "Rojo 1", "Leido 1", "Mitad 1"] {
         let w = x.Split(" ");
         let body = BodyOf(code, "_{w[0]}(");
         AssertEq("{w[0]} {Count(body, "#if defined(__GNUC__)")}", x);

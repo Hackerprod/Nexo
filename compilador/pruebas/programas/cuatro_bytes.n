@@ -55,6 +55,16 @@ fn Rojo(src: view Slice<U8>, dst: edit Slice<U8>) {
     }
 }
 
+// Lo mismo que `GrisAlfa`, leyendo cada vez.
+fn Leido(src: view Slice<U8>, dst: edit Slice<U8>) {
+    for i in 0..<Len(dst) / 4 {
+        dst[4 * i] = src[2 * i];
+        dst[4 * i + 1] = src[2 * i];
+        dst[4 * i + 2] = src[2 * i];
+        dst[4 * i + 3] = src[2 * i + 1];
+    }
+}
+
 fn Mitad(src: view Slice<U8>, dst: edit Slice<U8>) {
     for i in 0..<Len(dst) / 4 {
         let v = src[8 * i + 1];
@@ -83,6 +93,8 @@ fn Trenzas() {
         edit out.Push(Suma(dst));
         Mitad(src[1..<1 + 8 * n], edit dst[7..<7 + 4 * n]);
         edit out.Push(Suma(dst));
+        Leido(src[5..<5 + 2 * n], edit dst[7..<7 + 4 * n]);
+        AssertEq(Suma(dst), out[0]);
         for i in 0..<20 {
             AssertEq(dst[if i < 7 then i else 4 * n + i], U8(199));
         }

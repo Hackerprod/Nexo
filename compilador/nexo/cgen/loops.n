@@ -2084,7 +2084,15 @@ extend Look {
                 Inst.Copy(_, q) => {
                     match touch {
                         Some(y) => {
-                            uses = Joined(uses, [x.At]);
+                            // El mismo elemento leído dos veces es uno solo.
+                            var first = x.At;
+                            for z in read {
+                                if y.line >= 0 and z.line == y.line and z.list == y.list {
+                                    first = z.at;
+                                    break;
+                                }
+                            }
+                            uses = Joined(uses, [first]);
                             if list == Some(y.list) {
                                 edit open.Clear();
                             } else {
@@ -2201,7 +2209,7 @@ extend Look {
                             if u.list != t.list or self.lines.Slope(u.line) != self.lines.Slope(t.line) {
                                 return false;
                             }
-                            many = many or u.at != t.at;
+                            many = many or u.line != t.line;
                         }
                     }
                 }
