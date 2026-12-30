@@ -1,5 +1,14 @@
 # Novedades de Nexo
 
+## Sin publicar
+
+- **Escribir un decimal tarda entre 6 y 20 veces menos**, con las mismas cifras de siempre.
+- **Un mapa aguanta claves elegidas para hacerlo lento**, como las que puede mandar alguien a un servidor: 20.000 pasan de 567 ms a 1. El orden no cambia.
+- **Más runtime en Nexo**: los textos, los decimales, las regiones, los bloques de memoria y cómo crece una lista ya no están en C. Siguen en
+  el compilador, hasta que tenga su propio generador de código: copiar, soltar, comparar y mostrar un valor de cada tipo, añadir a una lista con sitio,
+  `Shared` y las closures.
+- `nexo run` va hasta 1,2 veces más rápido en programas que usan mucho la biblioteca.
+
 ## 0.10
 
 **El compilador de Nexo está escrito en Nexo.** Se construye a sí mismo con solo un compilador de C, y ya no lleva nada de Rust. El lenguaje es el mismo, y

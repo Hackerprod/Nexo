@@ -14,7 +14,7 @@ use std.text;
 pub const Modules: List<String> = comptime ["texts", "lists", "blocks", "regions", "floats"];
 
 // Lo que se hace a cada paso con un `String` va siempre dentro de quien lo pide.
-const Close: List<String> = comptime ["Inside", "Length", "Data", "Four", "Few", "Three", "Tag", "Small", "SmallWide", "Copy", "Close", "Slice", "Same", "Last", "Fold", "Chunk", "HashWord", "HashBytes"];
+const close: List<String> = comptime ["Inside", "Length", "Data", "Four", "Few", "Three", "Tag", "Small", "SmallWide", "Copy", "Close", "Slice", "Same", "Last", "Fold", "Chunk", "HashWord", "HashBytes"];
 
 // `OpenAll` es `open_all`.
 fn Snake(name: view String) -> String {
@@ -83,7 +83,7 @@ fn Renamed(code: view String, names: view Map<String, String>, base: view Bool) 
                     continue;
                 }
                 let after = "(UINT64_C(";
-                if (word == "nx_fail" or word == "nx_fail_str") and (code.SliceBytes(i, i + after.ByteLen())).Or("") == after {
+                if word.StartsWith("nx_fail") and (code.SliceBytes(i, i + after.ByteLen())).Or("") == after {
                     edit out.Append((code.SliceBytes(from, i)).Or(""));
                     edit out.Append("(NX_NO_SITE");
                     i += after.ByteLen();
@@ -238,7 +238,7 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
     // Salvo escribir un número, que es todo el trabajo.
     let far = if base or name == "floats" then "static" else "static NX_COLD";
     let words = fn [view p, view far, view base](i: view I64) -> String {
-        return if i >= p.Funcs.Len() then far else if base and Close.Contains(p.Funcs[i].Name) then "NX_INLINE" else if cgen.Small(i, p.Funcs[i]) then "static inline" else far;
+        return if i >= p.Funcs.Len() then far else if base and close.Contains(p.Funcs[i].Name) then "NX_INLINE" else if cgen.Small(i, p.Funcs[i]) then "static inline" else far;
     };
     for i in 0..<q.Funcs.Len() {
         if names.Has(q.Funcs[i].Name) {

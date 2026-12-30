@@ -3,6 +3,7 @@
 use std.env;
 use std.fs;
 use std.raw;
+use std.test;
 
 pub fn Core() -> String with no_suspend {
     return "{Named("core")}{Named("texts")}{Named("value")}{Named("raw")}";
@@ -60,4 +61,55 @@ pub fn Dirty() -> String with no_block, no_suspend {
 
 fn Known(s: view String) -> String {
     return if s.IsEmpty() then "unknown" else s;
+}
+
+// ---- Pruebas ----
+
+// Se cuentan los pasos, y no el tiempo. Con el hash de siempre serían la mitad del cuadrado de las claves.
+fn TestClavesQueChocanNoHacenLentoUnMapa() {
+    var keys: List<I64> = [];
+    var i = 0;
+    while keys.Len() < 4000 {
+        if HashOf(i).BitAnd(8191) == 0 {
+            edit keys.Push(i);
+        }
+        i += 1;
+    }
+    var m = NewMap<I64, I64>();
+    var worst = 0;
+    for k in 0..<keys.Len() {
+        edit m.Set(keys[k], k);
+        if k % 16 == 0 {
+            let far = raw.Spread(m)[0];
+            worst = if far > worst then far else worst;
+        }
+    }
+    // Hasta que una se aleja demasiado, que es cuando cambia.
+    test.Check(worst <= 257, "{worst}");
+    let steps = raw.Spread(m);
+    test.Check(steps[1] < keys.Len() * 4, "{steps}");
+    AssertEq(m.Keys(), keys);
+    // Después de borrar casi todas, y de vaciarlo y volver a llenarlo, igual.
+    for k in 0..<3900 {
+        AssertEq(edit m.Remove(keys[k]), Some(k));
+    }
+    test.Check(raw.Spread(m)[1] < 400, "{raw.Spread(m)}");
+    edit m.Clear();
+    for k in keys {
+        edit m.Set(k, k);
+    }
+    test.Check(raw.Spread(m)[1] < keys.Len() * 4, "{raw.Spread(m)}");
+}
+
+// Y con las que no chocan no se cambia nunca.
+fn TestLasClavesNormalesNoSeAlejan() {
+    var m = NewMap<I64, Bool>();
+    var words = NewMap<String, Bool>();
+    for i in 0..<100000 {
+        edit m.Set(i, true);
+        edit words.Set("clave{i}", true);
+    }
+    for steps in [raw.Spread(m), raw.Spread(words)] {
+        test.Check(steps[0] < 200 and steps[1] < 400000, "{steps}");
+    }
 }

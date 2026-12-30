@@ -744,14 +744,29 @@ A 26 de diciembre, con la 0.9. Lo que el propietario ha descartado o aplazado se
 
 **D16, las dos capas.**
 
-- `List`, `String` y las closures siguen dentro del compilador y de C (M09, M10). Una lista escrita en Nexo ya hace lo mismo, y más lenta al
-  añadir, copiar y quitar. `Map`, `Option` y `Result` ya están en Nexo.
+Cerradas el 30 de diciembre de 2026 por delegación del propietario, **salvo** lo que el generador de C todavía escribe para cada tipo. Es la primera etapa del
+backend propio, y no se emite código máquina hasta que esté en la IR, con una sola definición para `nexo run` y los ejecutables. Pieza a pieza:
+
+| Pieza | En Nexo | Falta (M10 y M13a siguen abiertos aquí) |
+|---|---|---|
+| `Map`, `Option`, `Result`, `Mutex`, tablas | todo lo suyo | |
+| `String` | guardarlo, copiar, trocear, juntar, comparar, su hash y construirlo (`rt/texts.n`) | |
+| Decimales y enteros a texto | todo (`rt/floats.n`, `rt/texts.n`) | |
+| Bloques de `std.mem` | abrir, meter, sacar, crecer, buscar y cerrar (`rt/blocks.n`) | prestar uno sin dueño (`nx_raw.h`), que va con el runtime |
+| Regiones | abrir y repartir (`rt/regions.n`) | |
+| `List` | crecer y guardar sitio (`rt/lists.n`) | añadir cuando hay sitio, copiarla y soltarla |
+| `Shared` | | crear, contar quién lo tiene, copiar y soltar |
+| Closures | | el registro con lo que capturan, llamarlas, copiarlas y soltarlas |
+| Cualquier tipo | | copiar, soltar, comparar, ordenar, resumir (hash) y mostrar un valor |
+
+`Shared` no puede pasar hoy con la capa baja: necesita que un tipo diga qué hacer al copiarse sin perder que copiarlo no reserva ni falla, y eso lo pone el
+compilador.
+
 - Los operadores de los números los hace el compilador, sin pasar por un trait escrito en Nexo (M09a).
 - De lo que se puede partir, queda el planificador de tareas, en 20 funciones externas. Leer líneas de la consola ya es Nexo.
   El planificador se queda fuera por ahora, medido: su cola y sus turnos, escritos en Nexo, cuestan 9 ns por turno en un ejecutable, de los 21 que
   cuesta hoy uno entero; pero en `nexo run` cada turno pasaría de 0,9 a unos 3 µs. Y necesita algo que Nexo no tiene: un estado propio de cada
   hilo al que lleguen `Spawn` y `Sleep` sin recibirlo. Los hilos, los cerrojos y la espera de la red seguirían fuera igual.
-- `Shared`, `Mutex`, las regiones y las tablas por columnas usan piezas del compilador, y no la capa baja (M13a, M14).
 - `const length: I64` se escribe `length: I64`: es una diferencia elegida, en «Decisiones».
 - `unsafe fn` y los bloques `unsafe { }`: descartados por el propietario. HTTP con TLS escrito en Nexo: propuesto en §12, sin aprobar.
 

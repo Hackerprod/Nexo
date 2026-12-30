@@ -43,7 +43,7 @@ fn TestCadaGeneracionEscribeLoMismo() {
 }
 
 fn TestLoEscritoAMaquinaEstaAlDia() {
-    for args in [["interno", "externas", "--check", "."], ["interno", "inventario", "--check"]] {
+    for args in [["interno", "runtime", "--check", "."], ["interno", "externas", "--check", "."], ["interno", "inventario", "--check"]] {
         let r = Internal(ayuda.Nexo(), args);
         test.Check(r.Code == 0, "{r.Out}{r.Err}");
     }

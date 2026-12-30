@@ -217,7 +217,6 @@ fn Callee(i: view Inst) -> I64 {
 
 // Cuántas veces nombra la instrucción ese local en un lugar, y cuántas lo lee como valor.
 fn Count(x: view Inst, l: view I64, places: edit I64, values: edit I64) {
-
     var uses: List<Use> = [];
     x.Places(edit uses);
     for u in uses {

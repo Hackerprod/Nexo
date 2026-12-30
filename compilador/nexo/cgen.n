@@ -143,7 +143,7 @@ pub fn Threads(externs: view List<String>) -> String with no_io {
 }
 
 // De `nx_vm.h`: lo que solo está si alguien lo pide.
-const always: List<String> = comptime ["nx_app_interrupt", "nx_blocks_close", "nx_blocks_loose", "nx_blocks_missing", "nx_blocks_open", "nx_blocks_out", "nx_blocks_put", "nx_blocks_release", "nx_blocks_resize", "nx_blocks_span",  "nx_lists_ahead", "nx_lists_grow", "nx_lists_room", "nx_lists_try", "nx_lists_zeros", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_floats_write_double", "nx_floats_write_single", "nx_net_identity", "nx_regions_full", "nx_regions_left", "nx_regions_open", "nx_regions_room", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
+const always: List<String> = comptime ["nx_app_interrupt", "nx_blocks_close", "nx_blocks_loose", "nx_blocks_missing", "nx_blocks_open", "nx_blocks_out", "nx_blocks_put", "nx_blocks_release", "nx_blocks_resize", "nx_blocks_span", "nx_lists_ahead", "nx_lists_grow", "nx_lists_room", "nx_lists_try", "nx_lists_zeros", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_floats_write_double", "nx_floats_write_single", "nx_net_identity", "nx_regions_full", "nx_regions_left", "nx_regions_open", "nx_regions_room", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
 
 // Las de la biblioteca de C que lleva un programa, en orden. Un cambio en marcha las busca por él, así que las de un ejecutable que se puede cambiar
 // (`hot`) no dependen de cómo se construyó: las copias rápidas de los bucles piden alguna más.

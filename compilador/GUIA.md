@@ -627,6 +627,9 @@ Some([Ana, Alba])
 - Mientras se cambia un valor nadie más usa el mapa: dentro de esa función no se puede leer.
 - `Visit(fn(clave: view, valor: view) { … })` los recorre sin copiar ninguno; `Entries()` hace una lista con una copia de cada uno.
 - `edit m.Reserve(n)` guarda sitio para `n` claves más de una vez. Quitar una clave suelta su memoria en ese momento.
+- Aguanta claves que manda alguien de fuera, aunque las elija para que choquen entre sí y hacerlo lento. Menos en dos casos: si el tipo de la clave tiene su
+  propio `Hash`, depende de cómo lo escribas; y en `PersistentMap`, que con esas claves sí se hace lento. Con datos de fuera, usa ahí `Map` o limita cuántas
+  admites.
 
 ## Genéricos y traits
 
@@ -1911,6 +1914,7 @@ lo demás, `http.Send(http.Method.Put, url, [], cuerpo)?`.
   más cuidado. Mientras hace algo largo, las demás respuestas esperan.
 - Los límites se ponen en `Bind`: `maxConnections`, `maxHeaderBytes`, `maxBodyBytes`, `idleTimeoutMs` para quien calla y
   `requestTimeoutMs` para quien tarda. Quien se pasa recibe 431, 413 o 408.
+- Lo que llega de fuera puede ser la clave de un `Map`. De un `PersistentMap`, o de un tipo con su propio `Hash`, no sin un límite: está en «Mapas».
 - `Serve` vuelve cuando se pide cerrar: con Ctrl+C, con la señal de terminar o con `server.Stopper()`, que da algo que se puede
   llevar a cualquier parte y tiene `Stop()`. Deja de admitir conexiones y espera a las respuestas en curso, `graceMs` como mucho.
 - Los cuerpos son texto UTF-8. Para imágenes, archivos grandes o respuestas que se van haciendo, se leen y escriben por partes,

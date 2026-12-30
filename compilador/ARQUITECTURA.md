@@ -1,7 +1,7 @@
 # El compilador de Nexo por dentro
 
-Está escrito en Nexo, en `nexo/`, y se construye a sí mismo: `sh construir.sh`, o `construir.cmd` en Windows, con solo un compilador de C. El runtime son
-unas 5.000 líneas de C, en `rt/`, y la biblioteca, Nexo, en `std/`. Las dos van dentro del ejecutable.
+Está escrito en Nexo, en `nexo/`, y se construye a sí mismo: `sh construir.sh`, o `construir.cmd` en Windows, con solo un compilador de C. El runtime
+está en `rt/`: una parte en Nexo (`rt/*.n`) y el resto, unas 6.000 líneas, en C. La biblioteca, Nexo, está en `std/`. Todo va dentro del ejecutable.
 
 ```
 fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfización) -> IR
@@ -23,7 +23,8 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `check/cost.n`, `check/trust.n`, `check/leaves.n` | `nexo check --costs` y `--trust`, y las tablas de CONTRATO.md |
 | `check/notes.n` | A qué se refiere cada nombre escrito, dicho por el comprobador si se le pide |
 | `vm.n`, `vm/`, y en C `rt/nx_vm.h` | `nexo run`: la IR en instrucciones planas, y quien las ejecuta |
-| `cgen.n`, `cgen/`, `wide.n`, y en C `rt/nx_core.h` | De la IR al C; memoria, `String` y `List` |
+| `cgen.n`, `cgen/`, `wide.n`, y en C `rt/nx_core.h` y `rt/nx_value.h` | De la IR al C; memoria, salida, fallos y arranque |
+| `machine.n`, y en Nexo `rt/*.n` | El runtime escrito en Nexo, y cómo se pasa a C |
 | `cgen/units.n`, `cache.n`, `toolchain.n`, `sha.n` | Un programa en muchos `.c`, lo ya compilado y el compilador de C |
 | `hot.n`, `hot/` | Recarga en caliente: qué cabe, unir la IR nueva a la vieja, qué tipos cambian, vigilar los archivos y preparar los cambios de un ejecutable |
 | `vm/turn.n`, `vm/alive.n` | Pasar a lo nuevo en `nexo run`, y convertir valores vivos, todo o nada |
@@ -111,7 +112,7 @@ de la biblioteca de C de Linux.
 - Un `Array` se crea con `MakeStruct`, con todos sus elementos o con ninguno. Vacío es todo a cero, y soltarlo no hace nada: por eso
   `core.MakeArray` puede crearlo así y llenarlo. `[]` solo da uno vacío dentro de la biblioteca.
 - **Texto corto.** En C un `String` son 24 bytes, y si el texto tiene 23 o menos va dentro de ellos, sin búfer. Lo dice el bit alto del último
-  byte. Por eso nada fuera de `nx_core.h` mira `p` y `n` de un `nx_str`: se leen con `nx_str_p` y `nx_str_n`, y valen mientras el valor no se
+  byte. Por eso nada fuera de `rt/texts.n` y `nx_value.h` mira `p` y `n` de un `nx_str`: se leen con `nx_str_p` y `nx_str_n`, y valen mientras el valor no se
   mueva. Un trozo corto se copia en vez de compartir memoria, y así no retiene el texto del que sale.
 - **Copiar elementos** de una vista a una lista es una instrucción, `Inst.Extend`: en C un `memcpy`, o copia a copia si el elemento lo pide.
   Es lo que hay detrás de `xs[a..<b]` como lista, `ToList`, `Append` y `JoinLists`. La vista que le llega no presta nada (`Facts.Passing`).
@@ -541,14 +542,42 @@ enteras están en `pruebas/medir.n`.
 | `pruebas/velocidad.n` | Lo que tardan y ocupan los programas de `medidas/velocidad` frente a Rust o C++, con un tope para cada uno |
 | `pruebas/comparar.n`, `errores.n`, `guia.n` | Los dos motores, los mensajes y la guía |
 
+## El runtime en Nexo
+
+| Módulo de `rt/` | Qué hace |
+|---|---|
+| `texts.n` | `String`: cómo se guarda, copiar, trocear, juntar, comparar y su hash; construir un texto poco a poco; escribir un entero |
+| `lists.n` | Cómo crece una `List` |
+| `blocks.n` | Los bloques de `std.mem` |
+| `regions.n` | Abrir una región y repartirla |
+| `floats.n` | Las cifras de un decimal |
+
+- **Se pasan a C una vez**, con `nexo interno runtime`: de `rt/lists.n` sale `rt/nx_lists.h`, con `nx_lists_grow` y las demás. No se toca a mano, y
+  `pruebas/generaciones.n` falla si se queda viejo. Ese C va dentro del compilador como el resto, así que construir un programa no cuesta más, y
+  `nexo run` llama a la misma función ya hecha.
+- **Trabajan con direcciones** (`std.raw`) y con números. Quien tiene una lista le da la dirección de sus tres campos en una copia (`nx_block`): si le
+  diera la de la suya, el compilador de C ya no podría tenerla en registros. `NX_LAY` hace la cuenta con el puntero, y no con el número, por lo mismo.
+- `texts.n` está en todos los programas y va delante de la biblioteca: llega a la memoria con `nx_lay_…`, de `nx_core.h`. Los demás van detrás, y solo si
+  se usan (`Gen.Machine`), como cualquier externa. Así un cambio en marcha también los encuentra.
+- Un fallo ahí dentro no señala ningún sitio (`NX_NO_SITE`): quien llama pasa el suyo si puede fallar por culpa del programa.
+- **Sigue en C**: pedir memoria (`nx_get`), la salida, los fallos, el arranque, los hilos y las llamadas al sistema. Y lo escribe `cgen` para cada tipo:
+  copiar, soltar, comparar, resumir y mostrar un valor, y añadir a una lista en la que hay sitio.
+
 ## Hash estructural
 
 Se multiplican dos números de 64 bits y se juntan las dos mitades del producto: `mezcla(h, a, b) = alto ^ bajo` de
 `(h ^ a) * (b ^ 0x9E3779B97F4A7C15)`. Cada parte del valor mezcla lo que lleva dentro, y al final `h ^= h >> 32`:
 enteros y Bool, el número con extensión de signo como `a` y 0 como `b`; decimales, los bits de su F64 (-0 cuenta como 0); String,
 `List<U8>` y `Slice<U8>`, primero `h ^= tamaño * 0x9E3779B97F4A7C15` y luego sus bytes de 16 en 16, los ocho primeros en `a` y los otros en
-`b`, con ceros en lo que falte del último trozo; las demás listas, su longitud y sus elementos; Struct, sus campos; Enum, su
+`b`, con ceros en lo que falte del último trozo, y antes `b ^= h` con sus dos mitades cambiadas de sitio: si `h` solo entrara en `a`, un trozo con
+`b` elegido haría cero el producto y borraría todo lo anterior; las demás listas, su longitud y sus elementos; Struct, sus campos; Enum, su
 etiqueta como entero y su payload; Unit, nada. Los dos motores dan el mismo número.
+
+**Claves elegidas para chocar.** Ese número es siempre el mismo, así que alguien de fuera puede mandar claves que caen todas en el mismo sitio de un
+`Map`. Cuando una queda a más de 256 sitios del suyo, el mapa pasa a otro hash (`Inst.Veil`): el mismo cálculo, empezando por un número al azar que se
+pide al sistema una vez por proceso. `HashOf` no cambia, y el orden de un mapa es el de entrada, así que no se nota nada. Al compilar no hay otro hash
+(`hash_veils`): un mapa constante vale en cualquier proceso. Dos límites: una clave con su propio `Hash` responde de él, y `PersistentMap` se queda con
+el de siempre, porque su orden sale de él.
 
 ## Formato
 

@@ -245,7 +245,7 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #define NX_LOCAL
 #define NX_ADD(p, n) (*(p) += (n))
 #define NX_READ(p) (*(p))
-#define NX_SWAP_IF(p, old, new) (*(p) = (new), 1)
+#define NX_SWAP_IF(p, old, new) ((void)(old), *(p) = (new), 1)
 #define NX_PEEK(p) (*(p))
 #define NX_PUT(p, x) (*(p) = (x))
 #define nx_gate_close() ((void)0)

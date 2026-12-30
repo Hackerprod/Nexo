@@ -1063,6 +1063,19 @@ extend Map<K, V> {
         self.count += 1;
         if edit self.Link(Len(self.entries) - 1, hash) > farthest and not self.veil and HasVeil() { edit self.Cover(); }
     }
+    // Lo más lejos que está una clave del sitio que le toca, y la suma de todas. Para las pruebas.
+    fn Steps(self: view) -> List<I64> {
+        let last = U64(Len(self.slots)).WrappingSub(1);
+        var far = 0;
+        var all = 0;
+        for i in 0..<Len(self.slots) {
+            if self.slots[i] == 0 { continue; }
+            let steps = U64(i).WrappingSub(self.slots[i]).BitAnd(last).WrappingI64();
+            if steps > far { far = steps; }
+            all += steps;
+        }
+        return [far, all];
+    }
     // Desde ahora, con el otro hash.
     fn Cover(self: edit) {
         self.veil = true;
@@ -1193,6 +1206,8 @@ extend Map<K, V> {
         return out;
     }
 }
+
+fn MapSteps<K: PartialEq and Hash, V>(m: view Map<K, V>) -> List<I64> { return m.Steps(); }
 
 // ---- Errores ----
 

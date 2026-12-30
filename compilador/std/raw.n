@@ -204,6 +204,11 @@ pub fn Halt() -> I64 with no_alloc, no_suspend, no_io;
 pub fn Spare(kind: view String, at: view I64) with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_shut")
 pub fn Shut() -> Bool with no_alloc, no_block, no_suspend, no_io;
+// Lo que cuesta buscar en un mapa, en pasos: la clave que más, y todas.
+pub fn Spread<K: PartialEq and Hash, V>(m: view Map<K, V>) -> List<I64> with unrestricted {
+    return MapSteps(m);
+}
+
 @extern("task_open")
 fn OpenTasks();
 @extern("task_new")

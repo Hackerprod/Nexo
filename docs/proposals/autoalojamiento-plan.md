@@ -487,6 +487,17 @@ Por delegación del propietario, el 30 de diciembre:
 6. **El prototipo de la raíz sale de `main` con la E8**, y no solo el compilador en Rust: `src/`, `tests/`, `scripts/` y lo suyo. El roadmap lo define como
    desechable, y §9.1 de los acuerdos pide no depender de Rust. Sus programas objetivo, los que pasaban y los que se rechazaban están en `compilador/pruebas`,
    y cada regla que rechazaban tiene su programa en `compilador/contrato/invalido`, menos una: hoy un recurso sí puede ir en una lista.
+Al hacerlo, el 30 de diciembre:
+
+7. **El runtime en Nexo se pasa a C una vez y va dentro del compilador**, en vez de compilarse con cada programa: así no cuesta nada a quien construye, y
+   `nexo run` y los ejecutables usan la misma función. Es el camino de las dos capas y del runtime. Cómo, en `compilador/ARQUITECTURA.md`.
+8. **Un `Map` cambia de hash solo si le llegan claves que chocan.** Con un hash al azar desde el principio, `HashOf` daría otra cosa en cada proceso.
+
+Por delegación del propietario, el 30 de diciembre:
+
+9. **Lo que el generador escribe para cada tipo pasa a la IR al empezar el backend propio**, y no antes: copiar, soltar, comparar, ordenar, resumir y mostrar un
+   valor, las closures y `Shared`. D16 ya pone la limpieza y las etiquetas en el núcleo de la IR, y su M10, que una closure sea un registro y una función.
+   Hacerlo hoy en el generador de C sería escribir algo que se tira. M10 y M13a quedan abiertos en esa parte.
 
 ## 9. Lo que sigue: E8 no es el final
 
@@ -495,9 +506,9 @@ runtime en C. Los dos son deuda temporal y no decisiones definitivas. Se quitan 
 
 | Paso | Qué quita | Se cierra cuando |
 |---|---|---|
-| **Las dos capas** | `List`, `String`, closures, `Shared`, `Mutex`, regiones y tablas dejan de ser piezas del compilador y pasan a Nexo | dan lo mismo y no tardan más que las de hoy |
-| **El runtime** | Lo que pueda escribirse en Nexo de esas 5.000 líneas de C. En C quedaría, si queda algo, la llamada al sistema | hay una lista de lo que sigue en C, con el porqué de cada parte |
-| **Backend propio** | El compilador de C y el enlazador | hace los programas de los cuatro sistemas, con la misma velocidad y la misma recarga |
+| **Las dos capas** | `List`, `String`, closures, `Shared`, `Mutex`, regiones y tablas dejan de ser piezas del compilador y pasan a Nexo | dan lo mismo y no tardan más que las de hoy. Cerradas el 30 de diciembre, salvo lo de la decisión 9: la lista, en `CONTRATO.md` |
+| **El runtime** | Lo que pueda escribirse en Nexo de esas líneas de C. En C quedaría, si queda algo, la llamada al sistema | hay una lista de lo que sigue en C, con el porqué de cada parte |
+| **Backend propio** | El compilador de C y el enlazador | **Puerta de entrada:** lo de la decisión 9 está en la IR, con una sola definición para `nexo run` y los ejecutables; antes no se emite código máquina. Después, hace los programas de los cuatro sistemas, con la misma velocidad y la misma recarga |
 
 El backend es además lo que puede bajar el tiempo de una construcción optimizada, que hoy es casi todo del compilador de C. Ocupa el
 sitio de E2, con las mismas etapas alrededor.
