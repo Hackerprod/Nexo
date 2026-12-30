@@ -660,9 +660,22 @@ extend Work {
     fn Direct(self: edit) -> Bool {
         var did = false;
         var named = core.FillList(0, self.locals.Len());
+        // Cuántas veces se le dice a qué señala: escribir en lo señalado no cuenta.
+        var born = core.FillList(0, self.locals.Len());
         var places: List<Use> = [];
         for i in 0..<self.code.Len() {
             if self.live[i] and not self.gone[i] {
+                let d = match self.code[i] {
+                    Inst.Store(_, _) => {
+                        value: -1;
+                    },
+                    _ => {
+                        value: self.code[i].Dst();
+                    }
+                };
+                if d >= 0 {
+                    born[d] += 1;
+                }
                 self.code[i].Every(edit places);
                 for u in places {
                     named[u.At.Base] += 1;
@@ -682,7 +695,7 @@ extend Work {
                 }
             };
             let d = self.code[i].Dst();
-            if from.Base < 0 or from.Proj.Len() != 1 or self.writes[d] != 1 or from.Base == d {
+            if from.Base < 0 or from.Proj.Len() != 1 or born[d] != 1 or from.Base == d {
                 continue;
             }
             let o = match from.Proj[0] {
