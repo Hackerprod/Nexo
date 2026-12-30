@@ -27,6 +27,7 @@ pub fn Better(p: move Program) -> Program with no_io {
     let sole = inline.Sole(p);
     fronts.Fronts(edit p, sole);
     p = inline.Wide(move p, sole);
+    Unused(edit p);
     let bytes = BytesOf(edit p);
     let slices = SlicesOf(edit p);
     let rows = steps.RowsOf(edit p);
@@ -1204,6 +1205,50 @@ fn RowType(p: view Program, t: view I64) -> I64 {
         }
     }
     return -1;
+}
+
+// Vacía las funciones a las que ya no llama nadie, porque están dentro de quien las llamaba.
+fn Unused(p: edit Program) {
+    var used = core.FillList(false, p.Funcs.Len());
+    var left = [p.Main, p.Report];
+    for u in p.Upgrades {
+        edit left.Push(u.Func);
+    }
+    for t in p.Types {
+        match t {
+            TyDef.Gen(f, _) => {
+                edit left.Push(f);
+            },
+            _ => {}
+        }
+    }
+    for f in 0..<p.Funcs.Len() {
+        if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 {
+            edit left.Push(f);
+        }
+    }
+    while not left.IsEmpty() {
+        let f = (edit left.Pop()).Or(-1);
+        if f < 0 or used[f] {
+            continue;
+        }
+        used[f] = true;
+        edit left.Push(p.Funcs[f].Closer);
+        for x in p.Funcs[f].Code {
+            match x {
+                Inst.Call(_, g, _) or Inst.MakeFuture(_, g, _, _) or Inst.Static(_, g) => {
+                    edit left.Push(g);
+                },
+                _ => {}
+            }
+        }
+    }
+    for f in 0..<p.Funcs.Len() {
+        if not used[f] {
+            p.Funcs[f].Code = [];
+            p.Funcs[f].Locs = [];
+        }
+    }
 }
 
 // Un lugar al que se llega sin mirar ningún límite.

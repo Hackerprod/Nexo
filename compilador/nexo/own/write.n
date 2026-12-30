@@ -489,8 +489,18 @@ pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>,
     let room = edit g.Zone(8, 8);
     g.starts[asked] = InData + room;
     edit g.Poke(room, stack, 8);
+    // Las que se vaciaron al optimizar no las llama nadie: todas van a un mismo sitio, que para el programa.
+    var none = -1;
     for f in 0..<p.Funcs.Len() {
-        edit g.Func(p, f);
+        if p.Funcs[f].Code.IsEmpty() {
+            if none < 0 {
+                none = edit g.a.Aligned();
+                edit g.a.Never();
+            }
+            g.starts[g.first + f] = none;
+        } else {
+            edit g.Func(p, f);
+        }
     }
     edit g.Begin(p);
     edit g.Types(p);
@@ -4129,6 +4139,9 @@ extend Gen {
                 // Lo que se le da ya está en sus registros: queda uno de los que no guarda nadie.
                 let m = edit self.Own("nx_caller", 11);
                 edit self.a.Store(8, m, accumulator);
+            }
+            if p.Funcs[g].Code.IsEmpty() {
+                Fail("una llamada a una función que no está");
             }
             edit self.a.Call(g);
         } else {
