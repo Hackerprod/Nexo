@@ -55,7 +55,7 @@ pub fn Write(o: view Out) -> List<U8> with no_io {
     var fixes: List<U8> = [];
     for x in o.Fixes {
         Put(edit fixes, x.At, 8);
-        Put(edit fixes, (x.Symbol + 1) * 4294967296 + 1, 8);
+        Put(edit fixes, (x.Symbol + 1) * 4294967296 + (if o.Asm.Arm then 257 else 1), 8);
         Put(edit fixes, x.More, 8);
     }
     var titles: List<U8> = [0];
@@ -104,7 +104,7 @@ pub fn Write(o: view Out) -> List<U8> with no_io {
     }
     var head: List<U8> = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     Put(edit head, 1, 2);
-    Put(edit head, 62, 2);
+    Put(edit head, if o.Asm.Arm then 183 else 62, 2);
     Put(edit head, 1, 4);
     Put(edit head, 0, 8);
     Put(edit head, 0, 8);

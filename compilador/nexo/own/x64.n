@@ -23,7 +23,8 @@ use package.vm.shape.Shapes;
 const free: List<I64> = comptime [6, 7, 8, 9, 10, 11];
 const kept: List<I64> = comptime [3, 12, 13, 14, 15];
 const others: List<I64> = comptime [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
-const passed: List<I64> = comptime [7, 6, 2, 1, 8, 9];
+// Los dos últimos solo están en arm64, y solo para llamar a C.
+const passed: List<I64> = comptime [7, 6, 2, 1, 8, 9, 16, 17];
 
 // Dónde vive un local. `Slot`: en la memoria, desde rbp o desde el marco de un generador. `Pair`: una vista, en dos registros o sitios.
 enum Home {
@@ -386,9 +387,9 @@ pub fn Fits(p: view Program) -> Bool with no_io {
 
 // `stack`: cuánta pila se pide, o 0. `inside`: los archivos que lleva dentro, si es el compilador. `guide`: si se puede cambiar en marcha; `p` es
 // entonces el que dejó `hot.Prepared`.
-pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>, guide: view Option<Guide> = None, windows: view Bool = false) -> Out with no_io {
+pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>, guide: view Option<Guide> = None, host: view I64 = 0) -> Out with no_io {
     let hot = guide.IsSome();
-    var g = Fresh(p, hot, windows);
+    var g = Fresh(p, hot, host);
     edit g.Files(p, if hot then "nx_files0" else "nx_files");
     edit g.Carry(inside);
     match guide {
@@ -412,8 +413,8 @@ pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>,
 }
 
 // Lo que trae un cambio para un programa en marcha. Se escribe solo lo que hace falta, según se pide: `Drain` lo busca, y `Changed` acaba.
-pub fn Change(p: view Program, guide: view Guide, windows: view Bool) -> Gen with no_io {
-    var g = Fresh(p, true, windows);
+pub fn Change(p: view Program, guide: view Guide, host: view I64) -> Gen with no_io {
+    var g = Fresh(p, true, host);
     edit g.Files(p, "nx_files0");
     g.guide = guide.Hooks;
     g.slots = edit g.Outer("nx_slots");
@@ -422,7 +423,7 @@ pub fn Change(p: view Program, guide: view Guide, windows: view Bool) -> Gen wit
     return move g;
 }
 
-fn Fresh(p: view Program, hot: view Bool, windows: view Bool) -> Gen {
+fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
     var site = cgen.New(p, false);
     // Una de la biblioteca puede empezar por algo pegado del preludio: lo es si algo suyo está en la biblioteca.
     for f in 0..<p.Funcs.Len() {
@@ -430,7 +431,7 @@ fn Fresh(p: view Program, hot: view Bool, windows: view Bool) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, windows);
+    var g = Gen(asm.New(host / 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1055,12 +1056,12 @@ extend Gen {
         }
         if size >= 16 {
             // xmm1 es de paso.
-            edit self.a.Do(0, 3927, 4, 1, Rm.Reg(1));
+            edit self.a.Blank();
             for i in 0..<size / 16 {
-                edit self.a.Do(0, 3857, 4, 1, Rm.At(Beyond(at, i * 16)));
+                edit self.a.Blanked(Beyond(at, i * 16));
             }
             if size % 16 > 0 {
-                edit self.a.Do(0, 3857, 4, 1, Rm.At(Beyond(at, size - 16)));
+                edit self.a.Blanked(Beyond(at, size - 16));
             }
             return;
         }
@@ -1088,8 +1089,7 @@ extend Gen {
         }
         var at = 0;
         while size - at >= 16 {
-            edit self.a.Do(0, 3856, 4, 0, Rm.At(Beyond(from, at)));
-            edit self.a.Do(0, 3857, 4, 0, Rm.At(Beyond(to, at)));
+            edit self.a.Both(Beyond(to, at), Beyond(from, at));
             at += 16;
         }
         for n in [8, 4, 2, 1] {
@@ -1399,6 +1399,8 @@ fn Not(how: view I64) -> I64 {
 extend Gen {
     fn Func(self: edit, p: view Program, f: view I64) {
         self.f = f;
+        // Una función así de larga puede pasar de lo que alcanza un salto con condición.
+        self.a.Far = p.Funcs[f].Code.Len() > 4000;
         self.hooks = if self.first == 0 and f < self.guide.Len() then self.guide[f] else NoHooks();
         self.did = 0;
         self.frame = 0;
@@ -1428,18 +1430,9 @@ extend Gen {
             edit self.a.AluK(asm.Cmp, 8, Rm.At(self.SlotAt(0)), 0);
             edit self.a.JumpIf(asm.NotSame, other);
         }
-        edit self.a.Push(asm.Rbp);
-        edit self.a.Move(asm.Rbp, asm.Rsp);
-        for r in self.saved {
-            edit self.a.Push(r);
-        }
-        self.frame = self.saved.Len() * 8 + self.frame;
         // Cuánto baja la pila se sabe al final.
-        edit self.a.Do(0, 129, 8, 5, Rm.Reg(asm.Rsp), 4);
-        let depth = self.a.Code.Len();
-        for _ in 0..<4 {
-            edit self.a.Code.Push(0);
-        }
+        let depth = edit self.a.Enter(self.saved);
+        self.frame = self.saved.Len() * 8 + self.frame;
         if self.framed {
             edit self.Resume(p, f, live);
         } else {
@@ -1467,33 +1460,7 @@ extend Gen {
             edit self.Tail(p, t);
             k += 1;
         }
-        // Tras los `push` la pila ya ha bajado eso, más quien llama y rbp: 16.
-        let pushed = self.saved.Len() * 8;
-        let down = (Up(self.frame + self.out, 16) - pushed).WrappingU32();
-        for i in 0..<4 {
-            self.a.Code[depth + i] = down.ShiftRight(i * 8).WrappingU8();
-        }
-        if self.windows and down >= 4096 {
-            edit self.Probe(depth - 3, down);
-        }
-    }
-
-    // En Windows hay que tocar la pila página a página, porque se pide así. Lo hace una llamada donde iba el `sub`, que vuelve con la pila ya bajada.
-    fn Probe(self: edit, at: view I64, size: view U32) {
-        let to = self.a.Code.Len() - at - 5;
-        self.a.Code[at] = 232;
-        for i in 0..<4 {
-            self.a.Code[at + 1 + i] = to.WrappingU32().ShiftRight(i * 8).WrappingU8();
-        }
-        self.a.Code[at + 5] = 102;
-        self.a.Code[at + 6] = 144;
-        // pop r11; mov eax, size; y mientras quede una página o más, bajarla y tocarla.
-        edit self.a.Code.Append([65, 91, 184]);
-        for i in 0..<4 {
-            edit self.a.Code.Push(size.ShiftRight(i * 8).WrappingU8());
-        }
-        edit self.a.Code.Append([72, 61, 0, 16, 0, 0, 114, 19, 72, 129, 236, 0, 16, 0, 0, 72, 133, 36, 36, 72, 45, 0, 16, 0, 0, 235, 229]);
-        edit self.a.Code.Append([72, 41, 196, 72, 133, 36, 36, 65, 255, 227]);
+        edit self.a.Entered(depth, Up(self.frame + self.out, 16), self.saved.Len(), self.windows);
     }
 
     // Un generador empieza por donde lo dejó. Todo lo suyo está en su marco, que es de rbx.
@@ -1934,7 +1901,7 @@ extend Gen {
             },
             // Lo que se sustituye por otra función.
             20 => {
-                edit self.a.Do(0, 255, 4, 4, Rm.At(self.SlotAt(0)));
+                edit self.a.JumpAt(self.SlotAt(0));
             },
             // Un índice.
             1 => {
@@ -1992,13 +1959,13 @@ extend Gen {
                     edit self.a.StoreF(true, Near(asm.Rsp, (x - 2) * 8), x);
                 }
                 edit self.a.Lea(asm.Rdi, Beyond(t.m, -8));
-                edit self.a.Load(asm.Rsi, 8, false, Near(asm.Rsp, 112 + 72));
+                edit self.a.Load(asm.Rsi, 8, false, Near(asm.Rsp, 112 + 9 * self.a.Step()));
                 edit self.Site(p, third, self.Loc(p, t.back));
                 edit self.Reaches("nxo_loose");
                 for x in 2..<15 {
                     edit self.a.LoadF(x, true, Near(asm.Rsp, (x - 2) * 8));
                 }
-                edit self.a.AluK(asm.Add, 8, Rm.Reg(asm.Rsp), 120);
+                edit self.a.AluK(asm.Add, 8, Rm.Reg(asm.Rsp), 112 + self.a.Step());
                 for x in [11, 10, 9, 8, 7, 6, 2, 1] {
                     edit self.a.Pop(x);
                 }
@@ -2971,6 +2938,8 @@ extend Gen {
         var reals = 0;
         var above = 0;
         let hidden = InMemory(p, t, self.shapes);
+        let outside = g < 0 and self.a.Arm;
+        let limit = if outside then 8 else 6;
         var moves: List<Move> = [];
         var realMoves: List<Move> = [];
         var direct = hidden;
@@ -3004,7 +2973,7 @@ extend Gen {
                         }
                     }
                     let from = if m.Scale == 0 then From.At(Near(m.Base, m.Disp), 8, false) else From.Lea(m);
-                    if ints < 6 {
+                    if ints < limit {
                         edit moves.Push(Move(passed[ints], from));
                         ints += 1;
                     } else {
@@ -3030,7 +2999,15 @@ extend Gen {
                             needReals += 1;
                         }
                     }
-                    if classes.IsEmpty() or ints + needInts > 6 or reals + needReals > 8 {
+                    if outside and classes.IsEmpty() and ints < limit {
+                        // Allí C lo espera por su dirección.
+                        let copied = Near(asm.Rbp, edit self.Room(size));
+                        edit self.Put(p, copied, o, a);
+                        edit moves.Push(Move(passed[ints], From.Lea(copied)));
+                        ints += 1;
+                        continue;
+                    }
+                    if classes.IsEmpty() or ints + needInts > limit or reals + needReals > 8 {
                         if size < 8 and (KindOf(p, a)).IsSome() {
                             let r = edit self.Int(p, o, accumulator);
                             edit self.a.Store(8, Near(asm.Rsp, above), r);
@@ -3109,6 +3086,9 @@ extend Gen {
             }
             edit self.a.Call(g);
         } else {
+            if hidden {
+                edit self.a.Hidden();
+            }
             edit self.Reaches(name);
         }
         if hidden {
@@ -3256,6 +3236,7 @@ extend Gen {
     // Con la dirección ya en su registro.
     fn Copies(self: edit, p: view Program, t: view I64) {
         if IsText(p, t) {
+            edit self.a.Hidden();
             edit self.Reaches("nx_str_copy");
         } else {
             edit self.Glued(0, t);
@@ -3342,17 +3323,7 @@ extend Gen {
         return self.homes[l];
     }
     fn Leave(self: edit) {
-        if not self.saved.IsEmpty() {
-            edit self.a.Lea(asm.Rsp, Near(asm.Rbp, -8 * self.saved.Len()));
-            var i = self.saved.Len() - 1;
-            while i >= 0 {
-                edit self.a.Pop(self.saved[i]);
-                i -= 1;
-            }
-            edit self.a.Pop(asm.Rbp);
-        } else {
-            edit self.a.Leave();
-        }
+        edit self.a.Leave(self.saved);
         edit self.a.Ret();
     }
 }
@@ -3654,6 +3625,9 @@ extend Gen {
     // Una función del C, con esos datos enteros. Lo que dé queda en rax.
     fn Run(self: edit, p: view Program, name: view String, all: view List<Datum>) {
         edit self.Given(p, all);
+        if name == "nx_sb_done" or name == "nx_str_concat" or name == "nx_str_copy" {
+            edit self.a.Hidden();
+        }
         edit self.Reaches(name);
     }
     fn Given(self: edit, p: view Program, all: view List<Datum>) {
@@ -3984,7 +3958,7 @@ extend Gen {
             Inst.Poll(_, q) => {
                 let m = edit self.Reach(p, q);
                 edit self.a.Load(asm.Rdi, 8, false, m);
-                edit self.a.Do(0, 255, 4, 2, Rm.At(Near(asm.Rdi, 0)));
+                edit self.a.CallAt(Rm.At(Near(asm.Rdi, 0)));
                 edit self.Answer(p, d, 1, false);
             },
             Inst.Finish(_, q) => {
@@ -4598,7 +4572,7 @@ extend Gen {
         }
         let end = edit self.Again(m, second);
         edit self.a.Load(accumulator, 8, false, Beyond(n, 8));
-        edit self.a.Do(0, 1, 8, accumulator, Rm.At(Beyond(end, 8)));
+        edit self.a.AddTo(Beyond(end, 8), accumulator);
         edit self.a.Here(done);
     }
     // Los dos registros de una vista, a la memoria.
@@ -4985,11 +4959,10 @@ extend Gen {
     // ---- Funciones que no salen de la IR ----
     fn Opens(self: edit, id: view I64) {
         self.starts[id] = edit self.a.Aligned();
-        edit self.a.Push(asm.Rbp);
-        edit self.a.Move(asm.Rbp, asm.Rsp);
+        edit self.a.Open();
     }
     fn Shuts(self: edit) {
-        edit self.a.Leave();
+        edit self.a.Leave([]);
         edit self.a.Ret();
     }
     // Suelta el marco de una llamada `async` que se da por su dirección.
@@ -5004,8 +4977,8 @@ extend Gen {
     // Suelta lo que solo sabe cerrar quien lo hizo. Llega dónde está.
     fn Ender(self: edit, p: view Program, t: view I64) {
         edit self.Opens(self.first);
-        edit self.a.Push(asm.Rbx);
-        edit self.a.Push(asm.Rbx);
+        edit self.a.AluK(asm.Sub, 8, Rm.Reg(asm.Rsp), 16);
+        edit self.a.Store(8, Near(asm.Rbp, -8), asm.Rbx);
         let end = edit self.a.Label();
         match p.Types[t] {
             TyDef.Future(_) => {
@@ -5014,7 +4987,7 @@ extend Gen {
                 edit self.a.Test(8, asm.Rdi, asm.Rdi);
                 edit self.a.JumpIf(asm.Same, end);
                 edit self.a.StoreK(8, Near(asm.Rbx, 0), 0);
-                edit self.a.Do(0, 255, 4, 2, Rm.At(Near(asm.Rdi, 8)));
+                edit self.a.CallAt(Rm.At(Near(asm.Rdi, 8)));
             },
             TyDef.Resource(name) => {
                 edit self.a.Load(asm.Rsi, 8, false, Near(asm.Rdi, 8));
@@ -5294,7 +5267,7 @@ extend Gen {
             edit self.a.Set(third, 0);
         }
         edit self.a.Lea(second, self.SlotAt(0));
-        edit self.a.Do(0, 255, 4, 2, Rm.At(self.SlotAt(8)));
+        edit self.a.CallAt(Rm.At(self.SlotAt(8)));
         if self.framed {
             let past = edit self.a.Label();
             edit self.a.Test(8, accumulator, accumulator);
@@ -5306,7 +5279,7 @@ extend Gen {
     // El trabajo lleva ya a otra función: se sigue en ella.
     fn Reruns(self: edit) {
         edit self.a.Move(asm.Rdi, asm.Rbx);
-        edit self.a.Do(0, 255, 4, 2, Rm.At(Near(asm.Rbx, 0)));
+        edit self.a.CallAt(Rm.At(Near(asm.Rbx, 0)));
         edit self.Leave();
     }
     // Sigue en la que hay en rax, con lo de `z`, y acaba con lo que dé ella.
@@ -5315,7 +5288,7 @@ extend Gen {
             // Lo deja donde lo iba a dejar esta: la referencia que va detrás de los locales.
             edit self.a.Lea(asm.Rdi, z);
             edit self.a.Load(asm.Rsi, 8, false, self.Slot(self.hooks.Result));
-            edit self.a.Do(0, 255, 4, 2, Rm.Reg(accumulator));
+            edit self.a.CallAt(Rm.Reg(accumulator));
             edit self.a.Set(accumulator, 0);
             edit self.Leave();
             return;
@@ -5324,14 +5297,14 @@ extend Gen {
         edit self.a.Lea(asm.Rdi, z);
         if self.hidden != 0 {
             edit self.a.Load(asm.Rsi, 8, false, Near(asm.Rbp, self.hidden));
-            edit self.a.Do(0, 255, 4, 2, Rm.Reg(accumulator));
+            edit self.a.CallAt(Rm.Reg(accumulator));
             edit self.a.Load(accumulator, 8, false, Near(asm.Rbp, self.hidden));
             edit self.Leave();
             return;
         }
         let at = Near(asm.Rbp, edit self.Room(16));
         edit self.a.Lea(asm.Rsi, at);
-        edit self.a.Do(0, 255, 4, 2, Rm.Reg(accumulator));
+        edit self.a.CallAt(Rm.Reg(accumulator));
         if IsFloat(p, t) {
             edit self.a.LoadF(0, IsWide(p, t), at);
         } else if (KindOf(p, t)).IsSome() {

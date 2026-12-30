@@ -114,16 +114,16 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
         },
-        // Lo que escribe el generador propio, en `SALIDA`, para mirarlo, y el runtime que necesita, en C.
+        // Lo que escribe el generador propio, en `SALIDA`, para mirarlo (para arm64, con un tercer argumento), y el runtime que necesita, en C.
         "propio" => {
-            if rest.Len() != 2 {
+            if rest.Len() != 2 and rest.Len() != 3 {
                 Print(usage);
                 return 2;
             }
             match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
                 Ok(p) => {
                     let start = time.Ticks();
-                    let o = own.x64.Write(vm.inline.Inlined(p), 0, []);
+                    let o = own.x64.Write(vm.inline.Inlined(p), 0, [], None, if rest.Len() == 3 then 10 else 0);
                     let bytes = own.obj.Write(o);
                     Print("{o.Starts.Len()} símbolos, {o.Asm.Code.Len()} bytes de código, {o.Data.Len()} de datos, {time.Ticks() - start}");
                     return if (fs.WriteBytes("{rest[1]}.o", bytes)).IsOk() and (fs.WriteText("{rest[1]}.c", own.rest.Source(o.Kind))).IsOk() then 0 else 1;
@@ -149,7 +149,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                     for kind in own.rest.Carried {
                         edit made.Push(carried.Piece("runtime/{kind}.o", (fs.ReadBytes("{rest[1]}/{kind}.o")).Or([])));
                     }
-                    let o = own.x64.Write(vm.inline.Inlined(p), 0, if carried.Asked(p) then carried.Pieces(p, made) else [], None, true);
+                    let o = own.x64.Write(vm.inline.Inlined(p), 0, if carried.Asked(p) then carried.Pieces(p, made) else [], None, 2);
                     match own.pe.Link(o, (fs.ReadBytes("{rest[1]}/{o.Kind}.o")).Or([]), host) {
                         Ok(x) => {
                             return if (fs.WriteBytes(rest[3], x.Bytes)).IsOk() then 0 else 1;

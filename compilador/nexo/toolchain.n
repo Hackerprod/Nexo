@@ -268,7 +268,7 @@ fn Alone(p: view Program, o: view Options) -> Bool {
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Write);
     if Alone(p, o) {
-        let made = if o.Hot.IsEmpty() then package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, Windows()) else Changing(p, o);
+        let made = if o.Hot.IsEmpty() then package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, raw.Host()) else Changing(p, o);
         times.Back(before);
         return OwnBuild(made, o);
     }
@@ -395,7 +395,7 @@ fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), Strin
 fn Changing(p: view Program, o: view Options) -> package.own.x64.Out {
     var q = p;
     let guide = package.own.hot.Prepared(edit q, cgen.hot.NewPlan(p), NewMap(), o.Hot);
-    return package.own.x64.Write(q, o.Stack, [], Some(guide), Windows());
+    return package.own.x64.Write(q, o.Stack, [], Some(guide), raw.Host());
 }
 
 // Cómo se cargan los ejecutables en esta máquina: lo que dice el del propio compilador y las bibliotecas del sistema que tiene cargadas. Se guarda.
