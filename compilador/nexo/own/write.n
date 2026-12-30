@@ -1710,6 +1710,9 @@ extend Gen {
             Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
                 value: 1;
             },
+            Inst.Raw(_, RawOp.Cut, _, _) => {
+                value: 0;
+            },
             Inst.Veil(_, _) or Inst.Extend(_, _) or Inst.MakeGen(_, _) or Inst.MakeFuture(_, _, _, _) or Inst.Raw(_, _, _, _) => {
                 value: 2;
             },
@@ -4814,7 +4817,7 @@ extend Gen {
                         value: y;
                     },
                     TyDef.List(y) => {
-                        value: if op == RawOp.TryRoom then y else whole;
+                        value: if op == RawOp.TryRoom or op == RawOp.Zeros or op == RawOp.Cut then y else whole;
                     },
                     _ => {
                         value: whole;
@@ -4878,6 +4881,15 @@ extend Gen {
             RawOp.Source => {
                 edit self.Run(p, "nxo_source", [list]);
                 edit self.Answer(p, d, 8, true);
+            },
+            RawOp.Cut => {
+                let a = edit self.Again(m, second);
+                let n = edit self.Int(p, v[0], accumulator);
+                edit self.a.Store(8, Beyond(a, 8), n);
+            },
+            RawOp.Zeros => {
+                edit self.Machine(p, "lists", "zeros", [list, Datum.Num(size), Datum.Of(v[0])]);
+                edit self.Answer(p, d, 1, false);
             },
             RawOp.Mark => {
                 edit self.Run(p, "nxo_mark", [list, Datum.Of(v[0])]);

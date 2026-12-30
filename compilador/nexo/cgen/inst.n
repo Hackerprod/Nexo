@@ -1256,6 +1256,12 @@ extend Gen {
             RawOp.Take => {
                 return "if(NX_UNLIKELY(({i})!={b}.n-1||({i})<0||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Machine("blocks", "out")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n--;{d}={b}.p[{i}];";
             },
+            RawOp.Cut => {
+                return "{b}.n={i};{d}=0;";
+            },
+            RawOp.Zeros => {
+                return "{{nx_block q={{{b}.p,{b}.n,{b}.c}};{d}={edit self.Machine("lists", "zeros")}(NX_ADDR(&q),sizeof({c}),{i});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
+            },
             RawOp.Mark => {
                 return "if({b}.p)NX_RAW({b}.p)->source={i};{d}=0;";
             },

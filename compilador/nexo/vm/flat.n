@@ -1627,6 +1627,11 @@ extend Maker {
                     edit self.Bring(to, Beyond(r.at, if op == RawOp.Filled then 8 else 16), 8);
                     return;
                 }
+                if op == RawOp.Cut {
+                    let n = edit self.Word(p, f, v[0]);
+                    edit self.Take(Beyond(r.at, 8), n, 8);
+                    return;
+                }
                 let s = edit self.Address(r.at, false);
                 match p.Types[r.Type] {
                     TyDef.Raw(e) => {
@@ -1701,6 +1706,9 @@ extend Maker {
                     },
                     RawOp.TryRoom => {
                         value: "tryroom";
+                    },
+                    RawOp.Zeros => {
+                        value: "zeros";
                     },
                     RawOp.Release => {
                         value: "release";

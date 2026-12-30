@@ -6,11 +6,14 @@ use package.cgen.flow;
 use package.cgen.loops;
 use package.cgen.loops.{Counted, Key, Line, Need, Plan, Step};
 use package.hot;
-use package.ir.{Bin, Func, Inst, IntKind, Loc, Local, Num, Opnd, Place, Program, Proj, TyDef, Value};
+use package.ir.{Bin, Func, Inst, IntKind, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
 use std.core;
+use std.math;
 
 // Con menos vueltas que estas no compensa mirar nada.
 const few: I64 = comptime 4;
+// Más memoria que esta no se pide de una vez.
+const ahead: I64 = comptime 1073741824;
 
 // El valor de una línea en un extremo.
 struct End {
@@ -44,6 +47,16 @@ fn Needed(facts: view Facts, at: view I64, l: view I64) -> Bool {
 struct Exit {
     label: I64;
     to: I64;
+}
+
+// Una lista a la que se añade en la copia: dónde, su memoria a mano, cuántos hay, y cuántos se añaden por vuelta y van ya en esta.
+struct Grow {
+    at: Place;
+    list: Place;
+    seen: I64;
+    count: I64;
+    each: I64;
+    turn: I64;
 }
 
 struct Writer {
@@ -84,7 +97,7 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
                 let plan = loops.Checked(p, p.Funcs[f], c);
                 match plan {
                     Some(x) => {
-                        if not x.Needs.IsEmpty() or not x.Lists.IsEmpty() {
+                        if not x.Needs.IsEmpty() or not x.Lists.IsEmpty() or not x.Grown.IsEmpty() {
                             plans[k] = plan;
                             counts[k] = Some(c);
                             any = true;
@@ -394,6 +407,42 @@ extend Writer {
             edit self.Add(Inst.Slice(d, at, Whole(0), many));
             edit near.Push(Near(at.Base, at.Proj, d));
         }
+        // Añadir ceros y nada más: se piden ya a cero, que de mucha memoria es no tocarla.
+        if OnlyZeros(plan) {
+            let g = plan.Grown[0];
+            let at = edit self.PlaceOf(p, plan, g.List);
+            let size = (p.Layout(g.Item)).Size;
+            edit self.Unless(Bin.Le, turns, Whole(ahead / (g.Each * (if size > 0 then size else 1))), true);
+            let extra = if g.Each == 1 then turns else edit self.Made(Bin.WrapMul, turns, Whole(g.Each));
+            let ok = edit self.New(self.truth);
+            edit self.Add(Inst.Raw(ok, RawOp.Zeros, Some(at), [extra]));
+            let next = edit self.Label();
+            edit self.Add(Inst.Br(Opnd.Local(ok), next, self.slow));
+            edit self.Here(next);
+            edit self.Add(Inst.Store(Place(c.I, []), c.End));
+            // El de siempre ve que ya no queda ninguna vuelta.
+            return;
+        }
+        // Las listas a las que se añade: se pide de una vez el sitio de todo, y dentro solo se escribe. Si algo falla, nadie las vuelve a mirar.
+        var grown: List<Grow> = [];
+        for g in plan.Grown {
+            let at = edit self.PlaceOf(p, plan, g.List);
+            let size = (p.Layout(g.Item)).Size;
+            let most = ahead / (g.Each * (if size > 0 then size else 1));
+            edit self.Unless(Bin.Le, turns, Whole(most), true);
+            let extra = if g.Each == 1 then turns else edit self.Made(Bin.WrapMul, turns, Whole(g.Each));
+            let ok = edit self.New(self.truth);
+            edit self.Add(Inst.Raw(ok, RawOp.TryRoom, Some(at), [extra]));
+            let next = edit self.Label();
+            edit self.Add(Inst.Br(Opnd.Local(ok), next, self.slow));
+            edit self.Here(next);
+            let start = edit self.LenOf(p, plan, g.List);
+            let count = edit self.New(self.whole);
+            edit self.Add(Inst.Store(Place(count, []), start));
+            let s = edit self.New(SliceOf(edit p, g.Item));
+            edit self.Add(Inst.Slice(s, at, Whole(0), start));
+            edit grown.Push(Grow(g.At, at, s, count, g.Each, 0));
+        }
         let end = c.Latch - 1;
         // Las etiquetas de la copia.
         var kept = core.FillList(-1, p.Funcs[f].Code.Len() + 1);
@@ -434,6 +483,37 @@ extend Writer {
             }
             edit self.Here(kept[k]);
             self.at = p.Funcs[f].Locs[k];
+            match plan.Code[j].Inst {
+                Inst.Push(q, o) => {
+                    var done = false;
+                    for g in 0..<grown.Len() {
+                        if grown[g].at == q {
+                            var i = Opnd.Local(grown[g].count);
+                            if grown[g].turn > 0 {
+                                i = edit self.Made(Bin.WrapAdd, i, Whole(grown[g].turn));
+                                edit names.Push(names.Len());
+                            }
+                            let v = edit splice.Inst(Inst.Store(Place(0, []), o));
+                            let what = match v {
+                                Inst.Store(_, w) => {
+                                    value: w;
+                                },
+                                _ => {
+                                    value: o;
+                                }
+                            };
+                            edit self.Add(Inst.Store(Place(grown[g].seen, [Proj.At(i)]), what));
+                            grown[g].turn += 1;
+                            done = true;
+                            break;
+                        }
+                    }
+                    if done {
+                        continue;
+                    }
+                },
+                _ => {}
+            }
             let new = match edit splice.Inst(plan.Code[j].Inst.WithPlaces(near)) {
                 Inst.Jump(t) => {
                     value: Inst.Jump(if kept[t] >= 0 then kept[t] else edit self.Leave(edit exits, t));
@@ -451,6 +531,9 @@ extend Writer {
         }
         edit self.Here(kept[end]);
         self.at = p.Funcs[f].Locs[end];
+        for g in grown {
+            edit self.Add(Inst.Bin(g.count, Bin.WrapAdd, Opnd.Local(g.count), Whole(g.each), self.whole));
+        }
         edit self.Add(p.Funcs[f].Code[end]);
         let more = edit self.New(self.truth);
         edit self.Add(Inst.Bin(more, Bin.Lt, i, c.End, self.whole));
@@ -463,7 +546,19 @@ extend Writer {
             }
         };
         let out = edit self.Leave(edit exits, no);
-        edit self.Add(Inst.Br(Opnd.Local(more), top, out));
+        if grown.IsEmpty() {
+            edit self.Add(Inst.Br(Opnd.Local(more), top, out));
+        } else {
+            // Al acabar se apunta cuántos hay.
+            let last = edit self.Label();
+            edit self.Add(Inst.Br(Opnd.Local(more), top, last));
+            edit self.Here(last);
+            for g in grown {
+                let nothing = edit self.New(self.truth);
+                edit self.Add(Inst.Raw(nothing, RawOp.Cut, Some(g.list), [Opnd.Local(g.count)]));
+            }
+            edit self.Add(Inst.Jump(out));
+        }
         for x in exits {
             edit self.Here(x.label);
             for l in renamed {
@@ -505,6 +600,40 @@ fn Way(plan: view Plan, line: view I64) -> I64 {
             value: if Way(plan, a) == 0 and Way(plan, b) == 0 then 0 else if Way(plan, a) < 2 and Up(plan, b) or Way(plan, b) < 2 and Up(plan, a) then 1 else 2;
         }
     };
+}
+
+// ¿Solo añade valores con todos los bits a cero, a una lista?
+fn OnlyZeros(plan: view Plan) -> Bool {
+    if plan.Grown.Len() != 1 {
+        return false;
+    }
+    for x in plan.Code {
+        match x.Inst {
+            Inst.Push(q, Opnd.Const(v)) => {
+                let zero = match v {
+                    Value.Int(n) => {
+                        value: n.Abs == 0;
+                    },
+                    Value.Float(f) => {
+                        value: math.Bits(f) == 0;
+                    },
+                    Value.Bool(b) => {
+                        value: not b;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                if q != plan.Grown[0].At or not zero {
+                    return false;
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 // Un número que no es negativo.

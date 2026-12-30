@@ -2,11 +2,11 @@
 // ejecutar `nexo run`: así se comprueba.
 //
 // Casi todo mira solo locales **sueltos**: números que nadie señala con una referencia. De esos se sabe siempre quién los cambia.
-use package.cgen.flow;
+use package.cgen.{flow, loops};
 use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
-use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Proj, TyDef, Use, Value};
+use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.{paths, quick};
 use package.vm.inline;
 use std.core;
@@ -39,6 +39,10 @@ pub fn Better(p: move Program) -> Program with no_io {
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
         p.Funcs[f].Locals = w.locals;
+        edit w.Idioms(p);
+        p.Funcs[f].Code = w.code;
+        p.Funcs[f].Locs = w.locs;
+        p.Funcs[f].Locals = w.locals;
         if quick.Quicken(edit p, f, edit w.Facts(p)) {
             var again = NewWork(p.Funcs[f]);
             edit again.Tidy(p);
@@ -49,6 +53,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         }
         edit w.Hoist(p);
         edit w.Turn(p);
+        edit w.Verdicts(p);
         edit w.Elements(p);
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
@@ -2137,6 +2142,134 @@ extend Work {
         self.locs = move locs;
     }
 
+    // Formas de hacer algo de uno en uno que se pueden hacer de una vez.
+    fn Idioms(self: edit, p: view Program) {
+        edit self.Look(p);
+        let int = IntOf(p);
+        // Quitar los elementos uno a uno hasta que no queda ninguno, si no hay que soltarlos: se dice que no hay ninguno.
+        for l in self.Loops() {
+            if l.end != l.head + 4 {
+                continue;
+            }
+            match Emptying(self.code, l.head) {
+                Some(e) => {
+                    if p.NeedsDrop(self.locals[e.taken].Type) or self.locals[e.taken].IsRef or self.reads[e.taken] > 0 or not self.plain[e.count] or not self.plain[e.more] or self.reads[e.more] != 1 or self.reads[e.count] != 1 {
+                        continue;
+                    }
+                    self.code[l.head] = Inst.Raw(e.more, RawOp.Cut, Some(e.list), [Opnd.Const(Value.Int(Num(false, 0)))]);
+                    self.code[l.head + 1] = Inst.Jump(e.out);
+                },
+                None => {}
+            }
+        }
+        edit self.Look(p);
+        // `TryPush`: si se acaba de ver que cabe, no se vuelve a mirar.
+        var extra: List<Extra> = [];
+        for i in 0..<self.code.Len() - 1 {
+            if self.gone[i] or self.targets[i + 1] > 0 {
+                continue;
+            }
+            let q = match self.code[i] {
+                Inst.Room(_, q, Opnd.Const(Value.Int(n))) => {
+                    value: if n.Neg or n.Abs == 0 then At(-1) else q;
+                },
+                _ => {
+                    value: At(-1);
+                }
+            };
+            let to = match self.code[i + 1] {
+                Inst.Br(Opnd.Local(b), yes, _) => {
+                    value: if b == self.code[i].Dst() then yes else -1;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if q.Base < 0 or to <= i or self.targets[to] != 1 or to > 0 and not self.gone[to - 1] and not Ends(self.code[to - 1]) {
+                continue;
+            }
+            var k = to;
+            while k < self.code.Len() and (k == to or self.targets[k] == 0) and not self.gone[k] and self.Aside(self.code[k]) {
+                k += 1;
+            }
+            if k >= self.code.Len() or k > to and self.targets[k] > 0 or self.gone[k] {
+                continue;
+            }
+            let v = match self.code[k] {
+                Inst.Push(w, o) => {
+                    value: if w == q then Some(o) else None;
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            match v {
+                Some(o) => {
+                    var list = q;
+                    match p.Types[loops.PlaceType(p, Func("", self.params, 0, self.locals, [], [], -1, -1, -1), q)] {
+                        TyDef.Regional(_) => {
+                            edit list.Proj.Push(Proj.Field(0));
+                        },
+                        _ => {}
+                    }
+                    edit self.locals.Push(Local(int, false, None));
+                    edit self.locals.Push(Local(int, false, None));
+                    edit self.locals.Push(Local(int, false, None));
+                    let n = self.locals.Len() - 3;
+                    var there = list;
+                    edit there.Proj.Push(Proj.At(Opnd.Local(n)));
+                    edit extra.Push(Extra(k, [Inst.Len(n, list), Inst.Store(there, o), Inst.Bin(n + 1, Bin.WrapAdd, Opnd.Local(n), Opnd.Const(Value.Int(Num(false, 1))), int)]));
+                    self.code[k] = Inst.Raw(n + 2, RawOp.Cut, Some(list), [Opnd.Local(n + 1)]);
+                },
+                None => {}
+            }
+        }
+        if not extra.IsEmpty() {
+            edit extra.SortBy(fn(x: view Extra) -> I64 {
+                return x.at;
+            });
+            edit self.Insert(extra, -1);
+        }
+    }
+
+    // Lo que da una comparación, si solo lo mira el salto de detrás, con un nombre para ella sola: así van en una instrucción.
+    fn Verdicts(self: edit, p: view Program) {
+        edit self.Look(p);
+        edit self.Needs();
+        var fresh: List<Local> = [];
+        var i = 0;
+        while i + 1 < self.code.Len() {
+            let l = match self.code[i] {
+                Inst.Bin(d, _, _, _, _) => {
+                    value: d;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if l >= 0 and self.plain[l] and self.reads[l] > 1 and self.targets[i + 1] == 0 and not self.gone[i] {
+                match self.code[i + 1] {
+                    Inst.Br(Opnd.Local(b), yes, no) => {
+                        if b == l and not self.NeededAt(yes, l) and not self.NeededAt(no, l) {
+                            let new = self.locals.Len() + fresh.Len();
+                            var splice = Same(new + 1);
+                            edit splice.Rename(l, new);
+                            let x = self.code[i];
+                            if Mentions(x, l) == 1 {
+                                self.code[i] = edit splice.Inst(x);
+                                self.code[i + 1] = Inst.Br(Opnd.Local(new), yes, no);
+                                edit fresh.Push(Local(self.locals[l].Type, false, None));
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        edit self.locals.Append(fresh);
+    }
+
     // Un bucle que mira arriba si sigue lo mira también abajo: se ahorra un salto por vuelta.
     fn Turn(self: edit, p: view Program) {
         var more = true;
@@ -2302,6 +2435,47 @@ extend Work {
         });
         edit self.Insert(extra, -1);
     }
+}
+
+// `while xs.Len() > 0 { xs.Pop() }`: de qué lista, a dónde se va después, y los locales que usa.
+struct Empty {
+    list: Place;
+    count: I64;
+    more: I64;
+    taken: I64;
+    out: I64;
+}
+
+fn Emptying(code: view List<Inst>, at: view I64) -> Option<Empty> {
+    match code[at] {
+        Inst.Len(n, q) => {
+            match code[at + 1] {
+                Inst.Bin(c, Bin.Gt, Opnd.Local(m), Opnd.Const(Value.Int(zero)), _) => {
+                    match code[at + 2] {
+                        Inst.Br(Opnd.Local(b), yes, no) => {
+                            match code[at + 3] {
+                                Inst.Pop(o, w) => {
+                                    match code[at + 4] {
+                                        Inst.Jump(t) => {
+                                            if m == n and zero.Abs == 0 and b == c and yes == at + 3 and w == q and t == at {
+                                                return Some(Empty(q, n, c, o, no));
+                                            }
+                                        },
+                                        _ => {}
+                                    }
+                                },
+                                _ => {}
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        },
+        _ => {}
+    }
+    return None;
 }
 
 fn Moves(x: view Inst) -> Bool {

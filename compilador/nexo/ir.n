@@ -349,6 +349,10 @@ pub enum RawOp {
     Capacity,
     // De una lista: sitio para tantos valores más. Bool: lo había o se ha podido pedir; si no, queda como estaba.
     TryRoom,
+    // De una lista: pasa a tener tantos valores. Los de más, si los hay, ya están puestos; los que sobran no hay que soltarlos.
+    Cut,
+    // De una lista: le añade tantos valores con todos los bits a cero. Bool: había sitio o se ha podido pedir.
+    Zeros,
     // ¿Tiene valor el sitio? Falso si no existe.
     IsLive,
     // Cuántos con valor hay seguidos desde el primero.
