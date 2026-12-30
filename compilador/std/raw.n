@@ -209,6 +209,71 @@ pub fn Spread<K: PartialEq and Hash, V>(m: view Map<K, V>) -> List<I64> with unr
     return MapSteps(m);
 }
 
+// Para el reparto de tareas (`rt/tasks.n`): el de este hilo, un reloj en milisegundos y esperar a que pueda seguir alguna conexión.
+@extern("spot_deal")
+pub fn Deal() -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("task_clock")
+pub fn Clock() -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_doze")
+pub fn Doze(millis: view I64) with no_alloc, no_suspend, no_io;
+// Dónde está lo de todos los hilos del programa.
+@extern("spot_homes")
+pub fn Homes() -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Deja pasar ese tiempo.
+@extern("spot_snooze")
+pub fn Snooze(millis: view I64) with no_alloc, no_suspend, no_io;
+// Lo escrito sale ya.
+@extern("spot_flush")
+pub fn Flush() with no_alloc, no_block, no_suspend, no_io;
+// Este hilo ya no mira conexiones.
+@extern("spot_leave")
+pub fn Leave() with no_alloc, no_block, no_suspend, no_io;
+// Suelta un trabajo a medias.
+@extern("spot_drop_work")
+pub fn DropWork(work: view I64) with no_alloc, no_block, no_suspend, no_io;
+// Entre estas dos, este hilo no toca nada, y se le puede cambiar un tipo.
+@extern("spot_stand_still")
+pub fn StandStill() with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_move_on")
+pub fn MoveOn() with no_alloc, no_suspend, no_io;
+// Va a haber `n` hilos más.
+@extern("spot_coming")
+pub fn Coming(n: view I64) with no_alloc, no_block, no_suspend, no_io;
+// ¿Hay que dejar lo que se esté haciendo?
+@extern("spot_cut_short")
+pub fn CutShort() -> Bool with no_alloc, no_block, no_suspend, no_io;
+// El último fallo de este hilo pasa a `at`, y al revés.
+@extern("spot_take_note")
+pub fn TakeNote(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_give_note")
+pub fn GiveNote(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+// Lo que escribió otro hilo de un módulo de Python.
+@extern("spot_speak")
+pub fn Speak(at: view I64, n: view I64) with no_alloc, no_block, no_suspend, no_io;
+// El cerrojo que comparten todos los hilos.
+@extern("spot_close_gate")
+pub fn CloseGate() with no_alloc, no_suspend, no_io;
+@extern("spot_open_gate")
+pub fn OpenGate() with no_alloc, no_block, no_suspend, no_io;
+// La campana que despierta a un hilo: hacerla, tocarla y esperarla `millis` como mucho, o sin máximo con -1, con el cerrojo cerrado.
+@extern("spot_make_bell")
+pub fn MakeBell(home: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_ring_bell")
+pub fn RingBell(home: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_wait_bell")
+pub fn WaitBell(home: view I64, millis: view I64) with no_alloc, no_suspend, no_io;
+// Despierta a uno que espera a una conexión.
+@extern("spot_shake")
+pub fn Shake(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+// Cuántos procesadores hay.
+@extern("spot_processors")
+pub fn Processors() -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Crea ese hilo. Falso: el sistema no da más. `Join` espera a que acabe.
+@extern("spot_start")
+pub fn Start(home: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_join")
+pub fn Join(home: view I64) with no_alloc, no_suspend, no_io;
+
 @extern("task_open")
 fn OpenTasks();
 @extern("task_new")

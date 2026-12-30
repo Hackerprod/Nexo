@@ -28,6 +28,7 @@ static inline void nx_spot_share(int64_t at) { NX_HOLD(*(nx_i64*)(void*)NX_AT(at
 static inline bool nx_spot_unshare(int64_t at) { return NX_LEAVE(*(nx_i64*)(void*)NX_AT(at, 0)); }
 static inline int64_t nx_spot_unused(int64_t at) { nx_strbuf* b = (nx_strbuf*)(void*)NX_AT(at, 0); return NX_SPARE(b); }
 static inline int64_t nx_spot_read(int64_t at) { return NX_READ((nx_i64*)(void*)NX_AT(at, 0)); }
+static inline int64_t nx_spot_add(int64_t at, int64_t n) { return NX_ADD((nx_i64*)(void*)NX_AT(at, 0), n); }
 static inline bool nx_spot_swap(int64_t at, int64_t old, int64_t now) { return NX_SWAP_IF((nx_i64*)(void*)NX_AT(at, 0), old, now); }
 static inline uint64_t nx_spot_up(uint64_t x, int64_t n) { return x << (n & 63); }
 static inline uint64_t nx_spot_down(uint64_t x, int64_t n) { return x >> (n & 63); }

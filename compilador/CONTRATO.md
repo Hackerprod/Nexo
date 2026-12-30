@@ -427,14 +427,14 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 246 funciones externas distintas, en 270 declaraciones.
+Hay 269 funciones externas distintas, en 294 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 151 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 18 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 54 | Una llamada al sistema, y se quedan |
-| Se puede partir | 20 | Lo que falta: el planificador de tareas |
+| Memoria | 163 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Estado | 36 | Guardan algo que dura más que quien lo apunta |
+| Sistema | 65 | Una llamada al sistema, y se quedan |
+| Se puede partir | 2 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
 
 | Función | Módulos | Clase | Qué puede hacer | Por qué |
@@ -490,17 +490,22 @@ Hay 246 funciones externas distintas, en 270 declaraciones.
 | `spot_at` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_call` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_carried` | raw | Memoria | reserva memoria | Da un archivo de los que el compilador lleva dentro |
+| `spot_coming` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_commit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_compare` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_copy` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_cut` | raw | Memoria | nada más | Atiende a Ctrl+C en la consola interactiva, para el compilador |
+| `spot_cut_short` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_deal` | raw | Memoria | nada más | Dónde está el reparto de tareas de este hilo |
 | `spot_down` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_drop_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_drop_work` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_enter` | raw | Memoria | nada más | Cambia la carpeta en que corre el compilador |
 | `spot_fail` | raw | Memoria | nada más | Para el programa, desde el runtime |
 | `spot_fallen` | raw | Memoria | reserva memoria | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_fell` | raw | Memoria | nada más | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_find` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_flush` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_free` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_get_f32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_get_f64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -512,16 +517,20 @@ Hay 246 funciones externas distintas, en 270 declaraciones.
 | `spot_get_u32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_get_u64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_get_u8` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_give_note` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_go` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_grow` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_halt` | raw | Memoria | nada más | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_held` | raw | Memoria | nada más | La memoria que ocupa un proceso, para el compilador |
 | `spot_hold` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_hold_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_homes` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`): dónde está lo de todos los hilos |
 | `spot_host` | raw | Memoria | nada más | En qué sistema y procesador corre el compilador |
 | `spot_late` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_leave` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_left` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_mark` | raw | Memoria | nada más | La fecha de un archivo, los permisos de una carpeta, o si es de solo lectura o un enlace, para el compilador |
+| `spot_move_on` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_nap` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_new` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_offline` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
@@ -553,10 +562,13 @@ Hay 246 funciones externas distintas, en 270 declaraciones.
 | `spot_shut` | raw | Memoria | nada más | Cierra lo que dejó abierto una entrada de la consola que falló, para el compilador |
 | `spot_sit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_spare` | raw | Memoria | nada más | Apunta un recurso que sigue abierto al fallar una entrada de la consola, para el compilador |
+| `spot_speak` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_spent` | raw | Memoria | nada más | Cuenta lo que tarda cada parte de una compilación, para el compilador |
+| `spot_stand_still` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_stop` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_stopping` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_swap` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_take_note` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_text` | raw | Memoria | reserva memoria | Memoria por su dirección, para el intérprete |
 | `spot_text_data` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_text_len` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -584,7 +596,7 @@ Hay 246 funciones externas distintas, en 270 declaraciones.
 | `text_held` | prelude, test | Memoria | nada más | Lee cuánta memoria mantiene ocupada un texto |
 | `text_is_utf8` | text | Memoria | nada más | Mira si unos bytes son UTF-8, de 32 en 32 mientras son ASCII |
 | `text_room` | prelude | Memoria | reserva memoria | Amplía el sitio que le sobra a un texto |
-| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. Uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
+| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. Uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor |
 | `text_to_bytes` | prelude | Memoria | reserva memoria | Copia de un texto a una lista |
 | `text_word_at` | prelude | Memoria | nada más | Lee ocho bytes del texto de una vez: con ella se buscan y se leen números y JSON en Nexo |
 | `u64_high` | math, prelude | Memoria | nada más | La mitad alta de un producto de 64 bits por 64: una instrucción del procesador |
@@ -606,6 +618,24 @@ Hay 246 funciones externas distintas, en 270 declaraciones.
 | `mock_next` | prelude | Estado | entra o sale del programa | Recursos de mentira para las pruebas del lenguaje |
 | `mock_open` | prelude | Estado | entra o sale del programa | Abre un recurso de mentira: `MockOpen`, de las pruebas del lenguaje |
 | `mock_print` | prelude | Estado | entra o sale del programa | Escribe el número de una petición de mentira |
+| `task_alarm` | http, task | Estado | reserva memoria | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_close` | raw, task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_current` | http, task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_end` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_enter` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_free` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_hire` | raw, task | Estado | reserva memoria | El reparto de tareas entre hilos, escrito en Nexo: `rt/tasks.n` |
+| `task_new` | raw, task | Estado | reserva memoria | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_next` | task | Estado | puede esperar | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_open` | raw, task | Estado | reserva memoria | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_send` | task | Estado | reserva memoria, puede esperar | El reparto de tareas entre hilos, escrito en Nexo: `rt/tasks.n` |
+| `task_settle` | task | Estado | puede esperar | El reparto de tareas entre hilos, escrito en Nexo: `rt/tasks.n` |
+| `task_short` | task | Estado | nada más | El reparto de tareas entre hilos, escrito en Nexo: `rt/tasks.n` |
+| `task_state` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_stop` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_stopped` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_wake` | http, task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_watch` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
 | `text_alive` | test | Estado | nada más | Mira si sigue ocupado un búfer de texto que se está siguiendo |
 | `text_origin` | test | Estado | nada más | Apunta el búfer de un texto, para saber cuándo se suelta: solo lo usa `test.StorageOf` |
 | `app_interrupt` | http | Sistema | entra o sale del programa | Ctrl+C y la señal de terminar |
@@ -656,32 +686,25 @@ Hay 246 funciones externas distintas, en 270 declaraciones.
 | `process_stop` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Corta un programa |
 | `process_wait` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera a que un programa acabe |
 | `process_write` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Deja algo en la entrada de un programa |
+| `spot_close_gate` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_doze` | raw | Sistema | nada más | Espera a que alguna conexión de las que miran las tareas pueda seguir |
+| `spot_join` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`): espera a que acabe un hilo |
+| `spot_make_bell` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_open_gate` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_processors` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`): cuántos procesadores hay |
+| `spot_ring_bell` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_shake` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_snooze` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_start` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`): crea un hilo |
+| `spot_wait_bell` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `system_windows` | prelude | Sistema | nada más | En qué sistema está. Lo usan las rutas |
-| `task_clock` | http, task | Sistema | nada más | El mismo reloj que usa la espera de tareas |
+| `task_clock` | http, raw, task | Sistema | nada más | El mismo reloj que usa la espera de tareas |
 | `test_dir` | test | Sistema | reserva memoria | La carpeta que `nexo test` da a cada prueba |
 | `time_cpu_ticks` | time | Sistema | entra o sale del programa | Cuánto procesador ha gastado el programa |
 | `time_ticks` | net, time | Sistema | entra o sale del programa | El reloj que no retrocede |
 | `time_unix_millis` | time | Sistema | entra o sale del programa | La hora |
-| `net_watch` | net | Se puede partir | reserva memoria, entra o sale del programa, puede esperar | Apunta en el planificador qué conexión espera una tarea. Va con `task_open` |
-| `task_alarm` | http, task | Se puede partir | reserva memoria | El planificador, igual que `task_open` |
-| `task_close` | raw, task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_current` | http, task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_end` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_enter` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_free` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_hire` | raw, task | Se puede partir | reserva memoria | Crear un hilo es del sistema. Darle trabajo puede ser Nexo |
-| `task_new` | raw, task | Se puede partir | reserva memoria | El planificador, igual que `task_open` |
-| `task_next` | task | Se puede partir | puede esperar | Elegir a quién le toca puede ser Nexo. Dormir hasta que pase algo es del sistema |
-| `task_open` | raw, task | Se puede partir | reserva memoria | El planificador: turnos, estados y despertadores no piden nada al sistema y pueden ser Nexo |
-| `task_send` | task | Se puede partir | reserva memoria, puede esperar | Pasar una tarea a otro hilo es una operación atómica. Elegir a cuál puede ser Nexo |
-| `task_settle` | task | Se puede partir | puede esperar | Esperar a otro hilo es del sistema. El resto puede ser Nexo |
-| `task_short` | task | Se puede partir | nada más | Mirar cuántos procesadores hay es del sistema. Decidir si conviene otro hilo puede ser Nexo |
-| `task_state` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_stop` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_stopped` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
+| `net_watch` | net | Se puede partir | reserva memoria, entra o sale del programa, puede esperar | Apunta en el planificador qué conexión espera una tarea. Va con `task_send` |
 | `task_stopping` | prelude | Se puede partir | nada más | Si han parado la tarea en marcha: lo mira cada `await`. Va con `task_open` |
-| `task_wake` | http, task | Se puede partir | nada más | El planificador, igual que `task_open` |
-| `task_watch` | task | Se puede partir | nada más | El planificador, igual que `task_open` |
 | `net_agree` | net | Cifrado | reserva memoria, entra o sale del programa, puede esperar | El saludo de una conexión cifrada: Schannel en Windows y OpenSSL en Linux y macOS |
 | `net_identity` | net | Cifrado | reserva memoria, entra o sale del programa, puede esperar | Prepara el certificado de un servidor. Leer los archivos de certificados ya es Nexo |
 | `net_secure` | net | Cifrado | reserva memoria, entra o sale del programa, puede esperar | Schannel en Windows y OpenSSL en Linux y macOS |

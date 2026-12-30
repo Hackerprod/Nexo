@@ -376,7 +376,6 @@ static int64_t nx_spot_late(void){return (int64_t)(intptr_t)nx_vm_late;}
 static void nx_spot_offline(void){nx_vm_offline=1;}
 static int64_t nx_spot_left(void){return nx_vm_left.n?nx_vm_left.p[--nx_vm_left.n]:0;}
 static uint64_t nx_spot_veil(void){return nx_hash_veil();}
-static int64_t nx_spot_add(int64_t at,int64_t n){return NX_ADD((nx_i64*)(intptr_t)at,n);}
 static nx_str nx_spot_said(void){return nx_str_new(nx_vm_msg,(nx_i64)strlen(nx_vm_msg));}
 /* ---- Recarga: avisar a los hilos del programa y pararlos ----
    De cada hilo, `s` es donde el intérprete deja dicho por dónde va; lo primero que hay ahí es el límite de su pila, y ponerlo a cero es llamarlo. */
@@ -604,7 +603,7 @@ static char* nx_vm_fall; /* por qué: lo dice el primero */
 static struct nx_vm_left{struct nx_vm_left* next;int64_t base,size,word;}* nx_vm_rests; /* las pilas, que se sueltan con todos fuera: otro puede tener algo prestado de ahí */
 static void nx_vm_hush(void){
   int64_t i; nx_gate_close(); NX_SHOW(nx_vm_cut,1);
-  for(i=0;i<nx_home_n;i++){struct nx_home* h=nx_homes+i;if(h->polling)h->shake(h);else nx_bell_ring(&h->bell);}
+  for(i=0;i<nx_home_n;i++){struct nx_home* h=nx_homes+i;if(h->polling)h->shake(h);else nx_spot_ring_bell(i);}
   nx_gate_open();
 }
 static bool nx_spot_fell(const nx_str* why,int64_t base,int64_t size,int64_t word){
@@ -626,17 +625,11 @@ static int64_t nx_spot_halt(void){
     for(i=1;i<NX_SEE(nx_home_n);i++)while(!NX_SEE(nx_homes[i].gone)){if(++waits>3000)return -1;nx_task_nap(1);}
     n=nx_home_n;
     for(i=0;i<n;i++){
-      if(i){
-#ifdef _WIN32
-        WaitForSingleObject(nx_homes[i].hand,INFINITE);CloseHandle(nx_homes[i].hand);
-#else
-        pthread_join(nx_homes[i].hand,0);
-#endif
-      }
+      if(i)nx_spot_join(i);
       while((p=nx_homes[i].first)!=0){nx_homes[i].first=p->next;nx_free(p->text);nx_free(p);}
       nx_homes[i].last=0; nx_homes[i].idle=0;
     }
-    NX_ADD(&nx_home_n,-n); nx_home_idle=0; nx_stuck=0; nx_tk.split=0; NX_SHOW(nx_vm_cut,0);
+    NX_ADD(&nx_home_n,-n); nx_town.idle=0; nx_town.stuck=0; nx_tk.split=0; NX_SHOW(nx_vm_cut,0);
     if(nx_tk.leave)nx_tk.leave();
   }
   while((l=nx_vm_rests)!=0){nx_vm_rests=l->next;NX_VM_UNMAP((void*)(intptr_t)l->base,l->size);nx_free((void*)(intptr_t)l->word);nx_free(l);}

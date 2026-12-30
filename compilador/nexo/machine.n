@@ -11,7 +11,7 @@ use package.parse;
 use std.fs;
 use std.text;
 
-pub const Modules: List<String> = comptime ["texts", "lists", "blocks", "regions", "floats"];
+pub const Modules: List<String> = comptime ["texts", "lists", "blocks", "regions", "floats", "tasks"];
 
 // Lo que se hace a cada paso con un `String` va siempre dentro de quien lo pide.
 const close: List<String> = comptime ["Inside", "Length", "Data", "Four", "Few", "Three", "Tag", "Small", "SmallWide", "Copy", "Close", "Slice", "Same", "Last", "Fold", "Chunk", "HashWord", "HashBytes"];
@@ -216,7 +216,7 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
         }
     }
     // El planificador, que está en C, también la usa.
-    var asked = if name == "lists" then ["defined(NX_USE_task_new)", "defined(NX_VM)"] else [];
+    var asked = if name == "lists" then ["defined(NX_USE_task_new)", "defined(NX_VM)"] else if name == "tasks" then ["defined(NX_USE_task_new)"] else [];
     for n in public {
         edit asked.Push("defined(NX_USE_{name}_{Snake(n)})");
     }
@@ -235,8 +235,8 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
         }
     }
     // Una corta va dentro de quien la llama. A las demás se llega pocas veces: lo de siempre lo hace el código del programa sin salir.
-    // Salvo escribir un número, que es todo el trabajo.
-    let far = if base or name == "floats" then "static" else "static NX_COLD";
+    // Salvo escribir un número, que es todo el trabajo, y repartir tareas.
+    let far = if base or name == "floats" or name == "tasks" then "static" else "static NX_COLD";
     let words = fn [view p, view far, view base](i: view I64) -> String {
         return if i >= p.Funcs.Len() then far else if base and close.Contains(p.Funcs[i].Name) then "NX_INLINE" else if cgen.Small(i, p.Funcs[i]) then "static inline" else far;
     };

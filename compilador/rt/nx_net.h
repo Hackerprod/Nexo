@@ -559,7 +559,7 @@ static void nx_net_doze(nx_i64 ms) {
     if (!n) { nx_hot_rest(); Sleep((DWORD)ms); nx_hot_back(); return; }
 #endif
 #ifdef NX_THREADS
-    struct nx_home *me = nx_homes + nx_tk.home;
+    nx_home *me = nx_homes + nx_tk.home;
     bool shared = nx_tk.split;
     if (shared) {
         if (nx_shaker == NX_NO_SOCKET) nx_net_shaker();
@@ -596,7 +596,7 @@ static inline void nx_net_watch(const nx_res *r, nx_bool write, int64_t ms) {
 #ifdef NX_THREADS
     nx_tk.leave = nx_net_leave;
 #endif
-    nx_task_look((nx_i64)c->s, nx_net_writes(c, write) ? 2 : 1, ms < 0 ? 0 : nx_net_now() + ms);
+    nx_tasks_look((nx_i64)c->s, nx_net_writes(c, write) ? 2 : 1, ms < 0 ? 0 : nx_net_now() + ms);
     if (nx_tk.top->wn >= nx_polled_room) {
         nx_polled_room = nx_tk.top->wn < 32 ? 64 : nx_tk.top->wn * 2;
         nx_polled = (nx_pollfd *)nx_realloc(nx_polled, (size_t)nx_polled_room * sizeof *nx_polled);
