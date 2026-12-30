@@ -1,0 +1,86 @@
+// P05. Comparar un número fijo de bytes seguidos, uno a uno, da lo mismo para cualquier cantidad y esté donde esté el distinto.
+//> [true, true, true, true, true, false]
+//> 0 0 1 3 3 7 7 15 15 15 15 15 31 31
+//> 4 2 1 0 0
+//> false
+//x 101
+//~ fallo: índice 40 fuera de rango (longitud 40)
+fn Same2(a: view Slice<U8>, i: view I64, j: view I64) -> Bool {
+    for k in 0..<2 {
+        if a[i + k] != a[j + k] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Same3(a: view Slice<U8>, i: view I64, j: view I64) -> Bool {
+    for k in 0..<3 {
+        if a[i + k] != a[j + k] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Same5(a: view Slice<U8>, i: view I64, j: view I64) -> Bool {
+    for k in 0..<5 {
+        if a[i + k] != a[j + k] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Same7(a: view Slice<U8>, i: view I64, j: view I64) -> Bool {
+    for k in 0..<7 {
+        if a[i + k] != a[j + k] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Same12(a: view Slice<U8>, i: view I64, j: view I64) -> Bool {
+    for k in 0..<12 {
+        if a[i + k] != a[j + k] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Four(a: view Slice<U8>, b: view Slice<U8>) -> I64 {
+    if Len(a) >= 4 and Len(b) >= 4 {
+        if a[0] == b[0] and a[1] == b[1] and a[2] == b[2] and a[3] == b[3] {
+            return 4;
+        }
+        if a[0] == b[0] and a[1] == b[1] {
+            return 2;
+        }
+        if a[2] != b[2] or a[3] != b[3] {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+fn Main() {
+    var a: List<U8> = [];
+    for i in 0..<40 {
+        edit a.Push(U8(i % 13 + 200));
+    }
+    let all = [Same2(a, 0, 13), Same3(a, 1, 14), Same5(a, 2, 15), Same7(a, 3, 16), Same12(a, 4, 17), Same12(a, 4, 18)];
+    Print("{all}");
+    var line = "";
+    for d in 0..<14 {
+        a[17 + d] = a[17 + d].BitXor(1);
+        let s = I64(if Same2(a, 4, 17) then 1 else 0) + (if Same3(a, 4, 17) then 2 else 0) + (if Same5(a, 4, 17) then 4 else 0) + (if Same7(a, 4, 17) then 8 else 0) + (if Same12(a, 4, 17) then 16 else 0);
+        edit line.Append("{s} ");
+        a[17 + d] = a[17 + d].BitXor(1);
+    }
+    Print(line);
+    Print("{Four([1, 2, 3, 4], [1, 2, 3, 4, 5])} {Four([1, 2, 3, 4], [1, 2, 9, 4])} {Four([1, 2, 3, 4], [1, 9, 3, 9])} {Four([1, 2, 3, 4], [9, 9, 3, 4])} {Four([1, 2, 3], [1, 2, 3])}");
+    Print(Same12(a, 20, 29));
+    Print(Same12(a, 17, 30));
+}
