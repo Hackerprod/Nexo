@@ -1,0 +1,51 @@
+// D10. Lo que lleva un `Option` guardado en la vuelta anterior de un bucle es lo de antes, no lo que se acaba de calcular.
+//> 0: nada 13
+//> 1: 13 705
+//> 2: 705 948
+//> 3: 948 768
+//> 4: 768 233
+//> 132435
+fn Mix(i: view I64) -> I64 {
+    var h = i * 7919 + 13;
+    for k in 0..<i % 5 {
+        h = h * 31 % 1009 + k;
+    }
+    return h;
+}
+
+fn Numbers() {
+    var last: Option<I64> = None;
+    for i in 0..<5 {
+        let now = Mix(i);
+        match last {
+            Some(before) => {
+                Print("{i}: {before} {now}");
+            },
+            None => {
+                Print("{i}: nada {now}");
+            }
+        }
+        last = Some(now);
+    }
+}
+
+fn Views(all: view Slice<I64>) {
+    var last: Option<Slice<I64>> = None;
+    var sum = 0;
+    for i in 0..<4 {
+        let now = all[i..<i + 2];
+        match last {
+            Some(before) => {
+                sum = sum * 100 + before[0] * 10 + now[1];
+            },
+            None => {}
+        }
+        last = Some(all[i..<i + 2]);
+    }
+    Print(sum);
+}
+
+fn Main() {
+    Numbers();
+    Views([1, 2, 3, 4, 5]);
+}

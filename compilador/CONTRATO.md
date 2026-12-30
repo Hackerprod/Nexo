@@ -51,7 +51,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D08 y T17 | Las extensiones se activan con `use extension` | CUMPLE | `d13_extension_activada` `d13_extension_sin_activar` `d13_extensiones_ambiguas` `d13_metodo_repetido` `d13_extension_en_su_modulo` `d13_extension_inexistente` |
 | D08 | Copiar y otras propiedades de seguridad las decide el compilador | CUMPLE | `d08_implementar_copy` |
 | D08 y T17 | El número de versiones de un genérico tiene límite | CUMPLE | `t17_crece_sin_fin` |
-| D10 y T22 | El trait `Iterator`, para tipos propios y generadores | CUMPLE | `d10_iterator_propio` `d10_iterator_generico` `d10_iterator_next_cualificado` `d10_for_sin_iterator` `d08_adaptador_de_iterador` `d10_for_con_romper` `d10_for_edit` `d10_for_item_equivocado` |
+| D10 y T22 | El trait `Iterator`, para tipos propios y generadores | CUMPLE | `d10_iterator_propio` `d10_iterator_generico` `d10_iterator_next_cualificado` `d10_for_sin_iterator` `d10_lo_de_la_vuelta_anterior` `d08_adaptador_de_iterador` `d10_for_con_romper` `d10_for_edit` `d10_for_item_equivocado` |
 | D10 y T22 | Generadores perezosos que se cierran una vez | CUMPLE | `d10_generador_perezoso` `d10_generador_retiene_prestado` `d10_generador_devuelve_valor` `d10_yield_fuera` `d10_generador_de_recursos` `t08_generador_recursivo` |
 | D10 y T21 | Porciones de lista y de texto con límites comprobados | CUMPLE | `d10_porcion_de_lista` `d10_porcion_fuera` `d10_porcion_de_recursos` `d10_texto_unidades` `d10_indexar_texto` `d10_porcion_calculada` `d10_porcion_de_textos` `d10_porcion_con_texto` |
 | D10 y T21 | Bytes, escalares y letras son recorridos distintos; las letras son los grafemas de Unicode 18 | CUMPLE | `d10_letras` `d10_recorrer_texto` |

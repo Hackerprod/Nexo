@@ -192,6 +192,8 @@ struct Work {
     reads: List<I64>;
     placed: List<I64>;
     writes: List<I64>;
+    // Los que algún camino lee sin haberlos escrito, como lo que lleva un enum que aún está vacío: empezar a cero les cuenta como otra vez que se escriben.
+    blank: List<Bool>;
     live: List<Bool>;
     targets: List<I64>;
     blocks: List<Block>;
@@ -210,7 +212,7 @@ struct Block {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), []);
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), []);
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -395,6 +397,9 @@ extend Work {
         }
         for l in 0..<n {
             self.held[l] = self.held[l] or self.plain[l];
+            if l < self.blank.Len() and self.blank[l] {
+                self.writes[l] += 1;
+            }
         }
     }
 
@@ -899,6 +904,18 @@ extend Work {
                     self.blocks[b].needs = move now;
                     more = true;
                 }
+            }
+        }
+        for l in 0..<self.blank.Len() {
+            if self.blank[l] {
+                self.writes[l] -= 1;
+            }
+        }
+        self.blank = core.FillList(false, self.locals.Len());
+        for l in self.params..<self.locals.Len() {
+            if Has(self.blocks[0].needs, l) {
+                self.blank[l] = true;
+                self.writes[l] += 1;
             }
         }
     }
