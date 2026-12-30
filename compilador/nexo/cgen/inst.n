@@ -1161,7 +1161,7 @@ extend Gen {
                 return "{d}={b}.p?NX_RAW({b}.p)->source:0;";
             },
             RawOp.Disown => {
-                return "{d}=nx_raw_disown({b}.p,{b}.n,{b}.c);{self.Cleared(p, t, b)}";
+                return "{{nx_block q={{{b}.p,{b}.n,{b}.c}};{d}={edit self.Machine("blocks", "disown")}(NX_ADDR(&q));}}{self.Cleared(p, t, b)}";
             },
             RawOp.Fence => {
                 return "NX_FENCE();{d}=0;";
@@ -1190,10 +1190,10 @@ extend Gen {
                 return "if({b}.p)NX_RAW({b}.p)->source={i};{d}=0;";
             },
             RawOp.Age => {
-                return "{d}=nx_raw_age({i});";
+                return "{d}={edit self.Machine("blocks", "age")}({i});";
             },
             RawOp.Return(edits) => {
-                return "nx_raw_return({i},{if edits then 1 else 0},{b}.p,{b}.n,{b}.c);{self.Cleared(p, t, b)}{d}=0;";
+                return "{{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Machine("blocks", "return")}(NX_ADDR(&q),{i},{if edits then 1 else 0});}}{self.Cleared(p, t, b)}{d}=0;";
             },
             _ => {}
         }
@@ -1206,10 +1206,10 @@ extend Gen {
                 value: "if(NX_UNLIKELY(({i})<0||({j})<({i})||({j})>{b}.n)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Machine("blocks", "span")}({at},NX_ADDR(&q),{i},{j});}}{d}=0;";
             },
             RawOp.Adopt => {
-                value: "{{void* q=nx_raw_adopt({at},{i},{j},&{b}.n,&{b}.c);{b}.p=({c}*)q;}}{d}=0;";
+                value: "{{nx_block q;{edit self.Machine("blocks", "adopt")}({at},NX_ADDR(&q),{i},{j});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}{d}=0;";
             },
             RawOp.Lend(edits) => {
-                value: "{{void* q=nx_raw_lend({at},{i},{j},{if edits then 1 else 0},&{b}.n,&{b}.c);{b}.p=({c}*)q;}}{d}=0;";
+                value: "{{nx_block q;{edit self.Machine("blocks", "lend")}({at},NX_ADDR(&q),{i},{j},{if edits then 1 else 0});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}{d}=0;";
             },
             _ => {
                 Fail("operación de memoria");

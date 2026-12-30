@@ -2,6 +2,14 @@
 
 ## Sin publicar
 
+- **Escribir un decimal tarda entre 6 y 20 veces menos**, con las mismas cifras de siempre.
+- **Un mapa aguanta claves elegidas para hacerlo lento**, como las que puede mandar alguien a un servidor: 20.000 pasan de 567 ms a 1. El orden no cambia.
+- **Más runtime en Nexo**: la memoria, el reparto de tareas entre hilos, los textos, los decimales, las regiones, los bloques, lo que se lee de la consola y cómo
+  crece una lista ya no están en C. Lo que sigue en C, y por qué, está en `ARQUITECTURA.md`. Siguen en
+  el compilador, hasta que tenga su propio generador de código: copiar, soltar, comparar y mostrar un valor de cada tipo, añadir a una lista con sitio,
+  `Shared` y las closures.
+- **`test.StorageOf(texto)`** dice desde una prueba qué memoria tiene un texto, si la comparte con otro y si ya se ha soltado.
+- `nexo run` va hasta 1,2 veces más rápido en programas que usan mucho la biblioteca.
 - Una función genérica que llama a otra promete `no_alloc`, `no_io` y lo demás con los tipos y las funciones que le da, también de una en otra, y no con lo
   que haría cualquiera: `r.OrErr(42)` ya cabe donde cabía `r.MapErr(…)`.
 - **`http.NewClient()` reutiliza las conexiones**: guarda la de cada equipo y la usa para lo siguiente que se le pida, también cifrada y por partes, con límites
@@ -14,13 +22,7 @@
   error ve cómo preguntarlo. Todos juntos están en `ERRORES.md`.
 - **Dos equipos distintos sacan el mismo ejecutable**, byte a byte, con `--no-hot` y el mismo compilador de C. Ahora también en Windows y macOS.
 - `nexo check` dice ya si `Main` está escrita y no sirve para empezar, y no solo `nexo run` y `nexo build`.
-- **Escribir un decimal tarda entre 6 y 20 veces menos**, con las mismas cifras de siempre.
-- **Un mapa aguanta claves elegidas para hacerlo lento**, como las que puede mandar alguien a un servidor: 20.000 pasan de 567 ms a 1. El orden no cambia.
-- **Más runtime en Nexo**: los textos, los decimales, las regiones, los bloques de memoria y cómo crece una lista ya no están en C. Siguen en
-  el compilador, hasta que tenga su propio generador de código: copiar, soltar, comparar y mostrar un valor de cada tipo, añadir a una lista con sitio,
-  `Shared` y las closures.
 - La recarga ya no toma por bueno un archivo a medio guardar cuando el disco va muy lento: uno que se queda vacío espera diez segundos, y no uno.
-- `nexo run` va hasta 1,2 veces más rápido en programas que usan mucho la biblioteca.
 
 ## 0.10
 

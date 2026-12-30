@@ -118,12 +118,14 @@ static void nx_vm_task_wake(void* to,int64_t* a){(void)to;(void)a;nx_task_wake(*
 static void nx_vm_task_watch(void* to,int64_t* a){(void)to;(void)a;nx_task_watch(*(int64_t*)(a+0));}
 static void nx_vm_test_dir(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_test_dir();}
 static void nx_vm_text_add_bytes(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_text_add_bytes(*(void**)(a+0),**(nx_part**)(a+1));}
+static void nx_vm_text_alive(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_text_alive(*(int64_t*)(a+0));}
 static void nx_vm_text_append(void* to,int64_t* a){(void)to;(void)a;nx_text_append(*(void**)(a+0),*(void**)(a+1));}
 static void nx_vm_text_byte_at(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_byte_at(*(void**)(a+0),*(int64_t*)(a+1));}
 static void nx_vm_text_byte_len(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_byte_len(*(void**)(a+0));}
 static void nx_vm_text_find_byte(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_find_byte(*(void**)(a+0),*(int64_t*)(a+1),*(int64_t*)(a+2),*(int64_t*)(a+3));}
 static void nx_vm_text_held(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_held(*(void**)(a+0));}
 static void nx_vm_text_is_utf8(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_text_is_utf8(**(nx_part**)(a+0));}
+static void nx_vm_text_origin(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_text_origin(*(void**)(a+0));}
 static void nx_vm_text_room(void* to,int64_t* a){(void)to;(void)a;nx_text_room(*(void**)(a+0),*(int64_t*)(a+1));}
 static void nx_vm_text_slice(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_text_slice(*(void**)(a+0),*(int64_t*)(a+1),*(int64_t*)(a+2));}
 static void nx_vm_text_to_bytes(void* to,int64_t* a){(void)to;(void)a;__typeof__(nx_text_to_bytes(*(void**)(a+0))) r=nx_text_to_bytes(*(void**)(a+0));memcpy(to,&r,sizeof r);}
@@ -155,13 +157,13 @@ static void nx_vm_raw_span(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(
 static void nx_vm_raw_spot(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if((nx_u64)a[2]>=(nx_u64)l->n&&!nx_blocks_loose(NX_ADDR(l->p),l->c,a[2]))nx_blocks_missing(0,a[2],l->c);*(int64_t*)to=(int64_t)(intptr_t)((char*)l->p+a[2]*a[1]);}
 static void nx_vm_raw_source(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=l->p?NX_RAW(l->p)->source:0;}
 static void nx_vm_raw_mark(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(l->p)NX_RAW(l->p)->source=a[2];}
-static void nx_vm_raw_disown(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=nx_raw_disown(l->p,l->n,l->c);l->p=0;l->n=l->c=0;}
-static void nx_vm_raw_age(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_raw_age(a[2]);}
-static void nx_vm_raw_adopt(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];l->p=nx_raw_adopt(0,a[2],a[3],&l->n,&l->c);}
-static void nx_vm_raw_look(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];l->p=nx_raw_lend(0,a[2],a[3],0,&l->n,&l->c);}
-static void nx_vm_raw_open(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];l->p=nx_raw_lend(0,a[2],a[3],1,&l->n,&l->c);}
-static void nx_vm_raw_looked(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_raw_return(a[2],0,l->p,l->n,l->c);l->p=0;l->n=l->c=0;}
-static void nx_vm_raw_opened(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_raw_return(a[2],1,l->p,l->n,l->c);l->p=0;l->n=l->c=0;}
+static void nx_vm_raw_disown(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=nx_blocks_disown(a[0]);l->p=0;l->n=l->c=0;}
+static void nx_vm_raw_age(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_blocks_age(a[2]);}
+static void nx_vm_raw_adopt(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];(void)l;nx_blocks_adopt(0,a[0],a[2],a[3]);}
+static void nx_vm_raw_look(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];(void)l;nx_blocks_lend(0,a[0],a[2],a[3],0);}
+static void nx_vm_raw_open(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];(void)l;nx_blocks_lend(0,a[0],a[2],a[3],1);}
+static void nx_vm_raw_looked(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_blocks_return(a[0],a[2],0);l->p=0;l->n=l->c=0;}
+static void nx_vm_raw_opened(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_blocks_return(a[0],a[2],1);l->p=0;l->n=l->c=0;}
 static void nx_vm_raw_fence(void* to,int64_t* a){(void)to;(void)a;NX_FENCE();}
 static void nx_vm_raw_load_I32(void* to,int64_t* a){(void)to;(void)a;int32_t* x=(int32_t*)(intptr_t)a[0];*(int32_t*)to=nx_atom_load_I32(x);}
 static void nx_vm_raw_store_I32(void* to,int64_t* a){(void)to;(void)a;int32_t* x=(int32_t*)(intptr_t)a[0];nx_atom_store_I32(x,*(int32_t*)(a+2));}
@@ -307,12 +309,14 @@ NX_VM(task_wake)
 NX_VM(task_watch)
 NX_VM(test_dir)
 NX_VM(text_add_bytes)
+NX_VM(text_alive)
 NX_VM(text_append)
 NX_VM(text_byte_at)
 NX_VM(text_byte_len)
 NX_VM(text_find_byte)
 NX_VM(text_held)
 NX_VM(text_is_utf8)
+NX_VM(text_origin)
 NX_VM(text_room)
 NX_VM(text_slice)
 NX_VM(text_to_bytes)
@@ -372,7 +376,6 @@ static int64_t nx_spot_late(void){return (int64_t)(intptr_t)nx_vm_late;}
 static void nx_spot_offline(void){nx_vm_offline=1;}
 static int64_t nx_spot_left(void){return nx_vm_left.n?nx_vm_left.p[--nx_vm_left.n]:0;}
 static uint64_t nx_spot_veil(void){return nx_hash_veil();}
-static int64_t nx_spot_add(int64_t at,int64_t n){return NX_ADD((nx_i64*)(intptr_t)at,n);}
 static nx_str nx_spot_said(void){return nx_str_new(nx_vm_msg,(nx_i64)strlen(nx_vm_msg));}
 /* ---- Recarga: avisar a los hilos del programa y pararlos ----
    De cada hilo, `s` es donde el intérprete deja dicho por dónde va; lo primero que hay ahí es el límite de su pila, y ponerlo a cero es llamarlo. */
@@ -600,7 +603,7 @@ static char* nx_vm_fall; /* por qué: lo dice el primero */
 static struct nx_vm_left{struct nx_vm_left* next;int64_t base,size,word;}* nx_vm_rests; /* las pilas, que se sueltan con todos fuera: otro puede tener algo prestado de ahí */
 static void nx_vm_hush(void){
   int64_t i; nx_gate_close(); NX_SHOW(nx_vm_cut,1);
-  for(i=0;i<nx_home_n;i++){struct nx_home* h=nx_homes+i;if(h->polling)h->shake(h);else nx_bell_ring(&h->bell);}
+  for(i=0;i<nx_home_n;i++){struct nx_home* h=nx_homes+i;if(h->polling)h->shake(h);else nx_spot_ring_bell(i);}
   nx_gate_open();
 }
 static bool nx_spot_fell(const nx_str* why,int64_t base,int64_t size,int64_t word){
@@ -622,17 +625,11 @@ static int64_t nx_spot_halt(void){
     for(i=1;i<NX_SEE(nx_home_n);i++)while(!NX_SEE(nx_homes[i].gone)){if(++waits>3000)return -1;nx_task_nap(1);}
     n=nx_home_n;
     for(i=0;i<n;i++){
-      if(i){
-#ifdef _WIN32
-        WaitForSingleObject(nx_homes[i].hand,INFINITE);CloseHandle(nx_homes[i].hand);
-#else
-        pthread_join(nx_homes[i].hand,0);
-#endif
-      }
+      if(i)nx_spot_join(i);
       while((p=nx_homes[i].first)!=0){nx_homes[i].first=p->next;nx_free(p->text);nx_free(p);}
       nx_homes[i].last=0; nx_homes[i].idle=0;
     }
-    NX_ADD(&nx_home_n,-n); nx_home_idle=0; nx_stuck=0; nx_tk.split=0; NX_SHOW(nx_vm_cut,0);
+    NX_ADD(&nx_home_n,-n); nx_town.idle=0; nx_town.stuck=0; nx_tk.split=0; NX_SHOW(nx_vm_cut,0);
     if(nx_tk.leave)nx_tk.leave();
   }
   while((l=nx_vm_rests)!=0){nx_vm_rests=l->next;NX_VM_UNMAP((void*)(intptr_t)l->base,l->size);nx_free((void*)(intptr_t)l->word);nx_free(l);}

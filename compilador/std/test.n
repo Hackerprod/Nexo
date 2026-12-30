@@ -6,6 +6,15 @@
 @extern("test_dir")
 fn Folder() -> String;
 
+@extern("text_origin")
+fn originOf(s: view String) -> I64;
+
+@extern("text_held")
+fn keptBy(s: view String) -> I64;
+
+@extern("text_alive")
+fn isAlive(id: view I64) -> Bool;
+
 // Lo que una prueba recibe ya preparado. Una prueba con parámetros, `fn TestGuardar(base: edit Base)`, se ejecuta si
 // cada tipo lo implementa: `nexo test` llama a `Prepare` para cada uno, cada prueba con los suyos, y los suelta al
 // acabar, así que un tipo con `impl Resource` recoge lo que preparó.
@@ -82,4 +91,55 @@ pub fn TempDir() -> String with no_block, no_suspend, no_io {
         Fail("solo hay carpeta temporal dentro de `nexo test`");
     }
     return path;
+}
+
+// De dónde salen los bytes de un texto.
+pub enum Origin {
+    // Está escrito en el programa: no ocupa memoria aparte.
+    Literal,
+    // Van dentro del propio valor, como los de cualquiera de 23 bytes o menos. Tampoco.
+    Inline,
+    // De un búfer, que puede ser de varios textos a la vez.
+    Owned
+}
+
+impl Format for Origin {
+    fn Format(self: view) -> String {
+        return match self {
+            Origin.Literal => {
+                value: "Literal";
+            },
+            Origin.Inline => {
+                value: "Inline";
+            },
+            Origin.Owned => {
+                value: "Owned";
+            }
+        };
+    }
+}
+
+// Dónde está un texto en este momento. Es para comprobar en una prueba que un resultado no retiene de más. Un programa que no la usa no paga nada.
+pub struct Storage {
+    pub Origin: Origin;
+    // El número del búfer, o 0 si no tiene. Dos textos del mismo búfer dan el mismo, y no se repite aunque la memoria se vuelva a usar.
+    pub Id: I64;
+    // Los bytes del texto.
+    pub Length: I64;
+    // Los que caben en el búfer: todos están ocupados mientras lo tenga alguien.
+    pub Capacity: I64;
+}
+
+// Desde aquí se sigue ese búfer, hasta que lo suelta el último que lo tiene. Mirarlo no lo retiene.
+pub fn StorageOf(text: view String) -> Storage with no_block, no_suspend, no_io {
+    let id = originOf(text);
+    let origin = if id > 0 then Origin.Owned else if id == 0 then Origin.Literal else Origin.Inline;
+    return Storage(origin, if id > 0 then id else 0, text.ByteLen(), keptBy(text));
+}
+
+extend Storage {
+    // ¿Sigue ocupado ese búfer? Deja de estarlo cuando se suelta el último texto que lo tenía, aunque el sistema aún no haya recuperado la memoria.
+    pub fn IsLive(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io {
+        return self.Id > 0 and isAlive(self.Id);
+    }
 }

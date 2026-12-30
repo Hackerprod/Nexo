@@ -565,3 +565,38 @@ lib.Resta(1)
 >>> oye dice 5 5
 >>> oye m 5 e
 >>> fin
+
+=== memoria
+>>> programa
+use std.console;
+use std.test;
+fn Keep(line: view String, all: edit List<String>) { edit all.Push("{line} y bastante más de veintitrés bytes"); }
+fn Clear(all: edit List<String>) { }
+fn Main() {
+    var all: List<String> = [];
+    var ids: List<test.Storage> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                Keep(line, edit all);
+                Clear(edit all);
+                if not all.IsEmpty() { edit ids.Push(test.StorageOf(all[all.Len() - 1])); }
+                Print("{all.Len()} {ids.Filter(fn(s: view test.Storage) -> Bool { return s.IsLive(); }).Len()} de {ids.Len()}");
+            }
+            _ => { break; }
+        }
+    }
+}
+>>> di a
+>>> oye 1 1 de 1
+>>> di b
+>>> oye 2 2 de 2
+>>> cambia
+fn Clear(all: edit List<String>) { }
+>>> por
+fn Clear(all: edit List<String>) { while all.Len() > 1 { Drop(edit all.Pop()); } }
+>>> aviso applied
+>>> sigue
+>>> di c
+>>> oye 1 2 de 4
+>>> fin

@@ -42,42 +42,5 @@ NX_ATOM(I64, nx_i64)
 NX_ATOM(U64, nx_u64)
 #endif
 
-/* ---- Bloques sin dueño ----
-   Uno que se deja aparte pasa a una ficha, que no se mueve ni se devuelve nunca: al quedar libre se vuelve a usar con otra
-   edad, y así quien guarde un número viejo se entera. `open`: cuántos lo miran, o -1 si alguien lo cambia. */
-typedef struct nx_raw_entry { void* p; nx_i64 n, c, age, open; struct nx_raw_entry* next; } nx_raw_entry;
-NX_OWN(NX_STATE nx_raw_entry* nx_raw_spare;)
-#define NX_ENTRY(i) ((nx_raw_entry*)(intptr_t)(i))
-#ifdef NX_ATOMIC
-#define NX_RAW_GATE(x) nx_gate_close(); x nx_gate_open();
-#else
-#define NX_RAW_GATE(x) x
-#endif
-static nx_i64 nx_raw_disown(void* p, nx_i64 n, nx_i64 c) {
-  nx_raw_entry* e;
-  NX_RAW_GATE(e = nx_raw_spare; if (e) nx_raw_spare = e->next;)
-  if (!e) { e = (nx_raw_entry*)malloc(sizeof *e); if (!e) nx_oom(); e->age = e->open = 0; }
-  e->p = p; e->n = n; e->c = c; e->next = 0; return (nx_i64)(intptr_t)e;
-}
-NX_INLINE nx_i64 nx_raw_age(nx_i64 i) { return NX_ENTRY(i)->age; }
-static NX_NORETURN NX_COLD void nx_raw_busy(nx_u64 at, nx_i64 open) { nx_fail(at, open < 0 ? "este bloque lo está cambiando alguien" : "este bloque lo está mirando alguien"); }
-static void* nx_raw_lend(nx_u64 at, nx_i64 i, nx_i64 age, nx_bool edit, nx_i64* n, nx_i64* c) {
-  nx_raw_entry* e = NX_ENTRY(i); nx_i64 open;
-  do {
-    open = nx_atom_load_I64(&e->open);
-    if (nx_atom_load_I64(&e->age) != age) nx_fail(at, "este bloque ya volvió a tener dueño");
-    if (open < 0 || (edit && open)) nx_raw_busy(at, open);
-  } while (nx_atom_cas_I64(&e->open, open, edit ? -1 : open + 1) != open);
-  if (nx_atom_load_I64(&e->age) != age) nx_fail(at, "este bloque ya volvió a tener dueño");
-  *n = e->n; *c = e->c; return e->p;
-}
-NX_INLINE void nx_raw_return(nx_i64 i, nx_bool edit, void* p, nx_i64 n, nx_i64 c) {
-  nx_raw_entry* e = NX_ENTRY(i); nx_i64 was;
-  if (edit) { e->p = p; e->n = n; e->c = c; nx_atom_store_I64(&e->open, 0); } else (void)nx_atom_sub_I64(&e->open, 1, &was);
-}
-static void* nx_raw_adopt(nx_u64 at, nx_i64 i, nx_i64 age, nx_i64* n, nx_i64* c) {
-  void* p = nx_raw_lend(at, i, age, 1, n, c); nx_raw_entry* e = NX_ENTRY(i);
-  nx_atom_store_I64(&e->age, age + 1); nx_atom_store_I64(&e->open, 0);
-  NX_RAW_GATE(e->next = nx_raw_spare; nx_raw_spare = e;)
-  return p;
-}
+/* Las fichas libres de los bloques sin dueño (rt/blocks.n). */
+NX_OWN(NX_STATE nx_i64 nx_raw_spare;)

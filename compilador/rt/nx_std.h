@@ -50,19 +50,6 @@ enum {
 
 /* ---- Ayudas ---- */
 
-static inline void nx_sb_scalar(nx_sb *b, uint32_t c) {
-    char s[4];
-    int n;
-    if (c < 0x80) { s[0] = (char)c; n = 1; }
-    else if (c < 0x800) { s[0] = (char)(0xC0 | c >> 6); s[1] = (char)(0x80 | (c & 63)); n = 2; }
-    else if (c < 0x10000) {
-        s[0] = (char)(0xE0 | c >> 12); s[1] = (char)(0x80 | (c >> 6 & 63)); s[2] = (char)(0x80 | (c & 63)); n = 3;
-    } else {
-        s[0] = (char)(0xF0 | c >> 18); s[1] = (char)(0x80 | (c >> 12 & 63));
-        s[2] = (char)(0x80 | (c >> 6 & 63)); s[3] = (char)(0x80 | (c & 63)); n = 4;
-    }
-    nx_sb_put(b, s, n);
-}
 /* Cambia el valor de un parámetro `edit`. */
 static inline void nx_put_str(nx_str *out, nx_str value) {
     nx_str_drop(out);
@@ -91,59 +78,6 @@ static NX_COLD uint64_t nx_veil_first(void) {
 static inline uint64_t nx_hash_veil(void) { uint64_t v = (uint64_t)NX_READ(&nx_veil_now); return v ? v : nx_veil_first(); }
 static inline bool nx_hash_veils(void) { return true; }
 
-/* ---- UTF-8 ---- */
-
-/* Un escalar de texto ya válido; avanza *at. */
-static inline uint32_t nx_scalar(const char *text, int64_t *at) {
-    const unsigned char *p = (const unsigned char *)text + *at;
-    if (p[0] < 0x80) { *at += 1; return p[0]; }
-    if (p[0] < 0xE0) { *at += 2; return (uint32_t)(p[0] & 31) << 6 | (p[1] & 63u); }
-    if (p[0] < 0xF0) { *at += 3; return (uint32_t)(p[0] & 15) << 12 | (uint32_t)(p[1] & 63) << 6 | (p[2] & 63u); }
-    *at += 4;
-    return (uint32_t)(p[0] & 7) << 18 | (uint32_t)(p[1] & 63) << 12 | (uint32_t)(p[2] & 63) << 6 | (p[3] & 63u);
-}
-/* Mira UTF-8 byte a byte sin ningún salto: cada byte da una fila con el estado siguiente de cada estado, de seis en seis bits, y el estado es cuánto
-   desplazarla. Con texto que no es solo inglés, un salto por letra no se acierta casi nunca. 0: está mal, y de ahí no sale; 6: hasta aquí, bien. */
-#define NX_2(x) x, x
-#define NX_4(x) NX_2(x), NX_2(x)
-#define NX_8(x) NX_4(x), NX_4(x)
-#define NX_16(x) NX_8(x), NX_8(x)
-#define NX_32(x) NX_16(x), NX_16(x)
-#define NX_64(x) NX_32(x), NX_32(x)
-static const uint64_t nx_utf8_rows[256] = {
-  NX_64(0x180u),NX_64(0x180u),
-  NX_16(0x1200c012306000u),
-  NX_16(0x48c012306000u),
-  NX_32(0x480312306000u),
-  NX_2(0),
-  NX_16(0x300u),NX_8(0x300u),NX_4(0x300u),NX_2(0x300u),
-  0x780u,
-  NX_8(0x480u),NX_4(0x480u),
-  0x900u,
-  NX_2(0x480u),
-  0xa80u,
-  NX_2(0x600u),0x600u,
-  0xc00u,
-  NX_8(0),NX_2(0),0
-};
-static inline bool nx_utf8_valid(const char *p, int64_t n) {
-    const unsigned char *u = (const unsigned char *)p;
-    uint64_t state = 6, all[4], eight;
-    int64_t at = 0, end;
-    for (;;) {
-        /* Lo normal es que casi todo sea ASCII: de 32 en 32, y luego de ocho en ocho. */
-        while (at + 32 <= n && (memcpy(all, p + at, 32), !((all[0] | all[1] | all[2] | all[3]) & 0x8080808080808080u))) at += 32;
-        if (at + 32 > n) while (at + 8 <= n && (memcpy(&eight, p + at, 8), !(eight & 0x8080808080808080u))) at += 8;
-        if (at == n) return true;
-        /* Y aquí, lo que no: hasta que un trozo acabe donde acaba una letra. */
-        do {
-            for (end = n - at < 32 ? n : at + 32; at < end; at++) state = nx_utf8_rows[u[at]] >> (state & 63);
-            if (!(state & 63)) return false;
-        } while (at < n && (state & 63) != 6);
-        if (at == n) return (state & 63) == 6;
-    }
-}
-
 /* ---- Errores ---- */
 
 /* Último fallo con su ruta o mensaje, por si Main lo devuelve. */
@@ -166,11 +100,10 @@ static inline bool nx_system_windows(void) { return true; }
 static inline bool nx_system_windows(void) { return false; }
 #endif
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
-/* `cli.Exit`: cada uno es un error distinto, de los que se escriben `-9300 SSS O NNNNNNNNN`: con qué código sale, si el mensaje va a la salida
-   normal y el número del mensaje, o 0 si no lleva. Así vale el que se devuelva, venga del hilo que venga. Se guardan los últimos mensajes. */
-#define NX_EXITS 256
-typedef struct { int64_t made; struct { int64_t id, n; char *p; } kept[NX_EXITS]; } nx_exits_s;
+/* Los errores de `cli.Exit` (rt/exits.n): cuántos se han hecho, y de los últimos 256, su número, su texto y cuánto mide. */
+typedef struct { int64_t made, kept[256][3]; } nx_exits_s;
 NX_OWN(static nx_exits_s nx_exits;)
+static inline int64_t nx_spot_exits(void) { return NX_ADDR(&nx_exits); }
 /* Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
  * La segunda vez cierra sin esperar. */
 #ifdef NX_USE_app_interrupt
@@ -193,47 +126,10 @@ static inline bool nx_app_interrupt(int64_t what) {
     return false;
 }
 #endif
-static inline int64_t nx_app_exit(const nx_str *text, int64_t status, bool out) {
-    int64_t id = 0, n = nx_str_n(text);
-    if (n) {
-        char *p = (char *)malloc((size_t)n), *old;
-        if (!p) nx_oom();
-        memcpy(p, nx_str_p(text), (size_t)n);
-        nx_gate_close();
-        id = nx_exits.made++ % 999999999 + 1;
-        old = nx_exits.kept[id % NX_EXITS].p;
-        nx_exits.kept[id % NX_EXITS].id = id;
-        nx_exits.kept[id % NX_EXITS].n = n;
-        nx_exits.kept[id % NX_EXITS].p = p;
-        nx_gate_open();
-        free(old);
-    }
-    return -((93000000 + status * 10 + out) * 1000000000 + id);
-}
-/* Los nueve últimos son el mensaje; delante, `SSSO`, o -1 si no es de `cli.Exit`. */
-static inline int64_t nx_exit_of(int64_t code) {
-    int64_t what = code < 0 && code > INT64_MIN ? -code / 1000000000 - 93000000 : -1;
-    return what >= 0 && what < 2560 && what % 10 < 2 ? what : -1;
-}
-static inline int64_t nx_app_exit_status(int64_t code) { int64_t what = nx_exit_of(code); return what < 0 ? -1 : what / 10; }
-static inline nx_str nx_app_exit_text(int64_t code) {
-    int64_t id = -(code % 1000000000);
-    nx_str s = nx_str_lit("");
-    if (nx_exit_of(code) < 0 || !id) return s;
-    nx_gate_close();
-    if (nx_exits.kept[id % NX_EXITS].id == id) s = nx_str_new(nx_exits.kept[id % NX_EXITS].p, nx_exits.kept[id % NX_EXITS].n);
-    else s = nx_str_lit("el programa termina con su propio código");
-    nx_gate_open();
-    return s;
-}
 
 /* ---- Texto ---- */
 
-static inline bool nx_boundary(const nx_str *s, int64_t at) {
-    int64_t n = nx_str_n(s);
-    return at == 0 || at == n || (at > 0 && at < n && (nx_str_p(s)[at] & 0xC0) != 0x80);
-}
-static inline bool nx_text_is_utf8(nx_part bytes) { return nx_utf8_valid((const char *)bytes.p, bytes.n); }
+static inline bool nx_text_is_utf8(nx_part bytes) { return nx_texts_valid(NX_ADDR(bytes.p), bytes.n); }
 static inline int64_t nx_text_byte_len(const nx_str *s) { return nx_str_n(s); }
 NX_INLINE int64_t nx_byte_at(const char *p, int64_t n, int64_t at) { return (uint64_t)at < (uint64_t)n ? (unsigned char)p[at] : -1; }
 static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) { return nx_byte_at(nx_str_p(s), nx_str_n(s), at); }
@@ -253,11 +149,7 @@ NX_INLINE int64_t nx_find_byte(const char *p, int64_t n, int64_t byte, int64_t f
 static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from, int64_t end) { return nx_find_byte(nx_str_p(s), nx_str_n(s), byte, from, end); }
 /* Lo que ocupa su búfer, aunque de él solo se vea un trozo. */
 static inline int64_t nx_text_held(const nx_str *s) { nx_strbuf *b = nx_str_buf(s); return b ? b->cap : 0; }
-static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) {
-    if (start == 0 && end == nx_str_n(s)) return nx_str_copy(s);
-    if (start < 0 || end < start || !nx_boundary(s, start) || !nx_boundary(s, end)) return nx_str_lit("");
-    return nx_str_slice(s, start, end - start);
-}
+static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) { nx_str r; nx_texts_cut(NX_ADDR(&r), NX_ADDR(s), start, end); return r; }
 /* Añade al final. En un bucle no recopia: se aprovecha el sitio que le sobra al valor o al búfer. */
 static inline void nx_text_put(nx_str *s, const char *p, int64_t n) { nx_texts_add(NX_ADDR(s), NX_ADDR(p), n); }
 static inline void nx_text_append(nx_str *s, const nx_str *other) { nx_texts_append(NX_ADDR(s), NX_ADDR(other)); }
@@ -284,21 +176,7 @@ static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     return out;
 }
 /* Añade los bytes si son UTF-8. Si no, no toca nada. */
-static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
-    if (bytes.n <= NX_SHORT && !nx_str_n(out)) {
-        /* Un campo corto, lo más frecuente: si es ASCII, ya está comprobado y guardado. */
-        nx_str made = nx_str_short((const char *)bytes.p, bytes.n);
-        uint64_t part[3];
-        memcpy(part, &made, sizeof part);
-        if (!((part[0] | part[1] | (part[2] & 0x0080FFFFFFFFFFFFu)) & 0x8080808080808080u)) {
-            nx_put_str(out, made);
-            return true;
-        }
-    }
-    if (!nx_utf8_valid((const char *)bytes.p, bytes.n)) return false;
-    if (bytes.n) nx_text_put(out, (const char *)bytes.p, bytes.n);
-    return true;
-}
+static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) { return nx_texts_add_bytes(NX_ADDR(out), NX_ADDR(bytes.p), bytes.n); }
 
 /* ---- Sistema: lo único que cambia entre Windows y el resto ---- */
 
@@ -702,36 +580,21 @@ static inline int64_t nx_console_write_error(const nx_str *s) {
     }
     return nx_out_lost() || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
 }
-/* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
-static inline int nx_app_finish(int64_t code) {
-    int64_t what = nx_exit_of(code);
-    nx_str text;
-    if (what < 0) return -1;
-    text = nx_app_exit_text(code);
-    if (nx_str_n(&text)) {
-        if (what % 10) nx_console_write(&text, true);
-        else nx_console_write_error(&text);
-    }
-    nx_str_drop(&text);
-    return (int)(what / 10);
-}
-/* Lo que se ha leído y aún no se ha pedido: `p[at..n]`. En una recarga sigue siendo lo mismo. Cada byte se nombra por su sitio en toda la
-   entrada, y así quien vuelve sabe si otro hilo se lo ha llevado. `turn` lo tiene quien lee del sistema, y solo él mueve `p`. */
-#define NX_CHUNK 65536
+/* Lo que se ha leído y aún no se ha pedido (rt/input.n): dónde, desde cuál, hasta cuál, cuántos caben y el sitio del primero en toda la entrada. */
 typedef struct {
     NxHandle h;
-    char *p;
-    int64_t at, n, c, base; /* `base`: el sitio de `p[0]` */
+    int64_t p, at, n, c, base;
 #ifdef NX_THREADS
     nx_mutex data, turn;
 #endif
 } NxInput;
+#define NX_IN(at) ((NxInput *)(intptr_t)(at))
 #ifdef NX_THREADS
-#define NX_CLOSE_IN(m) nx_mutex_lock(&in->m)
-#define NX_OPEN_IN(m) nx_mutex_unlock(&in->m)
+static inline void nx_spot_close_input(int64_t in, int64_t turn) { nx_mutex_lock(turn ? &NX_IN(in)->turn : &NX_IN(in)->data); }
+static inline void nx_spot_open_input(int64_t in, int64_t turn) { nx_mutex_unlock(turn ? &NX_IN(in)->turn : &NX_IN(in)->data); }
 #else
-#define NX_CLOSE_IN(m) ((void)0)
-#define NX_OPEN_IN(m) ((void)0)
+static inline void nx_spot_close_input(int64_t in, int64_t turn) { (void)in; (void)turn; }
+static inline void nx_spot_open_input(int64_t in, int64_t turn) { (void)in; (void)turn; }
 #endif
 NX_OWN(static NxInput *nx_input;)
 static NX_COLD NxInput *nx_console_open(void) {
@@ -750,87 +613,9 @@ static NX_COLD NxInput *nx_console_open(void) {
     nx_gate_open();
     return in;
 }
-static inline NxInput *nx_console_input(void) { NxInput *in = NX_PEEK(&nx_input); return in ? in : nx_console_open(); }
-/* Dónde está el primer `byte` que nadie ha pedido, sin mirar otra vez lo de antes de `seen`. Si no está, `-1 - fin` de lo leído.
-   `start`: dónde empieza lo que nadie ha pedido. `before`: el byte de delante del encontrado, o -1. */
-static inline int64_t nx_console_find(int64_t byte, int64_t seen, int64_t *start, int64_t *before) {
-    NxInput *in = nx_console_input();
-    NX_CLOSE_IN(data);
-    int64_t from = in->base + in->at, end = in->base + in->n;
-    *start = from;
-    if (seen > from) from = seen < end ? seen : end;
-    const char *hit = from < end ? (const char *)memchr(in->p + (from - in->base), (int)byte, (size_t)(end - from)) : NULL;
-    int64_t at = hit ? in->base + (hit - in->p) : -1 - end;
-    *before = at > *start ? (uint8_t)hit[-1] : -1;
-    NX_OPEN_IN(data);
-    return at;
-}
-/* Espera a que haya algo leído después de `seen`: hasta dónde, o el mismo `seen` si se acabó la entrada. */
-static int64_t nx_console_fill(int64_t seen) {
-    nx_out_flush();
-    if (nx_out_lost()) return NX_CONSOLE_WRITE;
-    NxInput *in = nx_console_input();
-    nx_hot_rest();
-    NX_CLOSE_IN(turn);
-    NX_CLOSE_IN(data);
-    int64_t end = in->base + in->n, got = 0;
-    if (end <= seen) {
-        if (in->at == in->n) { in->base += in->n; in->at = in->n = 0; }
-        if (in->at && in->c - in->n < NX_CHUNK) {
-            memmove(in->p, in->p + in->at, (size_t)(in->n - in->at));
-            in->base += in->at;
-            in->n -= in->at;
-            in->at = 0;
-        }
-        /* Lo justo para una línea larga, y otra vez poco cuando ya se ha pedido. */
-        int64_t want = in->c - in->n < NX_CHUNK ? (in->n + NX_CHUNK) * 2 : !in->n && in->c > NX_CHUNK * 8 ? NX_CHUNK * 2 : in->c;
-        if (want != in->c) {
-            in->p = (char *)nx_get_more(in->p, (size_t)want);
-            if (!in->p) nx_oom();
-            in->c = want;
-        }
-        char *to = in->p + in->n;
-        NX_OPEN_IN(data);
-        got = nx_os_read(in->h, to, NX_CHUNK);
-        NX_CLOSE_IN(data);
-        if (got > 0) in->n += got;
-        end = in->base + in->n;
-    }
-    NX_OPEN_IN(data);
-    NX_OPEN_IN(turn);
-    nx_hot_back();
-    return got < 0 ? NX_CONSOLE_READ : end;
-}
-/* Pasa a `out` los `count` bytes desde `from`, y quita además los `skip` siguientes. 1: ya no están ahí, se los llevó otro hilo. */
-static inline int64_t nx_console_take(nx_str *out, int64_t from, int64_t count, int64_t skip) {
-    NxInput *in = nx_console_input();
-    int64_t code = NX_GONE;
-    NX_CLOSE_IN(data);
-    if (in->base + in->at == from && count >= 0 && skip >= 0 && in->at + count + skip <= in->n) {
-        nx_part part = {(uint8_t *)in->p + in->at, count};
-        code = nx_text_add_bytes(out, part) ? 0 : NX_NOT_UTF8;
-        in->at += count + skip;
-    }
-    NX_OPEN_IN(data);
-    return code;
-}
-/* Cambia `out` por los siguientes bytes sin pedir, `most` como mucho: cuántos. Si no hay ninguno, `-1 - fin` de lo leído. */
-static inline int64_t nx_console_take_bytes(nx_u8s *out, int64_t most) {
-    NxInput *in = nx_console_input();
-    NX_CLOSE_IN(data);
-    int64_t count = in->n - in->at;
-    if (count > most) count = most;
-    int64_t got = -1 - (in->base + in->n);
-    out->n = 0;
-    if (count > 0) {
-        nx_u8s_fit(out, count);
-        memcpy(out->p, in->p + in->at, (size_t)count);
-        in->at += count;
-        out->n = got = count;
-    }
-    NX_OPEN_IN(data);
-    return got;
-}
+static inline int64_t nx_spot_input(void) { NxInput *in = NX_PEEK(&nx_input); return NX_ADDR(in ? in : nx_console_open()); }
+static inline int64_t nx_spot_read_input(int64_t in, int64_t to, int64_t most) { return nx_os_read(NX_IN(in)->h, NX_AT(to, 0), most); }
+static inline bool nx_spot_out_lost(void) { return nx_out_lost(); }
 /* El argumento `at`, con los bytes de un nombre. Falso si no hay tantos. */
 static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {
 #ifdef _WIN32
@@ -1015,6 +800,39 @@ static inline nx_res nx_mock_open(int64_t tag) {
 }
 static inline nx_res nx_mock_blocking_open(int64_t tag) { return nx_mock_open(tag); }
 static inline void nx_mock_inspect(const nx_res *r) { nx_mock_event("inspect", r); }
+/* De dónde salen los bytes de un texto: 0, del programa; -1, del propio valor; y si no, el número de su búfer, que no se repite. */
+#if defined(NX_WATCH) || defined(NX_VM)
+static inline int64_t nx_text_origin(const nx_str *s) {
+    nx_watch_s *w = NX_WATCHES();
+    int64_t i, id = 0, at;
+    if (nx_str_in(s)) return -1;
+    if (!s->b) return 0;
+    at = NX_ADDR(s->b);
+    nx_gate_close();
+    for (i = 0; i < w->n && !id; i++) if (w->p[i].at == at) id = w->p[i].id;
+    if (!id) {
+        if (w->n == w->c) { /* no es memoria del programa, y no cuenta como suya */
+            w->c = w->c ? w->c * 2 : 16;
+            w->p = (nx_watched *)realloc(w->p, (size_t)w->c * sizeof *w->p);
+            if (!w->p) nx_oom();
+        }
+        w->p[w->n].at = at;
+        id = w->p[w->n].id = ++w->last;
+        NX_ADD(&w->n, 1);
+    }
+    nx_gate_open();
+    return id;
+}
+static inline nx_bool nx_text_alive(int64_t id) {
+    nx_watch_s *w = NX_WATCHES();
+    int64_t i;
+    nx_bool found = 0;
+    nx_gate_close();
+    for (i = 0; i < w->n && !found; i++) found = w->p[i].id == id;
+    nx_gate_open();
+    return found;
+}
+#endif
 static inline nx_str nx_test_dir(void) {
     const char *path = getenv("NEXO_TEST_DIR");
     return path ? nx_str_new(path, (int64_t)strlen(path)) : nx_str_lit("");

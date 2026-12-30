@@ -11,7 +11,7 @@ use package.parse;
 use std.fs;
 use std.text;
 
-pub const Modules: List<String> = comptime ["texts", "lists", "blocks", "regions", "floats"];
+pub const Modules: List<String> = comptime ["heap", "texts", "lists", "blocks", "regions", "floats", "exits", "input", "tasks"];
 
 // Lo que se hace a cada paso con un `String` va siempre dentro de quien lo pide.
 const close: List<String> = comptime ["Inside", "Length", "Data", "Four", "Few", "Three", "Tag", "Small", "SmallWide", "Copy", "Close", "Slice", "Same", "Last", "Fold", "Chunk", "HashWord", "HashBytes"];
@@ -76,7 +76,7 @@ fn Renamed(code: view String, names: view Map<String, String>, base: view Bool) 
                 from = i;
             },
             None => {
-                if base and (word.StartsWith("nx_spot_") or word == "nx_u64_high") {
+                if base and ((word.StartsWith("nx_spot_") and not word.StartsWith("nx_spot_heap_")) or word == "nx_u64_high") {
                     edit out.Append((code.SliceBytes(from, start)).Or(""));
                     edit out.Append("nx_lay_{word.SliceBytes(if word == "nx_u64_high" then 7 else 8, word.ByteLen()).Or("")}");
                     from = i;
@@ -215,14 +215,27 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
             }
         }
     }
-    // El planificador, que está en C, también la usa.
-    var asked = if name == "lists" then ["defined(NX_USE_task_new)", "defined(NX_VM)"] else [];
+    // Las que usa además lo que está en C.
+    var asked = match name {
+        "lists" => {
+            value: ["defined(NX_USE_task_new)", "defined(NX_VM)"];
+        },
+        "tasks" => {
+            value: ["defined(NX_USE_task_new)"];
+        },
+        "input" => {
+            value: ["defined(NX_USE_console_find)", "defined(NX_USE_console_fill)", "defined(NX_USE_console_take)", "defined(NX_USE_console_take_bytes)"];
+        },
+        _ => {
+            value: [];
+        }
+    };
     for n in public {
         edit asked.Push("defined(NX_USE_{name}_{Snake(n)})");
     }
-    // Un `String` está en todos los programas.
-    let base = name == "texts";
-    let gate = if base then "" else "#if {text.Join(asked, " || ")}\n";
+    // Un `String` está en todos los programas, y el código con que acaban. La memoria también, menos en lo que se carga en uno en marcha, que usa la suya.
+    let base = name == "texts" or name == "heap";
+    let gate = if name == "heap" then "#if !defined(NX_PLAIN) && !defined(NX_GUEST) && !defined(NX_UNIT)\n" else if base or name == "exits" then "" else "#if {text.Join(asked, " || ")}\n";
     var out = "/* De rt/{name}.n: lo escribe `nexo interno runtime` */\n{gate}";
     for x in q.Forwards {
         if names.Has(x.Name) {
@@ -235,8 +248,8 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
         }
     }
     // Una corta va dentro de quien la llama. A las demás se llega pocas veces: lo de siempre lo hace el código del programa sin salir.
-    // Salvo escribir un número, que es todo el trabajo.
-    let far = if base or name == "floats" then "static" else "static NX_COLD";
+    // Salvo escribir un número, que es todo el trabajo, y repartir tareas.
+    let far = if base or name == "floats" or name == "tasks" then "static" else "static NX_COLD";
     let words = fn [view p, view far, view base](i: view I64) -> String {
         return if i >= p.Funcs.Len() then far else if base and close.Contains(p.Funcs[i].Name) then "NX_INLINE" else if cgen.Small(i, p.Funcs[i]) then "static inline" else far;
     };
@@ -256,7 +269,7 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
             edit out.Append("{words(i)} {Renamed("{f.Signature}{f.Body}", names, base)}");
         }
     }
-    edit out.Append(if base then "" else "#endif\n");
+    edit out.Append(if gate.IsEmpty() then "" else "#endif\n");
     // Ninguna se llama a sí misma, y los programas dejan sitio para ellas.
     return Ok(out.Replace(" if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail(NX_NO_SITE,\"se agotó la pila de llamadas\");\n", ""));
 }

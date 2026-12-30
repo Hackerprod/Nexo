@@ -1,0 +1,129 @@
+// Lo que se ha leído de la consola y aún no se ha pedido. En una recarga sigue siendo lo mismo.
+//
+// Cada byte se nombra por su sitio en toda la entrada, y así quien vuelve sabe si otro hilo se lo ha llevado. Hay dos cerrojos: `data`, para tocar lo de
+// aquí, y `turn`, que lo tiene quien lee del sistema: solo él mueve los bytes.
+use std.raw;
+use std.raw.{At, GetI64, GetU8, PutI64};
+
+// Los bytes, por dónde va lo pedido, hasta dónde hay, cuántos caben, y el sitio en la entrada del primero.
+const bytes: I64 = comptime 8;
+const next: I64 = comptime 16;
+const end: I64 = comptime 24;
+const room: I64 = comptime 32;
+const base: I64 = comptime 40;
+
+const data: I64 = comptime 0;
+const turn: I64 = comptime 1;
+
+const chunk: I64 = comptime 65536;
+
+const badWrite: I64 = comptime -9002;
+const badRead: I64 = comptime -9001;
+const gone: I64 = comptime 1;
+const notUtf8: I64 = comptime -9120;
+
+// Dónde está el primer `byte` que nadie ha pedido, sin mirar otra vez lo de antes de `seen`. Si no está, `-1 - fin` de lo leído.
+// En `start`, dónde empieza lo que nadie ha pedido, y en `before`, el byte de delante del encontrado, o -1.
+pub fn Find(byte: view I64, seen: view I64, start: view I64, before: view I64) -> I64 with unrestricted {
+    let in = raw.Input();
+    raw.CloseInput(in, data);
+    let from = GetI64(in, base) + GetI64(in, next);
+    let last = GetI64(in, base) + GetI64(in, end);
+    let first = if seen <= from then from else if seen < last then seen else last;
+    let p = GetI64(in, bytes);
+    let hit = if first < last then raw.Seek(At(p, first - GetI64(in, base)), byte.WrappingU8(), last - first) else -1;
+    let at = if hit < 0 then -1 - last else first + hit;
+    PutI64(start, 0, from);
+    PutI64(before, 0, if at > from then I64(GetU8(p, at - GetI64(in, base) - 1)) else -1);
+    raw.OpenInput(in, data);
+    return at;
+}
+
+// Hace sitio para otro trozo: lo justo para una línea larga, y otra vez poco cuando ya se ha pedido.
+fn MakeRoom(in: view I64) {
+    let at = GetI64(in, next);
+    let n = GetI64(in, end);
+    if at == n {
+        PutI64(in, base, GetI64(in, base) + n);
+        PutI64(in, next, 0);
+        PutI64(in, end, 0);
+    } else if at > 0 and GetI64(in, room) - n < chunk {
+        raw.Copy(GetI64(in, bytes), At(GetI64(in, bytes), at), n - at);
+        PutI64(in, base, GetI64(in, base) + at);
+        PutI64(in, end, n - at);
+        PutI64(in, next, 0);
+    }
+    let left = GetI64(in, end);
+    let had = GetI64(in, room);
+    let want = if had - left < chunk then (left + chunk) * 2 else if left == 0 and had > chunk * 8 then chunk * 2 else had;
+    if want != had {
+        PutI64(in, bytes, raw.Lasting(GetI64(in, bytes), want));
+        PutI64(in, room, want);
+    }
+}
+
+// Espera a que haya algo leído después de `seen`: hasta dónde, o el mismo `seen` si se acabó la entrada.
+pub fn Fill(seen: view I64) -> I64 with unrestricted {
+    raw.Flush();
+    if raw.OutLost() {
+        return badWrite;
+    }
+    let in = raw.Input();
+    var got = 0;
+    raw.StandStill();
+    raw.CloseInput(in, turn);
+    raw.CloseInput(in, data);
+    if GetI64(in, base) + GetI64(in, end) <= seen {
+        MakeRoom(in);
+        let to = At(GetI64(in, bytes), GetI64(in, end));
+        raw.OpenInput(in, data);
+        got = raw.ReadInput(in, to, chunk);
+        raw.CloseInput(in, data);
+        if got > 0 {
+            PutI64(in, end, GetI64(in, end) + got);
+        }
+    }
+    let last = GetI64(in, base) + GetI64(in, end);
+    raw.OpenInput(in, data);
+    raw.OpenInput(in, turn);
+    raw.MoveOn();
+    return if got < 0 then badRead else last;
+}
+
+// Pasa al texto de `out` los `count` bytes desde `from`, y quita además los `skip` siguientes. 1: ya no están ahí, se los llevó otro hilo.
+pub fn Take(out: view I64, from: view I64, count: view I64, skip: view I64) -> I64 with unrestricted {
+    let in = raw.Input();
+    raw.CloseInput(in, data);
+    let at = GetI64(in, next);
+    var code = gone;
+    if GetI64(in, base) + at == from and count >= 0 and skip >= 0 and count <= GetI64(in, end) - at and skip <= GetI64(in, end) - at - count {
+        code = if raw.AddText(out, At(GetI64(in, bytes), at), count) then 0 else notUtf8;
+        PutI64(in, next, at + count + skip);
+    }
+    raw.OpenInput(in, data);
+    return code;
+}
+
+// Cambia la lista de bytes de `out` por los siguientes sin pedir, `most` como mucho: cuántos. Si no hay ninguno, `-1 - fin` de lo leído.
+pub fn TakeBytes(out: view I64, most: view I64) -> I64 with unrestricted {
+    let in = raw.Input();
+    raw.CloseInput(in, data);
+    let at = GetI64(in, next);
+    let left = GetI64(in, end) - at;
+    let count = if left > most then most else left;
+    var got = -1 - GetI64(in, base) - GetI64(in, end);
+    PutI64(out, 8, 0);
+    if count > 0 {
+        if GetI64(out, 16) < count {
+            raw.Free(GetI64(out, 0));
+            PutI64(out, 0, raw.New(count));
+            PutI64(out, 16, count);
+        }
+        raw.Copy(GetI64(out, 0), At(GetI64(in, bytes), at), count);
+        PutI64(out, 8, count);
+        PutI64(in, next, at + count);
+        got = count;
+    }
+    raw.OpenInput(in, data);
+    return got;
+}

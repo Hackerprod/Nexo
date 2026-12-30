@@ -1,0 +1,843 @@
+// El reparto de tareas de un hilo: cuáles hay, cuáles pueden avanzar y cuál va después. El trabajo de cada una lo hace quien pide la siguiente
+// (`std/task.n`). Con varios hilos, cada uno tiene su reparto entero. Una tarea que se manda a otro se queda allí hasta el final, y aquí queda un resguardo: un
+// sitio sin trabajo que recibe el resultado. Entre hilos solo hay recados.
+//
+// Todo cuelga de un sitio que tiene cada hilo, `raw.Deal()`, y de otro que es de todos, `raw.Homes()`. Las formas son las de `nx_deal.h`, que al compilar
+// comprueba que casan, y es donde está lo que da el sistema: un reloj, un cerrojo, esperar, y crear un hilo y despedirlo.
+use std.raw;
+use std.raw.{At, GetI64, GetU32, GetU8, PutI64, PutU32, PutU8};
+
+// ---- El reparto ----
+
+// Las tareas, seguidas: dónde, cuántas y cuántas caben. Luego, igual, los sitios libres.
+const slots: I64 = comptime 0;
+const used: I64 = comptime 8;
+const spare: I64 = comptime 24;
+// El `task.Run` de ahora y el primero. Si dentro de uno se abre otro, el de fuera se queda parado hasta que acabe.
+const top: I64 = comptime 48;
+const base: I64 = comptime 56;
+// Qué hilo es: 0, el del programa.
+const home: I64 = comptime 64;
+// Reparte entre hilos, o es uno de ellos.
+const split: I64 = comptime 72;
+// Paradas por otro hilo sin haber acabado: solo falta soltar lo que tienen.
+const quits: I64 = comptime 80;
+
+// ---- Un `task.Run` en marcha ----
+
+const outer: I64 = comptime 0;
+// Una cola circular con las que pueden avanzar.
+const line: I64 = comptime 8;
+const first: I64 = comptime 16;
+const waiting: I64 = comptime 24;
+const room: I64 = comptime 32;
+// Un montículo, con la que antes despierta la primera: cuándo y cuál.
+const alarms: I64 = comptime 40;
+const ringing: I64 = comptime 48;
+// Las que miran una conexión.
+const watched: I64 = comptime 64;
+const watching: I64 = comptime 72;
+const current: I64 = comptime 88;
+const alive: I64 = comptime 96;
+const turns: I64 = comptime 104;
+const levelSize: I64 = comptime 112;
+
+// ---- Una tarea ----
+
+const age: I64 = comptime 0;
+// 0: libre. 1: sin terminar. 2: terminó. 3: se canceló.
+const state: I64 = comptime 4;
+const stop: I64 = comptime 5;
+// Está en la cola.
+const ready: I64 = comptime 6;
+// 1, a leer, y 2, a escribir en `fd`, hasta `due`. `listed`: está entre las que miran.
+const looking: I64 = comptime 7;
+const listed: I64 = comptime 8;
+const fd: I64 = comptime 16;
+const due: I64 = comptime 24;
+const watcher: I64 = comptime 32;
+const alarm: I64 = comptime 40;
+const level: I64 = comptime 48;
+const work: I64 = comptime 56;
+// Con varios hilos, el resguardo: la hace otro (`sent`), o es de otro.
+const away: I64 = comptime 64;
+const sent: I64 = comptime 72;
+const taskSize: I64 = comptime 80;
+
+// ---- Un resguardo: cuántos lo tienen, de qué hilo es y su tarea allí, y quién la hace y su tarea aquí ----
+
+const holders: I64 = comptime 0;
+const source: I64 = comptime 8;
+const receipt: I64 = comptime 16;
+const doer: I64 = comptime 24;
+const task: I64 = comptime 32;
+const farSize: I64 = comptime 40;
+
+// ---- Un recado ----
+
+const following: I64 = comptime 0;
+const what: I64 = comptime 8;
+const about: I64 = comptime 16;
+const ended: I64 = comptime 24;
+const slip: I64 = comptime 32;
+const load: I64 = comptime 40;
+const words: I64 = comptime 48;
+const wordsLen: I64 = comptime 56;
+// El último fallo de quien lo manda.
+const note: I64 = comptime 64;
+const postSize: I64 = comptime 96;
+
+const wakeIt: I64 = comptime 0;
+const doIt: I64 = comptime 1;
+const stopIt: I64 = comptime 2;
+const itIsDone: I64 = comptime 3;
+const leaveNow: I64 = comptime 4;
+const sayIt: I64 = comptime 5;
+
+// ---- Lo de todos los hilos: cuántos son, cuántos no tienen nada que hacer y cuántos puede haber ----
+
+const homes: I64 = comptime 0;
+const idlers: I64 = comptime 8;
+const most: I64 = comptime 16;
+// Todos esperan y nadie puede seguir.
+const stuck: I64 = comptime 24;
+// Y uno detrás de otro, lo de cada hilo.
+const townHead: I64 = comptime 32;
+const homeSize: I64 = comptime 80;
+
+// ---- Un hilo: sus recados, qué hace y cuántas tareas de otros tiene ----
+
+const oldest: I64 = comptime 0;
+const newest: I64 = comptime 8;
+const idle: I64 = comptime 16;
+// Espera a las conexiones, y se le avisa por una.
+const polling: I64 = comptime 24;
+const leaving: I64 = comptime 32;
+const burden: I64 = comptime 48;
+const boss: I64 = comptime 56;
+
+// Un número de tarea lleva su edad, de qué hilo es y su sitio, desde 1.
+fn PlaceOf(id: view I64) -> I64 {
+    return id.WrappingU64().BitAnd(16777215).WrappingI64() - 1;
+}
+
+fn HomeOf(id: view I64) -> I64 {
+    return id.WrappingU64().ShiftRight(24).BitAnd(255).WrappingI64();
+}
+
+// Dónde está una tarea, o 0 si ya no existe o es de otro hilo.
+pub fn Slot(id: view I64) -> I64 with unrestricted {
+    let d = raw.Deal();
+    let i = PlaceOf(id);
+    if i < 0 or i >= GetI64(d, used) or HomeOf(id) != GetI64(d, home) {
+        return 0;
+    }
+    let t = At(GetI64(d, slots), i * taskSize);
+    return if GetU8(t, state) != 0 and I64(GetU32(t, age)) == id.WrappingU64().ShiftRight(32).WrappingI64() then t else 0;
+}
+
+// Sitio para uno más en una lista que empieza en `at`: dónde, cuántos hay y cuántos caben, de `each` bytes.
+fn More(at: view I64, each: view I64) {
+    let n = GetI64(at, 8);
+    if n < GetI64(at, 16) {
+        return;
+    }
+    let c = if n < 4 then 8 else n * 2;
+    PutI64(at, 0, raw.Grow(GetI64(at, 0), c * each));
+    PutI64(at, 16, c);
+}
+
+pub fn Push(at: view I64, v: view I64) with unrestricted {
+    More(at, 8);
+    let n = GetI64(at, 8);
+    PutI64(GetI64(at, 0), n * 8, v);
+    PutI64(at, 8, n + 1);
+}
+
+pub fn Open() with unrestricted {
+    let d = raw.Deal();
+    let v = raw.New(levelSize);
+    raw.Zero(v, levelSize);
+    let before = GetI64(d, top);
+    PutI64(v, outer, before);
+    if before == 0 {
+        PutI64(d, base, v);
+    }
+    PutI64(d, top, v);
+}
+
+pub fn Close() with unrestricted {
+    let d = raw.Deal();
+    let v = GetI64(d, top);
+    if GetI64(v, outer) == 0 and GetI64(d, home) == 0 and GetU8(d, split) != 0 {
+        Retire();
+    }
+    PutI64(d, top, GetI64(v, outer));
+    raw.Free(GetI64(v, line));
+    raw.Free(GetI64(v, alarms));
+    raw.Free(GetI64(v, watched));
+    raw.Free(v);
+}
+
+// Una tarea nueva. Aquí se reserva todo lo que hará falta: cada una que vive está en la cola una vez como mucho, así que despertarla o soltarla nunca
+// reserva.
+pub fn NewIn(v: view I64) -> I64 with unrestricted {
+    let lives = GetI64(v, alive) + 1;
+    PutI64(v, alive, lives);
+    let many = GetI64(v, waiting);
+    let had = GetI64(v, room);
+    if many + lives > had {
+        let c = if (many + lives) * 2 < 64 then 64 else (many + lives) * 2;
+        let old = GetI64(v, line);
+        let new = raw.New(c * 8);
+        for i in 0..<many {
+            PutI64(new, i * 8, GetI64(old, (GetI64(v, first) + i) % had * 8));
+        }
+        raw.Free(old);
+        PutI64(v, line, new);
+        PutI64(v, first, 0);
+        PutI64(v, room, c);
+    }
+    let d = raw.Deal();
+    var i = GetI64(d, spare + 8) - 1;
+    if i >= 0 {
+        PutI64(d, spare + 8, i);
+        i = GetI64(GetI64(d, spare), i * 8);
+    } else {
+        i = GetI64(d, used);
+        if i == 16777214 {
+            raw.Fail(0, "demasiadas tareas a la vez");
+        }
+        More(At(d, slots), taskSize);
+        PutI64(d, used, i + 1);
+        raw.Zero(At(GetI64(d, slots), i * taskSize), taskSize);
+        let c = GetI64(d, used + 8);
+        if GetI64(d, spare + 16) < c {
+            PutI64(d, spare, raw.Grow(GetI64(d, spare), c * 8));
+            PutI64(d, spare + 16, c);
+        }
+    }
+    let t = At(GetI64(d, slots), i * taskSize);
+    let years = (I64(GetU32(t, age)) + 1).WrappingU64().BitAnd(2147483647);
+    raw.Zero(t, taskSize);
+    PutU32(t, age, years.WrappingU32());
+    PutU8(t, state, 1);
+    PutI64(t, level, v);
+    return years.ShiftLeft(32).BitOr(GetI64(d, home).WrappingU64().ShiftLeft(24)).BitOr(U64(i + 1)).WrappingI64();
+}
+
+pub fn New() -> I64 with unrestricted {
+    return NewIn(GetI64(raw.Deal(), top));
+}
+
+pub fn Free(id: view I64) with unrestricted {
+    let t = Slot(id);
+    if t == 0 {
+        return;
+    }
+    if GetU8(t, sent) != 0 {
+        PutU8(t, sent, 0);
+        LeaveSlip(GetI64(t, away));
+        PutI64(t, away, 0);
+    }
+    PutU8(t, state, 0);
+    let v = GetI64(t, level);
+    PutI64(v, alive, GetI64(v, alive) - 1);
+    Push(At(raw.Deal(), spare), PlaceOf(id));
+}
+
+pub fn State(id: view I64) -> I64 with unrestricted {
+    let t = Slot(id);
+    return if t == 0 then 0 else I64(GetU8(t, state));
+}
+
+pub fn Current() -> I64 with unrestricted {
+    let v = GetI64(raw.Deal(), top);
+    return if v == 0 then 0 else GetI64(v, current);
+}
+
+pub fn Enter(id: view I64) -> I64 with unrestricted {
+    let v = GetI64(raw.Deal(), top);
+    let before = GetI64(v, current);
+    PutI64(v, current, id);
+    return before;
+}
+
+pub fn Wake(id: view I64) with unrestricted {
+    if id != 0 and HomeOf(id) != GetI64(raw.Deal(), home) {
+        Post(HomeOf(id), wakeIt, id, 0, 0, 0);
+        return;
+    }
+    let t = Slot(id);
+    if t == 0 {
+        return;
+    }
+    if GetU8(t, state) != 1 or GetU8(t, ready) != 0 or GetU8(t, sent) != 0 {
+        return;
+    }
+    let v = GetI64(t, level);
+    PutU8(t, ready, 1);
+    let n = GetI64(v, waiting);
+    PutI64(GetI64(v, line), (GetI64(v, first) + n) % GetI64(v, room) * 8, id);
+    PutI64(v, waiting, n + 1);
+}
+
+pub fn Stop(id: view I64) with unrestricted {
+    let t = Slot(id);
+    if t == 0 {
+        return;
+    }
+    if GetU8(t, sent) != 0 and GetU8(t, state) == 1 and GetU8(t, stop) == 0 {
+        Post(GetI64(GetI64(t, away), doer), stopIt, 0, GetI64(t, away), 0, 0);
+    }
+    PutU8(t, stop, 1);
+    Wake(id);
+}
+
+pub fn Stopped(id: view I64) -> Bool with unrestricted {
+    let t = Slot(id);
+    return t != 0 and GetU8(t, stop) != 0;
+}
+
+pub fn End(id: view I64, how: view I64) with unrestricted {
+    let t = Slot(id);
+    if t == 0 {
+        return;
+    }
+    PutU8(t, state, how.WrappingU8());
+    let w = GetI64(t, watcher);
+    PutI64(t, watcher, 0);
+    Wake(w);
+    if GetI64(t, away) != 0 and GetU8(t, sent) == 0 {
+        GiveBack(t);
+        Free(id);
+    }
+}
+
+pub fn Watch(id: view I64) with unrestricted {
+    let t = Slot(id);
+    if t != 0 {
+        PutI64(t, watcher, Current());
+    }
+}
+
+// La que avanza ahora despierta en ese momento.
+pub fn Alarm(at: view I64) with unrestricted {
+    let v = GetI64(raw.Deal(), top);
+    let id = GetI64(v, current);
+    let t = Slot(id);
+    if t == 0 {
+        return;
+    }
+    if GetI64(t, alarm) == at {
+        // Ya está puesto.
+        return;
+    }
+    PutI64(t, alarm, at);
+    More(At(v, alarms), 16);
+    var i = GetI64(v, ringing);
+    PutI64(v, ringing, i + 1);
+    let all = GetI64(v, alarms);
+    while i > 0 {
+        let up = (i - 1) / 2;
+        if GetI64(all, up * 16) <= at {
+            break;
+        }
+        raw.Copy(At(all, i * 16), At(all, up * 16), 16);
+        i = up;
+    }
+    PutI64(all, i * 16, at);
+    PutI64(all, i * 16 + 8, id);
+}
+
+// Despierta a las que ya les toca.
+fn Ring(v: view I64) {
+    if GetI64(v, ringing) == 0 {
+        return;
+    }
+    let now = raw.Clock();
+    let all = GetI64(v, alarms);
+    while GetI64(v, ringing) > 0 and GetI64(all, 0) <= now {
+        let at = GetI64(all, 0);
+        let id = GetI64(all, 8);
+        let n = GetI64(v, ringing) - 1;
+        PutI64(v, ringing, n);
+        let t = Slot(id);
+        if t != 0 and GetI64(t, alarm) == at {
+            PutI64(t, alarm, 0);
+        }
+        // La última baja desde arriba hasta su sitio.
+        let last = GetI64(all, n * 16);
+        let who = GetI64(all, n * 16 + 8);
+        var i = 0;
+        while i * 2 + 1 < n {
+            var k = i * 2 + 1;
+            if k + 1 < n and GetI64(all, k * 16 + 16) < GetI64(all, k * 16) {
+                k += 1;
+            }
+            if GetI64(all, k * 16) >= last {
+                break;
+            }
+            raw.Copy(At(all, i * 16), At(all, k * 16), 16);
+            i = k;
+        }
+        PutI64(all, i * 16, last);
+        PutI64(all, i * 16 + 8, who);
+        Wake(id);
+    }
+}
+
+// La que avanza ahora sigue cuando se pueda leer, o escribir, en esa conexión, o en ese momento.
+pub fn Look(socket: view I64, how: view I64, until: view I64) with unrestricted {
+    let v = GetI64(raw.Deal(), top);
+    let id = GetI64(v, current);
+    let t = Slot(id);
+    if t == 0 {
+        return;
+    }
+    PutI64(t, fd, socket);
+    PutU8(t, looking, how.WrappingU8());
+    PutI64(t, due, until);
+    if GetU8(t, listed) == 0 {
+        PutU8(t, listed, 1);
+        Push(At(v, watched), id);
+    }
+}
+
+// La siguiente que puede avanzar. Si no hay, espera, y 0 si ninguna podrá nunca.
+pub fn Next() -> I64 with unrestricted {
+    let d = raw.Deal();
+    let v = GetI64(d, top);
+    let turn = GetU32(v, turns).WrappingAdd(1);
+    PutU32(v, turns, turn);
+    // Aunque siempre haya alguna lista, los despertadores suenan y la red se mira.
+    if turn % 32 == 0 {
+        Ring(v);
+        if GetI64(v, watching) > 0 {
+            raw.Doze(0);
+        }
+    }
+    while true {
+        if GetU8(d, split) != 0 {
+            if raw.CutShort() {
+                return 0;
+            }
+            Read();
+            let other = Quit();
+            if other != 0 {
+                return other;
+            }
+        }
+        while GetI64(v, waiting) > 0 {
+            let at = GetI64(v, first);
+            let id = GetI64(GetI64(v, line), at * 8);
+            PutI64(v, first, (at + 1) % GetI64(v, room));
+            PutI64(v, waiting, GetI64(v, waiting) - 1);
+            let t = Slot(id);
+            if t != 0 {
+                if GetU8(t, state) == 1 {
+                    PutU8(t, ready, 0);
+                    PutU8(t, looking, 0);
+                    return id;
+                }
+            }
+        }
+        var wait = -1;
+        if GetI64(v, ringing) > 0 {
+            wait = GetI64(GetI64(v, alarms), 0) - raw.Clock();
+            if wait < 0 {
+                wait = 0;
+            }
+        }
+        if wait != 0 {
+            // Lo escrito se ve antes de esperar.
+            raw.Flush();
+        }
+        if GetI64(v, watching) > 0 {
+            raw.Doze(wait);
+        } else if not Await(wait) {
+            return 0;
+        }
+        Ring(v);
+    }
+}
+
+// ---- Varios hilos ----
+
+fn HomeAt(i: view I64) -> I64 {
+    return At(raw.Homes(), townHead + i * homeSize);
+}
+
+fn LeaveSlip(f: view I64) {
+    if raw.Add(f, -1) == 0 {
+        raw.Free(f);
+    }
+}
+
+// Le deja un recado a un hilo, y lo despierta si no hacía nada.
+fn Put(to: view I64, p: view I64) {
+    let h = HomeAt(to);
+    raw.CloseGate();
+    let last = GetI64(h, newest);
+    if last != 0 {
+        PutI64(last, following, p);
+    } else {
+        PutI64(h, oldest, p);
+    }
+    PutI64(h, newest, p);
+    if GetI64(h, idle) != 0 {
+        PutI64(h, idle, 0);
+        let all = raw.Homes();
+        PutI64(all, idlers, GetI64(all, idlers) - 1);
+    }
+    if GetI64(h, polling) != 0 {
+        raw.Shake(h);
+    } else {
+        raw.RingBell(to);
+    }
+    raw.OpenGate();
+}
+
+fn NewPost(how: view I64) -> I64 {
+    let p = raw.New(postSize);
+    raw.Zero(p, postSize);
+    PutI64(p, what, how);
+    return p;
+}
+
+fn Post(to: view I64, how: view I64, id: view I64, f: view I64, job: view I64, end: view I64) {
+    let p = NewPost(how);
+    PutI64(p, about, id);
+    PutI64(p, slip, f);
+    PutI64(p, load, job);
+    PutI64(p, ended, end);
+    if how == itIsDone {
+        raw.TakeNote(At(p, note));
+    }
+    if f != 0 {
+        Drop(raw.Add(f, 1));
+    }
+    Put(to, p);
+}
+
+// Lo que escribe un hilo de un módulo de Python: lo dice el primero. Sin nada, ha fallado.
+pub fn Say(from: view I64, n: view I64) with unrestricted {
+    let p = NewPost(sayIt);
+    PutI64(p, wordsLen, n);
+    if n > 0 {
+        let to = raw.New(n);
+        raw.Copy(to, from, n);
+        PutI64(p, words, to);
+    }
+    Put(0, p);
+}
+
+// El primer recado de un hilo, o 0.
+fn Taken(h: view I64) -> I64 {
+    raw.CloseGate();
+    let p = GetI64(h, oldest);
+    if p != 0 {
+        let next = GetI64(p, following);
+        PutI64(h, oldest, next);
+        if next == 0 {
+            PutI64(h, newest, 0);
+        }
+    }
+    raw.OpenGate();
+    return p;
+}
+
+// Atiende lo que han mandado a este hilo, de uno en uno: atender este puede hacer esperar al siguiente.
+fn Read() {
+    let d = raw.Deal();
+    let h = HomeAt(GetI64(d, home));
+    while true {
+        let p = Taken(h);
+        if p == 0 {
+            return;
+        }
+        let f = GetI64(p, slip);
+        let how = GetI64(p, what);
+        if how == wakeIt {
+            Wake(GetI64(p, about));
+        } else if how == doIt {
+            let id = NewIn(GetI64(d, base));
+            PutI64(f, task, id);
+            let t = Slot(id);
+            PutI64(t, away, f);
+            PutI64(t, work, GetI64(p, load));
+            Drop(raw.Add(f, 1));
+            Wake(id);
+        } else if how == stopIt {
+            // Quieta, se suelta en cuanto se pueda; si está en marcha, lo verá al esperar.
+            let id = GetI64(f, task);
+            let t = Slot(id);
+            if t != 0 {
+                if GetU8(t, state) == 1 {
+                    PutU8(t, stop, 1);
+                    Push(At(d, quits), id);
+                }
+            }
+        } else if how == itIsDone {
+            let id = GetI64(f, receipt);
+            let t = Slot(id);
+            if t != 0 {
+                PutI64(t, work, GetI64(p, load));
+            } else if GetI64(p, load) != 0 {
+                raw.DropWork(GetI64(p, load));
+            }
+            raw.GiveNote(At(p, note));
+            End(id, GetI64(p, ended));
+        } else if how == sayIt {
+            raw.Speak(GetI64(p, words), GetI64(p, wordsLen));
+            raw.Free(GetI64(p, words));
+        } else {
+            PutI64(h, leaving, 1);
+        }
+        if f != 0 {
+            LeaveSlip(f);
+        }
+        raw.Free(p);
+    }
+}
+
+// Una que otro hilo ha pedido parar, y que está quieta, o 0.
+fn Quit() -> I64 {
+    let d = raw.Deal();
+    while GetI64(d, quits + 8) > 0 {
+        let n = GetI64(d, quits + 8) - 1;
+        PutI64(d, quits + 8, n);
+        let id = GetI64(GetI64(d, quits), n * 8);
+        let t = Slot(id);
+        if t != 0 {
+            if GetU8(t, state) == 1 and GetI64(t, work) != 0 {
+                return id;
+            }
+        }
+    }
+    return 0;
+}
+
+// Quien la hizo devuelve el trabajo, con el resultado dentro.
+fn GiveBack(t: view I64) {
+    let f = GetI64(t, away);
+    let job = GetI64(t, work);
+    PutI64(t, work, 0);
+    PutI64(t, away, 0);
+    Drop(raw.Add(At(HomeAt(GetI64(raw.Deal(), home)), burden), -1));
+    raw.Flush();
+    Post(GetI64(f, source), itIsDone, 0, f, job, I64(GetU8(t, state)));
+    LeaveSlip(f);
+}
+
+// Espera un recado, `millis` como mucho; -1 es sin máximo. Falso: no hay más que hacer aquí.
+fn Await(millis: view I64) -> Bool {
+    let d = raw.Deal();
+    if GetU8(d, split) == 0 {
+        if millis < 0 {
+            return false;
+        }
+        if millis > 0 {
+            raw.Snooze(millis);
+        }
+        return true;
+    }
+    let who = GetI64(d, home);
+    let h = HomeAt(who);
+    if GetI64(h, leaving) != 0 {
+        return false;
+    }
+    let all = raw.Homes();
+    var go = true;
+    raw.StandStill();
+    raw.CloseGate();
+    if raw.CutShort() {
+        go = false;
+    } else if millis >= 0 {
+        if GetI64(h, oldest) == 0 and millis > 0 {
+            raw.WaitBell(who, if millis > 60000 then 60000 else millis);
+        }
+    } else {
+        while GetI64(h, oldest) == 0 {
+            if (GetI64(all, stuck) != 0 and who == 0) or raw.CutShort() {
+                go = false;
+                break;
+            }
+            if GetI64(h, idle) == 0 {
+                PutI64(h, idle, 1);
+                let n = GetI64(all, idlers) + 1;
+                PutI64(all, idlers, n);
+                if n == GetI64(all, homes) {
+                    PutI64(all, stuck, 1);
+                    raw.RingBell(0);
+                    continue;
+                }
+            }
+            raw.WaitBell(who, -1);
+        }
+    }
+    if GetI64(h, idle) != 0 {
+        PutI64(h, idle, 0);
+        PutI64(all, idlers, GetI64(all, idlers) - 1);
+    }
+    raw.OpenGate();
+    raw.MoveOn();
+    return go;
+}
+
+// ¿Conviene otro hilo? Sí, si todos los que hay tienen trabajo y quedan procesadores.
+pub fn Short() -> Bool with unrestricted {
+    let all = raw.Homes();
+    let d = raw.Deal();
+    raw.CloseGate();
+    if GetI64(all, most) == 0 {
+        // Con uno solo también se mezclan, y así se prueba lo mismo.
+        let n = raw.Processors();
+        PutI64(all, most, if n < 2 then 2 else if n > 64 then 64 else n);
+    }
+    if GetI64(all, homes) == 0 {
+        raw.MakeBell(0);
+        Drop(raw.Add(At(all, homes), 1));
+        PutU8(d, split, 1);
+    }
+    // En un módulo de Python puede estar repartiendo otra llamada, de otro hilo suyo: esta se hace entera en el que la pide.
+    let n = GetI64(all, homes);
+    var yes = n <= GetI64(all, most) and GetU8(d, split) != 0;
+    var i = 1;
+    while yes and i < n {
+        if raw.Read(At(HomeAt(i), burden)) == 0 {
+            yes = false;
+        }
+        i += 1;
+    }
+    raw.OpenGate();
+    return yes;
+}
+
+// Un hilo más, que hace el trabajo de esa tarea.
+pub fn Hire(id: view I64) with unrestricted {
+    let t = Slot(id);
+    let job = GetI64(t, work);
+    PutI64(t, work, 0);
+    Free(id);
+    let all = raw.Homes();
+    raw.CloseGate();
+    raw.Coming(1);
+    let n = GetI64(all, homes);
+    let h = HomeAt(n);
+    raw.Zero(h, homeSize);
+    raw.MakeBell(n);
+    PutI64(h, boss, job);
+    let good = raw.Start(n);
+    if good {
+        Drop(raw.Add(At(all, homes), 1));
+    } else {
+        // El sistema no da más: con los que hay.
+        PutI64(all, most, n - 1);
+        raw.Coming(-1);
+    }
+    raw.OpenGate();
+    if not good {
+        raw.DropWork(job);
+    }
+}
+
+// Se la lleva el que menos tiene. Sin ninguno, se hace aquí.
+pub fn Send(id: view I64) with unrestricted {
+    let d = raw.Deal();
+    let all = raw.Homes();
+    var to = 0;
+    raw.CloseGate();
+    if GetU8(d, split) != 0 {
+        for i in 1..<GetI64(all, homes) {
+            if i != GetI64(d, home) {
+                if to == 0 {
+                    to = i;
+                } else if raw.Read(At(HomeAt(i), burden)) < raw.Read(At(HomeAt(to), burden)) {
+                    to = i;
+                }
+            }
+        }
+    }
+    if to != 0 {
+        Drop(raw.Add(At(HomeAt(to), burden), 1));
+    }
+    raw.OpenGate();
+    if to == 0 {
+        Wake(id);
+        return;
+    }
+    let t = Slot(id);
+    let f = raw.New(farSize);
+    PutI64(f, holders, 1);
+    PutI64(f, source, GetI64(d, home));
+    PutI64(f, receipt, id);
+    PutI64(f, doer, to);
+    PutI64(f, task, 0);
+    let job = GetI64(t, work);
+    PutI64(t, work, 0);
+    PutI64(t, away, f);
+    PutU8(t, sent, 1);
+    Post(to, doIt, 0, f, job, 0);
+}
+
+// Al salir de la región: una que hace otro hilo no se suelta hasta que él la deja. Si mientras hay que soltar otra parada, da cuál y se vuelve a llamar: dos
+// hilos se pueden estar esperando el uno al otro. 0: ya está.
+pub fn Settle(id: view I64) -> I64 with unrestricted {
+    if GetU8(raw.Deal(), split) == 0 {
+        return 0;
+    }
+    raw.Flush();
+    while Gone(id) {
+        Read();
+        if not Gone(id) {
+            return 0;
+        }
+        let other = Quit();
+        if other != 0 {
+            return other;
+        }
+        if not Await(-1) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// ¿Está sin terminar, y la hace otro hilo?
+fn Gone(id: view I64) -> Bool {
+    let t = Slot(id);
+    return t != 0 and GetU8(t, sent) != 0 and GetU8(t, state) == 1;
+}
+
+// Acaba el último `task.Run` del programa: los hilos ya no tienen nada, y se van.
+fn Retire() {
+    let all = raw.Homes();
+    let d = raw.Deal();
+    let n = GetI64(all, homes);
+    for i in 1..<n {
+        Post(i, leaveNow, 0, 0, 0, 0);
+    }
+    for i in 1..<n {
+        raw.Join(i);
+        // Avisos a tareas que ya acabaron.
+        while GetI64(HomeAt(i), oldest) != 0 {
+            raw.Free(Taken(HomeAt(i)));
+        }
+    }
+    Read();
+    raw.CloseGate();
+    Drop(raw.Add(At(all, homes), -n));
+    PutI64(all, idlers, 0);
+    raw.OpenGate();
+    PutU8(d, split, 0);
+    Emptied(At(d, slots));
+    Emptied(At(d, spare));
+    Emptied(At(d, quits));
+    raw.Leave();
+}
+
+fn Emptied(l: view I64) {
+    raw.Free(GetI64(l, 0));
+    raw.Zero(l, 24);
+}

@@ -1,0 +1,220 @@
+// Lo pequeño, casi todo lo que pide un programa: tacos de 64 KB con sitios de un solo tamaño. Los que se sueltan son los primeros que se vuelven a dar.
+//
+// Pedir y soltar son unas pocas instrucciones, que van dentro de quien las usa (`nx_memory.h`). Aquí está lo demás: cuando no queda ninguno soltado, cuando
+// un taco se queda vacío, y lo que suelta un hilo que es de otro. Las formas son las de `nx_pages.h`, que al compilar comprueba que casan.
+use std.raw;
+use std.raw.{At, GetI64, GetU32, GetU8, PutI64, PutU32, PutU8};
+
+const slab: I64 = comptime 65536;
+const head: I64 = comptime 64;
+
+// ---- Un taco: el siguiente y el anterior de su tamaño, y el primer sitio soltado, que lleva dentro cuál es el siguiente ----
+
+const next: I64 = comptime 0;
+const prev: I64 = comptime 8;
+const free: I64 = comptime 16;
+const used: I64 = comptime 24;
+// Hasta dónde se han preparado sus sitios.
+const made: I64 = comptime 28;
+const most: I64 = comptime 32;
+const size: I64 = comptime 36;
+const owner: I64 = comptime 40;
+const full: I64 = comptime 48;
+// Vacío, y con su memoria devuelta, menos la primera página.
+const cold: I64 = comptime 49;
+
+// ---- Un montón, que es de un hilo ----
+
+const base: I64 = comptime 24;
+// Lo que queda del último trozo que pidió, y cuánto lleva pedido.
+const at: I64 = comptime 32;
+const end: I64 = comptime 40;
+const had: I64 = comptime 48;
+// Los vacíos, cuántos tienen su memoria, y cuántos están en uso.
+const idle: I64 = comptime 56;
+const warm: I64 = comptime 64;
+const live: I64 = comptime 72;
+// Lo que han soltado otros hilos.
+const back: I64 = comptime 80;
+// Los que tienen sitio, por tamaño.
+const open: I64 = comptime 96;
+
+// ---- El tramo de direcciones, que es de todos ----
+
+const spanSize: I64 = comptime 68719476736;
+const top: I64 = comptime 8;
+
+const megabyte: I64 = comptime 1048576;
+
+// Un taco vacío, o 0.
+fn Empty(h: view I64) -> I64 {
+    let s = GetI64(h, idle);
+    if s != 0 {
+        if GetU8(s, cold) != 0 and not raw.HeapRewarm(s) {
+            return 0;
+        }
+        PutI64(h, idle, GetI64(s, next));
+        if GetU8(s, cold) == 0 {
+            PutI64(h, warm, GetI64(h, warm) - 1);
+        }
+        return s;
+    }
+    if GetI64(h, at) == GetI64(h, end) {
+        let place = raw.HeapMap();
+        if place == 0 {
+            return 0;
+        }
+        PutI64(h, base, place);
+        let eighth = GetI64(h, had) / 8;
+        let n = if eighth < megabyte then megabyte else eighth - eighth % slab;
+        let span = raw.HeapSpan();
+        if raw.Read(At(span, top)) > spanSize - n {
+            return 0;
+        }
+        let from = raw.Add(At(span, top), n) - n;
+        if from > spanSize - n or not raw.HeapReady(At(place, from), n) {
+            return 0;
+        }
+        PutI64(h, at, At(place, from));
+        PutI64(h, end, At(place, from + n));
+        PutI64(h, had, GetI64(h, had) + n);
+    }
+    let new = GetI64(h, at);
+    PutI64(h, at, At(new, slab));
+    return new;
+}
+
+// Lo que han soltado otros hilos vuelve a su taco.
+fn Regain(h: view I64) {
+    if raw.Read(At(h, back)) == 0 {
+        return;
+    }
+    var p = raw.Read(At(h, back));
+    while not raw.Swap(At(h, back), p, 0) {
+        p = raw.Read(At(h, back));
+    }
+    while p != 0 {
+        let following = GetI64(p, 0);
+        let s = raw.HeapSlab(p);
+        PutI64(p, 0, GetI64(s, free));
+        PutI64(s, free, p);
+        let left = GetU32(s, used).WrappingSub(1);
+        PutU32(s, used, left);
+        if left == 0 or GetU8(s, full) != 0 {
+            Less(s);
+        }
+        p = following;
+    }
+}
+
+// No quedaba nada soltado en el primero de su tamaño. 0: no hay más memoria.
+pub fn More(n: view I64) -> I64 with unrestricted {
+    let h = raw.HeapMine();
+    let k = (n + 15) / 16;
+    let row = At(h, open + k * 8);
+    Regain(h);
+    var s = GetI64(row, 0);
+    while s != 0 {
+        if GetI64(s, free) != 0 or GetU32(s, made) != GetU32(s, most) {
+            break;
+        }
+        let after = GetI64(s, next);
+        PutI64(row, 0, after);
+        if after != 0 {
+            PutI64(after, prev, 0);
+        }
+        PutI64(s, next, 0);
+        PutU8(s, full, 1);
+        s = after;
+    }
+    if s == 0 {
+        s = Empty(h);
+        if s == 0 {
+            return raw.HeapBig(n);
+        }
+        raw.Zero(s, head);
+        PutI64(s, owner, h);
+        PutU32(s, size, (k * 16).WrappingU32());
+        PutU32(s, most, ((slab - head) / (k * 16)).WrappingU32());
+        PutI64(row, 0, s);
+        PutI64(h, live, GetI64(h, live) + 1);
+    }
+    if GetI64(s, free) == 0 {
+        // Se preparan de página en página: lo que no se usa no se toca.
+        let each = I64(GetU32(s, size));
+        let from = I64(GetU32(s, made));
+        let all = I64(GetU32(s, most));
+        let some = from + 4096 / each + 1;
+        let to = if some > all then all else some;
+        var p = At(s, head + from * each);
+        PutI64(s, free, p);
+        for i in from + 1..<to {
+            PutI64(p, 0, At(p, each));
+            p = At(p, each);
+        }
+        PutI64(p, 0, 0);
+        PutU32(s, made, to.WrappingU32());
+    }
+    let p = GetI64(s, free);
+    PutI64(s, free, GetI64(p, 0));
+    PutU32(s, used, GetU32(s, used).WrappingAdd(1));
+    return p;
+}
+
+// Un taco estaba lleno y ya no, o se ha quedado vacío.
+pub fn Less(s: view I64) with unrestricted {
+    let h = raw.HeapMine();
+    let row = At(h, open + I64(GetU32(s, size)) / 16 * 8);
+    if GetU8(s, full) != 0 {
+        PutU8(s, full, 0);
+        let first = GetI64(row, 0);
+        PutI64(s, prev, 0);
+        PutI64(s, next, first);
+        if first != 0 {
+            PutI64(first, prev, s);
+        }
+        PutI64(row, 0, s);
+    }
+    let after = GetI64(s, next);
+    // El último de su tamaño se queda: lo normal es que se vuelva a pedir.
+    if GetU32(s, used) != 0 or (after == 0 and GetI64(row, 0) == s) {
+        return;
+    }
+    let before = GetI64(s, prev);
+    if before != 0 {
+        PutI64(before, next, after);
+    } else {
+        PutI64(row, 0, after);
+    }
+    if after != 0 {
+        PutI64(after, prev, before);
+    }
+    let lives = GetI64(h, live) - 1;
+    PutI64(h, live, lives);
+    let warmed = GetI64(h, warm);
+    if warmed <= 256 + lives {
+        PutU8(s, cold, 0);
+        PutI64(s, next, GetI64(h, idle));
+        PutI64(h, idle, s);
+        PutI64(h, warm, warmed + 1);
+        return;
+    }
+    // Sobran muchos: su memoria vuelve al sistema, y los que la tienen se dan antes.
+    PutU8(s, cold, 1);
+    raw.HeapReturn(s);
+    let first = GetI64(h, idle);
+    PutI64(s, next, GetI64(first, next));
+    PutI64(first, next, s);
+}
+
+// Suelta un sitio de un taco de otro hilo: se le deja en su lista.
+pub fn Away(s: view I64, p: view I64) with unrestricted {
+    let list = At(GetI64(s, owner), back);
+    while true {
+        let old = raw.Read(list);
+        PutI64(p, 0, old);
+        if raw.Swap(list, old, p) {
+            return;
+        }
+    }
+}
