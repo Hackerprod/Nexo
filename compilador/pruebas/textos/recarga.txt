@@ -586,7 +586,6 @@ fn Main() {
             _ => { break; }
         }
     }
-    Print("fin");
 }
 >>> di a
 >>> oye 1 1 de 1
@@ -600,3 +599,4 @@ fn Clear(all: edit List<String>) { while all.Len() > 1 { Drop(edit all.Pop()); }
 >>> sigue
 >>> di c
 >>> oye 1 2 de 4
+>>> fin
