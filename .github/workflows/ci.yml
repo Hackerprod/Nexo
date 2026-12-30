@@ -3,27 +3,26 @@ on:
   workflow_dispatch:
     inputs:
       equipos:
-        default: linux
+        default: windows
 permissions:
   contents: read
 jobs:
   corte:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { n: [1, 2, 3, 4] }
     defaults:
       run:
         shell: bash
         working-directory: compilador
     steps:
       - uses: actions/checkout@v4
-      - run: sh construir.sh --rapido
+      - run: cmd //c construir.cmd --rapido
       - run: |
-          uname -a; df -T . /tmp | cat
-          hecho/nexo build ../corte/ocupado.n -o ocupado
-          hecho/nexo build pruebas/sistema/hijo.n -o hijo
-          for d in /tmp /dev/shm; do for n in 1 2 4; do
-            mkdir -p $d/x; ps=""; for k in $(seq $n); do cp hijo $d/x/copia$k; ps="$ps $d/x/copia$k"; done
-            echo "== $d, $n"; for v in 1 2 3; do ./ocupado hijo $ps; done
-          done; done
-          (python3 -I ../corte/busca.py > quien.txt &)
-          for v in 1 2 3 4 5 6; do ./ocupado hijo $ps; done; sleep 14; cat quien.txt
+          export CORTE=1; n=0
+          for v in $(seq 60); do
+            hecho/nexo.exe test pruebas/red.n --filter ElClienteLee --timeout 900 --memory 8000 --net > uno.txt 2>&1 || { n=$((n+1)); echo "== vuelta $v"; cat uno.txt; }
+          done
+          echo "han fallado $n de 60"
