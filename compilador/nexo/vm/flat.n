@@ -1060,6 +1060,11 @@ extend Maker {
                 let s = edit self.Address(r.at, false);
                 edit self.Put(Op.Hash(Small(self.To(d)), Small(s), Small(r.Type)));
             },
+            Inst.Veil(d, x) => {
+                let r = edit self.Reach(p, f, x);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Veil(Small(self.To(d)), Small(s), Small(r.Type)));
+            },
             Inst.Format(d, x) => {
                 let r = edit self.Reach(p, f, x);
                 let s = edit self.Address(r.at, false);

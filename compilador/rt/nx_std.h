@@ -69,6 +69,28 @@ static inline void nx_put_str(nx_str *out, nx_str value) {
     *out = value;
 }
 
+/* El número al azar por el que empieza el hash de los mapas a los que llegan claves que chocan (std/prelude.n). Es uno por proceso y no sale de él. */
+#if defined(__linux__)
+#include <sys/random.h>
+#endif
+static nx_i64 nx_veil_now;
+static NX_COLD uint64_t nx_veil_first(void) {
+    uint64_t v = 0;
+#if defined(_WIN32)
+    unsigned int a = 0, b = 0;
+    if (!rand_s(&a) && !rand_s(&b)) v = (uint64_t)a << 32 | b;
+#elif defined(__APPLE__)
+    arc4random_buf(&v, sizeof v);
+#elif defined(__linux__)
+    if (getrandom(&v, sizeof v, GRND_NONBLOCK) != sizeof v) v = 0;
+#endif
+    /* Sin azar del sistema, dónde ha caído el programa en la memoria, que también cambia de una vez a otra. */
+    if (!v) v = nx_hash_u64((uint64_t)(uintptr_t)&v, (uint64_t)(uintptr_t)&nx_veil_now) | 1;
+    return NX_SWAP_IF(&nx_veil_now, 0, (nx_i64)v) ? v : (uint64_t)NX_READ(&nx_veil_now);
+}
+static inline uint64_t nx_hash_veil(void) { uint64_t v = (uint64_t)NX_READ(&nx_veil_now); return v ? v : nx_veil_first(); }
+static inline bool nx_hash_veils(void) { return true; }
+
 /* ---- UTF-8 ---- */
 
 /* Un escalar de texto ya válido; avanza *at. */
@@ -237,40 +259,9 @@ static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) 
     return nx_str_slice(s, start, end - start);
 }
 /* Añade al final. En un bucle no recopia: se aprovecha el sitio que le sobra al valor o al búfer. */
-static inline void nx_text_put(nx_str *s, const char *p, int64_t n) {
-    nx_str more = {p, n, 0};
-    const nx_str *both[2] = {s, &more};
-    if (nx_str_last(s, n)) {
-        memcpy(s->b->data + s->b->used, p, (size_t)n);
-        s->b->used += n;
-        s->n += n;
-    } else if (!nx_str_n(s)) {
-        nx_put_str(s, nx_str_new(p, n));
-    } else if (nx_str_in(s) && nx_str_n(s) + n <= NX_SHORT) {
-        memcpy((char *)s + nx_str_n(s), p, (size_t)n);
-        ((unsigned char *)s)[NX_SHORT] += (unsigned char)n;
-    } else nx_put_str(s, nx_str_concat(2, both));
-}
-static inline void nx_text_append(nx_str *s, const nx_str *other) {
-    int64_t n = nx_str_n(other);
-    /* Añadir a uno vacío es quedarse con el otro, si es todo lo que hay en su búfer y no le sobra mucho sitio: un trozo retendría el resto. */
-    if (n > NX_SHORT && other->b && other->n == other->b->used && other->b->cap / 2 <= n + 32 && !nx_str_n(s) && !nx_str_last(s, n)) nx_put_str(s, nx_str_copy(other));
-    else nx_text_put(s, nx_str_p(other), n);
-}
-/* Sitio para esos bytes más, si no lo hay ya. */
-static inline void nx_text_room(nx_str *s, int64_t bytes) {
-    int64_t n = nx_str_n(s);
-    if (bytes <= 0 || nx_str_last(s, bytes)) return;
-    if (bytes > INT64_MAX / 4 - n) nx_oom();
-    if (n + bytes <= NX_SHORT) return;
-    nx_strbuf *b = nx_strbuf_new(n + bytes);
-    memcpy(b->data, nx_str_p(s), (size_t)n);
-    b->used = n;
-    nx_str_drop(s);
-    s->p = b->data;
-    s->n = n;
-    s->b = b;
-}
+static inline void nx_text_put(nx_str *s, const char *p, int64_t n) { nx_texts_add(NX_ADDR(s), NX_ADDR(p), n); }
+static inline void nx_text_append(nx_str *s, const nx_str *other) { nx_texts_append(NX_ADDR(s), NX_ADDR(other)); }
+static inline void nx_text_room(nx_str *s, int64_t bytes) { nx_texts_room(NX_ADDR(s), bytes); }
 static inline void nx_bytes_append(nx_u8s *to, const nx_str *s, int64_t start, int64_t end) {
     int64_t n = end - start;
     if (n > to->c - to->n) {
@@ -308,17 +299,6 @@ static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
     if (bytes.n) nx_text_put(out, (const char *)bytes.p, bytes.n);
     return true;
 }
-
-/* ---- Números ---- */
-
-static inline uint64_t nx_f64_bits(double x) { uint64_t bits; memcpy(&bits, &x, 8); return bits; }
-static inline double nx_f64_of_bits(uint64_t bits) { double x; memcpy(&x, &bits, 8); return x; }
-/* Un NaN sale siempre silencioso: al pasar de un tipo a otro, el procesador le enciende ese bit. */
-static inline uint32_t nx_f32_quiet(uint32_t bits) { return (bits & 0x7fffffffu) > 0x7f800000u ? bits | 0x400000u : bits; }
-static inline uint32_t nx_f32_bits(float x) { uint32_t bits; memcpy(&bits, &x, 4); return nx_f32_quiet(bits); }
-static inline float nx_f32_of_bits(uint32_t bits) { float x; bits = nx_f32_quiet(bits); memcpy(&x, &bits, 4); return x; }
-static inline void nx_float_unsign(double *x) { *x = nx_f64_of_bits(nx_f64_bits(*x) & ~(1ull << 63)); }
-static inline double nx_math_sqrt(double x) { return sqrt(x); }
 
 /* ---- Sistema: lo único que cambia entre Windows y el resto ---- */
 

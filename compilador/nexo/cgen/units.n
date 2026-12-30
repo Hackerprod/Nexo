@@ -694,7 +694,7 @@ fn TestSeEncuentraCadaFuncionDeLaBiblioteca() {
     var missing: List<String> = [];
     for l in leaves.All() {
         // Las que son una instrucción de la IR no se llaman.
-        if ["list_append", "list_room", "region_array", "shared_alone", "task_advance", "task_finish", "task_pause"].Contains(l.Name) {
+        if ["hash_veil", "list_append", "list_room", "region_array", "shared_alone", "task_advance", "task_finish", "task_pause"].Contains(l.Name) {
             continue;
         }
         if (effects.RawOf(l.Name)).IsNone() and Declaration(lines, "nx_{l.Name}").IsEmpty() {

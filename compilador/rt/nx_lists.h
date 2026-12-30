@@ -11,14 +11,14 @@ static inline nx_bool nx_lists_try(nx_i64 l0,nx_i64 l1,nx_i64 l2);
 static inline nx_bool nx_lists_zeros(nx_i64 l0,nx_i64 l1,nx_i64 l2);
 static inline nx_i64 nx_lists_bytes(nx_i64 l0,nx_i64 l1){
  nx_i64 l2; nx_bool l3; nx_i64 l4; nx_i64 l5;
- if(NX_UNLIKELY(l1==0))nx_fail(NX_NOWHERE,"división por cero");if(NX_UNLIKELY(l1==-1&&INT64_C(9223372036854775807)==INT64_MIN))nx_fail(NX_NOWHERE,"desbordamiento al dividir");l2=INT64_C(9223372036854775807)/l1;
+ if(NX_UNLIKELY(l1==0))nx_fail(NX_NO_SITE,"división por cero");if(NX_UNLIKELY(l1==-1&&INT64_C(9223372036854775807)==INT64_MIN))nx_fail(NX_NO_SITE,"desbordamiento al dividir");l2=INT64_C(9223372036854775807)/l1;
  l3=l0>l2;
  if(!l3)goto B5;
 B3:;
  l4=INT64_C(9223372036854775807);
  goto B8;
 B5:;
- if(NX_UNLIKELY(nx_mul_I64(l0,l1,&l5)))nx_fail(NX_NOWHERE,"desbordamiento al multiplicar");
+ if(NX_UNLIKELY(nx_mul_I64(l0,l1,&l5)))nx_fail(NX_NO_SITE,"desbordamiento al multiplicar");
  l4=l5;
  
 B8:;
@@ -60,7 +60,6 @@ static inline nx_unit nx_lists_have(nx_i64 l0,nx_i64 l1,nx_i64 l2){
 }
 static inline nx_unit nx_lists_grow(nx_i64 l0,nx_i64 l1){
  nx_i64 l2; nx_bool l3; nx_i64 l4; nx_bool l5; nx_bool l6; nx_bool l7; nx_i64 l8; nx_bool l9; nx_i64 l10; nx_i64 l11; nx_i64 l12; nx_i64 l13; nx_i64 l14; nx_unit l15;
- if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail(NX_NOWHERE,"se agotó la pila de llamadas");
  l2=nx_spot_get_i64(l0,INT64_C(16));
  l3=l2>=INT64_C(4);
  if(!l3)goto B15;
@@ -80,7 +79,7 @@ B15:;
  l9=l1<INT64_C(8);
  if(!l9)goto B20;
 B17:;
- if(NX_UNLIKELY(l1==0))nx_fail(NX_NOWHERE,"división por cero");if(NX_UNLIKELY(l1==-1&&INT64_C(32)==INT64_MIN))nx_fail(NX_NOWHERE,"desbordamiento al dividir");l10=INT64_C(32)/l1;
+ if(NX_UNLIKELY(l1==0))nx_fail(NX_NO_SITE,"división por cero");if(NX_UNLIKELY(l1==-1&&INT64_C(32)==INT64_MIN))nx_fail(NX_NO_SITE,"desbordamiento al dividir");l10=INT64_C(32)/l1;
  l11=l10;
  goto B22;
 B20:;
@@ -99,7 +98,6 @@ B24:;
 }
 static inline nx_unit nx_lists_room(nx_i64 l0,nx_i64 l1,nx_i64 l2){
  nx_i64 l3; nx_i64 l4; nx_i64 l5; nx_i64 l6; nx_unit l7;
- if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail(NX_NOWHERE,"se agotó la pila de llamadas");
  l3=nx_lists_wide(l0,l2);
  l4=nx_spot_get_i64(l0,INT64_C(0));
  l5=nx_lists_bytes(l3,l1);
@@ -110,7 +108,6 @@ static inline nx_unit nx_lists_room(nx_i64 l0,nx_i64 l1,nx_i64 l2){
 }
 static inline nx_bool nx_lists_asked(nx_i64 l0,nx_i64 l1,nx_i64 l2){
  nx_i64 l3; nx_i64 l4; nx_i64 l5; nx_bool l6; nx_unit l7;
- if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail(NX_NOWHERE,"se agotó la pila de llamadas");
  l3=nx_spot_get_i64(l0,INT64_C(0));
  l4=nx_lists_bytes(l2,l1);
  l5=nx_spot_try_grow(l3,l4);
@@ -125,7 +122,6 @@ B6:;
 }
 static inline nx_bool nx_lists_ahead(nx_i64 l0,nx_i64 l1,nx_i64 l2){
  nx_i64 l3; nx_bool l4;
- if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail(NX_NOWHERE,"se agotó la pila de llamadas");
  l3=nx_lists_wide(l0,l2);
  l4=nx_lists_asked(l0,l1,l3);
  return l4;
@@ -133,7 +129,6 @@ static inline nx_bool nx_lists_ahead(nx_i64 l0,nx_i64 l1,nx_i64 l2){
 }
 static inline nx_bool nx_lists_try(nx_i64 l0,nx_i64 l1,nx_i64 l2){
  nx_bool l3; nx_i64 l4; nx_bool l5; nx_i64 l6; nx_i64 l7; nx_bool l8; nx_bool l9;
- if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail(NX_NOWHERE,"se agotó la pila de llamadas");
  l4=nx_lists_wide(l0,l2);
  l5=nx_lists_asked(l0,l1,l4);
  l3=l5;
@@ -155,7 +150,6 @@ B15:;
 }
 static inline nx_bool nx_lists_zeros(nx_i64 l0,nx_i64 l1,nx_i64 l2){
  nx_i64 l3; nx_bool l4; nx_i64 l5; nx_bool l6; nx_bool l7; nx_i64 l8; nx_i64 l9; nx_bool l10; nx_unit l11; nx_unit l12; nx_bool l13; nx_i64 l14; nx_i64 l15; nx_bool l16; nx_i64 l17; nx_bool l18; nx_bool l19; nx_i64 l20; nx_i64 l21; nx_i64 l22; nx_i64 l23; nx_unit l24; nx_i64 l25; nx_unit l26;
- if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail(NX_NOWHERE,"se agotó la pila de llamadas");
  l3=nx_spot_get_i64(l0,INT64_C(8));
  l5=nx_spot_get_i64(l0,INT64_C(16));
  l6=l5==INT64_C(0);
@@ -179,7 +173,7 @@ B13:;
  return 1;
 B16:;
  l14=nx_spot_get_i64(l0,INT64_C(16));
- if(NX_UNLIKELY(nx_sub_I64(l14,l3,&l15)))nx_fail(NX_NOWHERE,"desbordamiento al restar");
+ if(NX_UNLIKELY(nx_sub_I64(l14,l3,&l15)))nx_fail(NX_NO_SITE,"desbordamiento al restar");
  l16=l2>l15;
  l13=l16;
  if(!l13)goto B25;
@@ -194,11 +188,11 @@ B26:;
  return 0;
 B27:;
  l20=nx_spot_get_i64(l0,INT64_C(0));
- if(NX_UNLIKELY(nx_mul_I64(l3,l1,&l21)))nx_fail(NX_NOWHERE,"desbordamiento al multiplicar");
+ if(NX_UNLIKELY(nx_mul_I64(l3,l1,&l21)))nx_fail(NX_NO_SITE,"desbordamiento al multiplicar");
  l22=nx_spot_at(l20,l21);
- if(NX_UNLIKELY(nx_mul_I64(l2,l1,&l23)))nx_fail(NX_NOWHERE,"desbordamiento al multiplicar");
+ if(NX_UNLIKELY(nx_mul_I64(l2,l1,&l23)))nx_fail(NX_NO_SITE,"desbordamiento al multiplicar");
  nx_spot_zero(l22,l23);l24=0;
- if(NX_UNLIKELY(nx_add_I64(l3,l2,&l25)))nx_fail(NX_NOWHERE,"desbordamiento al sumar");
+ if(NX_UNLIKELY(nx_add_I64(l3,l2,&l25)))nx_fail(NX_NO_SITE,"desbordamiento al sumar");
  nx_spot_put_i64(l0,INT64_C(8),l25);l26=0;
  return 1;
  NX_UNREACHABLE();

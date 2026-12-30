@@ -1691,6 +1691,9 @@ fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes
         Op.Hash(a, b, t) => {
             raw.PutU64(fp, I64(a), Mixed(shapes.Hash(p, I64(t), raw.GetI64(fp, I64(b)), 14695981039346656037)));
         },
+        Op.Veil(a, b, t) => {
+            raw.PutU64(fp, I64(a), Mixed(shapes.Hash(p, I64(t), raw.GetI64(fp, I64(b)), raw.Veil())));
+        },
         Op.Show(a, b, t) => {
             var out = "";
             shapes.Show(p, I64(t), raw.GetI64(fp, I64(b)), edit out);

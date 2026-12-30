@@ -320,7 +320,7 @@ fn Within(p: view Place, out: edit List<Opnd>) {
 // ¿Puede cambiar lo que hay en ese local, o en lo que señala?
 fn Changes(x: view Inst, l: view I64) -> Bool {
     return match x {
-        Inst.Copy(_, _) or Inst.Ret(_) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Br(_, _, _) or Inst.Fault(_) or Inst.Const(_, _) or Inst.Static(_, _) or Inst.Live(_, _) or Inst.Alone(_, _) or Inst.Left(_, _) or Inst.Print(_) => {
+        Inst.Copy(_, _) or Inst.Ret(_) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Veil(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Br(_, _, _) or Inst.Fault(_) or Inst.Const(_, _) or Inst.Static(_, _) or Inst.Live(_, _) or Inst.Alone(_, _) or Inst.Left(_, _) or Inst.Print(_) => {
             value: false;
         },
         Inst.Store(p, _) => {

@@ -294,7 +294,7 @@ fn EffectsOf(c: view Checker, f: view I64, n: view String) -> U64 {
         "region_array" or "region_room" => {
             value: Region;
         },
-        "region_left" or "shared_alone" or "task_fetch" or "task_finish" or "task_keep" => {
+        "region_left" or "shared_alone" or "hash_veil" or "task_fetch" or "task_finish" or "task_keep" => {
             value: 0;
         },
         "task_pause" => {

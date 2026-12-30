@@ -1,0 +1,385 @@
+// El texto de un decimal: las cifras justas para que al leerlo salga el mismo, y de esas, las más cercanas. En un empate exacto, hacia arriba.
+//
+// Se cuenta en unidades de la cifra 17 (la 9 en un F32): el número y los dos puntos medios que lo separan de sus vecinos, con 64 bits de más por debajo.
+// El múltiplo más redondo que quede entre esos dos es la respuesta. La potencia de diez va con 128 bits, y al producto le falta muy poco: cuando eso
+// podría cambiar algo, se compara con todas las cifras.
+use std.math;
+use std.raw;
+
+// `whole` unidades, y `rest`/2^64 más.
+struct Size {
+    whole: U64;
+    rest: U64;
+}
+
+struct Wide {
+    high: U64;
+    low: U64;
+}
+
+// Lo que le puede faltar a un `Size`, de sobra, en unidades de `rest`.
+const loose: U64 = comptime 4096;
+const full: U64 = comptime 18446744073709551615;
+
+fn Times(a: view U64, b: view U64) -> Wide {
+    return Wide(math.MulHigh(a, b), a.WrappingMul(b));
+}
+
+// `a * b` sin sus 64 bits bajos.
+fn TimesWide(a: view U64, b: view Wide) -> Wide {
+    let top = Times(a, b.high);
+    let low = top.low.WrappingAdd(math.MulHigh(a, b.low));
+    return Wide(if low < top.low then top.high.WrappingAdd(1) else top.high, low);
+}
+
+// `x / 2^bits`, hacia abajo.
+fn Shifted(x: view I64, bits: view I64) -> I64 {
+    let by = I64(U64(1).ShiftLeft(bits));
+    return (x - (x % by + by) % by) / by;
+}
+
+// Los 128 bits de arriba de 10^exponent, de -364 a 363, sin pasarse.
+fn PowerOf(exponent: view I64) -> Wide {
+    // La tabla llega a 10^335.
+    let past = if exponent > 335 then exponent - 335 else 0;
+    let place = exponent - past + 364;
+    let step = place / 28;
+    let power = Filled(TimesWide(smallPowers[place % 28], Wide(bigPowers[step * 2], bigPowers[step * 2 + 1])));
+    return if past == 0 then power else Filled(TimesWide(smallPowers[past], power));
+}
+
+fn Filled(x: view Wide) -> Wide {
+    return if x.high < 9223372036854775808 then Wide(x.high.ShiftLeft(1).BitOr(x.low.ShiftRight(63)), x.low.ShiftLeft(1)) else x;
+}
+
+// `x / 2^drop`, con `drop` de 65 a 191.
+fn Dropped(x: view Wide, drop: view I64) -> Size {
+    if drop >= 128 {
+        return if drop == 128 then Size(0, x.high) else Size(0, x.high.ShiftRight(drop - 128));
+    }
+    return Size(x.high.ShiftRight(drop - 64), x.high.ShiftLeft(128 - drop).BitOr(x.low.ShiftRight(drop - 64)));
+}
+
+fn Sum(a: view Size, b: view Size) -> Size {
+    let rest = a.rest.WrappingAdd(b.rest);
+    return Size(a.whole.WrappingAdd(b.whole).WrappingAdd(if rest < a.rest then 1 else 0), rest);
+}
+
+fn Less(a: view Size, b: view Size) -> Size {
+    return Size(a.whole.WrappingSub(b.whole).WrappingSub(if a.rest < b.rest then 1 else 0), a.rest.WrappingSub(b.rest));
+}
+
+// ---- Con todas las cifras ----
+//
+// Enteros en trozos de 32 bits, cada uno en ocho bytes y con el más bajo delante. En `at` va cuántos son.
+
+// El mayor no llega a 28 trozos: 2^53 por 5^340, o por 2^971. Los dos van detrás del texto: quien llama deja 560 bytes, y así escribir un número no
+// reserva memoria.
+const room: I64 = comptime 256;
+const beyond: I64 = comptime 48;
+
+fn Start(at: view I64, x: view U64) {
+    raw.PutI64(at, 0, 2);
+    raw.PutU64(at, 8, U64(x.WrappingU32()));
+    raw.PutU64(at, 16, x.ShiftRight(32));
+}
+
+fn Multiply(at: view I64, by: view U64) {
+    let count = raw.GetI64(at, 0);
+    var carry: U64 = 0;
+    for i in 0..<count {
+        carry = raw.GetU64(at, 8 + i * 8).WrappingMul(by).WrappingAdd(carry);
+        raw.PutU64(at, 8 + i * 8, U64(carry.WrappingU32()));
+        carry = carry.ShiftRight(32);
+    }
+    if carry > 0 {
+        raw.PutU64(at, 8 + count * 8, carry);
+        raw.PutI64(at, 0, count + 1);
+    }
+}
+
+fn Raise(at: view I64, base: view U64, power: view I64) {
+    // La mayor potencia que cabe en 32 bits, tantas veces como haga falta.
+    let most = if base == 2 then 31 else 13;
+    var left = power;
+    while left > 0 {
+        var by: U64 = 1;
+        var now = 0;
+        while now < left and now < most {
+            by = by.WrappingMul(base);
+            now += 1;
+        }
+        Multiply(at, by);
+        left -= now;
+    }
+}
+
+fn Digit(at: view I64, i: view I64) -> U64 {
+    return if i < raw.GetI64(at, 0) then raw.GetU64(at, 8 + i * 8) else 0;
+}
+
+// `d` menos `c * 2^two * 10^ten`: -1, 0 o 1.
+fn Exact(desk: view I64, d: view U64, c: view U64, two: view I64, ten: view I64) -> I64 {
+    let a = desk + beyond;
+    let b = a + room;
+    Start(a, d);
+    Start(b, c);
+    if ten < 0 {
+        Raise(a, 5, -ten);
+    } else {
+        Raise(b, 5, ten);
+    }
+    let power = two + ten;
+    if power < 0 {
+        Raise(a, 2, -power);
+    } else {
+        Raise(b, 2, power);
+    }
+    var i = raw.GetI64(a, 0);
+    if raw.GetI64(b, 0) > i {
+        i = raw.GetI64(b, 0);
+    }
+    var side = 0;
+    while i > 0 and side == 0 {
+        i -= 1;
+        let x = Digit(a, i);
+        let y = Digit(b, i);
+        side = if x > y then 1 else if x < y then -1 else 0;
+    }
+    return side;
+}
+
+// `d` menos `x`, que es `c * 2^two * 10^ten`.
+fn Side(desk: view I64, d: view U64, x: view Size, c: view U64, two: view I64, ten: view I64) -> I64 {
+    if (d == x.whole and x.rest < loose) or (d == x.whole.WrappingAdd(1) and x.rest > full - loose) {
+        return Exact(desk, d, c, two, ten);
+    }
+    return if d <= x.whole then -1 else 1;
+}
+
+// Un número y sus dos puntos medios: `c * 2^two`, `high * 2^under` y `low * 2^under`, todos por 10^ten.
+struct Near {
+    // Dónde escribir cuentas.
+    desk: I64;
+    at: Size;
+    c: U64;
+    two: I64;
+    ten: I64;
+    over: Size;
+    high: U64;
+    below: Size;
+    low: U64;
+    under: I64;
+    // Los puntos medios también valen: al leer uno se elige el par.
+    even: Bool;
+}
+
+fn Fits(d: view U64, n: view Near) -> Bool {
+    let up = Side(n.desk, d, n.over, n.high, n.under, n.ten);
+    if up > 0 or (up == 0 and not n.even) {
+        return false;
+    }
+    let down = Side(n.desk, d, n.below, n.low, n.under, n.ten);
+    return down > 0 or (down == 0 and n.even);
+}
+
+// El mayor múltiplo de `step` que no se pasa del punto medio de arriba, si está por encima del de abajo; y si no, 0.
+fn Round(step: view U64, n: view Near) -> U64 {
+    let most = n.over.whole + 1;
+    var d = most - most % step;
+    if d >= n.over.whole {
+        let side = Side(n.desk, d, n.over, n.high, n.under, n.ten);
+        if side > 0 or (side == 0 and not n.even) {
+            if d < step {
+                return 0;
+            }
+            d -= step;
+        }
+    }
+    if d > n.below.whole + 1 {
+        return d;
+    }
+    let side = Side(n.desk, d, n.below, n.low, n.under, n.ten);
+    return if side > 0 or (side == 0 and n.even) then d else 0;
+}
+
+// El múltiplo de `step` más cercano al número.
+fn Nearest(step: view U64, n: view Near) -> U64 {
+    let d = n.at.whole - n.at.whole % step;
+    // Dos veces cada uno, para que la mitad sea entera.
+    let twice = Size(n.at.whole.ShiftLeft(1).BitOr(n.at.rest.ShiftRight(63)), n.at.rest.ShiftLeft(1));
+    let up = Side(n.desk, d * 2 + step, twice, n.c, n.two + 1, n.ten) <= 0;
+    let one = if up then d + step else d;
+    return if Fits(one, n) then one else if up then d else d + step;
+}
+
+// Las cifras de `c * 2^two`. `ten`: por cuánto van multiplicadas. `half`: es una potencia de dos, y el vecino de abajo está a la mitad.
+struct Found {
+    digits: U64;
+    ten: I64;
+}
+
+fn Shortest(desk: view I64, c: view U64, two: view I64, half: view Bool, single: view Bool) -> Found {
+    let zeros = math.LeadingZeros(c);
+    // La primera cifra va por 10^first, o por la siguiente.
+    let first = Shifted((63 + two - zeros) * 1262611, 22);
+    let ten = (if single then 8 else 16) - first;
+    let power = PowerOf(ten);
+    let top = two + Shifted(ten * 217706, 16);
+    let at = Dropped(TimesWide(c.ShiftLeft(zeros), power), 63 + zeros - top);
+    let gap = Dropped(power, 128 - top);
+    let n = Near(desk, at, c, two, ten, Sum(at, gap), c * 4 + 2, Less(at, if half then Dropped(power, 129 - top) else gap), if half then c * 4 - 1 else c * 4 - 2, two - 2, c % 2 == 0);
+    // De los más redondos, como mucho hay uno.
+    var step: U64 = if single then 10000 else 1000;
+    // Entre los más pequeños hay más sitio.
+    while step <= gap.whole * 2 + 2 {
+        step *= 10;
+    }
+    while step > 1 {
+        var d = Round(step, n);
+        if d > 0 {
+            if step <= gap.whole * 2 + 2 {
+                d = Nearest(step, n);
+            }
+            var up = ten;
+            while d % 10 == 0 {
+                d /= 10;
+                up -= 1;
+            }
+            return Found(d, up);
+        }
+        step /= 10;
+    }
+    return Found(Nearest(1, n), ten);
+}
+
+fn Put(at: view I64, byte: view I64) -> I64 {
+    raw.PutU8(at, 0, byte.WrappingU8());
+    return at + 1;
+}
+
+// Tres letras.
+fn Word(at: view I64, a: view I64, b: view I64, c: view I64) -> I64 {
+    return Put(Put(Put(at, a), b), c);
+}
+
+fn Zeros(at: view I64, count: view I64) -> I64 {
+    var to = at;
+    for _ in 0..<count {
+        to = Put(to, 48);
+    }
+    return to;
+}
+
+fn Length(x: view U64) -> I64 {
+    var count = 1;
+    var left = x / 10;
+    while left > 0 {
+        left /= 10;
+        count += 1;
+    }
+    return count;
+}
+
+// `count` cifras de `x`, con un punto detrás de las `before` primeras si queda alguna. Da dónde acaba.
+fn Digits(at: view I64, x: view U64, count: view I64, before: view I64) -> I64 {
+    let point = before > 0 and before < count;
+    let end = at + count + (if point then 1 else 0);
+    var to = end;
+    var left = x;
+    for i in 0..<count {
+        if point and i == count - before {
+            to -= 1;
+            raw.PutU8(to, 0, 46);
+        }
+        to -= 1;
+        raw.PutU8(to, 0, (left % 10 + 48).WrappingU8());
+        left /= 10;
+    }
+    return end;
+}
+
+// Lo escribe en `out`. Da cuántos bytes ha usado: 24 como mucho.
+fn Text(out: view I64, sign: view Bool, c: view U64, two: view I64, half: view Bool, single: view Bool) -> I64 {
+    var at = if sign then Put(out, 45) else out;
+    let found = Shortest(out, c, two, half, single);
+    let count = Length(found.digits);
+    // La primera cifra va por 10^first.
+    let first = count - 1 - found.ten;
+    if first < -4 or first >= 16 {
+        at = Put(Digits(at, found.digits, count, 1), 101);
+        if first < 0 {
+            at = Put(at, 45);
+        }
+        let far = U64(if first < 0 then -first else first);
+        return Digits(at, far, Length(far), 0) - out;
+    }
+    if first < 0 {
+        return Digits(Zeros(Put(Put(at, 48), 46), -first - 1), found.digits, count, 0) - out;
+    }
+    if count > first + 1 {
+        return Digits(at, found.digits, count, first + 1) - out;
+    }
+    at = Zeros(Digits(at, found.digits, count, 0), first + 1 - count);
+    return Put(Put(at, 46), 48) - out;
+}
+
+// Lo que no es un número normal ni de los pequeños, o -1.
+fn Odd(out: view I64, sign: view Bool, power: view I64, last: view I64, part: view U64) -> I64 {
+    if power == last and part > 0 {
+        return Word(out, 78, 97, 78) - out;
+    }
+    if power < last and (power > 0 or part > 0) {
+        return -1;
+    }
+    let at = if sign then Put(out, 45) else out;
+    return (if power == 0 then Word(at, 48, 46, 48) else Word(at, 105, 110, 102)) - out;
+}
+
+pub fn WriteDouble(out: view I64, x: view F64) -> I64 with unrestricted {
+    let bits = math.Bits(x);
+    let sign = bits >= 9223372036854775808;
+    let power = I64(bits.ShiftRight(52).BitAnd(2047));
+    let part = bits.BitAnd(4503599627370495);
+    let odd = Odd(out, sign, power, 2047, part);
+    if odd >= 0 {
+        return odd;
+    }
+    let c = if power > 0 then part + 4503599627370496 else part;
+    return Text(out, sign, c, (if power > 0 then power else 1) - 1075, part == 0 and power > 1, false);
+}
+
+pub fn WriteSingle(out: view I64, x: view F32) -> I64 with unrestricted {
+    let bits = U64(math.Bits32(x));
+    let sign = bits >= 2147483648;
+    let power = I64(bits.ShiftRight(23).BitAnd(255));
+    let part = bits.BitAnd(8388607);
+    let odd = Odd(out, sign, power, 255, part);
+    if odd >= 0 {
+        return odd;
+    }
+    let c = if power > 0 then part + 8388608 else part;
+    return Text(out, sign, c, (if power > 0 then power else 1) - 150, part == 0 and power > 1, true);
+}
+
+// Los 128 bits de arriba de 10^-364, 10^-336… hasta 10^308, de dos en dos, y los 64 de 1, 10… hasta 10^27, que son todos.
+const bigPowers: List<U64> = comptime [
+    16262394054163123565, 9374414189585624097, 16420821625123739831, 18238200953240460069, 16580792590934885855,
+    8050505971837842365, 16742321987285426889, 15110491610336264040, 16905424996341287883, 5070514048102157020,
+    17070116948172426941, 11887461593424094248, 17236413322193710308, 9726518939043265588, 17404329748619824289,
+    15872064715361852097, 17573882009934360870, 6523987031636299002, 17745086042373215101, 5568164059729762005,
+    17917957937422433684, 8476984389250486570, 18092513943330655534, 17210192550503474962, 18268770466636286477,
+    10073036612751086588, 9223372036854775808, 0, 9313225746154785156, 4611686018427387904, 9403954806578300063,
+    13833071299956122020, 9495567745759798747, 8729779031470891258, 9588073174409622174, 280014188641050032,
+    9681479787123295682, 831516194300602802, 9775796363198734982, 10447019433382447170, 9871031767461413346,
+    4908902581746016003, 9967194951097567535, 9420804127960246895, 10064294952495520794, 1932195658189984910,
+    10162340898095201970, 15783789013848285672, 10261342003245940623, 6273243709394548296
+];
+const smallPowers: List<U64> = comptime [
+    9223372036854775808, 11529215046068469760, 14411518807585587200, 18014398509481984000, 11258999068426240000,
+    14073748835532800000, 17592186044416000000, 10995116277760000000, 13743895347200000000, 17179869184000000000,
+    10737418240000000000, 13421772800000000000, 16777216000000000000, 10485760000000000000, 13107200000000000000,
+    16384000000000000000, 10240000000000000000, 12800000000000000000, 16000000000000000000, 10000000000000000000,
+    12500000000000000000, 15625000000000000000, 9765625000000000000, 12207031250000000000, 15258789062500000000,
+    9536743164062500000, 11920928955078125000, 14901161193847656250
+];

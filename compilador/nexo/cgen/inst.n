@@ -410,8 +410,8 @@ extend Gen {
         return "{{nx_block q={{{s}.p,{s}.n,{s}.c}};{edit self.Machine("lists", "room")}(NX_ADDR(&q),sizeof({c}),{n});{s}.p=({c}*)q.p;{s}.c=q.c;}}";
     }
     // Expresión: ¿caben `n` elementos más en la lista `s`, que está en una región?
-    fn Room(self: view, p: view Program, t: view I64, s: view String, n: view String) -> String {
-        return "nx_region_room({s}.r,(void**)&{s}.f0.p,&{s}.f0.c,{s}.f0.n,{n},sizeof({self.Names[Inner(p, Inner(p, t))]}))";
+    fn Room(self: edit, p: view Program, t: view I64, s: view String, n: view String) -> String {
+        return "{edit self.Machine("regions", "room")}(NX_ADDR({s}.r),NX_ADDR(&{s}.f0),{n},sizeof({self.Names[Inner(p, Inner(p, t))]}))";
     }
 
     // Una lectura que se sabe que cae dentro del texto, o nada.
@@ -506,7 +506,7 @@ extend Gen {
                 return out;
             },
             Inst.OpenRegion(_, o) => {
-                return "{d}=nx_region_open({at},{edit self.Loose(p, o)});";
+                return "{d}=(nx_region)(intptr_t){edit self.Machine("regions", "open")}({at},{edit self.Loose(p, o)});";
             },
             Inst.MakeRegional(_, q) => {
                 return "{d}.f0.p=0;{d}.f0.n={d}.f0.c=0;{d}.r={(edit self.Place(p, q, at)).text};";
@@ -519,10 +519,10 @@ extend Gen {
                     let c = self.Names[Inner(p, s.Type)];
                     return "if({more}>{s.text}.c-{s.text}.n){edit self.Wider(s.text, c, more)}{d}=1;";
                 }
-                return "{d}={self.Room(p, s.Type, s.text, more)};";
+                return "{d}={edit self.Room(p, s.Type, s.text, more)};";
             },
             Inst.Left(_, q) => {
-                return "{d}=(nx_i64)nx_region_left({(edit self.Place(p, q, at)).text});";
+                return "{d}={edit self.Machine("regions", "left")}(NX_ADDR({(edit self.Place(p, q, at)).text}));";
             },
             Inst.Raw(_, op, q, v) => {
                 return edit self.Raw(p, d, t, op, q, v, at);
@@ -563,7 +563,7 @@ extend Gen {
             },
             Inst.Cast(_, a, k) => {
                 let v = (edit self.Val(p, a, k)).Text;
-                return self.Cast(p, d, t, v, k, at);
+                return edit self.Cast(p, d, t, v, k, at);
             },
             Inst.Trunc(_, a, k) => {
                 return "{d}=({self.Names[t]}){(edit self.Val(p, a, k)).Text};";
@@ -581,6 +581,11 @@ extend Gen {
             Inst.Hash(_, q) => {
                 let s = edit self.Place(p, q, at);
                 return "{{nx_u64 h=NX_HASH_SEED;{edit self.Hashed(p, s.Type, s.text)}{d}=nx_hash_end(h);}}";
+            },
+            Inst.Veil(_, q) => {
+                edit self.Externs.Set("nx_hash_veil", true);
+                let s = edit self.Place(p, q, at);
+                return "{{nx_u64 h=nx_hash_veil();{edit self.Hashed(p, s.Type, s.text)}{d}=nx_hash_end(h);}}";
             },
             Inst.Format(_, q) => {
                 let s = edit self.Place(p, q, at);
@@ -820,7 +825,7 @@ extend Gen {
                 let v = edit self.Val(p, o, e);
                 let after = self.Emptied(p, v);
                 if regional {
-                    return "if(NX_UNLIKELY({s.text}.f0.n=={s.text}.f0.c)&&!{self.Room(p, s.Type, s.text, "1")})nx_fail_region({at},{s.text}.r);{s.text}.f0.p[{s.text}.f0.n++]={v.Text};{after}";
+                    return "if(NX_UNLIKELY({s.text}.f0.n=={s.text}.f0.c)&&!{edit self.Room(p, s.Type, s.text, "1")}){edit self.Machine("regions", "full")}({at},NX_ADDR({s.text}.r));{s.text}.f0.p[{s.text}.f0.n++]={v.Text};{after}";
                 }
                 let c = self.Names[e];
                 return "if(NX_UNLIKELY({s.text}.n=={s.text}.c)){{nx_block q={{{s.text}.p,{s.text}.n,{s.text}.c}};{edit self.Machine("lists", "grow")}(NX_ADDR(&q),sizeof({c}));{s.text}.p=({c}*)q.p;{s.text}.c=q.c;}}{s.text}.p[{s.text}.n++]={v.Text};{after}";
@@ -837,7 +842,7 @@ extend Gen {
                 let a = if regional then "{s.text}.f0" else s.text;
                 let e = Inner(p, if regional then Inner(p, s.Type) else s.Type);
                 let c = self.Names[e];
-                let room = if regional then "if(!{self.Room(p, s.Type, s.text, "{b}.n")})nx_fail_region({at},{s.text}.r);" else "if({b}.n>{a}.c-{a}.n){edit self.Wider(a, c, "{b}.n")}";
+                let room = if regional then "if(!{edit self.Room(p, s.Type, s.text, "{b}.n")}){edit self.Machine("regions", "full")}({at},NX_ADDR({s.text}.r));" else "if({b}.n>{a}.c-{a}.n){edit self.Wider(a, c, "{b}.n")}";
                 if self.Drops[e] {
                     return "{{nx_i64 i;{room}for(i=0;i<{b}.n;i++)({a}.p+{a}.n)[i]={edit self.Copied(p, e, "{b}.p[i]")};{a}.n+={b}.n;}}";
                 }
@@ -1043,7 +1048,7 @@ extend Gen {
     fn Checked(self: view, name: view String, verb: view String, n: view String, d: view String, x: view String, y: view String, at: view String) -> String {
         return "if(NX_UNLIKELY(nx_{name}_{n}({x},{y},&{d}))){self.Failing("nx_fail({at},\"desbordamiento al {verb}\");")}";
     }
-    fn Cast(self: view, p: view Program, d: view String, to: view I64, x: view String, from: view I64, at: view String) -> String {
+    fn Cast(self: edit, p: view Program, d: view String, to: view I64, x: view String, from: view I64, at: view String) -> String {
         match p.Types[to] {
             TyDef.Int(b) => {
                 match p.Types[from] {
@@ -1064,7 +1069,7 @@ extend Gen {
                         };
                         let low = if b.Signed() then -Half(b) else 0.0;
                         let high = if b.Signed() then Half(b) else 2.0 * Half(b);
-                        return "{{double v=trunc((double){x});if(NX_UNLIKELY(!(v>={FloatLiteral(low, false)}&&v<{FloatLiteral(high, false)})))nx_fail_cast_f({at},{x},{single},\"{b.Name()}\");{d}=({IntC(b)})v;}}";
+                        return "{{double v=trunc((double){x});if(NX_UNLIKELY(!(v>={FloatLiteral(low, false)}&&v<{FloatLiteral(high, false)}))){{char z[560];nx_fail_cast_text({at},z,{edit self.Machine("floats", if single == 1 then "write_single" else "write_double")}(NX_ADDR(z),{x}),\"{b.Name()}\");}}{d}=({IntC(b)})v;}}";
                     },
                     _ => {}
                 }

@@ -933,6 +933,11 @@ extend Renumber {
                 let b2 = edit self.P(b);
                 return Inst.Hash(a2, b2);
             },
+            Inst.Veil(a, b) => {
+                let a2 = edit self.L(a);
+                let b2 = edit self.P(b);
+                return Inst.Veil(a2, b2);
+            },
             Inst.Format(a, b) => {
                 let a2 = edit self.L(a);
                 let b2 = edit self.P(b);

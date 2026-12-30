@@ -126,6 +126,11 @@ fn RealOf(n: view Num) -> F64 {
 }
 
 // Con las mismas cuentas que `nx_core.h`.
+// Un trozo de 16 bytes. Lo que lleva `h` entra en los dos lados: si no, quien eligiera el segundo podría hacerlo cero y borrar todo lo demás.
+pub fn Chunk(h: view U64, x: view U64, y: view U64) -> U64 with no_io {
+    return Fold(h, x, y.BitXor(h.ShiftLeft(32)).BitXor(h.ShiftRight(32)));
+}
+
 pub fn Fold(h: view U64, x: view U64, y: view U64) -> U64 with no_io {
     let a = h.BitXor(x);
     let b = y.BitXor(11400714819323198485);
@@ -154,7 +159,7 @@ pub fn FoldText(given: view U64, s: view String) -> U64 with no_io {
     var h = given.BitXor(U64(n).WrappingMul(11400714819323198485));
     var at = 0;
     while true {
-        h = Fold(h, WordOf(s, at), WordOf(s, at + 8));
+        h = Chunk(h, WordOf(s, at), WordOf(s, at + 8));
         at += 16;
         if at >= n {
             return h;
@@ -1237,7 +1242,7 @@ extend Machine {
                 h = h.BitXor(U64(r.count).WrappingMul(11400714819323198485));
                 var i = 0;
                 while true {
-                    h = Fold(h, self.Eight(r, i), self.Eight(r, i + 8));
+                    h = Chunk(h, self.Eight(r, i), self.Eight(r, i + 8));
                     i += 16;
                     if i >= r.count {
                         return h;
@@ -1564,6 +1569,10 @@ extend Machine {
                 let b = w[1].WrappingU64();
                 // Lo mismo que `Fold`, sin mezclar.
                 out = (Fold(0, a, b.BitXor(11400714819323198485))).BitXor(a.WrappingMul(b)).WrappingI64();
+            },
+            // Al compilar no hay nada que esconder, y lo que sale tiene que valer al ejecutar.
+            "hash_veils" => {
+                out = 0;
             },
             "u64_leading" => {
                 var x = w[0].WrappingU64();
@@ -1903,7 +1912,7 @@ extend Machine {
                 let y = self.Place(p, f, b)?;
                 edit self.Set(self.Home(p, f, d), self.Order(p, x.Type, x.at, y.at));
             },
-            Inst.Hash(d, x) => {
+            Inst.Hash(d, x) or Inst.Veil(d, x) => {
                 let y = self.Place(p, f, x)?;
                 let h = self.Hashed(p, y.Type, y.at, 14695981039346656037);
                 edit self.Set(self.Home(p, f, d), h.BitXor(h.ShiftRight(32)).WrappingI64());

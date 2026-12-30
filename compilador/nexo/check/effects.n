@@ -175,7 +175,7 @@ pub fn Of(c: edit Checker, locals: view List<Local>, i: view Inst, to: edit List
             return if c.Types.HasParam(t) then Any else Io.BitOr(Block);
         },
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
-        Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => {
+        Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) or Inst.Veil(_, p) => {
             let t = hooks.PlaceType(edit c, locals, p);
             return if c.Types.HasParam(t) then Alloc else 0;
         },
@@ -644,7 +644,7 @@ pub fn OwnEffects(c: edit Checker, given: view Func, draft: edit Draft) with no_
 // El valor cuyo tipo decide qué hace la instrucción. O -1.
 pub fn Subject(c: edit Checker, locals: view List<Local>, i: view Inst) -> I64 with no_io {
     match i {
-        Inst.Drop(p) or Inst.Format(_, p) or Inst.Print(p) or Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => {
+        Inst.Drop(p) or Inst.Format(_, p) or Inst.Print(p) or Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) or Inst.Veil(_, p) => {
             return hooks.PlaceType(edit c, locals, p);
         },
         Inst.Copy(l, _) => {
@@ -675,7 +675,7 @@ pub fn Guard(c: edit Checker, locals: view List<Local>, code: view List<Inst>, l
         var e = Of(edit c, locals, code[k], edit to);
         // Con qué compara un `T` se mira al saber su tipo.
         let t = match code[k] {
-            Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) => {
+            Inst.Eq(_, p, _) or Inst.Cmp(_, p, _) or Inst.Hash(_, p) or Inst.Veil(_, p) => {
                 value: hooks.PlaceType(edit c, locals, p);
             },
             Inst.Copy(l, _) => {

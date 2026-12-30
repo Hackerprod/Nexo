@@ -147,6 +147,7 @@ pub enum Op {
     Same(I32, I32, I32, I32),
     Order(I32, I32, I32, I32),
     Hash(I32, I32, I32),
+    Veil(I32, I32, I32),
     Show(I32, I32, I32),
     // Los sitios con las direcciones de las partes, seguidos: el primero y cuántos.
     Join(I32, I32, I32),

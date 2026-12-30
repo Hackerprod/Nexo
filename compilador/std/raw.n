@@ -56,6 +56,35 @@ pub fn TryNew(n: view I64) -> I64 with no_block, no_suspend, no_io;
 pub fn TryZero(n: view I64) -> I64 with no_block, no_suspend, no_io;
 @extern("spot_try_grow")
 pub fn TryGrow(at: view I64, n: view I64) -> I64 with no_block, no_suspend, no_io;
+// Un número que pueden cambiar varios hilos: cuánto vale, y otro en su lugar si aún vale `old`.
+@extern("spot_read")
+pub fn Read(at: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_swap")
+pub fn Swap(at: view I64, old: view I64, new: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+// El número al azar de este proceso por el que empieza un `Inst.Veil`.
+@extern("spot_veil")
+pub fn Veil() -> U64 with no_alloc, no_block, no_suspend, no_io;
+// Lo que tienen varios a la vez: uno más, uno menos (¿era el último?), y los bytes que sobran en un búfer de texto si se puede escribir en ellos.
+@extern("spot_share")
+pub fn Share(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_unshare")
+pub fn Unshare(at: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_unused")
+pub fn Unused(at: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// `x` por 2^n, y entre 2^n, con `n` de 0 a 63.
+@extern("spot_up")
+pub fn Up(x: view U64, n: view I64) -> U64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_down")
+pub fn Down(x: view U64, n: view I64) -> U64 with no_alloc, no_block, no_suspend, no_io;
+// `n` bytes de dos sitios: menos de 0, 0 o más.
+@extern("spot_compare")
+pub fn Compare(a: view I64, b: view I64, n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Dónde está el primer byte que es ese, de `n`, o -1.
+@extern("spot_seek")
+pub fn Seek(at: view I64, byte: view U8, n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// `n` bytes a la salida.
+@extern("spot_out")
+pub fn Out(at: view I64, n: view I64) with no_alloc, no_block, no_suspend, no_io;
 // Para el programa, señalando el sitio que dice `at`.
 @extern("spot_fail")
 pub fn Fail(at: view U64, text: view String) with no_alloc, no_block, no_suspend, no_io;

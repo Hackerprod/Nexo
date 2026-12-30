@@ -57,6 +57,7 @@ static void nx_vm_fs_remove(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=
 static void nx_vm_fs_remove_dir(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_fs_remove_dir(*(void**)(a+0));}
 static void nx_vm_fs_rights(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_fs_rights(*(void**)(a+0),*(void**)(a+1));}
 static void nx_vm_fs_time(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_fs_time(*(void**)(a+0),*(void**)(a+1));}
+static void nx_vm_hash_veils(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_hash_veils();}
 static void nx_vm_math_sqrt(void* to,int64_t* a){(void)to;(void)a;*(double*)to=nx_math_sqrt(*(double*)(a+0));}
 static void nx_vm_mock_env(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_mock_env();}
 static void nx_vm_mock_id(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_mock_id(*(void**)(a+0));}
@@ -187,11 +188,11 @@ static void nx_vm_raw_has(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(n
 static void nx_vm_raw_loose(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=l->p&&NX_RAW(l->p)->loose;}
 static void nx_vm_lock(void* to,int64_t* a){(void)to;(void)a;nx_lock((nx_busy*)(intptr_t)a[0],0);}
 static void nx_vm_unlock(void* to,int64_t* a){(void)to;(void)a;nx_unlock((nx_busy*)(intptr_t)a[0]);}
-static void nx_vm_area_open(void* to,int64_t* a){(void)to;(void)a;*(nx_region*)to=nx_region_open(0,a[0]);}
-static void nx_vm_area_close(void* to,int64_t* a){(void)to;(void)a;nx_region r=(nx_region)(intptr_t)a[0];nx_region_close(r);}
-static void nx_vm_area_left(void* to,int64_t* a){(void)to;(void)a;nx_region r=(nx_region)(intptr_t)a[0];*(int64_t*)to=(int64_t)nx_region_left(r);}
-static void nx_vm_area_room(void* to,int64_t* a){(void)to;(void)a;nx_region r=(nx_region)(intptr_t)a[0];nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[1];*(bool*)to=nx_region_room(r,&l->p,&l->c,l->n,a[2],(size_t)a[3]);}
-static void nx_vm_area_full(void* to,int64_t* a){(void)to;(void)a;nx_region r=(nx_region)(intptr_t)a[0];(void)to;nx_fail_region(0,r);}
+static void nx_vm_area_open(void* to,int64_t* a){(void)to;(void)a;*(nx_i64*)to=nx_regions_open(0,a[0]);}
+static void nx_vm_area_close(void* to,int64_t* a){(void)to;(void)a;nx_free((void*)(intptr_t)a[0]);}
+static void nx_vm_area_left(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_regions_left(a[0]);}
+static void nx_vm_area_room(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_regions_room(a[0],a[1],a[2],a[3]);}
+static void nx_vm_area_full(void* to,int64_t* a){(void)to;(void)a;nx_regions_full(0,a[0]);}
 static void nx_vm_drop_RawFile(void* to,int64_t* a){(void)to;(void)a;nx_res r=*(nx_res*)(intptr_t)a[0];if(r.id)nx_drop_RawFile(r);}
 static void nx_vm_drop_RawDir(void* to,int64_t* a){(void)to;(void)a;nx_res r=*(nx_res*)(intptr_t)a[0];if(r.id)nx_drop_RawDir(r);}
 static void nx_vm_drop_MockResource(void* to,int64_t* a){(void)to;(void)a;nx_res r=*(nx_res*)(intptr_t)a[0];if(r.id)nx_drop_MockResource(r);}
@@ -245,6 +246,7 @@ NX_VM(fs_remove)
 NX_VM(fs_remove_dir)
 NX_VM(fs_rights)
 NX_VM(fs_time)
+NX_VM(hash_veils)
 NX_VM(math_sqrt)
 NX_VM(mock_env)
 NX_VM(mock_id)
@@ -369,6 +371,7 @@ static void nx_vm_late(void* f){if(nx_vm_left.n==nx_vm_left.c)NX_GROW(nx_vm_left
 static int64_t nx_spot_late(void){return (int64_t)(intptr_t)nx_vm_late;}
 static void nx_spot_offline(void){nx_vm_offline=1;}
 static int64_t nx_spot_left(void){return nx_vm_left.n?nx_vm_left.p[--nx_vm_left.n]:0;}
+static uint64_t nx_spot_veil(void){return nx_hash_veil();}
 static int64_t nx_spot_add(int64_t at,int64_t n){return NX_ADD((nx_i64*)(intptr_t)at,n);}
 static nx_str nx_spot_said(void){return nx_str_new(nx_vm_msg,(nx_i64)strlen(nx_vm_msg));}
 /* ---- Recarga: avisar a los hilos del programa y pararlos ----

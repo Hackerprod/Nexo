@@ -2692,7 +2692,7 @@ extend Lower {
                 }
                 return true;
             },
-            Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Tag(_, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Concat(_, _) or Inst.Print(_) => {
+            Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Hash(_, _) or Inst.Veil(_, _) or Inst.Format(_, _) or Inst.Tag(_, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Concat(_, _) or Inst.Print(_) => {
                 return true;
             },
             Inst.Call(_, _, a) or Inst.CallExt(_, _, a) => {
@@ -7282,7 +7282,7 @@ extend Lower {
                 Inst.Cmp(_, _, _) => {
                     value: Hook.Cmp;
                 },
-                Inst.Hash(_, _) => {
+                Inst.Hash(_, _) or Inst.Veil(_, _) => {
                     value: Hook.Hash;
                 },
                 Inst.Format(_, _) => {
@@ -8634,9 +8634,20 @@ extend Lower {
                 }
             },
             // Lo que toca una región lo hace la propia IR.
-            "region_array" or "region_room" or "list_room" or "region_left" or "shared_alone" or "task_fetch" or "task_finish" or "task_advance" => {
+            "region_array" or "region_room" or "list_room" or "region_left" or "shared_alone" or "hash_veil" or "task_fetch" or "task_finish" or "task_advance" => {
                 if x == "task_advance" {
                     edit self.Put(Inst.Runs(-1, false, effects.Any));
+                }
+                // Un número no llega con su sitio.
+                var at = PlaceIn(out[0]);
+                match out[0] {
+                    IArg.Val(o) => {
+                        if x == "hash_veil" {
+                            at = At(edit self.Tmp(edit c, ts[0]));
+                            edit self.Put(Inst.Store(at, o));
+                        }
+                    },
+                    _ => {}
                 }
                 let l = edit self.OwnedTmp(edit c, ret);
                 edit self.Put(match x {
@@ -8651,6 +8662,9 @@ extend Lower {
                     },
                     "shared_alone" => {
                         value: Inst.Alone(l, PlaceIn(out[0]));
+                    },
+                    "hash_veil" => {
+                        value: Inst.Veil(l, at);
                     },
                     "task_fetch" => {
                         value: Inst.Fetch(l, ValueIn(out[0]));

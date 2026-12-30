@@ -311,7 +311,7 @@ fn Skipped(n: view String) -> Bool {
             return true;
         }
     }
-    return ["task_keep", "task_fetch", "task_advance", "task_finish", "task_pause", "task_hire"].Contains(n);
+    return ["hash_veil", "task_keep", "task_fetch", "task_advance", "task_finish", "task_pause", "task_hire"].Contains(n);
 }
 
 // Cada argumento va en un hueco de ocho bytes: lo que cabe, entero; lo demás, dónde está.

@@ -425,11 +425,11 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 227 funciones externas distintas, en 250 declaraciones.
+Hay 244 funciones externas distintas, en 267 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 134 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 151 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 16 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 54 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
@@ -450,6 +450,8 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `f64_bits` | prelude | Memoria | nada más | Los bits de un decimal: hoja `ScalarBits` de D16 |
 | `f64_of_bits` | prelude | Memoria | nada más | El decimal que tiene esos bits: hoja `ScalarBits` de D16 |
 | `float_unsign` | math | Memoria | nada más | Apaga el bit del signo de un F64 o un F32 |
+| `hash_veil` | prelude | Memoria | nada más | El hash de una clave, empezando por un número que solo conoce este proceso |
+| `hash_veils` | prelude | Memoria | nada más | ¿Se puede esconder el hash de las claves? Al compilar, no |
 | `list_append` | prelude | Memoria | reserva memoria | Copia de una vez al final de una lista lo que mira una vista, con el sitio justo |
 | `list_room` | prelude | Memoria | reserva memoria | Guarda sitio de una vez para lo que se vaya a añadir a una lista |
 | `math_sqrt` | math | Memoria | nada más | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
@@ -487,10 +489,13 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `spot_call` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_carried` | raw | Memoria | reserva memoria | Da un archivo de los que el compilador lleva dentro |
 | `spot_commit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_compare` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_copy` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_cut` | raw | Memoria | nada más | Atiende a Ctrl+C en la consola interactiva, para el compilador |
+| `spot_down` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_drop_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_enter` | raw | Memoria | nada más | Cambia la carpeta en que corre el compilador |
+| `spot_fail` | raw | Memoria | nada más | Para el programa, desde el runtime |
 | `spot_fallen` | raw | Memoria | reserva memoria | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_fell` | raw | Memoria | nada más | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_find` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
@@ -518,6 +523,7 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `spot_nap` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_new` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_offline` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_out` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_part` | raw | Memoria | nada más | Cuenta lo que tarda cada parte de una compilación, para el compilador |
 | `spot_place` | raw | Memoria | nada más | Pone un archivo en el sitio de otro, para el compilador |
 | `spot_put_f32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -532,12 +538,15 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `spot_put_u64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_put_u8` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_quit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_read` | raw | Memoria | reserva memoria | Memoria por su dirección |
 | `spot_reserve` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_ring` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_said` | raw | Memoria | reserva memoria | Lo de fuera por su número, para el intérprete |
 | `spot_same_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_seat` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_see` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_seek` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_share` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_show` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_shut` | raw | Memoria | nada más | Cierra lo que dejó abierto una entrada de la consola que falló, para el compilador |
 | `spot_sit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
@@ -545,11 +554,19 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `spot_spent` | raw | Memoria | nada más | Cuenta lo que tarda cada parte de una compilación, para el compilador |
 | `spot_stop` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_stopping` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_swap` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_text` | raw | Memoria | reserva memoria | Memoria por su dirección, para el intérprete |
 | `spot_text_data` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_text_len` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_try` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_try_grow` | raw | Memoria | nada más | Amplía un trozo de memoria, o da 0 si no hay más |
+| `spot_try_new` | raw | Memoria | nada más | Pide memoria, o da 0 si no hay |
+| `spot_try_zero` | raw | Memoria | nada más | Pide memoria puesta a cero, o da 0 si no hay |
 | `spot_unreserve` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_unshare` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_unused` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_up` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_veil` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_work` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_zero` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `task_advance` | task | Memoria | reserva memoria, entra o sale del programa, puede esperar, se para a mitad | Avanza una función `async`: es del lenguaje |

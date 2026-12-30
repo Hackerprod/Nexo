@@ -694,6 +694,9 @@ fn Shaped(x: view Inst) -> String {
         Inst.Hash(_, _) => {
             value: "Hash";
         },
+        Inst.Veil(_, _) => {
+            value: "Veil";
+        },
         Inst.Format(_, _) => {
             value: "Format";
         },

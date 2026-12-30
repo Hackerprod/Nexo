@@ -410,6 +410,10 @@ extend Split {
                 let q = edit self.Place(edit c, p);
                 edit self.Do(Inst.Hash(l, q));
             },
+            Inst.Veil(l, p) => {
+                let q = edit self.Place(edit c, p);
+                edit self.Do(Inst.Veil(l, q));
+            },
             Inst.Format(l, p) => {
                 let q = edit self.Place(edit c, p);
                 edit self.Do(Inst.Format(l, q));
