@@ -1543,6 +1543,18 @@ fn Pointed(p: view Program, f: view Func, live: view List<Bool>) -> List<Bool> {
     return out;
 }
 
+// Un texto o una lista: su última palabra dice si tiene memoria aparte.
+fn IsBrief(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.String or TyDef.List(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
 fn IsWhole(q: view Place, l: view I64) -> Bool {
     return q.Base == l and q.Proj.IsEmpty();
 }
@@ -2023,7 +2035,7 @@ extend Gen {
             },
             Inst.Copy(_, q) => {
                 let t = TypeOf(p, f, q);
-                value: if self.shapes.All[t].Drop and not IsText(p, t) then 1 else 0;
+                value: if self.shapes.All[t].Drop and not IsBrief(p, t) then 1 else 0;
             },
             Inst.Eq(_, a, _) => {
                 let t = TypeOf(p, f, a);
@@ -2343,8 +2355,18 @@ extend Gen {
         }
         var blank: List<Blank> = [];
         var lands = false;
+        // Lo que no se suelta en ningún sitio no hace falta que empiece vacío.
+        var dropped = core.FillList(not self.guide.IsEmpty(), g.Locals.Len());
+        for x in g.Code {
+            match x {
+                Inst.Drop(q) => {
+                    dropped[q.Base] = true;
+                },
+                _ => {}
+            }
+        }
         for l in g.Params..<g.Locals.Len() {
-            if unset[l] and not g.Locals[l].IsRef and self.shapes.All[g.Locals[l].Type].Drop {
+            if unset[l] and dropped[l] and not g.Locals[l].IsRef and self.shapes.All[g.Locals[l].Type].Drop {
                 match self.HomeOf(l) {
                     Home.Slot(at) => {
                         if at.Base != asm.Rbp {
@@ -2473,6 +2495,18 @@ extend Gen {
                         let m = edit self.Reach(p, q);
                         edit self.Returning(p, d, p.Funcs[self.f].Locals[d].Type, m);
                         edit self.Back(held);
+                        edit self.a.Jump(t.m.Symbol);
+                    },
+                    _ => {}
+                }
+            },
+            33 => {
+                match p.Funcs[self.f].Code[t.back] {
+                    Inst.Low(_, _, places, _) => {
+                        let to = edit self.Place(p, places[0]);
+                        let from = edit self.Place(p, places[1]);
+                        edit self.Given(p, [Datum.To(to), Datum.To(from)]);
+                        edit self.Copies(p, TypeOf(p, p.Funcs[self.f], places[0]));
                         edit self.a.Jump(t.m.Symbol);
                     },
                     _ => {}
@@ -2608,15 +2642,8 @@ extend Gen {
                     edit self.Clear(p, t, m);
                     return;
                 }
-                if IsText(p, t) {
-                    let slow = edit self.a.Label();
-                    let join = edit self.a.Label();
-                    edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
-                    edit self.a.Test(8, accumulator, accumulator);
-                    edit self.a.JumpIf(asm.More, slow);
-                    edit self.tails.Push(Tail(slow, 32, Loc(0, 0, 0), Opnd.Const(Value.Unit), Mem(0, -1, 0, 0, join), "", self.pc, [], -1));
-                    edit self.Bytes(self.Slot(d), m, 24);
-                    edit self.a.Here(join);
+                if IsBrief(p, t) {
+                    edit self.Twin(p, t, self.Slot(d), m, 32);
                     return;
                 }
                 if InMemory(p, t, self.shapes) and (q.Base == d or p.Funcs[f].Locals[q.Base].IsRef and (edit self.Reached(p, d))) {
@@ -4106,6 +4133,21 @@ extend Gen {
             edit self.Got(p, d, t);
         }
     }
+    // Copia un texto o una lista. Un texto que va dentro de su valor y una lista vacía no tienen nada más: los demás van aparte, en `kind`.
+    fn Twin(self: edit, p: view Program, t: view I64, to: view Mem, from: view Mem, kind: view I64) {
+        let slow = edit self.a.Label();
+        let join = edit self.a.Label();
+        edit self.a.Load(accumulator, 8, false, Beyond(from, if IsText(p, t) then 16 else 8));
+        edit self.a.Test(8, accumulator, accumulator);
+        edit self.a.JumpIf(asm.More, slow);
+        edit self.tails.Push(Tail(slow, kind, Loc(0, 0, 0), Opnd.Const(Value.Unit), Mem(0, -1, 0, 0, join), "", self.pc, [], -1));
+        if IsText(p, t) {
+            edit self.Bytes(to, from, 24);
+        } else {
+            edit self.Zeros(to, 24);
+        }
+        edit self.a.Here(join);
+    }
     // Con la dirección ya en su registro.
     fn Copies(self: edit, p: view Program, t: view I64) {
         if IsText(p, t) {
@@ -5352,6 +5394,8 @@ extend Gen {
                         edit self.a.Test(8, accumulator, accumulator);
                     }
                     edit self.a.JumpIf(asm.Less, slow);
+                    // Los que no son iguales casi siempre se distinguen por la última palabra, que dice también cuántos bytes hay.
+                    edit self.a.JumpIf(asm.NotSame, join);
                     for k in [1, 0] {
                         if words[k] == 0 {
                             edit self.a.Alu(asm.Or, 8, accumulator, Rm.At(Beyond(m, k * 8)));
@@ -5387,7 +5431,9 @@ extend Gen {
             }
             edit self.a.JumpIf(asm.NotLess, slow);
             edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
-            edit self.a.Alu(asm.Xor, 8, accumulator, Rm.At(Beyond(n, 16)));
+            edit self.a.Alu(asm.Cmp, 8, accumulator, Rm.At(Beyond(n, 16)));
+            edit self.a.JumpIf(asm.NotSame, join);
+            edit self.a.Set0(accumulator);
             for k in [1, 0] {
                 edit self.a.Load(second, 8, false, Beyond(m, k * 8));
                 edit self.a.Alu(asm.Xor, 8, second, Rm.At(Beyond(n, k * 8)));
@@ -5606,6 +5652,16 @@ extend Gen {
                 let to = self.Slot(d);
                 for k in 0..<ops.Len() {
                     if k * 8 < self.shapes.All[t].Size {
+                        match ops[k] {
+                            Opnd.Const(Value.Int(n)) => {
+                                let w = WordOf(Value.Int(n));
+                                if asm.Fits32(w) {
+                                    edit self.a.StoreK(8, Beyond(to, k * 8), w);
+                                    continue;
+                                }
+                            },
+                            _ => {}
+                        }
                         let r = edit self.Int(p, ops[k], accumulator);
                         edit self.a.Store(8, Beyond(to, k * 8), r);
                     }
@@ -5629,6 +5685,10 @@ extend Gen {
                     edit self.Bytes(a, b, self.shapes.All[e].Size);
                     return;
                 }
+                if IsBrief(p, e) and to.Scale != 0 and from.Scale != 0 {
+                    edit self.Twin(p, e, to, from, 33);
+                    return;
+                }
                 if InMemory(p, e, self.shapes) {
                     edit self.Given(p, [Datum.To(to), Datum.To(from)]);
                     edit self.Copies(p, e);
@@ -5650,8 +5710,14 @@ extend Gen {
                     return;
                 }
                 let m = edit self.Reach(p, places[0]);
+                let done = edit self.a.Label();
+                if IsBrief(p, e) {
+                    edit self.a.AluK(asm.Cmp, 8, Rm.At(Beyond(m, 16)), 0);
+                    edit self.a.JumpIf(asm.NotMore, done);
+                }
                 edit self.a.Lea(asm.Rdi, m);
                 edit self.Ends(p, e);
+                edit self.a.Here(done);
             },
             LowOp.Mix => {
                 edit self.Mix(p, TypeOf(p, p.Funcs[self.f], places[0]), places[0], Datum.Of(ops[0]));
