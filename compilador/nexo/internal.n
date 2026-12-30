@@ -292,7 +292,7 @@ fn Scalar(t: view String) -> String {
 // Las del intérprete no se llaman a sí mismas, y las de memoria y las que paran una tarea son instrucciones.
 fn Skipped(n: view String) -> Bool {
     // Salvo las que usa el resto del compilador: así sus pruebas se ejecutan también interpretadas.
-    if ["spot_part", "spot_spent", "spot_mark", "spot_host", "spot_held", "spot_place", "spot_enter", "spot_nap"].Contains(n) {
+    if ["spot_part", "spot_spent", "spot_mark", "spot_host", "spot_held", "spot_place", "spot_enter", "spot_nap", "spot_carried"].Contains(n) {
         return false;
     }
     for x in ["mem_", "atomic_", "region_", "spot_", "list_", "shared_"] {

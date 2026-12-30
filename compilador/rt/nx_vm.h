@@ -12,6 +12,7 @@ static int64_t nx_spot_held(int64_t);
 static bool nx_spot_place(const nx_str*,const nx_str*);
 static bool nx_spot_enter(const nx_str*);
 static void nx_spot_nap(int64_t);
+static nx_str nx_spot_carried(const nx_str*);
 /* De `std/`: lo escribe `nexo interno externas` */
 static void nx_vm_app_detail(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_app_detail();}
 static void nx_vm_app_exit(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_exit(*(void**)(a+0),*(int64_t*)(a+1),*(bool*)(a+2));}
@@ -86,6 +87,7 @@ static void nx_vm_process_start(void* to,int64_t* a){(void)to;(void)a;__typeof__
 static void nx_vm_process_stop(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_stop(*(void**)(a+0));}
 static void nx_vm_process_wait(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_wait(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));}
 static void nx_vm_process_write(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_write(*(void**)(a+0),**(nx_part**)(a+1),*(bool*)(a+2));}
+static void nx_vm_spot_carried(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_spot_carried(*(void**)(a+0));}
 static void nx_vm_spot_enter(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_spot_enter(*(void**)(a+0));}
 static void nx_vm_spot_held(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_held(*(int64_t*)(a+0));}
 static void nx_vm_spot_host(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_host();}
@@ -273,6 +275,7 @@ NX_VM(process_start)
 NX_VM(process_stop)
 NX_VM(process_wait)
 NX_VM(process_write)
+NX_VM(spot_carried)
 NX_VM(spot_enter)
 NX_VM(spot_held)
 NX_VM(spot_host)
