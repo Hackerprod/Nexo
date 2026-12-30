@@ -75,6 +75,8 @@ struct Writer {
     first: Opnd;
     last: Opnd;
     turns: Opnd;
+    // Dónde siguen los que ya no son bastantes para ir de muchos en muchos.
+    past: I64;
 }
 
 // Un operando puesto en todos.
@@ -121,7 +123,7 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
     if not any {
         return false;
     }
-    var w = Writer([], [], p.Funcs[f].Locals, core.FillList(-1, n + 1), p.Funcs[f].Locs[0], -1, -1, -1, [], Whole(0), Whole(0), Whole(0));
+    var w = Writer([], [], p.Funcs[f].Locals, core.FillList(-1, n + 1), p.Funcs[f].Locs[0], -1, -1, -1, [], Whole(0), Whole(0), Whole(0), -1);
     // A dónde van los que llegan a un bucle desde fuera.
     var doors: List<I64> = [];
     for k in 0..<n {
@@ -189,6 +191,31 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
     p.Funcs[f].Locs = w.locs;
     p.Funcs[f].Locals = w.locals;
     return true;
+}
+
+// Lo que comparten todas las vueltas de un bucle de vectores.
+struct Loom {
+    lanes: I64;
+    steady: List<Spread>;
+    kinds: List<loops.Watch>;
+    bias: List<I64>;
+    masks: List<I64>;
+    most: I64;
+}
+
+// Cuántas de esas vueltas se hacen juntas: lo que escriben todas espera en registros a que se mire si alguna se salió, y son catorce.
+fn Rounds(w: view Weave, fixed: view I64) -> I64 {
+    var saves = 0;
+    for r in w.Rows {
+        match r {
+            Row.Save(_, _) => {
+                saves += 1;
+            },
+            _ => {}
+        }
+    }
+    let free = 14 - fixed - 4;
+    return if saves * 4 <= free then 4 else if saves * 2 <= free then 2 else 1;
 }
 
 fn IsLatch(c: view Option<Counted>, k: view I64) -> Bool {
@@ -639,10 +666,66 @@ extend Writer {
             let high = if s.What.Signed then Num(true, low) else Num(false, (if s.What.Kind == 64 then U64(0).BitNot() else U64(1).ShiftLeft(s.What.Kind) - 1) - (low - 1));
             edit masks.Push(edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(high))]));
         }
-        let last = edit self.Made(Bin.WrapSub, c.End, Whole(w.Count - 1));
+        // Con más de una clase: las de menos bits que mirar dejan solo los suyos y van con la de más, que los tiene todos.
+        var most = 0;
+        for k in 0..<kinds.Len() {
+            if High(kinds[k]) < High(kinds[most]) {
+                most = k;
+            }
+        }
+        let loom = Loom(t, steady, kinds, bias, masks, most);
         let i = Opnd.Local(c.I);
-        let top = edit self.Label();
-        edit self.Here(top);
+        // Primero de muchos en muchos, si caben en los registros, y luego los que queden.
+        let many = Rounds(w, steady.Len() + masks.Len());
+        for rounds in [many, 1] {
+            if rounds == 1 and many > 1 {
+                edit self.Here(self.past);
+            }
+            let step = w.Count * rounds;
+            let last = edit self.Made(Bin.WrapSub, c.End, Whole(step - 1));
+            let out = if rounds > 1 then edit self.Label() else self.slow;
+            if rounds > 1 {
+                self.past = out;
+            }
+            if many > 1 {
+                let any = edit self.New(self.truth);
+                edit self.Add(Inst.Bin(any, Bin.Lt, i, last, self.whole));
+                let in_ = edit self.Label();
+                edit self.Add(Inst.Br(Opnd.Local(any), in_, out));
+                edit self.Here(in_);
+            }
+            let top = edit self.Label();
+            edit self.Here(top);
+            var saves: List<Inst> = [];
+            var total = -1;
+            for k in 0..<rounds {
+                var at = c.I;
+                if k > 0 {
+                    at = edit self.New(self.whole);
+                    edit self.Add(Inst.Bin(at, Bin.WrapAdd, i, Whole(w.Count * k), self.whole));
+                }
+                let bits = edit self.Round(c, w, loom, at, edit saves);
+                total = if total < 0 then bits else if bits < 0 then total else edit self.All(t, Lane.Or, [Opnd.Local(total), Opnd.Local(bits)]);
+            }
+            if total >= 0 {
+                edit self.Sees(RawOp.Lanes(Lane.Clear), [Opnd.Local(total), Opnd.Local(masks[most])]);
+            }
+            for x in saves {
+                edit self.Add(x);
+            }
+            edit self.Add(Inst.Bin(c.I, Bin.WrapAdd, i, Whole(step), self.whole));
+            let more = edit self.New(self.truth);
+            edit self.Add(Inst.Bin(more, Bin.Lt, i, last, self.whole));
+            edit self.Add(Inst.Br(Opnd.Local(more), top, out));
+            if many == 1 {
+                break;
+            }
+        }
+    }
+    // Lo que hace una de esas vueltas, con el contador en `i`, sin escribir nada todavía. Da lo que hay que mirar, todo junto, o -1.
+    fn Round(self: edit, c: view Counted, w: view Weave, loom: view Loom, i: view I64, saves: edit List<Inst>) -> I64 {
+        let t = loom.lanes;
+        let steady = loom.steady;
         // Los nombres de esta vuelta: uno por número suelto, y uno por varios.
         var names: List<I64> = [];
         var wide: List<I64> = [];
@@ -650,8 +733,8 @@ extend Writer {
             edit names.Push(l);
             edit wide.Push(-1);
         }
+        names[c.I] = i;
         var made: List<I64> = [];
-        var saves: List<Inst> = [];
         for r in w.Rows {
             var got = -1;
             match r {
@@ -691,38 +774,22 @@ extend Writer {
             }
             edit made.Push(got);
         }
-        // Con más de una clase: las de menos bits que mirar dejan solo los suyos y van con la de más, que los tiene todos.
-        var most = 0;
-        for k in 0..<kinds.Len() {
-            if High(kinds[k]) < High(kinds[most]) {
-                most = k;
-            }
-        }
         var total = -1;
-        for k in 0..<kinds.Len() {
+        for k in 0..<loom.kinds.Len() {
             var sum = -1;
             for s in w.Seen {
-                if s.What != kinds[k] {
+                if s.What != loom.kinds[k] {
                     continue;
                 }
-                let x = if bias[k] < 0 then made[s.Row] else edit self.All(t, Lane.Add, [Opnd.Local(made[s.Row]), Opnd.Local(bias[k])]);
+                let x = if loom.bias[k] < 0 then made[s.Row] else edit self.All(t, Lane.Add, [Opnd.Local(made[s.Row]), Opnd.Local(loom.bias[k])]);
                 sum = if sum < 0 then x else edit self.All(t, Lane.Or, [Opnd.Local(sum), Opnd.Local(x)]);
             }
-            if k != most {
-                sum = edit self.All(t, Lane.And, [Opnd.Local(sum), Opnd.Local(masks[k])]);
+            if k != loom.most {
+                sum = edit self.All(t, Lane.And, [Opnd.Local(sum), Opnd.Local(loom.masks[k])]);
             }
             total = if total < 0 then sum else edit self.All(t, Lane.Or, [Opnd.Local(total), Opnd.Local(sum)]);
         }
-        if total >= 0 {
-            edit self.Sees(RawOp.Lanes(Lane.Clear), [Opnd.Local(total), Opnd.Local(masks[most])]);
-        }
-        for x in saves {
-            edit self.Add(x);
-        }
-        edit self.Add(Inst.Bin(c.I, Bin.WrapAdd, i, Whole(w.Count), self.whole));
-        let more = edit self.New(self.truth);
-        edit self.Add(Inst.Bin(more, Bin.Lt, i, last, self.whole));
-        edit self.Add(Inst.Br(Opnd.Local(more), top, self.slow));
+        return total;
     }
     // El local con lo que ese operando es en cada una de esas vueltas.
     fn Every(self: edit, t: view I64, o: view Opnd, wide: view List<I64>, names: view List<I64>, steady: view List<Spread>) -> I64 {
