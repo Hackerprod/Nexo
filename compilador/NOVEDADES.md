@@ -7,6 +7,8 @@
   Windows, si se construye `nexo` sin clang, no lleva esta parte y todo va por C como antes.
 - **La recarga de esos ejecutables tampoco lo necesita**, ni al cambiar un tipo, y un cambio entra en unas 3 décimas de segundo en vez de 1. Un cambio puede
   usar ya cualquier cosa de la biblioteca, aunque el ejecutable no la usara.
+- **Arreglado: `%` con un número negativo entre una potencia de dos** podía dar mal en los ejecutables de `--debug` que hace Nexo sin C: `-1 % 2` daba 0.
+- **Arreglado: `nexo run` con un texto de más de 24 partes**, contando las letras fijas, se paraba con «faltan sitios de paso».
 - **Todo lo que no es un número tiene el mismo `HashOf`**: el de `0.0 / 0.0` podía ser uno con `nexo run` y otro en el ejecutable.
 - **Escribir un decimal tarda entre 6 y 20 veces menos**, con las mismas cifras de siempre.
 - **Un mapa aguanta claves elegidas para hacerlo lento**, como las que puede mandar alguien a un servidor: 20.000 pasan de 567 ms a 1. El orden no cambia.
