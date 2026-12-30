@@ -1,0 +1,61 @@
+// `cli.Exit`: cada uno es un error distinto, de los que se escriben `-9300 SSS O NNNNNNNNN`: con qué código sale, si el mensaje va a la salida normal y el
+// número del mensaje, o 0 si no lleva. Así vale el que se devuelva, venga del hilo que venga. Se guardan los últimos mensajes.
+use std.raw;
+use std.raw.{At, GetI64, PutI64};
+
+// Cuántos se han hecho, y luego, de los últimos, el número, dónde está su texto y cuántos bytes tiene.
+const kept: I64 = comptime 8;
+const many: I64 = comptime 256;
+const each: I64 = comptime 24;
+
+const first: I64 = comptime 93000000;
+const billion: I64 = comptime 1000000000;
+
+fn PlaceOf(id: view I64) -> I64 {
+    return At(raw.Exits(), kept + id % many * each);
+}
+
+pub fn Made(p: view I64, n: view I64, status: view I64, out: view Bool) -> I64 with unrestricted {
+    var id = 0;
+    if n > 0 {
+        let copy = raw.Lasting(0, n);
+        raw.Copy(copy, p, n);
+        let all = raw.Exits();
+        raw.CloseGate();
+        id = GetI64(all, 0) % 999999999 + 1;
+        PutI64(all, 0, GetI64(all, 0) + 1);
+        let at = PlaceOf(id);
+        let old = GetI64(at, 8);
+        PutI64(at, 0, id);
+        PutI64(at, 8, copy);
+        PutI64(at, 16, n);
+        raw.OpenGate();
+        raw.Unlast(old);
+    }
+    return -((first + status * 10 + (if out then 1 else 0)) * billion + id);
+}
+
+// `SSSO`, o -1 si el error no es de `cli.Exit`.
+pub fn What(code: view I64) -> I64 with unrestricted {
+    if code >= 0 or code < -9223372036854775807 {
+        return -1;
+    }
+    let what = -code / billion - first;
+    return if what >= 0 and what < 2560 and what % 10 < 2 then what else -1;
+}
+
+// El mensaje de ese error, en el texto de `out`, que está vacío. Los que ya no se guardan se quedan en que lo hubo.
+pub fn Said(out: view I64, code: view I64) with unrestricted {
+    let id = -(code % billion);
+    if What(code) < 0 or id == 0 {
+        return;
+    }
+    raw.CloseGate();
+    let at = PlaceOf(id);
+    if GetI64(at, 0) == id {
+        Drop(raw.AddText(out, GetI64(at, 8), GetI64(at, 16)));
+    } else {
+        raw.PutText(out, "el programa termina con su propio código");
+    }
+    raw.OpenGate();
+}

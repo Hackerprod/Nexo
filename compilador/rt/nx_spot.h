@@ -35,6 +35,17 @@ static inline uint64_t nx_spot_down(uint64_t x, int64_t n) { return x >> (n & 63
 static inline int64_t nx_spot_compare(int64_t a, int64_t b, int64_t n) { return memcmp(NX_AT(a, 0), NX_AT(b, 0), (size_t)n); }
 static inline int64_t nx_spot_seek(int64_t at, uint8_t byte, int64_t n) { const char* hit = (const char*)memchr(NX_AT(at, 0), byte, (size_t)n); return hit ? hit - NX_AT(at, 0) : -1; }
 static inline void nx_spot_out(int64_t at, int64_t n) { nx_out_bytes(NX_AT(at, 0), n); }
+static inline void nx_spot_close_gate(void) { nx_gate_close(); }
+static inline void nx_spot_open_gate(void) { nx_gate_open(); }
+static inline void nx_spot_flush(void) { nx_out_flush(); }
+/* Esperar deja que mientras se cambie un tipo. */
+static inline void nx_spot_stand_still(void) { nx_hot_rest(); }
+static inline void nx_spot_move_on(void) { nx_hot_back(); }
+/* Memoria que se queda para siempre, o hasta `unlast`: no cuenta como reserva del programa. */
+static inline int64_t nx_spot_lasting(int64_t at, int64_t n) { void* p = realloc(NX_AT(at, 0), (size_t)n); if (!p) nx_oom(); return NX_ADDR(p); }
+static inline void nx_spot_unlast(int64_t at) { free(NX_AT(at, 0)); }
+static inline int64_t nx_spot_free_cards(void) { return NX_ADDR(&nx_raw_spare); }
+static inline bool nx_spot_add_text(int64_t to, int64_t at, int64_t n) { return nx_texts_add_bytes(to, at, n); }
 static inline int64_t nx_spot_new(int64_t n) { return (int64_t)(intptr_t)nx_alloc((size_t)n); }
 static inline int64_t nx_spot_grow(int64_t at, int64_t n) { return (int64_t)(intptr_t)nx_realloc(NX_AT(at, 0), (size_t)n); }
 /* Las tres que pueden no dar nada: entonces dan 0. */

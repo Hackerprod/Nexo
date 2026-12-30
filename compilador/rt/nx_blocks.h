@@ -1,5 +1,5 @@
 /* De rt/blocks.n: lo escribe `nexo interno runtime` */
-#if defined(NX_USE_blocks_open) || defined(NX_USE_blocks_close) || defined(NX_USE_blocks_missing) || defined(NX_USE_blocks_loose) || defined(NX_USE_blocks_span) || defined(NX_USE_blocks_resize) || defined(NX_USE_blocks_put) || defined(NX_USE_blocks_out) || defined(NX_USE_blocks_release)
+#if defined(NX_USE_blocks_open) || defined(NX_USE_blocks_close) || defined(NX_USE_blocks_missing) || defined(NX_USE_blocks_loose) || defined(NX_USE_blocks_span) || defined(NX_USE_blocks_resize) || defined(NX_USE_blocks_put) || defined(NX_USE_blocks_out) || defined(NX_USE_blocks_release) || defined(NX_USE_blocks_disown) || defined(NX_USE_blocks_age) || defined(NX_USE_blocks_lend) || defined(NX_USE_blocks_return) || defined(NX_USE_blocks_adopt)
 static inline nx_u64 nx_blocks_bit(nx_i64 l0);
 static inline nx_i64 nx_blocks_word(nx_i64 l0,nx_i64 l1);
 static inline nx_bool nx_blocks_has(nx_i64 l0,nx_i64 l1);
@@ -20,6 +20,11 @@ static NX_COLD nx_bool nx_blocks_resize(nx_u64 l0,nx_i64 l1,nx_i64 l2,nx_i64 l3)
 static NX_COLD nx_unit nx_blocks_put(nx_u64 l0,nx_i64 l1,nx_i64 l2,nx_i64 l3);
 static NX_COLD nx_unit nx_blocks_out(nx_u64 l0,nx_i64 l1,nx_i64 l2,nx_i64 l3);
 static inline nx_unit nx_blocks_release(nx_u64 l0,nx_i64 l1,nx_i64 l2);
+static inline nx_i64 nx_blocks_disown(nx_i64 l0);
+static inline nx_i64 nx_blocks_age(nx_i64 l0);
+static inline nx_unit nx_blocks_lend(nx_u64 l0,nx_i64 l1,nx_i64 l2,nx_i64 l3,nx_bool l4);
+static inline nx_unit nx_blocks_return(nx_i64 l0,nx_i64 l1,nx_bool l2);
+static inline nx_unit nx_blocks_adopt(nx_u64 l0,nx_i64 l1,nx_i64 l2,nx_i64 l3);
 static const nx_str nx_blocks_s0={(const char*)UINT64_C(8462299319924453230),(nx_i64)UINT64_C(8102931635284304997),(nx_strbuf*)UINT64_C(10808674781322961260)};
 static const nx_str nx_blocks_s1={" posiciones un U64: de 0 a 63",29,0};
 static const nx_str nx_blocks_s2={(const char*)UINT64_C(7976934222410706800),(nx_i64)UINT64_C(32),(nx_strbuf*)UINT64_C(9871890383196127232)};
@@ -33,6 +38,9 @@ static const nx_str nx_blocks_s95={" tiene un valor y no cabe en ",29,0};
 static const nx_str nx_blocks_s96={(const char*)UINT64_C(7954880264300230944),(nx_i64)UINT64_C(7809653110501351525),(nx_strbuf*)UINT64_C(10520408729537507951)};
 static const nx_str nx_blocks_s97={"el bloque todav\303\255a tiene ",25,0};
 static const nx_str nx_blocks_s98={" valores: s\303\241calos antes de devolverlo",38,0};
+static const nx_str nx_blocks_s99={"este bloque ya volvi\303\263 a tener due\303\261o",37,0};
+static const nx_str nx_blocks_s100={"este bloque lo est\303\241 cambiando alguien",38,0};
+static const nx_str nx_blocks_s101={"este bloque lo est\303\241 mirando alguien",36,0};
 static inline nx_u64 nx_blocks_bit(nx_i64 l0){
  nx_u64 l1; nx_i64 l2; nx_u64 l3; nx_u64 l4; nx_bool l5; nx_bool l6; nx_i64 l7; nx_str l8; nx_str l9; nx_str l10; nx_str l11;
  l1=UINT64_C(1);
@@ -894,6 +902,126 @@ B7:;
  nx_str_drop(&l7);l7.b=0;
 B16:;
  l12=nx_blocks_close(l1);
+ return 0;
+ NX_UNREACHABLE();
+}
+static inline nx_i64 nx_blocks_disown(nx_i64 l0){
+ nx_i64 l1; nx_unit l2; nx_i64 l3; nx_bool l4; nx_i64 l5; nx_unit l6; nx_unit l7; nx_bool l8; nx_i64 l9; nx_unit l10; nx_unit l11; nx_unit l12;
+ l1=nx_spot_free_cards();
+ nx_spot_close_gate();l2=0;
+ l3=nx_spot_get_i64(l1,INT64_C(0));
+ l4=l3!=INT64_C(0);
+ if(!l4)goto B7;
+B5:;
+ l5=nx_spot_get_i64(l3,INT64_C(40));
+ nx_spot_put_i64(l1,INT64_C(0),l5);l6=0;
+B7:;
+ nx_spot_open_gate();l7=0;
+ l8=l3==INT64_C(0);
+ if(!l8)goto B13;
+B10:;
+ l9=nx_spot_lasting(INT64_C(0),INT64_C(48));
+ l3=l9;
+ nx_spot_zero(l3,INT64_C(48));l10=0;
+B13:;
+ nx_spot_copy(l3,l0,INT64_C(24));l11=0;
+ nx_spot_put_i64(l3,INT64_C(40),INT64_C(0));l12=0;
+ return l3;
+ NX_UNREACHABLE();
+}
+static inline nx_i64 nx_blocks_age(nx_i64 l0){
+ nx_i64 l1; nx_i64 l2;
+ l1=nx_spot_at(l0,INT64_C(24));
+ l2=nx_spot_read(l1);
+ return l2;
+ NX_UNREACHABLE();
+}
+static inline nx_unit nx_blocks_lend(nx_u64 l0,nx_i64 l1,nx_i64 l2,nx_i64 l3,nx_bool l4){
+ nx_i64 l5; nx_i64 l6; nx_i64 l7; nx_bool l8; nx_str l9; nx_unit l10; nx_bool l11; nx_str l12; nx_unit l13; nx_bool l14; nx_bool l15; nx_str l16; nx_unit l17; nx_i64 l18; nx_i64 l19; nx_i64 l20; nx_bool l21; nx_i64 l22; nx_bool l23; nx_str l24; nx_unit l25; nx_unit l26;
+B0:;
+ l5=nx_spot_at(l2,INT64_C(32));
+ l6=nx_spot_read(l5);
+ l7=nx_blocks_age(l2);
+ l8=l7!=l3;
+ if(!l8)goto B7;
+B5:;
+ l9=nx_blocks_s99;
+ nx_spot_fail(l0,&l9);l10=0;
+B7:;
+ l11=l6<INT64_C(0);
+ if(!l11)goto B11;
+B9:;
+ l12=nx_blocks_s100;
+ nx_spot_fail(l0,&l12);l13=0;
+B11:;
+ l14=l4;
+ if(!l14)goto B15;
+B13:;
+ l15=l6>INT64_C(0);
+ l14=l15;
+B15:;
+ if(!l14)goto B18;
+B16:;
+ l16=nx_blocks_s101;
+ nx_spot_fail(l0,&l16);l17=0;
+B18:;
+ l18=nx_spot_at(l2,INT64_C(32));
+ if(!l4)goto B22;
+B20:;
+ l19=INT64_C(-1);
+ goto B25;
+B22:;
+ if(NX_UNLIKELY(nx_add_I64(l6,INT64_C(1),&l20)))nx_fail(NX_NO_SITE,"desbordamiento al sumar");
+ l19=l20;
+ 
+B25:;
+ l21=nx_spot_swap(l18,l6,l19);
+ if(!l21)goto B28;
+B27:;
+ goto B29;
+B28:;
+ goto B0;
+B29:;
+ l22=nx_blocks_age(l2);
+ l23=l22!=l3;
+ if(!l23)goto B34;
+B32:;
+ l24=nx_blocks_s99;
+ nx_spot_fail(l0,&l24);l25=0;
+B34:;
+ nx_spot_copy(l1,l2,INT64_C(24));l26=0;
+ return 0;
+ NX_UNREACHABLE();
+}
+static inline nx_unit nx_blocks_return(nx_i64 l0,nx_i64 l1,nx_bool l2){
+ nx_unit l3; nx_i64 l4; nx_i64 l5; nx_i64 l6;
+ if(!l2)goto B2;
+B1:;
+ nx_spot_copy(l1,l0,INT64_C(24));l3=0;
+B2:;
+ l4=nx_spot_at(l1,INT64_C(32));
+ l5=NX_EITHER(l2)?INT64_C(1):INT64_C(-1);
+B8:;
+ l6=nx_spot_add(l4,l5);
+ 
+ return 0;
+ NX_UNREACHABLE();
+}
+static inline nx_unit nx_blocks_adopt(nx_u64 l0,nx_i64 l1,nx_i64 l2,nx_i64 l3){
+ nx_unit l4; nx_i64 l5; nx_i64 l6; nx_i64 l7; nx_i64 l8; nx_i64 l9; nx_unit l10; nx_i64 l11; nx_unit l12; nx_unit l13; nx_unit l14;
+ l4=nx_blocks_lend(l0,l1,l2,l3,1);
+ l5=nx_spot_at(l2,INT64_C(24));
+ l6=nx_spot_add(l5,INT64_C(1));
+ 
+ l7=nx_spot_at(l2,INT64_C(32));
+ l8=nx_spot_add(l7,INT64_C(1));
+ 
+ l9=nx_spot_free_cards();
+ nx_spot_close_gate();l10=0;
+ l11=nx_spot_get_i64(l9,INT64_C(0));
+ nx_spot_put_i64(l2,INT64_C(40),l11);l12=0;
+ nx_spot_put_i64(l9,INT64_C(0),l2);l13=0;
+ nx_spot_open_gate();l14=0;
  return 0;
  NX_UNREACHABLE();
 }

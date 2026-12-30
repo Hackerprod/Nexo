@@ -1,4 +1,14 @@
 // `test.StorageOf` dice de dónde salen los bytes de un texto, y si alguien los sigue reteniendo.
+//> escrito: Literal 40 de 0, false
+//> corto: Inline 6 de 0, false
+//> mismo búfer: true true
+//> retiene true para 50
+//> queda uno: true
+//> ninguno: false
+//> 100 búferes distintos
+//> regla: arrastra true, el mismo true, pequeño false
+//> regla: arrastra false, el mismo false, pequeño true
+//> creció: false true
 use std.test;
 use std.test.{Origin, Storage};
 

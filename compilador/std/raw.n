@@ -275,6 +275,30 @@ pub fn Speak(at: view I64, n: view I64) with no_alloc, no_block, no_suspend, no_
 pub fn CloseGate() with no_alloc, no_suspend, no_io;
 @extern("spot_open_gate")
 pub fn OpenGate() with no_alloc, no_block, no_suspend, no_io;
+// Memoria que se queda para siempre, o hasta `Unlast`: no cuenta como reserva del programa.
+@extern("spot_lasting")
+pub fn Lasting(at: view I64, n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_unlast")
+pub fn Unlast(at: view I64) with no_alloc, no_block, no_suspend, no_io;
+// Dónde está la primera ficha libre de los bloques sin dueño.
+@extern("spot_free_cards")
+pub fn FreeCards() -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Añade esos bytes al texto de `to`, si son UTF-8.
+@extern("spot_add_text")
+pub fn AddText(to: view I64, at: view I64, n: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+// Los errores de `cli.Exit` y lo leído de la consola: `rt/exits.n` y `rt/input.n`.
+@extern("spot_exits")
+pub fn Exits() -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_input")
+pub fn Input() -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_close_input")
+pub fn CloseInput(at: view I64, turn: view I64) with no_alloc, no_suspend, no_io;
+@extern("spot_open_input")
+pub fn OpenInput(at: view I64, turn: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_read_input")
+pub fn ReadInput(at: view I64, to: view I64, most: view I64) -> I64 with no_alloc, no_suspend;
+@extern("spot_out_lost")
+pub fn OutLost() -> Bool with no_alloc, no_block, no_suspend, no_io;
 // La campana que despierta a un hilo: hacerla, tocarla y esperarla `millis` como mucho, o sin máximo con -1, con el cerrojo cerrado.
 @extern("spot_make_bell")
 pub fn MakeBell(home: view I64) with no_alloc, no_block, no_suspend, no_io;

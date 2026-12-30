@@ -10,7 +10,7 @@ pub fn Core() -> String with no_suspend {
 }
 
 pub fn Rest() -> String with no_suspend {
-    return "{Named("spot")}{Named("lists")}{Named("blocks")}{Named("regions")}{Named("floats")}{Named("std")}{Named("deal")}{Named("tasks")}{Named("task")}{Named("tls")}{Named("net")}{Named("process")}{Named("vm")}";
+    return "{Named("spot")}{Named("lists")}{Named("blocks")}{Named("regions")}{Named("floats")}{Named("std")}{Named("exits")}{Named("input")}{Named("console")}{Named("deal")}{Named("tasks")}{Named("task")}{Named("tls")}{Named("net")}{Named("process")}{Named("vm")}";
 }
 
 // Lo de un ejecutable que se puede cambiar en marcha, y lo de cambiar sus valores.
@@ -28,7 +28,7 @@ pub fn Python() -> String with no_suspend {
 }
 
 // Los trozos de `rt/`.
-pub const Pieces: List<String> = comptime ["alive", "blocks", "core", "deal", "floats", "heap", "hot", "lists", "memory", "net", "pages", "process", "python", "raw", "regions", "spot", "std", "task", "tasks", "texts", "tls", "value", "vm"];
+pub const Pieces: List<String> = comptime ["alive", "blocks", "console", "core", "deal", "exits", "floats", "heap", "hot", "input", "lists", "memory", "net", "pages", "process", "python", "raw", "regions", "spot", "std", "task", "tasks", "texts", "tls", "value", "vm"];
 
 pub fn Named(name: view String) -> String with no_suspend {
     return Text("NEXO_RT", "rt", "nx_{name}.h");

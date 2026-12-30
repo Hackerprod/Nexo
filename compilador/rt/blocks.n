@@ -359,3 +359,76 @@ pub fn Release(where_: view U64, b: view I64, filled: view I64) with unrestricte
     }
     Close(b);
 }
+
+// ---- Bloques sin dueño ----
+//
+// Uno que se deja aparte pasa a una ficha, que no se mueve ni se devuelve nunca: al quedar libre se vuelve a usar con otra edad, y así quien guarde un número
+// viejo se entera. Lleva los tres del bloque, su edad y cuántos lo miran, o -1 si alguien lo cambia. Varios hilos pueden llegar a la vez.
+
+const cardAge: I64 = comptime 24;
+const lookers: I64 = comptime 32;
+const nextFree: I64 = comptime 40;
+const cardSize: I64 = comptime 48;
+
+pub fn Disown(b: view I64) -> I64 with unrestricted {
+    let list = raw.FreeCards();
+    raw.CloseGate();
+    var card = GetI64(list, 0);
+    if card != 0 {
+        PutI64(list, 0, GetI64(card, nextFree));
+    }
+    raw.OpenGate();
+    if card == 0 {
+        card = raw.Lasting(0, cardSize);
+        raw.Zero(card, cardSize);
+    }
+    raw.Copy(card, b, 24);
+    PutI64(card, nextFree, 0);
+    return card;
+}
+
+pub fn Age(card: view I64) -> I64 with unrestricted {
+    return raw.Read(At(card, cardAge));
+}
+
+// Deja en `b` el bloque de una ficha, para mirarlo o para cambiarlo.
+pub fn Lend(at: view U64, b: view I64, card: view I64, age: view I64, edits: view Bool) with unrestricted {
+    while true {
+        let now = raw.Read(At(card, lookers));
+        if Age(card) != age {
+            raw.Fail(at, "este bloque ya volvió a tener dueño");
+        }
+        if now < 0 {
+            raw.Fail(at, "este bloque lo está cambiando alguien");
+        }
+        if edits and now > 0 {
+            raw.Fail(at, "este bloque lo está mirando alguien");
+        }
+        if raw.Swap(At(card, lookers), now, if edits then -1 else now + 1) {
+            break;
+        }
+    }
+    if Age(card) != age {
+        raw.Fail(at, "este bloque ya volvió a tener dueño");
+    }
+    raw.Copy(b, card, 24);
+}
+
+pub fn Return(b: view I64, card: view I64, edits: view Bool) with unrestricted {
+    if edits {
+        raw.Copy(card, b, 24);
+    }
+    Drop(raw.Add(At(card, lookers), if edits then 1 else -1));
+}
+
+// Vuelve a tener un solo dueño, que es quien lo pide.
+pub fn Adopt(at: view U64, b: view I64, card: view I64, age: view I64) with unrestricted {
+    Lend(at, b, card, age, true);
+    Drop(raw.Add(At(card, cardAge), 1));
+    Drop(raw.Add(At(card, lookers), 1));
+    let list = raw.FreeCards();
+    raw.CloseGate();
+    PutI64(card, nextFree, GetI64(list, 0));
+    PutI64(list, 0, card);
+    raw.OpenGate();
+}

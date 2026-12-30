@@ -64,12 +64,8 @@ static inline int64_t nx_spot_deal(void) { return NX_ADDR(&nx_tk); }
 static inline int64_t nx_spot_homes(void) { return NX_ADDR(&nx_town); }
 static inline void nx_spot_doze(int64_t ms) { nx_tk.doze(ms); }
 static inline void nx_spot_snooze(int64_t ms) { nx_task_nap(ms); }
-static inline void nx_spot_flush(void) { nx_out_flush(); }
 static inline void nx_spot_leave(void) { if (nx_tk.leave) nx_tk.leave(); }
 static inline void nx_spot_drop_work(int64_t at) { nx_future* f = (nx_future*)(void*)NX_AT(at, 0); f->drop(f); }
-/* Esperar deja que mientras se cambie un tipo. */
-static inline void nx_spot_stand_still(void) { nx_hot_rest(); }
-static inline void nx_spot_move_on(void) { nx_hot_back(); }
 static inline void nx_spot_coming(int64_t n) { (void)n; nx_hot_came(n); }
 static inline nx_bool nx_spot_cut_short(void) { return NX_CUT_SHORT != 0; }
 /* El último fallo de un hilo va con lo que manda. */
@@ -83,8 +79,6 @@ static inline void nx_spot_speak(int64_t at, int64_t n) {
   (void)at; (void)n;
 #endif
 }
-static inline void nx_spot_close_gate(void) { nx_gate_close(); }
-static inline void nx_spot_open_gate(void) { nx_gate_open(); }
 #ifdef NX_THREADS
 #ifdef _WIN32
 typedef HANDLE nx_hand;

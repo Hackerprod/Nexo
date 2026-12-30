@@ -109,7 +109,7 @@ static const nx_hot_host* nx_host;
 #define nx_open_c NX_OF(11, size_t)
 #define nx_stack_limit NX_OF(12, char*)
 #define nx_keeps NX_OF(13, nx_kept*)
-#define nx_raw_spare NX_OF(14, nx_raw_entry*)
+#define nx_raw_spare NX_OF(14, nx_i64)
 #define nx_last NX_OF(15, nx_note_s)
 #define nx_exits NX_OF(16, nx_exits_s)
 #define nx_mock_count NX_OF(17, int64_t)

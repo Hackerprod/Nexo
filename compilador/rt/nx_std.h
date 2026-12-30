@@ -100,11 +100,10 @@ static inline bool nx_system_windows(void) { return true; }
 static inline bool nx_system_windows(void) { return false; }
 #endif
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
-/* `cli.Exit`: cada uno es un error distinto, de los que se escriben `-9300 SSS O NNNNNNNNN`: con qué código sale, si el mensaje va a la salida
-   normal y el número del mensaje, o 0 si no lleva. Así vale el que se devuelva, venga del hilo que venga. Se guardan los últimos mensajes. */
-#define NX_EXITS 256
-typedef struct { int64_t made; struct { int64_t id, n; char *p; } kept[NX_EXITS]; } nx_exits_s;
+/* Los errores de `cli.Exit` (rt/exits.n): cuántos se han hecho, y de los últimos 256, su número, su texto y cuánto mide. */
+typedef struct { int64_t made, kept[256][3]; } nx_exits_s;
 NX_OWN(static nx_exits_s nx_exits;)
+static inline int64_t nx_spot_exits(void) { return NX_ADDR(&nx_exits); }
 /* Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
  * La segunda vez cierra sin esperar. */
 #ifdef NX_USE_app_interrupt
@@ -127,39 +126,6 @@ static inline bool nx_app_interrupt(int64_t what) {
     return false;
 }
 #endif
-static inline int64_t nx_app_exit(const nx_str *text, int64_t status, bool out) {
-    int64_t id = 0, n = nx_str_n(text);
-    if (n) {
-        char *p = (char *)malloc((size_t)n), *old;
-        if (!p) nx_oom();
-        memcpy(p, nx_str_p(text), (size_t)n);
-        nx_gate_close();
-        id = nx_exits.made++ % 999999999 + 1;
-        old = nx_exits.kept[id % NX_EXITS].p;
-        nx_exits.kept[id % NX_EXITS].id = id;
-        nx_exits.kept[id % NX_EXITS].n = n;
-        nx_exits.kept[id % NX_EXITS].p = p;
-        nx_gate_open();
-        free(old);
-    }
-    return -((93000000 + status * 10 + out) * 1000000000 + id);
-}
-/* Los nueve últimos son el mensaje; delante, `SSSO`, o -1 si no es de `cli.Exit`. */
-static inline int64_t nx_exit_of(int64_t code) {
-    int64_t what = code < 0 && code > INT64_MIN ? -code / 1000000000 - 93000000 : -1;
-    return what >= 0 && what < 2560 && what % 10 < 2 ? what : -1;
-}
-static inline int64_t nx_app_exit_status(int64_t code) { int64_t what = nx_exit_of(code); return what < 0 ? -1 : what / 10; }
-static inline nx_str nx_app_exit_text(int64_t code) {
-    int64_t id = -(code % 1000000000);
-    nx_str s = nx_str_lit("");
-    if (nx_exit_of(code) < 0 || !id) return s;
-    nx_gate_close();
-    if (nx_exits.kept[id % NX_EXITS].id == id) s = nx_str_new(nx_exits.kept[id % NX_EXITS].p, nx_exits.kept[id % NX_EXITS].n);
-    else s = nx_str_lit("el programa termina con su propio código");
-    nx_gate_open();
-    return s;
-}
 
 /* ---- Texto ---- */
 
@@ -614,36 +580,21 @@ static inline int64_t nx_console_write_error(const nx_str *s) {
     }
     return nx_out_lost() || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
 }
-/* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
-static inline int nx_app_finish(int64_t code) {
-    int64_t what = nx_exit_of(code);
-    nx_str text;
-    if (what < 0) return -1;
-    text = nx_app_exit_text(code);
-    if (nx_str_n(&text)) {
-        if (what % 10) nx_console_write(&text, true);
-        else nx_console_write_error(&text);
-    }
-    nx_str_drop(&text);
-    return (int)(what / 10);
-}
-/* Lo que se ha leído y aún no se ha pedido: `p[at..n]`. En una recarga sigue siendo lo mismo. Cada byte se nombra por su sitio en toda la
-   entrada, y así quien vuelve sabe si otro hilo se lo ha llevado. `turn` lo tiene quien lee del sistema, y solo él mueve `p`. */
-#define NX_CHUNK 65536
+/* Lo que se ha leído y aún no se ha pedido (rt/input.n): dónde, desde cuál, hasta cuál, cuántos caben y el sitio del primero en toda la entrada. */
 typedef struct {
     NxHandle h;
-    char *p;
-    int64_t at, n, c, base; /* `base`: el sitio de `p[0]` */
+    int64_t p, at, n, c, base;
 #ifdef NX_THREADS
     nx_mutex data, turn;
 #endif
 } NxInput;
+#define NX_IN(at) ((NxInput *)(intptr_t)(at))
 #ifdef NX_THREADS
-#define NX_CLOSE_IN(m) nx_mutex_lock(&in->m)
-#define NX_OPEN_IN(m) nx_mutex_unlock(&in->m)
+static inline void nx_spot_close_input(int64_t in, int64_t turn) { nx_mutex_lock(turn ? &NX_IN(in)->turn : &NX_IN(in)->data); }
+static inline void nx_spot_open_input(int64_t in, int64_t turn) { nx_mutex_unlock(turn ? &NX_IN(in)->turn : &NX_IN(in)->data); }
 #else
-#define NX_CLOSE_IN(m) ((void)0)
-#define NX_OPEN_IN(m) ((void)0)
+static inline void nx_spot_close_input(int64_t in, int64_t turn) { (void)in; (void)turn; }
+static inline void nx_spot_open_input(int64_t in, int64_t turn) { (void)in; (void)turn; }
 #endif
 NX_OWN(static NxInput *nx_input;)
 static NX_COLD NxInput *nx_console_open(void) {
@@ -662,87 +613,9 @@ static NX_COLD NxInput *nx_console_open(void) {
     nx_gate_open();
     return in;
 }
-static inline NxInput *nx_console_input(void) { NxInput *in = NX_PEEK(&nx_input); return in ? in : nx_console_open(); }
-/* Dónde está el primer `byte` que nadie ha pedido, sin mirar otra vez lo de antes de `seen`. Si no está, `-1 - fin` de lo leído.
-   `start`: dónde empieza lo que nadie ha pedido. `before`: el byte de delante del encontrado, o -1. */
-static inline int64_t nx_console_find(int64_t byte, int64_t seen, int64_t *start, int64_t *before) {
-    NxInput *in = nx_console_input();
-    NX_CLOSE_IN(data);
-    int64_t from = in->base + in->at, end = in->base + in->n;
-    *start = from;
-    if (seen > from) from = seen < end ? seen : end;
-    const char *hit = from < end ? (const char *)memchr(in->p + (from - in->base), (int)byte, (size_t)(end - from)) : NULL;
-    int64_t at = hit ? in->base + (hit - in->p) : -1 - end;
-    *before = at > *start ? (uint8_t)hit[-1] : -1;
-    NX_OPEN_IN(data);
-    return at;
-}
-/* Espera a que haya algo leído después de `seen`: hasta dónde, o el mismo `seen` si se acabó la entrada. */
-static int64_t nx_console_fill(int64_t seen) {
-    nx_out_flush();
-    if (nx_out_lost()) return NX_CONSOLE_WRITE;
-    NxInput *in = nx_console_input();
-    nx_hot_rest();
-    NX_CLOSE_IN(turn);
-    NX_CLOSE_IN(data);
-    int64_t end = in->base + in->n, got = 0;
-    if (end <= seen) {
-        if (in->at == in->n) { in->base += in->n; in->at = in->n = 0; }
-        if (in->at && in->c - in->n < NX_CHUNK) {
-            memmove(in->p, in->p + in->at, (size_t)(in->n - in->at));
-            in->base += in->at;
-            in->n -= in->at;
-            in->at = 0;
-        }
-        /* Lo justo para una línea larga, y otra vez poco cuando ya se ha pedido. */
-        int64_t want = in->c - in->n < NX_CHUNK ? (in->n + NX_CHUNK) * 2 : !in->n && in->c > NX_CHUNK * 8 ? NX_CHUNK * 2 : in->c;
-        if (want != in->c) {
-            in->p = (char *)nx_get_more(in->p, (size_t)want);
-            if (!in->p) nx_oom();
-            in->c = want;
-        }
-        char *to = in->p + in->n;
-        NX_OPEN_IN(data);
-        got = nx_os_read(in->h, to, NX_CHUNK);
-        NX_CLOSE_IN(data);
-        if (got > 0) in->n += got;
-        end = in->base + in->n;
-    }
-    NX_OPEN_IN(data);
-    NX_OPEN_IN(turn);
-    nx_hot_back();
-    return got < 0 ? NX_CONSOLE_READ : end;
-}
-/* Pasa a `out` los `count` bytes desde `from`, y quita además los `skip` siguientes. 1: ya no están ahí, se los llevó otro hilo. */
-static inline int64_t nx_console_take(nx_str *out, int64_t from, int64_t count, int64_t skip) {
-    NxInput *in = nx_console_input();
-    int64_t code = NX_GONE;
-    NX_CLOSE_IN(data);
-    if (in->base + in->at == from && count >= 0 && skip >= 0 && in->at + count + skip <= in->n) {
-        nx_part part = {(uint8_t *)in->p + in->at, count};
-        code = nx_text_add_bytes(out, part) ? 0 : NX_NOT_UTF8;
-        in->at += count + skip;
-    }
-    NX_OPEN_IN(data);
-    return code;
-}
-/* Cambia `out` por los siguientes bytes sin pedir, `most` como mucho: cuántos. Si no hay ninguno, `-1 - fin` de lo leído. */
-static inline int64_t nx_console_take_bytes(nx_u8s *out, int64_t most) {
-    NxInput *in = nx_console_input();
-    NX_CLOSE_IN(data);
-    int64_t count = in->n - in->at;
-    if (count > most) count = most;
-    int64_t got = -1 - (in->base + in->n);
-    out->n = 0;
-    if (count > 0) {
-        nx_u8s_fit(out, count);
-        memcpy(out->p, in->p + in->at, (size_t)count);
-        in->at += count;
-        out->n = got = count;
-    }
-    NX_OPEN_IN(data);
-    return got;
-}
+static inline int64_t nx_spot_input(void) { NxInput *in = NX_PEEK(&nx_input); return NX_ADDR(in ? in : nx_console_open()); }
+static inline int64_t nx_spot_read_input(int64_t in, int64_t to, int64_t most) { return nx_os_read(NX_IN(in)->h, NX_AT(to, 0), most); }
+static inline bool nx_spot_out_lost(void) { return nx_out_lost(); }
 /* El argumento `at`, con los bytes de un nombre. Falso si no hay tantos. */
 static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {
 #ifdef _WIN32
@@ -938,7 +811,11 @@ static inline int64_t nx_text_origin(const nx_str *s) {
     nx_gate_close();
     for (i = 0; i < w->n && !id; i++) if (w->p[i].at == at) id = w->p[i].id;
     if (!id) {
-        if (w->n == w->c) NX_GROW(w->p, w->n, w->c, nx_watched);
+        if (w->n == w->c) { /* no es memoria del programa, y no cuenta como suya */
+            w->c = w->c ? w->c * 2 : 16;
+            w->p = (nx_watched *)realloc(w->p, (size_t)w->c * sizeof *w->p);
+            if (!w->p) nx_oom();
+        }
         w->p[w->n].at = at;
         id = w->p[w->n].id = ++w->last;
         NX_ADD(&w->n, 1);

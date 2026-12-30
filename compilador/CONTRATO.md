@@ -427,13 +427,13 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 277 funciones externas distintas, en 302 declaraciones.
+Hay 287 funciones externas distintas, en 312 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 166 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 173 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 36 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 70 | Una llamada al sistema, y se quedan |
+| Sistema | 73 | Una llamada al sistema, y se quedan |
 | Se puede partir | 2 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
 
@@ -485,6 +485,7 @@ Hay 277 funciones externas distintas, en 302 declaraciones.
 | `region_room` | memory | Memoria | ocupa sitio en una región | Reserva dentro de la región |
 | `shared_alone` | shared | Memoria | nada más | Lee cuántos tienen el valor compartido |
 | `spot_add` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_add_text` | raw | Memoria | nada más | Texto por su dirección, para el runtime |
 | `spot_alone` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_args` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_at` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -501,12 +502,14 @@ Hay 277 funciones externas distintas, en 302 declaraciones.
 | `spot_drop_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_drop_work` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_enter` | raw | Memoria | nada más | Cambia la carpeta en que corre el compilador |
+| `spot_exits` | raw | Memoria | nada más | Los errores de `cli.Exit` (`rt/exits.n`) |
 | `spot_fail` | raw | Memoria | nada más | Para el programa, desde el runtime |
 | `spot_fallen` | raw | Memoria | reserva memoria | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_fell` | raw | Memoria | nada más | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
 | `spot_find` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_flush` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_free` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
+| `spot_free_cards` | raw | Memoria | nada más | Las fichas de los bloques sin dueño (`rt/blocks.n`) |
 | `spot_get_f32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_get_f64` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_get_i16` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -529,6 +532,8 @@ Hay 277 funciones externas distintas, en 302 declaraciones.
 | `spot_hold_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_homes` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`): dónde está lo de todos los hilos |
 | `spot_host` | raw | Memoria | nada más | En qué sistema y procesador corre el compilador |
+| `spot_input` | raw | Memoria | nada más | Lo leído de la consola (`rt/input.n`) |
+| `spot_lasting` | raw | Memoria | nada más | Memoria que se queda, para el runtime |
 | `spot_late` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_leave` | raw | Memoria | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_left` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
@@ -538,6 +543,7 @@ Hay 277 funciones externas distintas, en 302 declaraciones.
 | `spot_new` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_offline` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_out` | raw | Memoria | nada más | Memoria por su dirección |
+| `spot_out_lost` | raw | Memoria | nada más | Lo leído de la consola (`rt/input.n`) |
 | `spot_part` | raw | Memoria | nada más | Cuenta lo que tarda cada parte de una compilación, para el compilador |
 | `spot_place` | raw | Memoria | nada más | Pone un archivo en el sitio de otro, para el compilador |
 | `spot_put_f32` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -579,6 +585,7 @@ Hay 277 funciones externas distintas, en 302 declaraciones.
 | `spot_try_grow` | raw | Memoria | nada más | Amplía un trozo de memoria, o da 0 si no hay más |
 | `spot_try_new` | raw | Memoria | nada más | Pide memoria, o da 0 si no hay |
 | `spot_try_zero` | raw | Memoria | nada más | Pide memoria puesta a cero, o da 0 si no hay |
+| `spot_unlast` | raw | Memoria | nada más | Memoria que se queda, para el runtime |
 | `spot_unreserve` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_unshare` | raw | Memoria | nada más | Memoria por su dirección |
 | `spot_unused` | raw | Memoria | nada más | Memoria por su dirección |
@@ -690,6 +697,7 @@ Hay 277 funciones externas distintas, en 302 declaraciones.
 | `process_wait` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera a que un programa acabe |
 | `process_write` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Deja algo en la entrada de un programa |
 | `spot_close_gate` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_close_input` | raw | Sistema | nada más | Lo leído de la consola (`rt/input.n`) |
 | `spot_doze` | raw | Sistema | nada más | Espera a que alguna conexión de las que miran las tareas pueda seguir |
 | `spot_heap_big` | raw | Sistema | nada más | Para la memoria de los programas (`rt/heap.n`) |
 | `spot_heap_map` | raw | Sistema | nada más | Para la memoria de los programas (`rt/heap.n`) |
@@ -699,7 +707,9 @@ Hay 277 funciones externas distintas, en 302 declaraciones.
 | `spot_join` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`): espera a que acabe un hilo |
 | `spot_make_bell` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_open_gate` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
+| `spot_open_input` | raw | Sistema | nada más | Lo leído de la consola (`rt/input.n`) |
 | `spot_processors` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`): cuántos procesadores hay |
+| `spot_read_input` | raw | Sistema | reserva memoria | Lo leído de la consola (`rt/input.n`) |
 | `spot_ring_bell` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_shake` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_snooze` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |

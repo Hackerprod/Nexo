@@ -157,13 +157,13 @@ static void nx_vm_raw_span(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(
 static void nx_vm_raw_spot(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if((nx_u64)a[2]>=(nx_u64)l->n&&!nx_blocks_loose(NX_ADDR(l->p),l->c,a[2]))nx_blocks_missing(0,a[2],l->c);*(int64_t*)to=(int64_t)(intptr_t)((char*)l->p+a[2]*a[1]);}
 static void nx_vm_raw_source(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=l->p?NX_RAW(l->p)->source:0;}
 static void nx_vm_raw_mark(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(l->p)NX_RAW(l->p)->source=a[2];}
-static void nx_vm_raw_disown(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=nx_raw_disown(l->p,l->n,l->c);l->p=0;l->n=l->c=0;}
-static void nx_vm_raw_age(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_raw_age(a[2]);}
-static void nx_vm_raw_adopt(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];l->p=nx_raw_adopt(0,a[2],a[3],&l->n,&l->c);}
-static void nx_vm_raw_look(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];l->p=nx_raw_lend(0,a[2],a[3],0,&l->n,&l->c);}
-static void nx_vm_raw_open(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];l->p=nx_raw_lend(0,a[2],a[3],1,&l->n,&l->c);}
-static void nx_vm_raw_looked(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_raw_return(a[2],0,l->p,l->n,l->c);l->p=0;l->n=l->c=0;}
-static void nx_vm_raw_opened(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_raw_return(a[2],1,l->p,l->n,l->c);l->p=0;l->n=l->c=0;}
+static void nx_vm_raw_disown(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=nx_blocks_disown(a[0]);l->p=0;l->n=l->c=0;}
+static void nx_vm_raw_age(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_blocks_age(a[2]);}
+static void nx_vm_raw_adopt(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];(void)l;nx_blocks_adopt(0,a[0],a[2],a[3]);}
+static void nx_vm_raw_look(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];(void)l;nx_blocks_lend(0,a[0],a[2],a[3],0);}
+static void nx_vm_raw_open(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];(void)l;nx_blocks_lend(0,a[0],a[2],a[3],1);}
+static void nx_vm_raw_looked(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_blocks_return(a[0],a[2],0);l->p=0;l->n=l->c=0;}
+static void nx_vm_raw_opened(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_blocks_return(a[0],a[2],1);l->p=0;l->n=l->c=0;}
 static void nx_vm_raw_fence(void* to,int64_t* a){(void)to;(void)a;NX_FENCE();}
 static void nx_vm_raw_load_I32(void* to,int64_t* a){(void)to;(void)a;int32_t* x=(int32_t*)(intptr_t)a[0];*(int32_t*)to=nx_atom_load_I32(x);}
 static void nx_vm_raw_store_I32(void* to,int64_t* a){(void)to;(void)a;int32_t* x=(int32_t*)(intptr_t)a[0];nx_atom_store_I32(x,*(int32_t*)(a+2));}
