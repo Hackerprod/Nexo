@@ -1,245 +1,31 @@
 name: ci
-
-# No se lanza solo, ni al subir ni en una petición de cambios: se lanza a mano desde Actions (workflow_dispatch).
-# En cada equipo de `equipos` se construye el compilador desde la semilla, con solo un compilador de C, y sus pruebas van repartidas en trabajos a la vez.
+# Solo en esta rama de ensayo: mira en un Mac de verdad lo que escribe el generador propio.
 on:
   workflow_dispatch:
     inputs:
-      equipos:
-        description: linux-arm, mac-arm, mac-arm-26, linux, windows; y los más viejos, linux-22, linux-arm-22, windows-2022
-        default: linux-arm mac-arm linux windows
-      pruebas:
-        description: solo estas (nombres de compilador/pruebas, y `nexo` para las del compilador por dentro); vacío, todas
-        default: ""
-      vueltas:
-        description: cuántas veces, desde la segunda con otra semilla para lo que va al azar
-        default: "1"
-      velocidad:
-        description: medir también la velocidad (si o no)
-        default: "no"
-      sueltos:
-        description: cada trabajo construye el suyo y no espera a nadie (si o no); para cuando GitHub tarda en dar una máquina
-        default: "no"
-      cc:
-        description: el compilador de C de las pruebas, como gcc o cl; vacío, el que elija nexo
-        default: ""
-      iguales:
-        description: en vez de las pruebas, construir en dos equipos limpios y comparar los ejecutables (si o no)
-        default: "no"
-
+      equipos: {default: mac-arm-26}
 permissions:
   contents: read
-
-concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}-${{ inputs.sueltos }}-${{ inputs.iguales }}-${{ inputs.cc }}
-  cancel-in-progress: true
-
 jobs:
-  plan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      equipos: ${{ steps.p.outputs.equipos }}
-      trabajos: ${{ steps.p.outputs.trabajos }}
-    steps:
-      - id: p
-        env:
-          EQUIPOS: ${{ inputs.equipos }}
-          PRUEBAS: ${{ inputs.pruebas }}
-        run: |
-          python3 -I - <<'FIN' >> "$GITHUB_OUTPUT"
-          import json, os
-          maquina = {"linux-arm": "ubuntu-24.04-arm", "mac-arm": "macos-15", "mac-arm-26": "macos-26", "linux": "ubuntu-24.04", "windows": "windows-2025",
-                     # Los sistemas más viejos en que se comprueba: «Versiones mínimas», en CONTRATO.md.
-                     "linux-22": "ubuntu-22.04", "linux-arm-22": "ubuntu-22.04-arm", "windows-2022": "windows-2022"}
-          # Lo que más tarda, repartido.
-          grupos = ["contrato visibilidad cli paquetes documentacion guia tablas sistema", "fuzz nombres generaciones red librerias_c", "nexo biblioteca aplicaciones",
-                    "costes comparar escala errores formato derivacion", "consola salida lineas entrada ordenes confianza bucles probar python velocidad", "recarga", "tipos", "carreras"]
-          pedidas = os.environ["PRUEBAS"].split()
-          if pedidas: grupos = [g for g in (" ".join(t for t in g.split() if t in pedidas) for g in grupos) if g]
-          equipos = [{"equipo": e, "maquina": maquina[e]} for e in os.environ["EQUIPOS"].split()]
-          print("equipos=" + json.dumps(equipos))
-          print("trabajos=" + json.dumps([{**e, "pruebas": g} for e in equipos for g in grupos]))
-          FIN
-
-  construir:
-    needs: plan
-    if: ${{ inputs.sueltos != 'si' && inputs.iguales != 'si' }}
-    name: construir (${{ matrix.equipo }})
-    runs-on: ${{ matrix.maquina }}
+  ensayo:
+    runs-on: macos-26
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.equipos) }}
     defaults:
       run:
         shell: bash
         working-directory: compilador
     steps:
-      - run: git config --global core.autocrlf false
-        working-directory: .
       - uses: actions/checkout@v4
-      - name: Desde la semilla
-        run: if [ "$RUNNER_OS" = Windows ]; then cmd //c construir.cmd; else sh construir.sh; fi
-      - run: tar czf nexo.tar.gz hecho/nexo*
+      - name: Construir
+        run: NEXO_PROPIO=0 sh construir.sh --rapido
+      - name: El runtime
+        run: |
+          mkdir r; export NEXO_INTERNO=1
+          for k in 0 1 2 3 9 11 5; do
+            (hecho/nexo interno resto $k > r/$k.c; clang -std=gnu11 -O2 -ffunction-sections -fdata-sections -fno-common -fno-strict-aliasing -ffp-contract=off -w -fPIC -fno-asynchronous-unwind-tables -c r/$k.c -o r/$k.o) &
+          done; wait; ls -la r
       - uses: actions/upload-artifact@v4
-        with:
-          name: nexo-${{ matrix.equipo }}
-          path: compilador/nexo.tar.gz
-          retention-days: 3
-          compression-level: 0
-
-  probar:
-    needs: [plan, construir]
-    name: ${{ matrix.equipo }} · ${{ matrix.pruebas }}
-    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.iguales != 'si' }}
-    runs-on: ${{ matrix.maquina }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.trabajos) }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: compilador
-    steps:
-      - run: git config --global core.autocrlf false
-        working-directory: .
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        if: ${{ inputs.sueltos != 'si' }}
-        continue-on-error: true
-        with:
-          name: nexo-${{ matrix.equipo }}
-          path: compilador
-      - name: Desde la semilla, si no lo ha construido nadie
-        run: |
-          if [ -f nexo.tar.gz ]; then tar xzf nexo.tar.gz
-          elif [ "$RUNNER_OS" = Windows ]; then cmd //c construir.cmd
-          else sh construir.sh; fi
-      - name: El cifrado, que macOS no trae
-        if: startsWith(matrix.equipo, 'mac')
-        run: brew list openssl@3 > /dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q openssl@3
-      - name: El equipo
-        run: |
-          uname -a; (cc --version; clang --version; openssl version; python3 --version; ulimit -a) 2>&1 || true
-      - name: Pruebas
-        env:
-          PRUEBAS: ${{ matrix.pruebas }}
-          NEXO_CC: ${{ inputs.cc }}
-          VUELTAS: ${{ inputs.vueltas }}
-        run: |
-          probar() {
-            if [ "$1" = nexo ]; then NEXO_INTERNO=1 hecho/nexo test nexo/main.n --timeout 1800 --memory 8000
-            else hecho/nexo test "pruebas/$1.n" --timeout 1800 --memory 8000 --net; fi
-          }
-          mal=
-          for v in $(seq "$VUELTAS"); do
-          [ "$v" = 1 ] || export NEXO_SEMILLA=$((v * 7919))
-          for t in $PRUEBAS; do
-            echo "::group::$t"; s=$SECONDS
-            if probar "$t" 2>&1; then r=bien; else r=MAL; mal="$mal $t"; fi
-            echo "::endgroup::"; echo "$t: $r, $((SECONDS - s)) s"
-          done
-          done
-          [ -z "$mal" ] || { echo "han fallado:$mal"; exit 1; }
-
-  velocidad:
-    needs: [plan, construir]
-    if: ${{ !cancelled() && inputs.velocidad == 'si' && needs.plan.result == 'success' }}
-    name: velocidad (${{ matrix.equipo }})
-    runs-on: ${{ matrix.maquina }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.equipos) }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: compilador
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: nexo-${{ matrix.equipo }}
-          path: compilador
-      - run: tar xzf nexo.tar.gz
-      # Rust solo hace falta aquí, para los programas con los que se compara.
-      - run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
-      - name: Construir y comprobar programas grandes
-        run: cd pruebas && ../hecho/nexo run medir.n escala
-      - name: Frente a Rust y C++
         if: always()
-        env:
-          CXX: ${{ matrix.equipo == 'windows' && 'cl' || startsWith(matrix.equipo, 'mac') && 'clang++' || 'g++' }}
-        run: cd pruebas && ../hecho/nexo run medir.n velocidad
-
-  # Dos equipos distintos, recién puestos, con el código en carpetas distintas.
-  huellas:
-    needs: plan
-    if: ${{ inputs.iguales == 'si' }}
-    name: huellas (${{ matrix.equipo.equipo }}, ${{ matrix.carpeta }})
-    runs-on: ${{ matrix.equipo.maquina }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        equipo: ${{ fromJSON(needs.plan.outputs.equipos) }}
-        carpeta: [uno, otra/carpeta]
-    defaults:
-      run:
-        shell: bash
-        working-directory: ${{ matrix.carpeta }}/compilador
-    steps:
-      - run: git config --global core.autocrlf false
-        working-directory: .
-      - uses: actions/checkout@v4
-        with:
-          path: ${{ matrix.carpeta }}
-      - run: if [ "$RUNNER_OS" = Windows ]; then cmd //c construir.cmd; else sh construir.sh; fi
-      - run: |
-          (uname -a; cc --version; clang --version) 2>&1 || true
-          bash pruebas/huellas.sh | tee hecho/huellas.txt
-          echo "nombre=huellas-${{ matrix.equipo.equipo }}-$(echo '${{ matrix.carpeta }}' | tr / -)" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.nombre }}
-          path: |
-            ${{ matrix.carpeta }}/compilador/hecho/huellas.txt
-            ${{ matrix.carpeta }}/compilador/hecho/huellas
-            ${{ matrix.carpeta }}/compilador/hecho/nexo*
-          retention-days: 3
-
-  iguales:
-    needs: [plan, huellas]
-    if: ${{ !cancelled() && inputs.iguales == 'si' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@v4
-      - run: |
-          mal=
-          for uno in huellas-*-uno; do
-            e=${uno#huellas-}; e=${e%-uno}
-            if diff "$uno/huellas.txt" "huellas-$e-otra-carpeta/huellas.txt"; then echo "$e: iguales, $(wc -l < "$uno/huellas.txt")"
-            else
-              echo "$e: DISTINTOS"; mal=1
-              python3 -I - "$uno/huellas" "huellas-$e-otra-carpeta/huellas" <<'FIN'
-          import os, sys
-          a, b = sys.argv[1:]
-          for f in sorted(os.listdir(a)):
-              x, y = (open(os.path.join(d, f), "rb").read() for d in (a, b))
-              if x == y: continue
-              sitios = []
-              for i in (i for i in range(min(len(x), len(y))) if x[i] != y[i]):
-                  if sitios and i - sitios[-1][1] < 16: sitios[-1][1] = i
-                  else: sitios.append([i, i])
-              print(f, len(x), len(y), "en", len(sitios), "sitios")
-              for i, j in sitios[:6]: print("  ", hex(i), x[max(i - 24, 0):j + 9][:90], y[max(i - 24, 0):j + 9][:90])
-          FIN
-            fi
-          done
-          [ -z "$mal" ]
+        with: {name: runtime-mac, path: compilador/r, retention-days: 3}
+      - name: Mirar
+        run: bash pruebas/mac.sh 2>&1
