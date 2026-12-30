@@ -2053,6 +2053,8 @@ struct Rounds {
     from: I64;
     step: I64;
     times: I64;
+    // No se sabe por cuál empieza: `from` se cuenta desde ahí.
+    loose: Bool;
 }
 
 // El otro lado de un salto.
@@ -3518,11 +3520,18 @@ extend Work {
         }
         var found: Option<Rounds> = None;
         var top = 0;
+        var end = -1;
         match self.code[l.end - 1] {
             Inst.Bin(d, Bin.Lt, Opnd.Local(i), Opnd.Const(Value.Int(n)), t) => {
                 if d == c and self.plain[i] and self.placed[i] == 0 and i >= self.params and p.Types[t] == TyDef.Int(ir.IntKind.I64) and n.Abs < 100000 {
-                    found = Some(Rounds(i, 0, 0, 0));
+                    found = Some(Rounds(i, 0, 0, 0, false));
                     top = ValueOf(n);
+                }
+            },
+            Inst.Bin(d, Bin.Lt, Opnd.Local(i), Opnd.Local(e), t) => {
+                if d == c and self.plain[i] and self.placed[i] == 0 and i >= self.params and p.Types[t] == TyDef.Int(ir.IntKind.I64) and self.plain[e] and self.writes[e] == 1 and e >= self.params {
+                    found = Some(Rounds(i, 0, 0, 0, true));
+                    end = e;
                 }
             },
             _ => {}
@@ -3557,10 +3566,11 @@ extend Work {
                         };
                         last = k;
                     }
-                    value: Pure(p, x);
+                    value: true;
                 },
+                // Si aún se mira ese índice, este es el bucle lento.
                 Inst.Copy(_, q) or Inst.Store(q, _) => {
-                    value: Unwatched(q);
+                    value: not q.Proj.Contains(Proj.Index(Opnd.Local(r.what)));
                 },
                 Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Const(_, _) or Inst.Br(_, _, _) or Inst.Jump(_) => {
                     value: true;
@@ -3581,7 +3591,11 @@ extend Work {
         if last < 0 or r.step <= 0 or self.NeededAt(Other(self.code[l.end], l.head), r.what) {
             return None;
         }
-        r.from = self.ComesWith(l, r.what)?;
+        if r.loose {
+            top = self.Ahead(l, r.what, end)?;
+        } else {
+            r.from = self.ComesWith(l, r.what)?;
+        }
         var now = r.from + r.step;
         r.times = 1;
         while now < top and r.times <= 16 {
@@ -3590,8 +3604,65 @@ extend Work {
         }
         return if r.times <= 16 and r.times * (l.end - l.head + 1) <= 160 then Some(r) else None;
     }
-    // Con qué número se llega siempre a la entrada del bucle, si es uno.
-    fn ComesWith(self: view, l: view Loop, what: view I64) -> Option<I64> {
+    // Cuánto más allá de `what`, tal como llega al bucle, está `end`, si se sabe.
+    fn Ahead(self: view, l: view Loop, what: view I64, end: view I64) -> Option<I64> {
+        var made = -1;
+        for i in 0..<self.code.Len() {
+            if self.live[i] and self.code[i].Dst() == end {
+                made = i;
+            }
+        }
+        if made < 0 or made >= l.head and made <= l.end {
+            return None;
+        }
+        var by = 0;
+        var from = -1;
+        match self.code[made] {
+            Inst.Bin(_, Bin.Add, Opnd.Local(s), Opnd.Const(Value.Int(n)), _) or Inst.Bin(_, Bin.WrapAdd, Opnd.Local(s), Opnd.Const(Value.Int(n)), _) => {
+                if not n.Neg and n.Abs < 100000 {
+                    by = I64(n.Abs);
+                    from = s;
+                }
+            },
+            _ => {}
+        }
+        if by <= 0 or from != what and not (from >= 0 and self.plain[from] and self.writes[from] == 1 and from >= self.params) {
+            return None;
+        }
+        // Hacia atrás desde la entrada: o nadie lo cambia desde que se hizo `end`, o es el mismo de donde sale `end`.
+        let before = self.Before();
+        var seen = core.FillList(false, self.code.Len() + 1);
+        var left: List<I64> = [];
+        for i in before[l.head] {
+            if i < l.head or i > l.end {
+                edit left.Push(i);
+            }
+        }
+        while not left.IsEmpty() {
+            let i = left[left.Len() - 1];
+            Drop(edit left.Pop());
+            if seen[i] {
+                continue;
+            }
+            seen[i] = true;
+            if i == made and from == what {
+                continue;
+            }
+            if self.code[i].Dst() == what {
+                if from == what or self.code[i] != Inst.Store(At(what), Opnd.Local(from)) and self.code[i] != Inst.Copy(what, At(from)) {
+                    return None;
+                }
+                continue;
+            }
+            if i == 0 {
+                return None;
+            }
+            edit left.Append(before[i]);
+        }
+        return Some(by);
+    }
+    // Desde dónde se llega a cada instrucción.
+    fn Before(self: view) -> List<List<I64>> {
         var from: List<List<I64>> = core.FillList([], self.code.Len() + 1);
         for i in 0..<self.code.Len() {
             if self.live[i] {
@@ -3600,6 +3671,11 @@ extend Work {
                 }
             }
         }
+        return from;
+    }
+    // Con qué número se llega siempre a la entrada del bucle, si es uno.
+    fn ComesWith(self: view, l: view Loop, what: view I64) -> Option<I64> {
+        let from = self.Before();
         var seen = core.FillList(false, self.code.Len() + 1);
         var left: List<I64> = [];
         for i in from[l.head] {
@@ -3668,9 +3744,11 @@ extend Work {
             edit locs.Push(self.locs[i]);
         }
         var now = r.from;
+        // Quién lo vale ahora.
+        var here = if r.loose then Opnd.Local(r.what) else Opnd.Const(Value.Int(ir.Whole(now)));
         for t in 0..<r.times {
             var values: List<Option<Opnd>> = core.FillList(None, n);
-            values[r.what] = Some(Opnd.Const(Value.Int(ir.Whole(now))));
+            values[r.what] = Some(here);
             var names: List<I64> = [];
             for k in 0..<n {
                 edit names.Push(k);
@@ -3692,8 +3770,16 @@ extend Work {
                 }
                 if x.Dst() == r.what {
                     now += r.step;
-                    edit splice.Reads(r.what, Some(Opnd.Const(Value.Int(ir.Whole(now)))));
-                    edit code.Push(Inst.Jump(code.Len() + 1));
+                    if r.loose {
+                        // El mismo, más lo que ya se ha andado.
+                        edit code.Push(Inst.Bin(self.locals.Len(), Bin.WrapAdd, Opnd.Local(r.what), Opnd.Const(Value.Int(ir.Whole(now))), self.locals[r.what].Type));
+                        here = Opnd.Local(self.locals.Len());
+                        edit self.locals.Push(self.locals[r.what]);
+                    } else {
+                        here = Opnd.Const(Value.Int(ir.Whole(now)));
+                        edit code.Push(Inst.Jump(code.Len() + 1));
+                    }
+                    edit splice.Reads(r.what, Some(here));
                     continue;
                 }
                 edit code.Push(Moved(edit splice.Inst(x), l, long * t, more));
