@@ -7,7 +7,7 @@ mismo programa en los tres lenguajes, y los tres escriben lo mismo, letra a letr
   en la misma CPU. «Antes» es Nexo 0.8.0 (c5bed2aa) con el mismo código fuente.
 - **Con qué se compila**: Nexo, `nexo build` sin más. Rust, `-C opt-level=3`. C++, `-O3 -std=c++20` con g++ 13 en Linux y `/O2 /std:c++20`
   con Visual C++ 19.44 en el PC. Lo que Nexo escribe en C lo compila clang 18 con `-O2` en Linux (`-O3` desde el 26 de diciembre) y Visual C++ con `/O2` en el PC.
-- **Para repetirlo**: `cargo test --release --test velocidad -- --ignored --nocapture`. `NEXO_ANTES=ruta` añade otro Nexo.
+- **Para repetirlo**: `cd pruebas && nexo run medir.n velocidad`. `NEXO_ANTES=ruta` añade otro Nexo.
 
 ## Linux
 
@@ -79,7 +79,7 @@ macOS, `macos-15`, con el clang de Xcode:
 
 25 de diciembre de 2026. Nueve programas clásicos que escribió otro agente, sin tocar, en `medidas/velocidad/bateria`, con los mismos datos
 en los tres lenguajes. Aquí «antes» es c6f10f87, justo antes de que el compilador escribiera la copia rápida de los bucles
-(`src/cgen/fast.rs`, explicada en `ARQUITECTURA.md`). Solo cambia el compilador: el programa es el mismo.
+(`nexo/cgen/loops.n`, explicada en `ARQUITECTURA.md`). Solo cambia el compilador: el programa es el mismo.
 
 Linux, con clang 18:
 
@@ -250,7 +250,7 @@ En los 21 casos de Blood y en los quince programas, estos últimos cambios no se
 
 ## El aviso
 
-`tests/velocidad.rs` corre en la batería con un archivo de 300.000 líneas y falla si Nexo pasa de un tope frente a Rust, en tiempo o en
+`pruebas/velocidad.n` corre en la batería con un archivo de 300.000 líneas y falla si Nexo pasa de un tope frente a Rust, en tiempo o en
 memoria. Los topes dejan sitio al ruido de una máquina ocupada; con la 0.8.0 fallarían claves, listas, palabras y envíos copiando las claves.
 
 ## Lo que cuesta poder recargar

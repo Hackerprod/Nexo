@@ -1,4 +1,4 @@
-// Efectos prometidos con `with`: qué hace cada función, también por medio de las que llama. Es la otra mitad de `src/own.rs`.
+// Efectos prometidos con `with`: qué hace cada función, también por medio de las que llama.
 use package.ast.{AdtBody, Calls, Ident, Mode, Span, With};
 use std.core.FillList;
 use package.diag;
@@ -306,7 +306,7 @@ pub fn Outside(c: view Checker, n: view String, ret: view I64) -> U64 with no_io
     return if made or n.Contains("read") then e.BitOr(Alloc) else e;
 }
 
-// La operación que hay detrás de una función `@extern` de `std/mem.n`: `src/raw.rs`.
+// La operación que hay detrás de una función `@extern` de `std/mem.n`.
 pub fn RawOf(n: view String) -> Option<RawOp> with no_io {
     return match n {
         "mem_none" => {

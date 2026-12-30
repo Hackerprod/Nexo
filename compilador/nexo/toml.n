@@ -1,5 +1,5 @@
 // La parte de TOML que usan `nexo.toml` y `nexo.lock`: tablas, textos, números, `true`/`false`, listas y tablas en una línea. Lo demás se rechaza
-// diciendo qué es. Es `src/toml.rs`.
+// diciendo qué es.
 use super.ast.{Ident, Span};
 use super.diag.Diag;
 use std.parse;

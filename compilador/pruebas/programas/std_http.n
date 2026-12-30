@@ -1,4 +1,4 @@
-// El servidor, hablado a mano desde el mismo programa. El cliente se prueba en tests/red.rs.
+// El servidor, hablado a mano desde el mismo programa. El cliente se prueba en pruebas/red.n.
 use std.app
 use std.http
 use std.net

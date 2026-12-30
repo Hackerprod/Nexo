@@ -12,9 +12,9 @@ shift
 goto args
 :listo
 set "EXE=%AQUI%nexo.exe"
-if not exist "%EXE%" set "EXE=%AQUI%target\release\nexo.exe"
+if not exist "%EXE%" set "EXE=%AQUI%hecho\nexo.exe"
 if not exist "%EXE%" (
-  echo No encuentro nexo.exe. Compilalo antes con: cargo build --release
+  echo No encuentro nexo.exe. Compilalo antes con: construir.cmd
   exit /b 1
 )
 if not exist "%DEST%" mkdir "%DEST%"

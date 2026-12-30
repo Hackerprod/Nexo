@@ -1,4 +1,14 @@
-// Funciones de librerías de C: qué puede cruzar la frontera y con qué forma. La tabla está en `src/foreign.rs`.
+// Funciones de librerías de C: qué puede cruzar la frontera y con qué forma.
+//
+// | Nexo                         | C                                          |
+// |------------------------------|--------------------------------------------|
+// | números, `Bool`              | el mismo tipo; con `edit`, un puntero      |
+// | struct de números            | `view`/`edit`: puntero; `move`: por valor  |
+// | `struct Nodo;`               | puntero opaco                              |
+// | `String`                     | `const char*` UTF-8 acabado en cero        |
+// | `List<número o struct>`      | puntero al primer elemento                 |
+// | `Option<puntero o String>`   | lo mismo, y `None` es NULL                 |
+// | closure                      | función y `void*`, que C devuelve al final |
 use package.ast.{AdtBody, Calls, FnDecl, Mode};
 use package.diag.Diag;
 use package.ir;

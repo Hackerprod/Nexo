@@ -1,4 +1,4 @@
-// Analizador sintáctico: el de `parse.rs`.
+// Analizador sintáctico.
 use super.ast.{AdtBody, AdtDecl, Arg, Arm, Assoc, BinOp, Block, Bound, CallBound, Calls, CapKind, Capture, Closure, Decl, Expr, ExprKind, Field, FnDecl, Generic, Ident, JsonField, Members, Mode, ModeType, Op, Param, PatKind, Pattern, Provenance, Retain, Span, Stmt, StmtKind, StorageAttr, StrPart, TestSpec, Type, TypeKind, UseItem, Variant, With, Vis};
 use super.diag;
 use super.diag.Diag;

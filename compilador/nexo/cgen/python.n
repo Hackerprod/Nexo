@@ -1,5 +1,5 @@
 // Módulo de Python: por cada función exportada, la de C que convierte los argumentos, la llama y convierte el resultado. Lo que no depende del
-// programa está en `rt/nx_python.h`. Es `src/cgen/python.rs`.
+// programa está en `rt/nx_python.h`.
 use package.ir.{IntKind, Program, TyDef};
 use package.python;
 use package.python.{Export, IsByte, Module};

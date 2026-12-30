@@ -1,5 +1,5 @@
 // `nexo check --trust`: lo que se da por bueno sin comprobar (D16 R15). Sale de lo ya comprobado, cada función con su firma y su IR, y no de buscar
-// `unsafe` en el texto: por eso nada queda oculto detrás de un genérico, una closure o un nombre reexportado. Es `src/trust.rs`.
+// `unsafe` en el texto: por eso nada queda oculto detrás de un genérico, una closure o un nombre reexportado.
 //
 // Hay tres clases de función en las que se confía:
 //

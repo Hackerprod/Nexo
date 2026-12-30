@@ -1,1 +1,0 @@
-fn Main(){let v=if (if true then 1 else true)<1 then [] else [];AssertEq(v,1);}

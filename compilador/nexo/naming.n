@@ -1,4 +1,4 @@
-// La convención de nombres: el de `naming.rs`. `nexo fmt` avisa, `--check` falla y `--fix-names` los cambia.
+// La convención de nombres. `nexo fmt` avisa, `--check` falla y `--fix-names` los cambia.
 // Solo mira declaraciones: quien usa un nombre lo escribe como esté declarado.
 use super.ast.{AdtBody, Arm, Block, Bound, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Param, PatKind, Pattern, Span, Stmt, StmtKind, StrPart, TypeKind, Vis};
 use super.lex;

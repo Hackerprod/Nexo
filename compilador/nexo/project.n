@@ -1,5 +1,5 @@
-// Proyectos y dependencias locales (F0-D13 §11): `nexo.toml` dice qué paquete es y de qué otros depende. Leer el grafo no escribe nada. Es la
-// parte de `src/package.rs` que necesita el comprobador; `nexo.lock` lo llevan las órdenes.
+// Proyectos y dependencias locales (F0-D13 §11): `nexo.toml` dice qué paquete es y de qué otros depende. Leer el grafo no escribe nada. `nexo.lock`
+// lo llevan las órdenes (`lock.n`).
 use super.ast.{Ident, Span};
 use super.diag.Diag;
 use super.lex;

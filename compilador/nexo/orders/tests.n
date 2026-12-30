@@ -1,4 +1,4 @@
-// `nexo test`: busca las pruebas, ejecuta cada una en su propio proceso y cuenta lo que pasó: `src/testing.rs`.
+// `nexo test`: busca las pruebas, ejecuta cada una en su propio proceso y cuenta lo que pasó.
 //
 // El proceso de una prueba es este mismo programa con la orden interna `test-caso`, o el ejecutable de C si el programa usa librerías de C. Así una
 // prueba que se cuelga, agota la memoria o se cierra de golpe no estropea las demás.

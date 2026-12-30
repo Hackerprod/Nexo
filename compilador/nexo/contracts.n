@@ -1,4 +1,4 @@
-// `nexo fmt --add-contracts`: escribe los contratos que faltan en lo público y en las funciones recibidas. El de `contracts.rs`.
+// `nexo fmt --add-contracts`: escribe los contratos que faltan en lo público y en las funciones recibidas.
 // Con `unrestricted` no prometen nada, así que el programa hace lo mismo.
 use super.ast.Span;
 use super.diag.Diag;

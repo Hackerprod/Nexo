@@ -1,4 +1,4 @@
-// La línea de órdenes de `nexo`: `src/main.rs`. Cada orden da el código con que acaba el programa.
+// La línea de órdenes de `nexo`. Cada orden da el código con que acaba el programa.
 pub mod files;
 pub mod format;
 pub mod tests;

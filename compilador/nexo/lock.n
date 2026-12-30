@@ -1,4 +1,4 @@
-// `nexo.lock`: qué versión de cada dependencia usa un proyecto. La segunda mitad de `src/package.rs`.
+// `nexo.lock`: qué versión de cada dependencia usa un proyecto.
 use super.ast.{Decl, Span};
 use super.diag;
 use super.diag.Diag;

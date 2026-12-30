@@ -1,5 +1,5 @@
 // `@derive(JsonEncode, JsonDecode)`: escribe el `impl` que se escribiría a mano, en Nexo. Pasa por el mismo análisis que el resto del programa, y
-// lo que falle señala al campo que lo causa: `src/derive.rs`.
+// lo que falle señala al campo que lo causa.
 use package.ast.{AdtBody, AdtDecl, Bound, Decl, Field, Ident, Mode, Span, UseItem, Vis};
 use package.check.{Builtin, Checker, Joined, ModDecl};
 use package.diag;

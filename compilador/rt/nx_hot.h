@@ -1,5 +1,5 @@
 /* Recarga en caliente de un ejecutable (F0-D17 §7, H2). Va detrás de todo lo demás, solo en el principal. Lo que se carga lo prepara
-   `nexo` (src/vivo.rs) con lo que escribe src/cgen/hot.rs.
+   `nexo` (nexo/hot/native.n) con lo que escribe nexo/cgen/hot.n.
    Sin la carpeta que dejó `nexo build` en este equipo, y de este usuario, aquí no pasa nada: ni un hilo, ni se mira otra vez. */
 static void* nx_hot_at(int i) {
   switch (i) {

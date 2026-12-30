@@ -1,5 +1,5 @@
 // De quién es cada préstamo: qué valores guardan un puntero a algo que no es suyo, dentro de lo que sea, y que ninguno dure más que lo que
-// mira. Es `src/loans.rs`: trabaja sobre la IR ya escrita. Cada local lleva la lista de lo que tiene prestado, y cada instrucción la pasa al
+// mira. Trabaja sobre la IR ya escrita. Cada local lleva la lista de lo que tiene prestado, y cada instrucción la pasa al
 // valor que hace. Así vale igual un struct, una lista, una rama o un bucle.
 use package.ast.{AdtBody, Mode, Span};
 use package.check;

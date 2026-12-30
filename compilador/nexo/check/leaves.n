@@ -1,4 +1,4 @@
-// Las funciones de la biblioteca que no están escritas en Nexo: cuáles hay, de qué clase son y por qué. Las declara `std/*.n`; `tests/confianza.rs` falla
+// Las funciones de la biblioteca que no están escritas en Nexo: cuáles hay, de qué clase son y por qué. Las declara `std/*.n`; una prueba de `trust.n` falla
 // si falta o sobra alguna.
 
 pub struct Leaf {

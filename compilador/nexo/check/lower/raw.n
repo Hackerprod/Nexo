@@ -1,4 +1,4 @@
-// Memoria sin iniciar: quién la puede tocar y a qué instrucción baja cada función de `std/mem.n`. Es `src/lower/raw.rs`.
+// Memoria sin iniciar: quién la puede tocar y a qué instrucción baja cada función de `std/mem.n`.
 use package.ast.{AdtBody, Span};
 use package.diag.Diag;
 use package.ir;

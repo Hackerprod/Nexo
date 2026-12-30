@@ -1,1 +1,0 @@
-fn Main(){var r=[];let a:I64=(if true then r else true);r=[[1]];}

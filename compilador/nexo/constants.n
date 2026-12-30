@@ -1,5 +1,5 @@
 // Constantes y valores por defecto: se calculan una vez, al compilar. Cada uno es una función sin parámetros; al terminar, su cuerpo pasa a ser el
-// resultado. Es `src/constants.rs`.
+// resultado.
 use super.ast.Span;
 use super.diag;
 use super.diag.Diag;

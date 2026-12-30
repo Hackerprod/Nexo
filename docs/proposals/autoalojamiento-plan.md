@@ -257,6 +257,18 @@ el nuevo tarda entre 1,3 y 2,9 veces menos en los 16 que se miden (envíos, 223 
 **Lo que encontraron las pruebas** en el intérprete de E5, que aún no se reparte: `math.Abs` con decimales no estaba hecho, y un
 desbordamiento al restar un número fijo decía «al sumar».
 
+### 2.12 El cambio (etapa E8, hecha)
+
+En `main` ya no hay Rust: ni el compilador, ni sus pruebas, ni el prototipo de la raíz. La última revisión con los dos es `nexo-bootstrap-r0`.
+
+- **Se construye con solo un compilador de C**, desde una semilla de 2,5 MB: 1 min 46 s en Linux, o 16 s sin optimizar.
+- **Se reproduce:** tres generaciones seguidas escriben el mismo C, y es una prueba de las de siempre.
+- **Por otro camino da lo mismo** (D17, R26): el `nexo run` de Rust ejecutó el compilador en Nexo, con el código final, y salió el mismo C, byte a byte.
+- **Las pruebas están en Nexo**, las 37 baterías y las del compilador por dentro. La que comparaba los dos compiladores sobra.
+- **Frente al de Rust**, con la medida completa: en el peor caso, el mismo tiempo en la mediana, 0,98 veces en el p95 y 1,04 la memoria.
+- **Lo que salió al pasar las pruebas:** un programa que lanza otros desde varios hilos podía fallar al arrancar uno recién escrito, porque otro proceso lo tenía
+  aún abierto para escribir. Les pasaba a todos los programas de Nexo. Corregido.
+
 ## 3. Qué le falta a Nexo
 
 Las faltas de biblioteca y la de sintaxis tienen su programa en `faltas/`. Ninguno compila hoy, salvo `copia.n`, que compila y es una trampa.
@@ -346,12 +358,12 @@ sin preguntar a Rust, y son condición de E8:
 
 | Garantía | Prueba propia |
 |---|---|
-| Recarga en caliente nativa, encendida de serie, en `nexo run` y en ejecutables | `tests/recarga.rs` |
-| Cambiar tipos con datos vivos: todo o nada (H3) | `tests/recarga/vueltas.rs`, con conversiones que fallan a medias |
-| Concurrencia y tareas en varios hilos | `tests/carreras.rs` y los programas de tareas, con el detector de carreras |
-| Contratos y promesas | `tests/contrato.rs`: programas que deben pasar y programas que deben rechazarse |
-| Mensajes de error | los del contrato, `tests/errores.rs` y los estropeados al azar |
-| Seguridad de la memoria | los programas al azar de `tests/fuzz.rs`, con los detectores de memoria |
+| Recarga en caliente nativa, encendida de serie, en `nexo run` y en ejecutables | `pruebas/recarga.n` |
+| Cambiar tipos con datos vivos: todo o nada (H3) | `pruebas/vueltas.n`, con conversiones que fallan a medias |
+| Concurrencia y tareas en varios hilos | `pruebas/carreras.n` y los programas de tareas, con el detector de carreras |
+| Contratos y promesas | `pruebas/contrato.n`: programas que deben pasar y programas que deben rechazarse |
+| Mensajes de error | los del contrato, `pruebas/errores.n` y los estropeados al azar |
+| Seguridad de la memoria | los programas al azar de `pruebas/fuzz.n`, con los detectores de memoria |
 
 ### Tres diferencias con D17
 
@@ -380,7 +392,7 @@ Una pieza es lo que cierra una sesión: código, comparación, medidas y unión 
 | **E5** Intérprete **(hecha)** | `nexo run`, tareas, hilos y red. `nexo test` y la consola pasan a E7 | 211 KB | 3 | mismas salidas y fallos, más rápido o igual que hoy |
 | **E6** Recarga en caliente **(hecha)** | Los tres niveles, en `nexo run` y en ejecutables. De E7 vinieron buscar el compilador de C, construir y la caché | 179 KB | 2 | las pruebas de recarga de hoy, sin tocarlas |
 | **E7** Órdenes **(hecha)** | `check`, `build`, `run`, `test`, `doc`, consola, módulo de Python; los costes, la confianza y `nexo.lock` | 87 KB, y lo que viene de E2 a E4 | 2 | las pruebas del ejecutable, enteras |
-| **E8** El cambio | Sale Rust y entra Nexo | | 2 | todo a la vez, en los cuatro sistemas |
+| **E8** El cambio **(hecha)** | Sale Rust y entra Nexo | | 2 | todo a la vez, en los cuatro sistemas |
 
 **Por qué P va delante de todo:** es donde está el riesgo. Lleva reglas difíciles de verdad, no la forma: funciones genéricas con cotas,
 el tipo que se deduce, `match` que lo cubre todo y préstamos que atraviesan una llamada genérica. Lo que salga bien es ya parte de E4.

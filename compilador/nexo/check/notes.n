@@ -1,5 +1,5 @@
 // Lo que el comprobador apunta, si se le pide: a qué se refiere cada nombre escrito. Un genérico se mira con sus parámetros sin resolver, que es como
-// está escrito. Es `src/notes.rs`.
+// está escrito.
 use package.ast.{Arg, Ident, Span};
 use package.check.{Checker, Item, Site};
 

@@ -2,7 +2,7 @@
 
 Qué pide el [roadmap](../docs/baseline/Nexo_ROADMAP_rev0.2.md) al núcleo del lenguaje (F1), a las herramientas (F2) y al control de la memoria (F3) (principios P, decisiones D y pruebas
 T) y qué hace hoy el compilador. El estado de cada regla sale de ejecutar los programas de `contrato/`: los válidos
-en el intérprete y como ejecutable, y los inválidos con el error y el lugar exactos. `cargo test --test contrato` falla
+en el intérprete y como ejecutable, y los inválidos con el error y el lugar exactos. `nexo test pruebas/contrato.n` falla
 si esta tabla no dice la verdad. La sintaxis es la de [F0-D15](../docs/adr/F0-D15-sintaxis-oficial.md), y los códigos, los del
 [catálogo](../docs/adr/F0-CODIGOS.md).
 
@@ -95,44 +95,44 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Qué pide el roadmap | Cómo está | Con qué se sabe, o qué falta |
 |---|---|---|
 | Ejecutables, sin optimizar y optimizados | Hecho de otra forma | `nexo build` y `--debug`, por medio de C y no de LLVM (D04). El roadmap y F0 nombran LLVM: falta que el propietario lo dé por bueno |
-| Intérprete y ejecutable dan lo mismo, con 10.000 programas al azar | Hecho | `tests/fuzz.rs`: cada programa se interpreta, se compila sin optimizar (la mitad partido en muchos `.c`) y se compila optimizado, y los tres dan lo mismo |
-| `run`, `check`, `build`, `repl`, `test`, `fmt`, `doc` | Hecho | Una batería por orden en `tests/`; `fmt` es idempotente y conserva el árbol en todo el repositorio |
+| Intérprete y ejecutable dan lo mismo, con 10.000 programas al azar | Hecho | `pruebas/fuzz.n`: cada programa se interpreta, se compila sin optimizar (la mitad partido en muchos `.c`) y se compila optimizado, y los tres dan lo mismo |
+| `run`, `check`, `build`, `repl`, `test`, `fmt`, `doc` | Hecho | Una batería por orden en `pruebas/`; `fmt` es idempotente y conserva el árbol en todo el repositorio |
 | Errores en JSON | Hecho | `check`, `test`, `doc` y `build --python` con `--json` |
-| `nexo.toml` y `nexo.lock` para paquetes locales | Hecho | `tests/paquetes.rs` |
-| Generadores (T22), consola y ejemplos de la documentación (T23) | Hecho | Filas D10 y T22 de arriba, `tests/consola.rs` y `nexo test --doc` |
-| EX01 y EX04 completos | Hecho | `tests/comparar.rs`, en los dos motores |
-| Puente mínimo con Python (T19) | Hecho | `tests/python.rs`; el perfil está debajo |
+| `nexo.toml` y `nexo.lock` para paquetes locales | Hecho | `pruebas/paquetes.n` |
+| Generadores (T22), consola y ejemplos de la documentación (T23) | Hecho | Filas D10 y T22 de arriba, `pruebas/consola.n` y `nexo test --doc` |
+| EX01 y EX04 completos | Hecho | `pruebas/comparar.n`, en los dos motores |
+| Puente mínimo con Python (T19) | Hecho | `pruebas/python.n`; el perfil está debajo |
 | `nexo lsp` y servidor incremental | Aplazado por el propietario | El servidor está en la rama `lsp`, sin unir |
 | Más puentes con otros lenguajes | Aplazado por el propietario | Python se queda en el mínimo de esta fase, y las librerías de C, como están |
 | Leer y escribir JSON derivado para structs y colecciones (T20) | Hecho | Filas de T20 de arriba |
 | Línea de órdenes con ayuda y argumentos | Hecho | Filas de `std.cli` en «Biblioteca esencial» |
-| `std.test`: aserciones, fixtures, ejemplos, negativos de compilación, aislamiento y salida estructurada (§6.7) | Hecho | `tests/pruebas.rs`: cada prueba en su proceso, con su tiempo y su memoria máximos, con su carpeta y sin red; parámetros con `test.Fixture`; archivos `// compile_fail`; `nexo test --doc` y `--json`; pruebas `async`, que lanzan tareas |
+| `std.test`: aserciones, fixtures, ejemplos, negativos de compilación, aislamiento y salida estructurada (§6.7) | Hecho | `pruebas/probar.n`: cada prueba en su proceso, con su tiempo y su memoria máximos, con su carpeta y sin red; parámetros con `test.Fixture`; archivos `// compile_fail`; `nexo test --doc` y `--json`; pruebas `async`, que lanzan tareas |
 | Registro básico en la consola | Hecho | Filas de `std.log` en «Biblioteca esencial». Desde varias tareas, en F5 |
 | Copiar solo al cambiar, con cuenta local (D09, T18 en un hilo) | Hecho, a petición | `Shared`, `PersistentList` y `PersistentMap`: filas D09 y T13. Los textos también. Una `List` tiene siempre un dueño, así que cambiarlo no reserva por sorpresa: es la salida que F3 prevé, colecciones cómodas y búferes únicos por separado |
 | Comparar con una cuenta siempre atómica (D09) | Hecho | `medidas/contador.sh`: guardar una versión y cambiar un elemento, 2,9 µs con la local y 4,5 con la atómica; soltar mil versiones, 1,5 ms y 3,4; llenar un mapa, un 20 % más; leer, igual |
-| La caché se invalida cuando debe (T09) | Hecho | Hace falta: sin ella, un cambio en 100.000 líneas tardaba 36 s en Linux, casi todo del compilador de C. `nexo build --debug` guarda cada parte con la huella de su C, del compilador y de sus opciones. `tests/escala.rs` hace quince clases de cambio, de traits, efectos, valores por defecto, tipos, lo derivado y otro paquete, y compara cada vez con `nexo run`, que no usa caché; también otras opciones y un objeto roto |
+| La caché se invalida cuando debe (T09) | Hecho | Hace falta: sin ella, un cambio en 100.000 líneas tardaba 36 s en Linux, casi todo del compilador de C. `nexo build --debug` guarda cada parte con la huella de su C, del compilador y de sus opciones. `pruebas/escala.n` hace quince clases de cambio, de traits, efectos, valores por defecto, tipos, lo derivado y otro paquete, y compara cada vez con `nexo run`, que no usa caché; también otras opciones y un objeto roto |
 | Compilación a escala (T26) | Hecho para F2 | `medidas/escala.md`: 10.000 y 100.000 líneas de un corpus sintético variado, con desglose, p95, memoria y ocho clases de cambio. Todas las puertas de §4.3 se pasan y, salvo compilar optimizado 100.000 líneas de golpe, también se llega a las metas. Queda para F6 el proyecto de verdad de ese tamaño |
 | Backend rápido de prueba (D04) | No hace falta hoy | §4.3 lo activa si una puerta no se pasa, y se pasan todas. `nexo run` no genera código |
-| Diagnósticos con causa y arreglo (T25) | Hecho, menos lo que miden personas | `tests/errores.rs` |
+| Diagnósticos con causa y arreglo (T25) | Hecho, menos lo que miden personas | `pruebas/errores.n` |
 | Plataformas de §4.2 | Hecho | Las cuatro pasan la batería entera en máquinas de verdad: «Plataformas» |
 
 De F2 falta que el propietario dé por bueno compilar por medio de C (D04), lo que él ha aplazado.
 
 ### Plataformas
 
-La batería entera es todo `tests/`, más las pruebas de `src`: los programas de `contrato/` en los dos motores, la recarga en caliente con hilos y
+La batería entera es todo `pruebas/`, más las del compilador por dentro, en `nexo/`: los programas de `contrato/` en los dos motores, la recarga en caliente con hilos y
 con cambios de tipo, las librerías de C, la red y el cifrado, Python, la caché, los programas al azar y la vigilancia de carreras. Pasada el 26 de
 diciembre de 2026 con b64cd4c2, que lleva ya lo posterior a la 0.9:
 
 | Plataforma | Dónde | Compilador de C | Qué no se aplica |
 |---|---|---|---|
 | Linux x86-64 | Contenedor con Ubuntu 24.04 | clang 18 y gcc 13 | Nada |
-| Windows x86-64 | GitHub, `windows-2025` | Visual C++ | `tests/carreras.rs`, porque Visual C++ no tiene ThreadSanitizer, y cuatro pruebas de cosas de Unix: argumentos que no son UTF-8, guardar con `nexo fmt` cuando no se puede, `.so` ya compiladas y parar con una señal |
+| Windows x86-64 | GitHub, `windows-2025` | Visual C++ | `pruebas/carreras.n`, porque Visual C++ no tiene ThreadSanitizer, y cuatro pruebas de cosas de Unix: argumentos que no son UTF-8, guardar con `nexo fmt` cuando no se puede, `.so` ya compiladas y parar con una señal |
 | Linux arm64 | GitHub, `ubuntu-24.04-arm` | clang 18 | Nada |
 | macOS arm64 | GitHub, `macos-15` | El clang de Xcode | Abrir un archivo cuyo nombre no es UTF-8: el sistema no los admite, y se prueba que lo dice. Y escribir en una consola llena, que se prueba con `/dev/full`, de Linux |
 
-- En ARM, `atomics` y cancelación (§4.2) se prueban con `tests/carreras.rs`, `recarga.rs`, `tipos.rs` y los programas de tareas; la ABI, con
-  `librerias_c.rs` y `python.rs`; el rendimiento, con los mismos topes frente a Rust que en x86-64, en `medidas/velocidad.md`.
+- En ARM, `atomics` y cancelación (§4.2) se prueban con `pruebas/carreras.n`, `recarga.n`, `tipos.n` y los programas de tareas; la ABI, con
+  `librerias_c.n` y `python.n`; el rendimiento, con los mismos topes frente a Rust que en x86-64, en `medidas/velocidad.md`.
 - HTTPS en macOS necesita el OpenSSL de Homebrew: el sistema no ofrece uno a los programas en C. Usar el cifrado propio de Apple no está decidido.
 - Fuera de la lista de §4.2, y sin probar: Windows en ARM, macOS en Intel y Linux con páginas de 64 KB, donde los trozos pequeños de memoria que
   se sueltan no se devuelven al sistema hasta acabar.
@@ -164,7 +164,7 @@ podía pasar una serie de números.
 ## Biblioteca esencial: §6.7 y T24
 
 Los módulos que el roadmap promete en la distribución, escritos en Nexo. Como en las tablas de arriba, el estado sale de
-ejecutar los programas de `contrato/` en los dos motores; `tests/cli.rs` llama además a programas de verdad con sus
+ejecutar los programas de `contrato/` en los dos motores; `pruebas/cli.n` llama además a programas de verdad con sus
 argumentos.
 
 | Regla | Qué exige | Estado | Programas |
@@ -207,7 +207,7 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 | D08, T17 y P05 | Una llamada dinámica hace lo que su trait no promete no hacer, sin mirar qué tipos hay hoy | CUMPLE | `t17_dyn_promesa` `t17_dyn_al_cerrar` `t17_dyn_funcion_incumple` `t17_dyn_sin_promesa` |
 
 Rayos X de costes (P06 y T14): `nexo check --costs` dice dónde puede reservar cada función, por qué camino y con qué
-certeza. `tests/costes.rs` ejecuta los programas del repositorio contando las reservas y comprueba, instrucción a
+certeza. `pruebas/costes.n` ejecuta los programas del repositorio contando las reservas y comprueba, instrucción a
 instrucción, que no hay ninguna donde se dijo que no, que la hay donde se dijo que siempre y que no pasan del máximo dicho.
 
 En JSON, una variante de un enum se llama siempre como en el programa: `@json` cambia solo nombres de campo, que es lo que pide
@@ -259,7 +259,7 @@ El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
 | C06 | Sin operaciones en D16 | | |
 | C07 | Enteros atómicos | Nada | `atomic.New(0)`, con `Load`, `Store`, `Cas`, `FetchAdd` y `FetchSub`; en un sitio de un bloque, `mem.AtomicLoad` y las demás, y `mem.AtomicFence` |
 | C08 `ForeignCall` | Llamar a C | Estaba, con `unsafe mod` y `@extern` | Igual |
-| C09 `SystemCall` | Llamar al sistema: archivos, reloj, red | Funciones en Rust y C | Igual |
+| C09 `SystemCall` | Llamar al sistema: archivos, reloj, red | Funciones en C | Igual |
 | C10 `Abort` | Acabar el programa | `Fail` | Igual |
 
 La lista del ejemplo frente a `List`, en milésimas de segundo, la vuelta más rápida de unas cincuenta. En Linux con clang y en el PC del
@@ -278,8 +278,8 @@ propietario con Visual Studio (`ejemplos/lista/medir.n`):
 
 Leer cuesta lo mismo. Copiar, entre un 60 y un 90 % más, porque `List` copia los números de un golpe y la propia, uno a uno. En el PC,
 además, añadir cuesta un 30 % más y quitar del final, el doble. Y en `nexo run`, añadir tarda cinco veces más, copiar diez y quitar tres,
-porque allí la de siempre es una lista de Rust y la propia se interpreta. Por eso `List` se queda en el compilador: pasarla a Nexo no daría nada
-al que programa y le costaría velocidad. Se volverá a mirar cuando el compilador esté escrito en Nexo.
+porque allí la de siempre la hace el runtime y la propia se interpreta. Eso se midió con la 0.9 y el `nexo run` de Rust. Con el compilador ya en Nexo
+toca volver a medirlo: es la pieza siguiente del plan.
 
 D16 pide que `Alloc` tome la memoria directamente del sistema, con páginas de guarda alrededor. Se queda en `malloc` a propósito: cada
 acceso ya se comprueba, así que las guardas no atraparían nada que no se vea antes, y pedir páginas enteras haría más lento y más
@@ -301,7 +301,7 @@ diferencias, las tres más estrictas:
 
 P04 y P06: dónde vive un texto es cosa del ejecutable y no cambia lo que hace el programa, así que ninguna función lo dice. Lo que sí se promete, para poder
 guardar trozos sin guardar lo grande, está en la guía («Memoria», en los textos) y lo comprueba por dentro `texts_share_what_the_guide_says`, en
-`tests/ordenes.rs`:
+`pruebas/ordenes.n`:
 
 - Un trozo de más de 23 bytes, de `SliceBytes`, `Trim`, `Split`, `Lines`, `Words` y demás, mantiene viva la memoria del texto entero.
 - Uno de 23 o menos va dentro de su valor y no mantiene nada.
@@ -356,7 +356,7 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | §6.7 y T24 | Un certificado o una clave que no valen se dicen al preparar el servidor | CUMPLE | `t24_certificados` |
 | F5 y T24 | Varias peticiones a la vez y cierre ordenado con peticiones en curso | CUMPLE | `t24_http_a_la_vez` `t24_http_cierre` |
 
-El programa oficial de EX02 tal cual, con su puerto fijo, lo prueba `tests/red.rs` cambiando solo el número, y también que se
+El programa oficial de EX02 tal cual, con su puerto fijo, lo prueba `pruebas/red.n` cambiando solo el número, y también que se
 cierre con Ctrl+C y con la señal de terminar.
 
 Medido en Linux con `medidas/http_servidor.n` y su cliente en la misma máquina, unas 80.000 peticiones por
@@ -383,7 +383,7 @@ Donde esto se aparta de D12:
 ### Las tres aplicaciones con que se cierra F5 (§7.3)
 
 Son programas enteros, no reglas sueltas, y por eso no están en la tabla. Cada una tiene en `ejemplos/validacion` la versión
-sencilla y la del cambio que pide el plan. `tests/aplicaciones.rs` las corre en los dos motores, y las tres llevan sus `nexo test`.
+sencilla y la del cambio que pide el plan. `pruebas/aplicaciones.n` las corre en los dos motores, y las tres llevan sus `nexo test`.
 
 | Aplicación | Éxito, error, sobrecarga y cierre | Cuerpo lógico único |
 |---|---|---|
@@ -414,8 +414,8 @@ ya ha comprobado y no buscando `unsafe` en el texto:
   llama y a cuáles llegan ellas; sus librerías de C, con el contrato que se les cree; y qué usa de la biblioteca que no es Nexo.
 - Con `--json`, lo mismo para otro programa: de cada función, su sitio, su firma, sus efectos, sus promesas, `reaches` y `used_by`; de cada paquete,
   su versión y la suma de su contenido.
-- Las tablas de aquí abajo son las de la biblioteca entera. Las escribe el compilador, y `cargo test --test confianza` falla si no coinciden. Se
-  vuelven a escribir con `NEXO_CONTRATO=escribir`.
+- Las tablas de aquí abajo son las de la biblioteca entera. Las escribe el compilador, y `pruebas/confianza.n` falla si no coinciden. Se
+  vuelven a escribir con `nexo interno inventario`.
 
 De lo que pide R15 no salen la evidencia ni el responsable de cada una: eso lo dice una persona. Y la base de todas, que es el compilador, el runtime y
 el compilador de C, no se cuenta función por función.
@@ -734,11 +734,10 @@ A 26 de diciembre, con la 0.9. Lo que el propietario ha descartado o aplazado se
 - `const length: I64` se escribe `length: I64`: es una diferencia elegida, en «Decisiones».
 - `unsafe fn` y los bloques `unsafe { }`: descartados por el propietario. HTTP con TLS escrito en Nexo: propuesto en §12, sin aprobar.
 
-**D17, el compilador en Nexo.** No se ha empezado: el compilador es Rust y los ejecutables salen por C.
+**D17, el compilador en Nexo.** Desde la 0.10 está escrito en Nexo y se construye a sí mismo; Rust ya no hace falta para nada. Los ejecutables salen por C.
 
 - Recarga en caliente (§7): está, con sus tres niveles; lo que se aparta, en «Recarga en caliente». El diseño de H3, cambiar tipos con datos
   vivos, aprobado: `docs/proposals/recarga-h3-datos-vivos.md`.
-- El compilador escrito en Nexo y la retirada de Rust (§§3 a 5).
 - El generador de código propio, sin LLVM ni C (§6).
 
 ## Recarga en caliente
@@ -790,7 +789,6 @@ D17 §7 (R42 a R47) en `nexo run` y en los ejecutables. Las causas, los campos y
     esté usando una función de C o una espera de fuera. Mientras lo haya, el cambio espera. También si la cuenta de un valor compartido no cuadra
     con los que se han visto.
   - Una tabla de `hash` escrita en el programa, y no con `Map`, no se rehace: quien la escribe tiene que contarlo en su `Upgrade`.
-- **Las piezas en Rust.** D17 las pide en Nexo; irán con el compilador.
 
 Lo que cuesta sin cambiar nada, medido en Linux: en `nexo run`, entre 0 y 4 % en los programas de cálculo de `ejemplos/`, y nada en lo que tarda en
 arrancar. En un ejecutable, entre nada y un 5 %, con la misma memoria y 13 KB más de archivo como poco (`medidas/velocidad.md`).
@@ -828,7 +826,7 @@ D11 §5.2 y D15 §3.3. Antes, el 23, se había aplazado. Lo que esos documentos 
 - **Los métodos de un trait** no llevan `pub`, y D13 no los nombra. Sin `with` no prometen nada, y quien los usa en genérico tampoco puede.
 - **El error dice lo que la función cumple hoy**, y no lo escribe por nadie: puede ser más de lo que se quiera mantener.
 - **En la biblioteca**, `unrestricted` queda para lo que ejecuta código de quien llama. `no_alloc` se promete en lo que solo mira o calcula, y no
-  al crear cosas: ahí puede cambiar. Una prueba comprueba que todo lo prometido es verdad, también en lo escrito en Rust y C.
+  al crear cosas: ahí puede cambiar. Una prueba comprueba que todo lo prometido es verdad, también en lo escrito en C.
 - **Una función de C** hace lo que diga su contrato. En un `unsafe mod` el compilador ya se fiaba de lo escrito.
 - **Un `Future<T>` escrito en una cota** no lleva todavía su propio contrato, `(Future<T> with { … })`: el analizador no tiene esa forma. Esperarlo
   cuenta como si pudiera hacer de todo, así que no se cree nada falso.

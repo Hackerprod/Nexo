@@ -1,4 +1,4 @@
-// `nexo fmt --fix-names`: cambia los nombres que se salen de la convención en todo el programa (F0-D14 §2.3, F0-D15 §5.2). Es `src/rename.rs`.
+// `nexo fmt --fix-names`: cambia los nombres que se salen de la convención en todo el programa (F0-D14 §2.3, F0-D15 §5.2).
 //
 // No sustituye texto: el comprobador dice qué declaración nombra cada sitio (`check/notes.n`), y las variables y los parámetros de tipo se siguen por
 // cómo está escrito. Después vuelve a comprobar el programa cambiado y exige que cada nombre se refiera a lo mismo y que el código sea igual. Si algo
@@ -1356,45 +1356,6 @@ fn KeptOf(seen: view List<Seen>) -> List<Stay> {
     edit out.SortBy(fn(x: view Stay) -> Place {
         return x.At;
     });
-    return out;
-}
-
-// Qué nombra cada sitio de un programa, en texto: para comparar con el de Rust.
-pub fn Told(root: view String) -> String with unrestricted {
-    let s = match See(root, [], NewMap(), NewMap()) {
-        Ok(move x) => {
-            value: move x;
-        },
-        Err(_) => {
-            return "no compila\n";
-        }
-    };
-    var out = "";
-    var places = s.Sites.Keys();
-    edit places.Sort();
-    for p in places {
-        let x = s.Sites.GetOr(p, Found(0, Target.Other("")));
-        let what = match x.What {
-            Target.At(q) => {
-                value: "{q.Path} {q.Start}";
-            },
-            Target.Module(m) => {
-                value: "módulo {m}";
-            },
-            Target.Other(n) => {
-                value: "otro {n}";
-            }
-        };
-        edit out.Append("{p.Path} {p.Start}-{x.End} {what}\n");
-    }
-    var wrong: List<String> = [];
-    for w in s.wrong {
-        edit wrong.Push("mal {w.at.Path} {w.at.Start} {w.odd.Want} {w.keep.Or("-")}\n");
-    }
-    edit wrong.Sort();
-    for w in wrong {
-        edit out.Append(w);
-    }
     return out;
 }
 

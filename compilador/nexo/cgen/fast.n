@@ -1,4 +1,4 @@
-// Escribe la copia rápida de un bucle, la que `loops.n` ha decidido: la segunda mitad de `src/cgen/fast.rs`. Aquí no falla nada: ante
+// Escribe la copia rápida de un bucle, la que `loops.n` ha decidido y explica. Aquí no falla nada: ante
 // cualquier duda se pasa a la otra copia, así que un programa hace lo mismo con esto que sin esto.
 use package.cgen.{Gen, IntC, IntLiteral};
 use package.cgen.flow;

@@ -1,7 +1,11 @@
-// `dyn (…)`: un valor de cualquier tipo que cumpla unas cotas. Es un enum cerrado con una variante por cada tipo que el programa convierte a él.
-// Lo que se le hace pasa por una función hecha aquí, que mira la variante. Es `src/dynamic.rs`.
+// `dyn (…)`: un valor de cualquier tipo que cumpla unas cotas (D08).
 //
-// Lo que hace una llamada así se dice sin mirar qué tipos hay: lo que el trait no promete, puede pasar.
+// Aquí el programa se conoce entero, así que no hace falta ni tabla de despacho ni memoria aparte: un `dyn` es un enum cerrado con una variante por cada tipo
+// que el programa convierte a él, y ocupa lo que el mayor. Llamar a un método, llamar a una función guardada, cerrar y mostrar pasan por una función hecha
+// aquí, que mira la variante. Se hacen al final, cuando ya no aparecen tipos nuevos, y ni el intérprete ni el C saben nada de esto.
+//
+// Lo que hace una llamada así se dice sin mirar qué tipos hay: lo que el trait no promete, puede pasar. Si no, añadir un tipo en un sitio rompería una
+// promesa en otro.
 use package.ast.{Calls, Mode, Span};
 use package.diag;
 use package.diag.Diag;

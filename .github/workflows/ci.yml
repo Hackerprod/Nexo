@@ -1,19 +1,15 @@
 name: ci
 
 # No se lanza solo, ni al subir ni en una petición de cambios: se lanza a mano desde Actions (workflow_dispatch).
-#   compilador  el compilador de `compilador/`, en cada equipo de `equipos`: se compila una vez y sus pruebas van repartidas en trabajos a la vez
-#   anterior    el de la raíz, que se queda de referencia
+# En cada equipo de `equipos` se construye el compilador desde la semilla, con solo un compilador de C, y sus pruebas van repartidas en trabajos a la vez.
 on:
   workflow_dispatch:
     inputs:
-      parte:
-        description: compilador, anterior o todo
-        default: compilador
       equipos:
         description: linux-arm, mac-arm, mac-arm-26, linux, windows
         default: linux-arm mac-arm linux windows
       pruebas:
-        description: solo estas (nombres de compilador/tests, con `_nexo` detrás para el compilador en Nexo, y `nexo` para las de src); vacío, todas
+        description: solo estas (nombres de compilador/pruebas, y `nexo` para las del compilador por dentro); vacío, todas
         default: ""
       vueltas:
         description: cuántas veces, desde la segunda con otra semilla para lo que va al azar
@@ -26,12 +22,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.parte }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}
+  group: ci-${{ github.ref }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}
   cancel-in-progress: true
 
 jobs:
   plan:
-    if: inputs.parte != 'anterior'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -47,21 +42,18 @@ jobs:
           import json, os
           maquina = {"linux-arm": "ubuntu-24.04-arm", "mac-arm": "macos-15", "mac-arm-26": "macos-26", "linux": "ubuntu-24.04", "windows": "windows-2025"}
           # Lo que más tarda, repartido.
-          grupos = ["contrato visibilidad cli paquetes documentacion guia tablas sistema", "fuzz nexo nexo_orden red librerias_c biblioteca aplicaciones", "costes comparar escala errores formato derivacion",
-                    "consola salida lineas entrada ordenes confianza bucles pruebas python compatibilidad autoalojamiento", "recarga tipos", "carreras",
-                    # Lo mismo con el compilador escrito en Nexo.
-                    "recarga_nexo tipos_nexo", "contrato_nexo comparar_nexo carreras_nexo", "fuzz_nexo red_nexo librerias_c_nexo biblioteca_nexo aplicaciones_nexo tablas_nexo bucles_nexo",
-                    "cli_nexo compatibilidad_nexo confianza_nexo consola_nexo costes_nexo derivacion_nexo documentacion_nexo entrada_nexo errores_nexo escala_nexo formato_nexo guia_nexo lineas_nexo ordenes_nexo paquetes_nexo pruebas_nexo python_nexo salida_nexo sistema_nexo visibilidad_nexo"]
-          solo = os.environ["PRUEBAS"].split()
-          if solo: grupos = [g for g in (" ".join(t for t in g.split() if t in solo) for g in grupos) if g]
+          grupos = ["contrato visibilidad cli paquetes documentacion guia tablas sistema", "fuzz nombres generaciones red librerias_c", "nexo biblioteca aplicaciones",
+                    "costes comparar escala errores formato derivacion", "consola salida lineas entrada ordenes confianza bucles probar python velocidad", "recarga", "tipos", "carreras"]
+          pedidas = os.environ["PRUEBAS"].split()
+          if pedidas: grupos = [g for g in (" ".join(t for t in g.split() if t in pedidas) for g in grupos) if g]
           equipos = [{"equipo": e, "maquina": maquina[e]} for e in os.environ["EQUIPOS"].split()]
           print("equipos=" + json.dumps(equipos))
           print("trabajos=" + json.dumps([{**e, "pruebas": g} for e in equipos for g in grupos]))
           FIN
 
-  compilar:
+  construir:
     needs: plan
-    name: compilar (${{ matrix.equipo }})
+    name: construir (${{ matrix.equipo }})
     runs-on: ${{ matrix.maquina }}
     timeout-minutes: 30
     strategy:
@@ -76,31 +68,18 @@ jobs:
       - run: git config --global core.autocrlf false
         working-directory: .
       - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.99.1 --profile minimal
-      - run: cargo test --release --no-run --locked --message-format=json > hecho.json
-      - name: Los ejecutables de prueba, por su nombre
-        run: |
-          mkdir -p hecho target/listo
-          $(command -v python3 || command -v python) -I - <<'FIN'
-          import json, shutil
-          for l in open("hecho.json", encoding="utf-8"):
-              m = json.loads(l)
-              if m["reason"] != "compiler-artifact" or not m["executable"] or not m["profile"]["test"]: continue
-              n = m["target"]["name"] + ("_orden" if "bin" in m["target"]["kind"] else "")
-              shutil.copy2(m["executable"], "target/listo/" + n + (".exe" if m["executable"].endswith(".exe") else ""))
-          FIN
-          mkdir -p target/tmp
-          tar czf hecho/pruebas.tar.gz target/listo target/tmp target/release/nexo*
-          ls -l target/listo hecho
+      - name: Desde la semilla
+        run: if [ "$RUNNER_OS" = Windows ]; then cmd //c construir.cmd; else sh construir.sh; fi
+      - run: tar czf nexo.tar.gz hecho/nexo*
       - uses: actions/upload-artifact@v4
         with:
-          name: pruebas-${{ matrix.equipo }}
-          path: compilador/hecho/pruebas.tar.gz
+          name: nexo-${{ matrix.equipo }}
+          path: compilador/nexo.tar.gz
           retention-days: 3
           compression-level: 0
 
   probar:
-    needs: [plan, compilar]
+    needs: [plan, construir]
     name: ${{ matrix.equipo }} · ${{ matrix.pruebas }}
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ${{ matrix.maquina }}
@@ -119,33 +98,23 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: pruebas-${{ matrix.equipo }}
-          path: compilador/hecho
+          name: nexo-${{ matrix.equipo }}
+          path: compilador
       - name: El cifrado, que macOS no trae
         if: startsWith(matrix.equipo, 'mac')
         run: brew list openssl@3 > /dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q openssl@3
       - name: El equipo
         run: |
-          tar xzf hecho/pruebas.tar.gz
+          tar xzf nexo.tar.gz
           uname -a; (cc --version; clang --version; openssl version; python3 --version; ulimit -a) 2>&1 || true
       - name: Pruebas
         env:
           PRUEBAS: ${{ matrix.pruebas }}
           VUELTAS: ${{ inputs.vueltas }}
-          RUST_BACKTRACE: "1"
         run: |
-          # `recarga_nexo`, `tipos_nexo` y las demás: las mismas pruebas, con el compilador escrito en Nexo en el sitio del de Rust.
           probar() {
-            case $1 in *_nexo) ;; *) "$PWD/target/listo/$1"; return ;; esac
-            local aqui sitio=target/release/nexo mal=0; aqui=$(cygpath -m "$PWD" 2>/dev/null || pwd)
-            [ ! -f "$sitio.exe" ] || sitio=$sitio.exe
-            [ -f hecho/en-nexo.exe ] || NEXO_INTERNO=1 "$PWD/$sitio" build --no-hot nexo/main.n -o hecho/en-nexo.exe || return 1
-            [ -f hecho/en-rust.exe ] || cp "$sitio" hecho/en-rust.exe
-            cp hecho/en-nexo.exe "$sitio"
-            # Adaptar programas de versiones viejas es cosa solo del de Rust.
-            NEXO_STD="$aqui/std" NEXO_RT="$aqui/rt" NEXO_MIGRA="$aqui/hecho/en-rust.exe" "$PWD/target/listo/${1%_nexo}" --skip brought_up_to_date || mal=1
-            cp hecho/en-rust.exe "$sitio"
-            return $mal
+            if [ "$1" = nexo ]; then NEXO_INTERNO=1 hecho/nexo test nexo/main.n --timeout 1800 --memory 8000
+            else hecho/nexo test "pruebas/$1.n" --timeout 1800 --memory 8000 --net; fi
           }
           mal=
           for v in $(seq "$VUELTAS"); do
@@ -159,11 +128,11 @@ jobs:
           [ -z "$mal" ] || { echo "han fallado:$mal"; exit 1; }
 
   velocidad:
-    needs: [plan, compilar]
+    needs: [plan, construir]
     if: ${{ !cancelled() && inputs.velocidad == 'si' && needs.plan.result == 'success' }}
     name: velocidad (${{ matrix.equipo }})
     runs-on: ${{ matrix.maquina }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -174,36 +143,17 @@ jobs:
         working-directory: compilador
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.99.1 --profile minimal
-      - run: cargo test --release --locked --test velocidad --no-run
-      - name: Frente a Rust, con los topes de siempre
-        run: cargo test --release --locked --test velocidad -- --nocapture
-      - name: La medida entera, también con C++
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexo-${{ matrix.equipo }}
+          path: compilador
+      - run: tar xzf nexo.tar.gz
+      # Rust solo hace falta aquí, para los programas con los que se compara.
+      - run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+      - name: Construir y comprobar programas grandes
+        run: cd pruebas && ../hecho/nexo run medir.n escala
+      - name: Frente a Rust y C++
         if: always()
         env:
           CXX: ${{ matrix.equipo == 'windows' && 'cl' || startsWith(matrix.equipo, 'mac') && 'clang++' || 'g++' }}
-        run: cargo test --release --locked --test velocidad -- --ignored --nocapture
-
-  anterior:
-    if: inputs.parte != 'compilador'
-    name: anterior (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    steps:
-      - name: Keep line endings as committed
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - name: Install the pinned toolchain with rustfmt and clippy
-        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
-      - name: Format
-        run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Tests (debug)
-        run: cargo test --locked
-      - name: Tests (release)
-        run: cargo test --locked --release
+        run: cd pruebas && ../hecho/nexo run medir.n velocidad

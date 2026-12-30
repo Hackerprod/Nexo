@@ -1,4 +1,4 @@
-// Un error de compilación: `src/diag.rs`.
+// Un error de compilación.
 use package.ir;
 use std.text;
 

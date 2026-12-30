@@ -1,4 +1,4 @@
-// Índices que se calculan con sumas y restas, a punto de salirse del entero y de la lista. Lo usa `comparar.rs`,
+// Índices que se calculan con sumas y restas, a punto de salirse del entero y de la lista. Lo usa `comparar.n`,
 // que lo ejecuta con muchos números: el ejecutable tiene que fallar en el mismo sitio y por lo mismo que `nexo run`.
 use std.cli;
 use std.parse;

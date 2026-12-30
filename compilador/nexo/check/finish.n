@@ -1,5 +1,4 @@
-// Lo que queda cuando todos los cuerpos están bajados: las funciones que faltan, los tipos como se guardan y las promesas. La segunda mitad de
-// `src/check.rs`.
+// Lo que queda cuando todos los cuerpos están bajados: las funciones que faltan, los tipos como se guardan y las promesas.
 use package.ast.{AdtBody, Span};
 use std.core.FillList;
 use package.constants.Pending;

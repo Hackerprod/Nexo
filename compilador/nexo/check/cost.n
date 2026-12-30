@@ -1,5 +1,5 @@
 // `nexo check --costs`: en qué sitios de cada función se puede reservar memoria, y qué se sabe de cada uno. Todo sale de la IR ya terminada, la
-// misma que se ejecuta: `src/cost.rs`.
+// misma que se ejecuta.
 //
 // No se mezcla lo que se sabe con lo que se supone (roadmap, P06):
 //

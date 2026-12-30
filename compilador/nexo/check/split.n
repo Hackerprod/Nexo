@@ -1,6 +1,6 @@
 // Tablas por columnas. Todo el lenguaje trata una `Table<T, layout: Soa>` como si guardara una lista de filas, igual que `Aos`: los permisos, los
 // contratos y los errores son los mismos en las dos. Este paso, el último antes de ejecutar, cambia cada `filas[i].campo` por `columna[i]`.
-// Donde hace falta un puntero a una fila entera se monta con `Gather`, que no copia ni reserva nada. Es `src/split.rs`.
+// Donde hace falta un puntero a una fila entera se monta con `Gather`, que no copia ni reserva nada.
 use package.ast.AdtBody;
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Opnd, Place, Proj, Value};

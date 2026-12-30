@@ -1,5 +1,5 @@
 // Ejemplos escritos en la documentación: los bloques ```` ```nexo ```` de un `.md` o de los comentarios de un `.n`, que `nexo test --doc`
-// ejecuta: `src/doc.rs`.
+// ejecuta.
 
 // Un ejemplo. `Source` ocupa las mismas líneas y columnas que en su archivo.
 @derive(PartialEq)

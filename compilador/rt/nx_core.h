@@ -1,6 +1,6 @@
 /* Nexo: núcleo de la biblioteca de ejecución. Se incrusta en el .c generado.
    Compila en gcc, clang y MSVC (/std:c11). Todo es `static` con prefijo nx_. */
-/* Un programa grande va en varios `.c` (src/cgen/units.rs). El estado de este archivo es de todos: lo tiene el
+/* Un programa grande va en varios `.c` (nexo/cgen/units.n). El estado de este archivo es de todos: lo tiene el
    principal, y a los demás se lo presta. Toda variable que no sea constante lleva NX_STATE. */
 #if defined(NX_UNIT)
 #define NX_STATE extern
@@ -157,7 +157,7 @@ typedef char nx_hot_obuf[65536];
 #else
 #define NX_EITHER(x) (x)
 #endif
-/* Los bucles de src/cgen/fast.rs: cuántas vueltas se hacen antes de mirar si algo se salió, y desde cuántas merece la pena. Las pruebas los
+/* Los bucles de nexo/cgen/loops.n: cuántas vueltas se hacen antes de mirar si algo se salió, y desde cuántas merece la pena. Las pruebas los
    ponen muy pequeños, para pasar por todos los casos. */
 #ifndef NX_TURNS
 #define NX_TURNS 256

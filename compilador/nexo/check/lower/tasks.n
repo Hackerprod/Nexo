@@ -1,4 +1,4 @@
-// Funciones `async`: qué guarda un `Future`, `await`, y las tareas de una región. Es `src/lower/tasks.rs`.
+// Funciones `async`: qué guarda un `Future`, `await`, y las tareas de una región.
 use package.ast.{AdtBody, Arg, Block, Expr, ExprKind, Ident, Mode, Span};
 use package.diag.Diag;
 use package.ir;

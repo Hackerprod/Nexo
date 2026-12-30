@@ -1,5 +1,5 @@
 // Cambiar un tipo con valores vivos: qué tipos cambian de un programa al siguiente, cómo se convierte un valor de cada uno, y dónde sigue cada
-// función que los usa. Es lo de `src/morph.rs`. Aquí no se toca ningún valor.
+// función que los usa. Aquí no se toca ningún valor.
 use package.ast;
 use package.ast.{AdtBody, Decl};
 use package.check;

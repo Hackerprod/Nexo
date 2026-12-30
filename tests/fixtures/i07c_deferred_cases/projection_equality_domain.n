@@ -1,1 +1,0 @@
-fn Main(){var r=[];let a1=r[0] == (r < r);r=[3];}

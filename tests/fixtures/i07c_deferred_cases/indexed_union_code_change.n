@@ -1,1 +1,0 @@
-fn Main(){let c=true;let ar=[1];var w=(if true then {return;} else {return;});w[if c then 1 else ar][w<[]]=1;}

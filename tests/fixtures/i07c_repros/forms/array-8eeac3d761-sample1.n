@@ -1,1 +1,0 @@
-fn Main(){let x=1;let r=[3];let a0=[r,r,x];}

@@ -1,5 +1,9 @@
-// `@storage`: un struct que guarda sus valores en memoria pedida a mano y aun así se copia. Sin él, un struct con un bloque no se copia. Con él,
-// quien lo escribe da dos funciones, la que lo copia y la que lo suelta, y el compilador las llama donde haría falta: `src/storage.rs`.
+// `@storage`: un struct que guarda sus valores en memoria pedida a mano y aun así se copia (D16 §2.2).
+//
+// Sin él, un struct con un bloque no se copia. Con él, quien lo escribe da dos funciones, la que lo copia y la que lo suelta, y el compilador las llama donde
+// haría falta: al escribir `let b = a`, y al acabar la vida del valor. Se copia justo cuando se copia lo que guarda. Es un contrato de confianza, así que solo
+// va en un `unsafe mod`: aquí se miran la forma del struct, las firmas y lo que hacen esas funciones; que copien de verdad lo que hay es cosa de quien las
+// escribe.
 use package.ast.{AdtBody, Ident, Mode, StorageAttr};
 use package.diag.Diag;
 use package.types;

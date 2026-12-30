@@ -1,4 +1,4 @@
-// Uso después de mover: rechaza leer una variable que por algún camino ya se entregó con `move`, entera o en parte. Es `src/own.rs`.
+// Uso después de mover: rechaza leer una variable que por algún camino ya se entregó con `move`, entera o en parte.
 use package.ast.{Span};
 use package.diag.Diag;
 use package.ir.{Func, Inst, Place, Proj, Use};

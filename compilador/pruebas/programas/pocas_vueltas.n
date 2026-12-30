@@ -1,4 +1,4 @@
-// Bucles de pocas vueltas, sabidas al compilar (src/cgen/fast.rs), solos, unos dentro de otros y con salidas por en medio.
+// Bucles de pocas vueltas, sabidas al compilar (nexo/cgen/loops.n), solos, unos dentro de otros y con salidas por en medio.
 use std.math;
 
 struct Cuerpos { x: Array<F64, length: 5>; v: Array<F64, length: 5>; m: Array<F64, length: 5>; }

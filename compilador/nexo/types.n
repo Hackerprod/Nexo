@@ -1,4 +1,4 @@
-// Tipos del comprobador, cada uno guardado una sola vez: `src/types.rs`. Donde falta un tipo va -1.
+// Tipos del comprobador, cada uno guardado una sola vez. Donde falta un tipo va -1.
 use super.ast.{Calls, Ident, Mode, With};
 use super.ir.{IntKind, Num};
 

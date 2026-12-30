@@ -1,5 +1,4 @@
-/* Funciones externas de std/ (*.n) para el ejecutable nativo. src/rt.rs tiene las
- * mismas en Rust y las dos deben dar el mismo resultado. Una externa que puede
+/* Funciones externas de std/ (*.n), para los ejecutables y para `nexo run`. Una externa que puede
  * fallar devuelve un código (0 = bien) y deja el valor en un puntero.
  * Va detrás de nx_core.h. Solo usa C11, libc y, en Windows, kernel32 y shell32. */
 #ifndef NX_STD_H

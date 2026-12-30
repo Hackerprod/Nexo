@@ -1,4 +1,4 @@
-// Generador nativo: de la IR a un único `.c` autocontenido. Es `src/cgen.rs`.
+// Generador nativo: de la IR a un único `.c` autocontenido.
 //
 // Cada función de Nexo es una función de C, cada local una variable y cada instrucción unas pocas sentencias; optimizar es trabajo del
 // compilador de C. Mover un valor vacía su origen, así que soltarlo después no hace nada y no hacen falta banderas.

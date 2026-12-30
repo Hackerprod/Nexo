@@ -1,1 +1,0 @@
-fn Main(){let p=true;let x=1;let ar=[1];let r=[3];let a=(r == r) + (if p then [ar] else ar[x]);}

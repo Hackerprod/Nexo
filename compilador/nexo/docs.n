@@ -1,5 +1,5 @@
 // `nexo doc`: lo que publica un programa, una librería o `std`, con sus firmas, sus contratos y los comentarios que lleva encima cada
-// declaración: `src/docs.rs`.
+// declaración.
 //
 // Sale del programa ya comprobado: el comprobador dice qué es cada nombre, y el texto con la forma de `nexo fmt`, cómo está escrito. No escribe
 // ningún archivo, tampoco `nexo.lock`.

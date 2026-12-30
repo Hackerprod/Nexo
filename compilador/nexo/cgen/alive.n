@@ -1,5 +1,5 @@
 // Lo que necesita un ejecutable para cambiar un tipo con valores vivos: qué hay en cada sitio donde puede estar parado el programa, cómo es cada tipo
-// antes y ahora, y por dónde sigue cada función a medias. Es `src/cgen/alive.rs`. Quien lo hace es `rt/nx_alive.h`, y qué se puede lo dice `morph.n`.
+// antes y ahora, y por dónde sigue cada función a medias. Quien lo hace es `rt/nx_alive.h`, y qué se puede lo dice `morph.n`.
 use package.cgen.{CString, Function, Gen};
 use package.cgen.flow;
 use package.cgen.change.{Follow, Named, Part};

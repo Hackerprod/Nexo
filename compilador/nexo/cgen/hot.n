@@ -1,5 +1,12 @@
-// El C de un programa que se puede cambiar en marcha, y el de cada cambio. Es `src/cgen/hot.rs`, que explica por qué se hace así; la parte
-// escrita en C está en `rt/nx_hot.h`.
+// El C de un programa que se puede cambiar en marcha (F0-D17 §7, H2), y el de cada cambio. La parte escrita en C está en `rt/nx_hot.h`.
+//
+// Solo se mira si hay algo nuevo donde el programa ya lee, escribe o espera: al entrar en una función que lo hace y al empezar la vuelta de un
+// bucle que lo hace. Al lado de eso no cuesta nada, y lo que solo calcula se compila igual que sin recarga. Cada uno de esos sitios es un
+// `nx_hot_slot`, que se llama como la función: si tiene algo, es por donde se sigue.
+//
+// Un cambio es una biblioteca con las funciones que hacen falta para sustituir a las de todos los sitios que han quedado viejos, y con todo
+// lo que esas funciones llaman: Nexo no tiene variables globales, así que tener dos copias de una función no se nota. Una función vieja sin
+// sitio propio (solo calcula) hace viejas a las que la llaman. El estado de la biblioteca de C es el del ejecutable (`NX_OF`).
 use package.cgen;
 use package.cgen.{Function, Gen};
 use package.cgen.flow;

@@ -1,5 +1,5 @@
 // `nexo fmt`: la forma de cada cosa, qué hace la orden con los archivos, y que `--fix-names` y `--add-contracts` no cambian lo que hace un programa.
-// Que no cambie ninguno del repositorio, ni descolocado al azar, lo miran las pruebas de `nexo/tests/format.n`.
+// Que no cambie ninguno del repositorio, ni descolocado al azar, lo miran las pruebas de `nexo/fmt.n`.
 use package.ayuda;
 use package.ayuda.Ended;
 use std.app;

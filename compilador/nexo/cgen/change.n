@@ -1,5 +1,5 @@
 // La biblioteca con la que cambia un ejecutable en marcha: qué funciones hacen falta, por dónde se sigue desde cada una que ha quedado vieja, y qué
-// se recuerda de lo que ya está cargado. Es la segunda mitad de `src/cgen/hot.rs`.
+// se recuerda de lo que ya está cargado.
 use package.cgen;
 use package.cgen.{CString, Function, Gen};
 use package.cgen.alive;

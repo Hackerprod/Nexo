@@ -1,4 +1,4 @@
-// Closures: capturas y cuerpo. Es `src/lower/closures.rs`.
+// Closures: capturas y cuerpo.
 use package.ast;
 use package.ast.{Calls, CapKind, Closure, Expr, ExprKind, Ident, Mode, Span, With};
 use package.diag.Diag;

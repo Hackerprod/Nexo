@@ -1,5 +1,5 @@
 // Ejecuta la IR al compilar, para las constantes y los valores por defecto: funciones sin parámetros ni efectos, con un límite de trabajo.
-// Se porta como `src/interp.rs`, pero guarda los valores de otra manera: la memoria son trozos de palabras de 64 bits, y una dirección es el
+// Se porta como `vm.n`, pero no toca la memoria de verdad: la suya son trozos de palabras de 64 bits, y una dirección es el
 // número de un trozo y un sitio en él. Un struct ocupa las palabras de sus partes; lo que crece, un trozo aparte.
 use super.ir;
 use super.ir.{Arg, At, Bin, Func, Inst, IntKind, Loc, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};

@@ -1,1 +1,0 @@
-fn Main(){let p=true;var r=[];let a=[r,[(if p then r else p)],[true]];}

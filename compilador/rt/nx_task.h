@@ -1,4 +1,4 @@
-/* ---- Tareas: el reparto, solo con números. Lo mismo que src/tasks.rs; el resto está en std/task.n ---- */
+/* ---- Tareas: el reparto, solo con números. El resto está en std/task.n ---- */
 #ifdef NX_USE_task_new
 typedef struct { nx_i64 at, id; } nx_alarm;
 /* Un `task.Run` en marcha. Si dentro se abre otro, el de fuera se queda parado hasta que acabe. */

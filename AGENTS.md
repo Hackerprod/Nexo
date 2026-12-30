@@ -6,6 +6,17 @@ personas y agentes (**agent friendly**, sin que ello sea el único criterio). Vi
 `docs/VISION.md`. Autoridad documental: `docs/baseline/` (rev 0.2, intacta) y `docs/F0_ACUERDOS.md`.
 No se crea una rev 0.3.
 
+## Hoy: el compilador está en Nexo (30 de diciembre de 2026)
+
+- **Construir:** `sh compilador/construir.sh`, o `compilador\construir.cmd`. Mientras se trabaja, con `--rapido`. Solo pide un compilador de C.
+- **Probar:** desde `compilador/`, `hecho/nexo test pruebas/pruebas.n --timeout 900 --memory 8000 --net`, y `NEXO_INTERNO=1 hecho/nexo test nexo/main.n
+  --timeout 900 --memory 8000`. En los demás sistemas, el flujo `ci` de GitHub, lanzado a mano. A `main` solo se une con todo en verde.
+- **Escribir:** `nexo/` y `std/` solo pueden usar lo que acepta la semilla. Está explicado en `compilador/ARQUITECTURA.md`, en «Construirlo».
+- **Una regla nueva o cambiada** lleva su programa en `compilador/contrato/`, el válido y el que se rechaza, y su fila en `compilador/CONTRATO.md`.
+
+Lo de abajo que habla de `cargo`, `nextest`, `scripts/` y de los cortes de F0 es del prototipo en Rust, que está en la etiqueta `nexo-bootstrap-r0`. De eso
+siguen valiendo los principios: autoridad delegada, independencia al validar, robustez sin diferir deuda y las reglas de máquina compartida.
+
 ## Roles
 
 - **Coordinador (Claude, juez):** no implementa. Lanza a los demás, relaciona veredictos,

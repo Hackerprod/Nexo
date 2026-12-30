@@ -1,4 +1,4 @@
-// Analizador léxico: el de `lex.rs`, escrito en Nexo.
+// Analizador léxico: del texto a los tokens. Un hueco de una interpolación, `{x}`, lleva dentro los suyos.
 use super.diag;
 use super.diag.Diag;
 use std.parse;

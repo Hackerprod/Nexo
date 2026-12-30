@@ -1,5 +1,23 @@
-// Un bucle que cuenta, `for i in a..<b`, se escribe dos veces: aquí se decide qué se puede quitar en la primera, y `fast.n` la escribe.
-// Es la primera mitad de `src/cgen/fast.rs`, que explica por qué se puede.
+// Un bucle que cuenta, `for i in a..<b`, se escribe dos veces. La segunda copia es la de siempre, con cada comprobación en su sitio.
+// La primera hace las mismas vueltas sin las que ya se sabe que se cumplen, y solo se entra en ella después de comprobarlo:
+//
+// * **Índices.** `xs[i*w + c]` se mueve en línea recta con `i`: si la primera vuelta y la última caen dentro de `xs`, y sus cuentas no se
+//   desbordan, las de en medio tampoco. Se mira una vez, antes de empezar.
+// * **Desbordes.** Si lo que se lee es bastante pequeño, ninguna suma se sale: `s[x-1] + 2*s[x] + s[x+1]` cabe si los tres caben en 30 bits. Se
+//   hacen `NX_TURNS` vueltas sin parar, juntando los bits de lo leído, y se mira al final. Si algo pudo salirse, se deja todo como estaba al
+//   empezar esas vueltas y se repiten en la copia de siempre, que es quien falla, en su vuelta, con su mensaje y con lo anterior ya escrito.
+//
+// * **Números prestados.** Un parámetro `edit` con un número, que dentro solo se lee, no puede cambiar mientras dura el bucle: nadie más lo
+//   tiene. La copia lo lee una vez al empezar, y desde ahí es como un local.
+//
+// * **Cuatro bytes seguidos.** Escritos uno a uno, el compilador de C no siempre los junta. Aquí se escriben de una vez, si entre el primero y
+//   el último no se lee esa lista, y si alguno sale de lo mismo que los otros: cuatro que van cada uno por su cuenta ya los junta él, y mejor.
+//
+// * **Sitio para añadir.** Un bucle que añade siempre lo mismo a una lista en cada vuelta pide todo el sitio al empezar, y añadir es escribir.
+//
+// Aquí no falla nada: ante cualquier duda se pasa a la otra copia. Por eso un programa hace lo mismo con esto que sin esto.
+//
+// Aquí se decide qué se puede quitar en la primera copia, y `fast.n` la escribe.
 use package.ir.{Arg, Bin, Func, Inst, IntKind, Num, Opnd, Place, Program, Proj, TyDef, Use, Value};
 use package.wide;
 use package.wide.Wide;

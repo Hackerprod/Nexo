@@ -1,6 +1,9 @@
-// Dónde vive el marco de cada función `async` que se llama: prepararla no reserva. Va dentro de quien la llama, en un hueco de su propio marco o de
-// su pila, si el trabajo no sale de ahí. Reserva quien se lo lleva a un sitio que no sabe cuánto mide, y quien se llama a sí mismo. Lo decide la IR,
-// una vez, y es el último dato de `MakeFuture`: `src/frames.rs`.
+// Dónde vive el marco de cada función `async` que se llama (D12 §5): prepararla no reserva.
+//
+// El marco va dentro de quien la llama, en un hueco de su propio marco o de su pila, si el trabajo no sale de ahí: se espera, se suelta o cambia de variable.
+// Reserva quien se lo lleva a un sitio que no sabe cuánto mide (devolverlo, guardarlo, `Spawn`, dárselo a otra función que lo retiene), y quien se llama a sí
+// mismo, porque un marco no cabe dentro de sí. Lo decide la IR, una vez: los contratos (`effects.n`) y el C (`cgen.n`) miran lo mismo, que es el último dato de
+// `MakeFuture`.
 use std.core.FillList;
 use package.ir;
 use package.ir.{Arg, Func, Inst, Opnd, Use};

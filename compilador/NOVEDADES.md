@@ -1,6 +1,14 @@
 # Novedades de Nexo
 
-## Siguiente versión
+## 0.10
+
+**El compilador de Nexo está escrito en Nexo.** Se construye a sí mismo con solo un compilador de C, y ya no lleva nada de Rust. El lenguaje es el mismo, y
+los ejecutables salen iguales. La última revisión con los dos compiladores tiene la etiqueta `nexo-bootstrap-r0`.
+
+- **`nexo run` va entre 1,5 y 5,3 veces más rápido** en los programas de cálculo, sin gastar más memoria, y guarda los valores igual que un ejecutable.
+- **Comprobar y construir programas grandes tarda menos**: comprobar 100.000 líneas, 0,65 s en vez de 0,96; construir tras un cambio, 1,2 en vez de 1,8.
+- **Se instala con `sh construir.sh`**, o con `construir.cmd` en Windows: unos dos minutos, y sin conexión.
+- Un programa que lanza otros desde varios hilos ya no falla de vez en cuando con «el archivo está en uso» al arrancar uno recién escrito.
 
 **Nuevo**
 

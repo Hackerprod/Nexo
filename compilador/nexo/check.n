@@ -1,4 +1,4 @@
-// Módulos, declaraciones, tipos e instancias: `src/check.rs`. Las firmas se recogen en `collect.n` y los cuerpos se bajan en `lower.n`.
+// Módulos, declaraciones, tipos e instancias. Las firmas se recogen en `collect.n` y los cuerpos se bajan en `lower.n`.
 //
 // De un trozo a otro no va una referencia al comprobador guardada en un struct, porque en Nexo no se puede: va como parámetro `edit`.
 use super.ast;

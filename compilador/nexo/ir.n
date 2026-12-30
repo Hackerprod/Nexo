@@ -1,4 +1,20 @@
-// Representación interna: la de `src/ir.rs`, que explica cada cosa.
+// Representación interna de Nexo: plana, de tres direcciones y sin nada genérico. La hace `check/lower.n`, y la leen `cgen.n` y `vm/flat.n`.
+//
+// Lo que cualquiera de los dos puede dar por cierto:
+//
+// * Todos los tipos son concretos. No queda nada por deducir.
+// * Todos los locales empiezan vacíos (en C, todo ceros). Un valor vacío se puede soltar sin efecto.
+// * Mover un valor (`Inst.Take`, `Opnd.Local` de un tipo con algo que soltar, o `Arg.Val`) deja el origen vacío. `Drop` suelta el valor y deja el lugar
+//   vacío. Por eso no hay banderas de propiedad: soltar dos veces no hace nada.
+// * `Store` escribe sobre un lugar vacío: quien la escribió ya puso el `Drop` antes.
+// * El destino de cualquier instrucción está vacío o es de un tipo sin nada que soltar.
+// * Un local `IsRef` es un puntero a un lugar vivo, y usarlo como base de un `Place` es mirar ahí. Nunca se suelta ni se mueve; el comprobador garantiza que
+//   ese lugar no se mueve mientras se usa.
+// * Los enteros que se desbordan fallan, igual que los índices fuera de rango y la división por cero. Un fallo acaba el programa con código 101.
+// * Un struct con `close` tiene limpieza propia. Quien la llama es código de la IR (`check/hooks.n`); aquí solo hace falta saber si el valor sigue ahí
+//   (`Inst.Live`).
+// * Se suelta en orden inverso al declarado: campos y datos de una variante, y los elementos de una lista, del último al primero. Solo se nota con recursos.
+// * Los saltos son índices de `Func.Code`.
 use super.ast.Mode;
 use std.math;
 
@@ -146,22 +162,44 @@ pub enum TyDef {
     Int(IntKind),
     F32,
     F64,
+    // UTF-8 inmutable. La copia puede compartir memoria.
     String,
+    // Vector dinámico con valores en línea. La copia es profunda.
     List(I64),
+    // Tantos valores seguidos, dentro del propio valor. Lo crea `MakeStruct` con todos, o con ninguno: entonces nacen vacíos.
     Array(I64, U64),
+    // Vista de elementos de otro: dónde está el primero y cuántos hay. No es dueña de nada.
     Slice(I64),
+    // `close`: tiene limpieza propia, así que hay que saber si ya se entregó.
     Struct(name: String, fields: List<Member>, close: Bool),
+    // `Option` es {None, Some(v: T)} y `Result` es {Ok(v: T), Err(v: E)}: sin trato especial. `labels`: cómo se llaman los datos de cada variante, si
+    // alguna los nombra.
     Enum(name: String, cases: List<Case>, close: Bool),
+    // Entorno de una closure: `Field(i)` es la captura i. Si es por referencia (`Ref`), la captura guarda un puntero y `Field(i)` designa
+    // directamente el lugar apuntado. La función recibe el entorno como primer parámetro (`IsRef`) y se llama con `Call` normal.
     Closure(I64, List<Cap>),
+    // Marco de un generador creado con `MakeGen`; `Next` lo reanuda.
     Gen(func: I64, item: I64),
+    // Llamada a una función `async` que todavía no ha acabado: su marco, sin decir de qué función es. Da un valor de este tipo.
     Future(I64),
+    // Un valor en memoria aparte que varios tienen y cualquiera cambia: `Lock` lo abre.
     Common(I64),
+    // Un `Common` abierto: `Field(0)` es el valor. Soltarlo lo cierra.
     Held(I64),
+    // Recurso opaco (dos I64: número y etiqueta; número 0 = vacío) con destructor por nombre.
     Resource(String),
+    // Bloque de memoria de una `region`. Soltarlo lo devuelve entero.
     Region,
+    // Lista que guarda sus elementos en una región: `Field(0)` es una lista normal (el tipo dado) que solo se puede leer, cambiar elemento a elemento
+    // o acortar. Crece con `Push` sobre el valor entero. Soltarla suelta sus elementos; la memoria la recupera la región.
     Regional(I64),
+    // Bloque de memoria con un número fijo de sitios (`std.mem`): `Index` nombra uno que tiene valor, y falla si no lo tiene. Soltarlo suelta los
+    // valores que queden.
     Raw(I64),
+    // Un valor en memoria aparte con la cuenta de cuántos lo tienen: `Field(0)` es el valor. Copiarlo solo suma uno, y nadie lo cambia sin `Unique`
+    // antes.
     Shared(I64),
+    // Puntero de una librería de C. Con `close`, soltarlo llama a esa función.
     Handle(name: String, close: Option<String>)
 }
 
@@ -233,15 +271,20 @@ impl PartialEq for Value {
 
 @derive(PartialEq)
 pub enum Opnd {
+    // Valor del local. Si su tipo tiene algo que soltar, lo mueve y lo deja vacío. Si el local es `IsRef`, lee el escalar apuntado.
     Local(I64),
     Const(Value)
 }
 
 @derive(PartialEq)
 pub enum Proj {
+    // Campo de un struct, captura de una closure, variable de un generador parado, o valor de un `Held` o de un `Common`.
     Field(I64),
+    // Comprueba límites; fuera de rango es un fallo.
     Index(Opnd),
+    // Lo mismo, cuando ya se sabe que está dentro.
     At(Opnd),
+    // Campo `1` de la variante `0`. El código ya comprobó la etiqueta.
     Payload(I64, I64)
 }
 
@@ -258,6 +301,7 @@ pub fn At(l: view I64) -> Place with no_io {
 @derive(PartialEq)
 pub enum Arg {
     Val(Opnd),
+    // Puntero al lugar; el parámetro correspondiente es `IsRef`.
     Ref(Place)
 }
 
@@ -274,12 +318,15 @@ pub enum Bin {
     Ge,
     Eq,
     Ne,
+    // Enteros que dan la vuelta en vez de fallar.
     WrapAdd,
     WrapSub,
     WrapMul,
+    // ¿Se sale el resultado? Dan Bool.
     OverAdd,
     OverSub,
     OverMul,
+    // Bit a bit, solo en enteros sin signo. En `Shl` y `Shr` el segundo es menor que los bits del tipo: ya se comprobó.
     And,
     Or,
     Xor,
@@ -290,32 +337,54 @@ pub enum Bin {
 // Lo que se hace con un bloque de memoria. El dato de `Offset` es el campo; el de `Lend` y `Return`, si es para cambiarlo.
 @derive(PartialEq, Format)
 pub enum RawOp {
+    // Uno sin sitios. No lleva lugar.
     Empty,
+    // Da sitio para tantos valores, alineado a tanto, a uno que no lo tiene. Bool: había memoria.
     Reserve,
+    // Pasa a tener tantos sitios, con los valores donde estaban. Bool: había memoria. Fallo si alguno queda fuera.
     Resize,
+    // Devuelve la memoria y lo deja vacío. Fallo si queda algún valor.
     Release,
     Capacity,
+    // De una lista: sitio para tantos valores más. Bool: lo había o se ha podido pedir; si no, queda como estaba.
     TryRoom,
+    // ¿Tiene valor el sitio? Falso si no existe.
     IsLive,
+    // Cuántos con valor hay seguidos desde el primero.
     Filled,
+    // Mete el segundo en el sitio que dice el primero. Fallo si ya tenía valor.
     Init,
+    // Saca el valor de un sitio. Fallo si no tiene.
     Take,
+    // Comprueba que desde el primero hasta el segundo, sin incluirlo, todos los sitios tienen valor. Fallo si no.
     Span,
+    // El número que le puso quien lo dio con `Mark`; si no, 0.
     Source,
     Mark,
+    // Bytes y alineación del tipo del lugar, que no se mira.
     Size,
     Align,
+    // Dónde empieza ese campo del struct del lugar, que no se mira.
     Offset(I64),
+    // Deja el bloque aparte, sin dueño, y el lugar vacío. I64: por dónde se le encuentra.
     Disown,
+    // Cuántas veces ha vuelto a tener dueño lo que hay ahí (I64). Va con el anterior: así se sabe si es el mismo bloque.
     Age,
+    // Vuelve a dar al lugar, que está vacío, el bloque de los dos anteriores. Fallo si ya no está o alguien lo mira.
     Adopt,
+    // El lugar, que está vacío, pasa a ver ese bloque sin ser suyo; `true`: para cambiarlo, y entonces nadie más lo ve. Después va `Return`, con el
+    // mismo dato.
     Lend(Bool),
     Return(Bool),
+    // Con un entero de 32 o 64 bits que pueden usar varios hilos. El lugar es el entero. Secuenciales entre sí.
     AtomLoad,
     AtomStore,
+    // Si vale el primero, pasa a valer el segundo. Da lo que valía.
     AtomCas,
+    // Suma o resta y da lo que valía. Fallo si se desborda.
     AtomAdd,
     AtomSub,
+    // No lleva lugar.
     Fence
 }
 
@@ -336,65 +405,110 @@ extend RawOp {
 @derive(PartialEq)
 pub enum Inst {
     Const(I64, Value),
+    // Copia (profunda) de un lugar. Vale para escalares.
     Copy(I64, Place),
+    // Mueve desde un lugar y lo deja vacío.
     Take(I64, Place),
+    // Escribe el valor en un lugar vacío o escalar.
     Store(Place, Opnd),
+    // El local `IsRef` pasa a apuntar al lugar.
     Ref(I64, Place),
+    // El local, de tipo List y sin nombre, pasa a ser otra vista de esa lista. No la posee: nunca se suelta, y mientras se use nadie alarga ni acorta
+    // la original.
     Peek(I64, Place),
+    // Vista de `n` elementos de una lista, un `Array` u otra vista, desde uno dado. Los límites ya se comprobaron.
     Slice(I64, Place, Opnd, Opnd),
     Drop(Place),
+    // Operandos escalares del mismo tipo (el del primero); `Lt`… dan Bool.
     Bin(I64, Bin, Opnd, Opnd, I64),
     // `true`: cambia el signo; `false`: niega.
     Un(I64, Bool, Opnd, I64),
+    // Conversión numérica de `T` origen al tipo del destino. De decimal a entero trunca. Si el resultado no cabe en un entero, fallo.
     Cast(I64, Opnd, I64),
+    // De un entero a otro quedándose con los bits bajos que quepan: no falla.
     Trunc(I64, Opnd, I64),
+    // Igualdad estructural.
     Eq(I64, Place, Place),
+    // Orden estructural: deja -1, 0 o 1 (I64). String por bytes, List lexicográfico, Struct por campos, Enum por variante y luego payload.
     Cmp(I64, Place, Place),
+    // Hash estructural (U64); la fórmula está en `ARQUITECTURA.md`.
     Hash(I64, Place),
+    // Texto de un valor.
     Format(I64, Place),
+    // Concatena String en orden, sin moverlos.
     Concat(I64, List<Place>),
     MakeStruct(I64, List<Opnd>),
     MakeEnum(I64, I64, List<Opnd>),
     MakeList(I64, List<Opnd>),
     MakeClosure(I64, List<Arg>),
     MakeGen(I64, List<Arg>),
+    // El local `IsRef` pasa a apuntar a un struct montado con esos campos, que siguen siendo de quien eran: no se suelta. Vale hasta la próxima vez
+    // que se ejecute.
     Gather(I64, List<Place>),
+    // El local `IsRef` pasa a apuntar a un enum montado con esa variante, cuyo único dato sigue siendo de quien era: solo se lee, y no se suelta.
+    // Vale hasta la próxima vez que se ejecute.
     Wrap(I64, I64, Place),
+    // Devuelve a su sitio los campos que montó `Gather`, con los cambios.
     Scatter(List<Place>, I64),
     // El último: en qué hueco de quien la llama va, o -1.
     MakeFuture(I64, I64, List<Arg>, I64),
+    // Avanza un futuro hasta que se pare o acabe. El destino, Bool, dice si se paró.
     Poll(I64, Place),
+    // Saca el resultado de un futuro que acabó y libera su marco.
     Finish(I64, Place),
+    // Guarda un futuro (el segundo) en la tarea con ese número, o lo vuelve a sacar.
     Keep(Opnd, Opnd),
     Fetch(I64, Opnd),
     // De `Runs`: la función `async` cuyo cuerpo se ejecuta aquí, o -1 si no se sabe; si hay que esperarla; y qué efectos puede tener si no se
     // sabe. No hace nada: es para los contratos.
     Runs(I64, Bool, U64),
+    // Abre un `Common`: el destino es un `Held`, que no cuenta como otro que lo tiene. Fallo si ya estaba abierto aquí.
     Lock(I64, Place),
+    // Deja de tener un `Common`. Bool: era el último, y entonces sigue en su sitio para soltarlo.
     Last(I64, Place),
+    // ¿El lugar tiene un valor? Falso solo si se movió o se soltó. En un tipo sin `close` puede decir que sí aunque esté vacío, y entonces sus partes
+    // también lo están.
     Live(I64, Place),
+    // Función de una librería de C: índice en `Program::foreign`. Solo en nativo.
     CallC(I64, I64, List<Arg>),
+    // Abre una región de esos bytes (I64). Fallo si es negativo.
     OpenRegion(I64, Opnd),
+    // Lista vacía en la región.
     MakeRegional(I64, Place),
+    // Bytes libres de una región, como I64.
     Left(I64, Place),
+    // Una operación con un bloque de memoria.
     Raw(I64, RawOp, Option<Place>, List<Opnd>),
+    // Etiqueta de variante, como I64.
     Tag(I64, Place),
     Call(I64, I64, List<Arg>),
+    // El local `IsRef` pasa a apuntar a la lista de esa constante, que no cambia ni se suelta.
     Static(I64, I64),
+    // Función de biblioteca implementada fuera de Nexo (`@extern`).
     CallExt(I64, String, List<Arg>),
+    // Reanuda un generador: el destino es Option<item>.
     Next(I64, Place),
     Len(I64, Place),
+    // En una lista de una región falla si no queda sitio.
     Push(Place, Opnd),
+    // Añade al final de la lista (el primero) una copia de cada elemento de la vista (el segundo), de una vez.
     Extend(Place, Place),
+    // Busca sitio en su región para tantos elementos más (I64): dice si lo hay.
     Room(I64, Place, Opnd),
+    // ¿Lo tiene solo este? Bool.
     Alone(I64, Place),
+    // Deja un `Shared` sin nadie más: si lo tienen otros, pasa a ser una copia propia.
     Unique(Place),
+    // Option<elemento>.
     Pop(I64, Place),
+    // Escribe `Format` del valor y un salto de línea en la salida.
     Print(Place),
     Jump(I64),
     Br(Opnd, I64, I64),
     Ret(Opnd),
+    // Solo en generadores. Al reanudar se sigue en la instrucción siguiente.
     Yield(Opnd),
+    // Fallo explícito con un mensaje String (Fail, AssertEq…).
     Fault(Opnd)
 }
 

@@ -1,4 +1,4 @@
-// Enteros de 128 bits con signo, para las cuentas que tienen que ver si algo se sale de 64: los `i128` que usa `src/cgen/fast.rs`.
+// Enteros de 128 bits con signo, para las cuentas que tienen que ver si algo se sale de 64 (`cgen/loops.n`).
 use super.ir.Num;
 
 // El signo aparte; el cero no lleva signo.

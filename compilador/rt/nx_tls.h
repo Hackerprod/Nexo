@@ -1,4 +1,4 @@
-/* Cifrado TLS para las conexiones de nx_net.h. src/tls.rs hace lo mismo en Rust.
+/* Cifrado TLS para las conexiones de nx_net.h.
  * Lo pone el sistema: OpenSSL en Linux y Schannel en Windows. Se carga la primera vez que hace falta: un programa que
  * no abre conexiones cifradas no lo toca, y al construirlo no hace falta tener nada instalado.
  * Aquí no se envía ni se recibe. Lo cifrado que llega entra con `nx_tls_feed` y lo que hay que enviar queda en `out`. */

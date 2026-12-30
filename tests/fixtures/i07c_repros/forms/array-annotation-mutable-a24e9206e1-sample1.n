@@ -1,1 +1,0 @@
-fn Main(){let x=1;var r=[];let a0:I64=[r,x];r=[3];}

@@ -4,11 +4,11 @@ Lo que tarda Nexo con programas de 10.000 y 100.000 líneas, y las puertas que p
 tarda un par de minutos y escribe estas tablas:
 
 ```
-cargo test --release --test escala measure -- --ignored --nocapture
+cd pruebas && nexo run medir.n escala
 ```
 
-Con `NEXO_MEDIDA=completa` hace lo que pide el plan, cien cambios de cada clase y diez compilaciones limpias, y tarda más de
-una hora. El programa es **sintético**: lo escribe `tests/escala/corpus.rs`, con módulos distintos entre sí, tipos con código
+Con `completa` detrás hace lo que pide el plan, cien cambios de cada clase y diez compilaciones limpias, y tarda más de
+una hora. El programa es **sintético**: lo escribe `pruebas/escala/corpus.n`, con módulos distintos entre sí, tipos con código
 derivado, traits y genéricos, préstamos, closures, generadores y errores, y todo lo que declara se ejecuta. Mide capacidad; no
 dice cómo es el día a día con un programa de verdad de ese tamaño, que el plan pide para F6.
 
@@ -93,7 +93,7 @@ se comparan segundo a segundo.
   el 76 % desde cero y el 34 % tras un cambio.
 - Memoria con 100.000 líneas: 191 MB al comprobar, 238 MB al construir y 773 MB el compilador de C al optimizar.
 - Al medir salió un fallo de la 0.9.0, ya corregido: escribir el C con la recarga encendida crecía con el cuadrado del programa. Con 100.000
-  líneas, construir tras cambiar una función tardaba 12,41 s, y desde cero, 20,06. `tests/escala.rs` lo vigila.
+  líneas, construir tras cambiar una función tardaba 12,41 s, y desde cero, 20,06. `pruebas/escala.n` lo vigila.
 
 ## Windows, en el PC del propietario
 

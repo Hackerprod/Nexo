@@ -1,5 +1,13 @@
-// Un programa grande en varios `.c`, para compilarlos a la vez y volver a compilar solo los que cambian. Es `src/cgen/units.rs`, que explica
-// el porqué de cada nombre: el texto de cada uno es la clave de lo ya compilado, así que no puede cambiar porque cambie otra cosa.
+// Un programa grande en varios `.c`, para compilarlos a la vez y volver a compilar solo los que cambian.
+//
+// Cada función va al del archivo en que está escrita, y una de la biblioteca, al de quien la usa primero. Uno más,
+// el principal, lleva la biblioteca de C y el arranque. Lo que escribe `cgen.n` es lo mismo que en un solo `.c`; aquí
+// se reparte: a cada uno se le copia lo que nombra y no es una función (tipos, textos, ayudas de un tipo), y de las
+// funciones de los demás solo la declaración.
+//
+// El texto de cada uno es la clave de lo ya compilado (`cache.n`), así que no puede cambiar porque cambie otra cosa
+// del programa. Los números que `cgen.n` pone en los nombres sí cambian: las funciones se llaman aquí por su archivo
+// y su nombre, y lo demás, por el orden en que sale.
 use package.cgen;
 use package.cgen.{Mangle, Pieces};
 use package.cgen.hot;

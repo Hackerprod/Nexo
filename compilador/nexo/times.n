@@ -1,5 +1,5 @@
 // `--times`: cuánto tarda cada parte de una compilación, y la memoria que llegó a usar. Cada momento cuenta en una sola parte, la última que se
-// abrió; al cerrarla sigue la de antes. Es `src/times.rs`.
+// abrió; al cerrarla sigue la de antes.
 use std.raw;
 
 pub const Begin: I64 = comptime 0;

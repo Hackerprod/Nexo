@@ -1,5 +1,5 @@
 /* Conexiones TCP para el ejecutable nativo: lo que solo sabe hacer el sistema, y el cifrado. Nada de esto espera, salvo buscar un
- * nombre y las dos esperas. Los plazos, las líneas y lo demás, en std/net.n. src/net.rs hace lo mismo en Rust.
+ * nombre y las dos esperas. Los plazos, las líneas y lo demás, en std/net.n.
  * Va detrás de nx_std.h y solo entra en los programas que usan std.net o std.http. */
 #if defined(NX_USE_drop_RawSocket) && !defined(NX_NET_H)
 #define NX_NET_H

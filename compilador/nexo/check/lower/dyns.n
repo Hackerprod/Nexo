@@ -1,4 +1,4 @@
-// Convertir un valor a `dyn`, prestarlo como tal, y llamar a lo que lleva. Es `src/lower/dynamic.rs`.
+// Convertir un valor a `dyn`, prestarlo como tal, y llamar a lo que lleva.
 use package.ast.Span;
 use package.diag.Diag;
 use package.ir;

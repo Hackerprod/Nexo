@@ -43,8 +43,8 @@ Historial: 15/29 en `main@7736e61`; 16/29 en `f5-b4-l08@d24a394`; 17/29 tras res
 ## Programas del roadmap en sintaxis oficial
 
 La tabla mide el prototipo de la raíz. El compilador de `compilador/` los ejecuta todos y los
-comprueba en `compilador/tests/comparar.rs`, junto con su `.in`, su `.out` y la carpeta `datos`; EX02, que es un
-servidor, en `compilador/tests/red.rs`.
+comprueba en `compilador/pruebas/comparar.n`, junto con su `.in`, su `.out` y la carpeta `datos`; EX02, que es un
+servidor, en `compilador/pruebas/red.n`.
 
 - EX01 y EX04 están en la sintaxis de F0-D15 y usan `std.cli`, `std.fs`, `std.parse` y `std.console`.
 - EX03 usa un `Array` en lugar de `Table`: la tabla de almacenamiento intercambiable es de una fase posterior.

@@ -1,4 +1,4 @@
-// La forma única de escribir un programa: el de `fmt.rs`.
+// La forma única de escribir un programa.
 //
 // No imprime el árbol: recorre los tokens del texto con las marcas que deja el analizador (`parse.Mark`), así que nombres,
 // literales, paréntesis y comentarios son los escritos. Solo elige los espacios, pone o quita `;` y `,` donde no cambian nada, y

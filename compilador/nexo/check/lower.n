@@ -1,4 +1,4 @@
-// Comprobación de tipos y bajada de un cuerpo a IR, en una sola pasada: `src/lower.rs` y lo que cuelga de él. El tipo de cada expresión se
+// Comprobación de tipos y bajada de un cuerpo a IR, en una sola pasada. El tipo de cada expresión se
 // deduce en el momento, con ayuda del tipo esperado; si no basta, se pide. Donde no hay tipo esperado va -1.
 use package.ast;
 use package.ast.{AdtBody, Arg, Arm, BinOp, Block, Calls, CapKind, Closure, Expr, ExprKind, Ident, Mode, PatKind, Pattern, Span, Stmt, StmtKind, StrPart, Type, TypeKind};

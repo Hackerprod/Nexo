@@ -17,7 +17,6 @@ mod fmt;
 mod hot;
 mod internal;
 mod ir;
-mod ir_write;
 mod lex;
 mod load;
 mod lock;

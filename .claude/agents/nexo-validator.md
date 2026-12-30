@@ -15,7 +15,7 @@ idea central: un lenguaje que toma lo mejor de los demás y es agent friendly.
 Flujo A (ADR de diseño): comprueba que decide de verdad, que es coherente con P01-P09,
 D01-D10 y con los otros ADR, que los casos PASS/FAIL son concretos con códigos de
 diagnóstico, y que no contradice la base sin declararlo como modificación semántica.
-Flujo B (implementación): ejecuta scripts/validate.sh y los arneses, busca desvíos del ADR
+Flujo B (implementación): ejecuta las pruebas como dice «Hoy» en AGENTS.md, busca desvíos del ADR
 y de la base, casos adversos, fallos que pasan por sintaxis accidental, defectos de
 robustez. Cada defecto con repro mínima.
 

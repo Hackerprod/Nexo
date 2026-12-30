@@ -3,7 +3,7 @@
 //   nexo build ../ejemplos/calculo.n -o calculo && ./calculo 20 --tiempos
 // 24 dic 2026, gcc 13 en Linux, Nexo y C: cuerpos 12 y 12 ms; matrices 218 y 222 ms; primos 12 y 7 ms.
 // Con clang, matrices 169 y 250. Nexo comprueba cada índice y cada desbordamiento. Antes tardaba 545: lo caro no era mirar el
-// límite, sino comprobar aparte la suma de `i * n + j`, que ahora se mira junto con él (`postponed`, en cgen.rs).
+// límite, sino comprobar aparte la suma de `i * n + j`, que ahora se mira junto con él (`Postponed`, en nexo/cgen/flow.n).
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>

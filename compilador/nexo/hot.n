@@ -1,8 +1,13 @@
-// Recarga en caliente: qué cambios caben en un programa en marcha, cómo se une el programa nuevo al que corre, y por dónde sigue una función que
-// ya tiene otra. Es lo de `src/hot.rs`, que lo explica entero; `hot/morph.n` es `src/morph.rs`, los tipos que cambian.
+// Recarga en caliente: el código de un programa cambia sin pararlo (F0-D17 §7). Es una propiedad del lenguaje: está puesta siempre, y solo cuesta algo cuando
+// hay un cambio. Aquí se dice qué cambios caben en un programa en marcha, se une el nuevo al que corre y se decide por dónde sigue una función que ya tiene
+// otra. Los tipos que cambian están en `hot/morph.n`.
+//
+// Un hilo mira los archivos (`hot/watch.n`). Cuando cambian, compila el programa entero, dice si el cambio cabe y une la IR nueva a la vieja. Cada tipo y cada
+// función conservan su número, así que los valores vivos siguen valiendo sin tocarlos. Una función cambiada recibe un número nuevo y la de antes se queda en
+// el suyo: quien esté a medias la acaba, y quien llame, llama a la nueva. Al empezar la vuelta de un bucle de una función que ya tiene otra, se sigue en el
+// mismo bucle de la nueva, con sus variables.
 pub mod morph;
 pub mod native;
-pub mod tell;
 pub mod watch;
 use package.diag.Quote;
 use super.ast;

@@ -1,4 +1,4 @@
-"""Lo que se le pide al puente mínimo (T19): lo ejecuta tests/python.rs con cada Python que hay."""
+"""Lo que se le pide al puente mínimo (T19): lo ejecuta pruebas/python.n con cada Python que hay."""
 import contextlib, inspect, io, math, sys, threading
 
 import cruce as c

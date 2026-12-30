@@ -1,5 +1,5 @@
 // Lo que un tipo decide por sí mismo: cómo se cierra, se compara, se ordena, se resume y se muestra. Donde un valor lleva dentro un tipo así,
-// la operación del lenguaje se cambia por una llamada a una función hecha aquí, en IR: `src/hooks.rs`.
+// la operación del lenguaje se cambia por una llamada a una función hecha aquí, en IR.
 use package.ast.{AdtBody, Mode};
 use std.core.FillList;
 use package.ir;

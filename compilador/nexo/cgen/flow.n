@@ -403,7 +403,12 @@ pub fn Gathered(f: view Func) -> List<I64> with no_io {
 }
 
 // `F(xs[a..<b])` donde se espera una lista: `F` solo la mira, así que no hace falta copiar el trozo. Se le da una cabecera de lista que
-// apunta a los elementos de `xs` y que nadie suelta. Se hace solo si nada puede notarlo: `src/cgen/lent.rs` dice por qué.
+// apunta a los elementos de `xs` y que nadie suelta.
+//
+// La copia se quita solo si nada puede notarlo: la lista no se usa en ningún otro sitio, entre hacerla y llamar no pasa nada que toque `xs`, la llamada no
+// recibe otra cosa por la que llegar a `xs` para cambiarlo, y lo que da no puede llevar nada prestado. `nexo run` sigue copiando, y los costes cuentan la
+// copia: ninguna promesa depende de esto.
+//
 // `plan`: si el programa se puede cambiar, en una llamada que tarda cada uno tiene que tener lo suyo.
 pub fn Lent(p: view Program, f: view Func, targets: view List<I64>, plan: view Option<Shared<hot.Plan>>) -> List<I64> with no_io {
     var found: List<I64> = [];
@@ -429,7 +434,9 @@ pub struct Straight {
     pub From: Place;
 }
 
-// `Par(z, z)`: el valor se copia aparte y de ahí a su campo. Si es grande y es de números, va derecho. `src/cgen/lent.rs`, `onward`, dice cuándo.
+// `Par(z, z)`: el valor se copia aparte y de ahí a su campo. Si es grande y es de números, va derecho: el C no siempre quita la copia
+// de en medio. Es un local sin nombre que se copia de otro propio y que se usa una vez, justo detrás: entre medias solo hay otras copias, que no lo cambian. Y
+// lo que se llena no es de donde sale.
 pub fn Onward(p: view Program, f: view Func, targets: view List<I64>) -> List<Straight> with no_io {
     var found: List<Straight> = [];
     if f.Item >= 0 {
@@ -753,7 +760,10 @@ fn Open(plan: view Option<Shared<hot.Plan>>, g: view I64) -> Bool {
 }
 
 // De cada función, qué parámetros de texto no cambia ni ella ni nadie a quien se los pase: así se mira una sola vez dónde están sus letras.
-// Es `src/cgen/texts.rs`.
+// Si no, cada `ByteAt` de un bucle vuelve a preguntar si el texto va dentro de su valor.
+//
+// Vale también para uno `edit` que la función solo lee. No se hace donde la función puede parar a mitad para cambiar el programa (`cgen/hot.n`): mientras, el
+// texto puede pasar a otro sitio. Ni si se lo pasa a una que puede cambiar ella sola: la siguiente podría escribir en él.
 pub fn SteadyTexts(p: view Program, plan: view Option<Shared<hot.Plan>>) -> List<List<Bool>> with no_io {
     var out: List<List<Bool>> = [];
     for f in p.Funcs {
@@ -856,7 +866,9 @@ struct Way {
     to: I64;
 }
 
-// Lecturas `s.ByteAt(i)` que ya se sabe que caen dentro. `src/cgen/texts.rs`, `sure`, dice por qué.
+// Lecturas `s.ByteAt(i)` que ya se sabe que caen dentro, porque para llegar a ellas hay que pasar por `i < s.ByteLen()` y desde ahí `i` no ha cambiado. El
+// compilador de C no siempre lo ve, y vuelve a mirar en cada letra lo que acaba de mirar. `i` es un local que nunca es negativo: empieza en cero o más, y solo
+// crece. Cualquier duda deja la lectura como estaba.
 pub fn Sure(p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, texts: view List<I64>) -> List<Letter> with no_io {
     var found: List<Letter> = [];
     if texts.IsEmpty() {
