@@ -25,7 +25,7 @@ set "NEXO_STD=%CD%\std"
 set "NEXO_RT=%CD%\rt"
 echo 1 de 3: la semilla
 powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $de=[IO.File]::OpenRead((Resolve-Path 'semilla\nexo.c.gz')); $a=[IO.File]::Create((Join-Path (Get-Location) 'hecho\semilla.c')); (New-Object IO.Compression.GZipStream($de,[IO.Compression.CompressionMode]::Decompress)).CopyTo($a); $a.Close()" || exit /b 1
-cl /nologo /std:c11 /utf-8 /TC /w /MT /Od /Fohecho\semilla.obj hecho\semilla.c /Fehecho\semilla.exe ws2_32.lib || exit /b 1
+cl /nologo /std:c11 /utf-8 /w /MT /Od /Fohecho\semilla.obj hecho\semilla.c /Fehecho\semilla.exe /link ws2_32.lib || exit /b 1
 echo 2 de 3: el de este codigo
 hecho\semilla.exe build --debug --no-hot nexo\main.n -o hecho\etapa.exe || exit /b 1
 echo 3 de 3: otra vez, con el mismo
