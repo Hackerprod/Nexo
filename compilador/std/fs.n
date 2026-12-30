@@ -56,6 +56,8 @@ fn Open(path: view String, mode: view I64) -> Result<RawFile, I64> {
     var code = 0;
     if mode != 3 and Kind(path) == 2 { return Err(Note(path, -9204)); }
     let file = RawOpen(RawBytes(path), mode, edit code);
+    // Windows dice que no hay permiso si lo que ya está es una carpeta.
+    if mode == 3 and code == -9202 and Kind(path) > 0 { code = -9203; }
     if code != 0 { return Err(Note(path, code)); }
     return Ok(move file);
 }
