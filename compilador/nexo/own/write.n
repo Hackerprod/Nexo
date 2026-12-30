@@ -4299,7 +4299,7 @@ extend Gen {
     // Una función del C, con esos datos enteros. Lo que dé queda en rax.
     fn Run(self: edit, p: view Program, name: view String, all: view List<Datum>) {
         edit self.Given(p, all);
-        if name == "nx_sb_done" or name == "nx_str_concat" or name == "nx_str_copy" {
+        if name == "nx_sb_done" or name == "nx_str_concat" or name == "nx_str_copy" or name == "nx_str_i64" or name == "nx_str_u64" {
             edit self.a.Hidden();
         }
         edit self.Reaches(name);
@@ -4513,6 +4513,15 @@ extend Gen {
                     let m = edit self.Place(p, q);
                     edit self.Run(p, "nx_str_copy", [Datum.To(self.Slot(d)), Datum.To(m)]);
                     return;
+                }
+                match p.Types[e] {
+                    TyDef.Int(_) => {
+                        // Un número cabe siempre en un texto sin pedir memoria.
+                        edit self.Whole(p, q, e, accumulator);
+                        edit self.Run(p, if IsBig(p, e) then "nx_str_u64" else "nx_str_i64", [Datum.To(self.Slot(d)), Datum.Reg(accumulator)]);
+                        return;
+                    },
+                    _ => {}
                 }
                 let b = Near(asm.Rbp, edit self.Room(16));
                 edit self.a.StoreK(8, b, 0);
