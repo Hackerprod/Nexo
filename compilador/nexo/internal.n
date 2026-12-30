@@ -134,7 +134,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                     for x in o.Skipped.Entries() {
                         Print("  {x.Key}: {x.Value}");
                     }
-                    let c = cgen.GenerateRest(q, runtime.Core(), runtime.Rest(), o.Site, o.Asked);
+                    let c = cgen.GenerateRest(q, runtime.Core(), runtime.Rest(), runtime.Own(), o.Site, o.Asked);
                     return if (fs.WriteBytes("{rest[1]}.o", bytes)).IsOk() and (fs.WriteText("{rest[1]}.c", c)).IsOk() then 0 else 1;
                 },
                 Err(_) => {

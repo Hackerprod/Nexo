@@ -37,8 +37,8 @@ pub fn Write(o: view Out) -> List<U8> with no_io {
     for i in 0..<o.Names.Len() {
         let at = if i < o.Starts.Len() then o.Starts[i] else -1;
         Put(edit symbols, Name(edit names, o.Names[i]), 4);
-        // Global; una función, si está aquí.
-        Put(edit symbols, if at >= 0 then 18 else 16, 1);
+        // Global; una función, si está aquí; de cada hilo, si es -2.
+        Put(edit symbols, if at >= 0 then 18 else if at == -2 then 22 else 16, 1);
         Put(edit symbols, 0, 1);
         Put(edit symbols, if at >= 0 then 1 else 0, 2);
         Put(edit symbols, if at >= 0 then at else 0, 8);

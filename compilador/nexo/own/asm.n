@@ -28,7 +28,7 @@ pub enum Rm {
     At(Mem)
 }
 
-// Una dirección que se sabe al enlazar: dónde va, cuál de `Symbols`, y cuánto más allá. `Kind`: 2, desde aquí (PC32); 4, llamada (PLT32); 1, entera
+// Una dirección que se sabe al enlazar: dónde va, cuál de `Symbols`, y cuánto más allá. `Kind`: 2, desde aquí (PC32); 4, llamada (PLT32); 23, desde lo de cada hilo (TPOFF32); 1, entera
 // (64).
 pub struct Reloc {
     pub At: I64;
@@ -124,6 +124,15 @@ extend Asm {
         if size == 2 {
             edit self.B(102);
         }
+        match rm {
+            Rm.At(m) => {
+                // Una variable de cada hilo: desde fs.
+                if m.Symbol >= 0 and m.Base < 0 {
+                    edit self.B(100);
+                }
+            },
+            _ => {}
+        }
         if prefix != 0 {
             edit self.B(prefix);
         }
@@ -167,6 +176,13 @@ extend Asm {
                 edit self.B(192 + g + r % 8);
             },
             Rm.At(m) => {
+                if m.Symbol >= 0 and m.Base < 0 {
+                    edit self.B(g + 4);
+                    edit self.B(37);
+                    edit self.Relocs.Push(Reloc(self.Code.Len(), m.Symbol, 23, m.Disp));
+                    edit self.D(0);
+                    return;
+                }
                 if m.Symbol >= 0 {
                     edit self.B(g + 5);
                     edit self.Relocs.Push(Reloc(self.Code.Len(), m.Symbol, 2, m.Disp - 4 - after));
@@ -360,6 +376,20 @@ extend Asm {
     }
     pub fn Ret(self: edit) with no_io {
         edit self.B(195);
+    }
+    // Copia rcx bytes de rsi a rdi.
+    pub fn RepeatMove(self: edit) with no_io {
+        edit self.B(243);
+        edit self.B(164);
+    }
+    // Escribe al, rcx veces, desde rdi.
+    pub fn RepeatStore(self: edit) with no_io {
+        edit self.B(243);
+        edit self.B(170);
+    }
+    // Trunca hacia cero.
+    pub fn FToInt(self: edit, to: view I64, source: view I64) with no_io {
+        edit self.Do(242, 3884, 8, to, Rm.Reg(source));
     }
     pub fn Never(self: edit) with no_io {
         edit self.B(15);

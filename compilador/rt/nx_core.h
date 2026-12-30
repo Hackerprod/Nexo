@@ -4,7 +4,7 @@
    principal, y a los demás se lo presta. Toda variable que no sea constante lleva NX_STATE. */
 #if defined(NX_UNIT)
 #define NX_STATE extern
-#elif defined(NX_UNITS)
+#elif defined(NX_UNITS) || defined(NX_OUTSIDE) /* lo segundo: lo mira el código de nexo/own */
 #define NX_STATE
 #else
 #define NX_STATE static

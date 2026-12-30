@@ -81,8 +81,8 @@ fn Blocks(code: view List<Inst>, live: view List<Bool>) -> List<Block> {
     return out;
 }
 
-// `wanted`: de qué locales interesa. `calls`: dónde hay llamadas.
-pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<Bool>) -> List<Life> with no_io {
+// `wanted`: de qué locales interesa. `calls`: dónde hay llamadas: 1, después de leer lo suyo; 2, antes de acabar de leerlo.
+pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>) -> List<Life> with no_io {
     let n = f.Code.Len();
     let count = f.Locals.Len();
     let width = count / bits + 1;
@@ -121,7 +121,7 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
                     if not Has(d, l) {
                         Put(edit u, l);
                     }
-                    Wider(edit out[l], i * 2);
+                    Wider(edit out[l], if calls[i] == 2 then i * 2 + 2 else i * 2);
                 }
             }
             if dst >= 0 and wanted[dst] {
@@ -170,7 +170,7 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
     // Cuántas llamadas hay hasta cada sitio.
     var before = [0];
     for i in 0..<n {
-        edit before.Push(before[i] + (if calls[i] then 1 else 0));
+        edit before.Push(before[i] + (if calls[i] > 0 then 1 else 0));
     }
     for l in 0..<count {
         if out[l].To >= 0 {
