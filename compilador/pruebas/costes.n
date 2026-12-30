@@ -173,6 +173,15 @@ fn TestUnValorGrandeVaDerechoASuCampo() {
     test.Check(body.Contains(".f0=l0;") and body.Contains(".f1=l0;") and not body.Contains("l1=l0"), body);
 }
 
+// Sacar un valor grande de un resultado y devolverlo en otro igual es devolver el primero; en otro distinto, una copia (issue 87).
+fn TestUnResultadoSePasaDerecho() {
+    let code = CodeOf("pasar_un_resultado");
+    let same = BodyOf(code, "_Pasa(nx_i64 l0)");
+    test.Check(same.Contains("return l1;") and Count(same, "l1.u.v0.f0") == 0, same);
+    let other = BodyOf(code, "_AOtro(nx_i64 l0)");
+    test.Check(Count(other, "=l1.u.v0.f0;") == 1 and Count(other, ".u.v0.f0=l1.u.v0.f0;") == 1, other);
+}
+
 fn Count(s: view String, part: view String) -> I64 {
     return s.Split(part).Len() - 1;
 }

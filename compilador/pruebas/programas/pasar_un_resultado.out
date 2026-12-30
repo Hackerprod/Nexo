@@ -1,0 +1,25 @@
+[dato número 3, que no cabe dentrodato número 3, que no cabe dentro] 3 3
+cierra de 3
+[dato número 3, que no cabe dentrodato número 3, que no cabe dentro] 3 3
+[dato número 3, que no cabe dentrodato número 3, que no cabe dentro, más] -1 3
+1 3
+true
+error -3
+cierra de -3
+error -3
+error -3
+no: -3
+false
+err 4 [dato número 4, que no cabe dentrodato número 4, que no cabe dentro]
+ok 5 [dato número 5, que no cabe dentrodato número 5, que no cabe dentro]
+8 7
+7 [dato número 7, que no cabe dentrodato número 7, que no cabe dentro]
+abierto 0 0
+cierra abierto 0
+abierto 1 1
+cierra abierto 1
+abierto 2 2
+cierra abierto 2
+error 3
+0 [dato número 0, que no cabe dentrodato número 0, que no cabe dentro]
+1 [dato número 1, que no cabe dentrodato número 1, que no cabe dentro]
