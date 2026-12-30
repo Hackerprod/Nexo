@@ -1,0 +1,603 @@
+// Por dónde se pasa. Un resultado que se hace en un sitio y se mira en otro (`Ok(x)`, y luego `?`) deja un salto del que ya se sabe el destino: se va
+// allí de una vez, copiando lo poco que haya en medio. Y lo que está vacío se llegue por donde se llegue no hay que soltarlo.
+use package.hot;
+use package.ir.{Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Use, Value};
+use package.wide;
+use std.core;
+
+// Cuántas instrucciones se copian como mucho para ahorrarse un salto.
+const span: I64 = comptime 12;
+
+struct Known {
+    local: I64;
+    value_: Value;
+}
+
+// `local` dice si `left` vale `right`. Con `same` a falso, si no lo vale.
+struct Test {
+    local: I64;
+    left: I64;
+    right: Value;
+    same: Bool;
+}
+
+struct Env {
+    known: List<Known>;
+    tests: List<Test>;
+}
+
+struct Path {
+    code: List<Inst>;
+    locs: List<Loc>;
+    to: I64;
+    // ¿Se ha pasado por algún salto de los que dependen de algo?
+    won: Bool;
+}
+
+fn OfInt(v: view Value) -> Bool {
+    return match v {
+        Value.Int(_) or Value.Bool(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+extend Env {
+    fn Get(self: view, o: view Opnd) -> Option<Value> {
+        match o {
+            Opnd.Const(v) => {
+                return if OfInt(v) then Some(v) else None;
+            },
+            Opnd.Local(l) => {
+                for k in self.known {
+                    if k.local == l {
+                        return Some(k.value_);
+                    }
+                }
+                return None;
+            }
+        }
+    }
+    fn Lose(self: edit, l: view I64) {
+        for i in 0..<self.known.Len() {
+            if self.known[i].local == l {
+                Drop(edit self.known.RemoveAt(i));
+                break;
+            }
+        }
+        var i = 0;
+        while i < self.tests.Len() {
+            if self.tests[i].local == l or self.tests[i].left == l {
+                Drop(edit self.tests.RemoveAt(i));
+            } else {
+                i += 1;
+            }
+        }
+    }
+    fn Set(self: edit, l: view I64, v: view Value) {
+        edit self.Lose(l);
+        edit self.known.Push(Known(l, v));
+    }
+    // Lo que se sabe después de la instrucción.
+    fn After(self: edit, x: view Inst, plain: view List<Bool>) {
+        let d = x.Dst();
+        if d < 0 {
+            return;
+        }
+        if not plain[d] {
+            return;
+        }
+        let v = self.Result(x, plain);
+        match x {
+            Inst.Bin(_, op, Opnd.Local(a), o, _) => {
+                if op == Bin.Eq or op == Bin.Ne {
+                    match self.Get(o) {
+                        Some(k) => {
+                            edit self.Lose(d);
+                            if a != d and plain[a] {
+                                edit self.tests.Push(Test(d, a, k, op == Bin.Eq));
+                            }
+                        },
+                        None => {
+                            edit self.Lose(d);
+                        }
+                    }
+                } else {
+                    edit self.Lose(d);
+                }
+            },
+            _ => {
+                edit self.Lose(d);
+            }
+        }
+        match v {
+            Some(k) => {
+                edit self.known.Push(Known(d, k));
+            },
+            None => {}
+        }
+    }
+    // Lo que da, si ya se sabe.
+    fn Result(self: view, x: view Inst, plain: view List<Bool>) -> Option<Value> {
+        match x {
+            Inst.Const(_, v) => {
+                return self.Get(Opnd.Const(v));
+            },
+            Inst.Store(_, o) => {
+                return self.Get(o);
+            },
+            Inst.Copy(_, q) => {
+                if q.Proj.IsEmpty() and plain[q.Base] {
+                    return self.Get(Opnd.Local(q.Base));
+                }
+            },
+            Inst.Un(_, false, o, _) => {
+                match self.Get(o) {
+                    Some(v) => {
+                        return match v {
+                            Value.Bool(b) => {
+                                value: Some(Value.Bool(not b));
+                            },
+                            _ => {
+                                value: None;
+                            }
+                        };
+                    },
+                    None => {}
+                }
+            },
+            Inst.Bin(_, op, a, b, _) => {
+                let u = self.Get(a);
+                let v = self.Get(b);
+                match u {
+                    Some(m) => {
+                        match v {
+                            Some(n) => {
+                                return Compared(op, m, n);
+                            },
+                            None => {}
+                        }
+                    },
+                    None => {}
+                }
+            },
+            _ => {}
+        }
+        return None;
+    }
+    // Lo que se sabe al ir por ese lado.
+    fn Took(self: edit, l: view I64, yes: view Bool, plain: view List<Bool>) {
+        if not plain[l] {
+            return;
+        }
+        var found: List<Test> = [];
+        for t in self.tests {
+            if t.local == l and t.same == yes {
+                edit found.Push(t);
+            }
+        }
+        for t in found {
+            if self.Get(Opnd.Local(t.left)).IsNone() {
+                edit self.known.Push(Known(t.left, t.right));
+            }
+        }
+        if self.Get(Opnd.Local(l)).IsNone() {
+            edit self.known.Push(Known(l, Value.Bool(yes)));
+        }
+    }
+}
+
+fn Compared(op: view Bin, a: view Value, b: view Value) -> Option<Value> {
+    match a {
+        Value.Int(m) => {
+            match b {
+                Value.Int(n) => {
+                    let x = wide.FromNum(m);
+                    let y = wide.FromNum(n);
+                    return match op {
+                        Bin.Eq => {
+                            value: Some(Value.Bool(x == y));
+                        },
+                        Bin.Ne => {
+                            value: Some(Value.Bool(x != y));
+                        },
+                        Bin.Lt => {
+                            value: Some(Value.Bool(x.Less(y)));
+                        },
+                        Bin.Le => {
+                            value: Some(Value.Bool(not y.Less(x)));
+                        },
+                        Bin.Gt => {
+                            value: Some(Value.Bool(y.Less(x)));
+                        },
+                        Bin.Ge => {
+                            value: Some(Value.Bool(not x.Less(y)));
+                        },
+                        _ => {
+                            value: None;
+                        }
+                    };
+                },
+                _ => {}
+            }
+        },
+        _ => {}
+    }
+    return None;
+}
+
+// Lo que se puede escribir dos veces.
+fn Twice(x: view Inst) -> Bool {
+    return match x {
+        Inst.Const(_, _) or Inst.Copy(_, _) or Inst.Take(_, _) or Inst.Store(_, _) or Inst.Drop(_) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Trunc(_, _, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Ref(_, _) or Inst.MakeStruct(_, _) or Inst.MakeEnum(_, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Desde `at`, sabiendo eso, por dónde se acaba yendo.
+fn Walk(code: view List<Inst>, locs: view List<Loc>, heads: view List<Bool>, plain: view List<Bool>, at: view I64, start: view Env) -> Path {
+    var env = start;
+    var out = Path([], [], at, false);
+    var seen: List<Inst> = [];
+    var where_: List<Loc> = [];
+    var i = at;
+    for _ in 0..<40 {
+        // Entrar en un bucle por la mitad lo estropearía.
+        if i >= code.Len() or heads[i] {
+            break;
+        }
+        match code[i] {
+            Inst.Jump(t) => {
+                i = t;
+                if seen.IsEmpty() or out.won and seen.Len() == out.code.Len() {
+                    out.to = i;
+                }
+            },
+            Inst.Br(o, a, b) => {
+                let v = match env.Get(o) {
+                    Some(v) => {
+                        value: v;
+                    },
+                    None => {
+                        break;
+                    }
+                };
+                i = if v == Value.Bool(true) then a else b;
+                out.won = true;
+                out.to = i;
+                for k in out.code.Len()..<seen.Len() {
+                    edit out.code.Push(seen[k]);
+                    edit out.locs.Push(where_[k]);
+                }
+            },
+            _ => {
+                if seen.Len() >= span or not Twice(code[i]) {
+                    break;
+                }
+                edit seen.Push(code[i]);
+                edit where_.Push(locs[i]);
+                edit env.After(code[i], plain);
+                i += 1;
+            }
+        }
+    }
+    return out;
+}
+
+fn Trivial(p: view Path, at: view I64) -> Bool {
+    return p.to == at and p.code.IsEmpty();
+}
+
+// Da el código nuevo si ha cambiado algo.
+pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>, targets: view List<I64>, plain: view List<Bool>, most: view I64) -> Option<Route> with no_io {
+    let n = code.Len();
+    var heads = core.FillList(false, n + 1);
+    for i in 0..<n {
+        if live[i] {
+            for t in hot.Nexts(code[i], i) {
+                if t <= i {
+                    heads[t] = true;
+                }
+            }
+        }
+    }
+    var out = Route([], []);
+    var starts: List<I64> = [];
+    // Los saltos que se escriben van a instrucciones de antes; los que van a un trozo nuevo, a `n + 1 + ` cuál.
+    var extra: List<I64> = [];
+    var did = false;
+    var env = Env([], []);
+    for i in 0..<n {
+        edit starts.Push(out.Code.Len());
+        if not live[i] {
+            continue;
+        }
+        if targets[i] > 0 {
+            env = Env([], []);
+        }
+        let room = out.Code.Len() + (n - i) < most;
+        match code[i] {
+            Inst.Jump(t) => {
+                if room and t > i {
+                    let p = Walk(code, locs, heads, plain, t, env);
+                    if not Trivial(p, t) {
+                        did = true;
+                        edit out.Append(p);
+                        continue;
+                    }
+                }
+                edit out.Add(code[i], locs[i]);
+            },
+            Inst.Br(o, a, b) => {
+                match env.Get(o) {
+                    Some(v) => {
+                        did = true;
+                        edit out.Add(Inst.Jump(if v == Value.Bool(true) then a else b), locs[i]);
+                        continue;
+                    },
+                    None => {}
+                }
+                let l = match o {
+                    Opnd.Local(l) => {
+                        value: l;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                var to = [a, b];
+                var pieces: List<Path> = [];
+                if l >= 0 and room {
+                    for k in 0..<2 {
+                        if to[k] <= i {
+                            continue;
+                        }
+                        var e = env;
+                        edit e.Took(l, k == 0, plain);
+                        let p = Walk(code, locs, heads, plain, to[k], e);
+                        if Trivial(p, to[k]) {
+                            continue;
+                        }
+                        did = true;
+                        if p.code.IsEmpty() {
+                            to[k] = p.to;
+                        } else {
+                            to[k] = n + 1 + extra.Len();
+                            edit extra.Push(pieces.Len());
+                            edit pieces.Push(p);
+                        }
+                    }
+                }
+                edit out.Add(Inst.Br(o, to[0], to[1]), locs[i]);
+                for k in 0..<pieces.Len() {
+                    extra[extra.Len() - pieces.Len() + k] = out.Code.Len();
+                    edit out.Append(pieces[k]);
+                }
+            },
+            _ => {
+                // Lo que ya se sabe cuánto vale.
+                let d = code[i].Dst();
+                var new: Option<Value> = None;
+                if d >= 0 and plain[d] {
+                    match code[i] {
+                        Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) => {
+                            new = env.Result(code[i], plain);
+                        },
+                        _ => {}
+                    }
+                }
+                edit env.After(code[i], plain);
+                match new {
+                    Some(v) => {
+                        did = true;
+                        edit out.Add(Inst.Const(d, v), locs[i]);
+                    },
+                    None => {
+                        edit out.Add(code[i], locs[i]);
+                    }
+                }
+            }
+        }
+    }
+    if not did {
+        return None;
+    }
+    edit starts.Push(out.Code.Len());
+    for i in 0..<out.Code.Len() {
+        let new = match out.Code[i] {
+            Inst.Jump(t) => {
+                value: Inst.Jump(if t > n then extra[t - n - 1] else starts[t]);
+            },
+            Inst.Br(o, a, b) => {
+                value: Inst.Br(o, if a > n then extra[a - n - 1] else starts[a], if b > n then extra[b - n - 1] else starts[b]);
+            },
+            _ => {
+                value: out.Code[i];
+            }
+        };
+        out.Code[i] = new;
+    }
+    return Some(out);
+}
+
+pub struct Route {
+    pub Code: List<Inst>;
+    pub Locs: List<Loc>;
+}
+
+extend Route {
+    fn Add(self: edit, x: view Inst, at: view Loc) {
+        edit self.Code.Push(x);
+        edit self.Locs.Push(at);
+    }
+    fn Append(self: edit, p: view Path) {
+        edit self.Code.Append(p.code);
+        edit self.Locs.Append(p.locs);
+        edit self.Add(Inst.Jump(p.to), if p.locs.IsEmpty() then self.Last() else p.locs[p.locs.Len() - 1]);
+    }
+    fn Last(self: view) -> Loc {
+        return if self.Locs.IsEmpty() then Loc(0, 0, 0) else self.Locs[self.Locs.Len() - 1];
+    }
+}
+
+// ---- Lo que está vacío ----
+
+struct Block {
+    from: I64;
+    to: I64;
+    // Los que pueden tener algo al entrar, a 64 por palabra.
+    full: List<U64>;
+    reached: Bool;
+}
+
+fn Put(s: edit List<U64>, l: view I64, on: view Bool) {
+    let bit = U64(1).ShiftLeft(l % 64);
+    s[l / 64] = if on then s[l / 64].BitOr(bit) else s[l / 64].BitAnd(bit.BitNot());
+}
+
+fn Has(s: view List<U64>, l: view I64) -> Bool {
+    return s[l / 64].ShiftRight(l % 64).BitAnd(1) == 1;
+}
+
+// Qué instrucciones sueltan algo que está vacío se llegue por donde se llegue: sobran.
+pub fn Empties(p: view Program, code: view List<Inst>, locals: view List<Local>, params: view I64, live: view List<Bool>, targets: view List<I64>) -> List<I64> with no_io {
+    let n = code.Len();
+    var out: List<I64> = [];
+    var owns: List<Bool> = [];
+    var any = false;
+    for l in locals {
+        edit owns.Push(not l.IsRef and p.NeedsDrop(l.Type));
+    }
+    for i in 0..<n {
+        match code[i] {
+            Inst.Drop(q) => {
+                any = any or live[i] and q.Proj.IsEmpty() and owns[q.Base];
+            },
+            _ => {}
+        }
+    }
+    if not any {
+        return out;
+    }
+    var blocks: List<Block> = [];
+    var of: List<I64> = [];
+    var ends = true;
+    for i in 0..<n {
+        if ends or targets[i] > 0 {
+            edit blocks.Push(Block(i, i, core.FillList(0, (locals.Len() + 63) / 64), false));
+        }
+        blocks[blocks.Len() - 1].to = i;
+        edit of.Push(blocks.Len() - 1);
+        ends = match code[i] {
+            Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) => {
+                value: true;
+            },
+            _ => {
+                value: not live[i];
+            }
+        };
+    }
+    blocks[0].reached = true;
+    for l in 0..<params {
+        if owns[l] {
+            Put(edit blocks[0].full, l, true);
+        }
+    }
+    var again = true;
+    while again {
+        again = false;
+        for b in 0..<blocks.Len() {
+            if not blocks[b].reached {
+                continue;
+            }
+            var now = blocks[b].full;
+            for i in blocks[b].from..=blocks[b].to {
+                Fills(code[i], owns, edit now);
+            }
+            for t in hot.Nexts(code[blocks[b].to], blocks[b].to) {
+                if t >= n {
+                    continue;
+                }
+                let s = of[t];
+                var new = not blocks[s].reached;
+                for w in 0..<now.Len() {
+                    let u = blocks[s].full[w].BitOr(now[w]);
+                    if u != blocks[s].full[w] {
+                        blocks[s].full[w] = u;
+                        new = true;
+                    }
+                }
+                blocks[s].reached = true;
+                again = again or new;
+            }
+        }
+    }
+    for b in blocks {
+        if not b.reached {
+            continue;
+        }
+        var now = b.full;
+        for i in b.from..=b.to {
+            match code[i] {
+                Inst.Drop(q) => {
+                    if q.Proj.IsEmpty() and owns[q.Base] and not Has(now, q.Base) {
+                        edit out.Push(i);
+                    }
+                },
+                _ => {}
+            }
+            Fills(code[i], owns, edit now);
+        }
+    }
+    return out;
+}
+
+// Qué queda lleno y qué vacío después de una instrucción. Ante la duda, lleno.
+fn Fills(x: view Inst, owns: view List<Bool>, now: edit List<U64>) {
+    var gone: List<I64> = [];
+    match x {
+        Inst.Drop(q) or Inst.Take(_, q) => {
+            if q.Proj.IsEmpty() and owns[q.Base] {
+                Put(edit now, q.Base, false);
+            }
+        },
+        _ => {
+            var uses: List<Use> = [];
+            x.Places(edit uses);
+            for u in uses {
+                if owns[u.At.Base] and (u.Write or Names(x)) {
+                    Put(edit now, u.At.Base, true);
+                }
+            }
+            x.Moves(edit gone);
+            for l in gone {
+                if owns[l] {
+                    Put(edit now, l, false);
+                }
+            }
+        }
+    }
+    let d = x.Dst();
+    if d >= 0 and owns[d] {
+        Put(edit now, d, true);
+    }
+}
+
+// ¿Puede quedarse con el lugar, o cambiarlo?
+fn Names(x: view Inst) -> Bool {
+    return match x {
+        Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Tag(_, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Veil(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Live(_, _) => {
+            value: false;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}

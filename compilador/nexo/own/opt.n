@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Proj, TyDef, Use, Value};
-use package.own.quick;
+use package.own.{paths, quick};
 use package.vm.inline;
 use std.core;
 
@@ -39,6 +39,8 @@ pub fn Better(p: move Program) -> Program with no_io {
 }
 
 struct Work {
+    // Hasta cuántas instrucciones puede tener.
+    most: I64;
     code: List<Inst>;
     locs: List<Loc>;
     locals: List<Local>;
@@ -66,7 +68,7 @@ struct Block {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()));
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()));
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -111,7 +113,12 @@ extend Work {
             edit self.Compact();
             edit self.Look(p);
             edit self.Needs();
-            did = edit self.Thread() or did;
+            did = edit self.Follow() or did;
+            edit self.Look(p);
+            for i in paths.Empties(p, self.code, self.locals, self.params, self.live, self.targets) {
+                self.gone[i] = true;
+                did = true;
+            }
             edit self.Compact();
             edit self.Look(p);
             edit self.Needs();
@@ -405,126 +412,19 @@ extend Work {
         return Has(self.After(b), l);
     }
 
-    // Un salto que lleva a otro del que ya se sabe por dónde va: se va allí de una vez.
-    fn Thread(self: edit) -> Bool {
-        var did = false;
-        for i in 0..<self.code.Len() {
-            let x = self.code[i];
-            match x {
-                Inst.Br(Opnd.Local(l), a, b) => {
-                    if self.plain[l] {
-                        let y = self.Through(a, [Known(l, true)]);
-                        let n = self.Through(b, [Known(l, false)]);
-                        if y != a or n != b {
-                            self.code[i] = Inst.Br(Opnd.Local(l), y, n);
-                            did = true;
-                        }
-                    }
-                },
-                Inst.Br(Opnd.Const(v), a, b) => {
-                    self.code[i] = Inst.Jump(if Truth(v) then a else b);
-                    did = true;
-                },
-                Inst.Jump(a) => {
-                    let to = self.Through(a, self.Before(i));
-                    if to != a {
-                        self.code[i] = Inst.Jump(to);
-                        did = true;
-                    }
-                },
-                _ => {}
+    // Los saltos de los que ya se sabe a dónde van.
+    fn Follow(self: edit) -> Bool {
+        match paths.Follow(self.code, self.locs, self.live, self.targets, self.plain, self.most) {
+            Some(r) => {
+                self.code = r.Code;
+                self.locs = r.Locs;
+                self.gone = core.FillList(false, self.code.Len());
+                return true;
+            },
+            None => {
+                return false;
             }
         }
-        return did;
-    }
-    // Los que se acaban de poner a verdadero o falso antes de `i`, en su bloque.
-    fn Before(self: view, i: view I64) -> List<Known> {
-        var out: List<Known> = [];
-        var k = i - 1;
-        while k >= self.blocks[self.of[i]].from {
-            match BoolAt(self.code[k]) {
-                Some(b) => {
-                    if self.plain[b.local] and not Knows(out, b.local) {
-                        edit out.Push(b);
-                    }
-                },
-                None => {
-                    break;
-                }
-            }
-            k -= 1;
-        }
-        return out;
-    }
-    // Desde `at`, sabiendo eso, hasta dónde se llega sin hacer nada que se note.
-    fn Through(self: view, at: view I64, known: view List<Known>) -> I64 {
-        var env = known;
-        // Los que se escriben por el camino.
-        var made: List<I64> = [];
-        var best = at;
-        var i = at;
-        for _ in 0..<12 {
-            if i >= self.code.Len() {
-                break;
-            }
-            match self.code[i] {
-                Inst.Jump(t) => {
-                    i = t;
-                },
-                Inst.Br(Opnd.Local(l), a, b) => {
-                    match ValueOf(env, l) {
-                        Some(v) => {
-                            i = if v then a else b;
-                        },
-                        None => {
-                            return best;
-                        }
-                    }
-                },
-                _ => {
-                    var next: Option<Known> = BoolAt(self.code[i]);
-                    match CopyAt(self.code[i]) {
-                        Some(c) => {
-                            match ValueOf(env, c.from) {
-                                Some(v) => {
-                                    next = Some(Known(c.to, v));
-                                },
-                                None => {}
-                            }
-                        },
-                        None => {}
-                    }
-                    match next {
-                        Some(k) => {
-                            if not self.plain[k.local] {
-                                return best;
-                            }
-                            for e in 0..<env.Len() {
-                                if env[e].local == k.local {
-                                    Drop(edit env.RemoveAt(e));
-                                    break;
-                                }
-                            }
-                            edit env.Push(k);
-                            edit made.Push(k.local);
-                            i += 1;
-                        },
-                        None => {
-                            return best;
-                        }
-                    }
-                    continue;
-                }
-            }
-            var free = true;
-            for l in made {
-                free = free and not self.NeededAt(i, l);
-            }
-            if free {
-                best = i;
-            }
-        }
-        return best;
     }
 
     // Lo que se calcula y nadie lee, si calcularlo no puede fallar.
@@ -678,52 +578,6 @@ fn Small(x: view Inst) -> Option<Value> {
         None => {}
     }
     return None;
-}
-
-struct Known {
-    local: I64;
-    value_: Bool;
-}
-
-fn BoolAt(x: view Inst) -> Option<Known> {
-    match Given(x) {
-        Some(v) => {
-            return match v {
-                Value.Bool(b) => {
-                    value: Some(Known(x.Dst(), b));
-                },
-                _ => {
-                    value: None;
-                }
-            };
-        },
-        None => {}
-    }
-    return None;
-}
-
-fn Truth(v: view Value) -> Bool {
-    return match v {
-        Value.Bool(b) => {
-            value: b;
-        },
-        _ => {
-            value: false;
-        }
-    };
-}
-
-fn ValueOf(env: view List<Known>, l: view I64) -> Option<Bool> {
-    for k in env {
-        if k.local == l {
-            return Some(k.value_);
-        }
-    }
-    return None;
-}
-
-fn Knows(env: view List<Known>, l: view I64) -> Bool {
-    return ValueOf(env, l).IsSome();
 }
 
 // ¿Se puede quitar, si nadie lee lo que da? No falla, y no cambia nada más.
