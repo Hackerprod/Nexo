@@ -43,6 +43,53 @@ pub fn Doomed(code: view List<Inst>, live: view List<Bool>) -> List<Bool> with n
     return out;
 }
 
+// Los bucles en los que solo se entra por arriba, los que empiezan antes, antes, y los de fuera antes que los de dentro.
+pub fn Rings(code: view List<Inst>, live: view List<Bool>, often: view List<I64>) -> List<alloc.Stay> with no_io {
+    let n = code.Len();
+    var ends = core.FillList(-1, n + 1);
+    var none = true;
+    for i in 0..<n {
+        if live[i] and often[i] > 0 {
+            for to in Jumps(code[i]) {
+                if to <= i and ends[to] < i {
+                    ends[to] = i;
+                    none = false;
+                }
+            }
+        }
+    }
+    if none {
+        return [];
+    }
+    // Desde dónde se llega a cada sitio saltando: lo primero y lo último.
+    var first = core.FillList(n, n + 1);
+    var last = core.FillList(-1, n + 1);
+    for i in 0..<n {
+        if live[i] {
+            for to in Jumps(code[i]) {
+                if first[to] > i {
+                    first[to] = i;
+                }
+                last[to] = i;
+            }
+        }
+    }
+    var out: List<alloc.Stay> = [];
+    for h in 0..<n {
+        if ends[h] < 0 {
+            continue;
+        }
+        var clean = true;
+        for k in h + 1..=ends[h] {
+            clean = clean and (last[k] < 0 or first[k] >= h and last[k] <= ends[h]);
+        }
+        if clean {
+            edit out.Push(alloc.Stay(h, ends[h]));
+        }
+    }
+    return out;
+}
+
 // Cuántas veces se pasa por cada instrucción, más o menos: 1024, las de siempre; en un bucle, ocho veces más; en un camino de dos, la mitad. Lo
 // apartado para fallar, 0.
 pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>) -> List<I64> with no_io {

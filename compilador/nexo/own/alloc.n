@@ -324,6 +324,22 @@ pub struct Friend {
     pub Gain: I64;
 }
 
+// Un local que solo tiene registro mientras dura un bucle, donde nadie lo cambia: se lee al entrar, y su sitio sigue valiendo.
+pub struct Spot {
+    pub Local: I64;
+    pub From: I64;
+    pub To: I64;
+    pub First: I64;
+    pub Second: I64;
+}
+
+// Un uso de un local: dónde, cuántas veces y si lo cambia.
+struct Site {
+    at: I64;
+    often: I64;
+    fills: Bool;
+}
+
 // Los que van juntos.
 struct Group {
     all: List<I64>;
@@ -332,10 +348,11 @@ struct Group {
 }
 
 // De cada local, su registro, o -1. Eligen primero los que más lo aprovechan: los que más se usan para lo que lo ocupan. `kinds`: 1, uno; 2, uno de
-// decimales; 3, dos, y el segundo se da en `Second`. `free`: los que se pueden usar; `kept`: los que respeta una llamada.
-pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64>, friends: view List<Friend>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> Given with no_io {
+// decimales; 3, dos, y el segundo se da en `Second`. `free`: los que se pueden usar; `kept`: los que respeta una llamada. `rings`: los bucles, los de
+// fuera antes: a quien no le llega registro para siempre se le busca para alguno.
+pub fn Give(f: view Func, rings: view List<Stay>, calls: view List<I64>, often: view List<I64>, needs: view List<Need>, kinds: view List<I64>, weight: view List<I64>, friends: view List<Friend>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> Given with no_io {
     let n = needs.Len();
-    var out = Given(core.FillList(-1, n), core.FillList(-1, n));
+    var out = Given(core.FillList(-1, n), core.FillList(-1, n), []);
     var groups: List<Group> = [];
     var of = core.FillList(-1, n);
     for l in 0..<n {
@@ -374,9 +391,28 @@ pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64
     edit left.SortBy(fn(g: view I64) -> I64 {
         return -(groups[g].weight * 1024 / (groups[g].need.Long() + 8));
     });
+    var sites: List<List<Site>> = [];
+    if not rings.IsEmpty() {
+        sites = Sites(f, often, kinds);
+    }
+    // Cuántas llamadas hay hasta cada sitio.
+    var hard = [0];
+    var soft = [0];
+    if not rings.IsEmpty() {
+        for i in 0..<f.Code.Len() {
+            edit hard.Push(hard[i] + (if calls[i] == 2 then 1 else 0));
+            edit soft.Push(soft[i] + (if calls[i] == 1 then often[i] else 0));
+        }
+    }
     for g in left {
         let x = groups[g];
-        if Place(x.all, x.need, x.weight, kinds, free, kept, others, edit stays, edit out) or x.all.Len() == 1 {
+        if Place(x.all, x.need, x.weight, kinds, free, kept, others, edit stays, edit out) {
+            continue;
+        }
+        if x.all.Len() == 1 {
+            if not rings.IsEmpty() {
+                Within(x.all[0], sites, rings, hard, soft, often, kinds, free, kept, others, edit stays, edit out);
+            }
             continue;
         }
         // Juntos no caben: cada uno por su cuenta.
@@ -385,7 +421,9 @@ pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64
             return -(weight[l] * 1024 / (needs[l].Long() + 8));
         });
         for l in alone {
-            Drop(Place([l], needs[l], weight[l], kinds, free, kept, others, edit stays, edit out));
+            if not Place([l], needs[l], weight[l], kinds, free, kept, others, edit stays, edit out) and not rings.IsEmpty() {
+                Within(l, sites, rings, hard, soft, often, kinds, free, kept, others, edit stays, edit out);
+            }
         }
     }
     return out;
@@ -394,6 +432,66 @@ pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64
 pub struct Given {
     pub First: List<I64>;
     pub Second: List<I64>;
+    pub Spots: List<Spot>;
+}
+
+// Dónde se usa cada local que podría ir en un registro.
+fn Sites(f: view Func, often: view List<I64>, kinds: view List<I64>) -> List<List<Site>> {
+    var out: List<List<Site>> = core.FillList([], kinds.Len());
+    var places: List<Use> = [];
+    for i in 0..<f.Code.Len() {
+        if often[i] == 0 {
+            continue;
+        }
+        f.Code[i].Every(edit places);
+        for u in places {
+            if kinds[u.At.Base] > 0 {
+                edit out[u.At.Base].Push(Site(i, often[i], Fills(u, f.Locals)));
+            }
+        }
+        let d = f.Code[i].Dst();
+        if d >= 0 and kinds[d] > 0 {
+            edit out[d].Push(Site(i, often[i], true));
+        }
+    }
+    return out;
+}
+
+// Un registro para `l` en los bucles donde salga a cuenta.
+fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Stay>, hard: view List<I64>, soft: view List<I64>, often: view List<I64>, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) {
+    let all = sites[l];
+    if all.Len() < 2 {
+        return;
+    }
+    let first = all[0].at;
+    let last = all[all.Len() - 1].at;
+    var done = -1;
+    for r in rings {
+        // Los de dentro de uno que ya lo tiene, no.
+        if r.To < first or r.From > last or r.From <= done {
+            continue;
+        }
+        var gain = 0;
+        var fills = false;
+        for s in all {
+            if s.at >= r.From and s.at <= r.To {
+                gain += s.often;
+                fills = fills or s.fills;
+            }
+        }
+        let regs = if kinds[l] == 3 then 2 else 1;
+        let calls = soft[r.To + 1] - soft[r.From];
+        if fills or gain <= (calls + often[r.From] / 8) * regs {
+            continue;
+        }
+        let stay = [Stay(r.From * 2, r.To * 2 + 2)];
+        let need = Need(stay, hard[r.To + 1] > hard[r.From], calls);
+        var one = Given(core.FillList(-1, l + 1), core.FillList(-1, l + 1), []);
+        if Place([l], need, gain * 4, kinds, free, kept, others, edit stays, edit one) {
+            edit out.Spots.Push(Spot(l, r.From, r.To, one.First[l], one.Second[l]));
+            done = r.To;
+        }
+    }
 }
 
 fn Place(all: view List<I64>, need: view Need, weight: view I64, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) -> Bool {

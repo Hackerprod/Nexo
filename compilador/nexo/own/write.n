@@ -69,6 +69,20 @@ struct Save {
     reg: I64;
     float: Bool;
     at: I64;
+    size: I64;
+    signed: Bool;
+    // Ya está guardado ahí.
+    still: Bool;
+}
+
+// Un local que tiene registro solo entre esas dos.
+struct Spot {
+    local: I64;
+    from: I64;
+    to: I64;
+    home: Home;
+    slot: Home;
+    reads: List<Save>;
 }
 
 struct Asked {
@@ -163,6 +177,11 @@ pub struct Gen {
     needs: List<alloc.Need>;
     // Dónde se aparta lo que una llamada no respeta.
     asides: List<Bool>;
+    // Quién tiene registro solo en un trozo, dónde cambia eso y por dónde se entra desde fuera a cada bucle.
+    spots: List<Spot>;
+    turns: List<Bool>;
+    doors: List<I64>;
+    rounds: List<alloc.Stay>;
     keeps: List<Save>;
     tails: List<Tail>;
     pc: I64;
@@ -472,7 +491,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1396,6 +1415,10 @@ extend Gen {
     }
 }
 
+fn HomeIn(kind: view I64, one: view I64, two: view I64) -> Home {
+    return if one < 0 then Home.None else if kind == 1 then Home.Gpr(one) else if kind == 2 then Home.Xmm(one) else if kind == 3 then Home.Pair(one, two) else Home.None;
+}
+
 fn IsNone(h: view Home) -> Bool {
     return match h {
         Home.None => {
@@ -1484,6 +1507,8 @@ extend Gen {
         if not self.framed {
             edit self.Still0();
         }
+        edit self.Settle(p, f);
+        edit self.Doors(p.Funcs[f].Code.Len());
         // Dónde empieza cada bucle.
         var heads = core.FillList(false, p.Funcs[f].Code.Len() + 1);
         if self.guide.IsEmpty() and not self.framed {
@@ -1497,6 +1522,19 @@ extend Gen {
         for i in 0..<p.Funcs[f].Code.Len() {
             if i < past {
                 continue;
+            }
+            if i < self.turns.Len() and self.turns[i] {
+                edit self.Stand(i);
+                if self.doors[i] >= 0 {
+                    edit self.a.Here(self.doors[i]);
+                    var reads: List<Save> = [];
+                    for s in self.spots {
+                        if s.from == i {
+                            edit reads.Append(s.reads);
+                        }
+                    }
+                    edit self.Back(reads);
+                }
             }
             if self.labels[i] >= 0 {
                 if heads[i] {
@@ -1598,6 +1636,7 @@ extend Gen {
         var kinds = Kinds(p, code, p.Funcs[f].Locals, live);
         self.needs = [];
         self.asides = [];
+        self.spots = [];
         self.keeps = [];
         if self.framed {
             let w = edit self.FrameOf(p, f);
@@ -1672,12 +1711,22 @@ extend Gen {
         for i in 0..<code.Len() {
             edit self.asides.Push(calls[i] == 1 and often[i] > 0);
         }
-        let given = alloc.Give(self.needs, kinds, weight, Friends(code, live, often), free, kept, others);
+        let rings = if self.guide.IsEmpty() then chill.Rings(code, live, often) else [];
+        for l in 0..<n {
+            // Los que llevan varios a la vez no se apartan.
+            if kinds[l] == 2 and self.needs[l].Cost > 0 and LanesOf(p, p.Funcs[f].Locals[l].Type) >= 0 {
+                self.needs[l].Calls = true;
+            }
+        }
+        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(code, live, often), free, kept, others);
         self.saved = [];
         for r in kept {
             var used = given.Second.Contains(r);
             for l in 0..<n {
                 used = used or kinds[l] != 2 and given.First[l] == r;
+            }
+            for s in given.Spots {
+                used = used or kinds[s.Local] != 2 and (s.First == r or s.Second == r);
             }
             if used {
                 edit self.saved.Push(r);
@@ -1689,8 +1738,10 @@ extend Gen {
         self.homes = [];
         for l in 0..<n {
             let there = given.First[l];
-            let home = if kinds[l] == 1 and there >= 0 then Home.Gpr(there) else if kinds[l] == 2 and there >= 0 then Home.Xmm(there) else if kinds[l] == 3 and there >= 0 then Home.Pair(there, given.Second[l]) else Home.None;
-            edit self.homes.Push(home);
+            edit self.homes.Push(HomeIn(kinds[l], there, given.Second[l]));
+        }
+        for s in given.Spots {
+            edit self.spots.Push(Spot(s.Local, s.From, s.To, HomeIn(kinds[s.Local], s.First, s.Second), Home.None, []));
         }
         for l in 0..<n {
             if IsNone(self.homes[l]) and (l < p.Funcs[f].Params or kinds[l] == 0 or not self.needs[l].Stays.IsEmpty()) {
@@ -1782,6 +1833,21 @@ extend Gen {
     fn Aside(self: edit, all: view List<I64>) -> List<Save> {
         var out: List<Save> = [];
         for l in all {
+            // Lo que está en su sitio solo hay que volver a leerlo.
+            var there = false;
+            for s in self.spots {
+                if s.local == l and self.pc >= s.from and self.pc <= s.to {
+                    for x in s.reads {
+                        if x.float or free.Contains(x.reg) {
+                            edit out.Push(x);
+                        }
+                    }
+                    there = true;
+                }
+            }
+            if there {
+                continue;
+            }
             match self.homes[l] {
                 Home.Gpr(r) => {
                     edit self.Guards(r, false, edit out);
@@ -1797,6 +1863,9 @@ extend Gen {
             }
         }
         for s in out {
+            if s.still {
+                continue;
+            }
             if s.float {
                 edit self.a.StoreF(true, Near(asm.Rbp, s.at), s.reg);
             } else {
@@ -1830,18 +1899,89 @@ extend Gen {
                 return;
             }
         }
-        let s = Save(r, float, edit self.Room(8));
+        let s = Save(r, float, edit self.Room(8), 8, false, false);
         edit self.keeps.Push(s);
         edit out.Push(s);
     }
     fn Back(self: edit, saved: view List<Save>) {
         for s in saved {
             if s.float {
-                edit self.a.LoadF(s.reg, true, Near(asm.Rbp, s.at));
+                edit self.a.LoadF(s.reg, s.size == 8, Near(asm.Rbp, s.at));
             } else {
-                edit self.a.Load(s.reg, 8, false, Near(asm.Rbp, s.at));
+                edit self.a.Load(s.reg, s.size, s.signed, Near(asm.Rbp, s.at));
             }
         }
+    }
+
+    fn Doors(self: edit, n: view I64) {
+        self.turns = [];
+        self.doors = [];
+        self.rounds = [];
+        if self.spots.IsEmpty() {
+            return;
+        }
+        self.turns = core.FillList(false, n + 1);
+        self.doors = core.FillList(-1, n + 1);
+        for s in self.spots {
+            self.turns[s.from] = true;
+            self.turns[s.to + 1] = true;
+            if self.doors[s.from] < 0 {
+                self.doors[s.from] = edit self.a.Label();
+                edit self.rounds.Push(alloc.Stay(s.from, s.to));
+            }
+        }
+    }
+    // Dónde está cada uno de los que tienen registro solo a ratos, en esa instrucción.
+    fn Stand(self: edit, at: view I64) {
+        for s in self.spots {
+            self.homes[s.local] = s.slot;
+        }
+        for s in self.spots {
+            if at >= s.from and at <= s.to {
+                self.homes[s.local] = s.home;
+            }
+        }
+    }
+    // Cuando ya se sabe el sitio de todos.
+    fn Settle(self: edit, p: view Program, f: view I64) {
+        for edit s in self.spots {
+            s.slot = self.homes[s.local];
+            let at = match s.slot {
+                Home.Slot(m) => {
+                    value: m.Disp;
+                },
+                _ => {
+                    value: Fail("un local sin sitio");
+                }
+            };
+            let t = p.Funcs[f].Locals[s.local];
+            let size = if t.IsRef then 8 else self.shapes.All[t.Type].Size;
+            s.reads = match s.home {
+                Home.Pair(a, b) => {
+                    value: [Save(a, false, at, 8, false, true), Save(b, false, at + 8, 8, false, true)];
+                },
+                Home.Xmm(r) => {
+                    value: [Save(r, true, at, size, false, true)];
+                },
+                Home.Gpr(r) => {
+                    value: [Save(r, false, at, size, not t.IsRef and IsSigned(p, t.Type), true)];
+                },
+                _ => {
+                    value: [];
+                }
+            };
+        }
+    }
+    // Por dónde se va a `to` desde aquí: a un bucle, si se viene de fuera, por la puerta.
+    fn Way(self: view, to: view I64) -> I64 {
+        if to < self.doors.Len() and self.doors[to] >= 0 {
+            for r in self.rounds {
+                if r.From == to and (self.pc < r.From or self.pc > r.To) {
+                    return self.doors[to];
+                }
+            }
+        }
+        return self.labels[to];
     }
 
     // Los parámetros, a su sitio.
@@ -2010,6 +2150,9 @@ extend Gen {
     // ---- Lo que va al final ----
     fn Tail(self: edit, p: view Program, t: view Tail) {
         self.pc = t.back;
+        if not self.spots.IsEmpty() {
+            edit self.Stand(t.back);
+        }
         edit self.a.Here(t.label);
         match t.kind {
             0 => {
@@ -2467,7 +2610,7 @@ extend Gen {
     }
     fn Go(self: edit, to: view I64) {
         if to != self.pc + 1 {
-            edit self.a.Jump(self.labels[to]);
+            edit self.a.Jump(self.Way(to));
         }
     }
     fn Branch(self: edit, p: view Program, o: view Opnd, yes: view I64, no: view I64) {
@@ -2487,21 +2630,21 @@ extend Gen {
         }
         if how == 16 {
             // Iguales, y ninguno es «no es un número».
-            edit self.a.JumpIf(asm.NotSame, self.labels[no]);
-            edit self.a.JumpIf(asm.Odd, self.labels[no]);
+            edit self.a.JumpIf(asm.NotSame, self.Way(no));
+            edit self.a.JumpIf(asm.Odd, self.Way(no));
             edit self.Go(yes);
             return;
         }
         if how == 17 {
-            edit self.a.JumpIf(asm.NotSame, self.labels[yes]);
-            edit self.a.JumpIf(asm.Odd, self.labels[yes]);
+            edit self.a.JumpIf(asm.NotSame, self.Way(yes));
+            edit self.a.JumpIf(asm.Odd, self.Way(yes));
             edit self.Go(no);
             return;
         }
         if yes == self.pc + 1 {
-            edit self.a.JumpIf(Not(how), self.labels[no]);
+            edit self.a.JumpIf(Not(how), self.Way(no));
         } else {
-            edit self.a.JumpIf(how, self.labels[yes]);
+            edit self.a.JumpIf(how, self.Way(yes));
             edit self.Go(no);
         }
     }
