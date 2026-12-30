@@ -1148,6 +1148,10 @@ fn Watches(x: view Inst) -> Bool {
 }
 
 // Cuántas veces nombra a `l`, contando si lo escribe.
+fn IsQuestion(op: view Bin) -> Bool {
+    return op == Bin.Lt or op == Bin.Le or op == Bin.Gt or op == Bin.Ge or op == Bin.Eq or op == Bin.Ne;
+}
+
 // ¿Es una suma o parecido? De ahí no sale por dónde seguir.
 fn IsStep(x: view Inst) -> Bool {
     return match x {
@@ -3060,7 +3064,7 @@ extend Work {
                 continue;
             }
             let y = self.code[i];
-            if not self.Lifts(p, l, y, roots, hit, all) {
+            if not self.Lifts(p, l, y, roots, hit, all) or not self.Constant(l, i) {
                 continue;
             }
             var still = true;
@@ -3077,6 +3081,85 @@ extend Work {
             return false;
         }
         edit self.Insert([Extra(l.head, move out)], l.end);
+        return true;
+    }
+    // ¿Sale el bucle al llegar un contador a su tope? Los demás suelen dar pocas vueltas.
+    fn Counts(self: view, l: view Loop) -> Bool {
+        var steps: List<I64> = [];
+        var set = core.FillList(false, self.locals.Len());
+        for i in l.head..=l.end {
+            if self.live[i] {
+                let d = self.code[i].Dst();
+                if d >= 0 {
+                    set[d] = true;
+                }
+                match self.code[i] {
+                    Inst.Bin(to, op, Opnd.Local(a), Opnd.Const(_), _) => {
+                        if a == to and (op == Bin.Add or op == Bin.WrapAdd or op == Bin.Sub or op == Bin.WrapSub) {
+                            edit steps.Push(to);
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        }
+        for i in l.head..=l.end {
+            match self.code[i] {
+                Inst.Bin(c, op, Opnd.Local(a), b, _) => {
+                    if not self.live[i] or not IsQuestion(op) or not steps.Contains(a) or b == Opnd.Local(a) {
+                        continue;
+                    }
+                    match b {
+                        Opnd.Local(m) => {
+                            if set[m] {
+                                continue;
+                            }
+                        },
+                        _ => {}
+                    }
+                    match self.code[i + 1] {
+                        Inst.Br(Opnd.Local(d), yes, no) => {
+                            if d == c and (yes < l.head or yes > l.end or no < l.head or no > l.end) {
+                                return true;
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
+        return false;
+    }
+    // Leer de la memoria algo que solo hace falta en algunas vueltas no se adelanta si no se sabe que vayan a ser muchas: ocuparía un registro, y puede que ninguna llegue a quererlo.
+    fn Constant(self: view, l: view Loop, at: view I64) -> Bool {
+        match self.code[at] {
+            Inst.Bin(_, _, _, _, _) or Inst.Trunc(_, _, _) or Inst.Cast(_, _, _) => {
+                return true;
+            },
+            _ => {}
+        }
+        if self.Counts(l) {
+            return true;
+        }
+        var seen = core.FillList(false, l.end - l.head + 1);
+        var left = [l.head];
+        while not left.IsEmpty() {
+            let i = left[left.Len() - 1];
+            Drop(edit left.Pop());
+            if i == at or seen[i - l.head] {
+                continue;
+            }
+            seen[i - l.head] = true;
+            for t in hot.Nexts(self.code[i], i) {
+                if t == l.head {
+                    return false;
+                }
+                if t > l.head and t <= l.end {
+                    edit left.Push(t);
+                }
+            }
+        }
         return true;
     }
     // Un número con decimales, o que no cabe en la instrucción, en un local que se pone antes del bucle.
@@ -4231,7 +4314,7 @@ extend Work {
     fn Viewed(self: view, p: view Program, l: view Loop, roots: view List<I64>, slices: view List<I64>) -> List<Place> {
         var out: List<Place> = [];
         for i in l.head..=l.end {
-            if not self.live[i] {
+            if not self.live[i] or not self.Constant(l, i) {
                 continue;
             }
             let q = match self.code[i] {
