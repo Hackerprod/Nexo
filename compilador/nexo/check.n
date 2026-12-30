@@ -420,7 +420,7 @@ pub struct Checker {
     pub Chosen: Map<Site, Chosen>;
     pub Spoken: Map<Site, I64>;
     pub Needs: List<Instance>;
-    // Lo que se llama desde un cuerpo genérico con closures que ya se conocen.
+    // Lo que se llama desde un cuerpo genérico, con lo que se le da: puede depender de los tipos de ese cuerpo.
     pub Given: List<Instance>;
     pub Operands: Map<Site, List<List<I64>>>;
     goals: List<Goal>;

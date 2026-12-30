@@ -1,5 +1,10 @@
 # Novedades de Nexo
 
+## Siguiente
+
+- Una función genérica que llama a otra promete `no_alloc`, `no_io` y lo demás con los tipos y las funciones que le da, también de una en otra, y no con lo
+  que haría cualquiera: `r.OrErr(42)` ya cabe donde cabía `r.MapErr(…)`.
+
 ## 0.10
 
 **El compilador de Nexo está escrito en Nexo.** Se construye a sí mismo con solo un compilador de C, y ya no lleva nada de Rust. El lenguaje es el mismo, y

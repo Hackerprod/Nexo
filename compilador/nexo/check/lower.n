@@ -7784,7 +7784,7 @@ extend Lower {
                 }
                 match edit c.CallMask(ct) {
                     Some(m) => {
-                        edit self.draft.By(ct, true, m.BitNot(), e.Span, "llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`");
+                        edit self.draft.By(ct, effects.Act.Call, m.BitNot(), e.Span, "llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`");
                     },
                     None => {}
                 }
@@ -8504,16 +8504,9 @@ extend Lower {
             if known {
                 edit c.Needs.Push(check.Instance(f, ts));
                 node = Node.Needs(c.Needs.Len() - 1);
-            } else if self.env.Value.open and not isAsync {
-                // Con una closure escrita aquí se sabe lo que hará, aunque falte por saber lo demás.
-                var some = false;
-                for t in ts {
-                    some = some or c.Types.Closure(t) >= 0;
-                }
-                if some {
-                    edit c.Given.Push(check.Instance(f, ts));
-                    node = Node.Given(c.Given.Len() - 1);
-                }
+            } else if self.env.Value.open and not isAsync and not ts.IsEmpty() {
+                edit c.Given.Push(check.Instance(f, ts));
+                node = Node.Given(c.Given.Len() - 1);
             }
             // Preparar el trabajo no lo hace: cuenta donde se espere o se lance.
             if not isAsync {

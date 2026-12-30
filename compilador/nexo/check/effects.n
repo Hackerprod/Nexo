@@ -51,8 +51,8 @@ pub enum Node {
     // Una genérica llamada con tipos ya sabidos desde un cuerpo que aún no sabe los suyos: su sitio en `Checker.Needs`. Al acabar de comprobar
     // las definiciones pasa a ser `Made`.
     Needs(I64),
-    // Una genérica llamada con closures que se conocen desde un cuerpo que no sabe los demás tipos: su sitio en `Checker.Given`. De ella no se
-    // cuenta lo que haría cualquier función que le dieran, sino lo que hacen esas.
+    // Una genérica llamada desde un cuerpo que no sabe todos sus tipos: su sitio en `Checker.Given`. De ella no se cuenta lo que haría con
+    // cualquier tipo o función, sino con lo que se le da ahí: `Refine`.
     Given(I64),
     Bits(U64),
     // Un método de un trait, sin saber de qué tipo: lo que no promete.
@@ -66,13 +66,24 @@ pub struct Called {
     pub At: Span;
 }
 
+// Qué se hace con un valor para tener un efecto.
+@derive(PartialEq)
+pub enum Act {
+    Call,
+    Drop,
+    Copy,
+    Compare,
+    Show,
+    Other
+}
+
 pub struct Reason {
     pub Bits: U64;
     pub Text: String;
     pub At: Span;
-    // Si depende de un parámetro de tipo que puede ser una función, cuál, o -1; y si es por llamarla. Si no, por copiarla o soltarla.
+    // El tipo del que depende, sin resolver, y qué se hace con él. -1 y `Other` si no es por un tipo.
     by: I64;
-    calls: Bool;
+    act: Act;
 }
 
 // Lo que hace un cuerpo genérico, sin saber sus tipos. `Frames`: dónde prepara un trabajo `async` cuyo marco se reserva.
@@ -97,14 +108,14 @@ pub fn NewDraft() -> Draft with no_io {
 extend Draft {
     // Algo que podría hacer cualquiera de estos efectos.
     pub fn Unknown(self: edit, bits: view U64, at: view Span, why: view String) with no_io {
-        edit self.By(-1, false, bits, at, why);
+        edit self.By(-1, Act.Other, bits, at, why);
     }
     // Lo mismo, por lo que se hace con un valor de tipo `t`.
-    pub fn By(self: edit, t: view I64, calls: view Bool, bits: view U64, at: view Span, why: view String) with no_io {
+    pub fn By(self: edit, t: view I64, act: view Act, bits: view U64, at: view Span, why: view String) with no_io {
         let b = bits.BitAnd(All);
         if b != 0 {
             self.Bits = self.Bits.BitOr(b);
-            edit self.Why.Push(Reason(b, why, at, t, calls));
+            edit self.Why.Push(Reason(b, why, at, t, act));
         }
     }
 }
@@ -607,30 +618,25 @@ pub fn OwnEffects(c: edit Checker, given: view Func, draft: edit Draft) with no_
         }
         let t = Subject(edit c, f.Locals, f.Code[k]);
         if t >= 0 and e != 0 and (c.Types.HasParam(t) or c.HasDyn(t)) {
-            let n = c.Name(t);
-            let why = match f.Code[k] {
+            let act = match f.Code[k] {
                 Inst.Drop(_) => {
-                    value: if (edit c.CallableAs(t)).IsSome() then "suelta un `{n}`, y no se sabe qué hace al soltarse: pídelo en su cota con `drop(…)`, o recíbelo con `view`" else "cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`";
+                    value: Act.Drop;
                 },
                 Inst.Copy(_, _) => {
-                    value: "copia un `{n}`, que puede reservar memoria";
+                    value: Act.Copy;
                 },
-                Inst.Format(_, _) or Inst.Print(_) => {
-                    value: "muestra un `{n}` con el código de su tipo";
+                Inst.Format(_, _) => {
+                    value: Act.Show;
                 },
-                _ => {
-                    value: "compara un `{n}` con el código de su tipo";
-                }
-            };
-            let owned = match f.Code[k] {
-                Inst.Drop(_) or Inst.Copy(_, _) => {
-                    value: true;
+                Inst.Print(_) => {
+                    value: Act.Other;
                 },
                 _ => {
-                    value: false;
+                    value: Act.Compare;
                 }
             };
-            edit draft.By(if owned then t else -1, false, e, at, why);
+            let why = if act == Act.Other then Shown(c.Name(t)) else Unsure(edit c, act, t);
+            edit draft.By(t, act, e, at, why);
         } else {
             draft.Bits = draft.Bits.BitOr(e);
             draft.sure = draft.sure.BitOr(e);
@@ -639,6 +645,29 @@ pub fn OwnEffects(c: edit Checker, given: view Func, draft: edit Draft) with no_
     if c.Counting {
         cost.Draft(edit c, f, dead, edit draft);
     }
+}
+
+fn Shown(n: view String) -> String {
+    return "muestra un `{n}` con el código de su tipo";
+}
+
+// Por qué no se sabe qué hace algo con un `t`, y qué pedir.
+fn Unsure(c: edit Checker, act: view Act, t: view I64) -> String {
+    let n = c.Name(t);
+    return match act {
+        Act.Drop => {
+            value: if (edit c.CallableAs(t)).IsSome() then "suelta un `{n}`, y no se sabe qué hace al soltarse: pídelo en su cota con `drop(…)`, o recíbelo con `view`" else "cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`";
+        },
+        Act.Copy => {
+            value: "copia un `{n}`, que puede reservar memoria";
+        },
+        Act.Compare => {
+            value: "compara un `{n}` con el código de su tipo";
+        },
+        _ => {
+            value: Shown(n);
+        }
+    };
 }
 
 // El valor cuyo tipo decide qué hace la instrucción. O -1.
@@ -714,68 +743,160 @@ pub struct Effects {
     calls: List<List<I64>>;
     pub All: List<U64>;
     pub Drafts: Map<Node, U64>;
+    pub Given: List<Narrowed>;
     frames: Map<Site, Bool>;
 }
 
-// Lo que se sabe de `Checker.Given[k]`: las razones de su definición que siguen contando al saber qué closures son, y a quién llama con ellas.
+// Lo que se sabe de `Checker.Given[k]`: las razones de su definición que siguen contando al saber qué se le da, y a quién llama con ello.
 pub struct Narrowed {
+    // Si no, la función tiene errores y no hay nada que contar.
+    pub Known: Bool;
     sure: U64;
     pub Why: List<Reason>;
     pub Calls: List<Called>;
     writes: Bool;
 }
 
-pub fn Narrow(c: view Checker, k: view I64) -> Option<Narrowed> with no_io {
-    let g = c.Given[k];
-    match c.Drafts.Get(Node.Fn(g.Fn)) {
-        Some(d) => {
-            var out = Narrowed(d.sure, [], d.Calls, d.Writes);
-            for w in d.Why {
-                let x = Handed(c, g, w.by);
-                if x < 0 or not w.calls and not Light(c, x) {
-                    edit out.Why.Push(w);
-                } else if w.calls {
-                    edit out.Calls.Push(Called(Node.Closure(x), w.At));
-                }
-            }
-            return Some(move out);
-        },
-        None => {
-            return None;
+// Cuántas llamadas distintas se siguen por definiciones genéricas. Pasado esto, de las demás se cuenta lo que harían con cualquier tipo.
+const farthest: I64 = comptime 100000;
+
+// Una por cada `Checker.Given`, con las que salen de poner los tipos de una en las que llama.
+fn Refine(c: edit Checker) -> List<Narrowed> {
+    var at: Map<Instance, I64> = NewMap();
+    for k in 0..<c.Given.Len() {
+        if not at.Has(c.Given[k]) {
+            edit at.Set(c.Given[k], k);
         }
     }
+    var out: List<Narrowed> = [];
+    var k = 0;
+    while k < c.Given.Len() {
+        let g = c.Given[k];
+        let first = at.GetOr(g, k);
+        edit out.Push(if first < k then out[first] else Narrow(edit c, g, edit at));
+        k += 1;
+    }
+    return out;
 }
 
-// Un cuerpo genérico, o una llamada a uno con closures sabidas: lo que hace por sí mismo y a quién llama.
+fn Narrow(c: edit Checker, g: view Instance, at: edit Map<Instance, I64>) -> Narrowed {
+    if not c.Drafts.Has(Node.Fn(g.Fn)) {
+        return Narrowed(false, 0, [], [], false);
+    }
+    let d = c.Drafts.GetOr(Node.Fn(g.Fn), NewDraft());
+    let owner = c.Fns[g.Fn].Owner;
+    var out = Narrowed(true, d.sure, [], [], d.Writes);
+    for x in d.Calls {
+        edit out.Calls.Push(match x.Who {
+            Node.Given(j) => {
+                let to = c.Given[j];
+                value: Called(Inner(edit c, to, owner, g.Args, edit at), x.At);
+            },
+            _ => {
+                value: x;
+            }
+        });
+    }
+    for w in d.Why {
+        let t = if w.by < 0 then -1 else edit c.Subst(w.by, owner, g.Args);
+        if t < 0 or t == w.by or w.act == Act.Other {
+            edit out.Why.Push(w);
+            continue;
+        }
+        let i = c.Types.Closure(t);
+        var bits = w.Bits;
+        match w.act {
+            Act.Call => {
+                if i >= 0 {
+                    edit out.Calls.Push(Called(Node.Closure(i), w.At));
+                    continue;
+                }
+                match edit c.CallMask(t) {
+                    Some(m) => {
+                        bits = Less(bits, m);
+                    },
+                    None => {}
+                }
+            },
+            Act.Drop => {
+                var seen: Map<I64, Bool> = NewMap();
+                var to: List<Node> = [];
+                bits = Closing(edit c, t, edit seen, edit to);
+                for n in to {
+                    edit out.Calls.Push(Called(n, w.At));
+                }
+            },
+            Act.Copy => {
+                bits = if Deep(edit c, t) then Alloc else 0;
+            },
+            Act.Compare => {
+                bits = if c.Types.Scalar(t) or t == types.Text then 0 else bits;
+            },
+            _ => {
+                bits = if t == types.Text then 0 else if c.Types.Scalar(t) then Alloc else bits;
+            }
+        }
+        if bits == 0 {
+            continue;
+        }
+        if w.act == Act.Call {
+            edit out.Why.Push(Reason(bits, w.Text, w.At, t, w.act));
+        } else if c.Types.HasParam(t) or c.HasDyn(t) {
+            edit out.Why.Push(Reason(bits, Unsure(edit c, w.act, t), w.At, t, w.act));
+        } else {
+            let n = c.Name(t);
+            let does = match w.act {
+                Act.Drop => {
+                    value: "suelta un `{n}`, que";
+                },
+                Act.Copy => {
+                    value: "copia un `{n}`, que";
+                },
+                Act.Compare => {
+                    value: "compara un `{n}`, que";
+                },
+                _ => {
+                    value: "muestra un `{n}`, que";
+                }
+            };
+            for b in each {
+                if Has(bits, b) {
+                    edit out.Why.Push(Reason(b, "{does} {Does(b)}", w.At, t, w.act));
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// La llamada `g`, escrita en un cuerpo genérico, cuando a ese cuerpo se le dan `args`.
+fn Inner(c: edit Checker, g: view Instance, owner: view I64, args: view List<I64>, at: edit Map<Instance, I64>) -> Node {
+    var ts: List<I64> = [];
+    for t in g.Args {
+        let x = edit c.Subst(t, owner, args);
+        if x < 0 or edit c.Oversized(x) {
+            return Node.Fn(g.Fn);
+        }
+        edit ts.Push(x);
+    }
+    let new = Instance(g.Fn, ts);
+    let k = at.GetOr(new, -1);
+    if k >= 0 {
+        return Node.Given(k);
+    }
+    if c.Given.Len() >= farthest {
+        return Node.Fn(g.Fn);
+    }
+    edit c.Given.Push(new);
+    edit at.Set(new, c.Given.Len() - 1);
+    return Node.Given(c.Given.Len() - 1);
+}
+
+// Un cuerpo genérico, o una llamada a uno con lo que se le da: lo que hace por sí mismo y a quién llama.
 struct Part {
     who: Node;
     bits: U64;
     calls: List<Called>;
-}
-
-// La closure que se da por el parámetro de tipo `t` de lo que se llama, o -1.
-fn Handed(c: view Checker, g: view Instance, t: view I64) -> I64 {
-    if t < 0 {
-        return -1;
-    }
-    return match c.Types.All[t] {
-        Ty.Param(o, i) => {
-            value: if o == c.Fns[g.Fn].Owner and i < g.Args.Len() then c.Types.Closure(g.Args[i]) else -1;
-        },
-        _ => {
-            value: -1;
-        }
-    };
-}
-
-// Copiar o soltar una closure que solo lleva números no hace nada. De las demás no se sabe aquí.
-fn Light(c: view Checker, i: view I64) -> Bool {
-    for x in c.Closures[i].Caps {
-        if x.Mode == CapMode.Own and not c.Types.Scalar(x.Type) {
-            return false;
-        }
-    }
-    return true;
 }
 
 fn Quoted(s: view String) -> String {
@@ -888,23 +1009,19 @@ extend Effects {
             }
             match n {
                 Node.Given(g) => {
-                    match Narrow(c, g) {
-                        Some(d) => {
-                            for w in d.Why {
-                                if Has(w.Bits, b) {
-                                    return Linked(path, w.Text);
-                                }
-                            }
-                            if Has(d.sure, b) {
-                                return Linked(path, if b == Block and d.writes then Written("") else Does(b));
-                            }
-                            for x in d.Calls {
-                                if Has(self.Of(c, x.Who), b) {
-                                    edit queue.Push(Way(x.Who, Linked(path, "llama a {self.Name(c, x.Who)}")));
-                                }
-                            }
-                        },
-                        None => {}
+                    let d = self.Given[g];
+                    for w in d.Why {
+                        if Has(w.Bits, b) {
+                            return Linked(path, w.Text);
+                        }
+                    }
+                    if Has(d.sure, b) {
+                        return Linked(path, if b == Block and d.writes then Written("") else Does(b));
+                    }
+                    for x in d.Calls {
+                        if Has(self.Of(c, x.Who), b) {
+                            edit queue.Push(Way(x.Who, Linked(path, "llama a {self.Name(c, x.Who)}")));
+                        }
                     }
                     continue;
                 },
@@ -1044,7 +1161,7 @@ pub fn Measure(c: edit Checker) -> Effects with no_io {
             fixed[f] = if Builds(edit c, t) then 2 else 1;
         }
     }
-    var fx = Effects([], NewMap(), [], [], NewMap(), NewMap());
+    var fx = Effects([], NewMap(), [], [], NewMap(), Refine(edit c), NewMap());
     for k in 0..<c.Funcs.Len() {
         var e: U64 = 0;
         var to: List<Node> = [];
@@ -1125,16 +1242,14 @@ pub fn Measure(c: edit Checker) -> Effects with no_io {
     for d in c.Drafts.Entries() {
         edit drafts.Push(Part(d.Key, d.Value.Bits, d.Value.Calls));
     }
-    for k in 0..<c.Given.Len() {
-        match Narrow(c, k) {
-            Some(d) => {
-                var e = d.sure;
-                for w in d.Why {
-                    e = e.BitOr(w.Bits);
-                }
-                edit drafts.Push(Part(Node.Given(k), e, d.Calls));
-            },
-            None => {}
+    for k in 0..<fx.Given.Len() {
+        let d = fx.Given[k];
+        if d.Known {
+            var e = d.sure;
+            for w in d.Why {
+                e = e.BitOr(w.Bits);
+            }
+            edit drafts.Push(Part(Node.Given(k), e, d.Calls));
         }
     }
     for d in drafts {

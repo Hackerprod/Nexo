@@ -1,0 +1,24 @@
+// P05. Lo que se le da sí hace algo al cerrarse, y se llega a través de otra genérica.
+//! NX-E0415 `no_io`
+struct Aviso {
+    n: I64;
+}
+
+impl Resource for Aviso {
+    fn Close(self: edit) with unrestricted {
+        Print(self.n);
+    }
+}
+
+fn Otro<T: Copy, F>(r: move Result<T, I64>, x: move F) -> Result<T, F> with no_suspend {
+    return move r.OrErr(move x);
+}
+
+fn Avisa<T: Copy>(r: move Result<T, I64>) -> Result<T, Aviso> with no_io {
+    return Otro(move r, Aviso(1));
+}
+
+fn Main() {
+    let a: Result<U8, I64> = Err(2);
+    Print(Avisa(move a).IsErr());
+}
