@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
-use package.own.{cold, paths, quick, write};
+use package.own.{cold, fronts, paths, quick, write};
 use package.vm.inline;
 use std.core;
 use std.math;
@@ -24,6 +24,7 @@ pub fn Better(p: move Program) -> Program with no_io {
             None => {}
         }
     }
+    fronts.Fronts(edit p);
     p = inline.Wide(move p);
     let bytes = BytesOf(edit p);
     let slices = SlicesOf(edit p);
@@ -2642,7 +2643,7 @@ extend Work {
                 continue;
             }
             let y = self.code[i];
-            if not self.Lifts(p, l.head, y, roots, hit, all) {
+            if not self.Lifts(p, l, y, roots, hit, all) {
                 continue;
             }
             var still = true;
@@ -2697,7 +2698,7 @@ extend Work {
         return Opnd.Local(l);
     }
     // ¿Se puede hacer antes, aunque luego el bucle no dé ni una vuelta? Ni falla ni lee lo que puede no estar.
-    fn Lifts(self: view, p: view Program, head: view I64, x: view Inst, roots: view List<I64>, hit: view List<Bool>, all: view Bool) -> Bool {
+    fn Lifts(self: view, p: view Program, l: view Loop, x: view Inst, roots: view List<I64>, hit: view List<Bool>, all: view Bool) -> Bool {
         return match x {
             Inst.Bin(_, _, _, _, _) => {
                 value: Pure(p, x) and self.OnlyPlain(x);
@@ -2713,12 +2714,48 @@ extend Work {
                 };
             },
             Inst.Copy(_, q) or Inst.Len(_, q) or Inst.Peek(_, q) => {
-                value: not (q.Proj.IsEmpty() and self.plain[q.Base]) and Fields(q) and not all and roots[q.Base] >= 0 and not hit[roots[q.Base]] and TypeAt(p, self.locals, q) >= 0 and (not self.locals[q.Base].IsRef or self.Set(q.Base, head));
+                value: not (q.Proj.IsEmpty() and self.plain[q.Base]) and Fields(q) and roots[q.Base] >= 0 and (not all and not hit[roots[q.Base]] or self.Untouched(l, q, roots)) and TypeAt(p, self.locals, q) >= 0 and (not self.locals[q.Base].IsRef or self.Set(q.Base, l.head));
             },
             _ => {
                 value: false;
             }
         };
+    }
+    // ¿Nada de lo que hay en el bucle puede cambiar lo que hay en ese lugar?
+    fn Untouched(self: view, l: view Loop, q: view Place, roots: view List<I64>) -> Bool {
+        for i in 0..<self.code.Len() {
+            if not self.live[i] {
+                continue;
+            }
+            let x = self.code[i];
+            // Una closure que lo lleva dentro lo puede cambiar desde donde la llamen.
+            let taken = match x {
+                Inst.MakeClosure(_, args) or Inst.MakeGen(_, args) or Inst.MakeFuture(_, _, args, _) => {
+                    value: Lends(args, q, roots);
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if taken {
+                return false;
+            }
+            if i < l.head or i > l.end {
+                continue;
+            }
+            if x.Dst() == q.Base or Grows(x, q, roots) {
+                return false;
+            }
+            match x {
+                Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(o), _) => {
+                    if roots[o.Base] < 0 or roots[o.Base] == roots[q.Base] {
+                        return false;
+                    }
+                },
+                _ => {}
+            }
+        }
+        return true;
     }
     // ¿Solo lee números que están en locales sueltos? Lo que está detrás de una referencia lo puede cambiar otro.
     fn OnlyPlain(self: view, x: view Inst) -> Bool {

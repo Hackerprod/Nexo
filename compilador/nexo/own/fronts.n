@@ -1,0 +1,226 @@
+// Muchas funciones largas acaban enseguida casi siempre: miran un caso fácil y ya está. Ese principio se pega en quien las llama, y solo si hace falta más
+// se llama a la función entera, que empieza de nuevo: el principio no ha cambiado nada.
+use package.ir;
+use package.ir.{Arg, At, Func, Inst, Loc, Local, Opnd, Place, Program, Proj, TyDef};
+use std.core;
+
+// Desde cuántas instrucciones no se pega entera (`vm/inline.n`), cuántas puede tener el principio y a cuántas como mucho tiene que estar el final.
+const long: I64 = comptime 40;
+const most: I64 = comptime 20;
+const near: I64 = comptime 10;
+
+pub fn Fronts(p: edit Program) with no_io {
+    let n = p.Funcs.Len();
+    var to = core.FillList(-1, n);
+    for g in 0..<n {
+        match Front(p, g) {
+            Some(f) => {
+                to[g] = p.Funcs.Len();
+                edit p.Funcs.Push(f);
+            },
+            None => {}
+        }
+    }
+    for f in 0..<n {
+        for i in 0..<p.Funcs[f].Code.Len() {
+            let new = match p.Funcs[f].Code[i] {
+                Inst.Call(d, g, args) => {
+                    value: if to[g] >= 0 then Some(Inst.Call(d, to[g], args)) else None;
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            match new {
+                Some(x) => {
+                    p.Funcs[f].Code[i] = x;
+                },
+                None => {}
+            }
+        }
+    }
+}
+
+fn IsPlain(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Unit => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Una función con solo el principio de `g`, o nada si no tiene uno corto que acabe.
+fn Front(p: view Program, g: view I64) -> Option<Func> {
+    let f = p.Funcs[g];
+    if f.Code.Len() <= long or f.Item >= 0 or f.Result >= 0 or f.Closer >= 0 or not IsPlain(p, f.Ret) {
+        return None;
+    }
+    for l in 0..<f.Params {
+        if not f.Locals[l].IsRef and not IsPlain(p, f.Locals[l].Type) {
+            return None;
+        }
+    }
+    // A cuántas está el final más cercano de cada una, sin pasar por nada que cambie algo que se vea desde fuera. Solo hacia delante.
+    let n = f.Code.Len();
+    let never = 1000000;
+    var far = core.FillList(never, n + 1);
+    var i = n - 1;
+    while i >= 0 {
+        let after = match f.Code[i] {
+            Inst.Ret(_) => {
+                value: 0;
+            },
+            Inst.Jump(t) => {
+                value: if t > i then far[t] else never;
+            },
+            Inst.Br(_, a, b) => {
+                let one = if a > i then far[a] else never;
+                let two = if b > i then far[b] else never;
+                value: if one < two then one else two;
+            },
+            x => {
+                value: if Harmless(p, f, x) then far[i + 1] else never;
+            }
+        };
+        far[i] = if after < never then after + 1 else never;
+        i -= 1;
+    }
+    if far[0] > near {
+        return None;
+    }
+    // Las que entran, empezando siempre por el camino más corto.
+    var chosen = core.FillList(false, n + 1);
+    var count = 0;
+    var open = [0];
+    while not open.IsEmpty() {
+        var best = 0;
+        for k in 1..<open.Len() {
+            if far[open[k]] < far[open[best]] {
+                best = k;
+            }
+        }
+        var at = open[best];
+        Drop(edit open.RemoveAt(best));
+        if chosen[at] or far[at] > near {
+            continue;
+        }
+        // Hasta donde se separan los caminos.
+        var run: List<I64> = [];
+        var ends = false;
+        while not ends and not chosen[at] {
+            edit run.Push(at);
+            match f.Code[at] {
+                Inst.Ret(_) => {
+                    ends = true;
+                },
+                Inst.Jump(t) => {
+                    at = t;
+                },
+                Inst.Br(_, _, _) => {
+                    ends = true;
+                },
+                _ => {
+                    at += 1;
+                }
+            }
+        }
+        if count + run.Len() > most {
+            break;
+        }
+        count += run.Len();
+        for k in run {
+            chosen[k] = true;
+        }
+        match f.Code[run[run.Len() - 1]] {
+            Inst.Br(_, a, b) => {
+                edit open.Push(a);
+                edit open.Push(b);
+            },
+            _ => {}
+        }
+    }
+    var ends = false;
+    for k in 0..<n {
+        ends = ends or chosen[k] and far[k] == 1;
+    }
+    if not ends or not chosen[0] {
+        return None;
+    }
+    // Las elegidas, en su orden, y detrás la llamada a la entera.
+    var places = core.FillList(-1, n + 1);
+    var many = 0;
+    for k in 0..<n {
+        if chosen[k] {
+            places[k] = many;
+            many += if Falls(f.Code[k]) and not chosen[k + 1] then 2 else 1;
+        }
+    }
+    let to = fn(t: view I64) -> I64 {
+        return if places[t] >= 0 then places[t] else many;
+    };
+    var code: List<Inst> = [];
+    var locs: List<Loc> = [];
+    for k in 0..<n {
+        if not chosen[k] {
+            continue;
+        }
+        edit locs.Push(f.Locs[k]);
+        edit code.Push(match f.Code[k] {
+            Inst.Jump(t) => {
+                value: Inst.Jump(to(t));
+            },
+            Inst.Br(o, a, b) => {
+                value: Inst.Br(o, to(a), to(b));
+            },
+            x => {
+                value: x;
+            }
+        });
+        if Falls(f.Code[k]) and not chosen[k + 1] {
+            edit code.Push(Inst.Jump(many));
+            edit locs.Push(f.Locs[k]);
+        }
+    }
+    var locals = f.Locals;
+    var args: List<Arg> = [];
+    for l in 0..<f.Params {
+        edit args.Push(if f.Locals[l].IsRef then Arg.Ref(At(l)) else Arg.Val(Opnd.Local(l)));
+    }
+    let r = locals.Len();
+    edit locals.Push(Local(f.Ret, false, None));
+    edit code.Push(Inst.Call(r, g, move args));
+    edit locs.Push(f.Locs[0]);
+    edit code.Push(Inst.Ret(Opnd.Local(r)));
+    edit locs.Push(f.Locs[0]);
+    return Some(Func(f.Name, f.Params, f.Ret, move locals, move code, move locs, -1, -1, -1));
+}
+
+fn Falls(x: view Inst) -> Bool {
+    return match x {
+        Inst.Ret(_) or Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Fault(_) => {
+            value: false;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+// ¿Solo lee, y deja lo leído en un local suyo? Si falla, falla igual en los dos sitios.
+fn Harmless(p: view Program, f: view Func, x: view Inst) -> Bool {
+    let d = x.Dst();
+    if d < f.Params or f.Locals[d].IsRef or not IsPlain(p, f.Locals[d].Type) {
+        return false;
+    }
+    return match x {
+        Inst.Const(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Store(_, _) or Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Tag(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
