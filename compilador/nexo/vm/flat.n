@@ -995,6 +995,10 @@ extend Maker {
             Inst.Peek(d, x) => {
                 let r = edit self.Reach(p, f, x);
                 edit self.Bring(self.To(d), r.at, self.sizes[r.Type]);
+                // Un trozo, visto como una lista entera: sin sitio de más.
+                if self.sizes[p.Funcs[f].Locals[d].Type] > self.sizes[r.Type] {
+                    edit self.Put(Op.Set8(Small(self.To(d) + 16), 0));
+                }
             },
             Inst.Ref(d, x) => {
                 edit self.Pass(p, f, Arg.Ref(x), 0, self.To(d));

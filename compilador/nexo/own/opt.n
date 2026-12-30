@@ -13,7 +13,18 @@ use std.core;
 use std.math;
 
 pub fn Better(p: move Program) -> Program with no_io {
-    var p = inline.Wide(move p);
+    var p = p;
+    for f in 0..<p.Funcs.Len() {
+        let g = Lending(p, p.Funcs[f]);
+        match g {
+            Some(w) => {
+                p.Funcs[f].Code = w.code;
+                p.Funcs[f].Locs = w.locs;
+            },
+            None => {}
+        }
+    }
+    p = inline.Wide(move p);
     for f in 0..<p.Funcs.Len() {
         if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() {
             continue;
@@ -44,6 +55,42 @@ pub fn Better(p: move Program) -> Program with no_io {
         p.Funcs[f].Locals = w.locals;
     }
     return move p;
+}
+
+// Una lista que solo se hace para dar a una función un trozo de otra no se hace: se le da el trozo.
+fn Lending(p: view Program, f: view Func) -> Option<Work> {
+    if f.Result >= 0 or f.Code.IsEmpty() {
+        return None;
+    }
+    let live = flow.Live(f.Code);
+    let found = flow.Lent(p, f, flow.Targets(f.Code, live), None);
+    if found.IsEmpty() {
+        return None;
+    }
+    var w = NewWork(f);
+    for i in 0..<w.code.Len() {
+        var out = false;
+        let new = match w.code[i] {
+            Inst.MakeList(d, _) => {
+                out = found.Contains(d);
+                value: w.code[i];
+            },
+            Inst.Drop(q) => {
+                out = found.Contains(q.Base);
+                value: w.code[i];
+            },
+            Inst.Extend(q, part) => {
+                value: if found.Contains(q.Base) then Inst.Peek(q.Base, part) else w.code[i];
+            },
+            _ => {
+                value: w.code[i];
+            }
+        };
+        edit w.gone.Push(out);
+        w.code[i] = new;
+    }
+    edit w.Compact();
+    return Some(w);
 }
 
 struct Work {
@@ -859,7 +906,7 @@ fn Small(x: view Inst) -> Option<Value> {
 // ¿Se puede quitar, si nadie lee lo que da? No falla, y no cambia nada más.
 fn Pure(p: view Program, x: view Inst) -> Bool {
     return match x {
-        Inst.Const(_, _) or Inst.Trunc(_, _, _) => {
+        Inst.Const(_, _) or Inst.Trunc(_, _, _) or Inst.Un(_, false, _, _) => {
             value: true;
         },
         Inst.Store(q, _) => {

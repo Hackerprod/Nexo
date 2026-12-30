@@ -3916,6 +3916,18 @@ extend Gen {
                 edit self.Low(p, d, t, op, places, ops);
             },
             Inst.Peek(_, q) => {
+                if IsSlice(p, TypeOf(p, p.Funcs[f], q)) and not IsSlice(p, t) {
+                    // Un trozo, visto como una lista entera.
+                    let to = self.Slot(d);
+                    if self.Bare(p, q) {
+                        edit self.Pairs(q.Base, to);
+                    } else {
+                        let m = edit self.Reach(p, q);
+                        edit self.Bytes(to, m, 16);
+                    }
+                    edit self.a.StoreK(8, Beyond(to, 16), 0);
+                    return;
+                }
                 let m = edit self.Reach(p, q);
                 edit self.Fetch(p, d, t, m);
             },
