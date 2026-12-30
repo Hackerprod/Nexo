@@ -712,6 +712,37 @@ pub fn MoveF(a: edit Asm, to: view I64, source: view I64) with no_io {
     W(edit a, 1319115776 + V(source) * 65536 + V(source) * 32 + V(to));
 }
 
+pub fn LoadV(a: edit Asm, to: view I64, m: view Mem) with no_io {
+    Access(edit a, 1, 16, true, V(to), m);
+}
+
+pub fn StoreV(a: edit Asm, m: view Mem, source: view I64) with no_io {
+    Access(edit a, 0, 16, true, V(source), m);
+}
+
+pub fn AluV(a: edit Asm, op: view I64, kind: view I64, x: view I64, y: view I64) with no_io {
+    let form = if op < 4 and kind >= 4 then [1310774272, 1319162880, 1847647232, 1847655424][op] + (kind - 4) * 4194304 else if op < 3 then [1310753792, 1847624704, 1310759936][op] + kind * 4194304 else [1310727168, 1319115776, 1847598080][op - 4];
+    W(edit a, form + V(y) * 65536 + V(x) * 32 + V(x));
+}
+
+pub fn ShiftV(a: edit Asm, left: view Bool, kind: view I64, x: view I64, n: view I64) with no_io {
+    let bits = I64(8).WrappingU64().ShiftLeft(kind).WrappingI64();
+    W(edit a, (if left then 1325421568 + (bits + n) * 65536 else 1862272000 + (bits * 2 - n) * 65536) + V(x) * 32 + V(x));
+}
+
+pub fn SpreadV(a: edit Asm, kind: view I64, to: view I64, source: view I64) with no_io {
+    if kind < 4 {
+        W(edit a, 1308625920 + [1, 2, 4, 8][kind] * 65536 + R(source) * 32 + V(to));
+    } else {
+        W(edit a, 1308623872 + (kind - 3) * 4 * 65536 + V(source) * 32 + V(to));
+    }
+}
+
+// El mayor de los cuatro de 32 bits, en el primero.
+pub fn MostV(a: edit Asm, x: view I64) with no_io {
+    W(edit a, 1857071104 + V(x) * 32 + V(x));
+}
+
 fn Type(wide: view Bool) -> I64 {
     return if wide then 4194304 else 0;
 }

@@ -699,6 +699,9 @@ extend Machine {
                     }
                     t = parts[i];
                 },
+                Proj.Past(_, _) => {
+                    Fail("solo lo hace el generador propio");
+                },
                 Proj.Index(o) or Proj.At(o) => {
                     let i = self.Index(p, f, o);
                     var n = 0;

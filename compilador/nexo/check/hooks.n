@@ -319,7 +319,7 @@ pub fn PlaceType(c: edit Checker, locals: view List<Local>, p: view Place) -> I6
 pub fn InsideType(c: edit Checker, t: view I64, x: view Proj) -> I64 with no_io {
     let ty = c.Types.All[t];
     match x {
-        Proj.Index(_) or Proj.At(_) => {
+        Proj.Index(_) or Proj.At(_) or Proj.Past(_, _) => {
             let e = c.Items(t);
             if e >= 0 {
                 return e;

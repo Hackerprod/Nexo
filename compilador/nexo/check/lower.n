@@ -1527,7 +1527,7 @@ struct OfTrait {
 pub fn InsideType(c: edit Checker, t: view I64, x: view Proj) -> I64 with no_io {
     let e = c.Items(t);
     match x {
-        Proj.Index(_) or Proj.At(_) => {
+        Proj.Index(_) or Proj.At(_) or Proj.Past(_, _) => {
             return if e < 0 then types.Unit else e;
         },
         Proj.Field(i) => {

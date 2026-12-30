@@ -6,7 +6,9 @@ use package.cgen.flow;
 use package.cgen.loops;
 use package.cgen.loops.{Counted, Key, Line, Need, Plan, Step};
 use package.hot;
-use package.ir.{Bin, Func, Inst, IntKind, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.ir.{Bin, Func, Inst, IntKind, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.own.lanes;
+use package.own.lanes.{Row, Weave};
 use std.core;
 use std.math;
 
@@ -72,6 +74,13 @@ struct Writer {
     ends: List<End>;
     first: Opnd;
     last: Opnd;
+    turns: Opnd;
+}
+
+// Un operando puesto en todos.
+struct Spread {
+    what: Opnd;
+    at: I64;
 }
 
 fn Whole(n: view I64) -> Opnd {
@@ -112,7 +121,7 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
     if not any {
         return false;
     }
-    var w = Writer([], [], p.Funcs[f].Locals, core.FillList(-1, n + 1), p.Funcs[f].Locs[0], -1, -1, -1, [], Whole(0), Whole(0));
+    var w = Writer([], [], p.Funcs[f].Locals, core.FillList(-1, n + 1), p.Funcs[f].Locs[0], -1, -1, -1, [], Whole(0), Whole(0), Whole(0));
     // A dónde van los que llegan a un bucle desde fuera.
     var doors: List<I64> = [];
     for k in 0..<n {
@@ -134,6 +143,12 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
                     Some(c) => {
                         edit w.Here(doors[k]);
                         w.at = p.Funcs[f].Locs[k];
+                        match loops.PlanOf(p, p.Funcs[f], c) {
+                            Some(x) => {
+                                edit w.Weave(edit p, f, c, x, facts);
+                            },
+                            None => {}
+                        }
                         edit w.Copy(edit p, f, c, plan, doors, facts);
                     },
                     None => {}
@@ -185,6 +200,95 @@ fn IsLatch(c: view Option<Counted>, k: view I64) -> Bool {
             value: false;
         }
     };
+}
+
+// Desde qué bit no puede haber nada.
+fn High(w: view loops.Watch) -> I64 {
+    return if w.Signed then w.Bits + 1 else w.Bits;
+}
+
+fn Put(steady: view List<Spread>, o: view Opnd) -> I64 {
+    for k in 0..<steady.Len() {
+        if steady[k].what == o {
+            return k;
+        }
+    }
+    return -1;
+}
+
+fn Loose(o: view Opnd, names: view List<I64>) -> Opnd {
+    return match o {
+        Opnd.Local(l) => {
+            value: Opnd.Local(names[l]);
+        },
+        _ => {
+            value: o;
+        }
+    };
+}
+
+fn Placed(q: view Place, names: view List<I64>) -> Place {
+    var proj: List<Proj> = [];
+    for s in q.Proj {
+        edit proj.Push(match s {
+            Proj.At(o) => {
+                value: Proj.At(Loose(o, names));
+            },
+            _ => {
+                value: s;
+            }
+        });
+    }
+    return Place(names[q.Base], move proj);
+}
+
+// Una cuenta suelta, que deja en `d` lo suyo.
+fn Named(x: view Inst, d: view I64, names: view List<I64>) -> Inst {
+    return match x {
+        Inst.Bin(_, op, a, b, t) => {
+            value: Inst.Bin(d, op, Loose(a, names), Loose(b, names), t);
+        },
+        Inst.Copy(_, q) or Inst.Take(_, q) => {
+            value: Inst.Copy(d, Placed(q, names));
+        },
+        Inst.Store(_, o) => {
+            value: Inst.Store(Place(d, []), Loose(o, names));
+        },
+        Inst.Cast(_, o, t) => {
+            value: Inst.Cast(d, Loose(o, names), t);
+        },
+        Inst.Trunc(_, o, t) => {
+            value: Inst.Trunc(d, Loose(o, names), t);
+        },
+        Inst.Const(_, v) => {
+            value: Inst.Const(d, v);
+        },
+        _ => {
+            Fail("no es una cuenta suelta");
+        }
+    };
+}
+
+// De qué es una vista, o -1.
+fn SliceItem(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.Slice(e) => {
+            value: e;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+fn LanesOf(p: edit Program, item: view I64) -> I64 {
+    for t in 0..<p.Types.Len() {
+        if p.Types[t] == TyDef.Lanes(item) {
+            return t;
+        }
+    }
+    edit p.Types.Push(TyDef.Lanes(item));
+    return p.Types.Len() - 1;
 }
 
 fn SliceOf(p: edit Program, item: view I64) -> I64 {
@@ -361,7 +465,8 @@ extend Writer {
         return d;
     }
 
-    fn Copy(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan, doors: view List<I64>, facts: view Facts) {
+    // Lo que se mira antes de entrar, y las listas, a mano.
+    fn Open(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan) -> List<Near> {
         match p.Funcs[f].Code[c.Head] {
             Inst.Bin(d, _, _, _, t) => {
                 self.truth = p.Funcs[f].Locals[d].Type;
@@ -371,13 +476,13 @@ extend Writer {
                 Fail("no es un bucle");
             }
         }
-        self.slow = c.Head;
         edit self.ends.Clear();
         let i = Opnd.Local(c.I);
         edit self.Unless(Bin.Lt, i, c.End, true);
         let turns = edit self.Made(Bin.WrapSub, c.End, i);
         // Si da la vuelta es que son muchas; la de siempre no va mal con esas.
         edit self.Unless(Bin.Ge, turns, Whole(few), true);
+        self.turns = turns;
         self.first = i;
         self.last = edit self.Made(Bin.WrapSub, c.End, Whole(1));
         for n in plan.Needs {
@@ -407,6 +512,242 @@ extend Writer {
             edit self.Add(Inst.Slice(d, at, Whole(0), many));
             edit near.Push(Near(at.Base, at.Proj, d));
         }
+        return near;
+    }
+    // De varios en varios, si se puede: las vueltas que falten las hace lo que viene detrás.
+    fn Weave(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan, facts: view Facts) {
+        let lines = self.code.Len();
+        let count = self.locals.Len();
+        let rest = edit self.Label();
+        self.slow = rest;
+        let near = edit self.Open(edit p, f, c, plan);
+        var code: List<Inst> = [];
+        for x in plan.Code {
+            edit code.Push(x.Inst.WithPlaces(near));
+        }
+        var views: List<I64> = [];
+        for n in near {
+            edit views.Push(n.seen);
+        }
+        for list in plan.Lists {
+            let l = self.locals[list.Base];
+            if list.Steps.IsEmpty() and not l.IsRef and SliceItem(p, l.Type) >= 0 {
+                edit views.Push(list.Base);
+            }
+        }
+        var kept: List<Bool> = [];
+        for l in 0..<count {
+            edit kept.Push(l >= facts.Plain.Len() or not facts.Plain[l] or Needed(facts, c.Head, l));
+        }
+        match lanes.Find(p, self.locals, c.I, plan, code, views, kept) {
+            Some(w) => {
+                edit self.Turns(edit p, c, w);
+            },
+            None => {
+                while self.code.Len() > lines {
+                    Drop(edit self.code.Pop());
+                    Drop(edit self.locs.Pop());
+                }
+                while self.locals.Len() > count {
+                    Drop(edit self.locals.Pop());
+                }
+            }
+        }
+        edit self.Here(rest);
+    }
+    fn Sees(self: edit, op: view RawOp, v: view List<Opnd>) {
+        let ok = edit self.New(self.truth);
+        edit self.Add(Inst.Raw(ok, op, None, v));
+        let next = edit self.Label();
+        edit self.Add(Inst.Br(Opnd.Local(ok), next, self.slow));
+        edit self.Here(next);
+    }
+    fn All(self: edit, t: view I64, op: view Lane, v: view List<Opnd>) -> I64 {
+        let d = edit self.New(t);
+        edit self.Add(Inst.Raw(d, RawOp.Lanes(op), None, v));
+        return d;
+    }
+    fn Turns(self: edit, p: edit Program, c: view Counted, w: view Weave) {
+        let t = LanesOf(edit p, w.Item);
+        let turns = self.turns;
+        edit self.Unless(Bin.Ge, turns, Whole(w.Count * 2), true);
+        for a in 0..<w.Written.Len() {
+            for b in w.Named {
+                if w.Written[a] != b and not w.Written[0..<a].Contains(b) {
+                    edit self.Sees(RawOp.Apart, [Opnd.Local(w.Written[a]), Opnd.Local(b)]);
+                }
+            }
+        }
+        // Lo que no cambia, en todos.
+        var inside: List<I64> = [];
+        for r in w.Rows {
+            match r {
+                Row.Plain(x) => {
+                    edit inside.Push(x.Dst());
+                },
+                Row.Load(d, _) or Row.Make(d, _, _, _) or Row.Same(d, _) => {
+                    edit inside.Push(d);
+                },
+                _ => {}
+            }
+        }
+        var steady: List<Spread> = [];
+        for r in w.Rows {
+            var need: List<Opnd> = [];
+            match r {
+                Row.Make(_, op, a, b) => {
+                    edit need.Push(a);
+                    match op {
+                        Lane.Left(_) or Lane.Right(_) => {},
+                        _ => {
+                            edit need.Push(b);
+                        }
+                    }
+                },
+                Row.Save(_, o) or Row.Same(_, o) => {
+                    edit need.Push(o);
+                },
+                _ => {}
+            }
+            for o in need {
+                let moves = match o {
+                    Opnd.Local(l) => {
+                        value: inside.Contains(l);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                if not moves and Put(steady, o) < 0 {
+                    let at = edit self.All(t, Lane.Spread, [o]);
+                    edit steady.Push(Spread(o, at));
+                }
+            }
+        }
+        // De cada cosa que se mira: lo que se le suma, y los bits que no pueden estar.
+        var kinds: List<loops.Watch> = [];
+        var bias: List<I64> = [];
+        var masks: List<I64> = [];
+        for s in w.Seen {
+            if kinds.Contains(s.What) {
+                continue;
+            }
+            edit kinds.Push(s.What);
+            let one = U64(1).ShiftLeft(s.What.Bits);
+            edit bias.Push(if s.What.Signed then edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(Num(false, one)))]) else -1);
+            let low = if s.What.Signed then one.ShiftLeft(1) else one;
+            let high = if s.What.Signed then Num(true, low) else Num(false, (if s.What.Kind == 64 then U64(0).BitNot() else U64(1).ShiftLeft(s.What.Kind) - 1) - (low - 1));
+            edit masks.Push(edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(high))]));
+        }
+        let last = edit self.Made(Bin.WrapSub, c.End, Whole(w.Count - 1));
+        let i = Opnd.Local(c.I);
+        let top = edit self.Label();
+        edit self.Here(top);
+        // Los nombres de esta vuelta: uno por número suelto, y uno por varios.
+        var names: List<I64> = [];
+        var wide: List<I64> = [];
+        for l in 0..<self.locals.Len() {
+            edit names.Push(l);
+            edit wide.Push(-1);
+        }
+        var made: List<I64> = [];
+        var saves: List<Inst> = [];
+        for r in w.Rows {
+            var got = -1;
+            match r {
+                Row.Plain(x) => {
+                    let d = x.Dst();
+                    let new = edit self.New(self.locals[d].Type);
+                    edit self.Add(Named(x, new, names));
+                    names[d] = new;
+                    wide[d] = -1;
+                },
+                Row.Load(d, q) => {
+                    got = edit self.New(t);
+                    edit self.Add(Inst.Raw(got, RawOp.Lanes(Lane.Load), Some(Placed(q, names)), []));
+                    wide[d] = got;
+                },
+                Row.Make(d, op, a, b) => {
+                    var v = [Opnd.Local(edit self.Every(t, a, wide, names, steady))];
+                    match op {
+                        Lane.Left(_) or Lane.Right(_) => {},
+                        _ => {
+                            let y = edit self.Every(t, b, wide, names, steady);
+                            edit v.Push(Opnd.Local(y));
+                        }
+                    }
+                    got = edit self.All(t, op, v);
+                    wide[d] = got;
+                },
+                Row.Same(d, o) => {
+                    got = edit self.Every(t, o, wide, names, steady);
+                    wide[d] = got;
+                },
+                Row.Save(q, o) => {
+                    let v = edit self.Every(t, o, wide, names, steady);
+                    let nothing = edit self.New(self.truth);
+                    edit saves.Push(Inst.Raw(nothing, RawOp.Lanes(Lane.Save), Some(Placed(q, names)), [Opnd.Local(v)]));
+                }
+            }
+            edit made.Push(got);
+        }
+        // Con más de una clase: las de menos bits que mirar dejan solo los suyos y van con la de más, que los tiene todos.
+        var most = 0;
+        for k in 0..<kinds.Len() {
+            if High(kinds[k]) < High(kinds[most]) {
+                most = k;
+            }
+        }
+        var total = -1;
+        for k in 0..<kinds.Len() {
+            var sum = -1;
+            for s in w.Seen {
+                if s.What != kinds[k] {
+                    continue;
+                }
+                let x = if bias[k] < 0 then made[s.Row] else edit self.All(t, Lane.Add, [Opnd.Local(made[s.Row]), Opnd.Local(bias[k])]);
+                sum = if sum < 0 then x else edit self.All(t, Lane.Or, [Opnd.Local(sum), Opnd.Local(x)]);
+            }
+            if k != most {
+                sum = edit self.All(t, Lane.And, [Opnd.Local(sum), Opnd.Local(masks[k])]);
+            }
+            total = if total < 0 then sum else edit self.All(t, Lane.Or, [Opnd.Local(total), Opnd.Local(sum)]);
+        }
+        if total >= 0 {
+            edit self.Sees(RawOp.Lanes(Lane.Clear), [Opnd.Local(total), Opnd.Local(masks[most])]);
+        }
+        for x in saves {
+            edit self.Add(x);
+        }
+        edit self.Add(Inst.Bin(c.I, Bin.WrapAdd, i, Whole(w.Count), self.whole));
+        let more = edit self.New(self.truth);
+        edit self.Add(Inst.Bin(more, Bin.Lt, i, last, self.whole));
+        edit self.Add(Inst.Br(Opnd.Local(more), top, self.slow));
+    }
+    // El local con lo que ese operando es en cada una de esas vueltas.
+    fn Every(self: edit, t: view I64, o: view Opnd, wide: view List<I64>, names: view List<I64>, steady: view List<Spread>) -> I64 {
+        let k = Put(steady, o);
+        if k >= 0 {
+            return steady[k].at;
+        }
+        match o {
+            Opnd.Local(l) => {
+                if wide[l] >= 0 {
+                    return wide[l];
+                }
+                return edit self.All(t, Lane.Spread, [Opnd.Local(names[l])]);
+            },
+            _ => {
+                return edit self.All(t, Lane.Spread, [o]);
+            }
+        }
+    }
+
+    fn Copy(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan, doors: view List<I64>, facts: view Facts) {
+        self.slow = c.Head;
+        let near = edit self.Open(edit p, f, c, plan);
+        let turns = self.turns;
+        let i = Opnd.Local(c.I);
         // Añadir ceros y nada más: se piden ya a cero, que de mucha memoria es no tocarla.
         if OnlyZeros(plan) {
             let g = plan.Grown[0];

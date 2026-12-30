@@ -774,4 +774,104 @@ extend Asm {
         }
         edit self.Do(102, 3927, 4, a, Rm.Reg(b));
     }
+    // ---- Varios a la vez: 16 bytes. `kind`: 0 a 3, enteros de 1, 2, 4 y 8 bytes; 4 y 5, F32 y F64 ----
+    pub fn LoadV(self: edit, to: view I64, m: view Mem) with no_io {
+        if self.Arm {
+            arm.LoadV(edit self, to, m);
+            return;
+        }
+        edit self.Do(243, 3951, 4, to, Rm.At(m));
+    }
+    pub fn StoreV(self: edit, m: view Mem, source: view I64) with no_io {
+        if self.Arm {
+            arm.StoreV(edit self, m, source);
+            return;
+        }
+        edit self.Do(243, 3967, 4, source, Rm.At(m));
+    }
+    // `a` con `b`. Un producto de 32 bits usa también los registros 1 y 15, y `b` puede ser el 1.
+    pub fn AluV(self: edit, op: view I64, kind: view I64, a: view I64, b: view I64) with no_io {
+        if self.Arm {
+            arm.AluV(edit self, op, kind, a, b);
+            return;
+        }
+        if op < 4 and kind >= 4 {
+            edit self.Do(if kind == 5 then 102 else 0, 3840 + [88, 92, 89, 94][op], 4, a, Rm.Reg(b));
+            return;
+        }
+        if op == Times and kind == 2 {
+            edit self.MoveF(15, a);
+            edit self.Do(102, 4084, 4, 15, Rm.Reg(b));
+            edit self.MoveF(1, b);
+            edit self.ShiftV(false, 3, a, 32);
+            edit self.ShiftV(false, 3, 1, 32);
+            edit self.Do(102, 4084, 4, a, Rm.Reg(1));
+            edit self.Mix(a, a, 8);
+            edit self.Mix(15, 15, 8);
+            edit self.Do(102, 3938, 4, 15, Rm.Reg(a));
+            edit self.MoveF(a, 15);
+            return;
+        }
+        let code = if op == Plus then [252, 253, 254, 212][kind] else if op == Minus then [248, 249, 250, 251][kind] else if op == Times then 213 else if op == Meet then 219 else if op == Join then 235 else 239;
+        edit self.Do(102, 3840 + code, 4, a, Rm.Reg(b));
+    }
+    fn Mix(self: edit, to: view I64, source: view I64, order: view I64) {
+        edit self.Do(102, 3952, 4, to, Rm.Reg(source), 1);
+        edit self.B(order);
+    }
+    pub fn ShiftV(self: edit, left: view Bool, kind: view I64, a: view I64, n: view I64) with no_io {
+        if self.Arm {
+            arm.ShiftV(edit self, left, kind, a, n);
+            return;
+        }
+        edit self.Do(102, 3952 + kind, 4, if left then 6 else 2, Rm.Reg(a), 1);
+        edit self.B(n);
+    }
+    // El mismo en todos: desde uno de los otros registros, o, si son decimales, desde uno de estos.
+    pub fn SpreadV(self: edit, kind: view I64, to: view I64, source: view I64) with no_io {
+        if self.Arm {
+            arm.SpreadV(edit self, kind, to, source);
+            return;
+        }
+        if kind < 4 {
+            edit self.BitsToF(kind == 3, to, source);
+        } else {
+            edit self.MoveF(to, source);
+        }
+        if kind == 0 {
+            edit self.Do(102, 3936, 4, to, Rm.Reg(to));
+        }
+        if kind <= 1 {
+            edit self.Do(102, 3937, 4, to, Rm.Reg(to));
+        }
+        if kind == 3 or kind == 5 {
+            edit self.Do(102, 3948, 4, to, Rm.Reg(to));
+        } else {
+            edit self.Mix(to, to, 0);
+        }
+    }
+    // ¿No tienen ningún bit en común? Queda en los avisos, como igual. Usa los registros 0 y 1 y el primero de los otros.
+    pub fn ClearV(self: edit, a: view I64, b: view I64) with no_io {
+        edit self.MoveF(0, a);
+        edit self.AluV(Meet, 2, 0, b);
+        if self.Arm {
+            arm.MostV(edit self, 0);
+            edit self.FToBits(false, Rax, 0);
+            edit self.AluK(Cmp, 4, Rm.Reg(Rax), 0);
+            return;
+        }
+        edit self.XorF(1, 1);
+        edit self.Do(102, 3958, 4, 0, Rm.Reg(1));
+        edit self.Do(102, 4055, 4, Rax, Rm.Reg(0));
+        edit self.AluK(Cmp, 4, Rm.Reg(Rax), 65535);
+    }
 }
+
+// Las cuentas de `AluV`.
+pub const Plus: I64 = comptime 0;
+pub const Minus: I64 = comptime 1;
+pub const Times: I64 = comptime 2;
+pub const Shared: I64 = comptime 3;
+pub const Meet: I64 = comptime 4;
+pub const Join: I64 = comptime 5;
+pub const Differ: I64 = comptime 6;

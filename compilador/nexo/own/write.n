@@ -7,7 +7,7 @@ use package.cgen.hot.{After, Given, Role};
 use package.ir;
 use package.glue;
 use package.hot;
-use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Local, Loc, LowOp, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
+use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Lane, Local, Loc, LowOp, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.alloc;
 use package.own.asm;
 use package.own.asm.{Asm, Mem, Near, Rm};
@@ -228,6 +228,39 @@ fn IsWide(p: view Program, t: view I64) -> Bool {
 
 fn IsScalar(p: view Program, t: view I64) -> Bool {
     return IsFloat(p, t) or (KindOf(p, t)).IsSome();
+}
+
+// Cómo son los valores de un `Lanes`, o -1: 0 a 3, enteros de 1, 2, 4 y 8 bytes; 4 y 5, F32 y F64.
+fn LanesOf(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.Lanes(e) => {
+            value: match p.Types[e] {
+                TyDef.F32 => {
+                    value: 4;
+                },
+                TyDef.F64 => {
+                    value: 5;
+                },
+                _ => {
+                    value: [0, 0, 1, 1, 2, 2, 2, 2, 3][p.Layout(e).Size];
+                }
+            };
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+fn NamedBy(o: view Opnd) -> I64 {
+    return match o {
+        Opnd.Local(l) => {
+            value: l;
+        },
+        _ => {
+            Fail("no es un local");
+        }
+    };
 }
 
 fn IsSlice(p: view Program, t: view I64) -> Bool {
@@ -503,7 +536,7 @@ fn Under(p: view Program, t: view I64, x: view Proj) -> I64 {
                 _ => {}
             }
         },
-        Proj.Index(_) or Proj.At(_) => {
+        Proj.Index(_) or Proj.At(_) or Proj.Past(_, _) => {
             match p.Types[t] {
                 TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) or TyDef.Raw(e) => {
                     return e;
@@ -784,7 +817,7 @@ extend Gen {
                     }
                     // Un elemento de una vista que está en registros.
                     let o = match q.Proj[0] {
-                        Proj.Index(o) or Proj.At(o) => {
+                        Proj.Index(o) or Proj.At(o) or Proj.Past(o, _) => {
                             value: o;
                         },
                         _ => {
@@ -793,6 +826,7 @@ extend Gen {
                     };
                     let e = Under(p, t, q.Proj[0]);
                     m = edit self.Item(p, a, b, Near(asm.Rbp, 0), o, e, IsChecked(q.Proj[0]), -1, false);
+                    m = Beyond(m, Extra(q.Proj[0]) * self.shapes.All[e].Size);
                     t = e;
                     k = 1;
                 },
@@ -838,7 +872,7 @@ extend Gen {
                 Proj.Payload(v, i) => {
                     m = Beyond(m, self.shapes.All[t].Offs[v][i]);
                 },
-                Proj.Index(o) or Proj.At(o) => {
+                Proj.Index(o) or Proj.At(o) or Proj.Past(o, _) => {
                     let e = Under(p, t, q.Proj[k]);
                     let n = match p.Types[t] {
                         TyDef.Array(_, n) => {
@@ -861,6 +895,7 @@ extend Gen {
                         }
                     };
                     m = edit self.Item(p, -1, -1, m, o, e, IsChecked(q.Proj[k]), n, loose);
+                    m = Beyond(m, Extra(q.Proj[k]) * self.shapes.All[e].Size);
                 }
             }
             t = Under(p, t, q.Proj[k]);
@@ -1544,7 +1579,7 @@ extend Gen {
         var kinds: List<I64> = [];
         for i in 0..<n {
             let l = p.Funcs[f].Locals[i];
-            edit kinds.Push(if l.IsRef then 1 else if IsFloat(p, l.Type) then 2 else if (KindOf(p, l.Type)).IsSome() then 1 else if IsSlice(p, l.Type) then 3 else 0);
+            edit kinds.Push(if l.IsRef then 1 else if IsFloat(p, l.Type) or LanesOf(p, l.Type) >= 0 then 2 else if (KindOf(p, l.Type)).IsSome() then 1 else if IsSlice(p, l.Type) then 3 else 0);
         }
         self.spans = [];
         self.keeps = [];
@@ -1710,7 +1745,7 @@ extend Gen {
             Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
                 value: 1;
             },
-            Inst.Raw(_, RawOp.Cut, _, _) => {
+            Inst.Raw(_, RawOp.Cut, _, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) => {
                 value: 0;
             },
             Inst.Veil(_, _) or Inst.Extend(_, _) or Inst.MakeGen(_, _) or Inst.MakeFuture(_, _, _, _) or Inst.Raw(_, _, _, _) => {
@@ -3541,6 +3576,18 @@ fn OpndType(p: view Program, f: view I64, o: view Opnd) -> I64 {
     };
 }
 
+// Cuántos sitios más allá de su índice.
+fn Extra(x: view Proj) -> I64 {
+    return match x {
+        Proj.Past(_, k) => {
+            value: k;
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
+
 fn InMemory(p: view Program, t: view I64, shapes: view Shapes) -> Bool {
     return shapes.All[t].Size > 16;
 }
@@ -3569,7 +3616,7 @@ fn IsBig(p: view Program, t: view I64) -> Bool {
 
 fn IsElement(x: view Proj) -> Bool {
     return match x {
-        Proj.Index(_) or Proj.At(_) => {
+        Proj.Index(_) or Proj.At(_) or Proj.Past(_, _) => {
             value: true;
         },
         _ => {
@@ -4801,8 +4848,175 @@ extend Gen {
         }
     }
 
+    // Un operando con varios valores, en un registro: el suyo, o `scratch` si está en la memoria.
+    fn Many(self: edit, o: view Opnd, scratch: view I64) -> I64 {
+        match o {
+            Opnd.Local(l) => {
+                match self.HomeOf(l) {
+                    Home.Xmm(r) => {
+                        return r;
+                    },
+                    Home.Slot(at) => {
+                        edit self.a.LoadV(scratch, at);
+                        return scratch;
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+        Fail("varios sin sitio");
+    }
+    fn Lanes(self: edit, p: view Program, d: view I64, op: view Lane, q: view Option<Place>, v: view List<Opnd>) {
+        let t = p.Funcs[self.f].Locals[d].Type;
+        let kind = LanesOf(p, t);
+        let r = self.ToF(d);
+        match op {
+            Lane.Load => {
+                match q {
+                    Some(x) => {
+                        let m = edit self.Reach(p, x);
+                        edit self.a.LoadV(r, m);
+                    },
+                    None => {}
+                }
+            },
+            Lane.Save => {
+                match q {
+                    Some(x) => {
+                        let m = edit self.Reach(p, x);
+                        let s = edit self.Many(v[0], 0);
+                        edit self.a.StoreV(m, s);
+                    },
+                    None => {}
+                }
+                return;
+            },
+            Lane.Spread => {
+                let e = match p.Types[t] {
+                    TyDef.Lanes(e) => {
+                        value: e;
+                    },
+                    _ => {
+                        value: t;
+                    }
+                };
+                let s = if kind >= 4 then edit self.Float(p, v[0], e, 0) else edit self.Int(p, v[0], accumulator);
+                edit self.a.SpreadV(kind, r, s);
+            },
+            Lane.Clear => {
+                let x = edit self.Many(v[0], 0);
+                let y = edit self.Many(v[1], 1);
+                edit self.a.ClearV(x, y);
+                edit self.Verdict(p, d, asm.Same);
+                return;
+            },
+            Lane.Left(n) or Lane.Right(n) => {
+                let x = edit self.Many(v[0], r);
+                edit self.a.MoveF(r, x);
+                edit self.a.ShiftV(op == Lane.Left(n), kind, r, n);
+            },
+            _ => {
+                let code = match op {
+                    Lane.Add => {
+                        value: asm.Plus;
+                    },
+                    Lane.Sub => {
+                        value: asm.Minus;
+                    },
+                    Lane.Mul => {
+                        value: asm.Times;
+                    },
+                    Lane.Div => {
+                        value: asm.Shared;
+                    },
+                    Lane.And => {
+                        value: asm.Meet;
+                    },
+                    Lane.Or => {
+                        value: asm.Join;
+                    },
+                    _ => {
+                        value: asm.Differ;
+                    }
+                };
+                var x = edit self.Many(v[0], 0);
+                var y = edit self.Many(v[1], 1);
+                if y == r and x != r {
+                    if code == asm.Minus or code == asm.Shared {
+                        // Se cuenta aparte: `r` tiene lo que se resta.
+                        edit self.a.MoveF(0, x);
+                        edit self.a.AluV(code, kind, 0, y);
+                        edit self.a.MoveF(r, 0);
+                        edit self.KeepV(d, r);
+                        return;
+                    }
+                    let z = x;
+                    x = y;
+                    y = z;
+                }
+                edit self.a.MoveF(r, x);
+                edit self.a.AluV(code, kind, r, y);
+            }
+        }
+        edit self.KeepV(d, r);
+    }
+    fn KeepV(self: edit, d: view I64, r: view I64) {
+        match self.HomeOf(d) {
+            Home.Slot(at) => {
+                edit self.a.StoreV(at, r);
+            },
+            _ => {}
+        }
+    }
+    // ¿Están aparte los bytes de dos vistas? Acaba una antes de que empiece la otra.
+    fn Apart(self: edit, p: view Program, d: view I64, v: view List<Opnd>) {
+        let yes = edit self.a.Label();
+        let end = edit self.a.Label();
+        for k in 0..<2 {
+            edit self.Limit(p, v[k]);
+            let m = edit self.Reach(p, Place(NamedBy(v[1 - k]), []));
+            edit self.a.Alu(asm.Cmp, 8, accumulator, Rm.At(m));
+            edit self.a.JumpIf(asm.NotAbove, yes);
+        }
+        edit self.a.Set0(accumulator);
+        edit self.a.Jump(end);
+        edit self.a.Here(yes);
+        edit self.a.Set(accumulator, 1);
+        edit self.a.Here(end);
+        edit self.Keep(p, d, accumulator);
+    }
+    // Dónde acaba una vista, en el primer registro.
+    fn Limit(self: edit, p: view Program, o: view Opnd) {
+        let l = NamedBy(o);
+        let size = match p.Types[p.Funcs[self.f].Locals[l].Type] {
+            TyDef.Slice(e) => {
+                value: self.shapes.All[e].Size;
+            },
+            _ => {
+                value: 1;
+            }
+        };
+        let m = edit self.Reach(p, Place(l, []));
+        edit self.a.Load(accumulator, 8, false, Beyond(m, 8));
+        edit self.a.MulK(8, accumulator, Rm.Reg(accumulator), size);
+        let n = edit self.Reach(p, Place(l, []));
+        edit self.a.Alu(asm.Add, 8, accumulator, Rm.At(n));
+    }
+
     // Los bloques de `std.mem`: lo que no sea mirar una palabra lo hace `rt/blocks.n`, que recibe dónde está el bloque.
     fn Raw(self: edit, p: view Program, d: view I64, t: view I64, op: view RawOp, q: view Option<Place>, v: view List<Opnd>) {
+        match op {
+            RawOp.Lanes(x) => {
+                edit self.Lanes(p, d, x, q, v);
+                return;
+            },
+            RawOp.Apart => {
+                edit self.Apart(p, d, v);
+                return;
+            },
+            _ => {}
+        }
         var e = t;
         var m = Near(0, 0);
         var whole = 0;
@@ -4882,6 +5096,7 @@ extend Gen {
                 edit self.Run(p, "nxo_source", [list]);
                 edit self.Answer(p, d, 8, true);
             },
+            RawOp.Lanes(_) or RawOp.Apart => {},
             RawOp.Cut => {
                 let a = edit self.Again(m, second);
                 let n = edit self.Int(p, v[0], accumulator);

@@ -1156,7 +1156,7 @@ pub fn PlaceType(p: view Program, f: view Func, q: view Place) -> I64 with no_io
                     }
                 };
             },
-            Proj.Index(_) or Proj.At(_) => {
+            Proj.Index(_) or Proj.At(_) or Proj.Past(_, _) => {
                 value: match p.Types[t] {
                     TyDef.List(e) or TyDef.Raw(e) or TyDef.Slice(e) or TyDef.Array(e, _) => {
                         value: e;
@@ -1365,7 +1365,7 @@ extend Look {
                         _ => {}
                     }
                 },
-                Proj.Index(o) or Proj.At(o) => {
+                Proj.Index(o) or Proj.At(o) or Proj.Past(o, _) => {
                     match p.Types[t] {
                         TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) => {
                             let line = match edit self.Read(p, f, s, o) {
@@ -2624,7 +2624,7 @@ fn IsByte(p: view Program, t: view I64) -> Bool {
 fn Indexed(q: view Place) -> Bool {
     for x in q.Proj {
         match x {
-            Proj.Index(_) or Proj.At(_) => {
+            Proj.Index(_) or Proj.At(_) or Proj.Past(_, _) => {
                 return true;
             },
             _ => {}

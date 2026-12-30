@@ -323,6 +323,9 @@ extend Gen {
                     s = z.text;
                     t = z.Type;
                 },
+                Proj.Past(_, _) => {
+                    Fail("solo lo hace el generador propio");
+                },
                 Proj.At(o) => {
                     let z = edit self.Element(p, o, false, s, near, t, at);
                     s = z.text;

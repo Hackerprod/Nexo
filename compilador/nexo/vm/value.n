@@ -283,6 +283,9 @@ extend Maker {
                         }
                     }
                 },
+                Proj.Past(_, _) => {
+                    Fail("aquí no llega");
+                },
                 Proj.Index(o) or Proj.At(o) => {
                     match p.Types[at.Type] {
                         TyDef.Array(e, _) => {

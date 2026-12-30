@@ -342,7 +342,7 @@ pub fn Operands(x: view Inst) -> List<Opnd> with no_io {
 fn Within(p: view Place, out: edit List<Opnd>) {
     for x in p.Proj {
         match x {
-            Proj.Index(o) or Proj.At(o) => {
+            Proj.Index(o) or Proj.At(o) or Proj.Past(o, _) => {
                 edit out.Push(o);
             },
             _ => {}

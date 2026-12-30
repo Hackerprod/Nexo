@@ -511,6 +511,9 @@ fn TypeText(p: view Program, t: view I64) -> String {
         TyDef.Unit => {
             value: "Unit";
         },
+        TyDef.Lanes(e) => {
+            value: "varios {TypeText(p, e)}";
+        },
         TyDef.Bool => {
             value: "Bool";
         },

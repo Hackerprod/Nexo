@@ -592,6 +592,9 @@ fn Form(d: view TyDef, keys: view List<String>) -> String {
         TyDef.Handle(n, close) => {
             value: "handle {n} {close}";
         },
+        TyDef.Lanes(_) => {
+            value: "lanes";
+        },
         TyDef.Int(k) => {
             value: k.Name();
         },
@@ -858,6 +861,9 @@ extend Renumber {
                 },
                 Proj.At(o) => {
                     value: Proj.At(edit self.O(o));
+                },
+                Proj.Past(o, k) => {
+                    value: Proj.Past(edit self.O(o), k);
                 },
                 _ => {
                     value: x;

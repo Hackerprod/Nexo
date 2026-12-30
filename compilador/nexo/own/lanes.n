@@ -1,0 +1,413 @@
+// Los bucles que hacen lo mismo con cada elemento, de varios en varios: 16 bytes a la vez. Aquí se decide si uno se puede, y `quick.n` lo escribe.
+//
+// Vale el que en cada vuelta lee elementos seguidos, cuenta con ellos y escribe otros seguidos, todos igual de grandes, sin saltos y sin nada que
+// pase de una vuelta a otra. Los desbordes se miran en lo leído, como dice `loops.n`, antes de escribir nada: si algo pudo salirse, esa vuelta la hace
+// el bucle de siempre, que falla donde tenga que fallar.
+use package.cgen.loops.{Plan, Watch};
+use package.ir.{Bin, Inst, IntKind, Lane, Local, Opnd, Place, Program, Proj, TyDef, Value};
+use std.core;
+
+pub enum Row {
+    // Una cuenta con números sueltos, la de la primera de esas vueltas.
+    Plain(Inst),
+    // De cada local, varios: los de esas vueltas.
+    Load(I64, Place),
+    Save(Place, Opnd),
+    Make(I64, Lane, Opnd, Opnd),
+    Same(I64, Opnd)
+}
+
+pub struct Seen {
+    pub Row: I64;
+    pub What: Watch;
+}
+
+pub struct Weave {
+    pub Rows: List<Row>;
+    // Cómo es cada elemento, y cuántos caben.
+    pub Item: I64;
+    pub Count: I64;
+    // Después de qué filas se mira lo que han dejado.
+    pub Seen: List<Seen>;
+    // Las vistas que se escriben, y todas las que se nombran.
+    pub Written: List<I64>;
+    pub Named: List<I64>;
+}
+
+// De un local en una vuelta: 0, no cambia de una a la siguiente; 1, sube uno; 2, va de varios en varios; -1, lo de otra vuelta.
+struct Loom {
+    ways: List<I64>;
+    item: I64;
+    size: I64;
+}
+
+fn Size(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.Int(_) or TyDef.F32 or TyDef.F64 => {
+            value: p.Layout(t).Size;
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
+
+fn IsReal(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.F32 or TyDef.F64 => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Si es una potencia de dos, cuál.
+fn Power(o: view Opnd) -> I64 {
+    match o {
+        Opnd.Const(Value.Int(n)) => {
+            if n.Neg {
+                return -1;
+            }
+            for k in 0..<63 {
+                if n.Abs == U64(1).ShiftLeft(k) {
+                    return k;
+                }
+            }
+        },
+        _ => {}
+    }
+    return -1;
+}
+
+fn NumberOf(o: view Opnd) -> I64 {
+    return match o {
+        Opnd.Const(Value.Int(n)) => {
+            value: if n.Neg or n.Abs > 63 then -1 else I64(n.Abs);
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+extend Loom {
+    fn Way(self: view, o: view Opnd) -> I64 {
+        return match o {
+            Opnd.Local(l) => {
+                value: self.ways[l];
+            },
+            _ => {
+                value: 0;
+            }
+        };
+    }
+    fn Fits(self: edit, p: view Program, t: view I64) -> Bool {
+        let n = Size(p, t);
+        if n == 0 {
+            return false;
+        }
+        if self.size == 0 {
+            self.size = n;
+            self.item = t;
+        }
+        return self.size == n;
+    }
+}
+
+// Qué cuenta es, si se puede hacer con varios a la vez.
+fn LaneOf(p: view Program, op: view Bin, b: view Opnd, t: view I64) -> Option<Lane> {
+    let size = Size(p, t);
+    if IsReal(p, t) {
+        return match op {
+            Bin.Add => {
+                value: Some(Lane.Add);
+            },
+            Bin.Sub => {
+                value: Some(Lane.Sub);
+            },
+            Bin.Mul => {
+                value: Some(Lane.Mul);
+            },
+            Bin.Div => {
+                value: Some(Lane.Div);
+            },
+            _ => {
+                value: None;
+            }
+        };
+    }
+    let k = Power(b);
+    let signed = match p.Types[t] {
+        TyDef.Int(i) => {
+            value: i.Signed();
+        },
+        _ => {
+            value: true;
+        }
+    };
+    let n = NumberOf(b);
+    return match op {
+        Bin.WrapAdd => {
+            value: Some(Lane.Add);
+        },
+        Bin.WrapSub => {
+            value: Some(Lane.Sub);
+        },
+        Bin.WrapMul => {
+            value: if k >= 0 and k < size * 8 and size > 1 then Some(Lane.Left(k)) else if size == 2 or size == 4 then Some(Lane.Mul) else None;
+        },
+        Bin.Div => {
+            value: if k >= 0 and k < size * 8 and size > 1 and not signed then Some(Lane.Right(k)) else None;
+        },
+        Bin.And => {
+            value: Some(Lane.And);
+        },
+        Bin.Or => {
+            value: Some(Lane.Or);
+        },
+        Bin.Xor => {
+            value: Some(Lane.Xor);
+        },
+        Bin.Shl => {
+            value: if n >= 0 and n < size * 8 and size > 1 then Some(Lane.Left(n)) else None;
+        },
+        Bin.Shr => {
+            value: if n >= 0 and n < size * 8 and size > 1 and not signed then Some(Lane.Right(n)) else None;
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// `code`: las instrucciones de la copia, con los elementos de las listas en `views`. `kept`: los locales que hacen falta al empezar una vuelta.
+pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view Plan, code: view List<Inst>, views: view List<I64>, kept: view List<Bool>) -> Option<Weave> with no_io {
+    var seen: List<Seen> = [];
+    match plan.Late {
+        Some(l) => {
+            if not (l.Top.IsEmpty() and l.Start.IsEmpty() and l.Sure.IsEmpty() and l.Locals.IsEmpty() and l.Spots.IsEmpty()) {
+                return None;
+            }
+        },
+        None => {}
+    }
+    if not plan.Grown.IsEmpty() or not plan.Fours.IsEmpty() {
+        return None;
+    }
+    var w = Loom(core.FillList(0, locals.Len()), -1, 0);
+    for x in code {
+        let d = x.Dst();
+        if d >= 0 {
+            if d == i or kept[d] {
+                return None;
+            }
+            w.ways[d] = -1;
+        }
+    }
+    w.ways[i] = 1;
+    var rows: List<Row> = [];
+    var written: List<I64> = [];
+    var steps: List<Opnd> = [];
+    var named: List<I64> = [];
+    for k in 0..<code.Len() {
+        let x = code[k];
+        match x {
+            Inst.Jump(t) => {
+                // Sin saltos: solo a lo que viene detrás.
+                if k + 1 < code.Len() and plan.Code[k + 1].At != t {
+                    return None;
+                }
+                continue;
+            },
+            Inst.Const(d, _) => {
+                edit rows.Push(Row.Plain(x));
+                w.ways[d] = 0;
+            },
+            Inst.Bin(d, op, a, b, t) => {
+                let u = w.Way(a);
+                let v = w.Way(b);
+                if u < 0 or v < 0 {
+                    return None;
+                }
+                if u < 2 and v < 2 {
+                    let way = match op {
+                        Bin.WrapAdd => {
+                            value: u + v;
+                        },
+                        Bin.WrapSub => {
+                            value: u - v;
+                        },
+                        _ => {
+                            value: if u == 0 and v == 0 then 0 else -1;
+                        }
+                    };
+                    if way < 0 or way > 1 or way == 1 and p.Types[t] != TyDef.Int(IntKind.I64) {
+                        return None;
+                    }
+                    edit rows.Push(Row.Plain(x));
+                    w.ways[d] = way;
+                } else {
+                    // Un índice no va en todos el mismo.
+                    if u == 1 or v == 1 or not edit w.Fits(p, t) {
+                        return None;
+                    }
+                    let swap = op == Bin.WrapMul and Power(a) >= 0;
+                    let lane = LaneOf(p, op, if swap then a else b, t)?;
+                    edit rows.Push(if swap then Row.Make(d, lane, b, a) else Row.Make(d, lane, a, b));
+                    w.ways[d] = 2;
+                }
+            },
+            Inst.Copy(d, q) or Inst.Take(d, q) => {
+                if q.Proj.IsEmpty() {
+                    let u = w.ways[q.Base];
+                    if u < 0 or locals[q.Base].IsRef {
+                        return None;
+                    }
+                    edit rows.Push(if u == 2 then Row.Same(d, Opnd.Local(q.Base)) else Row.Plain(x));
+                    w.ways[d] = u;
+                    continue;
+                }
+                let at = StepOf(q, views)?;
+                let u = w.Way(at);
+                if u < 0 or u > 1 {
+                    return None;
+                }
+                // Lo que ya se ha escrito no se lee: habría que esperar.
+                if written.Contains(q.Base) {
+                    return None;
+                }
+                if not named.Contains(q.Base) {
+                    edit named.Push(q.Base);
+                }
+                if u == 0 {
+                    edit rows.Push(Row.Plain(x));
+                } else {
+                    if not edit w.Fits(p, locals[d].Type) {
+                        return None;
+                    }
+                    edit steps.Push(at);
+                    edit rows.Push(Row.Load(d, q));
+                }
+                w.ways[d] = if u == 0 then 0 else 2;
+            },
+            Inst.Store(q, o) => {
+                let v = w.Way(o);
+                if v < 0 {
+                    return None;
+                }
+                if q.Proj.IsEmpty() {
+                    if locals[q.Base].IsRef {
+                        return None;
+                    }
+                    edit rows.Push(if v == 2 then Row.Same(q.Base, o) else Row.Plain(x));
+                    w.ways[q.Base] = v;
+                    continue;
+                }
+                let at = StepOf(q, views)?;
+                if w.Way(at) != 1 or v == 1 or written.Contains(q.Base) or not edit w.Fits(p, ItemOf(p, locals, q.Base)) {
+                    return None;
+                }
+                edit written.Push(q.Base);
+                if not named.Contains(q.Base) {
+                    edit named.Push(q.Base);
+                }
+                edit rows.Push(Row.Save(q, o));
+            },
+            Inst.Cast(d, o, t) or Inst.Trunc(d, o, t) => {
+                let u = w.Way(o);
+                if u < 0 or u == 1 {
+                    return None;
+                }
+                if u == 2 {
+                    if IsReal(p, t) or IsReal(p, locals[d].Type) or not edit w.Fits(p, locals[d].Type) or not edit w.Fits(p, t) {
+                        return None;
+                    }
+                    edit rows.Push(Row.Same(d, o));
+                } else {
+                    edit rows.Push(Row.Plain(x));
+                }
+                w.ways[d] = u;
+            },
+            _ => {
+                return None;
+            }
+        }
+        match plan.Late {
+            Some(l) => {
+                for s in l.After {
+                    if s.At == plan.Code[k].At {
+                        edit seen.Push(Seen(rows.Len() - 1, s.What));
+                    }
+                }
+            },
+            None => {}
+        }
+    }
+    if written.IsEmpty() or w.size == 0 {
+        return None;
+    }
+    // De una que se escribe solo se lee, si acaso, el mismo elemento.
+    for q in written {
+        var at: Option<Opnd> = None;
+        for r in rows {
+            match r {
+                Row.Save(x, _) => {
+                    if x.Base == q {
+                        at = StepOf(x, views);
+                    }
+                },
+                _ => {}
+            }
+        }
+        for r in rows {
+            match r {
+                Row.Load(_, x) or Row.Plain(Inst.Copy(_, x)) or Row.Plain(Inst.Take(_, x)) => {
+                    if x.Base == q and StepOf(x, views) != at {
+                        return None;
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    for s in seen {
+        if s.What.Kind != w.size * 8 {
+            return None;
+        }
+        match rows[s.Row] {
+            Row.Load(_, _) or Row.Make(_, _, _, _) or Row.Same(_, _) => {},
+            _ => {
+                return None;
+            }
+        }
+    }
+    return Some(Weave(move rows, w.item, 16 / w.size, move seen, move written, move named));
+}
+
+fn ItemOf(p: view Program, locals: view List<Local>, l: view I64) -> I64 {
+    return match p.Types[locals[l].Type] {
+        TyDef.Slice(e) => {
+            value: e;
+        },
+        _ => {
+            value: locals[l].Type;
+        }
+    };
+}
+
+// Qué elemento de una de esas vistas es, y nada más.
+fn StepOf(q: view Place, views: view List<I64>) -> Option<Opnd> {
+    if q.Proj.Len() != 1 or not views.Contains(q.Base) {
+        return None;
+    }
+    return match q.Proj[0] {
+        Proj.At(o) => {
+            value: Some(o);
+        },
+        _ => {
+            value: None;
+        }
+    };
+}

@@ -200,7 +200,30 @@ pub enum TyDef {
     // antes.
     Shared(I64),
     // Puntero de una librería de C. Con `close`, soltarlo llama a esa función.
-    Handle(name: String, close: Option<String>)
+    Handle(name: String, close: Option<String>),
+    // 16 bytes con valores de ese tipo, uno detrás de otro, para contar con todos a la vez. Solo los hace el generador propio.
+    Lanes(I64)
+}
+
+// Lo que se hace con todos los valores de un `Lanes`. `Left` y `Right` corren los bits tantos sitios.
+@derive(PartialEq, Format)
+pub enum Lane {
+    // Lee los que hay seguidos desde un lugar, y los escribe.
+    Load,
+    Save,
+    // El mismo en todos.
+    Spread,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    And,
+    Or,
+    Xor,
+    Left(I64),
+    Right(I64),
+    // Bool: ninguno tiene bits en común con el suyo del otro.
+    Clear
 }
 
 @derive(Format)
@@ -285,6 +308,8 @@ pub enum Proj {
     Index(Opnd),
     // Lo mismo, cuando ya se sabe que está dentro.
     At(Opnd),
+    // El que está tantos sitios más allá de ese, y también se sabe que está dentro. Solo lo hace el generador propio, al acabar.
+    Past(Opnd, I64),
     // Campo `1` de la variante `0`. El código ya comprobó la etiqueta.
     Payload(I64, I64)
 }
@@ -338,6 +363,9 @@ pub enum Bin {
 // Lo que se hace con un bloque de memoria. El dato de `Offset` es el campo; el de `Lend` y `Return`, si es para cambiarlo.
 @derive(PartialEq, Format)
 pub enum RawOp {
+    Lanes(Lane),
+    // Dos vistas: Bool, ¿no tienen ningún byte en común?
+    Apart,
     // Uno sin sitios. No lleva lugar.
     Empty,
     // Da sitio para tantos valores, alineado a tanto, a uno que no lo tiene. Bool: había memoria.
@@ -623,7 +651,7 @@ extend Program {
     // ¿Hay que soltar los valores de este tipo?
     pub fn NeedsDrop(self: view, t: view I64) -> Bool with no_io {
         match self.Types[t] {
-            TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Slice(_) => {
+            TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Slice(_) or TyDef.Lanes(_) => {
                 return false;
             },
             TyDef.Handle(_, close) => {
@@ -692,7 +720,7 @@ extend Program {
             TyDef.Regional(_) => {
                 return Shape(32, 8);
             },
-            TyDef.Resource(_) or TyDef.Slice(_) => {
+            TyDef.Resource(_) or TyDef.Slice(_) or TyDef.Lanes(_) => {
                 return Shape(16, 8);
             },
             TyDef.Struct(_, fields, close) => {
@@ -807,7 +835,7 @@ extend Place {
     fn Indexes(self: view, out: edit List<Use>) {
         for x in self.Proj {
             match x {
-                Proj.Index(o) or Proj.At(o) => {
+                Proj.Index(o) or Proj.At(o) or Proj.Past(o, _) => {
                     o.Uses(edit out);
                 },
                 _ => {}

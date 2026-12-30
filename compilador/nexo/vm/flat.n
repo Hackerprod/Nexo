@@ -2,7 +2,7 @@
 use package.cgen.hot.{Doing, Outside};
 use package.hot;
 use package.ir;
-use package.ir.{Arg, At, Bin, Inst, IntKind, Loc, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.ir.{Arg, At, Bin, Inst, Lane, IntKind, Loc, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
 use package.vm;
 use package.vm.{Code, Door, Look, Made, Op, Sum};
 use std.math;
@@ -481,8 +481,16 @@ extend Maker {
                     }
                     at = Where.Past(to, 0);
                 },
-                Proj.At(o) => {
-                    let i = edit self.Word(p, f, o);
+                Proj.At(o) or Proj.Past(o, _) => {
+                    let first = edit self.Word(p, f, o);
+                    let i = match q {
+                        Proj.Past(_, k) => {
+                            value: edit self.Further(first, k);
+                        },
+                        _ => {
+                            value: first;
+                        }
+                    };
                     let to = edit self.Temp();
                     match p.Types[t] {
                         TyDef.Array(e, _) => {
@@ -587,6 +595,11 @@ extend Maker {
     // ---- Operandos ----
 
     // Un sitio con una palabra entera: lo que vale el operando, que es un I64.
+    fn Further(self: edit, i: view I64, k: view I64) -> I64 {
+        let to = edit self.Temp();
+        edit self.Put(Op.WrapK(Small(to), Small(i), k));
+        return to;
+    }
     fn Word(self: edit, p: view Program, f: view I64, o: view Opnd) -> I64 {
         match o {
             Opnd.Local(l) => {
@@ -1599,8 +1612,118 @@ extend Maker {
         }
         edit self.Put(Op.Copy8(Small(self.To(d)), Small(made)));
     }
+    // Varios valores a la vez: qué se hace, cómo son, cuánto se corren, y dónde están los datos.
+    fn Wide(self: edit, p: view Program, f: view I64, to: view I64, d: view I64, op: view RawOp, x: view Option<Place>, v: view List<Opnd>) {
+        let a = edit self.Temp();
+        for _ in 0..<4 {
+            edit self.Temp();
+        }
+        var t = self.TypeOf(p, f, d);
+        if not v.IsEmpty() {
+            match v[0] {
+                Opnd.Local(l) => {
+                    match p.Types[p.Funcs[f].Locals[l].Type] {
+                        TyDef.Lanes(_) or TyDef.Slice(_) => {
+                            t = p.Funcs[f].Locals[l].Type;
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
+        let e = match p.Types[t] {
+            TyDef.Lanes(e) or TyDef.Slice(e) => {
+                value: e;
+            },
+            _ => {
+                value: t;
+            }
+        };
+        let real = p.Types[e] == TyDef.F32 or p.Types[e] == TyDef.F64;
+        let code = match op {
+            RawOp.Lanes(l) => {
+                value: match l {
+                    Lane.Load => {
+                        value: 0;
+                    },
+                    Lane.Save => {
+                        value: 1;
+                    },
+                    Lane.Spread => {
+                        value: 2;
+                    },
+                    Lane.Add => {
+                        value: 3;
+                    },
+                    Lane.Sub => {
+                        value: 4;
+                    },
+                    Lane.Mul => {
+                        value: 5;
+                    },
+                    Lane.Div => {
+                        value: 6;
+                    },
+                    Lane.And => {
+                        value: 7;
+                    },
+                    Lane.Or => {
+                        value: 8;
+                    },
+                    Lane.Xor => {
+                        value: 9;
+                    },
+                    Lane.Left(n) => {
+                        value: 10 + n * 256;
+                    },
+                    Lane.Right(n) => {
+                        value: 11 + n * 256;
+                    },
+                    Lane.Clear => {
+                        value: 12;
+                    }
+                };
+            },
+            _ => {
+                value: 13;
+            }
+        };
+        edit self.Put(Op.Set8(Small(a), code));
+        edit self.Put(Op.Set8(Small(a + 8), self.sizes[e] + (if real then 16 else 0)));
+        var at = a + 16;
+        match x {
+            Some(q) => {
+                let r = edit self.Reach(p, f, q);
+                let s = edit self.Address(r.at, false);
+                edit self.Put(Op.Copy8(Small(at), Small(s)));
+                at += 8;
+            },
+            None => {}
+        }
+        for o in v {
+            let s = edit self.Have(p, o, match o {
+                Opnd.Local(l) => {
+                    value: p.Funcs[f].Locals[l].Type;
+                },
+                _ => {
+                    value: e;
+                }
+            });
+            edit self.Put(Op.Lea(Small(at), Small(s)));
+            at += 8;
+        }
+        edit self.Outer("raw_lanes", to, a);
+    }
     fn Block(self: edit, p: view Program, f: view I64, d: view I64, op: view RawOp, x: view Option<Place>, v: view List<Opnd>) {
         let to = self.To(d);
+        match op {
+            RawOp.Lanes(_) or RawOp.Apart => {
+                edit self.Wide(p, f, to, d, op, x, v);
+                return;
+            },
+            _ => {}
+        }
         match x {
             Some(q) => {
                 if op.OfType() {

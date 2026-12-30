@@ -2030,6 +2030,10 @@ fn SameProj(a: view Proj, b: view Proj) -> Bool {
                     value: false;
                 }
             };
+        },
+        // Aquí todavía no los hay.
+        Proj.Past(_, _) => {
+            value: false;
         }
     };
 }

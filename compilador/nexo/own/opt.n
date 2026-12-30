@@ -6,7 +6,7 @@ use package.cgen.{flow, loops};
 use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
-use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
+use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.{paths, quick};
 use package.vm.inline;
 use std.core;
@@ -55,6 +55,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Turn(p);
         edit w.Verdicts(p);
         edit w.Elements(p);
+        edit w.Lean(p);
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
         p.Funcs[f].Locals = w.locals;
@@ -1702,6 +1703,44 @@ extend Work {
     }
 }
 
+// `at` vale lo que `from` más `by`.
+struct Sum {
+    at: I64;
+    from: I64;
+    by: I64;
+}
+
+fn Leant(q: view Place, sums: view List<Sum>) -> Place {
+    var out = Place(q.Base, []);
+    for x in q.Proj {
+        edit out.Proj.Push(match x {
+            Proj.At(Opnd.Local(l)) => {
+                value: match SumOf(sums, l) {
+                    Some(s) => {
+                        value: Proj.Past(Opnd.Local(s.from), s.by);
+                    },
+                    None => {
+                        value: x;
+                    }
+                };
+            },
+            _ => {
+                value: x;
+            }
+        });
+    }
+    return out;
+}
+
+fn SumOf(sums: view List<Sum>, l: view I64) -> Option<Sum> {
+    for s in sums {
+        if s.at == l {
+            return Some(s);
+        }
+    }
+    return None;
+}
+
 fn Sure(q: view Place, facts: view Facts, did: edit Bool) -> Place {
     var out = Place(q.Base, []);
     for x in q.Proj {
@@ -1866,8 +1905,11 @@ fn Touches(plain: view List<Bool>, x: view Inst) -> Touch {
         Inst.Store(q, _) => {
             value: if q.Proj.IsEmpty() and plain[q.Base] then Touch.Nothing else Touch.Place(q);
         },
-        Inst.Push(q, _) => {
+        Inst.Push(q, _) or Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(q), _) => {
             value: Touch.Place(q);
+        },
+        Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) => {
+            value: Touch.Nothing;
         },
         _ => {
             value: Touch.All;
@@ -2316,6 +2358,71 @@ extend Work {
     }
 
     // Lo que da una comparación, si solo lo mira el salto de detrás, con un nombre para ella sola: así van en una instrucción.
+    // Un elemento que está a tantos sitios de otro se nombra desde ese, sin apuntar su índice aparte.
+    fn Lean(self: edit, p: view Program) {
+        edit self.Look(p);
+        edit self.Needs();
+        // Quién vale otro más un número, en el trozo que se recorre.
+        var sums: List<Sum> = [];
+        var any = false;
+        for i in 0..<self.code.Len() {
+            if self.targets[i] > 0 or i > 0 and Ends(self.code[i - 1]) {
+                edit sums.Clear();
+            }
+            let x = self.code[i];
+            let new = match x {
+                Inst.Copy(d, q) => {
+                    value: Inst.Copy(d, Leant(q, sums));
+                },
+                Inst.Take(d, q) => {
+                    value: Inst.Take(d, Leant(q, sums));
+                },
+                Inst.Ref(d, q) => {
+                    value: Inst.Ref(d, Leant(q, sums));
+                },
+                Inst.Store(q, o) => {
+                    value: Inst.Store(Leant(q, sums), o);
+                },
+                Inst.Raw(d, RawOp.Lanes(op), Some(q), v) => {
+                    value: Inst.Raw(d, RawOp.Lanes(op), Some(Leant(q, sums)), v);
+                },
+                _ => {
+                    value: x;
+                }
+            };
+            if new != x {
+                self.code[i] = new;
+                any = true;
+            }
+            let d = x.Dst();
+            if d < 0 {
+                continue;
+            }
+            var k = 0;
+            while k < sums.Len() {
+                if sums[k].at == d or sums[k].from == d {
+                    Drop(edit sums.RemoveAt(k));
+                } else {
+                    k += 1;
+                }
+            }
+            match x {
+                Inst.Bin(_, op, Opnd.Local(a), Opnd.Const(Value.Int(n)), t) => {
+                    if a != d and self.plain[d] and self.plain[a] and n.Abs < 1000000 and p.Types[t] == TyDef.Int(ir.IntKind.I64) and (op == Bin.WrapAdd or op == Bin.WrapSub) {
+                        let by = if n.Neg == (op == Bin.WrapSub) then I64(n.Abs) else -I64(n.Abs);
+                        edit sums.Push(Sum(d, a, by));
+                    }
+                },
+                _ => {}
+            }
+        }
+        if any {
+            edit self.Look(p);
+            edit self.Needs();
+            Drop(edit self.Dead(p));
+            edit self.Compact();
+        }
+    }
     fn Verdicts(self: edit, p: view Program) {
         edit self.Look(p);
         edit self.Needs();

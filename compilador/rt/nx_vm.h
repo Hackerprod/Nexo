@@ -146,6 +146,25 @@ static void nx_vm_task_keep(void* to,int64_t* a){(void)to;(void)a;nx_task_keep(a
 static void nx_vm_task_fetch(void* to,int64_t* a){(void)to;(void)a;*(nx_future**)to=nx_task_fetch(a[0]);}
 static void nx_vm_raw_reserve(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_blocks_open(a[0],a[1],a[2],a[3]);}
 static void nx_vm_raw_resize(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_blocks_resize(0,a[0],a[1],a[2]);}
+static void nx_vm_raw_lanes(void* to,int64_t* a){
+ int64_t op=a[0]&255,n=a[0]>>8,k=a[1]&15,i;unsigned char r[16],x[16],y[16];const unsigned char*p=(const unsigned char*)(intptr_t)a[2],*q=(const unsigned char*)(intptr_t)a[3];
+ if(op==13){const nx_block*s=(const nx_block*)p,*t=(const nx_block*)q;*(bool*)to=(char*)s->p+s->n*k<=(char*)t->p||(char*)t->p+t->n*k<=(char*)s->p;return;}
+ if(op==0){memcpy(to,p,16);return;}
+ if(op==1){memcpy((void*)(intptr_t)a[2],q,16);return;}
+ if(op==2){for(i=0;i<16;i+=k)memcpy(r+i,p,(size_t)k);memcpy(to,r,16);return;}
+ memcpy(x,p,16);if(op!=10&&op!=11)memcpy(y,q,16);
+ if(op==12){for(i=0;i<16&&!(x[i]&y[i]);i++){}*(bool*)to=i==16;return;}
+ for(i=0;i<16;i+=k){
+  if(a[1]>=16&&op<=6){
+   if(k==8){double u,v;memcpy(&u,x+i,8);memcpy(&v,y+i,8);u=op==3?u+v:op==4?u-v:op==5?u*v:u/v;memcpy(r+i,&u,8);}
+   else{float u,v;memcpy(&u,x+i,4);memcpy(&v,y+i,4);u=op==3?u+v:op==4?u-v:op==5?u*v:u/v;memcpy(r+i,&u,4);}
+  }else{
+   uint64_t u=0,v=0;memcpy(&u,x+i,(size_t)k);if(op!=10&&op!=11)memcpy(&v,y+i,(size_t)k);
+   u=op==3?u+v:op==4?u-v:op==5?u*v:op==7?u&v:op==8?u|v:op==9?u^v:op==10?u<<n:u>>n;memcpy(r+i,&u,(size_t)k);
+  }
+ }
+ memcpy(to,r,16);
+}
 static void nx_vm_raw_zeros(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_lists_zeros(a[0],a[1],a[2]);}
 static void nx_vm_raw_tryroom(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=a[2]<=l->c-l->n||nx_lists_try(a[0],a[1],a[2]);}
 static void nx_vm_raw_release(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_blocks_release(0,NX_ADDR(l->p),l->n);l->p=0;l->n=l->c=0;}
@@ -330,7 +349,7 @@ NX_VM(u64_leading)
 NX_VM(u64_trailing)
 /* Hasta aquí */
 NX_VM(mock_open) NX_VM(mock_blocking_open) NX_VM(task_stopping) NX_VM(mock_inspect) NX_VM(task_keep) NX_VM(task_fetch) NX_VM(raw_reserve)
-NX_VM(raw_resize) NX_VM(raw_tryroom) NX_VM(raw_zeros) NX_VM(raw_release) NX_VM(raw_capacity) NX_VM(raw_live) NX_VM(raw_filled) NX_VM(raw_init)
+NX_VM(raw_resize) NX_VM(raw_tryroom) NX_VM(raw_zeros) NX_VM(raw_lanes) NX_VM(raw_release) NX_VM(raw_capacity) NX_VM(raw_live) NX_VM(raw_filled) NX_VM(raw_init)
 NX_VM(raw_take) NX_VM(raw_span) NX_VM(raw_spot) NX_VM(raw_source) NX_VM(raw_mark) NX_VM(raw_disown) NX_VM(raw_age) NX_VM(raw_adopt)
 NX_VM(raw_look) NX_VM(raw_open) NX_VM(raw_looked) NX_VM(raw_opened) NX_VM(raw_fence) NX_VM(raw_load_I32) NX_VM(raw_store_I32)
 NX_VM(raw_cas_I32) NX_VM(raw_add_I32) NX_VM(raw_sub_I32) NX_VM(raw_load_I64) NX_VM(raw_store_I64) NX_VM(raw_cas_I64) NX_VM(raw_add_I64)
