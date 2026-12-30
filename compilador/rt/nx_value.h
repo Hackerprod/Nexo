@@ -24,6 +24,7 @@ static void nx_sb_char(nx_sb* s, char c) { nx_texts_put(NX_ADDR(s), NX_ADDR(&c),
 static void nx_sb_cstr(nx_sb* s, const char* p) { nx_sb_put(s, p, (nx_i64)strlen(p)); }
 static nx_str nx_sb_done(nx_sb* s) { nx_str r; nx_texts_take(NX_ADDR(&r), NX_ADDR(s)); return r; }
 #define NX_LINE (&(nx_sb){0, 1})
+#define NX_SB(at) ((nx_sb*)(intptr_t)(at))
 static NX_NORETURN NX_COLD void nx_fail_str(nx_u64 at, const nx_str* s) { nx_fail(at, nx_str_cz(s)); }
 
 /* Cómo recibe una lista lo que está escrito en Nexo, en rt/: la dirección de estos tres. */

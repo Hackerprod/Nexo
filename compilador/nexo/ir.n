@@ -402,8 +402,30 @@ extend RawOp {
     }
 }
 
+// Lo que solo usan las funciones de `glue.n`: un valor por dentro. Los datos de `Low` son sus lugares y sus números.
+@derive(PartialEq)
+pub enum LowOp {
+    // I64: la palabra que dice de un valor que es dueño de memoria. De una lista, dónde está, cuántos tiene y cuántos caben; de lo demás, dónde está.
+    Word(I64),
+    // Un valor de esos, con esas palabras.
+    Words,
+    // El local `IsRef` pasa a apuntar a esa dirección.
+    Point,
+    // Los bits del lugar tal como están. Lo que haya que tener propio se escribe después encima.
+    Bits,
+    // Suelta el valor, y nadie vuelve a mirar el lugar: no queda vacío.
+    End,
+    // U64: ese hash, seguido del valor.
+    Mix,
+    // Escribe el valor en el texto que se está haciendo ahí (I64), y ese texto.
+    Show,
+    Say(String)
+}
+
 @derive(PartialEq)
 pub enum Inst {
+    // Destino, o -1.
+    Low(I64, LowOp, List<Place>, List<Opnd>),
     Const(I64, Value),
     // Copia (profunda) de un lugar. Vale para escalares.
     Copy(I64, Place),
@@ -859,6 +881,14 @@ extend Inst {
                     o.Uses(edit out);
                 }
             },
+            Inst.Low(_, _, ps, v) => {
+                for q in ps {
+                    q.Uses(edit out);
+                }
+                for o in v {
+                    o.Uses(edit out);
+                }
+            },
             Inst.MakeStruct(_, v) or Inst.MakeEnum(_, _, v) or Inst.MakeList(_, v) => {
                 for o in v {
                     o.Uses(edit out);
@@ -909,7 +939,7 @@ extend Inst {
     // El local que la instrucción escribe entero, o -1.
     pub fn Dst(self: view) -> I64 with no_io {
         return match self {
-            Inst.Const(l, _) or Inst.Copy(l, _) or Inst.Take(l, _) or Inst.Ref(l, _) or Inst.Peek(l, _) or Inst.Slice(l, _, _, _) or Inst.Bin(l, _, _, _, _) or Inst.Un(l, _, _, _) or Inst.Cast(l, _, _) or Inst.Trunc(l, _, _) or Inst.Eq(l, _, _) or Inst.Cmp(l, _, _) or Inst.Hash(l, _) or Inst.Veil(l, _) or Inst.Format(l, _) or Inst.Concat(l, _) or Inst.MakeStruct(l, _) or Inst.MakeEnum(l, _, _) or Inst.MakeList(l, _) or Inst.MakeClosure(l, _) or Inst.MakeGen(l, _) or Inst.Tag(l, _) or Inst.Call(l, _, _) or Inst.Static(l, _) or Inst.CallExt(l, _, _) or Inst.Next(l, _) or Inst.Len(l, _) or Inst.Room(l, _, _) or Inst.Alone(l, _) or Inst.Pop(l, _) or Inst.Gather(l, _) or Inst.Wrap(l, _, _) or Inst.MakeFuture(l, _, _, _) or Inst.Poll(l, _) or Inst.Finish(l, _) or Inst.Fetch(l, _) or Inst.Lock(l, _) or Inst.Last(l, _) or Inst.Live(l, _) or Inst.CallC(l, _, _) or Inst.OpenRegion(l, _) or Inst.MakeRegional(l, _) or Inst.Left(l, _) or Inst.Raw(l, _, _, _) => {
+            Inst.Low(l, _, _, _) or Inst.Const(l, _) or Inst.Copy(l, _) or Inst.Take(l, _) or Inst.Ref(l, _) or Inst.Peek(l, _) or Inst.Slice(l, _, _, _) or Inst.Bin(l, _, _, _, _) or Inst.Un(l, _, _, _) or Inst.Cast(l, _, _) or Inst.Trunc(l, _, _) or Inst.Eq(l, _, _) or Inst.Cmp(l, _, _) or Inst.Hash(l, _) or Inst.Veil(l, _) or Inst.Format(l, _) or Inst.Concat(l, _) or Inst.MakeStruct(l, _) or Inst.MakeEnum(l, _, _) or Inst.MakeList(l, _) or Inst.MakeClosure(l, _) or Inst.MakeGen(l, _) or Inst.Tag(l, _) or Inst.Call(l, _, _) or Inst.Static(l, _) or Inst.CallExt(l, _, _) or Inst.Next(l, _) or Inst.Len(l, _) or Inst.Room(l, _, _) or Inst.Alone(l, _) or Inst.Pop(l, _) or Inst.Gather(l, _) or Inst.Wrap(l, _, _) or Inst.MakeFuture(l, _, _, _) or Inst.Poll(l, _) or Inst.Finish(l, _) or Inst.Fetch(l, _) or Inst.Lock(l, _) or Inst.Last(l, _) or Inst.Live(l, _) or Inst.CallC(l, _, _) or Inst.OpenRegion(l, _) or Inst.MakeRegional(l, _) or Inst.Left(l, _) or Inst.Raw(l, _, _, _) => {
                 value: l;
             },
             Inst.Store(p, _) => {

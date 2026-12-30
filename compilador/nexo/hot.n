@@ -855,6 +855,10 @@ extend Renumber {
     }
     pub fn Inst(self: edit, i: view Inst) -> Inst with no_io {
         match i {
+            // Solo está en lo que hace `glue.n`, que no va en el programa.
+            Inst.Low(_, _, _, _) => {
+                return i;
+            },
             Inst.Const(a, b) => {
                 let a2 = edit self.L(a);
                 return Inst.Const(a2, self.V(b));

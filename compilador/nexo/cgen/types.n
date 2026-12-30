@@ -1,5 +1,6 @@
 // Lo que se hace con un valor según su tipo (copiarlo, soltarlo, compararlo, escribirlo) y cómo se declara cada tipo en C.
 use package.cgen;
+use package.glue;
 use package.cgen.{CString, Forward, Function, Gen, Named, Pending, Pieces};
 use package.ir.{Case, Inst, IntKind, Program, TyDef};
 use std.core;
@@ -179,25 +180,26 @@ extend Gen {
             }
         }
     }
-    pub fn Hashed(self: edit, p: view Program, t: view I64, at: view String) -> String with no_io {
+    // Expresión: el hash `h`, seguido del valor.
+    pub fn Hashed(self: edit, p: view Program, t: view I64, at: view String, h: view String) -> String with no_io {
         match p.Types[t] {
             TyDef.Unit => {
-                return "";
+                return h;
             },
             TyDef.Int(k) => {
-                return "h=nx_hash_u64(h,(nx_u64){if k.Signed() then "(nx_i64)" else ""}{at});";
+                return "nx_hash_u64({h},(nx_u64){if k.Signed() then "(nx_i64)" else ""}{at})";
             },
             TyDef.Bool => {
-                return "h=nx_hash_u64(h,(nx_u64){at});";
+                return "nx_hash_u64({h},(nx_u64){at})";
             },
             TyDef.F32 or TyDef.F64 => {
-                return "h=nx_hash_f64(h,{at});";
+                return "nx_hash_f64({h},{at})";
             },
             TyDef.String => {
-                return "h=nx_hash_str(h,&{at});";
+                return "nx_hash_str({h},&{at})";
             },
             _ => {
-                return "h={edit self.Helper(cgen.Helper.Hash, t)}(h,&{at});";
+                return "{edit self.Helper(cgen.Helper.Hash, t)}({h},&{at})";
             }
         }
     }
@@ -235,13 +237,16 @@ extend Gen {
                 return "nx_sb_cstr({b},\"<recurso>\");";
             },
             _ => {
-                return "{edit self.Helper(cgen.Helper.Format, t)}({b},&{at});";
+                return "{edit self.Helper(cgen.Helper.Format, t)}(NX_ADDR({b}),&{at});";
             }
         }
     }
 
     pub fn HelperCode(self: edit, p: view Program) -> List<Function> with no_io {
         var out: List<Function> = [];
+        let basics = glue.BasicsOf(p);
+        // Los tipos son los mismos, y de las funciones, solo la que se escribe.
+        var q = Program([], p.Types, [], 0, 0, [], [], [], []);
         while true {
             match edit self.Pending.Pop() {
                 None => {
@@ -250,171 +255,28 @@ extend Gen {
                 Some(x) => {
                     let t = x.Type;
                     let name = "nx_{cgen.Helpers[x.Kind]}_{t}";
-                    let c = self.Names[t];
-                    let sign = match x.Kind {
-                        0 => {
-                            value: "{c} {name}(const {c}* a)";
-                        },
-                        1 => {
-                            value: "void {name}({c}* a)";
-                        },
-                        2 => {
-                            value: "nx_bool {name}(const {c}* a,const {c}* b)";
-                        },
-                        3 => {
-                            value: "int {name}(const {c}* a,const {c}* b)";
-                        },
-                        4 => {
-                            value: "nx_u64 {name}(nx_u64 h,const {c}* a)";
-                        },
-                        _ => {
-                            value: "void {name}(nx_sb* b,const {c}* a)";
-                        }
-                    };
-                    let body = match x.Kind {
-                        0 => {
-                            value: edit self.CopyBody(p, t);
-                        },
-                        1 => {
-                            value: edit self.DropBody(p, t);
-                        },
-                        2 => {
-                            value: edit self.EqBody(p, t);
-                        },
-                        3 => {
-                            value: edit self.CmpBody(p, t);
-                        },
-                        4 => {
-                            value: edit self.HashBody(p, t);
-                        },
-                        _ => {
-                            value: edit self.FormatBody(p, t);
-                        }
-                    };
-                    edit out.Push(Function(name, sign, "{{{body}}}\n"));
+                    if x.Kind == 1 and Closed(p, t) {
+                        edit out.Push(Function(name, "void {name}({self.Names[t]}* a)", "{{{edit self.DropBody(p, t)}}}\n"));
+                        continue;
+                    }
+                    let op = [glue.Glue.Copy, glue.Glue.Drop, glue.Glue.Eq, glue.Glue.Cmp, glue.Glue.Hash, glue.Glue.Format][x.Kind];
+                    q.Funcs = [glue.Of(p, basics, op, t)];
+                    let f = q.Funcs[0];
+                    var sign = "{self.Names[f.Ret]} {name}(";
+                    for i in 0..<f.Params {
+                        edit sign.Append("{if i > 0 then "," else ""}{self.Declared(q, 0, i)} l{i}");
+                    }
+                    edit out.Push(Function(name, "{sign})", edit self.Glued(q)));
                 }
             }
         }
     }
-    fn CopyBody(self: edit, p: view Program, t: view I64) -> String {
-        let c = self.Names[t];
-        match p.Types[t] {
-            TyDef.List(e) => {
-                let fill = if self.Drops[e] then Loop("a->n", "r.p[i]={edit self.Copied(p, e, "a->p[i]")};") else "memcpy(r.p,a->p,(size_t)a->n*sizeof({self.Names[e]}));";
-                return "{c} r;r.p=0;r.n=r.c=a->n;if(a->n){{r.p=({self.Names[e]}*)nx_alloc(nx_bytes(a->n,sizeof({self.Names[e]})));{fill}}}return r;";
-            },
-            TyDef.Array(e, n) => {
-                return "{c} r;{Loop("{n}", "r.a[i]={edit self.Copied(p, e, "a->a[i]")};")}return r;";
-            },
-            TyDef.Struct(_, fields, _) => {
-                var out = "{c} r=*a;";
-                for i in 0..<fields.Len() {
-                    if self.Drops[fields[i].Type] {
-                        edit out.Append("r.f{i}={edit self.Copied(p, fields[i].Type, "a->f{i}")};");
-                    }
-                }
-                return "{out}return r;";
-            },
-            TyDef.Enum(_, cases, _) => {
-                var out = "";
-                for v in 0..<cases.Len() {
-                    var body = "";
-                    for i in 0..<cases[v].Parts.Len() {
-                        let e = cases[v].Parts[i];
-                        if self.Drops[e] {
-                            edit body.Append("r.u.v{v}.f{i}={edit self.Copied(p, e, "a->u.v{v}.f{i}")};");
-                        }
-                    }
-                    edit out.Append(CaseOf(v, body));
-                }
-                return "{c} r=*a;switch(a->tag){{{out}default:break;}}return r;";
-            },
-            TyDef.Closure(_, caps) => {
-                var out = "{c} r=*a;";
-                for i in 0..<caps.Len() {
-                    if not caps[i].Ref and self.Drops[caps[i].Type] {
-                        edit out.Append("r.c{i}={edit self.Copied(p, caps[i].Type, "a->c{i}")};");
-                    }
-                }
-                return "{out}return r;";
-            },
-            TyDef.Shared(_) or TyDef.Common(_) => {
-                return "if(*a)NX_HOLD((*a)->rc);return *a;";
-            },
-            _ => {
-                Fail("copia de {c}");
-            }
-        }
-    }
+    // Lo que solo sabe cerrar quien lo hizo: un trabajo, lo de una librería de C, y lo que queda de un generador.
     fn DropBody(self: edit, p: view Program, t: view I64) -> String {
         match p.Types[t] {
-            TyDef.List(e) => {
-                let each = edit self.Dropped(p, e, "a->p[i]");
-                return "{if each.IsEmpty() then "" else "nx_i64 i;for(i=a->n;i-->0;){{{each}}}"}nx_free(a->p);";
-            },
-            TyDef.Array(e, n) => {
-                return "nx_i64 i;for(i={n};i-->0;){{{edit self.Dropped(p, e, "a->a[i]")}}}";
-            },
-            // La memoria es de la región.
-            TyDef.Regional(a) => {
-                let each = edit self.Dropped(p, Element(p, a), "a->f0.p[i]");
-                return if each.IsEmpty() then "(void)a;" else "nx_i64 i;for(i=a->f0.n;i-->0;){{{each}}}";
-            },
-            TyDef.Raw(e) => {
-                let each = edit self.Dropped(p, e, "a->p[i]");
-                if each.IsEmpty() {
-                    return "{edit self.Machine("blocks", "close")}(NX_ADDR(a->p));";
-                }
-                return "nx_i64 i;if(!a->p)return;if(NX_RAW(a->p)->loose)for(i=a->c;i-->a->n;)if({edit self.Machine("blocks", "loose")}(NX_ADDR(a->p),a->c,i)){{{each}}}for(i=a->n;i-->0;){{{each}}}{edit self.Machine("blocks", "close")}(NX_ADDR(a->p));";
-            },
-            TyDef.Region => {
-                return "nx_free(*a);";
-            },
             // Lo suelta la función que lo hizo: solo ella sabe qué tiene dentro.
             TyDef.Future(_) => {
                 return "nx_future* p=*a;if(p){{*a=0;p->drop(p);}}";
-            },
-            TyDef.Common(e) => {
-                return "K{e}* s=*a;if(s&&NX_LEAVE(s->rc)){{{edit self.Dropped(p, e, "s->v")}nx_free(s);}}";
-            },
-            TyDef.Held(_) => {
-                return "if(*a)nx_unlock(&(*a)->busy);";
-            },
-            TyDef.Shared(e) => {
-                return "S{t}* s=*a;if(s&&NX_LEAVE(s->rc)){{{edit self.Dropped(p, e, "s->v")}nx_free(s);}}";
-            },
-            TyDef.Struct(_, fields, _) => {
-                var out = "";
-                var i = fields.Len();
-                while i > 0 {
-                    i -= 1;
-                    edit out.Append(edit self.Dropped(p, fields[i].Type, "a->f{i}"));
-                }
-                return out;
-            },
-            TyDef.Enum(_, cases, _) => {
-                var out = "";
-                for v in 0..<cases.Len() {
-                    var body = "";
-                    var i = cases[v].Parts.Len();
-                    while i > 0 {
-                        i -= 1;
-                        edit body.Append(edit self.Dropped(p, cases[v].Parts[i], "a->u.v{v}.f{i}"));
-                    }
-                    edit out.Append(CaseOf(v, body));
-                }
-                return "switch(a->tag){{{out}default:break;}}";
-            },
-            TyDef.Closure(_, caps) => {
-                var out = "";
-                var i = caps.Len();
-                while i > 0 {
-                    i -= 1;
-                    if not caps[i].Ref {
-                        edit out.Append(edit self.Dropped(p, caps[i].Type, "a->c{i}"));
-                    }
-                }
-                return out;
             },
             TyDef.Resource(name) => {
                 edit self.Externs.Set("nx_drop_{name}", true);
@@ -445,169 +307,6 @@ extend Gen {
             }
         }
     }
-    fn EqBody(self: edit, p: view Program, t: view I64) -> String {
-        match p.Types[t] {
-            TyDef.List(e) or TyDef.Slice(e) => {
-                if (match p.Types[e] {
-                    TyDef.Int(_) or TyDef.Bool => {
-                        value: true;
-                    },
-                    _ => {
-                        value: false;
-                    }
-                }) {
-                    return "return a->n==b->n&&(!a->n||memcmp(a->p,b->p,(size_t)a->n*sizeof({self.Names[e]}))==0);";
-                }
-                return "nx_i64 i;if(a->n!=b->n)return 0;for(i=0;i<a->n;i++)if(!{edit self.Equal(p, e, "a->p[i]", "b->p[i]")})return 0;return 1;";
-            },
-            TyDef.Array(e, n) => {
-                return "{Loop("{n}", "if(!{edit self.Equal(p, e, "a->a[i]", "b->a[i]")})return 0;")}return 1;";
-            },
-            TyDef.Struct(_, fields, _) => {
-                var out = "";
-                for i in 0..<fields.Len() {
-                    edit out.Append("if(!{edit self.Equal(p, fields[i].Type, "a->f{i}", "b->f{i}")})return 0;");
-                }
-                return "{out}return 1;";
-            },
-            TyDef.Enum(_, cases, _) => {
-                var out = "";
-                for v in 0..<cases.Len() {
-                    var body = "";
-                    for i in 0..<cases[v].Parts.Len() {
-                        edit body.Append("if(!{edit self.Equal(p, cases[v].Parts[i], "a->u.v{v}.f{i}", "b->u.v{v}.f{i}")})return 0;");
-                    }
-                    edit out.Append(CaseOf(v, body));
-                }
-                return "if(a->tag!=b->tag)return 0;switch(a->tag){{{out}default:break;}}return 1;";
-            },
-            TyDef.Closure(_, caps) => {
-                var out = "";
-                for i in 0..<caps.Len() {
-                    edit out.Append(if caps[i].Ref then "if(a->c{i}!=b->c{i})return 0;" else "if(!{edit self.Equal(p, caps[i].Type, "a->c{i}", "b->c{i}")})return 0;");
-                }
-                return "{out}return 1;";
-            },
-            TyDef.Shared(e) => {
-                return "return {edit self.Equal(p, e, "(*a)->v", "(*b)->v")};";
-            },
-            _ => {
-                Fail("igualdad de {self.Names[t]}");
-            }
-        }
-    }
-    fn CmpBody(self: edit, p: view Program, t: view I64) -> String {
-        match p.Types[t] {
-            TyDef.List(e) or TyDef.Slice(e) => {
-                return "nx_i64 i,n=a->n<b->n?a->n:b->n;for(i=0;i<n;i++){{int c={edit self.Compared(p, e, "a->p[i]", "b->p[i]")};if(c)return c;}}return a->n<b->n?-1:a->n>b->n;";
-            },
-            TyDef.Array(e, n) => {
-                return "{Loop("{n}", "{{int c={edit self.Compared(p, e, "a->a[i]", "b->a[i]")};if(c)return c;}}")}return 0;";
-            },
-            TyDef.Struct(_, fields, _) => {
-                var out = "int c;";
-                for i in 0..<fields.Len() {
-                    edit out.Append("c={edit self.Compared(p, fields[i].Type, "a->f{i}", "b->f{i}")};if(c)return c;");
-                }
-                return "{out}return 0;";
-            },
-            TyDef.Enum(_, cases, _) => {
-                var out = "";
-                for v in 0..<cases.Len() {
-                    var body = "";
-                    for i in 0..<cases[v].Parts.Len() {
-                        edit body.Append("c={edit self.Compared(p, cases[v].Parts[i], "a->u.v{v}.f{i}", "b->u.v{v}.f{i}")};if(c)return c;");
-                    }
-                    edit out.Append(CaseOf(v, body));
-                }
-                return "int c;if(a->tag!=b->tag)return a->tag<b->tag?-1:1;switch(a->tag){{{out}default:break;}}return 0;";
-            },
-            TyDef.Shared(e) => {
-                return "return {edit self.Compared(p, e, "(*a)->v", "(*b)->v")};";
-            },
-            _ => {
-                Fail("orden de {self.Names[t]}");
-            }
-        }
-    }
-    fn HashBody(self: edit, p: view Program, t: view I64) -> String {
-        match p.Types[t] {
-            TyDef.List(e) or TyDef.Slice(e) => {
-                if IsInt(p, e, IntKind.U8) {
-                    return "return nx_hash_bytes(h,(const char*)a->p,a->n);";
-                }
-                return "nx_i64 i;h=nx_hash_u64(h,(nx_u64)a->n);for(i=0;i<a->n;i++){{{edit self.Hashed(p, e, "a->p[i]")}}}return h;";
-            },
-            TyDef.Array(e, n) => {
-                return "nx_i64 i;h=nx_hash_u64(h,(nx_u64){n});for(i=0;i<{n};i++){{{edit self.Hashed(p, e, "a->a[i]")}}}return h;";
-            },
-            TyDef.Struct(_, fields, _) => {
-                var out = "";
-                for i in 0..<fields.Len() {
-                    edit out.Append(edit self.Hashed(p, fields[i].Type, "a->f{i}"));
-                }
-                return "{out}return h;";
-            },
-            TyDef.Enum(_, cases, _) => {
-                var out = "";
-                for v in 0..<cases.Len() {
-                    var body = "";
-                    for i in 0..<cases[v].Parts.Len() {
-                        edit body.Append(edit self.Hashed(p, cases[v].Parts[i], "a->u.v{v}.f{i}"));
-                    }
-                    edit out.Append(CaseOf(v, body));
-                }
-                return "h=nx_hash_u64(h,a->tag);switch(a->tag){{{out}default:break;}}return h;";
-            },
-            TyDef.Shared(e) => {
-                return "{edit self.Hashed(p, e, "(*a)->v")}return h;";
-            },
-            _ => {
-                Fail("hash de {self.Names[t]}");
-            }
-        }
-    }
-    fn FormatBody(self: edit, p: view Program, t: view I64) -> String {
-        match p.Types[t] {
-            TyDef.List(e) or TyDef.Slice(e) => {
-                return "nx_i64 i;nx_sb_char(b,'[');for(i=0;i<a->n;i++){{if(i)nx_sb_put(b,\", \",2);{edit self.Format(p, e, "a->p[i]", "b")}}}nx_sb_char(b,']');";
-            },
-            TyDef.Array(e, n) => {
-                return "nx_i64 i;nx_sb_char(b,'[');for(i=0;i<{n};i++){{if(i)nx_sb_put(b,\", \",2);{edit self.Format(p, e, "a->a[i]", "b")}}}nx_sb_char(b,']');";
-            },
-            TyDef.Struct(name, fields, _) => {
-                var out = "nx_sb_cstr(b,{CString("{ShortName(name)}(")});";
-                for i in 0..<fields.Len() {
-                    edit out.Append("nx_sb_cstr(b,{CString("{if i == 0 then "" else ", "}{fields[i].Name}: ")});{edit self.Format(p, fields[i].Type, "a->f{i}", "b")}");
-                }
-                return "{out}nx_sb_char(b,')');";
-            },
-            TyDef.Enum(name, cases, _) => {
-                let short = ShortName(name);
-                let prefix = if short == "Option" or short == "Result" or short == "TaskOutcome" then "" else "{short}.";
-                var out = "";
-                for v in 0..<cases.Len() {
-                    let bare = cases[v].Parts.IsEmpty();
-                    edit out.Append("case {v}:nx_sb_cstr(b,{CString("{prefix}{cases[v].Name}{if bare then "" else "("}")});");
-                    for i in 0..<cases[v].Parts.Len() {
-                        if i > 0 {
-                            edit out.Append("nx_sb_put(b,\", \",2);");
-                        }
-                        edit out.Append(edit self.Format(p, cases[v].Parts[i], "a->u.v{v}.f{i}", "b"));
-                    }
-                    edit out.Append(if bare then "break;" else "nx_sb_char(b,')');break;");
-                }
-                return "switch(a->tag){{{out}default:break;}}";
-            },
-            TyDef.Shared(e) => {
-                return edit self.Format(p, e, "(*a)->v", "b");
-            },
-            _ => {
-                Fail("formato de {self.Names[t]}");
-            }
-        }
-    }
-
     // ---- Declaraciones ----
     pub fn TypeCode(self: view, p: view Program, to: edit Pieces) with no_io {
         var locks: List<I64> = [];
@@ -775,4 +474,16 @@ fn IsKnown(c: view String) -> Bool {
 
 fn CaseOf(v: view I64, body: view String) -> String {
     return if body.IsEmpty() then "" else "case {v}:{body}break;";
+}
+
+// ¿Lo cierra `DropBody`?
+fn Closed(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Future(_) or TyDef.Resource(_) or TyDef.Handle(_, _) or TyDef.Gen(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }

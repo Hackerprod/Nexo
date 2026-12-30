@@ -1,6 +1,7 @@
 #include <stdbool.h>
 /* ---- Memoria por su dirección (std/raw.n) ---- */
 #define NX_AT(at, o) NX_LAY(at, o)
+#define NX_TO(at) ((void*)(intptr_t)(at)) /* también vale 0 */
 static inline int8_t nx_spot_get_i8(int64_t at, int64_t off) { int8_t v; memcpy(&v, NX_AT(at, off), sizeof v); return v; }
 static inline void nx_spot_put_i8(int64_t at, int64_t off, int8_t v) { memcpy(NX_AT(at, off), &v, sizeof v); }
 static inline uint8_t nx_spot_get_u8(int64_t at, int64_t off) { uint8_t v; memcpy(&v, NX_AT(at, off), sizeof v); return v; }
@@ -42,19 +43,21 @@ static inline void nx_spot_flush(void) { nx_out_flush(); }
 static inline void nx_spot_stand_still(void) { nx_hot_rest(); }
 static inline void nx_spot_move_on(void) { nx_hot_back(); }
 /* Memoria que se queda para siempre, o hasta `unlast`: no cuenta como reserva del programa. */
-static inline int64_t nx_spot_lasting(int64_t at, int64_t n) { void* p = realloc(NX_AT(at, 0), (size_t)n); if (!p) nx_oom(); return NX_ADDR(p); }
-static inline void nx_spot_unlast(int64_t at) { free(NX_AT(at, 0)); }
+static inline int64_t nx_spot_lasting(int64_t at, int64_t n) { void* p = realloc(NX_TO(at), (size_t)n); if (!p) nx_oom(); return NX_ADDR(p); }
+static inline void nx_spot_unlast(int64_t at) { free(NX_TO(at)); }
 static inline int64_t nx_spot_free_cards(void) { return NX_ADDR(&nx_raw_spare); }
 static inline bool nx_spot_add_text(int64_t to, int64_t at, int64_t n) { return nx_texts_add_bytes(to, at, n); }
 static inline int64_t nx_spot_new(int64_t n) { return (int64_t)(intptr_t)nx_alloc((size_t)n); }
-static inline int64_t nx_spot_grow(int64_t at, int64_t n) { return (int64_t)(intptr_t)nx_realloc(NX_AT(at, 0), (size_t)n); }
+static inline int64_t nx_spot_grow(int64_t at, int64_t n) { return (int64_t)(intptr_t)nx_realloc(NX_TO(at), (size_t)n); }
 /* Las tres que pueden no dar nada: entonces dan 0. */
 static inline int64_t nx_spot_given(void* p) { if (p) NX_COUNT(); return (int64_t)(intptr_t)p; }
 static inline int64_t nx_spot_try_new(int64_t n) { return nx_spot_given(nx_get((size_t)n)); }
 static inline int64_t nx_spot_try_zero(int64_t n) { return nx_spot_given(nx_get_zero((size_t)n)); }
-static inline int64_t nx_spot_try_grow(int64_t at, int64_t n) { return nx_spot_given(nx_get_more(NX_AT(at, 0), (size_t)n)); }
+static inline int64_t nx_spot_try_grow(int64_t at, int64_t n) { return nx_spot_given(nx_get_more(NX_TO(at), (size_t)n)); }
+static inline void nx_spot_unlock(int64_t at) { nx_unlock((nx_busy*)(void*)NX_AT(at, 0)); }
+static inline uint64_t nx_spot_hash_bytes(uint64_t h, int64_t at, int64_t n) { return nx_texts_hash_bytes(h, at, n); }
 static inline void nx_spot_fail(uint64_t at, const nx_str* s) { nx_fail_str(at, s); }
-static inline void nx_spot_free(int64_t at) { nx_free(NX_AT(at, 0)); }
+static inline void nx_spot_free(int64_t at) { nx_free(NX_TO(at)); }
 static inline nx_str nx_spot_text(int64_t at) { return nx_str_copy((const nx_str*)(const void*)NX_AT(at, 0)); }
 static inline void nx_spot_put_text(int64_t at, const nx_str* s) { *(nx_str*)(void*)NX_AT(at, 0) = nx_str_copy(s); }
 static inline void nx_spot_drop_text(int64_t at) { nx_str_drop((nx_str*)(void*)NX_AT(at, 0)); }

@@ -995,6 +995,43 @@ extend Gen {
         return "{self.Names[p.Funcs[f].Locals[l].Type]}{if p.Funcs[f].Locals[l].IsRef then "*" else ""}";
     }
 
+    // El cuerpo de la única función de `p`, hecha en `glue.n`: sin nada que mirar en marcha ni fallos propios.
+    pub fn Glued(self: edit, p: view Program) -> String with no_io {
+        let f = p.Funcs[0];
+        let live = flow.Live(f.Code);
+        let n = f.Code.Len();
+        let targets = flow.Targets(f.Code, live);
+        let hot = self.Hot;
+        self.Hot = None;
+        self.Func = 0;
+        self.Framed = false;
+        self.Borrowed = [];
+        self.Postponed = [];
+        self.Lent = [];
+        self.Onward = [];
+        self.Texts = [];
+        self.Sure = [];
+        self.Few = [];
+        self.O = "{{";
+        for i in f.Params..<f.Locals.Len() {
+            edit self.O.Append("{self.Declared(p, 0, i)} l{i};");
+        }
+        for i in 0..<n {
+            if not live[i] {
+                continue;
+            }
+            if targets[i] > 0 {
+                edit self.O.Append("B{i}:;");
+            }
+            let said = edit self.Inst(p, i, f.Code[i], "NX_NO_SITE");
+            edit self.O.Append(said);
+            edit self.O.Append("\n");
+        }
+        edit self.O.Append("}}\n");
+        self.Hot = hot;
+        return self.O;
+    }
+
     fn Function(self: edit, p: view Program, f: view I64) -> String {
         let live = flow.Live(p.Funcs[f].Code);
         let n = p.Funcs[f].Code.Len();

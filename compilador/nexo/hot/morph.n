@@ -649,6 +649,9 @@ fn Old(given: view String, all: view List<String>) -> String {
 // Qué instrucción es, con qué locales y qué sitios, y a dónde salta o a quién llama. No dice con qué constante, qué operación o qué campo.
 fn Shaped(x: view Inst) -> String {
     var out = match x {
+        Inst.Low(_, _, _, _) => {
+            value: "Low";
+        },
         Inst.Const(_, _) => {
             value: "Const";
         },

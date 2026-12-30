@@ -15,6 +15,7 @@ mod eval;
 mod examples;
 mod explain;
 mod fmt;
+mod glue;
 mod hot;
 mod internal;
 mod ir;

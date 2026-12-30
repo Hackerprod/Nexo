@@ -5,7 +5,7 @@ use package.cgen.flow;
 use extension package.cgen.fast.Gen;
 use extension package.cgen.hot.Gen;
 use package.cgen.{CString, FloatLiteral, Function, Gen, IntC, IntLiteral, Named, Wait};
-use package.ir.{Arg, Bin, Func, Inst, IntKind, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.ir.{Arg, Bin, Func, Inst, IntKind, LowOp, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
 use package.cgen.types.ShortName;
 use extension package.cgen.types.Gen;
 
@@ -83,6 +83,18 @@ fn Inner(p: view Program, t: view I64) -> I64 {
             Fail("no lleva nada dentro");
         }
     }
+}
+
+// ¿Es una lista por dentro: dónde, cuántos y cuántos caben?
+fn Rows(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.List(_) or TyDef.Slice(_) or TyDef.Raw(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }
 
 fn GenOf(p: view Program, t: view I64) -> I64 {
@@ -418,6 +430,43 @@ extend Gen {
         return "{edit self.Machine("regions", "room")}(NX_ADDR({s}.r),NX_ADDR(&{s}.f0),{n},sizeof({self.Names[Inner(p, Inner(p, t))]}))";
     }
 
+    // Lo de dentro de un valor, en las funciones de `glue.n`.
+    fn Low(self: edit, p: view Program, d: view String, t: view I64, op: view LowOp, places: view List<Place>, ops: view List<Opnd>) -> String {
+        let s = if places.IsEmpty() then Spot("", 0) else edit self.Place(p, places[0], "NX_NO_SITE");
+        let v = if ops.IsEmpty() then "" else edit self.Loose(p, ops[0]);
+        let row = Rows(p, if places.IsEmpty() then t else s.Type);
+        match op {
+            LowOp.Word(k) => {
+                let word = if not row then s.text else "{s.text}.{if k == 0 then "p" else if k == 1 then "n" else "c"}";
+                return "{d}={if k == 0 then "NX_ADDR({word})" else word};";
+            },
+            LowOp.Words => {
+                if not row {
+                    return "{d}=({self.Names[t]})(intptr_t)({v});";
+                }
+                return "{d}.p=({self.Names[Inner(p, t)]}*)(intptr_t)({v});{d}.n={edit self.Loose(p, ops[1])};{d}.c={edit self.Loose(p, ops[2])};";
+            },
+            LowOp.Point => {
+                return "{d}=({self.Names[t]}*)(intptr_t)({v});";
+            },
+            LowOp.Bits => {
+                return "{d}={s.text};";
+            },
+            LowOp.End => {
+                return edit self.Dropped(p, s.Type, s.text);
+            },
+            LowOp.Mix => {
+                return "{d}={edit self.Hashed(p, s.Type, s.text, v)};";
+            },
+            LowOp.Show => {
+                return edit self.Format(p, s.Type, s.text, "NX_SB({v})");
+            },
+            LowOp.Say(said) => {
+                return "nx_sb_put(NX_SB({v}),{CString(said)},{said.ByteLen()});";
+            }
+        }
+    }
+
     // Una lectura que se sabe que cae dentro del texto, o nada.
     fn SureLetter(self: view, p: view Program, index: view I64, t: view I64) -> String {
         for x in self.Sure {
@@ -444,6 +493,9 @@ extend Gen {
         let d = if l >= 0 then self.Base(p, l) else "";
         let t = if l >= 0 then self.TypeOf(p, l) else 0;
         match x {
+            Inst.Low(_, op, places, ops) => {
+                return edit self.Low(p, if op == LowOp.Point then self.Variable(l) else d, t, op, places, ops);
+            },
             Inst.Const(_, c) => {
                 return "{d}={edit self.Constant(p, c, t)};";
             },
@@ -584,12 +636,12 @@ extend Gen {
             },
             Inst.Hash(_, q) => {
                 let s = edit self.Place(p, q, at);
-                return "{{nx_u64 h=NX_HASH_SEED;{edit self.Hashed(p, s.Type, s.text)}{d}=nx_hash_end(h);}}";
+                return "{d}=nx_hash_end({edit self.Hashed(p, s.Type, s.text, "NX_HASH_SEED")});";
             },
             Inst.Veil(_, q) => {
                 edit self.Externs.Set("nx_hash_veil", true);
                 let s = edit self.Place(p, q, at);
-                return "{{nx_u64 h=nx_hash_veil();{edit self.Hashed(p, s.Type, s.text)}{d}=nx_hash_end(h);}}";
+                return "{d}=nx_hash_end({edit self.Hashed(p, s.Type, s.text, "nx_hash_veil()")});";
             },
             Inst.Format(_, q) => {
                 let s = edit self.Place(p, q, at);

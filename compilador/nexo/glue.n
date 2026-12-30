@@ -1,0 +1,808 @@
+// Lo que se hace con un valor según su tipo: copiarlo, soltarlo, compararlo, ordenarlo, resumirlo y mostrarlo. Cada operación es una función de la IR, hecha
+// aquí la primera vez que hace falta: la misma para `nexo run` y para un ejecutable.
+//
+// Dentro solo hay lo suyo de cada tipo. Lo de sus partes se dice con la misma instrucción (`Copy`, `End`, `Eq`, `Cmp`, `Mix` o `Show` de la parte), que
+// acaba en la función de ese otro tipo, o en `rt/texts.n` si es un texto. No van en el programa, así que los pasos de antes no las ven.
+use package.eval.ShortName;
+use package.ir;
+use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Local, LowOp, Opnd, Place, Program, Proj, TyDef, Value};
+
+// `Copy(a) -> T`, `Drop(a)`, `Eq(a, b) -> Bool`, `Cmp(a, b) -> I64`, `Hash(h, a) -> U64` y `Format(a dónde se escribe, a)`.
+@derive(PartialEq, Hash, Format)
+pub enum Glue {
+    Copy,
+    Drop,
+    Eq,
+    Cmp,
+    Hash,
+    Format
+}
+
+// Los tipos que usan todas.
+pub struct Basics {
+    pub Unit: I64;
+    pub Bool: I64;
+    pub Int: I64;
+    pub Word: I64;
+}
+
+pub fn BasicsOf(p: view Program) -> Basics with no_io {
+    var b = Basics(-1, -1, -1, -1);
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.Unit => {
+                b.Unit = t;
+            },
+            TyDef.Bool => {
+                b.Bool = t;
+            },
+            TyDef.Int(IntKind.I64) => {
+                b.Int = t;
+            },
+            TyDef.Int(IntKind.U64) => {
+                b.Word = t;
+            },
+            _ => {}
+        }
+    }
+    return b;
+}
+
+struct Build {
+    b: Basics;
+    f: Func;
+}
+
+// Una vuelta: el índice, dónde empieza y el salto que sale.
+struct Turn {
+    i: I64;
+    top: I64;
+    out: I64;
+}
+
+fn Num(l: view I64) -> Opnd {
+    return Opnd.Local(l);
+}
+
+fn Int(n: view I64) -> Opnd {
+    return Opnd.Const(Value.Int(ir.Whole(n)));
+}
+
+fn Part(q: view Place, x: view Proj) -> Place {
+    return Place(q.Base, JoinLists(q.Proj, [x]));
+}
+
+extend Build {
+    fn Do(self: edit, x: move Inst) {
+        edit self.f.Code.Push(move x);
+    }
+    fn New(self: edit, t: view I64, ref: view Bool = false) -> I64 {
+        edit self.f.Locals.Push(Local(t, ref, None));
+        return self.f.Locals.Len() - 1;
+    }
+    fn Low(self: edit, d: view I64, op: view LowOp, places: view List<Place>, ops: view List<Opnd>) {
+        edit self.Do(Inst.Low(d, op, places, ops));
+    }
+    // La palabra `k` de ese valor.
+    fn Word(self: edit, q: view Place, k: view I64) -> I64 {
+        let l = edit self.New(self.b.Int);
+        edit self.Low(l, LowOp.Word(k), [q], []);
+        return l;
+    }
+    fn Bin(self: edit, op: view Bin, a: view Opnd, b: view Opnd, t: view I64) -> I64 {
+        let l = edit self.New(t);
+        edit self.Do(Inst.Bin(l, op, a, b, self.b.Int));
+        return l;
+    }
+    // Una función de fuera que da un número o nada, con números.
+    fn Ask(self: edit, name: view String, ops: view List<Opnd>, t: view I64) -> I64 {
+        var args: List<Arg> = [];
+        for o in ops {
+            edit args.Push(Arg.Val(o));
+        }
+        let l = edit self.New(t);
+        edit self.Do(Inst.CallExt(l, name, move args));
+        return l;
+    }
+    // Sigue si es verdad; si no, a donde diga `Land`.
+    fn Unless(self: edit, l: view I64) -> I64 {
+        let h = self.f.Code.Len();
+        edit self.Do(Inst.Br(Num(l), h + 1, -1));
+        return h;
+    }
+    fn When(self: edit, op: view Bin, a: view Opnd, b: view Opnd) -> I64 {
+        let l = edit self.Bin(op, a, b, self.b.Bool);
+        return edit self.Unless(l);
+    }
+    fn Must(self: edit, op: view Bin, a: view Opnd, b: view Opnd) {
+        let l = edit self.Bin(op, a, b, self.b.Bool);
+        edit self.OrFalse(l);
+    }
+    fn Land(self: edit, at: view I64) {
+        let h = self.f.Code.Len();
+        let x = self.f.Code[at];
+        match x {
+            Inst.Br(o, a, b) => {
+                self.f.Code[at] = if b < 0 then Inst.Br(o, a, h) else Inst.Br(o, h, b);
+            },
+            _ => {
+                self.f.Code[at] = Inst.Jump(h);
+            }
+        }
+    }
+    fn Ret(self: edit, o: view Opnd) {
+        edit self.Do(Inst.Ret(o));
+    }
+    fn Done(self: edit) {
+        edit self.Ret(Opnd.Const(Value.Unit));
+    }
+    // De 0 a `n`, sin incluirlo.
+    fn Up(self: edit, n: view Opnd) -> Turn {
+        let i = edit self.New(self.b.Int);
+        edit self.Do(Inst.Const(i, Value.Int(ir.Whole(0))));
+        let top = self.f.Code.Len();
+        let go = edit self.Bin(Bin.Lt, Num(i), n, self.b.Bool);
+        return Turn(i, top, edit self.Unless(go));
+    }
+    fn Again(self: edit, t: view Turn) {
+        edit self.Do(Inst.Bin(t.i, Bin.WrapAdd, Num(t.i), Int(1), self.b.Int));
+        edit self.Do(Inst.Jump(t.top));
+        edit self.Land(t.out);
+    }
+    // De `n - 1` a 0.
+    fn Down(self: edit, n: view Opnd) -> Turn {
+        let i = edit self.New(self.b.Int);
+        let first = edit self.Kept(n);
+        edit self.Do(Inst.Copy(i, At(first)));
+        let top = self.f.Code.Len();
+        let go = edit self.Bin(Bin.Gt, Num(i), Int(0), self.b.Bool);
+        let out = edit self.Unless(go);
+        edit self.Do(Inst.Bin(i, Bin.WrapSub, Num(i), Int(1), self.b.Int));
+        return Turn(i, top, out);
+    }
+    fn Back(self: edit, t: view Turn) {
+        edit self.Do(Inst.Jump(t.top));
+        edit self.Land(t.out);
+    }
+    fn Kept(self: edit, o: view Opnd) -> I64 {
+        match o {
+            Opnd.Local(l) => {
+                return l;
+            },
+            Opnd.Const(c) => {
+                let l = edit self.New(self.b.Int);
+                edit self.Do(Inst.Const(l, c));
+                return l;
+            }
+        }
+    }
+    // El valor de tipo `t` que hace `i` desde esa dirección.
+    fn Item(self: edit, p: view Program, from: view I64, i: view I64, t: view I64) -> I64 {
+        let far = edit self.Bin(Bin.WrapMul, Num(i), Int((p.Layout(t)).Size), self.b.Int);
+        let at = edit self.Bin(Bin.WrapAdd, Num(from), Num(far), self.b.Int);
+        let l = edit self.New(t, true);
+        edit self.Low(l, LowOp.Point, [], [Num(at)]);
+        return l;
+    }
+    // Un brazo por variante de las que tengan algo que hacer. Las demás acaban igual, y una vacía también.
+    fn Case(self: edit, tag: view I64, v: view I64) -> I64 {
+        return edit self.When(Bin.Eq, Num(tag), Int(v));
+    }
+    fn Tag(self: edit, q: view Place) -> I64 {
+        let l = edit self.New(self.b.Int);
+        edit self.Do(Inst.Tag(l, q));
+        return l;
+    }
+    // Si no son iguales, `false`.
+    fn Alike(self: edit, x: view Place, y: view Place) {
+        let l = edit self.New(self.b.Bool);
+        edit self.Do(Inst.Eq(l, x, y));
+        edit self.OrFalse(l);
+    }
+    fn OrFalse(self: edit, l: view I64) {
+        let h = self.f.Code.Len();
+        edit self.Do(Inst.Br(Num(l), h + 2, h + 1));
+        edit self.Ret(Opnd.Const(Value.Bool(false)));
+    }
+    // Si uno va antes, cuál.
+    fn Ranked(self: edit, x: view Place, y: view Place) {
+        let l = edit self.New(self.b.Int);
+        edit self.Do(Inst.Cmp(l, x, y));
+        let same = edit self.Bin(Bin.Eq, Num(l), Int(0), self.b.Bool);
+        let h = self.f.Code.Len();
+        edit self.Do(Inst.Br(Num(same), h + 2, h + 1));
+        edit self.Ret(Num(l));
+    }
+    // -1, 0 o 1 de dos números.
+    fn Order(self: edit, x: view Opnd, y: view Opnd) {
+        let less = edit self.Bin(Bin.Lt, x, y, self.b.Bool);
+        let a = edit self.Unless(less);
+        edit self.Ret(Int(-1));
+        edit self.Land(a);
+        let more = edit self.Bin(Bin.Gt, x, y, self.b.Bool);
+        let b = edit self.Unless(more);
+        edit self.Ret(Int(1));
+        edit self.Land(b);
+        edit self.Ret(Int(0));
+    }
+    fn Mixed(self: edit, h: view I64, q: view Place) {
+        edit self.Low(h, LowOp.Mix, [q], [Num(h)]);
+    }
+    fn Folded(self: edit, h: view I64, o: view Opnd) {
+        let l = edit self.Kept(o);
+        edit self.Mixed(h, At(l));
+    }
+    fn Say(self: edit, s: view String) {
+        edit self.Low(-1, LowOp.Say(s), [], [Num(0)]);
+    }
+    fn Show(self: edit, q: view Place) {
+        edit self.Low(-1, LowOp.Show, [q], [Num(0)]);
+    }
+}
+
+// Sus partes seguidas, si es un valor hecho de partes: los campos, o lo que captura una closure. Las que captura por referencia no son suyas.
+fn Fields(p: view Program, t: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    match p.Types[t] {
+        TyDef.Struct(_, fields, _) => {
+            for f in fields {
+                edit out.Push(f.Type);
+            }
+        },
+        TyDef.Closure(_, caps) => {
+            for c in caps {
+                edit out.Push(if c.Ref then -1 else c.Type);
+            }
+        },
+        _ => {}
+    }
+    return out;
+}
+
+// De qué es una fila de valores, o -1.
+fn RowOf(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) => {
+            value: e;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+fn Exact(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(_) or TyDef.Bool => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// La función de esa operación para ese tipo. `b`: los tipos de siempre.
+pub fn Of(p: view Program, b: view Basics, op: view Glue, t: view I64) -> Func with no_io {
+    let ret = match op {
+        Glue.Copy => {
+            value: t;
+        },
+        Glue.Eq => {
+            value: b.Bool;
+        },
+        Glue.Cmp => {
+            value: b.Int;
+        },
+        Glue.Hash => {
+            value: b.Word;
+        },
+        _ => {
+            value: b.Unit;
+        }
+    };
+    var w = Build(b, Func("{op}", 0, ret, [], [], [], -1, -1, -1));
+    match op {
+        Glue.Hash => {
+            edit w.f.Locals.Push(Local(b.Word, false, None));
+        },
+        Glue.Format => {
+            edit w.f.Locals.Push(Local(b.Int, false, None));
+        },
+        _ => {}
+    }
+    edit w.f.Locals.Push(Local(t, true, None));
+    if op == Glue.Eq or op == Glue.Cmp {
+        edit w.f.Locals.Push(Local(t, true, None));
+    }
+    w.f.Params = w.f.Locals.Len();
+    match op {
+        Glue.Copy => {
+            CopyOf(edit w, p, t);
+        },
+        Glue.Drop => {
+            DropOf(edit w, p, t);
+        },
+        Glue.Eq => {
+            EqOf(edit w, p, t);
+        },
+        Glue.Cmp => {
+            CmpOf(edit w, p, t);
+        },
+        Glue.Hash => {
+            ResumeOf(edit w, p, t);
+        },
+        Glue.Format => {
+            FormatOf(edit w, p, t);
+        }
+    }
+    return w.f;
+}
+
+fn CopyOf(w: edit Build, p: view Program, t: view I64) {
+    let a = At(0);
+    let r = edit w.New(t);
+    match p.Types[t] {
+        TyDef.List(e) => {
+            let n = edit w.Word(a, 1);
+            let some = edit w.When(Bin.Gt, Num(n), Int(0));
+            let from = edit w.Word(a, 0);
+            let size = edit w.Bin(Bin.WrapMul, Num(n), Int((p.Layout(e)).Size), w.b.Int);
+            let to = edit w.Ask("spot_new", [Num(size)], w.b.Int);
+            if p.NeedsDrop(e) {
+                let turn = edit w.Up(Num(n));
+                let x = edit w.Item(p, from, turn.i, e);
+                let y = edit w.Item(p, to, turn.i, e);
+                let own = edit w.New(e);
+                edit w.Do(Inst.Copy(own, At(x)));
+                edit w.Do(Inst.Store(At(y), Num(own)));
+                edit w.Again(turn);
+            } else {
+                Drop(edit w.Ask("spot_copy", [Num(to), Num(from), Num(size)], w.b.Unit));
+            }
+            edit w.Low(r, LowOp.Words, [], [Num(to), Num(n), Num(n)]);
+            edit w.Ret(Num(r));
+            edit w.Land(some);
+            edit w.Low(r, LowOp.Words, [], [Int(0), Int(0), Int(0)]);
+        },
+        TyDef.Array(e, n) => {
+            edit w.Low(r, LowOp.Bits, [a], []);
+            let turn = edit w.Up(Int(I64(n)));
+            let own = edit w.New(e);
+            edit w.Do(Inst.Copy(own, Part(a, Proj.At(Num(turn.i)))));
+            edit w.Do(Inst.Store(Part(At(r), Proj.At(Num(turn.i))), Num(own)));
+            edit w.Again(turn);
+        },
+        TyDef.Struct(_, _, _) or TyDef.Closure(_, _) => {
+            edit w.Low(r, LowOp.Bits, [a], []);
+            let parts = Fields(p, t);
+            for i in 0..<parts.Len() {
+                if parts[i] >= 0 and p.NeedsDrop(parts[i]) {
+                    let own = edit w.New(parts[i]);
+                    edit w.Do(Inst.Copy(own, Part(a, Proj.Field(i))));
+                    edit w.Do(Inst.Store(Part(At(r), Proj.Field(i)), Num(own)));
+                }
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            edit w.Low(r, LowOp.Bits, [a], []);
+            let tag = edit w.Tag(a);
+            for v in 0..<cases.Len() {
+                if not Owns(p, cases[v].Parts) {
+                    continue;
+                }
+                let next = edit w.Case(tag, v);
+                for i in 0..<cases[v].Parts.Len() {
+                    if p.NeedsDrop(cases[v].Parts[i]) {
+                        let own = edit w.New(cases[v].Parts[i]);
+                        edit w.Do(Inst.Copy(own, Part(a, Proj.Payload(v, i))));
+                        edit w.Do(Inst.Store(Part(At(r), Proj.Payload(v, i)), Num(own)));
+                    }
+                }
+                edit w.Ret(Num(r));
+                edit w.Land(next);
+            }
+        },
+        // Uno más que lo tiene.
+        TyDef.Shared(_) or TyDef.Common(_) => {
+            let s = edit w.Word(a, 0);
+            let some = edit w.When(Bin.Ne, Num(s), Int(0));
+            Drop(edit w.Ask("spot_share", [Num(s)], w.b.Unit));
+            edit w.Land(some);
+            edit w.Low(r, LowOp.Words, [], [Num(s)]);
+        },
+        _ => {
+            Fail("copia de {t}");
+        }
+    }
+    edit w.Ret(Num(r));
+}
+
+fn Owns(p: view Program, parts: view List<I64>) -> Bool {
+    for t in parts {
+        if p.NeedsDrop(t) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Del último al primero.
+fn DropOf(w: edit Build, p: view Program, t: view I64) {
+    let a = At(0);
+    match p.Types[t] {
+        TyDef.List(e) => {
+            let from = edit w.Word(a, 0);
+            if p.NeedsDrop(e) {
+                let n = edit w.Word(a, 1);
+                let turn = edit w.Down(Num(n));
+                let x = edit w.Item(p, from, turn.i, e);
+                edit w.Low(-1, LowOp.End, [At(x)], []);
+                edit w.Back(turn);
+            }
+            Drop(edit w.Ask("spot_free", [Num(from)], w.b.Unit));
+        },
+        // La memoria es de la región.
+        TyDef.Regional(l) => {
+            let e = RowOf(p, l);
+            let list = Part(a, Proj.Field(0));
+            if p.NeedsDrop(e) {
+                let from = edit w.Word(list, 0);
+                let n = edit w.Word(list, 1);
+                let turn = edit w.Down(Num(n));
+                let x = edit w.Item(p, from, turn.i, e);
+                edit w.Low(-1, LowOp.End, [At(x)], []);
+                edit w.Back(turn);
+            }
+        },
+        TyDef.Array(e, n) => {
+            let turn = edit w.Down(Int(I64(n)));
+            edit w.Low(-1, LowOp.End, [Part(a, Proj.At(Num(turn.i)))], []);
+            edit w.Back(turn);
+        },
+        TyDef.Struct(_, _, _) or TyDef.Closure(_, _) => {
+            let parts = Fields(p, t);
+            var i = parts.Len();
+            while i > 0 {
+                i -= 1;
+                if parts[i] >= 0 and p.NeedsDrop(parts[i]) {
+                    edit w.Low(-1, LowOp.End, [Part(a, Proj.Field(i))], []);
+                }
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            let tag = edit w.Tag(a);
+            for v in 0..<cases.Len() {
+                if not Owns(p, cases[v].Parts) {
+                    continue;
+                }
+                let next = edit w.Case(tag, v);
+                var i = cases[v].Parts.Len();
+                while i > 0 {
+                    i -= 1;
+                    if p.NeedsDrop(cases[v].Parts[i]) {
+                        edit w.Low(-1, LowOp.End, [Part(a, Proj.Payload(v, i))], []);
+                    }
+                }
+                edit w.Done();
+                edit w.Land(next);
+            }
+        },
+        // El último cierra lo de dentro.
+        TyDef.Shared(e) or TyDef.Common(e) => {
+            let s = edit w.Word(a, 0);
+            let some = edit w.When(Bin.Ne, Num(s), Int(0));
+            let alone = edit w.Ask("spot_unshare", [Num(s)], w.b.Bool);
+            let last = edit w.Unless(alone);
+            if p.NeedsDrop(e) {
+                edit w.Low(-1, LowOp.End, [Part(a, Proj.Field(0))], []);
+            }
+            Drop(edit w.Ask("spot_free", [Num(s)], w.b.Unit));
+            edit w.Land(some);
+            edit w.Land(last);
+        },
+        // Abierto: se cierra. El cerrojo va detrás de la cuenta.
+        TyDef.Held(_) => {
+            let s = edit w.Word(a, 0);
+            let some = edit w.When(Bin.Ne, Num(s), Int(0));
+            let busy = edit w.Bin(Bin.WrapAdd, Num(s), Int(8), w.b.Int);
+            Drop(edit w.Ask("spot_unlock", [Num(busy)], w.b.Unit));
+            edit w.Land(some);
+        },
+        // Primero los sueltos, si los hay (`rt/blocks.n`).
+        TyDef.Raw(e) => {
+            let from = edit w.Word(a, 0);
+            let some = edit w.When(Bin.Ne, Num(from), Int(0));
+            if p.NeedsDrop(e) {
+                let n = edit w.Word(a, 1);
+                let marks = edit w.Ask("spot_get_i64", [Num(from), Int(-40)], w.b.Int);
+                let loose = edit w.When(Bin.Ne, Num(marks), Int(0));
+                let c = edit w.Word(a, 2);
+                let far = edit w.Down(Num(c));
+                let past = edit w.When(Bin.Ge, Num(far.i), Num(n));
+                let full = edit w.Ask("blocks_loose", [Num(from), Num(c), Num(far.i)], w.b.Bool);
+                let here = edit w.Unless(full);
+                let y = edit w.Item(p, from, far.i, e);
+                edit w.Low(-1, LowOp.End, [At(y)], []);
+                edit w.Land(here);
+                edit w.Back(far);
+                edit w.Land(past);
+                edit w.Land(loose);
+                let turn = edit w.Down(Num(n));
+                let x = edit w.Item(p, from, turn.i, e);
+                edit w.Low(-1, LowOp.End, [At(x)], []);
+                edit w.Back(turn);
+            }
+            Drop(edit w.Ask("blocks_close", [Num(from)], w.b.Unit));
+            edit w.Land(some);
+        },
+        TyDef.Region => {
+            let s = edit w.Word(a, 0);
+            Drop(edit w.Ask("spot_free", [Num(s)], w.b.Unit));
+        },
+        _ => {
+            Fail("liberación de {t}");
+        }
+    }
+    edit w.Done();
+}
+
+fn EqOf(w: edit Build, p: view Program, t: view I64) {
+    let a = At(0);
+    let b = At(1);
+    match p.Types[t] {
+        TyDef.List(e) or TyDef.Slice(e) => {
+            let n = edit w.Word(a, 1);
+            let m = edit w.Word(b, 1);
+            edit w.Must(Bin.Eq, Num(n), Num(m));
+            let x = edit w.Word(a, 0);
+            let y = edit w.Word(b, 0);
+            if Exact(p, e) {
+                let some = edit w.When(Bin.Gt, Num(n), Int(0));
+                let size = edit w.Bin(Bin.WrapMul, Num(n), Int((p.Layout(e)).Size), w.b.Int);
+                let far = edit w.Ask("spot_compare", [Num(x), Num(y), Num(size)], w.b.Int);
+                edit w.Must(Bin.Eq, Num(far), Int(0));
+                edit w.Land(some);
+            } else {
+                let turn = edit w.Up(Num(n));
+                let v = edit w.Item(p, x, turn.i, e);
+                let u = edit w.Item(p, y, turn.i, e);
+                edit w.Alike(At(v), At(u));
+                edit w.Again(turn);
+            }
+        },
+        TyDef.Array(_, n) => {
+            let turn = edit w.Up(Int(I64(n)));
+            edit w.Alike(Part(a, Proj.At(Num(turn.i))), Part(b, Proj.At(Num(turn.i))));
+            edit w.Again(turn);
+        },
+        TyDef.Struct(_, _, _) => {
+            for i in 0..<(Fields(p, t)).Len() {
+                edit w.Alike(Part(a, Proj.Field(i)), Part(b, Proj.Field(i)));
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            let tag = edit w.Tag(a);
+            let other = edit w.Tag(b);
+            edit w.Must(Bin.Eq, Num(tag), Num(other));
+            for v in 0..<cases.Len() {
+                if cases[v].Parts.IsEmpty() {
+                    continue;
+                }
+                let next = edit w.Case(tag, v);
+                for i in 0..<cases[v].Parts.Len() {
+                    edit w.Alike(Part(a, Proj.Payload(v, i)), Part(b, Proj.Payload(v, i)));
+                }
+                edit w.Ret(Opnd.Const(Value.Bool(true)));
+                edit w.Land(next);
+            }
+        },
+        // El mismo es igual a sí mismo sin mirarlo, salvo que lleve un decimal: uno que no es un número no es igual ni a él.
+        TyDef.Shared(_) => {
+            edit w.Alike(Part(a, Proj.Field(0)), Part(b, Proj.Field(0)));
+        },
+        _ => {
+            Fail("igualdad de {t}");
+        }
+    }
+    edit w.Ret(Opnd.Const(Value.Bool(true)));
+}
+
+fn CmpOf(w: edit Build, p: view Program, t: view I64) {
+    let a = At(0);
+    let b = At(1);
+    match p.Types[t] {
+        TyDef.List(e) or TyDef.Slice(e) => {
+            let n = edit w.Word(a, 1);
+            let m = edit w.Word(b, 1);
+            let x = edit w.Word(a, 0);
+            let y = edit w.Word(b, 0);
+            let i = edit w.New(w.b.Int);
+            edit w.Do(Inst.Const(i, Value.Int(ir.Whole(0))));
+            let top = w.f.Code.Len();
+            let one = edit w.When(Bin.Lt, Num(i), Num(n));
+            let two = edit w.When(Bin.Lt, Num(i), Num(m));
+            let v = edit w.Item(p, x, i, e);
+            let u = edit w.Item(p, y, i, e);
+            edit w.Ranked(At(v), At(u));
+            edit w.Do(Inst.Bin(i, Bin.WrapAdd, Num(i), Int(1), w.b.Int));
+            edit w.Do(Inst.Jump(top));
+            edit w.Land(one);
+            edit w.Land(two);
+            edit w.Order(Num(n), Num(m));
+            return;
+        },
+        TyDef.Array(_, n) => {
+            let turn = edit w.Up(Int(I64(n)));
+            edit w.Ranked(Part(a, Proj.At(Num(turn.i))), Part(b, Proj.At(Num(turn.i))));
+            edit w.Again(turn);
+        },
+        TyDef.Struct(_, _, _) => {
+            for i in 0..<(Fields(p, t)).Len() {
+                edit w.Ranked(Part(a, Proj.Field(i)), Part(b, Proj.Field(i)));
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            let tag = edit w.Tag(a);
+            let other = edit w.Tag(b);
+            let same = edit w.Bin(Bin.Eq, Num(tag), Num(other), w.b.Bool);
+            let apart = edit w.Unless(same);
+            for v in 0..<cases.Len() {
+                if cases[v].Parts.IsEmpty() {
+                    continue;
+                }
+                let next = edit w.Case(tag, v);
+                for i in 0..<cases[v].Parts.Len() {
+                    edit w.Ranked(Part(a, Proj.Payload(v, i)), Part(b, Proj.Payload(v, i)));
+                }
+                edit w.Ret(Int(0));
+                edit w.Land(next);
+            }
+            edit w.Ret(Int(0));
+            edit w.Land(apart);
+            edit w.Order(Num(tag), Num(other));
+            return;
+        },
+        TyDef.Shared(_) => {
+            edit w.Ranked(Part(a, Proj.Field(0)), Part(b, Proj.Field(0)));
+        },
+        _ => {
+            Fail("orden de {t}");
+        }
+    }
+    edit w.Ret(Int(0));
+}
+
+// La fórmula está en `ARQUITECTURA.md`.
+fn ResumeOf(w: edit Build, p: view Program, t: view I64) {
+    let h = 0;
+    let a = At(1);
+    match p.Types[t] {
+        TyDef.List(e) or TyDef.Slice(e) => {
+            let n = edit w.Word(a, 1);
+            let x = edit w.Word(a, 0);
+            let bytes = match p.Types[e] {
+                TyDef.Int(IntKind.U8) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if bytes {
+                let all = edit w.Ask("spot_hash_bytes", [Num(h), Num(x), Num(n)], w.b.Word);
+                edit w.Ret(Num(all));
+                return;
+            }
+            edit w.Folded(h, Num(n));
+            let turn = edit w.Up(Num(n));
+            let one = edit w.Item(p, x, turn.i, e);
+            edit w.Mixed(h, At(one));
+            edit w.Again(turn);
+        },
+        TyDef.Array(_, n) => {
+            edit w.Folded(h, Int(I64(n)));
+            let turn = edit w.Up(Int(I64(n)));
+            edit w.Mixed(h, Part(a, Proj.At(Num(turn.i))));
+            edit w.Again(turn);
+        },
+        TyDef.Struct(_, _, _) => {
+            for i in 0..<(Fields(p, t)).Len() {
+                edit w.Mixed(h, Part(a, Proj.Field(i)));
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            let tag = edit w.Tag(a);
+            edit w.Folded(h, Num(tag));
+            for v in 0..<cases.Len() {
+                if cases[v].Parts.IsEmpty() {
+                    continue;
+                }
+                let next = edit w.Case(tag, v);
+                for i in 0..<cases[v].Parts.Len() {
+                    edit w.Mixed(h, Part(a, Proj.Payload(v, i)));
+                }
+                edit w.Ret(Num(h));
+                edit w.Land(next);
+            }
+        },
+        TyDef.Shared(_) => {
+            edit w.Mixed(h, Part(a, Proj.Field(0)));
+        },
+        _ => {
+            Fail("hash de {t}");
+        }
+    }
+    edit w.Ret(Num(h));
+}
+
+fn FormatOf(w: edit Build, p: view Program, t: view I64) {
+    let a = At(1);
+    match p.Types[t] {
+        TyDef.List(e) or TyDef.Slice(e) => {
+            let n = edit w.Word(a, 1);
+            let x = edit w.Word(a, 0);
+            edit w.Say("[");
+            let turn = edit w.Up(Num(n));
+            edit w.Comma(turn.i);
+            let one = edit w.Item(p, x, turn.i, e);
+            edit w.Show(At(one));
+            edit w.Again(turn);
+            edit w.Say("]");
+        },
+        TyDef.Array(_, n) => {
+            edit w.Say("[");
+            let turn = edit w.Up(Int(I64(n)));
+            edit w.Comma(turn.i);
+            edit w.Show(Part(a, Proj.At(Num(turn.i))));
+            edit w.Again(turn);
+            edit w.Say("]");
+        },
+        TyDef.Struct(name, fields, _) => {
+            var said = "{ShortName(name)}(";
+            for i in 0..<fields.Len() {
+                edit w.Say("{said}{if i > 0 then ", " else ""}{fields[i].Name}: ");
+                said = "";
+                edit w.Show(Part(a, Proj.Field(i)));
+            }
+            edit w.Say("{said})");
+        },
+        TyDef.Enum(name, cases, _) => {
+            let short = ShortName(name);
+            let prefix = if short == "Option" or short == "Result" or short == "TaskOutcome" then "" else "{short}.";
+            let tag = edit w.Tag(a);
+            for v in 0..<cases.Len() {
+                let next = edit w.Case(tag, v);
+                let bare = cases[v].Parts.IsEmpty();
+                edit w.Say("{prefix}{cases[v].Name}{if bare then "" else "("}");
+                for i in 0..<cases[v].Parts.Len() {
+                    if i > 0 {
+                        edit w.Say(", ");
+                    }
+                    edit w.Show(Part(a, Proj.Payload(v, i)));
+                }
+                if not bare {
+                    edit w.Say(")");
+                }
+                edit w.Done();
+                edit w.Land(next);
+            }
+        },
+        TyDef.Shared(_) => {
+            edit w.Show(Part(a, Proj.Field(0)));
+        },
+        _ => {
+            Fail("formato de {t}");
+        }
+    }
+    edit w.Done();
+}
+
+extend Build {
+    // Entre uno y otro.
+    fn Comma(self: edit, i: view I64) {
+        let h = edit self.When(Bin.Gt, Num(i), Int(0));
+        edit self.Say(", ");
+        edit self.Land(h);
+    }
+}
