@@ -59,10 +59,16 @@ extend Gen {
             },
             cgen.Helper.Format => {
                 value: 5;
+            },
+            cgen.Helper.Split => {
+                value: 6;
+            },
+            cgen.Helper.Fill => {
+                value: 7;
             }
         };
-        if not self.Wanted[t * 6 + kind] {
-            self.Wanted[t * 6 + kind] = true;
+        if not self.Wanted[t * cgen.Helpers.Len() + kind] {
+            self.Wanted[t * cgen.Helpers.Len() + kind] = true;
             edit self.Pending.Push(Pending(kind, t));
         }
         return "nx_{cgen.Helpers[kind]}_{t}";
@@ -259,7 +265,7 @@ extend Gen {
                         edit out.Push(Function(name, "void {name}({self.Names[t]}* a)", "{{{edit self.DropBody(p, t)}}}\n"));
                         continue;
                     }
-                    let op = [glue.Glue.Copy, glue.Glue.Drop, glue.Glue.Eq, glue.Glue.Cmp, glue.Glue.Hash, glue.Glue.Format][x.Kind];
+                    let op = [glue.Glue.Copy, glue.Glue.Drop, glue.Glue.Eq, glue.Glue.Cmp, glue.Glue.Hash, glue.Glue.Format, glue.Glue.Split, glue.Glue.Fill][x.Kind];
                     q.Funcs = [glue.Of(p, basics, op, t)];
                     let f = q.Funcs[0];
                     var sign = "{if f.Ret == basics.Unit then "void" else self.Names[f.Ret]} {name}(";

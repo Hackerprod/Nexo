@@ -1519,28 +1519,7 @@ fn Valued(p: view Program, op: view Op, code: view Code, shapes: view shape.Shap
             Drop(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), -fp);
         },
         Op.Unique(a, t) => {
-            let at = raw.GetI64(fp, I64(a));
-            let s = raw.GetI64(at, 0);
-            let e = match p.Types[I64(t)] {
-                TyDef.Shared(e) => {
-                    value: e;
-                },
-                _ => {
-                    value: -1;
-                }
-            };
-            if raw.Add(s, 0) != 1 {
-                let n = shapes.All[e].Size;
-                let own = raw.New(8 + n);
-                raw.PutI64(own, 0, 1);
-                Clone(p, code, shapes, edit st, e, s + 8, own + 8);
-                raw.PutI64(at, 0, own);
-                // Mientras se copiaba, los demás han podido soltar el suyo.
-                if raw.Add(s, -1) == 0 {
-                    Drop(p, code, shapes, edit st, e, s + 8, -fp);
-                    raw.Free(s);
-                }
-            }
+            let _ = Glued(p, code, shapes, edit st, I64(t), 6, raw.GetI64(fp, I64(a)), 0, 0, -fp);
         },
         Op.Same(a, b, c, t) => {
             raw.PutU8(fp, I64(a), if shapes.All[I64(t)].Leaf then (if value.SameLeaf(p, I64(t), raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c))) then 1 else 0) else (Glued(p, code, shapes, edit st, I64(t), 2, raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c)), 0, 0)).WrappingU8());
@@ -1574,7 +1553,7 @@ fn Valued(p: view Program, op: view Op, code: view Code, shapes: view shape.Shap
             let to = raw.At(raw.GetI64(s, 0), raw.GetI64(s, 8) * each);
             if n > 0 and shapes.All[e].Drop {
                 // Si es ella misma, puede haberse movido: por eso se lee ahora.
-                let _ = Glued(p, code, shapes, edit st, e, 6, raw.GetI64(q, 0), to, n, 0);
+                let _ = Glued(p, code, shapes, edit st, e, 7, to, raw.GetI64(q, 0), n, 0);
             } else {
                 raw.Copy(to, raw.GetI64(q, 0), n * each);
             }

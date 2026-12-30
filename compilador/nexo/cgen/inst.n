@@ -860,9 +860,7 @@ extend Gen {
             },
             Inst.Unique(q) => {
                 let s = edit self.Place(p, q, at);
-                let own = edit self.Copied(p, Inner(p, s.Type), "{s.text}->v");
-                let drop = edit self.Dropped(p, s.Type, s.text);
-                return "if(!NX_ALONE({s.text}->rc)){{S{s.Type}* u=(S{s.Type}*)nx_alloc(sizeof(S{s.Type}));u->rc=1;u->v={own};{drop}{s.text}=u;}}";
+                return "{edit self.Helper(cgen.Helper.Split, s.Type)}(NX_ADDR(&{s.text}));";
             },
             Inst.Alone(_, q) => {
                 return "{d}=NX_ALONE({(edit self.Place(p, q, at)).text}->rc);";
@@ -904,7 +902,7 @@ extend Gen {
                 let c = self.Names[e];
                 let room = if regional then "if(!{edit self.Room(p, s.Type, s.text, "{b}.n")}){edit self.Machine("regions", "full")}({at},NX_ADDR({s.text}.r));" else "if({b}.n>{a}.c-{a}.n){edit self.Wider(a, c, "{b}.n")}";
                 if self.Drops[e] {
-                    return "{{nx_i64 i;{room}for(i=0;i<{b}.n;i++)({a}.p+{a}.n)[i]={edit self.Copied(p, e, "{b}.p[i]")};{a}.n+={b}.n;}}";
+                    return "if({b}.n){{{room}{edit self.Helper(cgen.Helper.Fill, e)}(NX_ADDR({a}.p+{a}.n),NX_ADDR({b}.p),{b}.n);{a}.n+={b}.n;}}";
                 }
                 return "if({b}.n){{{room}memcpy({a}.p+{a}.n,{b}.p,(size_t){b}.n*sizeof({c}));{a}.n+={b}.n;}}";
             },

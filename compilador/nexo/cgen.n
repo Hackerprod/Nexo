@@ -31,10 +31,12 @@ pub enum Helper {
     Eq,
     Cmp,
     Hash,
-    Format
+    Format,
+    Split,
+    Fill
 }
 
-pub const Helpers: List<String> = comptime ["copy", "drop", "eq", "cmp", "hash", "fmt"];
+pub const Helpers: List<String> = comptime ["copy", "drop", "eq", "cmp", "hash", "fmt", "split", "fill"];
 
 pub struct Pending {
     pub Kind: I64;
