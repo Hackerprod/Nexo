@@ -1,7 +1,7 @@
 // Lo que el compilador lleva dentro: la biblioteca, el runtime en C y de qué revisión salió. Solo se le pone a un programa que use `raw.Carried`,
 // que es él. Va en C, detrás de todo o en una parte suya: palabras de ocho bytes, porque un texto tan largo no lo admiten todos los compiladores.
 use package.cgen.CString;
-use package.ir.Program;
+use package.ir.{Inst, Program};
 use package.load;
 use package.project;
 use package.runtime;
@@ -18,8 +18,29 @@ pub fn Wanted(code: view String) -> Bool with no_io {
 
 pub const Before: String = comptime "#define NX_CARRIED\n";
 
-// La tabla. De dónde está el programa sale su revisión.
-pub fn Table(p: view Program) -> String with no_suspend {
+// Un archivo de los que van dentro.
+pub struct Piece {
+    pub Name: String;
+    pub Data: List<U8>;
+}
+
+// ¿Lo pide este programa? Lo mismo, sin su C.
+pub fn Asked(p: view Program) -> Bool with no_io {
+    for f in p.Funcs {
+        for x in f.Code {
+            match x {
+                Inst.CallExt(_, "spot_carried", _) => {
+                    return true;
+                },
+                _ => {}
+            }
+        }
+    }
+    return false;
+}
+
+// La tabla. De dónde está el programa sale su revisión. `made`: el runtime ya compilado.
+pub fn Pieces(p: view Program, made: move List<Piece>) -> List<Piece> with no_suspend {
     var dir = "";
     for f in p.Files {
         if not f.Name.StartsWith("std/") {
@@ -27,40 +48,51 @@ pub fn Table(p: view Program) -> String with no_suspend {
             break;
         }
     }
-    var out = "#include <stdint.h>\n";
-    var names = "";
-    var count = 0;
+    var out = made;
     for n in load.Modules {
-        Add(edit out, edit names, edit count, "std/{n}.n", runtime.Module(n));
+        Add(edit out, "std/{n}.n", runtime.Module(n));
     }
     for n in runtime.Pieces {
-        Add(edit out, edit names, edit count, "rt/nx_{n}.h", runtime.Named(n));
+        Add(edit out, "rt/nx_{n}.h", runtime.Named(n));
     }
-    Add(edit out, edit names, edit count, runtime.ErrorsName, runtime.Errors());
+    Add(edit out, runtime.ErrorsName, runtime.Errors());
     let said = Revised(dir);
-    Add(edit out, edit names, edit count, "revision", said[0]);
-    Add(edit out, edit names, edit count, "dirty", said[1]);
+    Add(edit out, "revision", said[0]);
+    Add(edit out, "dirty", said[1]);
+    return out;
+}
+
+fn Add(out: edit List<Piece>, name: view String, text: view String) {
+    edit out.Push(Piece(name, text.ToBytes()));
+}
+
+// En C.
+pub fn Table(all: view List<Piece>) -> String with no_io {
+    var out = "#include <stdint.h>\n";
+    var names = "";
+    for i in 0..<all.Len() {
+        Words(edit out, edit names, i, all[i]);
+    }
     edit out.Append("const void* const nx_carried[]={{{names}0}};\n");
     return out;
 }
 
-fn Add(out: edit String, names: edit String, count: edit I64, name: view String, text: view String) {
-    let n = text.ByteLen();
+fn Words(out: edit String, names: edit String, count: view I64, x: view Piece) {
+    let n = x.Data.Len();
     edit out.Append("static const uint64_t nx_c{count}[]={{{n}");
     var i = 0;
     while i < n {
         var word: U64 = 0;
         for k in 0..<8 {
             if i + k < n {
-                word += U64(text.ByteAt(i + k)) * marks[k];
+                word += U64(x.Data[i + k]) * marks[k];
             }
         }
         edit out.Append(",{word}u");
         i += 8;
     }
     edit out.Append("}};\n");
-    edit names.Append("{CString(name)},nx_c{count},");
-    count += 1;
+    edit names.Append("{CString(x.Name)},nx_c{count},");
 }
 
 // La revisión, y si hay cambios sin guardar. `NEXO_REVISION` la dice a mano, para quien construye desde un archivo comprimido.

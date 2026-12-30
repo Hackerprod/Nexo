@@ -248,13 +248,20 @@ fn Missing() -> String {
 // Lo que ocupa en C, sin contar la biblioteca, cada parte en que se divide un programa grande.
 const unit: I64 = comptime 400000;
 
+// ¿Lo escribe entero el generador propio (`own/`), sin compilador de C? Sin optimizar, si no se ha pedido nada que sea de ese compilador.
+// `NEXO_PROPIO`: 1, también para lo optimizado; 0, nunca.
+fn Alone(p: view Program, o: view Options) -> Bool {
+    let said = (env.Get("NEXO_PROPIO")).Or("");
+    let asked = said == "1" or o.Debug and said != "0" and o.Cc.IsEmpty() and (env.Get("NEXO_UNIT")).IsNone();
+    return asked and raw.Host() == 0 and not o.Shared and o.Hot.IsEmpty() and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.x64.Fits(p);
+}
+
 // Crea el ejecutable de un programa. Sin optimizar y si es grande, por partes: a la vez, y solo las que han cambiado. Optimizado va siempre en un
 // solo `.c`, para que el compilador de C pueda meter unas funciones en otras.
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Write);
-    // El generador propio, de momento solo para probarlo: lo que sabe, en un `.o`, y el resto por C.
-    if (env.Get("NEXO_PROPIO")).IsSome() and raw.Host() == 0 and not o.Shared and o.Hot.IsEmpty() and package.own.x64.Fits(p) {
-        let made = package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack);
+    if Alone(p, o) {
+        let made = package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else []);
         times.Back(before);
         return OwnBuild(made, o);
     }
@@ -275,7 +282,7 @@ pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with
                     for i in 0..<units.Len() {
                         units[i] = "{carried.Before}{units[i]}";
                     }
-                    edit units.Push(carried.Table(p));
+                    edit units.Push(carried.Table(carried.Pieces(p, Compiled(o)?)));
                 }
                 times.Back(before);
                 return BuildUnits(units, o);
@@ -285,7 +292,7 @@ pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with
     }
     // Para probar los bucles que cuentan: 0, sin su copia rápida; otro número, con tandas de esas vueltas.
     let loops = (env.Get("NEXO_BUCLES")).Or("");
-    var code = if o.Hot.IsEmpty() then Whole(p, loops != "0") else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot, loops != "0");
+    var code = if o.Hot.IsEmpty() then Whole(p, loops != "0", if carried.Asked(p) then Compiled(o)? else []) else cgen.GenerateHot(p, runtime.Core(), runtime.Rest(), runtime.Hot(), o.Hot, loops != "0");
     if (parse.I64(loops)).Or(0) > 0 {
         code = "#define NX_TURNS {loops}\n#define NX_FEW(n) 1\n{code}";
     }
@@ -294,9 +301,9 @@ pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with
 }
 
 // El programa entero en un solo `.c`.
-pub fn Whole(p: view Program, quick: view Bool = true) -> String with unrestricted {
+pub fn Whole(p: view Program, quick: view Bool = true, made: move List<carried.Piece> = []) -> String with unrestricted {
     let code = cgen.Generate(p, runtime.Core(), runtime.Rest(), quick);
-    return if carried.Wanted(code) then "{carried.Before}{code}{carried.Table(p)}" else code;
+    return if carried.Wanted(code) then "{carried.Before}{code}{carried.Table(carried.Pieces(p, made))}" else code;
 }
 
 // Las opciones de compilar, iguales con un `.c` y con muchos.
@@ -415,7 +422,33 @@ fn Machine() -> Result<package.own.link.Host, String> {
 }
 
 // El runtime ya compilado, de lo guardado o hecho ahora.
+// El del propio compilador no va dentro: solo hace falta para construirlo a él.
 fn Ready(kind: view I64, o: view Options) -> Result<Bytes, String> {
+    if kind < package.own.rest.Machine and (env.Get("NEXO_RT")).IsNone() {
+        let own = raw.Carried(Object(kind)).ToBytes();
+        if not own.IsEmpty() {
+            return Ok(own);
+        }
+    }
+    return Made(kind, o);
+}
+
+fn Object(kind: view I64) -> String {
+    return "runtime/{kind}.o";
+}
+
+// Los que `nexo` lleva dentro, en los sistemas para los que hay generador propio.
+fn Compiled(o: view Options) -> Result<List<carried.Piece>, String> {
+    var out: List<carried.Piece> = [];
+    if raw.Host() == 0 {
+        for kind in 0..<package.own.rest.Machine {
+            edit out.Push(carried.Piece(Object(kind), Made(kind, o)?));
+        }
+    }
+    return Ok(out);
+}
+
+fn Made(kind: view I64, o: view Options) -> Result<Bytes, String> {
     let c = Chosen(o)?;
     let code = package.own.rest.Source(kind);
     let flags = ["-std=gnu11", "-O2", "-fPIC", "-ftls-model=local-exec", "-ffunction-sections", "-fdata-sections", "-fno-common", "-fno-asynchronous-unwind-tables", "-fno-strict-aliasing", "-ffp-contract=off", "-w"];
@@ -438,7 +471,7 @@ fn Ready(kind: view I64, o: view Options) -> Result<Bytes, String> {
     edit args.Append(["-c", source, "-o", made]);
     let r = c.Do(folder, args)?;
     if not r.good {
-        return Err(r.text);
+        return Err(Rejected(c, o, source, r.text));
     }
     store.Put(key, made);
     let out = (fs.ReadBytes(made)).Or([]);

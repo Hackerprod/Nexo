@@ -13,7 +13,7 @@ const hidden: String = comptime "__attribute__((visibility(\"hidden\")))";
 pub fn Source(kind: view I64) -> String with no_suspend {
     let rest = runtime.Rest();
     let core = runtime.Core();
-    var out = "#define NXF {hidden}\n#define NX_OUTSIDE\nNXF extern const char* const nx_files[];\nNXF extern const unsigned long long nx_stack_asked;\n{if kind % 2 == 1 then "#define NX_THREADS\n" else ""}{if kind / 2 % 2 == 1 then "#define NX_WATCH\n" else ""}{if kind >= Machine then "#define NX_VM\n" else ""}";
+    var out = "#define NXF {hidden}\n#define NX_OUTSIDE\nNXF extern const char* const nx_files[];\nNXF extern const unsigned long long nx_stack_asked;\n{if kind % 2 == 1 then "#define NX_THREADS\n" else ""}{if kind / 2 % 2 == 1 then "#define NX_WATCH\n" else ""}{if kind >= Machine then "#define NX_VM\n#define NX_CARRIED\n" else ""}";
     edit out.Append("#define NX_STACK_BYTES (nx_stack_asked ? nx_stack_asked : (size_t)256 << 20)\n#define NX_STACK_LEAST (nx_stack_asked ? nx_stack_asked : (size_t)16 << 20)\n");
     var had: List<String> = [];
     for text in [rest, runtime.Own()] {

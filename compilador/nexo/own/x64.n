@@ -1,6 +1,7 @@
 // De la IR a x86-64 (System V). Cada función se escribe sola; lo que aún no se sabe hacer lo dice `Knows`, y esa sigue por C.
 //
 // Un entero en un registro está siempre extendido a 64 bits según su signo. rax, rcx, rdx, xmm0 y xmm1 son de paso: ningún local vive en ellos.
+use package.carried;
 use package.cgen;
 use package.ir;
 use package.glue;
@@ -354,8 +355,8 @@ pub fn Fits(p: view Program) -> Bool with no_io {
     return true;
 }
 
-// `stack`: cuánta pila se pide, o 0.
-pub fn Write(p: view Program, stack: view I64) -> Out with no_io {
+// `stack`: cuánta pila se pide, o 0. `inside`: los archivos que lleva dentro, si es el compilador.
+pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>) -> Out with no_io {
     var site = cgen.New(p, false);
     // Una de la biblioteca puede empezar por algo pegado del preludio: lo es si algo suyo está en la biblioteca.
     for f in 0..<p.Funcs.Len() {
@@ -378,6 +379,7 @@ pub fn Write(p: view Program, stack: view I64) -> Out with no_io {
     let base = edit g.Outer("nxo_data");
     g.starts[base] = InData;
     edit g.Files(p);
+    edit g.Carry(inside);
     let asked = edit g.Outer("nx_stack_asked");
     let room = edit g.Zone(8, 8);
     g.starts[asked] = InData + room;
@@ -4628,6 +4630,20 @@ extend Gen {
             edit self.fixes.Push(Fix(at + i * 8, self.base, all[i]));
         }
         let id = edit self.Outer("nx_files");
+        self.starts[id] = InData + at;
+    }
+    // Los archivos que van dentro: nombre, datos con su tamaño delante, y así hasta un nulo.
+    fn Carry(self: edit, all: view List<carried.Piece>) {
+        let at = edit self.Zone(8, all.Len() * 16 + 8);
+        for i in 0..<all.Len() {
+            let name = edit self.Letters(all[i].Name);
+            edit self.fixes.Push(Fix(at + i * 16, self.base, name));
+            let there = edit self.Zone(8, 8);
+            edit self.Poke(there, all[i].Data.Len(), 8);
+            edit self.data.Append(all[i].Data);
+            edit self.fixes.Push(Fix(at + i * 16 + 8, self.base, there));
+        }
+        let id = edit self.Outer("nx_carried");
         self.starts[id] = InData + at;
     }
     // El valor de una constante: su código, que solo monta valores, hecho ahora.

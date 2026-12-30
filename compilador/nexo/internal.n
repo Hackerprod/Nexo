@@ -122,7 +122,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
             match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
                 Ok(p) => {
                     let start = time.Ticks();
-                    let o = own.x64.Write(vm.inline.Inlined(p), 0);
+                    let o = own.x64.Write(vm.inline.Inlined(p), 0, []);
                     let bytes = own.obj.Write(o);
                     Print("{o.Starts.Len()} símbolos, {o.Asm.Code.Len()} bytes de código, {o.Data.Len()} de datos, {time.Ticks() - start}");
                     return if (fs.WriteBytes("{rest[1]}.o", bytes)).IsOk() and (fs.WriteText("{rest[1]}.c", own.rest.Source(o.Kind))).IsOk() then 0 else 1;

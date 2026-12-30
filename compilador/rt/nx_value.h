@@ -72,7 +72,7 @@ NX_INLINE nx_u64 nx_hash_end(nx_u64 h) { return h ^ h >> 32; }
 #ifndef NX_STACK_BYTES
 #define NX_STACK_BYTES ((size_t)256 << 20)
 #define NX_STACK_LEAST ((size_t)16 << 20) /* sin pedir una, el programa se conforma con menos si no queda sitio */
-#else
+#elif !defined NX_STACK_LEAST
 #define NX_STACK_LEAST NX_STACK_BYTES
 #endif
 #define NX_MARGIN_OF(n) ((n) / 4 < ((size_t)8 << 20) ? (n) / 4 : (size_t)8 << 20)
