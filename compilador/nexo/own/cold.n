@@ -1,0 +1,254 @@
+// Lo que solo se hace para fallar: preparar el mensaje y salir. Va al final de la función, y lo que necesita se aparta a la memoria al entrar ahí. Así
+// no ocupa registros ni se cuela entre lo que se hace siempre.
+use package.hot;
+use package.ir.{Func, Inst, Loc, Local, Opnd, Place};
+use package.own.alloc;
+use std.core;
+
+// De cada instrucción, si desde ella solo se puede acabar en un fallo.
+pub fn Doomed(code: view List<Inst>, live: view List<Bool>) -> List<Bool> with no_io {
+    let n = code.Len();
+    var out = core.FillList(false, n + 1);
+    var more = true;
+    while more {
+        more = false;
+        var i = n - 1;
+        while i >= 0 {
+            if live[i] and not out[i] {
+                let bad = match code[i] {
+                    Inst.Fault(_) => {
+                        value: true;
+                    },
+                    Inst.Ret(_) => {
+                        value: false;
+                    },
+                    Inst.Jump(t) => {
+                        value: out[t];
+                    },
+                    Inst.Br(_, a, b) => {
+                        value: out[a] and out[b];
+                    },
+                    _ => {
+                        value: out[i + 1];
+                    }
+                };
+                if bad {
+                    out[i] = true;
+                    more = true;
+                }
+            }
+            i -= 1;
+        }
+    }
+    return out;
+}
+
+// ¿Está ya apartado? Entonces dentro nadie mira un registro, salvo al entrar, para guardarlo.
+pub fn Ready(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>, kinds: view List<I64>) -> Bool with no_io {
+    let n = kinds.Len();
+    var hot = core.FillList(false, n);
+    var first = -1;
+    for i in 0..<code.Len() {
+        if not live[i] {
+            continue;
+        }
+        if cold[i] {
+            if first < 0 {
+                first = i;
+            }
+            continue;
+        }
+        if first >= 0 {
+            return false;
+        }
+        for l in package.hot.Named(code[i], n) {
+            hot[l] = true;
+        }
+    }
+    if first < 0 {
+        return false;
+    }
+    var entering = true;
+    for i in first..<code.Len() {
+        if not live[i] {
+            continue;
+        }
+        let x = code[i];
+        let saves = match x {
+            Inst.Copy(d, q) or Inst.Ref(d, q) => {
+                value: entering and q.Proj.IsEmpty() and not hot[d];
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if saves {
+            continue;
+        }
+        for l in package.hot.Named(x, n) {
+            if hot[l] and kinds[l] > 0 {
+                return false;
+            }
+        }
+        entering = match x {
+            Inst.Jump(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    return true;
+}
+
+// Los que nadie nombra fuera de lo que solo falla.
+pub fn Inside(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>, count: view I64) -> List<I64> with no_io {
+    if not cold.Contains(true) {
+        return [];
+    }
+    var outside = core.FillList(false, count);
+    var inside = core.FillList(false, count);
+    for i in 0..<code.Len() {
+        if not live[i] {
+            continue;
+        }
+        for l in hot.Named(code[i], count) {
+            if cold[i] {
+                inside[l] = true;
+            } else {
+                outside[l] = true;
+            }
+        }
+    }
+    var out: List<I64> = [];
+    for l in 0..<count {
+        if inside[l] and not outside[l] {
+            edit out.Push(l);
+        }
+    }
+    return out;
+}
+
+pub struct Chilled {
+    pub Code: List<Inst>;
+    pub Locs: List<Loc>;
+    pub Locals: List<Local>;
+}
+
+// La función, con eso al final. `kinds`: cuáles van en registros. `params`: los primeros locales, que ya vienen puestos.
+pub fn Chill(code: view List<Inst>, locs: view List<Loc>, locals: view List<Local>, params: view I64, live: view List<Bool>, kinds: view List<I64>) -> Option<Chilled> with no_io {
+    let cold = Doomed(code, live);
+    if cold[0] or not cold.Contains(true) {
+        return None;
+    }
+    let n = locals.Len();
+    let blocks = alloc.Blocks(code, live);
+    // Los que hacen falta dentro y vienen de fuera.
+    var outside = core.FillList(false, n);
+    for l in 0..<params {
+        outside[l] = true;
+    }
+    var inside = core.FillList(false, n);
+    for i in 0..<code.Len() {
+        if not live[i] {
+            continue;
+        }
+        for l in hot.Named(code[i], n) {
+            if cold[i] {
+                inside[l] = true;
+            } else {
+                outside[l] = true;
+            }
+        }
+    }
+    var more = locals;
+    var names: List<I64> = [];
+    var wanted: List<Bool> = [];
+    for l in 0..<n {
+        let both = outside[l] and inside[l] and kinds[l] > 0;
+        edit wanted.Push(both);
+        edit names.Push(if both then more.Len() else l);
+        if both {
+            edit more.Push(Local(locals[l].Type, locals[l].IsRef, None));
+        }
+    }
+    let needs = alloc.Entering(code, locals, live, wanted);
+    var splice = hot.NewShift([], [], names);
+    var out = Chilled([], [], move more);
+    // Dónde empieza cada trozo de antes, y por dónde se entra desde fuera a los que solo fallan.
+    var starts = core.FillList(-1, code.Len() + 1);
+    var doors = core.FillList(-1, code.Len() + 1);
+    var last = -1;
+    var first = 0;
+    for pass in [false, true] {
+        first = out.Code.Len();
+        for b in 0..<blocks.Len() {
+            let from = blocks[b].From;
+            if not live[from] or cold[from] != pass {
+                continue;
+            }
+            // El anterior seguía por otro sitio.
+            if last >= 0 and last != from {
+                edit out.Add(Inst.Jump(last), locs[from]);
+            }
+            starts[from] = out.Code.Len();
+            for i in from..=blocks[b].To {
+                if live[i] {
+                    edit out.Add(if pass then edit splice.Inst(code[i]) else code[i], locs[i]);
+                }
+            }
+            last = match code[blocks[b].To] {
+                Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) => {
+                    value: -1;
+                },
+                _ => {
+                    value: blocks[b].To + 1;
+                }
+            };
+        }
+        if last >= 0 {
+            edit out.Add(Inst.Jump(last), locs[code.Len() - 1]);
+            last = -1;
+        }
+    }
+    // Las entradas.
+    for b in 0..<blocks.Len() {
+        let from = blocks[b].From;
+        if not live[from] or not cold[from] {
+            continue;
+        }
+        doors[from] = out.Code.Len();
+        for l in 0..<n {
+            if wanted[l] and needs[b][l / 64].ShiftRight(l % 64).BitAnd(1) == 1 {
+                let q = Place(l, []);
+                edit out.Add(if locals[l].IsRef then Inst.Ref(names[l], q) else Inst.Copy(names[l], q), locs[from]);
+            }
+        }
+        edit out.Add(Inst.Jump(-1 - starts[from]), locs[from]);
+    }
+    for i in 0..<out.Code.Len() {
+        // En lo de siempre, se entra por la puerta.
+        let warm = i < first;
+        let new = match out.Code[i] {
+            Inst.Jump(t) => {
+                value: Inst.Jump(if t < 0 then -1 - t else if warm and cold[t] then doors[t] else starts[t]);
+            },
+            Inst.Br(o, x, y) => {
+                value: Inst.Br(o, if warm and cold[x] then doors[x] else starts[x], if warm and cold[y] then doors[y] else starts[y]);
+            },
+            x => {
+                value: x;
+            }
+        };
+        out.Code[i] = new;
+    }
+    return Some(out);
+}
+
+extend Chilled {
+    fn Add(self: edit, x: move Inst, at: view Loc) {
+        edit self.Code.Push(move x);
+        edit self.Locs.Push(at);
+    }
+}

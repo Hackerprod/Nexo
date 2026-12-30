@@ -9,10 +9,12 @@ use package.glue;
 use package.hot;
 use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Lane, Local, Loc, LowOp, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.alloc;
+use package.own.cold as chill;
 use package.own.asm;
 use package.own.asm.{Asm, Mem, Near, Rm};
 use package.own.hot.{Guide, Hooks, NoHooks};
 use package.own.rest;
+use std.core;
 use std.map;
 use std.math;
 use extension package.cgen.types.Gen;
@@ -1575,12 +1577,7 @@ extend Gen {
     fn Share(self: edit, p: view Program, f: view I64, live: view List<Bool>) {
         let n = p.Funcs[f].Locals.Len();
         let code = p.Funcs[f].Code;
-        // 0, memoria; 1, un registro; 2, uno de decimales; 3, dos.
-        var kinds: List<I64> = [];
-        for i in 0..<n {
-            let l = p.Funcs[f].Locals[i];
-            edit kinds.Push(if l.IsRef then 1 else if IsFloat(p, l.Type) or LanesOf(p, l.Type) >= 0 then 2 else if (KindOf(p, l.Type)).IsSome() then 1 else if IsSlice(p, l.Type) then 3 else 0);
-        }
+        var kinds = Kinds(p, code, p.Funcs[f].Locals, live);
         self.spans = [];
         self.keeps = [];
         if self.framed {
@@ -1618,6 +1615,14 @@ extend Gen {
                 }
             }
         }
+        var cold = chill.Doomed(code, live);
+        if not chill.Ready(code, live, cold, kinds) {
+            cold = core.FillList(false, code.Len() + 1);
+        }
+        // Los que solo están ahí, en la memoria.
+        for l in chill.Inside(code, live, cold, n) {
+            kinds[l] = 0;
+        }
         var calls: List<I64> = [];
         var places: List<Use> = [];
         for i in 0..<code.Len() {
@@ -1629,42 +1634,12 @@ extend Gen {
             code[i].Every(edit places);
             for u in places {
                 let l = u.At.Base;
-                weight[l] += deep[i];
+                weight[l] += if cold[i] then 0 else deep[i];
                 self.reads[l] += 1;
-                if not p.Funcs[f].Locals[l].IsRef and not u.At.Proj.IsEmpty() and not (kinds[l] == 3 and IsElement(u.At.Proj[0])) {
-                    kinds[l] = 0;
-                }
             }
             let d = code[i].Dst();
             if d >= 0 {
-                weight[d] += deep[i];
-            }
-            match code[i] {
-                Inst.Ref(_, q) => {
-                    if q.Proj.IsEmpty() and not p.Funcs[f].Locals[q.Base].IsRef {
-                        kinds[q.Base] = 0;
-                    }
-                },
-                Inst.Scatter(parts, _) => {
-                    for q in parts {
-                        if q.Proj.IsEmpty() and not p.Funcs[f].Locals[q.Base].IsRef {
-                            kinds[q.Base] = 0;
-                        }
-                    }
-                },
-                Inst.Call(_, _, args) or Inst.CallExt(_, _, args) or Inst.MakeClosure(_, args) or Inst.MakeGen(_, args) or Inst.MakeFuture(_, _, args, _) => {
-                    for a in args {
-                        match a {
-                            Arg.Ref(q) => {
-                                if q.Proj.IsEmpty() and not p.Funcs[f].Locals[q.Base].IsRef {
-                                    kinds[q.Base] = 0;
-                                }
-                            },
-                            _ => {}
-                        }
-                    }
-                },
-                _ => {}
+                weight[d] += if cold[i] then 0 else deep[i];
             }
         }
         // Lo que se da a quien siga por aquí tiene que estar en algún sitio.
@@ -1686,7 +1661,7 @@ extend Gen {
         for l in 0..<n {
             edit wanted.Push(kinds[l] > 0);
         }
-        var lives = alloc.Lives(p.Funcs[f], live, wanted, calls);
+        var lives = alloc.Lives(p.Funcs[f], live, wanted, calls, cold);
         var floats: List<Bool> = [];
         for l in 0..<n {
             edit floats.Push(kinds[l] == 2);
@@ -3612,6 +3587,55 @@ fn IsBig(p: view Program, t: view I64) -> Bool {
             value: false;
         }
     };
+}
+
+// En qué va cada local: 0, memoria; 1, un registro; 2, uno de decimales; 3, dos.
+pub fn Kinds(p: view Program, code: view List<Inst>, locals: view List<Local>, live: view List<Bool>) -> List<I64> with no_io {
+    var kinds: List<I64> = [];
+    for l in locals {
+        edit kinds.Push(if l.IsRef then 1 else if IsFloat(p, l.Type) or LanesOf(p, l.Type) >= 0 then 2 else if (KindOf(p, l.Type)).IsSome() then 1 else if IsSlice(p, l.Type) then 3 else 0);
+    }
+    var places: List<Use> = [];
+    for i in 0..<code.Len() {
+        if not live[i] {
+            continue;
+        }
+        code[i].Every(edit places);
+        for u in places {
+            let l = u.At.Base;
+            if not locals[l].IsRef and not u.At.Proj.IsEmpty() and not (kinds[l] == 3 and IsElement(u.At.Proj[0])) {
+                kinds[l] = 0;
+            }
+        }
+        match code[i] {
+            Inst.Ref(_, q) => {
+                if q.Proj.IsEmpty() and not locals[q.Base].IsRef {
+                    kinds[q.Base] = 0;
+                }
+            },
+            Inst.Scatter(parts, _) => {
+                for q in parts {
+                    if q.Proj.IsEmpty() and not locals[q.Base].IsRef {
+                        kinds[q.Base] = 0;
+                    }
+                }
+            },
+            Inst.Call(_, _, args) or Inst.CallExt(_, _, args) or Inst.MakeClosure(_, args) or Inst.MakeGen(_, args) or Inst.MakeFuture(_, _, args, _) => {
+                for a in args {
+                    match a {
+                        Arg.Ref(q) => {
+                            if q.Proj.IsEmpty() and not locals[q.Base].IsRef {
+                                kinds[q.Base] = 0;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    return kinds;
 }
 
 fn IsElement(x: view Proj) -> Bool {

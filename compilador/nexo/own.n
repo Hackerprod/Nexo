@@ -10,6 +10,7 @@ pub mod link;
 pub mod change;
 pub mod macho;
 pub mod opt;
+pub mod cold;
 mod lanes;
 mod paths;
 mod quick;

@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
-use package.own.{paths, quick};
+use package.own.{cold, paths, quick, write};
 use package.vm.inline;
 use std.core;
 use std.math;
@@ -56,6 +56,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Verdicts(p);
         edit w.Elements(p);
         edit w.Lean(p);
+        edit w.Chill(p);
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
         p.Funcs[f].Locals = w.locals;
@@ -2421,6 +2422,18 @@ extend Work {
             edit self.Needs();
             Drop(edit self.Dead(p));
             edit self.Compact();
+        }
+    }
+    // Lo que solo falla, al final.
+    fn Chill(self: edit, p: view Program) {
+        edit self.Look(p);
+        match cold.Chill(self.code, self.locs, self.locals, self.params, self.live, write.Kinds(p, self.code, self.locals, self.live)) {
+            Some(x) => {
+                self.code = x.Code;
+                self.locs = x.Locs;
+                self.locals = x.Locals;
+            },
+            None => {}
         }
     }
     fn Verdicts(self: edit, p: view Program) {

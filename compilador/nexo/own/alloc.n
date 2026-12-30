@@ -1,5 +1,6 @@
 // En qué registro va cada local: vida de cada uno y reparto por recorrido lineal.
-use package.ir.{Func, Inst, Use};
+use package.ir.{Func, Inst, Local, Use};
+use std.core;
 use std.math;
 
 // Desde dónde hasta dónde hace falta, contando dos por instrucción: la 5 lee en 10 y escribe en 11. `Calls`: hay una llamada en medio, que solo respeta algunos registros.
@@ -9,10 +10,10 @@ pub struct Life {
     pub Calls: Bool;
 }
 
-struct Block {
-    from: I64;
-    to: I64;
-    next: List<I64>;
+pub struct Block {
+    pub From: I64;
+    pub To: I64;
+    pub Next: List<I64>;
 }
 
 const bits: I64 = comptime 64;
@@ -25,7 +26,7 @@ fn Put(s: edit List<U64>, at: view I64) {
     s[at / bits] = s[at / bits].BitOr(U64(1).ShiftLeft(at % bits));
 }
 
-fn Blocks(code: view List<Inst>, live: view List<Bool>) -> List<Block> {
+pub fn Blocks(code: view List<Inst>, live: view List<Bool>) -> List<Block> with no_io {
     let n = code.Len();
     var starts: List<Bool> = [];
     for _ in 0..<n + 1 {
@@ -59,11 +60,11 @@ fn Blocks(code: view List<Inst>, live: view List<Bool>) -> List<Block> {
             edit out.Push(Block(i, i, []));
         }
         edit of.Push(out.Len() - 1);
-        out[out.Len() - 1].to = i;
+        out[out.Len() - 1].To = i;
     }
     for b in 0..<out.Len() {
-        let last = out[b].to;
-        out[b].next = match code[last] {
+        let last = out[b].To;
+        out[b].Next = match code[last] {
             Inst.Jump(t) => {
                 value: [of[t]];
             },
@@ -81,46 +82,32 @@ fn Blocks(code: view List<Inst>, live: view List<Bool>) -> List<Block> {
     return out;
 }
 
-// `wanted`: de qué locales interesa. `calls`: dónde hay llamadas: 1, después de leer lo suyo; 2, antes de acabar de leerlo.
-pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>) -> List<Life> with no_io {
-    let n = f.Code.Len();
-    let count = f.Locals.Len();
-    let width = count / bits + 1;
-    let blocks = Blocks(f.Code, live);
+// Cuáles de los que interesan hacen falta al empezar cada trozo: antes de que nadie los ponga, alguien los lee.
+pub fn Entering(code: view List<Inst>, locals: view List<Local>, live: view List<Bool>, wanted: view List<Bool>) -> List<List<U64>> with no_io {
+    let width = locals.Len() / bits + 1;
+    let blocks = Blocks(code, live);
+    let empty: List<U64> = core.FillList(0, width);
     var use_: List<List<U64>> = [];
     var def: List<List<U64>> = [];
     var entering: List<List<U64>> = [];
-    var empty: List<U64> = [];
-    for _ in 0..<width {
-        edit empty.Push(0);
-    }
     var places: List<Use> = [];
-    var out: List<Life> = [];
-    for _ in 0..<count {
-        edit out.Push(Life(n * 2 + 2, -1, false));
-    }
     for b in blocks {
         var u = empty;
         var d = empty;
-        for i in b.from..<b.to + 1 {
+        for i in b.From..<b.To + 1 {
             if not live[i] {
                 continue;
             }
-            f.Code[i].Every(edit places);
-            let dst = f.Code[i].Dst();
+            code[i].Every(edit places);
             for x in places {
                 let l = x.At.Base;
-                // Escribir entero un local no lo lee.
-                if wanted[l] and not (x.Write and x.At.Proj.IsEmpty() and not f.Locals[l].IsRef) {
-                    if not Has(d, l) {
-                        Put(edit u, l);
-                    }
-                    Wider(edit out[l], if calls[i] == 2 then i * 2 + 2 else i * 2);
+                if wanted[l] and not Fills(x, locals) and not Has(d, l) {
+                    Put(edit u, l);
                 }
             }
+            let dst = code[i].Dst();
             if dst >= 0 and wanted[dst] {
                 Put(edit d, dst);
-                Wider(edit out[dst], i * 2 + 1);
             }
         }
         edit use_.Push(u);
@@ -134,7 +121,7 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
         while b >= 0 {
             for w in 0..<width {
                 var o = U64(0);
-                for s in blocks[b].next {
+                for s in blocks[b].Next {
                     o = o.BitOr(entering[s][w]);
                 }
                 let now = use_[b][w].BitOr(o.BitAnd(def[b][w].BitNot()));
@@ -146,14 +133,54 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
             b -= 1;
         }
     }
+    return entering;
+}
+
+// Escribir entero un local no lo lee.
+fn Fills(x: view Use, locals: view List<Local>) -> Bool {
+    return x.Write and x.At.Proj.IsEmpty() and not locals[x.At.Base].IsRef;
+}
+
+// `wanted`: de qué locales interesa. `calls`: dónde hay llamadas: 1, después de leer lo suyo; 2, antes de acabar de leerlo. `cold`: lo que está
+// apartado para fallar (`cold.n`), que no cuenta: ahí nadie más que la entrada mira un registro.
+pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>, cold: view List<Bool>) -> List<Life> with no_io {
+    let n = f.Code.Len();
+    let count = f.Locals.Len();
+    let width = count / bits + 1;
+    let blocks = Blocks(f.Code, live);
+    let entering = Entering(f.Code, f.Locals, live, wanted);
+    var places: List<Use> = [];
+    var out: List<Life> = [];
+    for _ in 0..<count {
+        edit out.Push(Life(n * 2 + 2, -1, false));
+    }
+    for i in 0..<n {
+        if not live[i] or cold[i] {
+            continue;
+        }
+        f.Code[i].Every(edit places);
+        for x in places {
+            let l = x.At.Base;
+            if wanted[l] and not Fills(x, f.Locals) {
+                Wider(edit out[l], if calls[i] == 2 then i * 2 + 2 else i * 2);
+            }
+        }
+        let dst = f.Code[i].Dst();
+        if dst >= 0 and wanted[dst] {
+            Wider(edit out[dst], i * 2 + 1);
+        }
+    }
     for b in 0..<blocks.Len() {
+        if cold[blocks[b].From] {
+            continue;
+        }
         for w in 0..<width {
             var o = U64(0);
-            for s in blocks[b].next {
+            for s in blocks[b].Next {
                 o = o.BitOr(entering[s][w]);
             }
-            Mark(entering[b][w], w, edit out, blocks[b].from * 2);
-            Mark(o, w, edit out, blocks[b].to * 2 + 2);
+            Mark(entering[b][w], w, edit out, blocks[b].From * 2);
+            Mark(o, w, edit out, blocks[b].To * 2 + 2);
         }
     }
     for l in 0..<f.Params {
