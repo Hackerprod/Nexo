@@ -1001,9 +1001,31 @@ extend Gen {
             edit self.a.Move(third, i);
             edit self.a.Shift(4, 8, third, if size == 16 then 4 else 5);
         } else {
+            // 3, 5 y 9 veces algo es una suma, y lo demás lo multiplica el acceso.
+            for scale in [8, 4, 2, 1] {
+                let some = size / scale;
+                if size % scale == 0 and (some == 3 or some == 5 or some == 9) {
+                    edit self.a.Lea(third, Mem(i, i, some - 1, 0, -1));
+                    return Mem(b.Base, third, scale, b.Disp, -1);
+                }
+            }
             edit self.a.MulK(8, third, Rm.Reg(i), size);
         }
         return Mem(b.Base, third, 1, b.Disp, -1);
+    }
+    // `r = x * k`, sin mirar si cabe.
+    fn Times(self: edit, r: view I64, x: view I64, k: view I64) {
+        let s = Two(k);
+        if s >= 0 {
+            edit self.a.Move(r, x);
+            if s > 0 {
+                edit self.a.Shift(4, 8, r, s);
+            }
+        } else if k == 3 or k == 5 or k == 9 {
+            edit self.a.Lea(r, Mem(x, x, k - 1, 0, -1));
+        } else {
+            edit self.a.MulK(8, r, Rm.Reg(x), k);
+        }
     }
     fn Later(self: edit, kind: view I64, a: view Opnd, m: view Mem, text: view String) -> I64 {
         let l = edit self.a.Label();
@@ -1553,6 +1575,16 @@ fn IsBrief(p: view Program, t: view I64) -> Bool {
             value: false;
         }
     };
+}
+
+// Qué potencia de dos es, o -1.
+fn Two(n: view I64) -> I64 {
+    for s in 0..<63 {
+        if n == U64(1).ShiftLeft(s).WrappingI64() {
+            return s;
+        }
+    }
+    return -1;
 }
 
 fn IsWhole(q: view Place, l: view I64) -> Bool {
@@ -3468,6 +3500,24 @@ extend Gen {
             } else {
                 edit self.a.Alu(sum, wide, r, y);
             }
+        } else if big and checked and known and k > 1 {
+            // Se sabe hasta dónde cabe antes de multiplicar.
+            if Two(k) >= 0 {
+                let spare = if x == accumulator then second else accumulator;
+                edit self.a.Move(spare, x);
+                edit self.a.Shift(5, 8, spare, 64 - Two(k));
+                if self.a.Arm {
+                    edit self.a.Test(8, spare, spare);
+                }
+            } else {
+                edit self.a.Set(second, (U64(18446744073709551615) / U64(k)).WrappingI64());
+                edit self.a.Alu(asm.Cmp, 8, x, Rm.Reg(second));
+            }
+            let fail = edit self.Fails("desbordamiento al multiplicar");
+            edit self.a.JumpIf(if Two(k) >= 0 then asm.NotSame else asm.Above, fail);
+            edit self.Times(r, x, k);
+            edit self.Keep(p, d, r);
+            return;
         } else if big and (checked or over) {
             edit self.a.Move(accumulator, x);
             if known {
@@ -3475,6 +3525,8 @@ extend Gen {
             }
             edit self.a.One(4, 8, if known then Rm.Reg(second) else y);
             edit self.a.Move(r, accumulator);
+        } else if known and wide == 8 and not checked and not over {
+            edit self.Times(r, x, k);
         } else if known {
             edit self.a.MulK(wide, r, Rm.Reg(x), k);
         } else {
