@@ -210,6 +210,8 @@ struct Loom {
     bias: List<I64>;
     masks: List<I64>;
     most: I64;
+    // Si se mira todo al final, dónde se junta lo de cada clase. Si no, ninguno.
+    alls: List<I64>;
 }
 
 // Cuántas de esas vueltas se hacen juntas: lo que escriben todas espera en registros a que se mire si alguna se salió, y son catorce.
@@ -724,7 +726,12 @@ extend Writer {
         // De cada cosa que se mira: lo que se le suma, y los bits que no pueden estar.
         var kinds: List<loops.Watch> = [];
         var bias: List<I64> = [];
+        // Si no se lee nada de lo que se escribe, repetir el bucle da lo mismo: basta con mirar al final si alguna vuelta se salió, y entonces lo hace todo el
+        // bucle de siempre, desde donde se empezó.
+        let late = not w.Seen.IsEmpty() and Again(w);
+        var highs: List<Num> = [];
         var masks: List<I64> = [];
+        var alls: List<I64> = [];
         for s in w.Seen {
             if kinds.Contains(s.What) {
                 continue;
@@ -734,7 +741,12 @@ extend Writer {
             edit bias.Push(if s.What.Signed then edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(Num(false, one)))]) else -1);
             let low = if s.What.Signed then one.ShiftLeft(1) else one;
             let high = if s.What.Signed then Num(true, low) else Num(false, (if s.What.Kind == 64 then U64(0).BitNot() else U64(1).ShiftLeft(s.What.Kind) - 1) - (low - 1));
-            edit masks.Push(edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(high))]));
+            edit highs.Push(high);
+            if late {
+                edit alls.Push(edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(Num(false, 0)))]));
+            } else {
+                edit masks.Push(edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(high))]));
+            }
         }
         // Con más de una clase: las de menos bits que mirar dejan solo los suyos y van con la de más, que los tiene todos.
         var most = 0;
@@ -743,20 +755,15 @@ extend Writer {
                 most = k;
             }
         }
-        let loom = Loom(t, steady, kinds, bias, masks, most);
+        let loom = Loom(t, steady, kinds, bias, masks, most, alls);
         let i = Opnd.Local(c.I);
-        // Si no se lee nada de lo que se escribe, repetir el bucle da lo mismo: basta con mirar al final si alguna vuelta se salió, y entonces lo hace todo el
-        // bucle de siempre, desde donde se empezó.
-        let late = not kinds.IsEmpty() and Again(w);
         let from = edit self.New(self.whole);
         let end = edit self.Label();
-        var all = -1;
         if late {
             edit self.Add(Inst.Store(At(from), i));
-            all = edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(Num(false, 0)))]);
         }
-        // Primero de muchos en muchos, si caben en los registros, y luego los que queden.
-        let many = Rounds(w, steady.Len() + masks.Len());
+        // Primero de muchos en muchos, si caben en los registros, y luego los que queden. Si se mira al final, lo escrito no espera.
+        let many = if late and steady.Len() + alls.Len() < 8 then 4 else Rounds(w, steady.Len() + masks.Len() + alls.Len());
         for rounds in [many, 1] {
             if rounds == 1 and many > 1 {
                 edit self.Here(self.past);
@@ -793,9 +800,7 @@ extend Writer {
                 }
                 total = if total < 0 then bits else if bits < 0 then total else edit self.All(t, Lane.Or, [Opnd.Local(total), Opnd.Local(bits)]);
             }
-            if late {
-                edit self.Add(Inst.Raw(all, RawOp.Lanes(Lane.Or), None, [Opnd.Local(all), Opnd.Local(total)]));
-            } else if total >= 0 {
+            if total >= 0 {
                 edit self.Sees(RawOp.Lanes(Lane.Clear), [Opnd.Local(total), Opnd.Local(masks[most])]);
             }
             for x in saves {
@@ -811,8 +816,20 @@ extend Writer {
         }
         if late {
             edit self.Here(end);
+            var total = -1;
+            var last = -1;
+            for k in 0..<alls.Len() {
+                let mask = edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(highs[k]))]);
+                var sum = alls[k];
+                if k == most {
+                    last = mask;
+                } else {
+                    sum = edit self.All(t, Lane.And, [Opnd.Local(sum), Opnd.Local(mask)]);
+                }
+                total = if total < 0 then sum else edit self.All(t, Lane.Or, [Opnd.Local(total), Opnd.Local(sum)]);
+            }
             let ok = edit self.New(self.truth);
-            edit self.Add(Inst.Raw(ok, RawOp.Lanes(Lane.Clear), None, [Opnd.Local(all), Opnd.Local(masks[most])]));
+            edit self.Add(Inst.Raw(ok, RawOp.Lanes(Lane.Clear), None, [Opnd.Local(total), Opnd.Local(last)]));
             let back = edit self.Label();
             edit self.Add(Inst.Br(Opnd.Local(ok), self.slow, back));
             edit self.Here(back);
@@ -871,6 +888,22 @@ extend Writer {
                 }
             }
             edit made.Push(got);
+            // En cuanto está hecho: así lo que venga después ya puede escribir encima.
+            if not loom.alls.IsEmpty() {
+                for s in w.Seen {
+                    if s.Row == made.Len() - 1 {
+                        for k in 0..<loom.kinds.Len() {
+                            if s.What == loom.kinds[k] {
+                                let x = if loom.bias[k] < 0 then got else edit self.All(t, Lane.Add, [Opnd.Local(got), Opnd.Local(loom.bias[k])]);
+                                edit self.Add(Inst.Raw(loom.alls[k], RawOp.Lanes(Lane.Or), None, [Opnd.Local(loom.alls[k]), Opnd.Local(x)]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if not loom.alls.IsEmpty() {
+            return -1;
         }
         var total = -1;
         for k in 0..<loom.kinds.Len() {

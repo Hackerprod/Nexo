@@ -3472,7 +3472,16 @@ extend Work {
                 Inst.Bin(_, op, Opnd.Local(a), Opnd.Const(Value.Int(n)), t) => {
                     if a != d and self.plain[d] and self.plain[a] and n.Abs < 1000000 and p.Types[t] == TyDef.Int(ir.IntKind.I64) and (op == Bin.WrapAdd or op == Bin.WrapSub) {
                         let by = if n.Neg == (op == Bin.WrapSub) then I64(n.Abs) else -I64(n.Abs);
-                        edit sums.Push(Sum(d, a, by));
+                        // Si el otro ya es otro más un número, se cuenta desde ese.
+                        let whole = match SumOf(sums, a) {
+                            Some(s) => {
+                                value: if s.from != d and s.by + by < 1000000 and s.by + by > -1000000 then Sum(d, s.from, s.by + by) else Sum(d, a, by);
+                            },
+                            None => {
+                                value: Sum(d, a, by);
+                            }
+                        };
+                        edit sums.Push(whole);
                     }
                 },
                 _ => {}
