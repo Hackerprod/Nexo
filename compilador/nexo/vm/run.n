@@ -1315,6 +1315,71 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     return Err(raw.Said());
                 }
             },
+            Op.Init(l, i, v, each) => {
+                let s = raw.GetI64(fp, I64(l));
+                let k = raw.GetI64(fp, I64(i));
+                let from = raw.GetI64(s, 0);
+                // Cuántos sueltos hay está en la cabecera del bloque (`nx_raw.h`).
+                if k == raw.GetI64(s, 8) and k < raw.GetI64(s, 16) and raw.GetI64(from, -40) == 0 {
+                    raw.PutI64(s, 8, k + 1);
+                    if each == 8 {
+                        raw.PutI64(raw.At(from, k * 8), 0, raw.GetI64(fp, I64(v)));
+                    } else {
+                        raw.Copy(raw.At(from, k * each), raw.At(fp, I64(v)), each);
+                    }
+                } else {
+                    let args = Top(code, fp);
+                    raw.PutI64(args, 0, s);
+                    raw.PutI64(args, 8, each);
+                    raw.PutI64(args, 16, k);
+                    raw.PutI64(args, 24, raw.At(fp, I64(v)));
+                    if not raw.Try(code.Leaves[0], args, args) {
+                        where_ = pc;
+                        frame = fp;
+                        return Err(raw.Said());
+                    }
+                }
+            },
+            Op.Grab(a, l, i, each) => {
+                let s = raw.GetI64(fp, I64(l));
+                let k = raw.GetI64(fp, I64(i));
+                let from = raw.GetI64(s, 0);
+                if k >= 0 and k == raw.GetI64(s, 8) - 1 and raw.GetI64(from, -40) == 0 {
+                    raw.PutI64(s, 8, k);
+                    if each == 8 {
+                        raw.PutI64(fp, I64(a), raw.GetI64(raw.At(from, k * 8), 0));
+                    } else {
+                        raw.Copy(raw.At(fp, I64(a)), raw.At(from, k * each), each);
+                    }
+                } else {
+                    let args = Top(code, fp);
+                    raw.PutI64(args, 0, s);
+                    raw.PutI64(args, 8, each);
+                    raw.PutI64(args, 16, k);
+                    if not raw.Try(code.Leaves[1], raw.At(fp, I64(a)), args) {
+                        where_ = pc;
+                        frame = fp;
+                        return Err(raw.Said());
+                    }
+                }
+            },
+            Op.Span(l, i, z) => {
+                let s = raw.GetI64(fp, I64(l));
+                let from = raw.GetI64(fp, I64(i));
+                let to = raw.GetI64(fp, I64(z));
+                if from < 0 or to < from or to > raw.GetI64(s, 8) {
+                    let args = Top(code, fp);
+                    raw.PutI64(args, 0, s);
+                    raw.PutI64(args, 8, 0);
+                    raw.PutI64(args, 16, from);
+                    raw.PutI64(args, 24, to);
+                    if not raw.Try(code.Leaves[2], args, args) {
+                        where_ = pc;
+                        frame = fp;
+                        return Err(raw.Said());
+                    }
+                }
+            },
             Op.Spot(a, l, i, each) => {
                 let s = raw.GetI64(fp, I64(l));
                 let n = raw.GetI64(s, 8);

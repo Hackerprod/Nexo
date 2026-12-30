@@ -145,7 +145,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
             raw.Args(2);
-            match vm.Start(vm.turn.NewWhole(Shared(Value: move p)), None) {
+            match vm.Start(vm.turn.NewWhole(Shared(Value: vm.inline.Inlined(move p))), None) {
                 Ok(_) => {
                     return 0;
                 },

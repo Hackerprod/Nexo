@@ -411,7 +411,7 @@ fn Run(args: view List<String>) -> I64 {
                 }
             }
             raw.Args(n);
-            let whole = vm.turn.NewWhole(Shared(Value: move p));
+            let whole = vm.turn.NewWhole(Shared(Value: vm.inline.Inlined(move p)));
             let live: Option<vm.turn.Hot> = if fixed then None else Some(vm.turn.NewHot(whole, json));
             match live {
                 Some(h) => {
