@@ -1399,7 +1399,7 @@ fn Main() {}
 
 ## NX-E1315: Una extensión sin activar
 
-Un módulo añade ese método a un tipo que no es suyo, y solo vale donde se pide. La ayuda dice la línea que falta, que tiene la forma `use modulo.{extend};`.
+Un módulo añade ese método a un tipo que no es suyo, y solo vale donde se pide. La ayuda dice la línea que falta, que tiene la forma `use extension modulo.Tipo;`.
 
 ## NX-E1316: Esto no se puede calcular al compilar
 

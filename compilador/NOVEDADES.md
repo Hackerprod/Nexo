@@ -6,7 +6,10 @@
   que haría cualquiera: `r.OrErr(42)` ya cabe donde cabía `r.MapErr(…)`.
 - **`http.NewClient()` reutiliza las conexiones**: guarda la de cada equipo y la usa para lo siguiente que se le pida, también cifrada y por partes, con límites
   de cuántas y cuánto tiempo. Nunca repite por su cuenta un `Post`. En la misma máquina, una petición cifrada baja de 1.276 a 47 µs, y una sin cifrar, de 49
-  a 35. `http.Get` y las demás siguen abriendo una cada vez. Está en la guía, en «Servidores web».
+  a 35. `http.Get` y las demás siguen abriendo una cada vez. Está en la guía, en «JSON y red».
+- **`nexo explain NX-E0105` dice qué significa un error**, con un programa que lo da y el mismo arreglado. Están los 83, también con `--json`, y quien ve un
+  error ve cómo preguntarlo. Todos juntos están en `ERRORES.md`.
+- `nexo check` dice ya si `Main` está escrita y no sirve para empezar, y no solo `nexo run` y `nexo build`.
 
 ## 0.10
 

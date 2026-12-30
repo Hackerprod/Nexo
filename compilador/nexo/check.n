@@ -3077,7 +3077,7 @@ fn Renamed(n: view String) -> Option<String> {
             value: "";
         }
     };
-    return if new.IsEmpty() then None else Some("ahora se llama `{new}`; `nexo fmt --migrate programa.n` lo cambia todo de una vez");
+    return if new.IsEmpty() then None else Some("ahora se llama `{new}`");
 }
 
 // ¿Declara este módulo de la biblioteca algo público con ese nombre?

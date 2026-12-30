@@ -8298,10 +8298,10 @@ extend Lower {
             all = JoinLists(all, NumberMethods(c, t));
         }
         if n.Name == "ToArray" and all.Contains("ToList") {
-            return d.With("ahora se llama `ToList`; `nexo fmt --migrate programa.n` lo cambia todo de una vez");
+            return d.With("ahora se llama `ToList`");
         }
         if n.Name == "FromArray" and all.Contains("FromList") {
-            return d.With("ahora se llama `FromList`; `nexo fmt --migrate programa.n` lo cambia todo de una vez");
+            return d.With("ahora se llama `FromList`");
         }
         match diag.Near(n.Name, all) {
             Some(k) => {
