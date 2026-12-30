@@ -5353,12 +5353,15 @@ extend Work {
                 for ref in [true, true, false, false] {
                     edit self.locals.Push(Local(wide[e], ref, None));
                 }
+                // Cada pregunta, en un local suyo: así el salto la aprovecha sin guardarla.
+                let differs = self.locals.Len();
+                edit self.locals.Push(Local(self.locals[cond].Type, false, None));
                 self.code[at] = Inst.Ref(first, words.Beyond(f.A, f.Index, f.First + from));
                 self.code[at + 1] = Inst.Ref(first + 1, words.Beyond(f.B, f.Other, f.Second + from));
                 self.code[at + 2] = Inst.Copy(first + 2, Place(first, []));
                 self.code[at + 3] = Inst.Copy(first + 3, Place(first + 1, []));
-                self.code[at + 4] = Inst.Bin(cond, Bin.Ne, Opnd.Local(first + 2), Opnd.Local(first + 3), wide[e]);
-                self.code[at + 5] = Inst.Br(Opnd.Local(cond), f.Out, if k < f.Count then at + 6 else f.Next);
+                self.code[at + 4] = Inst.Bin(differs, Bin.Ne, Opnd.Local(first + 2), Opnd.Local(first + 3), wide[e]);
+                self.code[at + 5] = Inst.Br(Opnd.Local(differs), f.Out, if k < f.Count then at + 6 else f.Next);
                 at += 6;
             }
             for i in f.At..<last {
