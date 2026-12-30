@@ -144,12 +144,18 @@ fn TestUnTextoSeVuelveAMirarTrasUnCambio() {
             AssertEq(edit p.Line(), "97 1");
             took = time.Ticks() - start;
         }
+        var said = "";
         while true {
             edit p.Send("{turns}");
             let n = edit p.Edit(old, new);
             test.Check(n.Contains("\"applied\""), n);
             match edit p.Early(0) {
                 Some(l) => {
+                    if l == "nota 41" {
+                        // El cambio entró a tiempo, y la respuesta ha llegado antes de preguntar por ella.
+                        said = l;
+                        break;
+                    }
                     AssertEq(l, "nota 1");
                     AssertEq(edit p.Line(), "97 1");
                     let back = edit p.Edit(new, old);
@@ -161,7 +167,9 @@ fn TestUnTextoSeVuelveAMirarTrasUnCambio() {
                 }
             }
         }
-        AssertEq(edit p.Line(), "nota 41");
+        if said.IsEmpty() {
+            AssertEq(edit p.Line(), "nota 41");
+        }
         AssertEq(edit p.Line(), "{97 + 40 * 98} 41");
         Drop(edit p.End());
     }
