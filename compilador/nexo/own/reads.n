@@ -1,0 +1,200 @@
+// Qué parámetros prestados solo mira cada función, por sí misma y por las que llama: quien la llama sabe que lo que le presta sigue igual.
+use package.hot;
+use package.ir.{Arg, Inst, Lane, Local, Opnd, Place, Program, RawOp, TyDef};
+use std.core;
+
+// Una función, y los parámetros que solo mira, a uno por bit.
+pub struct Ask {
+    pub Func: I64;
+    pub Only: U64;
+}
+
+// Las del sistema que solo miran lo que se les presta.
+pub fn Looks(name: view String) -> Bool with no_io {
+    return ["text_byte_at", "text_byte_len", "text_held", "text_slice", "text_word_at"].Contains(name);
+}
+
+pub fn OnlyLooks(asks: view List<Ask>, g: view I64) -> U64 with no_io {
+    for a in asks {
+        if a.Func == g {
+            return a.Only;
+        }
+    }
+    return 0;
+}
+
+// De todas, las que se llaman en este código.
+pub fn AsksOf(all: view List<U64>, code: view List<Inst>) -> List<Ask> with no_io {
+    var out: List<Ask> = [];
+    for x in code {
+        match x {
+            Inst.Call(_, g, _) => {
+                if all[g] != 0 and OnlyLooks(out, g) == 0 {
+                    edit out.Push(Ask(g, all[g]));
+                }
+            },
+            _ => {}
+        }
+    }
+    return out;
+}
+
+pub fn Readers(p: view Program) -> List<U64> with no_io {
+    var out: List<U64> = [];
+    var from: List<List<U64>> = [];
+    for f in p.Funcs {
+        var all = U64(0);
+        for k in 0..<f.Params {
+            if k < 64 and f.Locals[k].IsRef {
+                all = all.BitOr(U64(1).ShiftLeft(k));
+            }
+        }
+        if f.Item >= 0 or f.Result >= 0 or f.Code.IsEmpty() {
+            all = 0;
+        }
+        edit out.Push(all);
+        edit from.Push(if all == 0 then [] else Sources(p, f.Code, f.Locals, all));
+    }
+    // Se supone que sí y se quita hasta que nadie desmiente a nadie.
+    var more = true;
+    while more {
+        more = false;
+        for f in 0..<p.Funcs.Len() {
+            if out[f] == 0 {
+                continue;
+            }
+            var bad = U64(0);
+            for x in p.Funcs[f].Code {
+                bad = bad.BitOr(Touched(p, x, p.Funcs[f].Locals, from[f], out));
+            }
+            let left = out[f].BitAnd(bad.BitNot());
+            if left != out[f] {
+                out[f] = left;
+                more = true;
+            }
+        }
+    }
+    return out;
+}
+
+fn IsView(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Slice(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Desde qué parámetros se puede llegar con cada local.
+fn Sources(p: view Program, code: view List<Inst>, locals: view List<Local>, all: view U64) -> List<U64> {
+    var from: List<U64> = [];
+    for k in 0..<locals.Len() {
+        edit from.Push(if k < 64 then all.BitAnd(U64(1).ShiftLeft(k)) else 0);
+    }
+    var more = true;
+    while more {
+        more = false;
+        for x in code {
+            let new = match x {
+                Inst.Ref(_, q) or Inst.Peek(_, q) or Inst.Slice(_, q, _, _) or Inst.Copy(_, q) => {
+                    value: from[q.Base];
+                },
+                Inst.Store(_, Opnd.Local(l)) => {
+                    value: from[l];
+                },
+                _ => {
+                    value: U64(0);
+                }
+            };
+            let d = x.Dst();
+            if d >= 0 and new != 0 and (locals[d].IsRef or IsView(p, locals[d].Type)) and from[d].BitOr(new) != from[d] {
+                from[d] = from[d].BitOr(new);
+                more = true;
+            }
+        }
+    }
+    return from;
+}
+
+// Los parámetros que `x` cambia, o que pueden acabar donde no se ve.
+fn Touched(p: view Program, x: view Inst, locals: view List<Local>, from: view List<U64>, only: view List<U64>) -> U64 {
+    return match x {
+        Inst.Const(_, _) or Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Slice(_, _, _, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Fault(_) or Inst.Static(_, _) or Inst.Live(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Hash(_, _) or Inst.Veil(_, _) => {
+            value: 0;
+        },
+        Inst.Copy(d, q) => {
+            // Un valor que lleva vistas dentro se las lleva consigo.
+            value: if IsView(p, locals[d].Type) or Bare(p, locals[d].Type) then 0 else from[q.Base];
+        },
+        Inst.Store(q, o) => {
+            let into = if q.Proj.IsEmpty() and not locals[q.Base].IsRef then U64(0) else from[q.Base];
+            value: into.BitOr(match o {
+                Opnd.Local(l) => {
+                    value: if q.Proj.IsEmpty() and not locals[q.Base].IsRef and IsView(p, locals[q.Base].Type) then 0 else from[l];
+                },
+                _ => {
+                    value: 0;
+                }
+            });
+        },
+        Inst.Raw(_, RawOp.Letter, _, _) => {
+            value: 0;
+        },
+        Inst.Call(_, g, args) => {
+            var out = U64(0);
+            for k in 0..<args.Len() {
+                out = out.BitOr(match args[k] {
+                    Arg.Ref(q) => {
+                        value: if k < 64 and only[g].ShiftRight(k).BitAnd(1) == 1 then 0 else from[q.Base];
+                    },
+                    Arg.Val(Opnd.Local(l)) => {
+                        value: from[l];
+                    },
+                    _ => {
+                        value: 0;
+                    }
+                });
+            }
+            value: out;
+        },
+        Inst.CallExt(_, name, _) => {
+            value: if Looks(name) then 0 else Every(x, locals, from);
+        },
+        _ => {
+            value: Every(x, locals, from);
+        }
+    };
+}
+
+fn Every(x: view Inst, locals: view List<Local>, from: view List<U64>) -> U64 {
+    var out = U64(0);
+    for l in hot.Named(x, locals.Len()) {
+        out = out.BitOr(from[l]);
+    }
+    return out;
+}
+
+// Un número, un texto o una lista de números: al copiarlos no queda nada en común.
+fn Bare(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Bool or TyDef.String or TyDef.Unit => {
+            value: true;
+        },
+        TyDef.List(e) => {
+            value: match p.Types[e] {
+                TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Bool or TyDef.String => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        _ => {
+            value: false;
+        }
+    };
+}

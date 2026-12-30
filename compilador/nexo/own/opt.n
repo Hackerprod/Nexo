@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
-use package.own.{cold, fronts, merge, paths, quick, ranges, write};
+use package.own.{cold, fronts, merge, paths, quick, ranges, reads, write};
 use package.vm.inline;
 use std.core;
 use std.math;
@@ -28,6 +28,7 @@ pub fn Better(p: move Program) -> Program with no_io {
     p = inline.Wide(move p);
     let bytes = BytesOf(edit p);
     let slices = SlicesOf(edit p);
+    let looks = reads.Readers(p);
     for f in 0..<p.Funcs.Len() {
         if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() {
             continue;
@@ -58,6 +59,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         if edit w.Unroll(p) {
             edit w.Tidy(p);
         }
+        w.asks = reads.AsksOf(looks, w.code);
         let same = edit w.Views(p, slices);
         let fair = edit w.Numbered(p);
         edit w.Bounds(p, same, fair);
@@ -189,6 +191,8 @@ struct Work {
     blocks: List<Block>;
     of: List<I64>;
     splice: Renumber;
+    // De las funciones a las que llama, cuáles de sus parámetros solo se miran.
+    asks: List<reads.Ask>;
 }
 
 struct Block {
@@ -200,7 +204,7 @@ struct Block {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()));
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), []);
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -2192,7 +2196,7 @@ fn HeadOf(q: view Place) -> Option<Place> {
 }
 
 // ¿Puede cambiar esa instrucción cuántos tiene la lista de `v`, o dónde están? Cambiar un elemento, no.
-fn Grows(x: view Inst, v: view Place, roots: view List<I64>) -> Bool {
+fn Grows(x: view Inst, v: view Place, roots: view List<I64>, asks: view List<reads.Ask>) -> Bool {
     return match x {
         Inst.Const(_, _) or Inst.Copy(_, _) or Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Slice(_, _, _, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) or Inst.Static(_, _) or Inst.Live(_, _) or Inst.Print(_) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Hash(_, _) => {
             value: false;
@@ -2203,8 +2207,17 @@ fn Grows(x: view Inst, v: view Place, roots: view List<I64>) -> Bool {
         Inst.Store(q, _) or Inst.Push(q, _) or Inst.Drop(q) or Inst.Take(_, q) => {
             value: Reached(q, v, roots);
         },
-        Inst.Call(_, _, args) or Inst.CallExt(_, _, args) => {
-            value: Lends(args, v, roots);
+        Inst.Call(_, g, args) => {
+            let only = reads.OnlyLooks(asks, g);
+            for k in 0..<args.Len() {
+                if (k >= 64 or only.ShiftRight(k).BitAnd(1) == 0) and Lends([args[k]], v, roots) {
+                    return true;
+                }
+            }
+            value: false;
+        },
+        Inst.CallExt(_, name, args) => {
+            value: not reads.Looks(name) and Lends(args, v, roots);
         },
         _ => {
             value: true;
@@ -2880,7 +2893,7 @@ extend Work {
             if i < l.head or i > l.end {
                 continue;
             }
-            if x.Dst() == q.Base or Grows(x, q, roots) {
+            if x.Dst() == q.Base or Grows(x, q, roots, self.asks) {
                 return false;
             }
             match x {
@@ -3847,7 +3860,7 @@ extend Work {
                 },
                 _ => {}
             }
-            if x.Dst() == v.Base or Grows(x, v, roots) or self.targets[i] > 0 {
+            if x.Dst() == v.Base or Grows(x, v, roots, self.asks) or self.targets[i] > 0 {
                 return;
             }
             i -= 1;
@@ -3891,7 +3904,7 @@ extend Work {
                     continue;
                 }
                 if i >= l.head and i <= l.end {
-                    fits = self.code[i].Dst() != v.Base and not Grows(self.code[i], v, roots);
+                    fits = self.code[i].Dst() != v.Base and not Grows(self.code[i], v, roots, self.asks);
                 } else {
                     // Quien se la queda la puede cambiar desde donde lo llamen.
                     fits = match self.code[i] {
@@ -4037,12 +4050,37 @@ extend Work {
                 }
             }
         }
+        var letters: List<Extra> = [];
+        var kind = 0;
         var signs: List<I64> = core.FillList(-1, n);
         for i in 0..<self.code.Len() {
             if here[i] == 0 or not self.live[i] {
                 continue;
             }
-            let q = PlaceIn(self.code[i]);
+            // Mirar un byte de un texto es como mirar un elemento, pero fuera no falla.
+            let letter = match self.code[i] {
+                Inst.Raw(_, RawOp.Letter, _, args) => {
+                    value: match args[0] {
+                        Opnd.Local(v) => {
+                            value: match args[1] {
+                                Opnd.Local(l) => {
+                                    value: if self.plain[l] then Place(v, [Proj.Index(Opnd.Local(l))]) else At(0);
+                                },
+                                _ => {
+                                    value: At(0);
+                                }
+                            };
+                        },
+                        _ => {
+                            value: At(0);
+                        }
+                    };
+                },
+                _ => {
+                    value: At(0);
+                }
+            };
+            let q = if letter.Proj.IsEmpty() then PlaceIn(self.code[i]) else letter;
             if q.Proj.IsEmpty() {
                 continue;
             }
@@ -4085,6 +4123,13 @@ extend Work {
             }
             if good {
                 let new = Unchecked(q, l);
+                if not letter.Proj.IsEmpty() {
+                    let byte = TypeAt(p, self.locals, new);
+                    edit letters.Push(Extra(i, [Inst.Copy(self.locals.Len() + letters.Len(), new)]));
+                    self.code[i] = Inst.Trunc(self.code[i].Dst(), Opnd.Local(self.locals.Len() + letters.Len() - 1), byte);
+                    kind = byte;
+                    continue;
+                }
                 self.code[i] = match self.code[i] {
                     Inst.Copy(d, _) => {
                         value: Inst.Copy(d, new);
@@ -4097,6 +4142,12 @@ extend Work {
                     }
                 };
             }
+        }
+        if not letters.IsEmpty() {
+            for _ in letters {
+                edit self.locals.Push(Local(kind, false, None));
+            }
+            edit self.Insert(move letters, -1);
         }
     }
     // Qué es lo que hay a la derecha de «menor que»: lo que mide una vista, que nunca cambia, u otro local.

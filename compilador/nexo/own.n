@@ -17,4 +17,5 @@ mod merge;
 mod paths;
 mod quick;
 mod ranges;
+mod reads;
 pub mod pe;
