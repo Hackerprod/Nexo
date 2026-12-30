@@ -279,7 +279,15 @@ fn Lend(p: edit Program, b: view Basics, f: view I64, c: view Copy, given: move 
                 places[l] = Some(At(l + by));
             }
         }
-        let d = x.Dst();
+        // `Store` ya escribe a través de la referencia.
+        let d = match x {
+            Inst.Store(_, _) => {
+                value: -1;
+            },
+            _ => {
+                value: x.Dst();
+            }
+        };
         let apart = d >= 0 and lent[d];
         if apart {
             names[d] = edit w.New(g.Locals[d].Type, false);

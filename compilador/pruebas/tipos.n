@@ -16,7 +16,7 @@ fn TestLosGuiones() {
 // Seis cambios seguidos, cada uno sobre lo que dejó el anterior, sin parar de hacer cosas.
 @test(timeout: 600)
 fn TestMuchasVersiones() {
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         for name in ["vueltas hilos", "vueltas solo"] {
             vueltas.Turns("{test.TempDir()}/{engine}-{name.Replace(" ", "-")}", ayuda.TextOf("recarga_programas", name), engine, 6);
         }
@@ -43,7 +43,7 @@ fn Names(kinds: view String, value: view String) -> String {
 // mezcla con la que se pide para ellos. Las líneas no paran de llegar en todos los cambios, y no se pierde ni se estropea ninguna.
 @test(timeout: 300)
 fn TestLleganLineasMientrasCambianLosValores() {
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         var p = en_marcha.Start("{test.TempDir()}/{engine}", Names("struct U {{ n: String; k: I64; }}", "i"), engine);
         Drop(edit p.Ask("0"));
         var sent = 1;
@@ -436,7 +436,7 @@ fn FirstTypes(d: edit Dice) -> List<List<Field>> {
 fn TestLosTiposAlAzarSonComoEmpezarDeNuevo() {
     let seed = ayuda.Number("NEXO_SEMILLA", 1);
     var done = 0;
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         var d = Dice(U64(seed).WrappingMul(11400714819323198485).BitOr(1));
         for round in 0..<6 {
             var types = FirstTypes(edit d);

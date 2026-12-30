@@ -505,6 +505,64 @@ edit seen.Push(line); Other();
 >>> oye hola …
 >>> fin
 >>> oye fin …
+=== funciones sin compilador de C
+>>> solo propio
+>>> programa
+use std.console;
+use std.fs;
+use std.math;
+use std.task;
+const greeting: String = comptime "hola";
+const steps: List<I64> = comptime [1, 2, 3];
+struct Point { x: I64; y: I64; }
+fn Step(n: view I64) -> I64 with no_io, no_block, no_suspend, no_alloc { return n + 1; }
+fn Main() {
+    var n = 0;
+    var seen: List<String> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                n = Step(n);
+                edit seen.Push(line);
+                Print("{greeting} {n} {seen.Len()} {steps[0]}");
+            }
+            _ => { break; }
+        }
+    }
+    Print("fin {n} {seen.Len()}");
+}
+>>> archivo dato.txt
+leído
+>>> di a
+>>> oye hola 1 1 1
+>>> cambia
+n = Step(n);
+>>> por
+n = Step(n); match fs.ReadText("dato.txt") { Ok(t) => { Print("{t.Trim()} {math.Sqrt(2.25)} {line.ToUpper()}"); }, Err(e) => { Print("error {e}"); } }
+>>> aviso applied
+>>> sigue
+>>> di ñu
+>>> oye leído 1.5 ÑU
+>>> oye hola …
+>>> cambia
+n + 1;
+>>> por
+n + 1; }
+async fn Wait() { await task.Sleep(1); }
+fn Other() { task.Run(Wait());
+>>> aviso applied
+>>> cambia
+edit seen.Push(line);
+>>> por
+edit seen.Push(line); Other();
+>>> aviso applied
+>>> sigue
+>>> oye hola …
+>>> di b
+>>> oye leído 1.5 B
+>>> oye hola …
+>>> fin
+>>> oye fin …
 === libreria
 >>> programa
 use std.console;

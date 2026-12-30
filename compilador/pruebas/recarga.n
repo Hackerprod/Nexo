@@ -25,14 +25,14 @@ fn TestLosGuiones() {
 
 // H1: el cuerpo de una función que no está en marcha, con el estado como estaba.
 fn TestUnCuerpoCambiaYElEstadoSigue() {
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("contador"), engine);
         AssertEq(edit p.Ask("a"), "hola 1 1 1");
         // Ni siquiera acaba la vuelta: la siguiente llamada ya es a la nueva.
         let n = edit p.Edit("n + 1;", "n + 100;");
         test.Check(n.Contains("\"applied\"") and n.Contains("\"functions\":[\"Step\"]"), n);
         // En un ejecutable, `Step` solo calcula y va dentro de la vuelta: cambia con ella.
-        AssertEq(edit p.Ask("a"), if engine == "exe" then "hola 2 2 1" else "hola 101 2 1");
+        AssertEq(edit p.Ask("a"), if engine != "run" then "hola 2 2 1" else "hola 101 2 1");
         let now = Number(edit p.Ask("a"), 1);
         AssertEq(Number(edit p.Ask("a"), 1) - now, 100);
         let last = edit p.End();
@@ -42,7 +42,7 @@ fn TestUnCuerpoCambiaYElEstadoSigue() {
 
 // Quien guarda vacía el archivo y luego lo escribe. Si tarda entre lo uno y lo otro, no es un programa con errores.
 fn TestGuardarDespacioEsUnSoloCambio() {
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         let dir = "{test.TempDir()}/{engine}";
         var p = en_marcha.Start(dir, Program("contador"), engine);
         Drop(edit p.Ask("a"));
@@ -58,7 +58,7 @@ fn TestGuardarDespacioEsUnSoloCambio() {
 // Varios hilos con tareas que no acaban, mientras el código cambia muchas veces: cada una sigue en la función nueva con lo que llevaba.
 @test(timeout: 300)
 fn TestLasTareasSinFinTomanCadaCambio() {
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("servidor"), engine);
         Drop(edit p.Ask("x"));
         var turns = 0;
@@ -90,7 +90,7 @@ fn TestLasTareasSinFinTomanCadaCambio() {
 // Un `Mutex` que se disputan varios hilos todo el tiempo: el cambio llega también mientras se espera a que lo suelte otro.
 @test(timeout: 300)
 fn TestUnCerrojoDisputadoTomaElCambio() {
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("disputa"), engine);
         Drop(edit p.Ask("x"));
         for n in 0..<(if engine == "exe" then 5 else 60) {
@@ -132,7 +132,7 @@ fn TestSinRecargaNadaCambia() {
 fn TestUnTextoSeVuelveAMirarTrasUnCambio() {
     let old = "Print(\"nota {{s.ByteLen()}}\");";
     let new = "edit s.Append(\"{"b".Repeat(40)}\"); {old}";
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("texto"), engine);
         // Cuántas vueltas duran más que preparar el cambio depende de la máquina: si contesta antes de que entre, se deshace y se repite con más.
         var turns = 20000;
@@ -214,7 +214,7 @@ fn Random(d: edit Dice, frame: view String, pool: view List<String>) -> String {
 fn TestTrasCambiosAlAzarEsComoEmpezarDeNuevo() {
     let frame = Program("azar");
     let pool = Program("azar trozos").Trim().Split("\n");
-    for engine in en_marcha.Engines {
+    for engine in en_marcha.Engines() {
         var d = Dice(U64(ayuda.Number("NEXO_SEMILLA", 0)).WrappingMul(2685821657736338717).BitXor(11400714819323198485));
         let dir = "{test.TempDir()}/{engine}";
         var p = en_marcha.Start(dir, Random(edit d, frame, pool), engine);

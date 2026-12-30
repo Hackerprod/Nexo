@@ -3,7 +3,7 @@
 // Un guion (`textos/recarga.txt`, `textos/tipos.txt`) es un programa y lo que se hace con él. Cada paso empieza en `>>> `:
 //
 //   programa | archivo RUTA   lo que sigue, hasta el paso siguiente, es el programa u otro archivo de su carpeta
-//   solo MOTOR                `run` o `exe`: con el otro no va
+//   solo MOTOR                `run`, `exe` o `propio`: con los demás no va
 //   di LÍNEA                  se le manda
 //   oye LÍNEA                 lo siguiente que escribe; `…` vale por lo que sea
 //   sigue                     se le manda una línea y contesta cualquier cosa: la vuelta del bucle en que estaba acaba con lo de antes
@@ -22,7 +22,10 @@ use std.task;
 use std.test;
 use std.time;
 
-pub const Engines: List<String> = comptime ["run", "exe"];
+// `exe` se hace con el compilador de C, y `propio`, donde lo hay, sin él.
+pub fn Engines() -> List<String> with unrestricted {
+    return if ayuda.HasOwn() then ["run", "exe", "propio"] else ["run", "exe"];
+}
 
 pub struct Live {
     child: process.Process;
@@ -59,7 +62,7 @@ pub fn Command(dir: view String, engine: view String, more: view List<String> = 
         Set(edit c, dir, more);
         return c;
     }
-    var o = ayuda.Order(if env.Get("NEXO_UNIT").IsSome() then ["build", "p.n", "-o", "p.exe", "--debug"] else ["build", "p.n", "-o", "p.exe"]);
+    var o = ayuda.Order(if engine == "propio" or env.Get("NEXO_UNIT").IsSome() then ["build", "p.n", "-o", "p.exe", "--debug"] else ["build", "p.n", "-o", "p.exe"]);
     Set(edit o, dir, more);
     let r = ayuda.Ran(o);
     test.Check(r.Code == 0, "{r}");
@@ -378,16 +381,17 @@ pub fn Played(name: view String, script: view String, engine: view String, tmp: 
     return if rest.IsEmpty() then "" else "{name} con {engine}: escribe además {rest}";
 }
 
-// Todos los guiones de un archivo, con los dos motores. Con `NEXO_GUION`, solo los que lleven eso en el nombre.
+// Todos los guiones de un archivo, con todos los motores. Con `NEXO_GUION`, solo los que lleven eso en el nombre.
 pub fn Play(group: view String) with unrestricted {
     let only = env.Get("NEXO_GUION").Or("");
     let all = ayuda.Cases(group).Filter(fn [view only](c: view) {
         return c.Name.Contains(only);
     });
     let tmp = test.TempDir();
-    let count = all.Len() * 2;
-    let wrong = ayuda.Wrong(count, fn [copy all, copy tmp](k: view I64) -> String {
-        return Played(all[k / 2].Name, all[k / 2].Text, Engines[k % 2], tmp);
+    let engines = Engines();
+    let count = all.Len() * engines.Len();
+    let wrong = ayuda.Wrong(count, fn [copy all, copy engines, copy tmp](k: view I64) -> String {
+        return Played(all[k / engines.Len()].Name, all[k / engines.Len()].Text, engines[k % engines.Len()], tmp);
     });
     ayuda.NoneWrong(wrong, count);
 }
