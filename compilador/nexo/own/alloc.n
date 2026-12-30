@@ -324,8 +324,9 @@ pub struct Friend {
     pub Gain: I64;
 }
 
-// Un local que solo tiene registro mientras dura un bucle, donde nadie lo cambia: se lee al entrar, y su sitio sigue valiendo.
+// Un local que solo tiene registro mientras dura un bucle: se lee al entrar y, si dentro cambia, se guarda al salir.
 pub struct Spot {
+    pub Changes: Bool;
     pub Local: I64;
     pub From: I64;
     pub To: I64;
@@ -480,15 +481,15 @@ fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Stay>, har
             }
         }
         let regs = if kinds[l] == 3 then 2 else 1;
-        let calls = soft[r.To + 1] - soft[r.From];
-        if fills or gain <= (calls + often[r.From] / 8) * regs {
+        let calls = (soft[r.To + 1] - soft[r.From]) * (if fills then 2 else 1);
+        if gain <= (calls + often[r.From] / (if fills then 4 else 8)) * regs {
             continue;
         }
         let stay = [Stay(r.From * 2, r.To * 2 + 2)];
         let need = Need(stay, hard[r.To + 1] > hard[r.From], calls);
         var one = Given(core.FillList(-1, l + 1), core.FillList(-1, l + 1), []);
         if Place([l], need, gain * 4, kinds, free, kept, others, edit stays, edit one) {
-            edit out.Spots.Push(Spot(l, r.From, r.To, one.First[l], one.Second[l]));
+            edit out.Spots.Push(Spot(fills, l, r.From, r.To, one.First[l], one.Second[l]));
             done = r.To;
         }
     }

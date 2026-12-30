@@ -65,6 +65,7 @@ struct Blank {
     to: I64;
 }
 
+@derive(PartialEq)
 struct Save {
     reg: I64;
     float: Bool;
@@ -80,9 +81,18 @@ struct Spot {
     local: I64;
     from: I64;
     to: I64;
+    // Cambia dentro: al salir hay que guardarlo.
+    changes: Bool;
     home: Home;
     slot: Home;
     reads: List<Save>;
+}
+
+// Una salida de un bucle que antes tiene que guardar algo: por dónde se llega, qué y a dónde se sigue.
+struct Exit {
+    label: I64;
+    saves: List<Save>;
+    to: I64;
 }
 
 struct Asked {
@@ -182,6 +192,7 @@ pub struct Gen {
     turns: List<Bool>;
     doors: List<I64>;
     rounds: List<alloc.Stay>;
+    exits: List<Exit>;
     keeps: List<Save>;
     tails: List<Tail>;
     pc: I64;
@@ -491,7 +502,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1419,6 +1430,21 @@ fn HomeIn(kind: view I64, one: view I64, two: view I64) -> Home {
     return if one < 0 then Home.None else if kind == 1 then Home.Gpr(one) else if kind == 2 then Home.Xmm(one) else if kind == 3 then Home.Pair(one, two) else Home.None;
 }
 
+// ¿No se sigue nunca desde esa instrucción por la siguiente, que es `next`?
+fn Ends(x: view Inst, next: view I64) -> Bool {
+    return match x {
+        Inst.Jump(_) or Inst.Br(_, _, _) => {
+            value: not Jumps(x).Contains(next);
+        },
+        Inst.Ret(_) or Inst.Fault(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
 fn IsNone(h: view Home) -> Bool {
     return match h {
         Home.None => {
@@ -1524,12 +1550,18 @@ extend Gen {
                 continue;
             }
             if i < self.turns.Len() and self.turns[i] {
+                if i > 0 and live[i - 1] and not Ends(p.Funcs[f].Code[i - 1], i) {
+                    self.pc = i - 1;
+                    for x in self.Leaving(i) {
+                        edit self.Keeps(x);
+                    }
+                }
                 edit self.Stand(i);
                 if self.doors[i] >= 0 {
                     edit self.a.Here(self.doors[i]);
                     var reads: List<Save> = [];
                     for s in self.spots {
-                        if s.from == i {
+                        if s.from == i and self.needs[s.local].Meets(i * 2, i * 2) {
                             edit reads.Append(s.reads);
                         }
                     }
@@ -1559,6 +1591,14 @@ extend Gen {
                     edit self.Watched(p, p.Funcs[f].Code[i]);
                 }
             }
+        }
+        let exits = self.exits;
+        for x in exits {
+            edit self.a.Here(x.label);
+            for s in x.saves {
+                edit self.Keeps(s);
+            }
+            edit self.a.Jump(x.to);
         }
         var k = 0;
         while k < self.tails.Len() {
@@ -1741,7 +1781,7 @@ extend Gen {
             edit self.homes.Push(HomeIn(kinds[l], there, given.Second[l]));
         }
         for s in given.Spots {
-            edit self.spots.Push(Spot(s.Local, s.From, s.To, HomeIn(kinds[s.Local], s.First, s.Second), Home.None, []));
+            edit self.spots.Push(Spot(s.Local, s.From, s.To, s.Changes, HomeIn(kinds[s.Local], s.First, s.Second), Home.None, []));
         }
         for l in 0..<n {
             if IsNone(self.homes[l]) and (l < p.Funcs[f].Params or kinds[l] == 0 or not self.needs[l].Stays.IsEmpty()) {
@@ -1863,16 +1903,18 @@ extend Gen {
             }
         }
         for s in out {
-            if s.still {
-                continue;
-            }
-            if s.float {
-                edit self.a.StoreF(true, Near(asm.Rbp, s.at), s.reg);
-            } else {
-                edit self.a.Store(8, Near(asm.Rbp, s.at), s.reg);
+            if not s.still {
+                edit self.Keeps(s);
             }
         }
         return out;
+    }
+    fn Keeps(self: edit, s: view Save) {
+        if s.float {
+            edit self.a.StoreF(s.size == 8, Near(asm.Rbp, s.at), s.reg);
+        } else {
+            edit self.a.Store(s.size, Near(asm.Rbp, s.at), s.reg);
+        }
     }
     // Lo que sigue haciendo falta después de la llamada de aquí.
     fn Across(self: edit, d: view I64) -> List<Save> {
@@ -1917,6 +1959,7 @@ extend Gen {
         self.turns = [];
         self.doors = [];
         self.rounds = [];
+        self.exits = [];
         if self.spots.IsEmpty() {
             return;
         }
@@ -1956,15 +1999,16 @@ extend Gen {
             };
             let t = p.Funcs[f].Locals[s.local];
             let size = if t.IsRef then 8 else self.shapes.All[t.Type].Size;
+            let still = not s.changes;
             s.reads = match s.home {
                 Home.Pair(a, b) => {
-                    value: [Save(a, false, at, 8, false, true), Save(b, false, at + 8, 8, false, true)];
+                    value: [Save(a, false, at, 8, false, still), Save(b, false, at + 8, 8, false, still)];
                 },
                 Home.Xmm(r) => {
-                    value: [Save(r, true, at, size, false, true)];
+                    value: [Save(r, true, at, size, false, still)];
                 },
                 Home.Gpr(r) => {
-                    value: [Save(r, false, at, size, not t.IsRef and IsSigned(p, t.Type), true)];
+                    value: [Save(r, false, at, size, not t.IsRef and IsSigned(p, t.Type), still)];
                 },
                 _ => {
                     value: [];
@@ -1972,16 +2016,38 @@ extend Gen {
             };
         }
     }
-    // Por dónde se va a `to` desde aquí: a un bucle, si se viene de fuera, por la puerta.
-    fn Way(self: view, to: view I64) -> I64 {
+    // Por dónde se va a `to` desde aquí: a un bucle, si se viene de fuera, por la puerta; al salir de uno, guardando antes lo que haya cambiado.
+    fn Way(self: edit, to: view I64) -> I64 {
+        var way = self.labels[to];
         if to < self.doors.Len() and self.doors[to] >= 0 {
             for r in self.rounds {
                 if r.From == to and (self.pc < r.From or self.pc > r.To) {
-                    return self.doors[to];
+                    way = self.doors[to];
                 }
             }
         }
-        return self.labels[to];
+        let saves = self.Leaving(to);
+        if saves.IsEmpty() {
+            return way;
+        }
+        for x in self.exits {
+            if x.to == way and x.saves == saves {
+                return x.label;
+            }
+        }
+        let l = edit self.a.Label();
+        edit self.exits.Push(Exit(l, saves, way));
+        return l;
+    }
+    // Lo que hay que guardar para ir de aquí a `to`.
+    fn Leaving(self: view, to: view I64) -> List<Save> {
+        var out: List<Save> = [];
+        for s in self.spots {
+            if s.changes and self.pc >= s.from and self.pc <= s.to and (to < s.from or to > s.to) and self.needs[s.local].Meets(to * 2, to * 2) {
+                edit out.Append(s.reads);
+            }
+        }
+        return out;
     }
 
     // Los parámetros, a su sitio.
@@ -2610,7 +2676,8 @@ extend Gen {
     }
     fn Go(self: edit, to: view I64) {
         if to != self.pc + 1 {
-            edit self.a.Jump(self.Way(to));
+            let way = edit self.Way(to);
+            edit self.a.Jump(way);
         }
     }
     fn Branch(self: edit, p: view Program, o: view Opnd, yes: view I64, no: view I64) {
@@ -2630,21 +2697,25 @@ extend Gen {
         }
         if how == 16 {
             // Iguales, y ninguno es «no es un número».
-            edit self.a.JumpIf(asm.NotSame, self.Way(no));
-            edit self.a.JumpIf(asm.Odd, self.Way(no));
+            let way = edit self.Way(no);
+            edit self.a.JumpIf(asm.NotSame, way);
+            edit self.a.JumpIf(asm.Odd, way);
             edit self.Go(yes);
             return;
         }
         if how == 17 {
-            edit self.a.JumpIf(asm.NotSame, self.Way(yes));
-            edit self.a.JumpIf(asm.Odd, self.Way(yes));
+            let way = edit self.Way(yes);
+            edit self.a.JumpIf(asm.NotSame, way);
+            edit self.a.JumpIf(asm.Odd, way);
             edit self.Go(no);
             return;
         }
         if yes == self.pc + 1 {
-            edit self.a.JumpIf(Not(how), self.Way(no));
+            let way = edit self.Way(no);
+            edit self.a.JumpIf(Not(how), way);
         } else {
-            edit self.a.JumpIf(how, self.Way(yes));
+            let way = edit self.Way(yes);
+            edit self.a.JumpIf(how, way);
             edit self.Go(no);
         }
     }
