@@ -108,7 +108,8 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
                 let plan = loops.Checked(p, p.Funcs[f], c);
                 match plan {
                     Some(x) => {
-                        if not x.Needs.IsEmpty() or not x.Lists.IsEmpty() or not x.Grown.IsEmpty() {
+                        let bare = x.Needs.IsEmpty() and x.Lists.IsEmpty() and x.Grown.IsEmpty();
+                        if not bare or Saves(code, k, c.Latch) {
                             plans[k] = plan;
                             counts[k] = Some(c);
                             any = true;
@@ -151,7 +152,10 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
                             },
                             None => {}
                         }
-                        edit w.Copy(edit p, f, c, plan, doors, facts);
+                        // Sin nada que comprobar, el de siempre ya es el rápido.
+                        if not (plan.Needs.IsEmpty() and plan.Lists.IsEmpty() and plan.Grown.IsEmpty()) {
+                            edit w.Copy(edit p, f, c, plan, doors, facts);
+                        }
                     },
                     None => {}
                 }
@@ -241,6 +245,21 @@ fn Again(w: view Weave) -> Bool {
         }
     }
     return true;
+}
+
+// ¿Escribe algún elemento de una lista entre esas dos?
+fn Saves(code: view List<Inst>, from: view I64, to: view I64) -> Bool {
+    for k in from..<to {
+        match code[k] {
+            Inst.Store(q, _) => {
+                if not q.Proj.IsEmpty() {
+                    return true;
+                }
+            },
+            _ => {}
+        }
+    }
+    return false;
 }
 
 fn IsLatch(c: view Option<Counted>, k: view I64) -> Bool {

@@ -741,6 +741,14 @@ extend Work {
                         },
                         None => {}
                     }
+                    match x {
+                        Inst.Store(q, Opnd.Local(l)) => {
+                            if l == d and q.Proj.IsEmpty() and self.plain[q.Base] {
+                                edit uses.Push(j);
+                            }
+                        },
+                        _ => {}
+                    }
                 }
                 j += 1;
             }
@@ -748,6 +756,18 @@ extend Work {
                 continue;
             }
             for k in uses {
+                let read = match self.code[k] {
+                    Inst.Store(q, Opnd.Local(l)) => {
+                        value: if l == d then q.Base else -1;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                if read >= 0 {
+                    self.code[k] = Inst.Copy(read, from);
+                    continue;
+                }
                 match steps.PlaceIn(self.code[k]) {
                     Some(q) => {
                         var proj = from.Proj;
