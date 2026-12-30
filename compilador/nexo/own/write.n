@@ -3122,8 +3122,30 @@ extend Gen {
             None => {}
         }
         if how < 0 {
-            let r = edit self.Int(p, o, accumulator);
-            edit self.a.Test(4, r, r);
+            let at: Option<Mem> = match o {
+                Opnd.Local(l) => {
+                    value: if self.a.Arm or p.Funcs[self.f].Locals[l].IsRef or self.shapes.All[p.Funcs[self.f].Locals[l].Type].Size != 1 then None else (match self.HomeOf(l) {
+                        Home.Slot(m) => {
+                            value: Some(m);
+                        },
+                        _ => {
+                            value: None;
+                        }
+                    });
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            match at {
+                Some(m) => {
+                    edit self.a.AluK(asm.Cmp, 1, Rm.At(m), 0);
+                },
+                None => {
+                    let r = edit self.Int(p, o, accumulator);
+                    edit self.a.Test(4, r, r);
+                }
+            }
             how = asm.NotSame;
         }
         if how == 16 {
