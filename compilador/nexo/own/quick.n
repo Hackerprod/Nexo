@@ -6,7 +6,7 @@ use package.cgen.flow;
 use package.cgen.loops;
 use package.cgen.loops.{Counted, Key, Line, Need, Plan, Step};
 use package.hot;
-use package.ir.{Bin, Func, Inst, IntKind, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.ir.{At, Bin, Func, Inst, IntKind, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
 use package.own.lanes;
 use package.own.lanes.{Row, Weave};
 use std.core;
@@ -216,6 +216,31 @@ fn Rounds(w: view Weave, fixed: view I64) -> I64 {
     }
     let free = 14 - fixed - 4;
     return if saves * 4 <= free then 4 else if saves * 2 <= free then 2 else 1;
+}
+
+// ¿Se puede repetir desde el principio? Sí, si no lee nada de lo que escribe.
+fn Again(w: view Weave) -> Bool {
+    for r in w.Rows {
+        match r {
+            Row.Load(_, q) => {
+                if w.Written.Contains(q.Base) {
+                    return false;
+                }
+            },
+            Row.Plain(x) => {
+                match x {
+                    Inst.Copy(_, q) => {
+                        if w.Written.Contains(q.Base) {
+                            return false;
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+    }
+    return true;
 }
 
 fn IsLatch(c: view Option<Counted>, k: view I64) -> Bool {
@@ -675,6 +700,16 @@ extend Writer {
         }
         let loom = Loom(t, steady, kinds, bias, masks, most);
         let i = Opnd.Local(c.I);
+        // Si no se lee nada de lo que se escribe, repetir el bucle da lo mismo: basta con mirar al final si alguna vuelta se salió, y entonces lo hace todo el
+        // bucle de siempre, desde donde se empezó.
+        let late = not kinds.IsEmpty() and Again(w);
+        let from = edit self.New(self.whole);
+        let end = edit self.Label();
+        var all = -1;
+        if late {
+            edit self.Add(Inst.Store(At(from), i));
+            all = edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(Num(false, 0)))]);
+        }
         // Primero de muchos en muchos, si caben en los registros, y luego los que queden.
         let many = Rounds(w, steady.Len() + masks.Len());
         for rounds in [many, 1] {
@@ -683,7 +718,7 @@ extend Writer {
             }
             let step = w.Count * rounds;
             let last = edit self.Made(Bin.WrapSub, c.End, Whole(step - 1));
-            let out = if rounds > 1 then edit self.Label() else self.slow;
+            let out = if rounds > 1 then edit self.Label() else if late then end else self.slow;
             if rounds > 1 {
                 self.past = out;
             }
@@ -704,10 +739,18 @@ extend Writer {
                     at = edit self.New(self.whole);
                     edit self.Add(Inst.Bin(at, Bin.WrapAdd, i, Whole(w.Count * k), self.whole));
                 }
+                let before = saves.Len();
                 let bits = edit self.Round(c, w, loom, at, edit saves);
+                if late {
+                    while saves.Len() > before {
+                        edit self.Add((edit saves.RemoveAt(before)).Or(Inst.Jump(0)));
+                    }
+                }
                 total = if total < 0 then bits else if bits < 0 then total else edit self.All(t, Lane.Or, [Opnd.Local(total), Opnd.Local(bits)]);
             }
-            if total >= 0 {
+            if late {
+                edit self.Add(Inst.Raw(all, RawOp.Lanes(Lane.Or), None, [Opnd.Local(all), Opnd.Local(total)]));
+            } else if total >= 0 {
                 edit self.Sees(RawOp.Lanes(Lane.Clear), [Opnd.Local(total), Opnd.Local(masks[most])]);
             }
             for x in saves {
@@ -720,6 +763,16 @@ extend Writer {
             if many == 1 {
                 break;
             }
+        }
+        if late {
+            edit self.Here(end);
+            let ok = edit self.New(self.truth);
+            edit self.Add(Inst.Raw(ok, RawOp.Lanes(Lane.Clear), None, [Opnd.Local(all), Opnd.Local(masks[most])]));
+            let back = edit self.Label();
+            edit self.Add(Inst.Br(Opnd.Local(ok), self.slow, back));
+            edit self.Here(back);
+            edit self.Add(Inst.Store(At(c.I), Opnd.Local(from)));
+            edit self.Add(Inst.Jump(self.slow));
         }
     }
     // Lo que hace una de esas vueltas, con el contador en `i`, sin escribir nada todavía. Da lo que hay que mirar, todo junto, o -1.
