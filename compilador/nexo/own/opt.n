@@ -18,7 +18,7 @@ pub fn Better(p: move Program) -> Program with no_io {
             continue;
         }
         var w = NewWork(p.Funcs[f]);
-        for _ in 0..<4 {
+        for _ in 0..<6 {
             if not (edit w.Split(p)) {
                 break;
             }
@@ -813,23 +813,32 @@ extend Work {
                 _ => {}
             }
         }
-        var more = true;
+        // Los que se pasan unos a otros van juntos: o se reparten todos o ninguno, y cuenta lo que ganan entre todos.
+        var group: List<I64> = [];
+        for l in 0..<n {
+            edit group.Push(l);
+        }
+        var more = not pairs.IsEmpty();
         while more {
             more = false;
             for x in pairs {
-                if can[x.from] != can[x.to] or can[x.from] and gain[x.from] + gain[x.to] <= 0 {
-                    can[x.from] = false;
-                    can[x.to] = false;
+                let least = if group[x.from] < group[x.to] then group[x.from] else group[x.to];
+                if group[x.from] != group[x.to] {
+                    group[x.from] = least;
+                    group[x.to] = least;
                     more = true;
                 }
             }
         }
-        for x in pairs {
-            // Van juntos: con que uno compense, los dos.
-            if can[x.from] {
-                gain[x.from] = 1;
-                gain[x.to] = 1;
+        for l in 0..<n {
+            if group[l] != l {
+                gain[group[l]] += gain[l];
+                can[group[l]] = can[group[l]] and can[l];
             }
+        }
+        for l in 0..<n {
+            gain[l] = gain[group[l]];
+            can[l] = can[group[l]];
         }
         var shares: List<Option<Share>> = [];
         var any = false;
