@@ -1441,12 +1441,22 @@ extend Gen {
         if not self.framed {
             edit self.Still0();
         }
+        var past = 0;
         for i in 0..<p.Funcs[f].Code.Len() {
+            if i < past {
+                continue;
+            }
             if self.labels[i] >= 0 {
                 edit self.a.Here(self.labels[i]);
             }
             if live[i] {
                 self.pc = i;
+                if self.guide.IsEmpty() and not self.framed {
+                    past = edit self.Chosen(p, f, live, i);
+                    if past > i {
+                        continue;
+                    }
+                }
                 if self.guide.IsEmpty() {
                     edit self.Inst(p, p.Funcs[f].Code[i]);
                 } else {
@@ -2381,6 +2391,59 @@ extend Gen {
         } else {
             edit self.a.JumpIf(how, self.labels[yes]);
             edit self.Go(no);
+        }
+    }
+    // `if` que solo elige entre dos números que ya están: sin saltar, porque cuál toca no siempre se puede adivinar. Da por dónde se sigue, o 0.
+    fn Chosen(self: edit, p: view Program, f: view I64, live: view List<Bool>, i: view I64) -> I64 {
+        let c = match cgen.flow.ChoiceAt(p, p.Funcs[f], live, self.targets, i) {
+            Some(c) => {
+                value: c;
+            },
+            None => {
+                match cgen.flow.MaybeAt(p, p.Funcs[f], self.targets, i) {
+                    Some(c) => {
+                        value: c;
+                    },
+                    None => {
+                        return 0;
+                    }
+                }
+            }
+        };
+        if IsFloat(p, p.Funcs[f].Locals[c.Dst].Type) or self.fused >= 16 or Whole(c.If).IsSome() {
+            return 0;
+        }
+        var how = self.fused;
+        self.fused = -1;
+        if how < 0 {
+            let r = edit self.Int(p, c.If, accumulator);
+            edit self.a.Test(4, r, r);
+            how = asm.NotSame;
+        }
+        // Desde aquí, nada que cambie los avisos de la comparación.
+        let yes = edit self.Quiet(p, c.Yes, third);
+        let no = edit self.Quiet(p, c.No, accumulator);
+        let to = self.To(c.Dst);
+        if to == no {
+            edit self.a.MoveIf(how, to, yes);
+        } else if to == yes {
+            edit self.a.MoveIf(Not(how), to, no);
+        } else {
+            edit self.a.Move(to, no);
+            edit self.a.MoveIf(how, to, yes);
+        }
+        edit self.Keep(p, c.Dst, to);
+        return c.End;
+    }
+    fn Quiet(self: edit, p: view Program, o: view Opnd, scratch: view I64) -> I64 {
+        match Whole(o) {
+            Some(n) => {
+                edit self.a.SetK(scratch, n);
+                return scratch;
+            },
+            None => {
+                return edit self.Int(p, o, scratch);
+            }
         }
     }
     // ¿La siguiente es el salto que mira `d`, y nadie más lo mira?

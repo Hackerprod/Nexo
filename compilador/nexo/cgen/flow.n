@@ -385,6 +385,32 @@ pub fn ChoiceAt(p: view Program, f: view Func, live: view List<Bool>, targets: v
     return None;
 }
 
+// `if c { d = x; }`, con `x` ya hecho: es elegir entre `x` y lo que ya había.
+pub fn MaybeAt(p: view Program, f: view Func, targets: view List<I64>, i: view I64) -> Option<Choice> with no_io {
+    match f.Code[i] {
+        Inst.Br(c, yes, no) => {
+            if yes != i + 1 or targets[yes] != 1 or no != yes + 1 and not (no == yes + 2 and targets[yes + 1] == 0 and (match f.Code[yes + 1] {
+                Inst.Jump(e) => {
+                    value: e == no;
+                },
+                _ => {
+                    value: false;
+                }
+            })) {
+                return None;
+            }
+            match SetAt(p, f, yes) {
+                Some(a) => {
+                    return Some(Choice(a.dst, c, a.from, Opnd.Local(a.dst), no));
+                },
+                None => {}
+            }
+        },
+        _ => {}
+    }
+    return None;
+}
+
 // Los locales donde `Gather` monta un struct, y `Wrap` un enum: cada uno necesita su sitio.
 pub fn Gathered(f: view Func) -> List<I64> with no_io {
     var out: List<I64> = [];

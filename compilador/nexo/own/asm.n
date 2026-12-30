@@ -284,6 +284,18 @@ extend Asm {
             edit self.Q(n);
         }
     }
+    // Lo mismo, sin tocar los avisos de la última comparación.
+    pub fn SetK(self: edit, to: view I64, n: view I64) with no_io {
+        if n != 0 or self.Arm {
+            edit self.Set(to, n);
+            return;
+        }
+        if to >= 8 {
+            edit self.B(65);
+        }
+        edit self.B(184 + to % 8);
+        edit self.D(0);
+    }
     // Lee un entero de ese tamaño y lo deja en todo el registro.
     pub fn Load(self: edit, to: view I64, size: view I64, signed: view Bool, m: view Mem) with no_io {
         if self.Arm {
