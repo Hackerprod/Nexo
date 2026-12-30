@@ -1,0 +1,152 @@
+=== programa
+-- tienda/main.n
+mod formas;
+mod cuentas;
+use geometria;
+use std.json;
+
+fn Main() {
+    let c = formas.Caja(alto: 2, ancho: 3);
+    Print("{c} {json.Encode(c).Or("")} {c < formas.Caja(3, 1)}");
+    Print(formas.Doble(c));
+    Print(cuentas.Total([1, 2, 3]));
+    Print(cuentas.Repetido(c, 2));
+    Print(cuentas.Avisar(4));
+    Print(geometria.Area(2, 3));
+}
+-- tienda/formas.n
+pub trait Medible {
+    fn Medida(self: view) -> I64;
+    fn Extra(self: view) -> I64 {
+        return self.Medida() + 1;
+    }
+}
+
+@derive(Format, PartialEq, Order, JsonEncode)
+pub struct Caja {
+    pub alto: I64;
+    pub ancho: I64;
+}
+
+impl Medible for Caja {
+    fn Medida(self: view) -> I64 {
+        return I64(self.alto) * 10 + self.ancho;
+    }
+}
+
+pub fn Doble<T: Medible>(x: view T) -> I64 with unrestricted {
+    return x.Extra() * 2;
+}
+-- tienda/cuentas.n
+use super.formas.Medible;
+
+const Tope: I64 = comptime 100;
+
+fn Paso(n: view I64, salto: view I64 = 5) -> I64 {
+    return n + salto;
+}
+
+pub fn Total(xs: view List<I64>) -> I64 with unrestricted {
+    var t = 0;
+    for x in xs {
+        t += Paso(x);
+    }
+    return t % Tope;
+}
+
+pub fn Repetido<T: Medible>(x: view T, n: view I64) -> I64 with unrestricted {
+    return x.Medida() * n;
+}
+
+pub fn Avisar(n: view I64) -> I64 with unrestricted {
+    return n + 1;
+}
+=== el cuerpo de una función
+cuentas.n cambia
+n + salto
+===>
+n - salto
+=== una línea más arriba
+cuentas.n igual
+const Tope
+===>
+
+
+const Tope
+=== una constante
+cuentas.n cambia
+comptime 100
+===>
+comptime 7
+=== un valor por defecto
+cuentas.n cambia
+salto: view I64 = 5
+===>
+salto: view I64 = 6
+=== un tipo público
+cuentas.n cambia
+pub fn Avisar(n: view I64) -> I64 with unrestricted {
+    return n + 1;
+===>
+pub fn Avisar(n: view I64) -> F64 with unrestricted {
+    return F64(n);
+=== un efecto
+cuentas.n cambia
+pub fn Avisar(n: view I64) -> I64 with unrestricted {
+
+===>
+pub fn Avisar(n: view I64) -> I64 with unrestricted {
+    Print("aviso");
+=== una promesa
+cuentas.n igual
+pub fn Avisar(n: view I64) -> I64 with unrestricted {
+===>
+pub fn Avisar(n: view I64) -> I64 with no_io {
+=== un genérico
+cuentas.n cambia
+x.Medida() * n
+===>
+x.Medida() * n * n
+=== lo que da hecho un trait
+formas.n cambia
+self.Medida() + 1
+===>
+self.Medida() + 2
+=== un tipo que deja de usar lo que da hecho su trait
+formas.n cambia
+I64(self.alto) * 10 + self.ancho;
+    }
+
+===>
+I64(self.alto) * 10 + self.ancho;
+    }
+    fn Extra(self: view) -> I64 {
+        return 7;
+    }
+=== el nombre de un campo
+formas.n igual
+    pub ancho: I64;
+===>
+    pub largo: I64;
+=== el orden de los campos
+formas.n cambia
+    pub alto: I64;
+    pub ancho: I64;
+===>
+    pub ancho: I64;
+    pub alto: I64;
+=== un campo de otro tamaño
+formas.n igual
+pub alto: I64;
+===>
+pub alto: I8;
+=== lo que se deriva
+formas.n igual
+Order, JsonEncode)
+===>
+Order, JsonEncode, Hash)
+=== un paquete del que depende
+../geometria/geometria.n cambia
+a * b
+===>
+a * b + 1

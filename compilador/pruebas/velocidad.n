@@ -1,0 +1,46 @@
+// Lo que tarda y ocupa un programa de Nexo frente al mismo en Rust o, si no está, en C++. Los pares de `medidas/velocidad` y el informe de envíos tienen que dar
+// lo mismo, y falla si Nexo se pasa del tope que tiene cada uno. Los topes dejan sitio al ruido: avisan de un paso atrás de verdad. Pide la máquina libre. La
+// medida entera, con los tres, es `medir.n`.
+use package.ayuda;
+use package.pares;
+use std.test;
+use std.text;
+
+@test(timeout: 900)
+fn TestNexoSigueCercaDeLosDemas() {
+    let dir = test.TempDir();
+    let other = if pares.Has("rustc") then "rust" else "c++";
+    let all = pares.All();
+    pares.Shipments("{dir}/envios.csv", 300000);
+    let meter = pares.Meter(dir);
+    ayuda.NoneWrong(ayuda.Wrong(all.Len(), fn [copy all, copy dir, copy other](k: view I64) -> String {
+        pares.Make(all[k], dir, ["nexo", other]);
+        return "";
+    }), all.Len());
+    var bad: List<String> = [];
+    for p in all {
+        let limit = if ayuda.System() == "windows" then p.TimeWindows else p.Time;
+        var costs: List<List<pares.Cost>> = [[], []];
+        // Con la máquina ocupada hacen falta más vueltas para que cada uno tenga una buena.
+        var over = "";
+        for turn in 0..<15 {
+            pares.Round(p, dir, meter, ["nexo", other], edit costs);
+            if turn < 2 {
+                continue;
+            }
+            let a = pares.Least(costs[0]);
+            let b = pares.Least(costs[1]);
+            let time = a.Seconds / b.Seconds;
+            let memory = a.Megas / b.Megas;
+            Print("{p.Name}: {a}; {other}, {b}: {text.Fixed(time, 2)} y {text.Fixed(memory, 2)} veces");
+            over = if time > limit or memory > p.Memory then "{p.Name}: {text.Fixed(time, 2)} veces lo que tarda {other}, con tope {limit}, y {text.Fixed(memory, 2)} veces lo que ocupa, con tope {p.Memory}" else "";
+            if over.IsEmpty() {
+                break;
+            }
+        }
+        if not over.IsEmpty() {
+            edit bad.Push(over);
+        }
+    }
+    test.Check(bad.IsEmpty(), "Nexo va peor que cuando se midió (medidas/velocidad.md):\n{text.Join(bad, "\n")}");
+}

@@ -1,5 +1,6 @@
 // Programas al azar. Con la misma semilla sale siempre el mismo.
 pub mod bucles;
+pub mod corpus;
 pub mod letras;
 pub mod prestamos;
 pub mod tablas;
@@ -11,6 +12,10 @@ pub struct Rng {
 
 pub fn NewRng(seed: view I64, salt: view U64) -> Rng with unrestricted {
     return Rng(seed.WrappingU64().WrappingMul(11400714819323198485).BitXor(salt));
+}
+
+pub fn RngFrom(state: view U64) -> Rng with unrestricted {
+    return Rng(state);
 }
 
 extend Rng {

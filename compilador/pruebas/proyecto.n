@@ -1,0 +1,84 @@
+// Un proyecto en su carpeta, con su propia caché.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.fs;
+use std.process;
+
+pub struct Project {
+    pub Dir: String;
+    pub Main: String;
+    // Lo que ocupa cada parte en que se divide; con cero, lo de siempre.
+    pub Unit: I64;
+    // El compilador.
+    pub Nexo: String;
+}
+
+pub fn New(dir: view String) -> Project with unrestricted {
+    ayuda.MakeDir(dir);
+    return Project(dir, "main.n", 0, ayuda.Nexo());
+}
+
+extend Project {
+    pub fn Read(self: view, name: view String) -> String with unrestricted {
+        return ayuda.Read("{self.Dir}/{name}");
+    }
+
+    pub fn Write(self: view, name: view String, content: view String) with unrestricted {
+        Drop(ayuda.Put(self.Dir, name, content));
+    }
+
+    // Cambia un sitio de un archivo y devuelve cómo estaba.
+    pub fn Edit(self: view, name: view String, old: view String, new: view String) -> String with unrestricted {
+        let before = self.Read(name);
+        let at = before.IndexOf(old).Or(-1);
+        if at < 0 {
+            Fail("{name} no lleva {old}");
+        }
+        self.Write(name, "{before.SliceBytes(0, at).Or("")}{new}{before.SliceBytes(at + old.ByteLen(), before.ByteLen()).Or("")}");
+        return before;
+    }
+
+    pub fn Command(self: view, args: view List<String>) -> process.Command with unrestricted {
+        var c = ayuda.Program(self.Nexo, args);
+        ayuda.Within(edit c, self.Dir);
+        edit c.Env("NEXO_CACHE", "{self.Dir}/cache");
+        if self.Unit > 0 {
+            edit c.Env("NEXO_UNIT", "{self.Unit}");
+        }
+        return c;
+    }
+
+    pub fn Run(self: view, args: view List<String>) -> Ended with unrestricted {
+        return ayuda.Ran(self.Command(args));
+    }
+
+    pub fn Build(self: view, more: view List<String>) with unrestricted {
+        var args = ["build", self.Main, "-o", "programa.exe"];
+        edit args.Append(more);
+        let r = self.Run(args);
+        if r.Code != 0 {
+            Fail("{more}: {r}");
+        }
+    }
+
+    // Lo que hace lo construido.
+    pub fn Result(self: view) -> Ended with unrestricted {
+        var c = ayuda.Program("{self.Dir}/programa.exe", []);
+        ayuda.Within(edit c, self.Dir);
+        return ayuda.Ran(c);
+    }
+
+    // Lo ya compilado. Al lado está `vivo`, de la recarga.
+    pub fn Cached(self: view) -> List<String> with unrestricted {
+        var out: List<String> = [];
+        let dir = "{self.Dir}/cache";
+        if fs.IsDir(dir) {
+            for n in ayuda.Listed(dir) {
+                if not fs.IsDir("{dir}/{n}") {
+                    edit out.Push("{dir}/{n}");
+                }
+            }
+        }
+        return out;
+    }
+}

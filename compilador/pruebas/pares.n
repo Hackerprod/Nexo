@@ -1,0 +1,282 @@
+// Los programas con que se mide la velocidad, cada uno en Nexo, en Rust y en C++, y cómo se miden.
+use package.ayuda;
+use std.env;
+use std.fs;
+use std.parse;
+use std.process;
+use std.test;
+use std.text;
+
+// Su fuente en Nexo, la de los otros dos, sin extensión, y cuántas veces lo de Rust puede tardar, en Linux con clang y en Windows con Visual C++, y ocupar.
+pub struct Pair {
+    pub Name: String;
+    pub Source: String;
+    pub Other: String;
+    pub Time: F64;
+    pub TimeWindows: F64;
+    pub Memory: F64;
+}
+
+pub fn All() -> List<Pair> with unrestricted {
+    var out = [Pair("envíos, copiando las claves", "ejemplos/validacion/envios/main.n", "envios_copia", 1.4, 1.9, 1.5)];
+    for x in [Pair("envíos, con vistas", "", "envios_vistas", 1.4, 1.9, 1.5), Pair("palabras", "", "palabras", 1.6, 1.9, 3.5), Pair("claves", "", "claves", 1.9, 1.9, 1.5), Pair("listas", "", "listas", 1.9, 2.6, 1.7), Pair("MATMUL", "", "bateria/g1/MATMUL/main", 1.5, 1.9, 1.7), Pair("STENCIL", "", "bateria/g1/STENCIL/main", 1.8, 1.9, 1.7), Pair("LEV", "", "bateria/g1/LEV/main", 1.5, 1.9, 2.0), Pair("BFS", "", "bateria/g2/bfs/main", 1.8, 1.9, 1.7), Pair("RADIX", "", "bateria/g2/radix/main", 1.8, 1.9, 1.7), Pair("KMP", "", "bateria/g2/kmp/main", 1.5, 1.9, 1.7), Pair("MAP", "", "bateria/g3/MAP/main", 1.8, 1.9, 1.7), Pair("CRC32", "", "bateria/g3/CRC32/main", 1.5, 1.9, 1.7), Pair("RLE", "", "bateria/g3/RLE/main", 1.5, 1.9, 2.3), Pair("cuerpos", "", "cuerpos", 1.8, 2.2, 2.0)] {
+        var p = x;
+        p.Source = "medidas/velocidad/{p.Other}.n";
+        edit out.Push(p);
+    }
+    return out;
+}
+
+// Segundos de procesador y MB de una vuelta.
+pub struct Cost {
+    pub Seconds: F64;
+    pub Megas: F64;
+}
+
+impl Format for Cost {
+    fn Format(self: view) -> String {
+        return "{text.Fixed(self.Seconds, 3)} s y {text.Fixed(self.Megas, 0)} MB";
+    }
+}
+
+pub fn Has(program: view String) -> Bool with unrestricted {
+    var c = process.New(program);
+    edit c.Arg("--version");
+    edit c.NoInput();
+    return c.Output().IsOk();
+}
+
+// El programa que lanza a los demás y los mide.
+pub fn Meter(dir: view String) -> String with unrestricted {
+    return ayuda.Built("medidor/main.n", "{dir}/medidor", ["--no-hot", "--stack", "1"]);
+}
+
+fn ExeOf(p: view Pair, dir: view String, who: view String) -> String {
+    return "{dir}/{p.Other.Replace("/", "-")}-{who.Replace("+", "p")}.exe";
+}
+
+fn Done(c: view process.Command) {
+    let r = ayuda.Ran(c);
+    if r.Code != 0 {
+        Fail("{r}");
+    }
+}
+
+// Compila el par en cada lenguaje que se pide. `antes` es otro compilador de Nexo, el de `NEXO_ANTES`.
+pub fn Make(p: view Pair, dir: view String, whom: view List<String>) with unrestricted {
+    for who in whom {
+        let to = ExeOf(p, dir, who);
+        let base = ayuda.Here("medidas/velocidad/{p.Other}");
+        match who {
+            "rust" => {
+                Done(ayuda.Program("rustc", ["--edition", "2021", "-C", "opt-level=3", "-A", "warnings", "{base}.rs", "-o", to]));
+            },
+            "c++" => {
+                let windows = env.IsWindows();
+                var c = ayuda.Program(env.Get("CXX").Or(if windows then "cl" else "g++"), []);
+                ayuda.Within(edit c, dir);
+                // Sin juntar una suma y un producto en una sola cuenta, que en ARM es lo normal y da otros decimales: ni Nexo ni Rust lo hacen.
+                edit c.Args(if windows then ["/nologo", "/O2", "/std:c++20", "/EHsc", "/utf-8", "/DNDEBUG", "{base}.cpp", "/Fe:{to}"] else ["-O3", "-std=c++20", "-DNDEBUG", "-ffp-contract=off", "{base}.cpp", "-o", to]);
+                Done(c);
+            },
+            _ => {
+                Done(ayuda.Program(if who == "antes" then env.Get("NEXO_ANTES").Or("") else ayuda.Nexo(), ["build", ayuda.Here(p.Source), "-o", to]));
+            }
+        }
+    }
+    if p.Other.StartsWith("bateria") {
+        Input(p.Name, dir);
+    }
+}
+
+fn Arguments(p: view Pair, dir: view String, nexo: view Bool) -> List<String> {
+    if p.Other.StartsWith("envios") {
+        return if nexo and p.Other == "envios_copia" then ["{dir}/envios.csv", "--formato", "json", "--max-rechazos", "20000", "--registro", "error"] else ["{dir}/envios.csv"];
+    }
+    if not p.Other.StartsWith("bateria") {
+        return [];
+    }
+    var out = ["{dir}/{p.Name}.bin"];
+    match p.Name {
+        "MATMUL" => { edit out.Push("512"); },
+        "STENCIL" => { edit out.Append(["2048", "2048"]); },
+        "LEV" => { edit out.Append(["10000", "10000"]); },
+        "KMP" => { edit out.Push("{dir}/KMP.pat"); },
+        _ => {}
+    }
+    return out;
+}
+
+// Una vuelta de cada uno, intercaladas. Todos tienen que escribir lo mismo.
+pub fn Round(p: view Pair, dir: view String, meter: view String, whom: view List<String>, costs: edit List<List<Cost>>, alone: view Bool = false) with unrestricted {
+    var first = "";
+    for i in 0..<whom.Len() {
+        let exe = ExeOf(p, dir, whom[i]);
+        let out = "{exe}.txt";
+        var args = if alone then ["una-cpu", out, exe] else [out, exe];
+        edit args.Append(Arguments(p, dir, whom[i] == "nexo" or whom[i] == "antes"));
+        let r = ayuda.Ran(ayuda.Program(meter, args));
+        let said = r.Out.Words();
+        if r.Code != 0 or said.Len() != 3 or said[0] != "0" {
+            Fail("{exe} ha fallado: {r}");
+        }
+        edit costs[i].Push(Cost(test.Value(parse.F64(said[1])) / 1000000.0, test.Value(parse.F64(said[2])) / 1048576.0));
+        let shown = ayuda.Read(out);
+        if i == 0 {
+            first = shown;
+        } else if shown != first {
+            Fail("{p.Name}: {exe} no escribe lo mismo que Nexo");
+        }
+    }
+}
+
+pub fn Least(costs: view List<Cost>) -> Cost with unrestricted {
+    var out = costs[0];
+    for c in costs {
+        if c.Seconds < out.Seconds { out.Seconds = c.Seconds; }
+        if c.Megas < out.Megas { out.Megas = c.Megas; }
+    }
+    return out;
+}
+
+fn Digits(n: view I64) -> String {
+    let s = "{n}";
+    return "{"0".Repeat(7 - s.ByteLen())}{s}";
+}
+
+// El archivo de la prueba de envíos: `lines` líneas, con dieciséis de cada mil malas, cada una por algo distinto.
+pub fn Shipments(path: view String, lines: view I64) with unrestricted {
+    let countries = "AR BR CL CO CU DO EC GT HN MX PE VE".Split(" ");
+    var out = "";
+    for i in 1..<lines + 1 {
+        let id = "PKG-{Digits(i)}";
+        let country = countries[i * 7 % 12];
+        let weight = i * 73 % 70001;
+        let price = i * 191 % 999999;
+        let done = if i % 3 > 0 then "si" else "no";
+        edit out.Append(match i % 500 {
+            0 => { value: "{id};ZZ;{weight};{price};{done}\n"; },
+            25 => { value: "{id};{country};4x0;{price};{done}\n"; },
+            50 => { value: "{id};{country};{weight};-1;{done}\n"; },
+            75 => { value: "PKG-{Digits(i - 1)};{country};{weight};{price};{done}\n"; },
+            100 => { value: " ;{country};{weight};{price};{done}\n"; },
+            125 => { value: "{id};{country};70001;{price};{done}\n"; },
+            150 => { value: "{id};{country};{weight}\n"; },
+            175 => { value: "{id};{country};{weight};9999999999999999999;{done}\n"; },
+            200 => { value: "# observacion\n"; },
+            225 => { value: "\n"; },
+            _ => { value: "{id};{country};{weight};{price};{done}\n"; }
+        });
+    }
+    test.Value(fs.WriteText(path, out));
+}
+
+struct Dice {
+    x: U32;
+}
+
+extend Dice {
+    fn Next(self: edit) -> U32 {
+        var x = self.x;
+        x = x.BitXor(x.ShiftLeft(13));
+        x = x.BitXor(x.ShiftRight(17));
+        self.x = x.BitXor(x.ShiftLeft(5));
+        return self.x;
+    }
+}
+
+fn Low(v: view U32) -> U8 {
+    return U8(v % 256);
+}
+
+fn Put32(out: edit Bytes, v: view U32) {
+    edit out.Push(Low(v));
+    edit out.Push(Low(v / 256));
+    edit out.Push(Low(v / 65536));
+    edit out.Push(Low(v / 16777216));
+}
+
+fn Hex12(v: view U32) -> String {
+    let digits = "0123456789abcdef".ToBytes();
+    var out: Bytes = [];
+    var div: U32 = 268435456;
+    for _ in 0..<8 {
+        edit out.Push(digits[I64(v / div % 16)]);
+        div /= 16;
+    }
+    return "0000{out.ToText().Or("")}";
+}
+
+// El archivo de cada programa de la batería (`medidas/velocidad/bateria`), siempre el mismo.
+fn Input(name: view String, dir: view String) {
+    let names = ["MATMUL", "STENCIL", "LEV", "RADIX", "BFS", "KMP", "MAP", "CRC32", "RLE"];
+    var seed: U32 = 0;
+    for i in 0..<names.Len() {
+        if names[i] == name {
+            seed = U32(i + 1);
+        }
+    }
+    let first: U32 = 826366246;
+    var r = Dice(first.BitXor(seed));
+    var out: Bytes = [];
+    match name {
+        "MATMUL" => {
+            for _ in 0..<2 * 512 * 512 { edit out.Push(U8(edit r.Next() % 16)); }
+        },
+        "STENCIL" => {
+            for _ in 0..<2048 * 2048 { edit out.Push(Low(edit r.Next())); }
+        },
+        "LEV" => {
+            let letters = "ACGT".ToBytes();
+            for _ in 0..<20000 { edit out.Push(letters[I64(edit r.Next() % 4)]); }
+        },
+        "RADIX" => {
+            for i in 0..<3000000 {
+                let v = edit r.Next();
+                Put32(edit out, if i % 16 > 0 then v % 1048576 else v);
+            }
+        },
+        "BFS" => {
+            for i in 0..<300000 {
+                Put32(edit out, U32((i + 1) % 300000));
+                for _ in 1..<8 { Put32(edit out, edit r.Next() % 300000); }
+            }
+        },
+        "KMP" => {
+            // La palabra buscada está cada 4096 letras desde la 17.
+            let word = "abababacababaca".ToBytes();
+            let n = 24 * 1048576;
+            test.Value(fs.WriteBytes("{dir}/KMP.pat", word));
+            for i in 0..<n {
+                let v = 97 + U8(edit r.Next() % 3);
+                let at = (i - 17) % 4096;
+                edit out.Push(if i >= 17 and at < word.Len() and i - at < n - word.Len() + 1 then word[at] else v);
+            }
+        },
+        "MAP" => {
+            for _ in 0..<1500000 {
+                let a = edit r.Next() % 350000;
+                let b = "{edit r.Next() % 1000}";
+                edit out.Append("{Hex12(a)} {"0".Repeat(3 - b.ByteLen())}{b}".ToBytes());
+            }
+        },
+        "CRC32" => {
+            for _ in 0..<32 * 1048576 { edit out.Push(Low(edit r.Next())); }
+        },
+        _ => {
+            var left = 16 * 1048576;
+            while left > 0 {
+                let v = edit r.Next();
+                let run = 1 + (if v / 4 % 2 > 0 then v % 512 else v % 4);
+                let c = Low(edit r.Next());
+                for _ in 0..<I64(run) {
+                    if left > 0 {
+                        edit out.Push(c);
+                        left -= 1;
+                    }
+                }
+            }
+        }
+    }
+    test.Value(fs.WriteBytes("{dir}/{name}.bin", out));
+}

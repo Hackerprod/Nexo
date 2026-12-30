@@ -693,7 +693,9 @@ fn Build(args: view List<String>) -> I64 {
                     Say("`--cpu` es del compilador de C, y con `--emit-c` no se usa ninguno");
                     return 2;
                 }
+                let before = times.In(times.Write);
                 let code = "{if o.Stack > 0 then "#define NX_STACK_BYTES {o.Stack}\n" else ""}{toolchain.Whole(p)}";
+                times.Back(before);
                 if o.Output.IsEmpty() {
                     console.Print(code).Or(());
                     return 0;

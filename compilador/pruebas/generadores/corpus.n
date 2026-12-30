@@ -1,0 +1,281 @@
+// Un programa sintético del tamaño que se pida, con muchos módulos y ninguno igual a otro: funciones corrientes, tipos propios, genéricos y traits, préstamos,
+// código derivado, closures, generadores y errores. Todo lo que declara se ejecuta desde `Main`, que escribe una cuenta de cada módulo. Es para medir la
+// capacidad del compilador; no dice cómo es el día a día con un programa de verdad.
+use super.{Rng, RngFrom};
+use package.ayuda;
+use std.text;
+
+pub struct File {
+    pub Name: String;
+    pub Text: String;
+}
+
+pub struct Corpus {
+    // `comun.n`, `m0.n`, `m1.n`… y `main.n`.
+    pub Files: List<File>;
+}
+
+pub fn New(lines: view I64) -> Corpus with unrestricted {
+    let forms = Forms("{Form("tipos")}\n", "{Form("genéricos")}\n", "{Form("préstamos")}\n", Form("flujo"));
+    var r = RngFrom(lines.WrappingU64());
+    var files = [File("comun.n", Form("comun"))];
+    var total = files[0].Text.Lines().Len();
+    while total < lines {
+        let k = files.Len() - 1;
+        let module = Written(k, forms, edit r);
+        total += module.Lines().Len() + 2;
+        edit files.Push(File("m{k}.n", module));
+    }
+    let n = files.Len() - 1;
+    var main = "mod comun;\n";
+    for k in 0..<n {
+        edit main.Append("mod m{k};\n");
+    }
+    edit main.Append("\nfn Main() {{\n    var total = 0;\n");
+    for k in 0..<n {
+        edit main.Append("    total = comun.Mezclar(total, m{k}.Ejecutar({k}));\n");
+    }
+    edit main.Append("    Print(total);\n}}\n");
+    edit files.Push(File("main.n", main));
+    return Corpus(files);
+}
+
+extend Corpus {
+    pub fn Modules(self: view) -> I64 with unrestricted {
+        return self.Files.Len() - 2;
+    }
+
+    pub fn Lines(self: view) -> I64 with unrestricted {
+        var n = 0;
+        for f in self.Files {
+            n += f.Text.Lines().Len();
+        }
+        return n;
+    }
+
+    pub fn Write(self: view, dir: view String) with unrestricted {
+        for f in self.Files {
+            Drop(ayuda.Put(dir, f.Name, f.Text));
+        }
+    }
+
+    pub fn Of(self: view, name: view String) -> String with unrestricted {
+        for f in self.Files {
+            if f.Name == name {
+                return f.Text;
+            }
+        }
+        Fail("no hay {name}");
+        return "";
+    }
+}
+
+struct Forms {
+    types: String;
+    generics: String;
+    views: String;
+    flow: String;
+}
+
+fn Form(name: view String) -> String {
+    return ayuda.TextOf("corpus", name);
+}
+
+// Pone cada valor en su hueco, `«nombre»`.
+fn Fill(form: view String, names: view List<String>, values: view List<String>) -> String {
+    let parts = form.Split("«");
+    var out = parts[0];
+    for i in 1..<parts.Len() {
+        let at = parts[i].IndexOf("»").Or(0);
+        let name = parts[i].SliceBytes(0, at).Or("");
+        var k = 0;
+        while names[k] != name {
+            k += 1;
+        }
+        edit out.Append(values[k]);
+        edit out.Append(parts[i].SliceBytes(at + 2, parts[i].ByteLen()).Or(""));
+    }
+    return out;
+}
+
+struct Module {
+    k: I64;
+    out: String;
+    calls: List<String>;
+}
+
+fn Written(k: view I64, forms: view Forms, r: edit Rng) -> String {
+    var m = Module(k, "use std.json;\nuse std.map;\nuse super.comun;\nuse super.comun.{{Marca, Medible}};\n", []);
+    var other = 0;
+    if k > 0 {
+        other = edit r.Below(k);
+        edit m.out.Append("use super.m{other};\n");
+    }
+    edit m.out.Append("\n");
+    edit m.Types(forms.types, edit r);
+    edit m.Generics(forms.generics, edit r);
+    let plain = 5 + edit r.Below(4);
+    for i in 0..<plain {
+        edit m.Plain(i, edit r);
+    }
+    edit m.Views(forms.views, edit r);
+    edit m.Flow(forms.flow, edit r);
+    // La única función de otro módulo que se llama es barata, para que ejecutarlo todo lo sea también.
+    if k > 0 {
+        edit m.calls.Push("m{other}.Ajustar(n)");
+    }
+    let calls = text.Join(m.calls.Map(fn(c: view) {
+        return "    t = comun.Mezclar(t, {c});\n";
+    }), "");
+    return "{m.out}/// Usa todo lo del módulo y devuelve una cuenta.\npub fn Ejecutar(n: view I64) -> I64 with unrestricted {{\n    var t = n;\n{calls}    return t;\n}}\n";
+}
+
+const words: List<String> = comptime ["Pedido", "Cliente", "Factura", "Ruta", "Nodo", "Sensor", "Cuenta", "Lote", "Turno", "Viaje", "Pieza", "Mapa", "Trama", "Bloque", "Orden", "Tarea", "Plano", "Caja", "Senal", "Tramo", "Equipo", "Fuente", "Pago", "Envio"];
+
+fn UpTo(r: edit Rng, n: view I64) -> I64 {
+    return 1 + edit r.Below(n);
+}
+
+fn Value(r: edit Rng, vars: view List<String>) -> String {
+    match edit r.Below(4) {
+        0 => {
+            return "{edit r.Below(999) + 1}";
+        },
+        1 => {
+            let v = edit r.Pick(vars);
+            return "{v} % {2 + edit r.Below(60)}";
+        },
+        _ => {
+            return edit r.Pick(vars);
+        }
+    }
+}
+
+fn Tab(deep: view I64) -> String {
+    return "    ".Repeat(deep);
+}
+
+extend Module {
+    // Structs y enums con su código derivado, y `match` sobre ellos.
+    fn Types(self: edit, form: view String, r: edit Rng) {
+        let name = "{edit r.Pick(words)}{self.k}";
+        let extra = 1 + edit r.Below(4);
+        var fields = "";
+        var values = "";
+        var sum = "self.id";
+        for i in 0..<extra {
+            var t = "";
+            var v = "";
+            var s = "";
+            match edit r.Below(4) {
+                0 => {
+                    t = "I64";
+                    v = "n % {5 + edit r.Below(90)}";
+                    s = "self.c{i}";
+                },
+                1 => {
+                    t = "String";
+                    v = "\"{edit r.Pick(["a", "ruta ", "ñ", "x-"])}{{n}}\"";
+                    s = "self.c{i}.ByteLen()";
+                },
+                2 => {
+                    t = "List<I64>";
+                    v = "[n, {edit r.Below(50)}, n % 7]";
+                    s = "Len(self.c{i})";
+                },
+                _ => {
+                    t = "Bool";
+                    v = "n % 2 == {edit r.Below(2)}";
+                    s = "(if self.c{i} then 1 else 0)";
+                }
+            }
+            edit fields.Append("    c{i}: {t};\n");
+            edit values.Append(", c{i}: {v}");
+            edit sum.Append(" + {s}");
+        }
+        let a = UpTo(edit r, 9);
+        let b = UpTo(edit r, 9);
+        let c = UpTo(edit r, 99);
+        let k = self.k;
+        edit self.out.Append(Fill(form, ["name", "fields", "sum", "values", "k", "a", "b", "c"], [name, fields, sum, values, "{k}", "{a}", "{b}", "{c}"]));
+        edit self.calls.Push("Texto{k}(n)");
+        edit self.calls.Push("Atender{k}(Leer{k}(n)) + comun.Sumar([Crear{name}(n), Crear{name}(n + 1)])");
+    }
+
+    // Un tipo y funciones con parámetros de tipo, y sus usos con tipos del módulo y de `comun`.
+    fn Generics(self: edit, form: view String, r: edit Rng) {
+        let a = UpTo(edit r, 30);
+        let b = UpTo(edit r, 200);
+        let op = edit r.Pick(["WrappingAdd", "WrappingSub", "WrappingMul"]);
+        edit self.out.Append(Fill(form, ["k", "a", "b", "op"], ["{self.k}", "{a}", "{b}", op]));
+        edit self.calls.Push("Generico{self.k}(n)");
+    }
+
+    // Una función corriente, con el cuerpo al azar.
+    fn Plain(self: edit, i: view I64, r: edit Rng) {
+        let name = if i == 0 then "Ajustar" else "Paso{i}";
+        let y = UpTo(edit r, 500) + self.k;
+        edit self.out.Append("{if i == 0 then "pub " else ""}fn {name}(a: view I64) -> I64{if i == 0 then " with unrestricted" else ""} {{\n    var x = a;\n    var y = {y};\n");
+        var vars = ["x", "y"];
+        let count = 3 + edit r.Below(6);
+        for j in 0..<count {
+            edit self.Stmt(1, j, edit vars, edit r);
+        }
+        edit self.out.Append("    return comun.Mezclar(x, y);\n}}\n\n");
+        edit self.calls.Push("{name}(n)");
+    }
+    fn Change(self: edit, deep: view I64, vars: view List<String>, r: edit Rng) {
+        let v = edit r.Pick(["x", "y"]);
+        let op = edit r.Pick(["WrappingAdd", "WrappingSub", "WrappingMul"]);
+        edit self.out.Append("{Tab(deep)}{v} = {v}.{op}({Value(edit r, vars)});\n");
+    }
+    fn Stmt(self: edit, deep: view I64, j: view I64, vars: edit List<String>, r: edit Rng) {
+        let tab = Tab(deep);
+        let kind = edit r.Below(if deep > 2 then 3 else 8);
+        if kind < 2 or (kind == 2 and deep > 1) {
+            edit self.Change(deep, vars, edit r);
+        } else if kind == 2 {
+            edit self.out.Append("{tab}let z{j} = comun.Mezclar(x, {Value(edit r, vars)});\n");
+            edit vars.Push("z{j}");
+        } else if kind < 5 {
+            let a = Value(edit r, vars);
+            let b = Value(edit r, vars);
+            edit self.out.Append("{tab}if {a} {edit r.Pick(["<", ">=", "==", "!="])} {b} {{\n");
+            edit self.Stmt(deep + 1, j, edit vars, edit r);
+            edit self.out.Append("{tab}}} else {{\n");
+            edit self.Stmt(deep + 1, j, edit vars, edit r);
+            edit self.out.Append("{tab}}}\n");
+        } else if kind < 7 {
+            let i = "i{deep}";
+            edit self.out.Append("{tab}for {i} in 0..<{2 + edit r.Below(4)} {{\n");
+            edit vars.Push(i);
+            edit self.Stmt(deep + 1, j, edit vars, edit r);
+            edit self.Change(deep + 1, vars, edit r);
+            vars = vars.Filter(fn [view i](v: view) {
+                return v != i;
+            });
+            edit self.out.Append("{tab}}}\n");
+        } else {
+            let word = edit r.Pick(["valor", "paso", "índice"]);
+            edit self.out.Append("{tab}let texto{deep}{j} = \"{word} {{x}} {{y % {2 + edit r.Below(50)}}}\";\n{tab}x = x.WrappingAdd(texto{deep}{j}.ByteLen());\n");
+        }
+    }
+
+    // Listas y mapas prestados para leer y para cambiar.
+    fn Views(self: edit, form: view String, r: edit Rng) {
+        let a = 3 + edit r.Below(9);
+        let b = UpTo(edit r, 40);
+        let c = UpTo(edit r, 5);
+        edit self.out.Append(Fill(form, ["k", "a", "b", "c"], ["{self.k}", "{a}", "{b}", "{c}"]));
+        edit self.calls.Push("Prestado{self.k}(n)");
+    }
+
+    // Generadores, closures, errores que se propagan y limpieza.
+    fn Flow(self: edit, form: view String, r: edit Rng) {
+        let a = 2 + edit r.Below(8);
+        let b = UpTo(edit r, 70);
+        let c = UpTo(edit r, 9);
+        edit self.out.Append(Fill(form, ["k", "a", "b", "c"], ["{self.k}", "{a}", "{b}", "{c}"]));
+        edit self.calls.Push("Recorrer{self.k}(n)");
+    }
+}

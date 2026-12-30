@@ -1,0 +1,5 @@
+@extern("medidor_palabra") pub fn Palabra(word: view String) with unrestricted;
+@extern("medidor_una_cpu") pub fn UnaCpu() -> Bool with unrestricted;
+@extern("medidor_lanzar") pub fn Lanzar(out: view String) -> I64 with unrestricted;
+@extern("medidor_micros") pub fn Micros() -> I64 with unrestricted;
+@extern("medidor_bytes") pub fn Bytes() -> I64 with unrestricted;

@@ -1,0 +1,180 @@
+// Compilación a escala (T26) y caché de lo ya compilado (T09): un programa variado de unos miles de líneas da lo mismo interpretado, por partes y optimizado;
+// cada clase de cambio llega al ejecutable; lo desmesurado se resuelve o se rechaza pronto. La medida es aparte, con `medir.n`.
+use package.ayuda;
+use package.ayuda.Ended;
+use package.generadores.corpus;
+use package.proyecto;
+use std.fs;
+use std.parse;
+use std.test;
+use std.time;
+
+@test(timeout: 300)
+fn TestUnProgramaVariadoDaLoMismoDeTodasLasManeras() {
+    var p = proyecto.New(test.TempDir());
+    corpus.New(3000).Write(p.Dir);
+    let expected = p.Run(["run", "main.n"]);
+    AssertEq(expected.Code, 0);
+    p.Unit = 40000;
+    p.Build(["--debug"]);
+    AssertEq(p.Result(), expected);
+    test.Check(p.Cached().Len() > 4, "son {p.Cached().Len()} partes");
+    p.Build([]);
+    AssertEq(p.Result(), expected);
+}
+
+fn Package(name: view String, root: view String, deps: view String) -> String {
+    return "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nroot = \"{root}\"\n\n[dependencies]\n{deps}";
+}
+
+// T09. Tras cada cambio, lo construido con la caché hace lo mismo que el intérprete, que no la usa; compilar otra vez o volver atrás no compila nada. Cada caso
+// dice qué archivo cambia, si se nota en lo que escribe el programa, y lo que había y lo que hay.
+@test(timeout: 300)
+fn TestLaCacheEstaSiempreAlDia() {
+    let dir = test.TempDir();
+    let cases = ayuda.Cases("cache");
+    ayuda.Lay(dir, cases[0].Text);
+    var p = proyecto.New("{dir}/tienda");
+    p.Unit = 1;
+    p.Write("nexo.toml", Package("tienda", "main.n", "geometria = {{ path = \"../geometria\" }}\n"));
+    p.Write("../geometria/nexo.toml", Package("geometria", "geometria.n", ""));
+    p.Write("../geometria/geometria.n", "pub fn Area(a: view I64, b: view I64) -> I64 with unrestricted {{\n    return a * b;\n}}\n");
+    p.Build(["--debug"]);
+    let first = p.Result();
+    AssertEq(first, p.Run(["run", "main.n"]));
+    AssertEq(first.Code, 0);
+    let whole = p.Cached().Len();
+    test.Check(whole >= 4, "solo hay {whole} partes");
+    let main = p.Read("main.n");
+    for c in cases[1..<cases.Len()] {
+        let at = c.Text.IndexOf("\n").Or(0);
+        let head = c.Text.SliceBytes(0, at).Or("").Words();
+        let parts = ayuda.SplitAt(c.Text.SliceBytes(at + 1, c.Text.ByteLen()).Or("").RemoveSuffix("\n"), "\n===>\n");
+        let file = head[0];
+        let before = p.Edit(file, parts[0], parts[1]);
+        // Lo que nombra el campo cambia con él.
+        if parts[1].Contains("largo") {
+            Drop(p.Edit("formas.n", "self.ancho", "self.largo"));
+            Drop(p.Edit("main.n", "ancho: 3", "largo: 3"));
+        }
+        let kept = p.Cached().Len();
+        p.Build(["--debug"]);
+        let now = p.Result();
+        AssertEq("{c.Name}: {now}", "{c.Name}: {p.Run(["run", "main.n"])}");
+        test.Check(head[1] == "igual" or now != first, "{c.Name}: no se nota");
+        let made = p.Cached().Len();
+        p.Build(["--debug"]);
+        AssertEq("{c.Name}: {p.Cached().Len()}", "{c.Name}: {made}");
+        if c.Name == "el cuerpo de una función" {
+            test.Check(made - kept < whole, "se han vuelto a compilar {made - kept} partes de {whole}");
+        }
+        p.Write(file, before);
+        p.Write("main.n", main);
+        p.Build(["--debug"]);
+        AssertEq("{c.Name}, al deshacerlo: {p.Cached().Len()} {p.Result()}", "{c.Name}, al deshacerlo: {made} {first}");
+    }
+    AssertEq(cases.Len(), 16);
+    // Un objeto roto no estropea nada: se hace otra vez.
+    for o in p.Cached() {
+        test.Value(fs.WriteText(o, "roto"));
+    }
+    p.Build(["--debug"]);
+    AssertEq(p.Result(), first);
+}
+
+// Con otras opciones para el compilador de C, lo guardado no vale.
+fn TestOtrasOpcionesHacenOtrosObjetos() {
+    var p = proyecto.New(test.TempDir());
+    p.Unit = 1;
+    p.Write("main.n", "fn F(n: view I64) -> I64 {{\n    return n + 1;\n}}\nfn Main() {{\n    Print(F(2));\n}}\n");
+    var counts: List<I64> = [];
+    for more in [["--debug"], ["--debug"], ["--debug", "--stack", "8"], ["--debug"]] {
+        p.Build(more);
+        AssertEq(p.Result(), Ended(0, "3\n", ""));
+        edit counts.Push(p.Cached().Len());
+    }
+    AssertEq(counts, [counts[0], counts[0], counts[0] * 2, counts[0] * 2]);
+}
+
+// Lo que tarda esa parte, de lo que dice `--times`.
+fn Took(said: view String, part: view String) -> F64 {
+    for l in said.Lines() {
+        if l.Trim().StartsWith("{part}: ") {
+            return test.Value(parse.F64(l.Trim().RemovePrefix("{part}: ").RemoveSuffix(" ms")));
+        }
+    }
+    Fail("no dice cuánto tarda `{part}`:\n{said}");
+    return 0.0;
+}
+
+// Escribir el C de un programa grande cuesta menos que comprobarlo. De la 0.8 a la 0.9 creció con el cuadrado de lo que hay, y con 100.000 líneas pasó de medio
+// segundo a siete sin que nada fallara.
+@test(timeout: 200)
+fn TestEscribirUnProgramaGrandeCuestaMenosQueComprobarlo() {
+    let p = proyecto.New(test.TempDir());
+    corpus.New(100000).Write(p.Dir);
+    let checked = p.Run(["check", "main.n", "--times"]);
+    AssertEq(checked.Code, 0);
+    // Solo se escribe el C.
+    let written = p.Run(["build", "main.n", "--emit-c", "--times", "-o", "x.c"]);
+    AssertEq(written.Code, 0);
+    let a = Took("{checked.Out}{checked.Err}", "total");
+    let b = Took("{written.Out}{written.Err}", "escribir C");
+    test.Check(b < a * 1.5, "comprobarlo tarda {a} ms y escribirlo {b}");
+}
+
+fn Each(n: view I64, f: view String) -> String {
+    var out = "";
+    for i in 0..<n {
+        edit out.Append(f.Replace("#", "{i}"));
+    }
+    return out;
+}
+
+fn Grows(body: view String) -> String {
+    return "struct P<T> {{\n    a: T;\n    b: T;\n}}\nstruct U<T> {{\n    a: T;\n}}\nfn F<T: Copy>(x: view T, n: view I64) -> I64 {{\n    if n == 0 {{\n        return 0;\n    }}\n    return {body};\n}}\nfn Main() {{\n    Print(F(1, 3));\n}}\n";
+}
+
+struct Outsized {
+    what: String;
+    source: String;
+    // Lo que tiene que decir, si no vale.
+    error: Option<String>;
+}
+
+// Lo desmesurado: cuánto puede tardar como mucho en comprobarse, y lo que dice si se rechaza. Los límites son muy holgados: están para lo que crece sin medida,
+// que antes de tenerlos no acababa.
+@test(timeout: 200)
+fn TestLoDesmesuradoTieneLimites() {
+    var chain = "struct S0 {{\n    a: I64;\n}}\n";
+    for i in 0..<60 {
+        edit chain.Append("struct S{i + 1} {{\n    a: S{i};\n    b: S{i};\n}}\n");
+    }
+    let p = proyecto.New(test.TempDir());
+    for x in [
+        Outsized("una lista de 40.000 números", "fn Main() {{\n    let xs = [{Each(39999, "#, ")}7];\n    Print(xs.Len());\n}}\n", None),
+        Outsized("4.000 funciones", "{Each(4000, "fn F#(x: view I64) -> I64 {{\n    return x + #;\n}}\n")}fn Main() {{\n    var t = 0;\n{Each(4000, "    t += F#(t % 7);\n")}    Print(t);\n}}\n", None),
+        Outsized("2.000 tipos con su trait", "trait M {{\n    fn V(self: view) -> I64;\n}}\n{Each(2000, "struct S# {{\n    a: I64;\n}}\nimpl M for S# {{\n    fn V(self: view) -> I64 {{\n        return self.a + #;\n    }}\n}}\n")}fn G<T: M>(x: view T) -> I64 {{\n    return x.V();\n}}\nfn Main() {{\n    var t = 0;\n{Each(2000, "    t += G(S#(#));\n")}    Print(t);\n}}\n", None),
+        Outsized("un `match` de 1.000 variantes derivadas", "@derive(Format, PartialEq, Order, Hash)\nenum E {{\n{Each(1000, "    V#(I64),\n").RemoveSuffix(",\n")}\n}}\nfn N(e: view E) -> I64 {{\n    return match e {{\n{Each(1000, "        E.V#(x) => {{\n            value: x + #;\n        }},\n").RemoveSuffix(",\n")}\n    }};\n}}\nfn Main() {{\n    Print(N(E.V3(4)));\n}}\n", None),
+        Outsized("un genérico que se pide siempre más grande", Grows("F(U(x), n - 1)"), Some("")),
+        Outsized("un tipo que se dobla cada vez", Grows("F(P(x, x), n - 1)"), Some("demasiado grande")),
+        Outsized("un genérico que se abre en dos cada vez", Grows("F(U(x), n - 1) + F([Len([n])], n - 1) + F(Some(x), n - 1)"), Some("")),
+        Outsized("una cadena de structs que se doblan", "{chain}fn F(x: view S60) {{\n}}\nfn Main() {{\n    Print(1);\n}}\n", Some("es demasiado grande"))
+    ] {
+        p.Write("main.n", x.source);
+        let start = time.Ticks();
+        let r = p.Run(["check", "main.n"]);
+        let ms = (time.Ticks() - start) / 1000000;
+        Print("{x.what}: {ms} ms");
+        test.Check(ms < 20000, "{x.what}: {ms} ms");
+        let shown = "{x.what}: {r.Code} {ayuda.Short("{r.Out}{r.Err}", 500)}";
+        match x.error {
+            None => {
+                test.Check(r.Code == 0, shown);
+            },
+            Some(e) => {
+                test.Check(r.Code == 1 and r.Err.StartsWith("error[") and r.Err.Contains(e) and r.Err.ByteLen() < 5000, shown);
+            }
+        }
+    }
+}

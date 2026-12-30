@@ -1,13 +1,17 @@
 // Escribe lo que generan, para compararlo.
 mod ayuda;
 mod generadores;
-use package.generadores.{bucles, letras, prestamos, tablas, tipos};
+use package.generadores.{bucles, corpus, letras, prestamos, tablas, tipos};
 use std.cli;
 use std.console;
 use std.parse;
 
 fn Main() -> Result<(), I64> {
     let args = cli.Args();
+    if args[0] == "corpus" {
+        corpus.New(parse.I64(args[1])?).Write(args[2]);
+        return Ok(());
+    }
     for seed in 1..<parse.I64(args[1])? + 1 {
         console.Println("#### {seed}")?;
         console.Println(match args[0] {
