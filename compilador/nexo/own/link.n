@@ -3,11 +3,21 @@
 // Sale en tres trozos: lo que solo se lee, el código y los datos. Es independiente de dónde se cargue, y lo que lleva direcciones queda de solo lectura al
 // arrancar, como hacen los enlazadores de siempre. De la biblioteca de C del sistema se importa cada función por su nombre.
 use package.own.x64.{InData, Out};
+use std.parse;
+use std.text;
 
-// De la máquina donde se construye: quién carga los ejecutables y qué bibliotecas piden.
+// De la máquina donde se construye: quién carga los ejecutables, qué bibliotecas piden y qué versión de cada función. Una biblioteca puede llevar varias
+// con el mismo nombre, y sin decir cuál se queda la más vieja: `realpath` da entonces otra cosa.
 pub struct Host {
     pub Loader: String;
     pub Needed: List<String>;
+    pub Versions: Map<String, Version>;
+}
+
+pub struct Version {
+    pub Library: String;
+    pub Name: String;
+    pub Hash: I64;
 }
 
 struct Section {
@@ -117,49 +127,198 @@ fn Read(b: view List<U8>) -> Option<Object> {
     return Some(move out);
 }
 
-// Lo mismo que pide un ejecutable de esta máquina.
-pub fn HostOf(b: view List<U8>) -> Option<Host> with no_io {
+// Un ejecutable o una biblioteca que carga el sistema: sus trozos, y lo que dice de sí.
+struct Loaded {
+    parts: List<List<I64>>;
+    loader: String;
+    needed: List<String>;
+    strings: I64;
+    symbols: I64;
+    count: I64;
+    which: I64;
+    need: I64;
+    has: I64;
+}
+
+fn Load(b: view List<U8>) -> Option<Loaded> {
     if not IsElf(b) {
         return None;
     }
-    var out = Host("", []);
+    var out = Loaded([], "", [], 0, 0, 0, 0, 0, 0);
     var dynamic = 0;
     var size = 0;
-    var parts: List<List<I64>> = [];
     for i in 0..<Get(b, 56, 2) {
         let h = Get(b, 32, 8) + i * 56;
         let at = Get(b, h + 8, 8);
         match Get(b, h, 4) {
             1 => {
-                edit parts.Push([at, Get(b, h + 16, 8), Get(b, h + 32, 8)]);
+                edit out.parts.Push([at, Get(b, h + 16, 8), Get(b, h + 32, 8)]);
             },
             2 => {
                 dynamic = at;
                 size = Get(b, h + 32, 8);
             },
             3 => {
-                out.Loader = NameAt(b, at);
+                out.loader = NameAt(b, at);
             },
             _ => {}
         }
     }
-    var strings = 0;
+    var table = 0;
     for i in 0..<size / 16 {
-        if Get(b, dynamic + i * 16, 8) == 5 {
-            let there = Get(b, dynamic + i * 16 + 8, 8);
-            for p in parts {
-                if there >= p[1] and there < p[1] + p[2] {
-                    strings = there - p[1] + p[0];
+        let at = Offset(out, Get(b, dynamic + i * 16 + 8, 8));
+        match Get(b, dynamic + i * 16, 8) {
+            4 => {
+                table = at;
+            },
+            5 => {
+                out.strings = at;
+            },
+            6 => {
+                out.symbols = at;
+            },
+            1879048176 => {
+                out.which = at;
+            },
+            1879048190 => {
+                out.need = at;
+            },
+            1879048188 => {
+                out.has = at;
+            },
+            _ => {}
+        }
+    }
+    if out.strings == 0 or out.symbols == 0 {
+        return None;
+    }
+    for i in 0..<size / 16 {
+        if Get(b, dynamic + i * 16, 8) == 1 {
+            edit out.needed.Push(NameAt(b, out.strings + Get(b, dynamic + i * 16 + 8, 8)));
+        }
+    }
+    // Cuántos símbolos hay lo dice la tabla de búsqueda de siempre; si solo está la de GNU, llegan hasta los nombres, que van detrás.
+    out.count = if table > 0 then Get(b, table + 4, 4) else (out.strings - out.symbols) / 24;
+    return Some(move out);
+}
+
+// En qué sitio del archivo está una dirección.
+fn Offset(x: view Loaded, there: view I64) -> I64 {
+    for p in x.parts {
+        if there >= p[1] and there < p[1] + p[2] {
+            return there - p[1] + p[0];
+        }
+    }
+    return 0;
+}
+
+// Lo que pide un ejecutable de esta máquina. Vale el del propio compilador, que lleva dentro casi todo lo que un programa puede necesitar.
+pub fn HostOf(b: view List<U8>) -> Option<Host> with no_io {
+    let x = Load(b)?;
+    var out = Host(x.loader, x.needed, NewMap());
+    if x.loader.IsEmpty() {
+        return None;
+    }
+    if x.which == 0 or x.need == 0 {
+        return Some(move out);
+    }
+    var all = NewMap<I64, Version>();
+    var need = x.need;
+    while true {
+        let library = NameAt(b, x.strings + Get(b, need + 4, 4));
+        var one = need + Get(b, need + 8, 4);
+        for _ in 0..<Get(b, need + 2, 2) {
+            edit all.Set(Get(b, one + 6, 2), Version(library, NameAt(b, x.strings + Get(b, one + 8, 4)), Get(b, one, 4)));
+            one += Get(b, one + 12, 4);
+        }
+        let next = Get(b, need + 12, 4);
+        if next == 0 {
+            break;
+        }
+        need += next;
+    }
+    for k in 1..<x.count {
+        match all.Get(Get(b, x.which + k * 2, 2)) {
+            Some(v) => {
+                edit out.Versions.Set(NameAt(b, x.strings + Get(b, x.symbols + k * 24, 4)), v);
+            },
+            None => {}
+        }
+    }
+    return Some(move out);
+}
+
+// Añade lo que ofrece una biblioteca del sistema: de cada función, la versión que daría cualquier enlazador.
+pub fn Offered(host: edit Host, b: view List<U8>, library: view String) with no_io {
+    let x = match Load(b) {
+        Some(x) => {
+            value: x;
+        },
+        None => {
+            return;
+        }
+    };
+    if x.which == 0 or x.has == 0 {
+        return;
+    }
+    var all = NewMap<I64, Version>();
+    var at = x.has;
+    while true {
+        let first = at + Get(b, at + 12, 4);
+        edit all.Set(Get(b, at + 4, 2), Version(library, NameAt(b, x.strings + Get(b, first, 4)), Get(b, at + 8, 4)));
+        let next = Get(b, at + 16, 4);
+        if next == 0 {
+            break;
+        }
+        at += next;
+    }
+    for k in 1..<x.count {
+        let n = Get(b, x.which + k * 2, 2);
+        // Las viejas llevan una marca; las que no están aquí no tienen sección.
+        if n < 2 or n >= 32768 or Get(b, x.symbols + k * 24 + 6, 2) == 0 {
+            continue;
+        }
+        let name = NameAt(b, x.strings + Get(b, x.symbols + k * 24, 4));
+        match all.Get(n) {
+            Some(v) => {
+                if not host.Versions.Has(name) {
+                    edit host.Versions.Set(name, v);
                 }
-            }
+            },
+            None => {}
         }
     }
-    for i in 0..<size / 16 {
-        if Get(b, dynamic + i * 16, 8) == 1 and strings > 0 {
-            edit out.Needed.Push(NameAt(b, strings + Get(b, dynamic + i * 16 + 8, 8)));
-        }
+}
+
+// Para guardarlo entre una vez y otra.
+pub fn Written(h: view Host) -> String with no_io {
+    var out = "{h.Loader}\n{text.Join(h.Needed, " ")}\n";
+    for x in h.Versions.Entries() {
+        edit out.Append("{x.Key} {x.Value.Library} {x.Value.Name} {x.Value.Hash}\n");
     }
-    return if out.Loader.IsEmpty() or out.Needed.IsEmpty() then None else Some(move out);
+    return out;
+}
+
+pub fn Rewritten(said: view String) -> Option<Host> with no_io {
+    let lines = said.Lines();
+    if lines.Len() < 2 {
+        return None;
+    }
+    var out = Host(lines[0], [], NewMap());
+    for n in lines[1].Split(" ") {
+        edit out.Needed.Push(n);
+    }
+    for i in 2..<lines.Len() {
+        var words: List<String> = [];
+        for w in lines[i].Split(" ") {
+            edit words.Push(w);
+        }
+        if words.Len() != 4 {
+            return None;
+        }
+        edit out.Versions.Set(words[0], Version(words[1], words[2], parse.I64(words[3]).Value()?));
+    }
+    return Some(move out);
 }
 
 // Lo que se va montando.
@@ -447,6 +606,57 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     for _ in 0..<outside + 2 {
         Put(edit w.out, 0, 4);
     }
+    // De qué versión es cada una, y qué versiones se piden a cada biblioteca.
+    let which = w.out.Len();
+    var files: List<String> = [];
+    var kinds: List<List<Version>> = [];
+    Put(edit w.out, 0, 2);
+    var numbers = NewMap<String, I64>();
+    for n in w.imports {
+        match host.Versions.Get(n) {
+            Some(v) => {
+                let key = "{v.Library} {v.Name}";
+                if not numbers.Has(key) {
+                    edit numbers.Set(key, numbers.Len() + 2);
+                    var f = (files.IndexOf(v.Library)).Or(-1);
+                    if f < 0 {
+                        f = files.Len();
+                        edit files.Push(v.Library);
+                        edit kinds.Push([]);
+                    }
+                    edit kinds[f].Push(v);
+                }
+                Put(edit w.out, numbers.GetOr(key, 1), 2);
+            },
+            None => {
+                if not host.Versions.IsEmpty() {
+                    return Err("no sé qué versión de `{n}` hay en esta máquina");
+                }
+                Put(edit w.out, 1, 2);
+            }
+        }
+    }
+    Pad(edit w.out, 8);
+    let need = w.out.Len();
+    for f in 0..<files.Len() {
+        Put(edit w.out, 1, 2);
+        Put(edit w.out, kinds[f].Len(), 2);
+        Put(edit w.out, strings.Len(), 4);
+        edit strings.Append(files[f].ToBytes());
+        edit strings.Push(0);
+        Put(edit w.out, 16, 4);
+        Put(edit w.out, if f + 1 < files.Len() then 16 + kinds[f].Len() * 16 else 0, 4);
+        for k in 0..<kinds[f].Len() {
+            let v = kinds[f][k];
+            Put(edit w.out, v.Hash, 4);
+            Put(edit w.out, 0, 2);
+            Put(edit w.out, numbers.GetOr("{v.Library} {v.Name}", 1), 2);
+            Put(edit w.out, strings.Len(), 4);
+            edit strings.Append(v.Name.ToBytes());
+            edit strings.Push(0);
+            Put(edit w.out, if k + 1 < kinds[f].Len() then 16 else 0, 4);
+        }
+    }
     let said = w.out.Len();
     edit w.out.Append(strings);
     Pad(edit w.out, 8);
@@ -514,6 +724,12 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     for n in needed {
         Put(edit w.out, 1, 8);
         Put(edit w.out, n, 8);
+    }
+    if not files.IsEmpty() {
+        for x in [[1879048176, which], [1879048190, need], [1879048191, files.Len()]] {
+            Put(edit w.out, x[0], 8);
+            Put(edit w.out, x[1], 8);
+        }
     }
     for x in [[4, search], [5, said], [6, symbols], [10, strings.Len()], [11, 24], [7, fixed], [8, relas * 24], [9, 24], [30, 8], [1879048187, 134217729], [21, 0], [0, 0]] {
         Put(edit w.out, x[0], 8);

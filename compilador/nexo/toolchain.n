@@ -363,8 +363,7 @@ pub fn Build(code: view String, o: view Options) -> Result<(), String> with unre
 fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Link);
     let runtime = Ready(made.Kind, o)?;
-    let self_ = (fs.ReadBytes("/proc/self/exe")).Or([]);
-    let host = Need(package.own.link.HostOf(self_), "no sé cómo se cargan los ejecutables en esta máquina")?;
+    let host = Machine()?;
     let bytes = package.own.link.Link(made, runtime, host, o.Debug)?;
     let folder = NewWorkspace()?;
     let there = JoinPath(folder, "programa");
@@ -372,6 +371,47 @@ fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), Strin
     Empty(folder);
     times.Back(before);
     return done;
+}
+
+// Cómo se cargan los ejecutables en esta máquina: lo que dice el del propio compilador y las bibliotecas del sistema que tiene cargadas. Se guarda.
+fn Machine() -> Result<package.own.link.Host, String> {
+    let me = "/proc/self/exe";
+    var libraries: List<String> = [];
+    for line in (fs.ReadText("/proc/self/maps")).Or("").Lines() {
+        let path = Cut(line, (line.IndexOf("/")).Or(line.ByteLen()));
+        if path.Contains(".so") and not libraries.Contains(path) {
+            edit libraries.Push(path);
+        }
+    }
+    var how = "{Version}\n";
+    for path in libraries {
+        edit how.Append("{path} {(fs.Size(path)).Or(0)} {(fs.Modified(path)).Or(0)}\n");
+    }
+    edit how.Append("{(fs.Size(me)).Or(0)} {(fs.Modified(me)).Or(0)}");
+    let store = cache.Open();
+    let key = sha.Of(how.ToBytes());
+    let had = store.Get(key);
+    if not had.IsEmpty() {
+        match package.own.link.Rewritten((fs.ReadText(had)).Or("")) {
+            Some(h) => {
+                return Ok(h);
+            },
+            None => {}
+        }
+    }
+    var out = Need(package.own.link.HostOf((fs.ReadBytes(me)).Or([])), "no sé cómo se cargan los ejecutables en esta máquina")?;
+    for path in libraries {
+        let name = NameOf(path);
+        if out.Needed.Contains(name) {
+            package.own.link.Offered(edit out, (fs.ReadBytes(path)).Or([]), name);
+        }
+    }
+    let folder = NewWorkspace()?;
+    let made = JoinPath(folder, "maquina");
+    Wrote(made, package.own.link.Written(out))?;
+    store.Put(key, made);
+    Empty(folder);
+    return Ok(out);
 }
 
 // El runtime ya compilado, de lo guardado o hecho ahora.
