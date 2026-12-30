@@ -10,6 +10,8 @@ use package.ir.{Arg, At, Func, Inst, Loc, Local, Opnd, Place, Program, Proj, TyD
 const most: I64 = comptime 14;
 // Para lo optimizado: también las del programa, y aunque tengan bucles.
 const wide: I64 = comptime 40;
+// Y si solo se llama desde un sitio, que entonces no se repite nada.
+const alone: I64 = comptime 400;
 // Hasta dónde se deja crecer una función por pegar otras en ella.
 const full: I64 = comptime 4000;
 
@@ -30,6 +32,8 @@ struct Inliner {
     most: I64;
     // Todas, y no solo las pequeñas de `std/`.
     all: Bool;
+    // Las que solo se llaman desde un sitio, y caben.
+    sole: List<Bool>;
     known: List<Known>;
     done: List<Bool>;
     // De cada función, dónde queda cada una de sus instrucciones de antes, y detrás del final.
@@ -43,19 +47,40 @@ pub fn Inlined(p: move Program) -> Program with no_io {
 }
 
 // Para un ejecutable optimizado que no se puede cambiar en marcha.
-pub fn Wide(p: move Program) -> Program with no_io {
+pub fn Wide(p: move Program, sole: view List<Bool>) -> Program with no_io {
     var p = move p;
-    Drop(Paste1(edit p, [], wide, true));
+    Drop(Paste1(edit p, [], wide, true, sole));
     return move p;
+}
+
+// Las que solo se llaman desde un sitio, y caben en él.
+pub fn Sole(p: view Program) -> List<Bool> with no_io {
+    var calls: List<I64> = [];
+    for _ in p.Funcs {
+        edit calls.Push(0);
+    }
+    for f in p.Funcs {
+        for x in f.Code {
+            let g = Callee(x);
+            if g >= 0 {
+                calls[g] += 1;
+            }
+        }
+    }
+    var out: List<Bool> = [];
+    for g in 0..<p.Funcs.Len() {
+        edit out.Push(calls[g] == 1 and p.Funcs[g].Code.Len() <= alone);
+    }
+    return out;
 }
 
 // Lo mismo, sin pegar las de `sealed`, que alguien tiene que poder encontrar. Da dónde ha quedado cada instrucción de cada función.
 pub fn Pasted(p: edit Program, sealed: view List<Bool>) -> List<List<I64>> with no_io {
-    return Paste1(edit p, sealed, most, false);
+    return Paste1(edit p, sealed, most, false, []);
 }
 
-fn Paste1(p: edit Program, sealed: view List<Bool>, size: view I64, all: view Bool) -> List<List<I64>> {
-    var made = Inliner(size, all, [], [], []);
+fn Paste1(p: edit Program, sealed: view List<Bool>, size: view I64, all: view Bool, sole: view List<Bool>) -> List<List<I64>> {
+    var made = Inliner(size, all, sole, [], [], []);
     for f in 0..<p.Funcs.Len() {
         edit made.known.Push(Known(if f < sealed.Len() and sealed[f] then 2 else 0, [], [], [], false, -1));
         edit made.done.Push(false);
@@ -115,13 +140,14 @@ extend Inliner {
     fn Learn(self: edit, p: edit Program, g: view I64) -> Known {
         let no = Known(2, [], [], [], false, -1);
         let n = p.Funcs[g].Code.Len();
-        if n == 0 or n > self.most or p.Funcs[g].Item >= 0 or p.Funcs[g].Result >= 0 or not self.all and not Shared(p, p.Funcs[g].Locs[0]) {
+        let most = if g < self.sole.Len() and self.sole[g] then full else self.most;
+        if n == 0 or n > most or p.Funcs[g].Item >= 0 or p.Funcs[g].Result >= 0 or not self.all and not Shared(p, p.Funcs[g].Locs[0]) {
             return no;
         }
         // Lo que ella llama, antes.
         edit self.Into(edit p, g);
         let f = p.Funcs[g];
-        if f.Code.Len() > self.most {
+        if f.Code.Len() > most {
             return no;
         }
         var k = Known(3, [], [], [], false, -1);

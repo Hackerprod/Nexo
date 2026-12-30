@@ -9,10 +9,14 @@ const long: I64 = comptime 40;
 const most: I64 = comptime 20;
 const near: I64 = comptime 10;
 
-pub fn Fronts(p: edit Program) with no_io {
+// Las de `sole` se pegan enteras.
+pub fn Fronts(p: edit Program, sole: view List<Bool>) with no_io {
     let n = p.Funcs.Len();
     var to = core.FillList(-1, n);
     for g in 0..<n {
+        if sole[g] {
+            continue;
+        }
         match Front(p, g) {
             Some(f) => {
                 to[g] = p.Funcs.Len();

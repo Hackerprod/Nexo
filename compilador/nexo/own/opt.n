@@ -24,8 +24,9 @@ pub fn Better(p: move Program) -> Program with no_io {
             None => {}
         }
     }
-    fronts.Fronts(edit p);
-    p = inline.Wide(move p);
+    let sole = inline.Sole(p);
+    fronts.Fronts(edit p, sole);
+    p = inline.Wide(move p, sole);
     let bytes = BytesOf(edit p);
     let slices = SlicesOf(edit p);
     let rows = steps.RowsOf(edit p);
