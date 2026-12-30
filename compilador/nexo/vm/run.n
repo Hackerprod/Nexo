@@ -490,11 +490,9 @@ pub fn Loose(st: edit State, whole: view Shared<Whole>, t: view I64, at: view I6
 }
 
 fn Loosen(st: edit State, whole: view Shared<Whole>, t: view I64, at: view I64, top: view I64) {
-    match Drop(whole.Value.Program.Value, whole.Value.Code, whole.Value.Shapes, edit st, t, at, top) {
-        Ok(_) => {},
-        Err(e) => {
-            raw.Quit(if e.StartsWith("fallo: ") then e else "fallo: {e}", 101);
-        }
+    Drop(whole.Value.Program.Value, whole.Value.Code, whole.Value.Shapes, edit st, t, at, top);
+    if not st.sick.IsEmpty() {
+        raw.Quit(if st.sick.StartsWith("fallo: ") then st.sick else "fallo: {st.sick}", 101);
     }
 }
 
@@ -1134,53 +1132,11 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
             Op.TextLen(a, b) => {
                 raw.PutI64(fp, I64(a), raw.TextLen(raw.GetI64(fp, I64(b))));
             },
-            Op.Clone(a, b, t) => {
-                Clone(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(b)), raw.At(fp, I64(a)));
-                if not st.sick.IsEmpty() {
+            Op.Clone(_, _, _) or Op.Drop(_, _) or Op.Unique(_, _) or Op.Same(_, _, _, _) or Op.Order(_, _, _, _) or Op.Print(_, _) or Op.Hash(_, _, _) or Op.Veil(_, _, _) or Op.Show(_, _, _) or Op.Extend(_, _, _) => {
+                if Valued(p, ops[now], code, shapes, edit st, fp) {
                     where_ = pc;
                     frame = fp;
                     return Well(edit st);
-                }
-            },
-            Op.Drop(a, t) => {
-                match Drop(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), -fp) {
-                    Ok(_) => {},
-                    Err(e) => {
-                        where_ = pc;
-                        frame = fp;
-                        return Err(e);
-                    }
-                }
-            },
-            Op.Unique(a, t) => {
-                let at = raw.GetI64(fp, I64(a));
-                let s = raw.GetI64(at, 0);
-                let e = match p.Types[I64(t)] {
-                    TyDef.Shared(e) => {
-                        value: e;
-                    },
-                    _ => {
-                        value: -1;
-                    }
-                };
-                if raw.Add(s, 0) != 1 {
-                    let n = shapes.All[e].Size;
-                    let own = raw.New(8 + n);
-                    raw.PutI64(own, 0, 1);
-                    Clone(p, code, shapes, edit st, e, s + 8, own + 8);
-                    raw.PutI64(at, 0, own);
-                    // Mientras se copiaba, los demás han podido soltar el suyo.
-                    if raw.Add(s, -1) == 0 {
-                        match Drop(p, code, shapes, edit st, e, s + 8, -fp) {
-                            Ok(_) => {},
-                            Err(e) => {
-                                where_ = pc;
-                                frame = fp;
-                                return Err(e);
-                            }
-                        }
-                        raw.Free(s);
-                    }
                 }
             },
             Op.Hire(a) => {
@@ -1409,33 +1365,6 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                     }
                 }
             },
-            Op.Same(a, b, c, t) => {
-                raw.PutU8(fp, I64(a), if value.Leaf(p, I64(t)) then (if value.SameLeaf(p, I64(t), raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c))) then 1 else 0) else (Glued(p, code, shapes, edit st, I64(t), 2, raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c)), 0, 0)).WrappingU8());
-                if not st.sick.IsEmpty() {
-                    where_ = pc;
-                    frame = fp;
-                    return Well(edit st);
-                }
-            },
-            Op.Order(a, b, c, t) => {
-                raw.PutI64(fp, I64(a), if value.Leaf(p, I64(t)) then value.RankLeaf(p, I64(t), raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c))) else Glued(p, code, shapes, edit st, I64(t), 3, raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c)), 0, 0));
-                if not st.sick.IsEmpty() {
-                    where_ = pc;
-                    frame = fp;
-                    return Well(edit st);
-                }
-            },
-            Op.Print(a, t) => {
-                var out = "";
-                Show(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), edit out);
-                if not st.sick.IsEmpty() {
-                    where_ = pc;
-                    frame = fp;
-                    return Well(edit st);
-                }
-                // Aquí no se mira si hay que parar: lo que queda de la instrucción no tiene dónde seguir en otra función, y enseguida viene un sitio que sí.
-                Print(out);
-            },
             Op.Extern(a, b, n) => {
                 // Mientras espera, otro hilo puede mirar por dónde va.
                 raw.PutI64(st.word, 8, fp);
@@ -1471,7 +1400,7 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 pc = code.Looks[I64(i)].Area;
             },
             _ => {
-                match Slow(p, ops[now], code, shapes, edit st, fp) {
+                match Slow(p, ops[now], code, shapes, fp) {
                     Ok(_) => {},
                     Err(e) => {
                         where_ = pc;
@@ -1546,7 +1475,6 @@ fn Need(s: view I64, n: view I64, each: view I64) {
     raw.PutI64(s, 16, more);
 }
 
-// Suelta un valor, del final al principio, como un ejecutable.
 // Hace una de las operaciones de `glue.n` con un valor de tipo `t`. Lo que da, si es una palabra, es el resultado.
 fn Glued(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, kind: view I64, x: view I64, y: view I64, z: view I64, top: view I64) -> I64 {
     let first = edit st.values.Open(p, shapes, t, kind, x, y, z);
@@ -1571,12 +1499,7 @@ fn Glued(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit S
             }
         } else {
             edit st.values.Keep(b);
-            match Outer(p, code, shapes, edit st, e, there, top) {
-                Ok(_) => {},
-                Err(e) => {
-                    st.sick = e;
-                }
-            }
+            Outer(p, code, shapes, edit st, e, there, top);
         }
         if not st.sick.IsEmpty() {
             edit st.values.Drop(first);
@@ -1584,6 +1507,82 @@ fn Glued(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit S
         }
     }
     return 0;
+}
+
+// Lo que se hace con un valor entero. Aparte de `Run`, que se queda sin registros. `true`: ha fallado.
+fn Valued(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes, st: edit State, fp: view I64) -> Bool {
+    match op {
+        Op.Clone(a, b, t) => {
+            Clone(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(b)), raw.At(fp, I64(a)));
+        },
+        Op.Drop(a, t) => {
+            Drop(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), -fp);
+        },
+        Op.Unique(a, t) => {
+            let at = raw.GetI64(fp, I64(a));
+            let s = raw.GetI64(at, 0);
+            let e = match p.Types[I64(t)] {
+                TyDef.Shared(e) => {
+                    value: e;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if raw.Add(s, 0) != 1 {
+                let n = shapes.All[e].Size;
+                let own = raw.New(8 + n);
+                raw.PutI64(own, 0, 1);
+                Clone(p, code, shapes, edit st, e, s + 8, own + 8);
+                raw.PutI64(at, 0, own);
+                // Mientras se copiaba, los demás han podido soltar el suyo.
+                if raw.Add(s, -1) == 0 {
+                    Drop(p, code, shapes, edit st, e, s + 8, -fp);
+                    raw.Free(s);
+                }
+            }
+        },
+        Op.Same(a, b, c, t) => {
+            raw.PutU8(fp, I64(a), if shapes.All[I64(t)].Leaf then (if value.SameLeaf(p, I64(t), raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c))) then 1 else 0) else (Glued(p, code, shapes, edit st, I64(t), 2, raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c)), 0, 0)).WrappingU8());
+        },
+        Op.Order(a, b, c, t) => {
+            raw.PutI64(fp, I64(a), if shapes.All[I64(t)].Leaf then value.RankLeaf(p, I64(t), raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c))) else Glued(p, code, shapes, edit st, I64(t), 3, raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c)), 0, 0));
+        },
+        Op.Print(a, t) => {
+            var out = "";
+            Show(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(a)), edit out);
+            // Aquí no se mira si hay que parar: lo que queda de la instrucción no tiene dónde seguir en otra función, y enseguida viene un sitio que sí.
+            Print(out);
+        },
+        Op.Hash(a, b, t) => {
+            raw.PutU64(fp, I64(a), Hashed(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(b)), 14695981039346656037));
+        },
+        Op.Veil(a, b, t) => {
+            raw.PutU64(fp, I64(a), Hashed(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(b)), raw.Veil()));
+        },
+        Op.Show(a, b, t) => {
+            var out = "";
+            Show(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(b)), edit out);
+            raw.PutText(raw.At(fp, I64(a)), out);
+        },
+        Op.Extend(a, b, e) => {
+            let each = shapes.All[e].Size;
+            let s = raw.GetI64(fp, I64(a));
+            let q = raw.GetI64(fp, I64(b));
+            let n = raw.GetI64(q, 8);
+            Need(s, n, each);
+            let to = raw.At(raw.GetI64(s, 0), raw.GetI64(s, 8) * each);
+            if n > 0 and shapes.All[e].Drop {
+                // Si es ella misma, puede haberse movido: por eso se lee ahora.
+                let _ = Glued(p, code, shapes, edit st, e, 6, raw.GetI64(q, 0), to, n, 0);
+            } else {
+                raw.Copy(to, raw.GetI64(q, 0), n * each);
+            }
+            raw.PutI64(s, 8, raw.GetI64(s, 8) + n);
+        },
+        _ => {}
+    }
+    return not st.sick.IsEmpty();
 }
 
 // Lo que haya fallado en lo de antes.
@@ -1596,23 +1595,20 @@ fn Well(st: edit State) -> Result<(), String> {
     return Err(why);
 }
 
-// Suelta un valor, del final al principio, como un ejecutable.
-fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, at: view I64, top: view I64) -> Result<(), String> {
+// Suelta un valor, del final al principio, como un ejecutable. Lo que falle queda en `sick`.
+fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, at: view I64, top: view I64) {
     if not shapes.All[t].Drop {
-        return Ok(());
+        return;
     }
-    match p.Types[t] {
-        TyDef.String => {
-            raw.DropText(at);
-            return Ok(());
-        },
-        _ => {}
+    if t == code.Text {
+        raw.DropText(at);
+        return;
     }
     if value.Outer(p, t) {
-        return Outer(p, code, shapes, edit st, t, at, top);
+        Outer(p, code, shapes, edit st, t, at, top);
+        return;
     }
     let _ = Glued(p, code, shapes, edit st, t, 1, at, 0, 0, top);
-    return Well(edit st);
 }
 
 // Copia en `to` el valor de `at`.
@@ -1630,7 +1626,7 @@ fn Clone(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit S
 }
 
 fn Show(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, at: view I64, out: edit String) {
-    if value.Leaf(p, t) {
+    if shapes.All[t].Leaf {
         value.ShowLeaf(p, t, at, edit out);
         return;
     }
@@ -1640,19 +1636,20 @@ fn Show(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
 }
 
 fn Hashed(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, at: view I64, h: view U64) -> U64 {
-    if value.Leaf(p, t) {
+    if shapes.All[t].Leaf {
         return Mixed(value.MixLeaf(p, t, h, at));
     }
     return Mixed((Glued(p, code, shapes, edit st, t, 4, h.WrappingI64(), at, 0, 0)).WrappingU64());
 }
 
 // Lo que solo sabe soltar quien lo hizo: un trabajo, lo que queda de un generador y lo de fuera.
-fn Outer(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, at: view I64, top: view I64) -> Result<(), String> {
+fn Outer(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit State, t: view I64, at: view I64, top: view I64) {
     match p.Types[t] {
         TyDef.Resource(name) => {
             let n = raw.Find("drop_{name}");
             if n < 0 {
-                return Err("sin hacer: soltar {name}");
+                st.sick = "sin hacer: soltar {name}";
+                return;
             }
             let args = Room(code, top);
             raw.PutI64(args, 0, at);
@@ -1667,7 +1664,7 @@ fn Outer(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit S
                 while i >= 0 {
                     let l = p.Funcs[made.Func].Locals[i];
                     if not l.IsRef {
-                        Drop(p, code, shapes, edit st, l.Type, turn.Spot(p, made, there, s + vm.Lead, i), top)?;
+                        Drop(p, code, shapes, edit st, l.Type, turn.Spot(p, made, there, s + vm.Lead, i), top);
                     }
                     i -= 1;
                 }
@@ -1677,14 +1674,18 @@ fn Outer(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit S
         TyDef.Future(_) => {
             let s = raw.GetI64(at, 0);
             if s != 0 {
-                return Forget(edit st, s, Room(code, top));
+                match Forget(edit st, s, Room(code, top)) {
+                    Ok(_) => {},
+                    Err(e) => {
+                        st.sick = e;
+                    }
+                }
             }
         },
         _ => {
-            return Err("sin hacer: soltar otra cosa");
+            st.sick = "sin hacer: soltar otra cosa";
         }
     }
-    return Ok(());
 }
 
 fn Grow(s: view I64, each: view I64) {
@@ -1695,19 +1696,8 @@ fn Grow(s: view I64, each: view I64) {
 }
 
 // Lo que no hace falta que esté en el bucle.
-fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes, st: edit State, fp: view I64) -> Result<(), String> {
+fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes, fp: view I64) -> Result<(), String> {
     match op {
-        Op.Hash(a, b, t) => {
-            raw.PutU64(fp, I64(a), Hashed(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(b)), 14695981039346656037));
-        },
-        Op.Veil(a, b, t) => {
-            raw.PutU64(fp, I64(a), Hashed(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(b)), raw.Veil()));
-        },
-        Op.Show(a, b, t) => {
-            var out = "";
-            Show(p, code, shapes, edit st, I64(t), raw.GetI64(fp, I64(b)), edit out);
-            raw.PutText(raw.At(fp, I64(a)), out);
-        },
         Op.Join(a, b, n) => {
             // `b`: el primero de los sitios con las direcciones.
             var out = "";
@@ -1815,21 +1805,6 @@ fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes
             }
             raw.PutU8(fp, I64(a), if last then 1 else 0);
         },
-        Op.Extend(a, b, e) => {
-            let each = shapes.All[e].Size;
-            let s = raw.GetI64(fp, I64(a));
-            let q = raw.GetI64(fp, I64(b));
-            let n = raw.GetI64(q, 8);
-            Need(s, n, each);
-            let to = raw.At(raw.GetI64(s, 0), raw.GetI64(s, 8) * each);
-            if n > 0 and shapes.All[e].Drop {
-                // Si es ella misma, puede haberse movido: por eso se lee ahora.
-                let _ = Glued(p, code, shapes, edit st, e, 6, raw.GetI64(q, 0), to, n, 0);
-            } else {
-                raw.Copy(to, raw.GetI64(q, 0), n * each);
-            }
-            raw.PutI64(s, 8, raw.GetI64(s, 8) + n);
-        },
         Op.More(a, b, c, each) => {
             Need(raw.GetI64(fp, I64(b)), raw.GetI64(fp, I64(c)), each);
             raw.PutU8(fp, I64(a), 1);
@@ -1854,7 +1829,7 @@ fn Slow(p: view Program, op: view Op, code: view Code, shapes: view shape.Shapes
             return Err("sin hacer");
         }
     }
-    return Well(edit st);
+    return Ok(());
 }
 
 fn Mixed(h: view U64) -> U64 {
