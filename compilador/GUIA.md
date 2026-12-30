@@ -1906,6 +1906,27 @@ La petición trae `Method`, `Path`, `Body`, `Param(nombre)` y `Header(nombre)`. 
 Para pedir: `http.Get("http://127.0.0.1:8080/?nombre=Ana")?` da una respuesta con `Status`, `Body` y `Header(nombre)`. Para
 lo demás, `http.Send(http.Method.Put, url, [], cuerpo)?`.
 
+Cada una de esas abre su conexión y la cierra. Para pedir varias cosas al mismo equipo, un cliente guarda la conexión y la usa para la siguiente:
+
+```nexo no_run
+use std.http;
+
+fn Main() -> Result<(), I64> {
+    let api = http.NewClient();
+    for id in 1..<4 {
+        Print(api.Get("https://ejemplo.org/libros/{id}")?.Body);
+    }
+    return Ok(());
+}
+```
+
+- Tiene `Get`, `Post`, `Send`, las de `async` y, por partes, `Open` y `Upload`. Se puede copiar y usar desde varias tareas a la vez.
+- `http.NewClient(maxKept: 16, keepMs: 60000, trust: …)` dice cuántas conexiones sin usar guarda, cuánto tiempo y en quién confía. Si el servidor avisa de
+  menos tiempo, vale el suyo.
+- Una respuesta a medio leer, o que no se entiende del todo, no deja su conexión a nadie.
+- Si el servidor cierra una conexión guardada justo al ir a usarla, `Get`, `Head`, `Put`, `Delete` y `Options` se repiten solos por una nueva. Un `Post` no se
+  repite nunca: da el error -9505, y tú decides. Para que casi no pase, solo usa una conexión que haya servido hace menos de dos segundos.
+
 - `127.0.0.1` solo atiende a este equipo; `0.0.0.0`, a toda la red.
 - Atiende muchas conexiones a la vez y llama a tu función de una en una, así que esa función puede cambiar lo que capture sin
   más cuidado. Mientras hace algo largo, las demás respuestas esperan.
@@ -3022,7 +3043,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
 | `std.log` | Registro con niveles y campos: `Console`, `File`, `Memory`, `Hide` para secretos |
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |
-| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode`; para `async`, `Attend`, `AttendAsync`, `GetAsync`, `PostAsync`, `SendAsync`, y por partes `AttendParts`, `Open` y `Upload` |
+| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode`; `NewClient`, que reutiliza conexiones; para `async`, `Attend`, `AttendAsync`, `GetAsync`, `PostAsync`, `SendAsync`, y por partes `AttendParts`, `Open` y `Upload` |
 | `std.net` | Conexiones TCP: `Listen`, `Connect`; para `async`, `Open` y `Next` |
 | `std.task` | Trabajos `async`: `Run`, `Sleep`, `Yield`, `All`, `Timeout`, `NewMutex`, `NewChannel`, `Actor` |
 | `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` y `Fixture` |

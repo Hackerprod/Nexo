@@ -16,6 +16,7 @@
 //> HTTP/1.1 200 OK
 //> HTTP/1.1 200 OK
 //> fin: None
+//> con un cliente: ok ok ok ok, 1 conexión
 use std.fs
 use std.http
 use std.net
@@ -68,6 +69,37 @@ async fn Seguidas(p: view I64, trust: view tls.Trust) -> Result<(), I64> {
     return Ok(());
 }
 
+// Cuenta las conexiones, y contesta a lo que llegue por cada una hasta que la cierren.
+async fn Cuenta(l: move net.Listener, cuantas: move task.Mutex<I64>) -> Result<(), I64> {
+    while true {
+        var c = await l.Next()?;
+        with cuantas.Lock() as n { n += 1; }
+        while (await edit c.Ready()).Or(false) {
+            while (await edit c.ReadLine()?).Or("") != "" {}
+            await edit c.Write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")?;
+        }
+    }
+}
+async fn ConCliente(identidad: view tls.Identity, trust: view tls.Trust) -> Result<(), I64> {
+    var l = net.Listen("127.0.0.1:0")?;
+    edit l.Secure(identidad)?;
+    let u = "https://localhost:{l.Port()}/";
+    let cuantas = task.NewMutex(0);
+    region r(capacity: 0) {
+        let s = r.Spawn(Cuenta(move l, cuantas));
+        let c = http.NewClient(trust: trust);
+        var todo = "";
+        for i in 0..<3 { edit todo.Append(" {(await c.GetAsync(u)?).Body}"); }
+        var r2 = await c.Open(u)?;
+        edit todo.Append(" {((await edit r2.Read()?).Or([])).ToText()?}");
+        var n = 0;
+        with cuantas.Lock() as x { n = x; }
+        Print("con un cliente:{todo}, {n} conexión");
+        r.RequestCancel(s);
+    }
+    return Ok(());
+}
+
 async fn Programa() -> Result<(), I64> {
     for caso in ["servidor", "cadena", "propio"] {
         var server = http.Bind("127.0.0.1:0")?;
@@ -82,6 +114,7 @@ async fn Programa() -> Result<(), I64> {
             if caso == "propio" {
                 Print("dos por la misma conexión");
                 await Seguidas(p, trust)?;
+                await ConCliente(tls.Identity.Load("../certificados/propio.pem", "../certificados/propio.clave.pem")?, trust)?;
             }
             cierre.Stop();
             Drop(await move s);

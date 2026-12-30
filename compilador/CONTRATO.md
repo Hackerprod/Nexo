@@ -352,6 +352,7 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | T24 | HTTP mal formado y tamaños que no cuadran | CUMPLE | `t24_http_mal_escrito` |
 | T24 | Límites de cabecera, cuerpo, conexiones y tiempo; varias peticiones por conexión, enteras o partidas | CUMPLE | `t24_http_tiempos` `t24_http_conexion` |
 | §6.7 y T24 | Cuerpos por partes en los dos lados, con espera a quien va despacio, y respuesta parcial que se nota | CUMPLE | `t24_http_por_partes` `t24_http_partes_mal` |
+| §6.7 y T24 | El cliente usa la misma conexión para lo siguiente, con límites de cuántas guarda y cuánto tiempo; nunca una que traiga algo de otra petición, y solo repite lo que se puede repetir | CUMPLE | `t24_http_cliente` |
 | §6.7 | Rutas con huecos | CUMPLE | `t24_http_rutas` |
 | §6.7 y T24 | HTTPS en los dos lados, con el cifrado del sistema: enteras, por partes y seguidas, con cadena de certificados y claves en cada formato | CUMPLE | `t24_https` |
 | §6.7 y T24 | El certificado y el nombre se comprueban siempre: caducado, de otro equipo, de autoridad desconocida o firmado por él mismo; y se nota si cortan, no cifran o no contestan | CUMPLE | `t24_https_rechazos` |
@@ -395,10 +396,6 @@ sencilla y la del cambio que pide el plan. `pruebas/aplicaciones.n` las corre en
 
 El error de coordinación sembrado se repite veinte de veinte. Tiempos, memoria retenida y latencia de soltar, en
 [medidas/aplicaciones.md](medidas/aplicaciones.md). Los estudios con personas del §7 no se han hecho.
-
-Lo que falta de F5:
-
-- El cliente HTTP abre una conexión por petición; no las reutiliza.
 
 Lo cifrado se ha probado además entre los dos motores y con OpenSSL y curl al otro lado, con TLS 1.2 y 1.3 y con cambio de claves a
 mitad, y con AddressSanitizer. TLS 1.1 se rechaza. §6.7 pide un proveedor mantenido y sin criptografía propia: es el del

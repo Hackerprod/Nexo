@@ -4,6 +4,9 @@
 
 - Una función genérica que llama a otra promete `no_alloc`, `no_io` y lo demás con los tipos y las funciones que le da, también de una en otra, y no con lo
   que haría cualquiera: `r.OrErr(42)` ya cabe donde cabía `r.MapErr(…)`.
+- **`http.NewClient()` reutiliza las conexiones**: guarda la de cada equipo y la usa para lo siguiente que se le pida, también cifrada y por partes, con límites
+  de cuántas y cuánto tiempo. Nunca repite por su cuenta un `Post`. En la misma máquina, una petición cifrada baja de 1.276 a 47 µs, y una sin cifrar, de 49
+  a 35. `http.Get` y las demás siguen abriendo una cada vez. Está en la guía, en «Servidores web».
 
 ## 0.10
 

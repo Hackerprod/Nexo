@@ -1,0 +1,274 @@
+// §6.7, T24. Un cliente usa la misma conexión para lo siguiente, y nunca una que pueda traer algo de otra petición. A la derecha, lo que ve el servidor: por qué
+// conexión llega cada cosa.
+//> /a,/b,ok,,,/d,/e | 1:GET /a 1:GET /b 1:GET /trozos 1:GET /nada 1:HEAD /c 1:POST /d 1:GET /e
+//> ok,/a | 1:GET /ultima 2:GET /a
+//> ok,/a | 1:GET /sobra 2:GET /a
+//> /a | 1:HEAD /mal 2:GET /a
+//> ok,/a | 1:GET /cierra 2:GET /a
+//> ok,/a | 1:GET /plazo 2:GET /a
+//> ok,/a | 1:GET /vieja 2:GET /a
+//> ok,/a | 1:GET /hasta 2:GET /a
+//> /trampa,/a,/b | 1:GET /trampa 1:GET /a 2:GET /a 2:GET /b
+//> /trampa,/a | 1:GET /trampa 1:DELETE /a 2:DELETE /a
+//> /trampa,Err(-9505),/b | 1:GET /trampa 1:POST /a 2:GET /b
+//> /a,/b | 1:GET /a 2:GET /b
+//> /a,/b | 1:GET /a 2:GET /b
+//> /a
+//> /b | 1:GET /a 2:GET /b
+//> Ok(200000) Ok(1) Ok(200000) | 1:GET /larga 1:GET /larga 2:GET /larga
+//> Err(-9504) /a | 2:GET /lenta 1:GET /a
+//> true /a | 1:POST /sube 1:GET /a
+//> [Completed(/0,/x0,/y0), Completed(/1,/x1,/y1), Completed(/2,/x2,/y2), Completed(/3,/x3,/y3)] 4
+//> [Completed(/0,/x0,/y0), Completed(/1,/x1,/y1), Completed(/2,/x2,/y2), Completed(/3,/x3,/y3)] 4
+use std.http;
+use std.net;
+use std.parse;
+use std.task;
+
+struct Vista {
+    conexiones: I64;
+    visto: List<String>;
+}
+
+// Lee una petición entera: su primera línea, o nada si ya no hay otra.
+async fn Lee(c: edit net.Stream) -> Option<String> {
+    let primera = match await edit c.ReadLine() {
+        Ok(Some(l)) => {
+            value: l;
+        },
+        _ => {
+            return None;
+        }
+    };
+    var largo = 0;
+    var trozos = false;
+    while true {
+        let l = (await edit c.ReadLine()).Or(None).Or("");
+        if l.IsEmpty() {
+            break;
+        }
+        if l.StartsWith("Content-Length: ") {
+            largo = parse.I64(l.RemovePrefix("Content-Length: ")).Or(0);
+        }
+        trozos = trozos or l == "Transfer-Encoding: chunked";
+    }
+    if largo > 0 {
+        Drop(await edit c.ReadBytes(largo));
+    }
+    while trozos {
+        let l = (await edit c.ReadLine()).Or(None).Or("");
+        if l == "0" {
+            Drop(await edit c.ReadLine());
+            break;
+        }
+    }
+    return Some(primera.RemoveSuffix(" HTTP/1.1"));
+}
+
+// Contesta según la ruta. `false`: esa conexión se acabó.
+async fn Contesta(c: edit net.Stream, ruta: view String, sola: view Bool) -> Bool {
+    let bien = "HTTP/1.1 200 OK\r\n";
+    match ruta {
+        "/trozos" => {
+            Drop(await edit c.Write("{bien}Transfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\nX: 1\r\n\r\n"));
+        },
+        "/nada" => {
+            Drop(await edit c.Write("HTTP/1.1 204 No Content\r\n\r\n"));
+        },
+        "/ultima" => {
+            Drop(await edit c.Write("{bien}Content-Length: 2\r\nConnection: Close\r\n\r\nok"));
+        },
+        "/sobra" => {
+            Drop(await edit c.Write("{bien}Content-Length: 2\r\n\r\nokHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\najeno"));
+        },
+        "/cierra" => {
+            Drop(await edit c.Write("{bien}Content-Length: 2\r\n\r\nok"));
+            return false;
+        },
+        "/plazo" => {
+            Drop(await edit c.Write("{bien}Keep-Alive: max=9, timeout=1\r\nContent-Length: 2\r\n\r\nok"));
+        },
+        "/vieja" => {
+            Drop(await edit c.Write("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"));
+        },
+        "/hasta" => {
+            Drop(await edit c.Write("{bien}\r\nok"));
+            return false;
+        },
+        "/larga" => {
+            Drop(await edit c.Write("{bien}Content-Length: 200000\r\n\r\n{"z".Repeat(200000)}"));
+        },
+        "/lenta" => {
+            await task.Sleep(150);
+            Drop(await edit c.Write("{bien}Content-Length: 2\r\n\r\nok"));
+        },
+        _ => {
+            // A un HEAD se le contesta sin cuerpo, menos en `/mal`.
+            let cuerpo = if sola and ruta != "/mal" then "" else ruta;
+            Drop(await edit c.Write("{bien}Content-Length: {ruta.ByteLen()}\r\n\r\n{cuerpo}"));
+        }
+    }
+    return true;
+}
+
+async fn Atiende(c: move net.Stream, n: move I64, vista: move task.Mutex<Vista>) {
+    var s = move c;
+    var trampa = false;
+    while true {
+        match await Lee(edit s) {
+            Some(l) => {
+                with vista.Lock() as v {
+                    edit v.visto.Push("{n}:{l}");
+                }
+                // La siguiente después de `/trampa` se queda sin contestar.
+                if trampa {
+                    return;
+                }
+                let ruta = l.Split(" ")[1];
+                trampa = ruta == "/trampa";
+                if not await Contesta(edit s, ruta, l.StartsWith("HEAD")) {
+                    return;
+                }
+            },
+            None => {
+                return;
+            }
+        }
+    }
+}
+
+async fn Sirve(puerta: move net.Listener, vista: move task.Mutex<Vista>) {
+    region r(capacity: 0) {
+        var todas: List<TaskHandle<()>> = [];
+        while true {
+            match await puerta.Next() {
+                Ok(move c) => {
+                    var n = 0;
+                    with vista.Lock() as v {
+                        v.conexiones += 1;
+                        n = v.conexiones;
+                    }
+                    edit todas.Push(r.Spawn(Atiende(move c, n, vista)));
+                },
+                Err(_) => {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn Junta(xs: view List<String>, con: view String) -> String {
+    var out = "";
+    for x in xs {
+        out = if out.IsEmpty() then x else "{out}{con}{x}";
+    }
+    return out;
+}
+
+fn Visto(vista: view task.Mutex<Vista>) -> String {
+    with vista.Lock() as v {
+        let todo = Junta(v.visto, " ");
+        v.visto = [];
+        v.conexiones = 0;
+        return todo;
+    }
+}
+
+fn Cuerpo(r: view Result<http.Response, I64>) -> String {
+    return match r {
+        Ok(x) => {
+            value: x.Body;
+        },
+        Err(e) => {
+            value: "Err({e})";
+        }
+    };
+}
+
+async fn Pide(c: move http.Client, u: move String, rutas: move List<String>) -> String {
+    var out: List<String> = [];
+    for ruta in rutas {
+        if ruta.StartsWith("POST ") {
+            edit out.Push(Cuerpo(await c.PostAsync("{u}{ruta.RemovePrefix("POST ")}", "hola!")));
+        } else if ruta.StartsWith("DELETE ") {
+            edit out.Push(Cuerpo(await c.SendAsync(http.Method.Delete, "{u}{ruta.RemovePrefix("DELETE ")}", [], "")));
+        } else if ruta.StartsWith("HEAD ") {
+            edit out.Push(Cuerpo(await c.SendAsync(http.Method.Head, "{u}{ruta.RemovePrefix("HEAD ")}", [], "")));
+        } else {
+            edit out.Push(Cuerpo(await c.GetAsync("{u}{ruta}")));
+        }
+        // Que al servidor le dé tiempo a cerrar lo que cierra.
+        await task.Sleep(10);
+    }
+    return Junta(out, ",");
+}
+
+async fn Baja(c: view http.Client, u: view String, entera: view Bool) -> Result<I64, I64> {
+    var r = await c.Open("{u}/larga")?;
+    var n = 0;
+    while true {
+        match await edit r.Read()? {
+            Some(b) => {
+                n += b.Len();
+                if not entera {
+                    return Ok(1);
+                }
+            },
+            None => {
+                break;
+            }
+        }
+    }
+    // Lo que se lea de más no toca la conexión, que ya es de otro.
+    AssertEq(await edit r.Read(), Ok(None));
+    return Ok(n);
+}
+
+async fn Programa() -> Result<(), I64> {
+    let puerta = net.Listen("127.0.0.1:0")?;
+    let u = "http://127.0.0.1:{puerta.Port()}";
+    let vista = task.NewMutex(Vista(0, []));
+    region r(capacity: 0) {
+        let s = r.Spawn(Sirve(move puerta, vista));
+        for rutas in [["/a", "/b", "/trozos", "/nada", "HEAD /c", "POST /d", "/e"], ["/ultima", "/a"], ["/sobra", "/a"], ["HEAD /mal", "/a"], ["/cierra", "/a"], ["/plazo", "/a"], ["/vieja", "/a"], ["/hasta", "/a"], ["/trampa", "/a", "/b"], ["/trampa", "DELETE /a"], ["/trampa", "POST /a", "/b"]] {
+            let dice = await Pide(http.NewClient(), u, rutas);
+            Print("{dice} | {Visto(vista)}");
+        }
+        // Sin guardar ninguna, y con lo guardado ya caducado.
+        Print("{await Pide(http.NewClient(maxKept: 0), u, ["/a", "/b"])} | {Visto(vista)}");
+        Print("{await Pide(http.NewClient(keepMs: 1), u, ["/a", "/b"])} | {Visto(vista)}");
+        // Quien pide cerrar no la guarda.
+        let c = http.NewClient();
+        Print(Cuerpo(await c.SendAsync(http.Method.Get, "{u}/a", [Entry("connection", "close")], "")));
+        Print("{await Pide(c, u, ["/b"])} | {Visto(vista)}");
+        // Una respuesta a medio leer, o que no llegó a tiempo, no deja su conexión a nadie.
+        let p = http.NewClient();
+        Print("{await Baja(p, u, true)} {await Baja(p, u, false)} {await Baja(p, u, true)} | {Visto(vista)}");
+        Print("{Cuerpo(await p.GetAsync("{u}/lenta", timeoutMs: 40))} {Cuerpo(await p.GetAsync("{u}/a"))} | {Visto(vista)}");
+        var sube = await p.Upload("{u}/sube")?;
+        await edit sube.WriteText("uno")?;
+        var baja = await (move sube).Answer()?;
+        Print("{(await edit baja.Read()?).IsSome()} {Cuerpo(await p.GetAsync("{u}/a"))} | {Visto(vista)}");
+        // Cuatro a la vez: cada una con la suya, y después las cuatro sirven.
+        let q = http.NewClient();
+        for vez in 0..<2 {
+            var juntas: List<TaskHandle<String>> = [];
+            for i in 0..<4 {
+                edit juntas.Push(r.Spawn(Pide(q, u, ["/{i}", "/x{i}", "/y{i}"])));
+            }
+            let todo = await task.All(move juntas);
+            var cuantas = 0;
+            with vista.Lock() as v {
+                cuantas = v.conexiones;
+            }
+            Print("{todo} {cuantas}");
+        }
+        r.RequestCancel(s);
+    }
+    return Ok(());
+}
+
+fn Main() -> Result<(), I64> {
+    return task.Run(Programa());
+}
