@@ -1693,7 +1693,7 @@ extend Gen {
         for l in 0..<n {
             edit self.spans.Push(lives[l]);
         }
-        let given = alloc.Give(lives, floats, weight, free, kept, others);
+        let given = alloc.Give(lives, floats, weight, pairs, Friends(code, live, n), free, kept, others);
         self.saved = [];
         for i in 0..<given.Len() {
             if not floats[i] and given[i] >= 0 and kept.Contains(given[i]) and not self.saved.Contains(given[i]) {
@@ -3711,6 +3711,36 @@ pub fn Kinds(p: view Program, code: view List<Inst>, locals: view List<Local>, l
         }
     }
     return kinds;
+}
+
+// De quién le conviene a cada local el mismo registro: del que se copia, o del primer dato de la cuenta que lo hace.
+fn Friends(code: view List<Inst>, live: view List<Bool>, count: view I64) -> List<List<I64>> {
+    var out: List<List<I64>> = core.FillList([], count);
+    for i in 0..<code.Len() {
+        if not live[i] {
+            continue;
+        }
+        let d = code[i].Dst();
+        if d < 0 {
+            continue;
+        }
+        let from = match code[i] {
+            Inst.Copy(_, q) or Inst.Take(_, q) => {
+                value: if q.Proj.IsEmpty() then q.Base else -1;
+            },
+            Inst.Store(_, Opnd.Local(l)) or Inst.Bin(_, _, Opnd.Local(l), _, _) or Inst.Cast(_, Opnd.Local(l), _) or Inst.Trunc(_, Opnd.Local(l), _) => {
+                value: l;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if from >= 0 and from != d {
+            edit out[d].Push(from);
+            edit out[from].Push(d);
+        }
+    }
+    return out;
 }
 
 // Por qué se multiplica, cuánto se corre después, y si hay que volver a sumar el número.

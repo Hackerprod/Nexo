@@ -114,6 +114,8 @@ struct Work {
     held: List<Bool>;
     // Los que pasan de un sitio a otro algo que no lleva nada que soltar.
     hollow: List<I64>;
+    // Dónde se escribe cada uno, el que solo se escribe una vez.
+    makers: List<I64>;
     // De cada local suelto: cuántas veces se lee, cuántas de ellas en un lugar y no como valor, y cuántas se escribe.
     reads: List<I64>;
     placed: List<I64>;
@@ -134,7 +136,7 @@ struct Block {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()));
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()));
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -1723,6 +1725,10 @@ fn Reaches(p: view Program, t: view I64) -> Reach {
     };
 }
 
+fn ValueOf(n: view Num) -> I64 {
+    return if n.Neg then -I64(n.Abs) else I64(n.Abs);
+}
+
 fn Two(n: view I64) -> I64 {
     return I64(U64(1).ShiftLeft(n));
 }
@@ -1738,6 +1744,12 @@ fn Always(op: view Bin, r: view Reach, k: view I64) -> Option<Bool> {
         Bin.Gt => {
             value: if r.low > k then Some(true) else if r.high <= k then Some(false) else None;
         },
+        Bin.Eq => {
+            value: if r.low > k or r.high < k then Some(false) else if r.low == k and r.high == k then Some(true) else None;
+        },
+        Bin.Ne => {
+            value: if r.low > k or r.high < k then Some(true) else if r.low == k and r.high == k then Some(false) else None;
+        },
         Bin.Ge => {
             value: if r.low >= k then Some(true) else if r.high < k then Some(false) else None;
         },
@@ -1745,6 +1757,63 @@ fn Always(op: view Bin, r: view Reach, k: view I64) -> Option<Bool> {
             value: None;
         }
     };
+}
+
+fn Fixed(o: view Opnd, fixed: view List<Option<Num>>) -> Opnd {
+    return match o {
+        Opnd.Local(l) => {
+            value: match fixed[l] {
+                Some(n) => {
+                    value: Opnd.Const(Value.Int(n));
+                },
+                None => {
+                    value: o;
+                }
+            };
+        },
+        _ => {
+            value: o;
+        }
+    };
+}
+
+fn FixedAt(q: view Place, fixed: view List<Option<Num>>) -> Place {
+    var out = Place(q.Base, []);
+    for x in q.Proj {
+        edit out.Proj.Push(match x {
+            Proj.Index(o) => {
+                value: Proj.Index(Fixed(o, fixed));
+            },
+            Proj.At(o) => {
+                value: Proj.At(Fixed(o, fixed));
+            },
+            _ => {
+                value: x;
+            }
+        });
+    }
+    return out;
+}
+
+// ¿Cabe ese número en ese tipo?
+fn Holds64(p: view Program, t: view I64, n: view Num) -> Bool {
+    let r = Reaches(p, t);
+    if n.Abs >= 4611686018427387904 {
+        return false;
+    }
+    let x = if n.Neg then -I64(n.Abs) else I64(n.Abs);
+    let big = match p.Types[t] {
+        TyDef.Int(ir.IntKind.U64) => {
+            value: x < 0;
+        },
+        TyDef.Int(_) => {
+            value: false;
+        },
+        _ => {
+            value: true;
+        }
+    };
+    return not big and x >= r.low and x <= r.high;
 }
 
 // `at` vale lo que `from` más `by`.
@@ -2469,18 +2538,68 @@ extend Work {
     }
     // Las comparaciones que salen siempre igual, por el tipo de lo que se compara.
     fn Known(self: edit, p: view Program) -> Bool {
-        var made = core.FillList(-1, self.locals.Len());
+        self.makers = core.FillList(-1, self.locals.Len());
         for i in 0..<self.code.Len() {
             let d = self.code[i].Dst();
             if d >= 0 and self.live[i] {
-                made[d] = i;
+                self.makers[d] = i;
             }
         }
+        let made = self.makers;
         var did = false;
+        // Lo que vale siempre el mismo número se escribe con él.
+        var fixed: List<Option<Num>> = core.FillList(None, self.locals.Len());
+        for i in 0..<self.code.Len() {
+            if not self.live[i] {
+                continue;
+            }
+            let d = self.code[i].Dst();
+            if d < self.params or not self.plain[d] or self.writes[d] != 1 {
+                continue;
+            }
+            let n = match self.code[i] {
+                Inst.Const(_, Value.Int(n)) or Inst.Store(_, Opnd.Const(Value.Int(n))) or Inst.Cast(_, Opnd.Const(Value.Int(n)), _) => {
+                    value: Some(n);
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            fixed[d] = match n {
+                Some(x) => {
+                    value: if Holds64(p, self.locals[d].Type, x) then Some(x) else None;
+                },
+                None => {
+                    value: None;
+                }
+            };
+        }
+        for i in 0..<self.code.Len() {
+            if self.live[i] {
+                let new = match self.Worth(self.code[i], fixed) {
+                    Inst.Copy(d, q) => {
+                        value: Inst.Copy(d, self.Inner(p, q, made));
+                    },
+                    Inst.Store(q, o) => {
+                        value: Inst.Store(self.Inner(p, q, made), o);
+                    },
+                    x => {
+                        value: x;
+                    }
+                };
+                if new != self.code[i] {
+                    self.code[i] = new;
+                    did = true;
+                }
+            }
+        }
         for i in 0..<self.code.Len() {
             let said = match self.code[i] {
                 Inst.Bin(d, op, Opnd.Local(l), Opnd.Const(Value.Int(n)), _) => {
-                    value: if self.live[i] and self.plain[l] and self.plain[d] and self.writes[l] == 1 and n.Abs < 4611686018427387904 then Always(op, self.Span(p, l, made[l]), if n.Neg then -I64(n.Abs) else I64(n.Abs)) else None;
+                    value: if self.live[i] and self.plain[l] and self.plain[d] and self.writes[l] == 1 and n.Abs < 4611686018427387904 then Always(op, self.Span(p, l, made[l], 4), if n.Neg then -I64(n.Abs) else I64(n.Abs)) else None;
+                },
+                Inst.Bin(d, op, Opnd.Const(Value.Int(m)), Opnd.Const(Value.Int(n)), _) => {
+                    value: if self.live[i] and self.plain[d] and n.Abs < 4611686018427387904 and m.Abs < 4611686018427387904 then Always(op, Reach(ValueOf(m), ValueOf(m)), ValueOf(n)) else None;
                 },
                 _ => {
                     value: None;
@@ -2514,13 +2633,97 @@ extend Work {
         }
         return did;
     }
-    // Entre qué números está ese local, que se escribe en `at` y en ningún otro sitio.
-    fn Span(self: view, p: view Program, l: view I64, at: view I64) -> Reach {
-        if at >= 0 {
+    fn Worth(self: view, x: view Inst, fixed: view List<Option<Num>>) -> Inst {
+        return match x {
+            Inst.Bin(d, op, a, b, t) => {
+                value: Inst.Bin(d, op, Fixed(a, fixed), Fixed(b, fixed), t);
+            },
+            Inst.Cast(d, o, t) => {
+                value: Inst.Cast(d, Fixed(o, fixed), t);
+            },
+            Inst.Store(q, o) => {
+                value: Inst.Store(FixedAt(q, fixed), Fixed(o, fixed));
+            },
+            Inst.Copy(d, q) => {
+                value: match q.Proj.IsEmpty() {
+                    true => {
+                        value: match Fixed(Opnd.Local(q.Base), fixed) {
+                            Opnd.Const(v) => {
+                                value: Inst.Const(d, v);
+                            },
+                            _ => {
+                                value: x;
+                            }
+                        };
+                    },
+                    false => {
+                        value: Inst.Copy(d, FixedAt(q, fixed));
+                    }
+                };
+            },
+            Inst.Push(q, o) => {
+                value: Inst.Push(q, Fixed(o, fixed));
+            },
+            Inst.Ret(o) => {
+                value: Inst.Ret(Fixed(o, fixed));
+            },
+            _ => {
+                value: x;
+            }
+        };
+    }
+    // Un índice que siempre cae dentro de un `Array` no se mira.
+    fn Inner(self: view, p: view Program, q: view Place, made: view List<I64>) -> Place {
+        var out = Place(q.Base, []);
+        for x in q.Proj {
+            let t = TypeAt(p, self.locals, out);
+            let size = if t < 0 then -1 else (match p.Types[t] {
+                TyDef.Array(_, n) => {
+                    value: if n < 4611686018427387904 then I64(n) else -1;
+                },
+                _ => {
+                    value: -1;
+                }
+            });
+            edit out.Proj.Push(match x {
+                Proj.Index(Opnd.Local(l)) => {
+                    value: match size > 0 and self.plain[l] and self.writes[l] == 1 {
+                        true => {
+                            let r = self.Span(p, l, made[l], 4);
+                            value: if r.low >= 0 and r.high < size then Proj.At(Opnd.Local(l)) else x;
+                        },
+                        false => {
+                            value: x;
+                        }
+                    };
+                },
+                _ => {
+                    value: x;
+                }
+            });
+        }
+        return out;
+    }
+    // Entre qué números está ese local, que se escribe en `at` y en ningún otro sitio. `deep`: hasta dónde se mira de quién sale.
+    fn Span(self: view, p: view Program, l: view I64, at: view I64, deep: view I64) -> Reach {
+        if at >= 0 and deep > 0 {
             match self.code[at] {
-                Inst.Cast(_, _, from) => {
+                Inst.Bin(_, Bin.And, _, Opnd.Const(Value.Int(n)), _) or Inst.Bin(_, Bin.And, Opnd.Const(Value.Int(n)), _, _) => {
+                    if not n.Neg and n.Abs < 4611686018427387904 {
+                        return Reach(0, I64(n.Abs));
+                    }
+                },
+                Inst.Cast(_, Opnd.Local(o), from) or Inst.Trunc(_, Opnd.Local(o), from) => {
+                    // Si cabe entero, vale lo mismo.
+                    let mine = Reaches(p, self.locals[l].Type);
+                    if self.plain[o] and self.writes[o] == 1 {
+                        let r = self.Span(p, o, self.makers[o], deep - 1);
+                        if r.low >= mine.low and r.high <= mine.high and r.low > -4611686018427387904 {
+                            return r;
+                        }
+                    }
                     let r = Reaches(p, from);
-                    if r.low > -4611686018427387904 {
+                    if r.low >= mine.low and r.high <= mine.high and r.low > -4611686018427387904 {
                         return r;
                     }
                 },

@@ -221,57 +221,95 @@ fn Wider(x: edit Life, i: view I64) {
     }
 }
 
-// De cada local, su registro, o -1. `floats`: cuáles van en los de decimales. `free`: los que se pueden usar; `kept`: los que respeta una llamada.
-pub fn Give(lives: view List<Life>, floats: view List<Bool>, weight: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> List<I64> with no_io {
-    var out: List<I64> = [];
+// Un registro ocupado de un sitio a otro.
+struct Stay {
+    from: I64;
+    to: I64;
+}
+
+// Los ratos en que está ocupado un registro, en orden. Dónde iría uno nuevo, o -1 si no cabe.
+fn Slot(stays: view List<Stay>, x: view Life) -> I64 {
+    var low = 0;
+    var high = stays.Len();
+    while low < high {
+        let mid = (low + high) / 2;
+        if stays[mid].to < x.From {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    return if low < stays.Len() and stays[low].from <= x.To then -1 else low;
+}
+
+// De cada local, su registro, o -1. Eligen primero los que más lo aprovechan: los que más se usan para lo que lo ocupan. `floats`: cuáles van en los de
+// decimales. `pairs`: el segundo de una vista, o -1; van los dos o ninguno. `friends`: de quién le conviene el mismo. `free`: los que se pueden usar;
+// `kept`: los que respeta una llamada.
+pub fn Give(lives: view List<Life>, floats: view List<Bool>, weight: view List<I64>, pairs: view List<I64>, friends: view List<List<I64>>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> List<I64> with no_io {
+    let n = pairs.Len();
+    var out: List<I64> = core.FillList(-1, lives.Len());
     var order: List<I64> = [];
-    for l in 0..<lives.Len() {
-        edit out.Push(-1);
+    for l in 0..<n {
         if lives[l].To >= 0 {
             edit order.Push(l);
         }
     }
     edit order.SortBy(fn(l: view I64) -> I64 {
-        return lives[l].From * 1048576 + l;
+        return -(weight[l] * 1024 / (lives[l].To - lives[l].From + 8));
     });
-    // Quién tiene cada registro: los de siempre y, 16 más allá, los de decimales.
-    var owner: List<I64> = [];
-    for _ in 0..<32 {
-        edit owner.Push(-1);
-    }
+    var stays: List<List<Stay>> = core.FillList([], 32);
     for l in order {
-        for r in 0..<32 {
-            if owner[r] >= 0 and lives[owner[r]].To < lives[l].From {
-                owner[r] = -1;
+        let x = lives[l];
+        if floats[l] and x.Calls {
+            continue;
+        }
+        let two = pairs[l] >= 0;
+        var got = -1;
+        var also = -1;
+        var tries: List<I64> = [];
+        for f in friends[l] {
+            if f < n and out[f] >= 0 and floats[f] == floats[l] {
+                edit tries.Push(out[f]);
             }
         }
-        let base = if floats[l] then 16 else 0;
-        var worst = -1;
-        for pass in 0..<2 {
-            for r in if floats[l] then others else if pass == 0 and not lives[l].Calls then free else kept {
-                if floats[l] and lives[l].Calls {
+        if floats[l] {
+            edit tries.Append(others);
+        } else {
+            if not x.Calls {
+                edit tries.Append(free);
+            }
+            edit tries.Append(kept);
+        }
+        for r in tries {
+            if got == r or x.Calls and not kept.Contains(r) {
+                continue;
+            }
+            if Slot(stays[if floats[l] then r + 16 else r], x) < 0 {
+                continue;
+            }
+            if got < 0 {
+                got = r;
+                if not two {
                     break;
                 }
-                if out[l] >= 0 {
-                    break;
-                }
-                if owner[base + r] < 0 {
-                    owner[base + r] = l;
-                    out[l] = r;
-                } else if worst < 0 or weight[owner[base + r]] < weight[owner[base + worst]] {
-                    worst = r;
-                }
+            } else {
+                also = r;
+                break;
             }
         }
-        // No quedan: se queda sin él el que menos se usa.
-        if out[l] < 0 and worst >= 0 {
-            let other = owner[base + worst];
-            if weight[other] < weight[l] {
-                out[other] = -1;
-                out[l] = worst;
-                owner[base + worst] = l;
-            }
+        if got < 0 or two and also < 0 {
+            continue;
+        }
+        out[l] = got;
+        Settle(edit stays[if floats[l] then got + 16 else got], x);
+        if two {
+            out[pairs[l]] = also;
+            Settle(edit stays[also], x);
         }
     }
     return out;
+}
+
+fn Settle(stays: edit List<Stay>, x: view Life) {
+    edit stays.Insert(Slot(stays, x), Stay(x.From, x.To));
 }
