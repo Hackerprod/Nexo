@@ -199,6 +199,20 @@ fn Main() {
     }
     Print("{m.Len()} {m.Get(50)}");
 }
+=== sitio en tabla
+use std.table;
+struct Fila { marca: U8; id: I64; }
+fn Main() {
+    var t = table.New<Fila, table.Soa>();
+    for i in 0..<3 { edit t.Push(Fila(U8(7), i)); }
+    // La primera columna cabe y la segunda no.
+    Print("{edit t.TryReserve(8000000)} {t.Len()} {t.Row(2).id} {t.Row(2).marca}");
+    Print(edit t.TryReserve(100000));
+    for i in 3..<100000 { edit t.Push(Fila(U8(1), i)); }
+    var s = 0;
+    for x in t { s += x.id + I64(x.marca); }
+    Print("{t.Len()} {s}");
+}
 === mismo
 -- app/nexo.toml
 [package]

@@ -306,7 +306,7 @@ fn Skipped(n: view String) -> Bool {
     if ["spot_part", "spot_spent", "spot_mark", "spot_host", "spot_held", "spot_place", "spot_enter", "spot_nap", "spot_carried"].Contains(n) {
         return false;
     }
-    for x in ["mem_", "atomic_", "region_", "spot_", "list_", "shared_"] {
+    for x in ["mem_", "atomic_", "region_", "spot_", "list_", "int_", "shared_"] {
         if n.StartsWith(x) {
             return true;
         }

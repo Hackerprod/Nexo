@@ -706,6 +706,91 @@ extend Slice<U8> {
 @extern("mem_try_room") fn ListTry<T>(to: edit List<T>, count: view I64) -> Bool;
 @extern("list_append") fn AddAll<T: Copy>(to: edit List<T>, items: view Slice<T>) retains(items, in: to);
 
+// ¿Es `T` un entero que cabe en I64? Entonces `RankOf` lo da como I64, en el mismo orden, y `PutRank` lo vuelve a poner. Con otro tipo no hacen nada.
+@extern("int_is") fn IsSmall<T>() -> Bool;
+@extern("int_rank") fn RankOf<T>(x: view T) -> I64;
+@extern("int_put") fn PutRank<T>(to: edit T, rank: view I64);
+
+// Ordena `items`, que son enteros, por lo que vale cada uno en `given`. Los iguales conservan su orden. Es como `List.Sort`, con las dos listas a la vez.
+fn SortRanks<T>(given: move List<I64>, items: edit Slice<T>) {
+    var ranks = move given;
+    let count = Len(ranks);
+    let few = 8;
+    var ordered = true;
+    var start = 0;
+    while start < count {
+        let end = if start + few < count then start + few else count;
+        for i in start + 1..<end {
+            let rank = ranks[i];
+            if rank >= ranks[i - 1] { continue; }
+            let item = RankOf(items[i]);
+            var at = i;
+            while at > start and rank < ranks[at - 1] {
+                ranks[at] = ranks[at - 1];
+                PutRank(edit items[at], RankOf(items[at - 1]));
+                at -= 1;
+            }
+            ranks[at] = rank;
+            PutRank(edit items[at], item);
+        }
+        if start > 0 and ranks[start] < ranks[start - 1] { ordered = false; }
+        start = end;
+    }
+    if ordered { return; }
+    var others: List<I64> = [];
+    edit others.Reserve(count);
+    for _ in 0..<count { Push(edit others, 0); }
+    var otherRanks = others;
+    var width = few;
+    while width < count {
+        MergeRanks(ranks, items, edit otherRanks, edit others, width);
+        width *= 2;
+        if width >= count {
+            for i in 0..<count { PutRank(edit items[i], others[i]); }
+            return;
+        }
+        MergeRanks(otherRanks, others, edit ranks, edit items, width);
+        width *= 2;
+    }
+}
+fn MergeRanks<A, B>(ranks: view List<I64>, items: view Slice<A>, toRanks: edit List<I64>, to: edit Slice<B>, width: view I64) {
+    let count = Len(ranks);
+    var start = 0;
+    while start < count {
+        let middle = if start + width < count then start + width else count;
+        let end = if middle + width < count then middle + width else count;
+        var left = start;
+        var right = middle;
+        while left < middle and right < end {
+            let second = ranks[right] < ranks[left];
+            let from = if second then right else left;
+            toRanks[start] = ranks[from];
+            PutRank(edit to[start], RankOf(items[from]));
+            right += if second then 1 else 0;
+            left += if second then 0 else 1;
+            start += 1;
+        }
+        while left < middle { toRanks[start] = ranks[left]; PutRank(edit to[start], RankOf(items[left])); left += 1; start += 1; }
+        while right < end { toRanks[start] = ranks[right]; PutRank(edit to[start], RankOf(items[right])); right += 1; start += 1; }
+    }
+}
+// Pone en cada sitio el que dice `order`, sin copiar ninguno.
+fn Arrange<T, N>(items: edit Slice<T>, order: view List<N>) {
+    let count = Len(items);
+    var to: List<I64> = [];
+    edit to.Reserve(count);
+    for _ in 0..<count { Push(edit to, 0); }
+    // Adónde va el que está en cada sitio. Cada cambio deja al menos uno en el suyo.
+    for i in 0..<count { to[RankOf(order[i])] = i; }
+    for i in 0..<count {
+        while to[i] != i {
+            let next = to[i];
+            Swap(edit items, i, next);
+            Swap(edit to, i, next);
+        }
+    }
+}
+
 extend List<T> {
     pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return Len(self); }
     pub fn IsEmpty(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return Len(self) == 0; }
@@ -891,6 +976,19 @@ extend Slice<T> {
     // De menor a mayor según lo que dé `key` de cada elemento, o al revés con `descending`. Los iguales conservan su orden.
     // Pide la clave una vez por elemento y no copia ninguno.
     pub fn SortBy<K: Order, F: Call(view T) -> K with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: view F, descending: view Bool = false) with unrestricted {
+        if IsSmall<K>() and Len(self) < 4294967296 {
+            // La clave es un entero: van juntos ella y lo que ordena, y no hay que ir a buscar nada.
+            var ranks: List<I64> = [];
+            edit ranks.Reserve(Len(self));
+            for item in self { let rank = RankOf(key(item)); Push(edit ranks, if descending then -1 - rank else rank); }
+            if IsSmall<T>() { SortRanks(move ranks, edit self); return; }
+            var order: List<U32> = [];
+            edit order.Reserve(Len(self));
+            for i in 0..<Len(self) { Push(edit order, U32(i)); }
+            SortRanks(move ranks, edit order);
+            Arrange(edit self, order);
+            return;
+        }
         var keys: List<K> = [];
         for item in self { Push(edit keys, key(item)); }
         let count = Len(self);
@@ -923,15 +1021,8 @@ extend Slice<T> {
             merged = Replace(edit order, move merged);
             width *= 2;
         }
-        // Adónde va el que está en cada sitio. Cada cambio deja al menos uno en el suyo.
-        for i in 0..<count { merged[order[i]] = i; }
-        for i in 0..<count {
-            while merged[i] != i {
-                let to = merged[i];
-                Swap(edit self, i, to);
-                Swap(edit merged, i, to);
-            }
-        }
+        Drop(move merged);
+        Arrange(edit self, order);
     }
 
     // Una lista con lo que dé `change` de cada elemento.

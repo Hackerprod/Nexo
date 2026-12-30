@@ -456,11 +456,11 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 287 funciones externas distintas, en 312 declaraciones.
+Hay 290 funciones externas distintas, en 317 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 173 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 176 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 37 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 74 | Una llamada al sistema, y se quedan |
 | Cifrado | 3 | Las del sistema |
@@ -482,8 +482,11 @@ Hay 287 funciones externas distintas, en 312 declaraciones.
 | `float_unsign` | math | Memoria | nada más | Apaga el bit del signo de un F64 o un F32 |
 | `hash_veil` | prelude | Memoria | nada más | El hash de una clave, empezando por un número que solo conoce este proceso |
 | `hash_veils` | prelude | Memoria | nada más | ¿Se puede esconder el hash de las claves? Al compilar, no |
+| `int_is` | prelude | Memoria | nada más | ¿Es un tipo entero que cabe en I64? Se sabe al compilar |
+| `int_put` | prelude | Memoria | nada más | Pone un I64 en un sitio de un tipo entero: es una conversión |
+| `int_rank` | prelude | Memoria | nada más | Lee como I64 un valor de un tipo entero: es una conversión |
 | `list_append` | prelude | Memoria | reserva memoria | Copia de una vez al final de una lista lo que mira una vista, con el sitio justo |
-| `list_room` | prelude | Memoria | reserva memoria | Guarda sitio de una vez para lo que se vaya a añadir a una lista |
+| `list_room` | prelude, table | Memoria | reserva memoria | Guarda sitio de una vez para lo que se vaya a añadir a una lista |
 | `math_sqrt` | math | Memoria | nada más | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
 | `mem_adopt` | mem | Memoria | nada más | Vuelve a dar un solo dueño a un bloque que tenía varios |
 | `mem_age` | mem | Memoria | nada más | La edad de la entrada de un bloque de varios dueños, para notar un nombre caducado |
@@ -507,7 +510,7 @@ Hay 287 funciones externas distintas, en 312 declaraciones.
 | `mem_source` | mem | Memoria | nada más | Lee quién dio el bloque |
 | `mem_span` | prelude | Memoria | nada más | Mira que unos sitios seguidos de un bloque tengan valor, antes de prestarlos como un `Slice` |
 | `mem_take` | mem | Memoria | nada más | Saca el valor de un sitio: hoja C05 |
-| `mem_try_room` | prelude | Memoria | reserva memoria | Amplía el sitio de una lista, o la deja como estaba y lo dice si no queda memoria |
+| `mem_try_room` | prelude, table | Memoria | reserva memoria | Amplía el sitio de una lista, o la deja como estaba y lo dice si no queda memoria |
 | `region_array` | memory | Memoria | ocupa sitio en una región | Una lista dentro de una región |
 | `region_left` | memory | Memoria | nada más | Lee los bytes libres de la región |
 | `region_room` | memory | Memoria | ocupa sitio en una región | Reserva dentro de la región |

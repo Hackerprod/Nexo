@@ -8634,6 +8634,35 @@ extend Lower {
                     return Ok(done);
                 }
             },
+            // Un entero de cualquier tipo que quepa en I64, como I64 y de vuelta. Con otro tipo no hacen nada: quien las usa pregunta antes.
+            "int_is" => {
+                return Ok(ConstVal(types.Boolean, Value.Bool(Small(c, ts[0]))));
+            },
+            "int_rank" => {
+                if not Small(c, ts[0]) {
+                    return Ok(ConstVal(types.Signed, Value.Int(ir.Whole(0))));
+                }
+                let from = edit self.Tmp(edit c, ts[0]);
+                let l = edit self.Tmp(edit c, types.Signed);
+                edit self.Put(match out[0] {
+                    IArg.Val(o) => {
+                        value: Inst.Store(At(from), o);
+                    },
+                    IArg.Ref(p) => {
+                        value: Inst.Copy(from, p);
+                    }
+                });
+                edit self.Put(Inst.Trunc(l, Opnd.Local(from), ts[0]));
+                return Ok(TmpVal(types.Signed, l));
+            },
+            "int_put" => {
+                if Small(c, ts[0]) {
+                    let l = edit self.Tmp(edit c, ts[0]);
+                    edit self.Put(Inst.Trunc(l, ValueIn(out[1]), types.Signed));
+                    edit self.Put(Inst.Store(PlaceIn(out[0]), Opnd.Local(l)));
+                }
+                return Ok(ConstVal(types.Unit, Value.Unit));
+            },
             // Lo que toca una región lo hace la propia IR.
             "region_array" or "region_room" or "list_room" or "region_left" or "shared_alone" or "hash_veil" or "task_fetch" or "task_finish" or "task_advance" => {
                 if x == "task_advance" {
@@ -8976,4 +9005,16 @@ extend Lower {
         }
         return Ok(());
     }
+}
+
+// Un entero que cabe en I64.
+fn Small(c: view Checker, t: view I64) -> Bool {
+    return match c.Types.All[t] {
+        Ty.Int(k) => {
+            value: k != IntKind.U64;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }

@@ -304,6 +304,17 @@ fn TestUnaListaQueNoCabeEsUnError() {
     test.Check(Nexo(dir, ["run", "main.n"]).Out.StartsWith("Ok(()) [1, 2, 3] false\n"));
 }
 
+// En una tabla por columnas puede caber una y no la siguiente: las filas siguen siendo las que eran (issue 91).
+fn TestUnaTablaQueNoCabeEsUnError() {
+    if not OnLinux() {
+        return;
+    }
+    let dir = test.TempDir();
+    Put(dir, "main.n", Text("sitio en tabla"));
+    Drop(ayuda.Good(dir, ["build", "--no-hot", "main.n", "-o", "x", "--stack", "8"]));
+    AssertEq(Shell(dir, "ulimit -v 49152; ./x"), Ended(0, "Err(-9901) 3 2 7\nOk(())\n100000 5000050018\n", ""));
+}
+
 // De qué código salió, sin que importe desde dónde se pregunta (issue 72).
 fn TestLaRevisionVaDentro() {
     let dir = test.TempDir();
