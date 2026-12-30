@@ -1481,12 +1481,24 @@ extend Gen {
         if not self.framed {
             edit self.Still0();
         }
+        // Dónde empieza cada bucle.
+        var heads = core.FillList(false, p.Funcs[f].Code.Len() + 1);
+        if self.guide.IsEmpty() and not self.framed {
+            for i in 0..<p.Funcs[f].Code.Len() {
+                for to in Jumps(p.Funcs[f].Code[i]) {
+                    heads[to] = heads[to] or to <= i and live[i];
+                }
+            }
+        }
         var past = 0;
         for i in 0..<p.Funcs[f].Code.Len() {
             if i < past {
                 continue;
             }
             if self.labels[i] >= 0 {
+                if heads[i] {
+                    edit self.a.Loop();
+                }
                 edit self.a.Here(self.labels[i]);
             }
             if live[i] {
@@ -1717,8 +1729,18 @@ extend Gen {
             Inst.CallExt(_, "math_sqrt", _) => {
                 value: 0;
             },
-            Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
+            Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
                 value: 1;
+            },
+            Inst.Hash(_, q) => {
+                value: match p.Types[TypeOf(p, f, q)] {
+                    TyDef.Bool or TyDef.Int(_) => {
+                        value: 0;
+                    },
+                    _ => {
+                        value: 1;
+                    }
+                };
             },
             Inst.Raw(_, RawOp.Cut, _, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) => {
                 value: 0;
@@ -2884,6 +2906,55 @@ extend Gen {
         }
         edit self.Keep(p, d, r);
     }
+    // Entre un número fijo: se multiplica por su inverso y se queda la mitad de arriba (Granlund y Montgomery). `big`: es un U64.
+    fn Fixed(self: edit, p: view Program, d: view I64, whole: view Bool, x: view I64, k: view I64, big: view Bool) {
+        var n = x;
+        if n == accumulator {
+            edit self.a.Move(second, accumulator);
+            n = second;
+        }
+        let m = if big then Magic(k.WrappingU64()) else SignedMagic(k);
+        edit self.a.Set(accumulator, m.by);
+        edit self.a.One(if big then 4 else 5, 8, Rm.Reg(n));
+        if big and m.more {
+            edit self.a.Move(accumulator, n);
+            edit self.a.Alu(asm.Sub, 8, accumulator, Rm.Reg(third));
+            edit self.a.Shift(5, 8, accumulator, 1);
+            edit self.a.Alu(asm.Add, 8, third, Rm.Reg(accumulator));
+            if m.shift > 1 {
+                edit self.a.Shift(5, 8, third, m.shift - 1);
+            }
+        } else if big {
+            if m.shift > 0 {
+                edit self.a.Shift(5, 8, third, m.shift);
+            }
+        } else {
+            if k > 0 and m.by < 0 {
+                edit self.a.Alu(asm.Add, 8, third, Rm.Reg(n));
+            } else if k < 0 and m.by > 0 {
+                edit self.a.Alu(asm.Sub, 8, third, Rm.Reg(n));
+            }
+            if m.shift > 0 {
+                edit self.a.Shift(7, 8, third, m.shift);
+            }
+            edit self.a.Move(accumulator, third);
+            edit self.a.Shift(5, 8, accumulator, 63);
+            edit self.a.Alu(asm.Add, 8, third, Rm.Reg(accumulator));
+        }
+        if whole {
+            edit self.Keep(p, d, third);
+            return;
+        }
+        if asm.Fits32(k) {
+            edit self.a.MulK(8, accumulator, Rm.Reg(third), k);
+        } else {
+            edit self.a.Set(accumulator, k);
+            edit self.a.Mul(8, accumulator, Rm.Reg(third));
+        }
+        edit self.a.Move(third, n);
+        edit self.a.Alu(asm.Sub, 8, third, Rm.Reg(accumulator));
+        edit self.Keep(p, d, third);
+    }
     fn Divide(self: edit, p: view Program, d: view I64, whole: view Bool, a: view Opnd, b: view Opnd, size: view I64, signed: view Bool) {
         let known = Whole(b);
         let k = known.Or(0);
@@ -2933,6 +3004,10 @@ extend Gen {
                 edit self.Keep(p, d, accumulator);
                 return;
             }
+        }
+        if known.IsSome() and (if signed or size < 8 then k > 2 or k < -1 else k > 2 or k < 0) {
+            edit self.Fixed(p, d, whole, x, k, size == 8 and not signed);
+            return;
         }
         let y = edit self.Int(p, b, second);
         let done = edit self.a.Label();
@@ -3638,6 +3713,83 @@ pub fn Kinds(p: view Program, code: view List<Inst>, locals: view List<Local>, l
     return kinds;
 }
 
+// Por qué se multiplica, cuánto se corre después, y si hay que volver a sumar el número.
+struct Inverse {
+    by: I64;
+    shift: I64;
+    more: Bool;
+}
+
+// Las dos cuentas son las de «Hacker's Delight», capítulo 10.
+fn SignedMagic(d: view I64) -> Inverse {
+    let top = U64(9223372036854775808);
+    let size = if d < 0 then 0.WrappingU64().WrappingSub(d.WrappingU64()) else U64(d);
+    let t = top + d.WrappingU64().ShiftRight(63);
+    let most = t - 1 - t % size;
+    var p = 63;
+    var a = top / most;
+    var x = top - a * most;
+    var b = top / size;
+    var y = top - b * size;
+    while true {
+        p += 1;
+        a = a.WrappingMul(2);
+        x = x * 2;
+        if x >= most {
+            a += 1;
+            x -= most;
+        }
+        b = b.WrappingMul(2);
+        y = y * 2;
+        if y >= size {
+            b += 1;
+            y -= size;
+        }
+        let left = size - y;
+        if not (a < left or a == left and x == 0) {
+            break;
+        }
+    }
+    let by = b.WrappingAdd(1).WrappingI64();
+    return Inverse(if d < 0 then 0.WrappingSub(by) else by, p - 64, false);
+}
+
+fn Magic(d: view U64) -> Inverse {
+    let top = U64(9223372036854775808);
+    let all = U64(18446744073709551615);
+    var more = false;
+    let most = all - U64(0).WrappingSub(d) % d;
+    var p = 63;
+    var a = top / most;
+    var x = top - a * most;
+    var b = (top - 1) / d;
+    var y = top - 1 - b * d;
+    while true {
+        p += 1;
+        if x >= most - x {
+            a = a.WrappingMul(2).WrappingAdd(1);
+            x = x.WrappingMul(2).WrappingSub(most);
+        } else {
+            a = a.WrappingMul(2);
+            x = x * 2;
+        }
+        if y + 1 >= d - y {
+            more = more or b >= top - 1;
+            b = b.WrappingMul(2).WrappingAdd(1);
+            y = y.WrappingMul(2).WrappingAdd(1).WrappingSub(d);
+        } else {
+            more = more or b >= top;
+            b = b.WrappingMul(2);
+            y = y * 2 + 1;
+        }
+        let left = d - 1 - y;
+        if not (p < 128 and (a < left or a == left and x == 0)) {
+            break;
+        }
+    }
+    return Inverse(b.WrappingAdd(1).WrappingI64(), p - 64, more);
+}
+
 fn IsElement(x: view Proj) -> Bool {
     return match x {
         Proj.Index(_) or Proj.At(_) or Proj.Past(_, _) => {
@@ -3976,6 +4128,15 @@ extend Gen {
         }
     }
     // Un resultado entero de C, que puede traer basura por encima de su tamaño.
+    // Lo mismo, de quien contesta sí o no.
+    fn Truth(self: edit, p: view Program, d: view I64) {
+        if self.Next(p, d) {
+            edit self.a.Test(1, accumulator, accumulator);
+            self.fused = asm.NotSame;
+            return;
+        }
+        edit self.Answer(p, d, 1, false);
+    }
     fn Answer(self: edit, p: view Program, d: view I64, size: view I64, signed: view Bool) {
         let r = self.To(d);
         edit self.a.Widen(r, size, signed, accumulator);
@@ -4488,7 +4649,7 @@ extend Gen {
         } else {
             edit self.Glued(2, t);
         }
-        edit self.Answer(p, d, 1, false);
+        edit self.Truth(p, d);
     }
     // Un entero o una palabra de un lugar, en ese registro.
     fn Whole(self: edit, p: view Program, q: view Place, t: view I64, r: view I64) {
@@ -4558,7 +4719,19 @@ extend Gen {
             },
             TyDef.Bool or TyDef.Int(_) => {
                 edit self.Whole(p, q, t, accumulator);
-                edit self.Run(p, "nx_hash_u64", [h, Datum.Reg(accumulator)]);
+                match h {
+                    Datum.Num(n) => {
+                        // Lo mismo que `HashWord` en `rt/texts.n`.
+                        edit self.a.Set(second, n);
+                        edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(second));
+                        edit self.a.Set(second, -7046029254386353131);
+                        edit self.a.One(4, 8, Rm.Reg(second));
+                        edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(third));
+                    },
+                    _ => {
+                        edit self.Run(p, "nx_hash_u64", [h, Datum.Reg(accumulator)]);
+                    }
+                }
                 return;
             },
             TyDef.F32 or TyDef.F64 => {
@@ -4780,11 +4953,28 @@ extend Gen {
             edit self.a.Lea(asm.Rsi, again);
             edit self.Machine(p, "regions", "room", [Datum.Word(Near(asm.Rsi, 24)), Datum.Reg(asm.Rsi), Datum.Reg(third), Datum.Num(self.shapes.All[e].Size)]);
             edit self.Back(held);
+            if self.Next(p, d) {
+                // Como si hubiera cabido, o no.
+                edit self.a.AluK(asm.Xor, 4, Rm.Reg(accumulator), 1);
+                edit self.a.Test(1, accumulator, accumulator);
+                edit self.a.Here(fits);
+                edit self.a.Here(done);
+                self.fused = asm.NotMore;
+                return;
+            }
             edit self.Answer(p, d, 1, false);
             edit self.a.Jump(done);
         } else {
             edit self.Machine(p, "lists", "room", [Datum.To(m), Datum.Num(self.shapes.All[e].Size), Datum.Of(n)]);
             edit self.Back(held);
+            if self.Next(p, d) {
+                edit self.a.Set0(accumulator);
+                edit self.a.Test(4, accumulator, accumulator);
+                edit self.a.Here(fits);
+                edit self.a.Here(done);
+                self.fused = asm.NotMore;
+                return;
+            }
         }
         edit self.a.Here(fits);
         edit self.Set(p, d, Opnd.Const(Value.Bool(true)));

@@ -210,6 +210,7 @@ extend Work {
             edit self.Compact();
             edit self.Look(p);
             edit self.Needs();
+            did = edit self.Known(p) or did;
             did = edit self.Follow() or did;
             edit self.Look(p);
             for i in (paths.Empties(p, self.code, self.locals, self.params, self.live, self.targets)).Drops {
@@ -1704,6 +1705,48 @@ extend Work {
     }
 }
 
+// Del menor al mayor que puede ser.
+struct Reach {
+    low: I64;
+    high: I64;
+}
+
+// Los de un tipo. De los de 64 bits, todos.
+fn Reaches(p: view Program, t: view I64) -> Reach {
+    return match p.Types[t] {
+        TyDef.Int(k) => {
+            value: if k.Bits() == 64 then Reach(-9223372036854775808, 9223372036854775807) else if k.Signed() then Reach(-Two(k.Bits() - 1), Two(k.Bits() - 1) - 1) else Reach(0, Two(k.Bits()) - 1);
+        },
+        _ => {
+            value: Reach(-9223372036854775808, 9223372036854775807);
+        }
+    };
+}
+
+fn Two(n: view I64) -> I64 {
+    return I64(U64(1).ShiftLeft(n));
+}
+
+fn Always(op: view Bin, r: view Reach, k: view I64) -> Option<Bool> {
+    return match op {
+        Bin.Lt => {
+            value: if r.high < k then Some(true) else if r.low >= k then Some(false) else None;
+        },
+        Bin.Le => {
+            value: if r.high <= k then Some(true) else if r.low > k then Some(false) else None;
+        },
+        Bin.Gt => {
+            value: if r.low > k then Some(true) else if r.high <= k then Some(false) else None;
+        },
+        Bin.Ge => {
+            value: if r.low >= k then Some(true) else if r.high < k then Some(false) else None;
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
 // `at` vale lo que `from` más `by`.
 struct Sum {
     at: I64;
@@ -2423,6 +2466,71 @@ extend Work {
             Drop(edit self.Dead(p));
             edit self.Compact();
         }
+    }
+    // Las comparaciones que salen siempre igual, por el tipo de lo que se compara.
+    fn Known(self: edit, p: view Program) -> Bool {
+        var made = core.FillList(-1, self.locals.Len());
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if d >= 0 and self.live[i] {
+                made[d] = i;
+            }
+        }
+        var did = false;
+        for i in 0..<self.code.Len() {
+            let said = match self.code[i] {
+                Inst.Bin(d, op, Opnd.Local(l), Opnd.Const(Value.Int(n)), _) => {
+                    value: if self.live[i] and self.plain[l] and self.plain[d] and self.writes[l] == 1 and n.Abs < 4611686018427387904 then Always(op, self.Span(p, l, made[l]), if n.Neg then -I64(n.Abs) else I64(n.Abs)) else None;
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            match said {
+                Some(yes) => {
+                    let d = self.code[i].Dst();
+                    self.code[i] = Inst.Const(d, Value.Bool(yes));
+                    did = true;
+                    if i + 1 < self.code.Len() and self.targets[i + 1] == 0 {
+                        let next = match self.code[i + 1] {
+                            Inst.Br(Opnd.Local(c), a, b) => {
+                                value: if c == d then Inst.Jump(if yes then a else b) else self.code[i + 1];
+                            },
+                            _ => {
+                                value: self.code[i + 1];
+                            }
+                        };
+                        self.code[i + 1] = next;
+                    }
+                },
+                None => {}
+            }
+        }
+        if did {
+            edit self.Look(p);
+            edit self.Compact();
+            edit self.Look(p);
+            edit self.Needs();
+        }
+        return did;
+    }
+    // Entre qué números está ese local, que se escribe en `at` y en ningún otro sitio.
+    fn Span(self: view, p: view Program, l: view I64, at: view I64) -> Reach {
+        if at >= 0 {
+            match self.code[at] {
+                Inst.Cast(_, _, from) => {
+                    let r = Reaches(p, from);
+                    if r.low > -4611686018427387904 {
+                        return r;
+                    }
+                },
+                Inst.Len(_, _) => {
+                    return Reach(0, 9223372036854775807);
+                },
+                _ => {}
+            }
+        }
+        return Reaches(p, self.locals[l].Type);
     }
     // Lo que solo falla, al final.
     fn Chill(self: edit, p: view Program) {

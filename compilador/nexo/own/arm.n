@@ -416,6 +416,9 @@ pub fn One(a: edit Asm, kind: view I64, size: view I64, b: view Rm) with no_io {
     if kind == 3 {
         W(edit a, 1795162112 + Wide(size) + x * 65536 + zero * 32 + x);
         a.Last = minus;
+    } else if kind == 5 {
+        // La mitad de arriba, con signo. La de abajo no la mira nadie.
+        W(edit a, 2604694528 + x * 65536 + low * 32 + high);
     } else if kind == 4 {
         W(edit a, 2613083136 + x * 65536 + low * 32 + near);
         W(edit a, 2600500224 + x * 65536 + low * 32 + low);

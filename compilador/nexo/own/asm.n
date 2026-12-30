@@ -120,6 +120,50 @@ extend Asm {
         }
         return self.Code.Len();
     }
+    // Lo mismo donde se puede estar pasando.
+    pub fn Loop(self: edit) with no_io {
+        if self.Arm {
+            Drop(edit self.Aligned());
+            return;
+        }
+        var left = (16 - self.Code.Len() % 16) % 16;
+        while left > 0 {
+            let n = if left > 9 then 9 else left;
+            let one: List<I64> = match n {
+                1 => {
+                    value: [144];
+                },
+                2 => {
+                    value: [102, 144];
+                },
+                3 => {
+                    value: [15, 31, 0];
+                },
+                4 => {
+                    value: [15, 31, 64, 0];
+                },
+                5 => {
+                    value: [15, 31, 68, 0, 0];
+                },
+                6 => {
+                    value: [102, 15, 31, 68, 0, 0];
+                },
+                7 => {
+                    value: [15, 31, 128, 0, 0, 0, 0];
+                },
+                8 => {
+                    value: [15, 31, 132, 0, 0, 0, 0, 0];
+                },
+                _ => {
+                    value: [102, 15, 31, 132, 0, 0, 0, 0, 0];
+                }
+            };
+            for x in one {
+                edit self.B(x);
+            }
+            left -= n;
+        }
+    }
     pub fn Label(self: edit) -> I64 with no_io {
         edit self.labels.Push(-1);
         return self.labels.Len() - 1;
