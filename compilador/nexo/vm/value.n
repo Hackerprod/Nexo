@@ -148,7 +148,7 @@ pub fn Outer(p: view Program, t: view I64) -> Bool with no_io {
     };
 }
 
-// Una lista de una región es, por dentro, una lista.
+// Una lista de una región es, por dentro, una lista; menos para soltarla, que su memoria es de la región.
 fn Bare(p: view Program, t: view I64) -> I64 {
     return match p.Types[t] {
         TyDef.Regional(e) => {
@@ -172,7 +172,7 @@ pub fn Leaf(p: view Program, t: view I64) -> Bool with no_io {
     };
 }
 
-fn IsText(p: view Program, t: view I64) -> Bool {
+pub fn IsText(p: view Program, t: view I64) -> Bool with no_io {
     return match p.Types[t] {
         TyDef.String => {
             value: true;
@@ -1115,7 +1115,7 @@ extend Values {
             self.end = self.base;
             self.limit = self.base + size;
         }
-        let e = edit self.Way(p, shapes, Bare(p, t), kind);
+        let e = edit self.Way(p, shapes, if kind == 1 then t else Bare(p, t), kind);
         let b = self.free + 16;
         let size = self.entries[e].size;
         if not edit self.Fits(b + size) {
@@ -1130,7 +1130,7 @@ extend Values {
         return b;
     }
     pub fn Entry(self: view, p: view Program, t: view I64, kind: view I64) -> I64 with no_io {
-        return self.entries[self.ways[Bare(p, t) * kinds + kind]].at;
+        return self.entries[self.ways[(if kind == 1 then t else Bare(p, t)) * kinds + kind]].at;
     }
     // Lo que ha dado la que empezó en `b`.
     pub fn Result(self: view, b: view I64) -> I64 with no_io {

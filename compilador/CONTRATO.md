@@ -10,7 +10,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 
 | Regla | Qué exige | Estado | Programas |
 |---|---|---|---|
-| P02 y T01 | Copiar da un valor independiente, también en lo anidado | CUMPLE | `p02_copia_anidada` `p02_copia_de_struct` `p02_copia_de_enum` |
+| P02 y T01 | Copiar da un valor independiente, también en lo anidado | CUMPLE | `p02_copia_anidada` `p02_copia_de_struct` `p02_copia_de_enum` `p02_muy_anidado` `t07_compartido_se_separa` |
 | P02 y T02 | Un recurso no se duplica, ni escondido en un struct, un enum o una lista | CUMPLE | `p02_enum_con_recurso_vacio` `p02_copiar_recurso` `p02_copiar_recurso_tras_salir` `p02_copiar_recurso_en_struct` `p02_copiar_recurso_en_enum` `p02_copiar_lista_de_recursos` `p02_sacar_recurso_de_campo` |
 | P02 y T02 | Lo entregado con `move` ya no se usa | CUMPLE | `p02_uso_tras_mover` `p02_uso_tras_mover_en_rama` `p02_mover_en_bucle` `p02_uso_tras_soltar` `p02_numero_tras_mover` `p02_campo_entregado` `p02_campo_repuesto` `p02_mover_y_volver_a_llenar` `p02_uso_de_parte_entregada` `p02_todo_tras_entregar_parte` |
 | P02 y T17 | Duplicar un `T` exige pedir `Copy` | CUMPLE | `d08_sin_copiar_generico` `d08_copiar_con_cota` `p02_generico_copia_recurso` `p02_generico_sin_copy_en_uso` |

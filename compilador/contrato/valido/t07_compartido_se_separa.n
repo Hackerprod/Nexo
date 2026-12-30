@@ -1,0 +1,36 @@
+// P02 y T07. Quien cambia un `Shared` que tienen otros se queda con una copia entera suya, y añadir una lista a sí misma copia cada elemento.
+//> Nota(a: 1, s: un texto bastante largo para no caber) Nota(a: 8, s: un texto bastante largo para no caber)
+//> [[Nota(a: 1, s: un texto bastante largo para no caber), Nota(a: 2, s: x), Nota(a: 1, s: un texto bastante largo para no caber), Nota(a: 2, s: x), Nota(a: 0, s: otro texto que tampoco cabe dentro 0)], [Nota(a: 1, s: un texto bastante largo para no caber), Nota(a: 2, s: x), Nota(a: 1, s: un texto bastante largo para no caber), Nota(a: 2, s: x), Nota(a: 1, s: otro texto que tampoco cabe dentro 1)], [Nota(a: 1, s: un texto bastante largo para no caber), Nota(a: 2, s: x), Nota(a: 1, s: un texto bastante largo para no caber), Nota(a: 2, s: x), Nota(a: 2, s: otro texto que tampoco cabe dentro 2)]]
+//> false
+use std.shared.Shared;
+
+@derive(PartialEq, Format)
+struct Nota {
+    a: I64;
+    s: String;
+}
+
+fn Main() {
+    var a = Shared(Value: Nota(1, "un texto bastante largo para no caber"));
+    var b = a;
+    with b.PrepareUnique() as v {
+        v.a = 7;
+    }
+    with b.PrepareUnique() as v {
+        v.a += 1;
+    }
+    Print("{a.Value} {b.Value}");
+    var l = [Nota(1, "un texto bastante largo para no caber"), Nota(2, "x")];
+    let m = l;
+    l = JoinLists(l, m);
+    var t = [Shared(Value: l)];
+    edit t.Push(t[0]);
+    edit t.Push(t[0]);
+    for i in 0..<3 {
+        with t[i].PrepareUnique() as v {
+            edit v.Push(Nota(i, "otro texto que tampoco cabe dentro {i}"));
+        }
+    }
+    Print(t);
+    Print(t[0] == t[1]);
+}

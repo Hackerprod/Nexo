@@ -1579,7 +1579,7 @@ fn Drop(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit St
     if not shapes.All[t].Drop {
         return;
     }
-    if t == code.Text {
+    if value.IsText(p, t) {
         raw.DropText(at);
         return;
     }
@@ -1596,7 +1596,7 @@ fn Clone(p: view Program, code: view Code, shapes: view shape.Shapes, st: edit S
         raw.Copy(to, at, shapes.All[t].Size);
         return;
     }
-    if t == code.Text {
+    if value.IsText(p, t) {
         raw.Copy(to, at, 24);
         raw.HoldText(to);
         return;

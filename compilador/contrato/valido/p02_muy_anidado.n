@@ -1,0 +1,24 @@
+// P02. Copiar, comparar y soltar datos con cientos de miles de niveles va igual en `nexo run` que en un ejecutable.
+//> true
+//> hecha
+@derive(PartialEq)
+enum Cadena {
+    Fin,
+    Nodo(I64, List<Cadena>)
+}
+
+fn Hacer(n: view I64) -> Cadena {
+    var c = Cadena.Fin;
+    for i in 0..<n {
+        c = Cadena.Nodo(i, [move c]);
+    }
+    return c;
+}
+
+fn Main() {
+    let a = Hacer(20000);
+    let b = a;
+    Print(a == b);
+    let c = Hacer(300000);
+    Print("hecha");
+}
