@@ -157,6 +157,8 @@ anteriores, pero no se han probado:
 | macOS arm64 | macOS 15 | El clang de Xcode | OpenSSL 3, de Homebrew |
 
 - Con clang 14, el programa `listas` de `medidas/velocidad.md` roza el tope y lo pasó una vez de dos: la velocidad se vigila con los compiladores de arriba.
+- En Windows, si hay clang se usa clang. Con Visual C++ 2022 (`--cc cl`) pasa todo, en Windows Server 2025, menos el tope de velocidad de `STENCIL`: tarda 2,1 veces lo
+  que Rust, y el tope es 1,9.
 - Los ejecutables no usan ninguna instrucción que no tenga cualquier procesador x86-64 o ARMv8 de 64 bits, salvo si se pide con `--cpu`.
 - Uno de Linux necesita la glibc del equipo en que se construyó, o una posterior.
 - Los módulos de Python necesitan CPython 3.11 o posterior. En Ubuntu 22.04, que trae el 3.10, no se han probado.
