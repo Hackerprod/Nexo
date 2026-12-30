@@ -1704,6 +1704,9 @@ extend Gen {
             Inst.Push(_, _) or Inst.Room(_, _, _) => {
                 value: 0;
             },
+            Inst.CallExt(_, "math_sqrt", _) => {
+                value: 0;
+            },
             Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Hash(_, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
                 value: 1;
             },
@@ -2302,6 +2305,19 @@ extend Gen {
                 }
                 edit self.Call(p, d, t, args, types, g, "");
             },
+            Inst.CallExt(_, "math_sqrt", args) => {
+                match args[0] {
+                    Arg.Val(o) => {
+                        let y = edit self.FloatAt(p, o, t, 1);
+                        let r = self.ToF(d);
+                        edit self.a.AluF(81, IsWide(p, t), r, y);
+                        edit self.KeepF(p, d, r);
+                    },
+                    _ => {
+                        Fail("una raíz de algo que no es un valor");
+                    }
+                }
+            },
             Inst.CallExt(_, name, args) => {
                 var types: List<I64> = [];
                 for a in args {
@@ -2543,6 +2559,13 @@ extend Gen {
     }
     fn Reals(self: edit, p: view Program, d: view I64, op: view Bin, a: view Opnd, b: view Opnd, t: view I64) {
         let wide = IsWide(p, t);
+        match op {
+            Bin.Add or Bin.Sub or Bin.Mul or Bin.Div => {
+                edit self.RealSum(p, d, op, a, b, t);
+                return;
+            },
+            _ => {}
+        }
         let x = edit self.Float(p, a, t, 0);
         let y = edit self.Float(p, b, t, 1);
         match op {
@@ -2571,26 +2594,72 @@ extend Gen {
                 edit self.Verdict(p, d, 17);
             },
             _ => {
-                let to = self.ToF(d);
-                let r = if to == y then 0 else to;
-                edit self.a.MoveF(r, x);
-                edit self.a.AluF(match op {
-                    Bin.Add => {
-                        value: 88;
-                    },
-                    Bin.Sub => {
-                        value: 92;
-                    },
-                    Bin.Mul => {
-                        value: 89;
-                    },
-                    _ => {
-                        value: 94;
-                    }
-                }, wide, r, Rm.Reg(y));
-                edit self.KeepF(p, d, r);
+                Fail("una cuenta con decimales que no existe");
             }
         }
+    }
+    fn RealSum(self: edit, p: view Program, d: view I64, op: view Bin, a: view Opnd, b: view Opnd, t: view I64) {
+        let wide = IsWide(p, t);
+        let to = self.ToF(d);
+        let code = match op {
+            Bin.Add => {
+                value: 88;
+            },
+            Bin.Sub => {
+                value: 92;
+            },
+            Bin.Mul => {
+                value: 89;
+            },
+            _ => {
+                value: 94;
+            }
+        };
+        // Si el segundo ya está donde va el resultado, en las que da igual el orden se empieza por él.
+        let turn = (op == Bin.Add or op == Bin.Mul) and self.InF(b) == to and to >= 2;
+        let one = if turn then b else a;
+        let two = if turn then a else b;
+        let y = edit self.FloatAt(p, two, t, 1);
+        let r = if self.InF(two) == to then 0 else to;
+        let x = edit self.Float(p, one, t, r);
+        edit self.a.MoveF(r, x);
+        edit self.a.AluF(code, wide, r, y);
+        edit self.KeepF(p, d, r);
+    }
+    // En qué registro está ya, o -1.
+    fn InF(self: view, o: view Opnd) -> I64 {
+        return match o {
+            Opnd.Local(l) => {
+                value: match self.HomeOf(l) {
+                    Home.Xmm(r) => {
+                        value: r;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+    // Un decimal, en un registro o en la memoria.
+    fn FloatAt(self: edit, p: view Program, o: view Opnd, t: view I64, scratch: view I64) -> Rm {
+        match o {
+            Opnd.Local(l) => {
+                if not p.Funcs[self.f].Locals[l].IsRef {
+                    match self.HomeOf(l) {
+                        Home.Slot(at) => {
+                            return Rm.At(at);
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+        return Rm.Reg(edit self.Float(p, o, t, scratch));
     }
     fn Compare(self: edit, p: view Program, a: view Opnd, b: view Opnd) {
         let x = edit self.Int(p, a, accumulator);
