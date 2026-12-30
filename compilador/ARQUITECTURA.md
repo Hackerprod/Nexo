@@ -493,7 +493,7 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `p
 
 ## El generador propio
 
-En Linux x86-64, `nexo build --debug` va por `own/` (`toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita y `=1` lo pone también en lo
+En Linux y en Windows x86-64, `nexo build --debug` va por `own/` (`toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita y `=1` lo pone también en lo
 optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
 
 | Módulo | Qué hace |
@@ -503,8 +503,9 @@ optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
 | `asm.n` | Los bytes de cada instrucción, las etiquetas y lo que queda por enlazar |
 | `rest.n` | El runtime en C como un solo archivo con todo a la vista. Se compila una vez por combinación: con hilos, vigilando los textos, y la del propio `nexo` |
 | `link.n` | Une las dos cosas y escribe el ejecutable: solo lo que se usa, `.dynamic`, TLS, RELRO y la versión de cada símbolo del sistema |
+| `pe.n` | Lo mismo que `link.n`, para Windows: lee un objeto COFF y escribe el `.exe`, o la DLL de un cambio |
 | `hot.n` | Lo que se mira en cada función de un ejecutable que se puede cambiar, y las copias que siguen a mitad de otra: su IR, con los locales de fuera como referencias |
-| `change.n` | Un cambio en marcha: qué funciones van y las tablas que lee `rt/nx_hot.h`. Lo escribe `link.n` como una biblioteca que no pide nada a nadie |
+| `change.n` | Un cambio en marcha: qué funciones van y las tablas que lee `rt/nx_hot.h`. Lo escribe `link.n`, o `pe.n`, como una biblioteca que no pide nada a nadie |
 | `obj.n` | Lo mismo como un `.o`, para mirarlo con `objdump`: `nexo interno propio PROGRAMA SALIDA` |
 
 - **El runtime ya compilado va dentro de `nexo`** (`runtime/N.o`, `carried.n`), así que no hace falta compilador de C. Con `NEXO_RT` se compila el de esa
@@ -515,6 +516,11 @@ optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
   se sigue desde cada sitio son datos (`nxo_way`, `na_tables`), no funciones. Las filas de esos datos son las mismas para C y para el propio (`cgen/alive.n`).
 - **Lo que se apunta en un marco es el número de la instrucción en la IR de antes** de pegar funciones y de reescribir copias (`Hooks`): es el que conocen las
   tablas del cambio siguiente.
+- **En Windows el código generado es el mismo.** Llama a las funciones como en Linux, y es el runtime el que se compila con ese convenio (`NX_ABI`, que es
+  `sysv_abi`), así que hace falta clang para compilarlo; con otro compilador, `nexo` se construye sin él y va por C. Solo cambian tres cosas: lo de cada
+  hilo se busca por `gs:[0x58]`, con el índice 0, que es siempre el del ejecutable; un marco de una página o más se baja tocando cada página; y las
+  funciones de la biblioteca de C pasan por una del runtime (`nxo_…`), porque tienen el otro convenio. De qué DLL es cada función se lee de las del
+  sistema (`toolchain.System`), y se guarda. Se puede probar desde Linux con Wine: `nexo interno windows PROGRAMA RUNTIMES SYSTEM32 SALIDA`.
 - **Las funciones de cada tipo** (`glue.n`) se escriben solo si alguien las pide, y una vez.
 - **Un entero en un registro está siempre extendido** a 64 bits según su signo, y `rax`, `rcx`, `rdx`, `xmm0` y `xmm1` son de paso.
 - **Lo prueban** el contrato entero, los programas al azar y la IR al azar, que comparan `nexo run`, C y propio; y `pruebas/generaciones.n`, que `nexo`

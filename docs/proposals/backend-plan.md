@@ -50,6 +50,7 @@ Cada una se cierra con las pruebas enteras en los cuatro sistemas y se une a `ma
   segunda vez sale idéntico byte a byte.
 - **B4**, hecha en Linux x86-64: los ejecutables de `nexo build --debug` se cambian en marcha sin compilador de C, también los tipos con valores vivos. Las
   pruebas de recarga pasan con los tres motores, y un cambio pequeño entra en unas 3 décimas de segundo, cuando por C es cerca de 1.
+- **B5**, en marcha: Windows x86-64 ya construye y recarga sin compilador de C. Con Wine, los programas del contrato dan lo mismo que en Linux.
 
 **Un cambio de diseño en la B3.** Decía que lo que hoy es C y llama al sistema se escribiría ya en Nexo. En su lugar, ese C se compila una sola vez, al
 construir `nexo`, y va dentro de él (`runtime/N.o`, uno por cada combinación de hilos y vigilancia). `nexo build --debug` lo une con el programa, así que
