@@ -4,7 +4,7 @@
 // Casi todo mira solo locales **sueltos**: números que nadie señala con una referencia. De esos se sabe siempre quién los cambia.
 use package.cgen.flow;
 use package.hot;
-use package.hot.Renumber;
+use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Proj, TyDef, Use, Value};
 use package.vm.inline;
@@ -17,6 +17,11 @@ pub fn Better(p: move Program) -> Program with no_io {
             continue;
         }
         var w = NewWork(p.Funcs[f]);
+        for _ in 0..<4 {
+            if not (edit w.Split(p)) {
+                break;
+            }
+        }
         edit w.Tidy(p);
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
@@ -749,6 +754,399 @@ fn Still(q: view Place) -> Bool {
         }
     }
     return true;
+}
+
+// ---- Los campos, cada uno por su cuenta ----
+// Las partes de un tipo que se puede repartir: los campos de un struct; de un enum, cuál es y los datos de cada variante. Vacía, no se puede.
+fn PartsOf(p: view Program, t: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    if p.NeedsDrop(t) {
+        return out;
+    }
+    match p.Types[t] {
+        TyDef.Struct(_, fields, _) => {
+            for m in fields {
+                edit out.Push(m.Type);
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            edit out.Push(IntOf(p));
+            for c in cases {
+                edit out.Append(c.Parts);
+            }
+        },
+        _ => {}
+    }
+    return if out.Len() > 12 then [] else out;
+}
+
+fn IntOf(p: view Program) -> I64 {
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.Int(ir.IntKind.I64) => {
+                return t;
+            },
+            _ => {}
+        }
+    }
+    return 0;
+}
+
+fn OffsOf(p: view Program, t: view I64) -> List<I64> {
+    var out: List<I64> = [];
+    match p.Types[t] {
+        TyDef.Enum(_, cases, _) => {
+            var n = 1;
+            for c in cases {
+                edit out.Push(n);
+                n += c.Parts.Len();
+            }
+        },
+        _ => {}
+    }
+    return out;
+}
+
+extend Work {
+    // Un struct que nadie mira entero, o pocas veces, pasa a ser sus campos. Dice si ha repartido alguno.
+    fn Split(self: edit, p: view Program) -> Bool {
+        self.live = flow.Live(self.code);
+        let n = self.locals.Len();
+        // Lo que se gana, por campos leídos y escritos, y lo que cuesta, por las veces que hace falta entero.
+        var gain = core.FillList(0, n);
+        var can: List<Bool> = [];
+        var parts: List<List<I64>> = [];
+        for l in 0..<n {
+            let all: List<I64> = if self.locals[l].IsRef or l < self.params and IsEnum(p, self.locals[l].Type) then [] else PartsOf(p, self.locals[l].Type);
+            edit can.Push(not all.IsEmpty());
+            edit parts.Push(all);
+        }
+        if not can.Contains(true) {
+            return false;
+        }
+        let deep = self.Depths();
+        var uses: List<Use> = [];
+        for i in 0..<self.code.Len() {
+            if not self.live[i] {
+                continue;
+            }
+            let x = self.code[i];
+            x.Places(edit uses);
+            var whole: List<I64> = [];
+            for u in uses {
+                if u.At.Proj.IsEmpty() {
+                    edit whole.Push(u.At.Base);
+                } else {
+                    match u.At.Proj[0] {
+                        Proj.Field(_) or Proj.Payload(_, _) => {
+                            gain[u.At.Base] += deep[i];
+                        },
+                        _ => {
+                            can[u.At.Base] = false;
+                        }
+                    }
+                }
+            }
+            let d = x.Dst();
+            if d >= 0 and can[d] {
+                if IsEnum(p, self.locals[d].Type) {
+                    match x {
+                        Inst.MakeEnum(_, _, _) => {
+                            gain[d] += deep[i];
+                        },
+                        _ => {
+                            can[d] = false;
+                        }
+                    }
+                } else {
+                    match x {
+                        Inst.MakeStruct(_, _) => {
+                            gain[d] += deep[i];
+                        },
+                        Inst.Copy(_, _) or Inst.Take(_, _) or Inst.Store(_, _) => {},
+                        _ => {
+                            gain[d] -= deep[i];
+                        }
+                    }
+                }
+            }
+            if whole.IsEmpty() {
+                continue;
+            }
+            // Los que lee como valor se pueden volver a juntar. Los demás los mira en su sitio.
+            var values: List<I64> = [];
+            for o in inline.Operands(x) {
+                match o {
+                    Opnd.Local(l) => {
+                        edit values.Push(l);
+                    },
+                    _ => {}
+                }
+            }
+            for l in whole {
+                if not can[l] or l == d and values.IsEmpty() {
+                    continue;
+                }
+                match values.IndexOf(l) {
+                    Some(k) => {
+                        Drop(edit values.RemoveAt(k));
+                        if IsEnum(p, self.locals[l].Type) {
+                            can[l] = false;
+                        }
+                        gain[l] -= deep[i];
+                    },
+                    None => {
+                        match x {
+                            Inst.Tag(_, _) => {
+                                gain[l] += deep[i];
+                            },
+                            Inst.Copy(_, _) or Inst.Take(_, _) => {
+                                can[l] = can[l] and not IsEnum(p, self.locals[l].Type);
+                            },
+                            Inst.Store(_, _) => {},
+                            _ => {
+                                can[l] = false;
+                            }
+                        }
+                    }
+                }
+            }
+            match x {
+                Inst.Raw(_, _, Some(q), _) => {
+                    can[q.Base] = can[q.Base] and not q.Proj.IsEmpty();
+                },
+                _ => {}
+            }
+        }
+        var shares: List<Option<Share>> = [];
+        var any = false;
+        for l in 0..<n {
+            if can[l] and gain[l] > 0 {
+                any = true;
+                edit shares.Push(Some(Share(self.locals.Len(), OffsOf(p, self.locals[l].Type))));
+                for t in parts[l] {
+                    edit self.locals.Push(Local(t, false, None));
+                }
+            } else {
+                edit shares.Push(None);
+            }
+        }
+        if not any {
+            self.splice = Same(self.locals.Len());
+            return false;
+        }
+        while shares.Len() < self.locals.Len() {
+            edit shares.Push(None);
+        }
+        self.splice = Same(self.locals.Len());
+        edit self.splice.Shares(shares);
+        var o = Dealt(shares, parts, [], [], self.locals);
+        // Los parámetros se reparten al entrar.
+        for l in 0..<self.params {
+            edit o.Apart(l, l, self.locs[0]);
+        }
+        var starts: List<I64> = [];
+        for i in 0..<self.code.Len() {
+            edit starts.Push(o.code.Len());
+            edit o.Put(self.code[i], self.locs[i], edit self.splice);
+        }
+        edit starts.Push(o.code.Len());
+        for i in 0..<o.code.Len() {
+            o.code[i] = match o.code[i] {
+                Inst.Jump(a) => {
+                    value: Inst.Jump(starts[a]);
+                },
+                Inst.Br(c, a, b) => {
+                    value: Inst.Br(c, starts[a], starts[b]);
+                },
+                _ => {
+                    value: o.code[i];
+                }
+            };
+        }
+        self.code = move o.code;
+        self.locs = move o.locs;
+        self.locals = move o.locals;
+        self.splice = Same(self.locals.Len());
+        return true;
+    }
+
+    // Cuánto pesa cada instrucción, por los bucles en que está.
+    fn Depths(self: view) -> List<I64> {
+        var out = core.FillList(1, self.code.Len());
+        for i in 0..<self.code.Len() {
+            for t in hot.Nexts(self.code[i], i) {
+                if t <= i and self.live[i] {
+                    for k in t..=i {
+                        out[k] = if out[k] < 100000 then out[k] * 10 else out[k];
+                    }
+                }
+            }
+        }
+        return out;
+    }
+}
+
+fn IsEnum(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Enum(_, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// El código nuevo, con los locales repartidos.
+struct Dealt {
+    shares: List<Option<Share>>;
+    parts: List<List<I64>>;
+    code: List<Inst>;
+    locs: List<Loc>;
+    locals: List<Local>;
+}
+
+extend Dealt {
+    fn First(self: view, l: view I64) -> I64 {
+        if l < 0 or l >= self.shares.Len() {
+            return -1;
+        }
+        return match self.shares[l] {
+            Some(s) => {
+                value: s.First;
+            },
+            None => {
+                value: -1;
+            }
+        };
+    }
+    fn Out(self: edit, x: move Inst, at: view Loc) {
+        edit self.code.Push(move x);
+        edit self.locs.Push(at);
+    }
+    fn New(self: edit, t: view I64) -> I64 {
+        edit self.locals.Push(Local(t, false, None));
+        return self.locals.Len() - 1;
+    }
+    // Reparte lo que hay entero en `from`, que es el mismo struct que `l`.
+    fn Apart(self: edit, l: view I64, from: view I64, at: view Loc) {
+        let first = self.First(l);
+        if first >= 0 {
+            for k in 0..<self.parts[l].Len() {
+                edit self.Out(Inst.Copy(first + k, Place(from, [Proj.Field(k)])), at);
+            }
+        }
+    }
+    // Un struct repartido que hace falta entero, junto otra vez en un local nuevo.
+    fn Joined(self: edit, l: view I64, at: view Loc) -> I64 {
+        let first = self.First(l);
+        let t = edit self.New(self.locals[l].Type);
+        var ops: List<Opnd> = [];
+        for k in 0..<self.parts[l].Len() {
+            edit ops.Push(Opnd.Local(first + k));
+        }
+        edit self.Out(Inst.MakeStruct(t, ops), at);
+        return t;
+    }
+    fn Put(self: edit, x: view Inst, at: view Loc, splice: edit Renumber) {
+        let d = x.Dst();
+        let first = self.First(d);
+        match x {
+            Inst.Tag(_, q) => {
+                if q.Proj.IsEmpty() and self.First(q.Base) >= 0 {
+                    edit self.Out(Inst.Copy(d, At(self.First(q.Base))), at);
+                    return;
+                }
+            },
+            Inst.Copy(_, q) or Inst.Take(_, q) => {
+                if edit self.Passed(At(d), q, at, edit splice) {
+                    return;
+                }
+            },
+            Inst.Store(w, Opnd.Local(l)) => {
+                if edit self.Passed(w, At(l), at, edit splice) {
+                    return;
+                }
+            },
+            _ => {}
+        }
+        // Lo demás: lo que lee entero se junta antes, y lo que escribe entero se reparte después.
+        for o in inline.Operands(x) {
+            match o {
+                Opnd.Local(l) => {
+                    if self.First(l) >= 0 {
+                        let t = edit self.Joined(l, at);
+                        edit splice.Reads(l, Some(Opnd.Local(t)));
+                    }
+                },
+                _ => {}
+            }
+        }
+        let y = edit splice.Inst(x);
+        for o in inline.Operands(x) {
+            match o {
+                Opnd.Local(l) => {
+                    edit splice.Reads(l, None);
+                },
+                _ => {}
+            }
+        }
+        if first < 0 {
+            edit self.Out(y, at);
+            return;
+        }
+        match y {
+            Inst.MakeStruct(_, ops) => {
+                for k in 0..<ops.Len() {
+                    edit self.Out(Inst.Store(At(first + k), ops[k]), at);
+                }
+            },
+            Inst.MakeEnum(_, v, ops) => {
+                let off = match self.shares[d] {
+                    Some(s) => {
+                        value: s.Offs[v];
+                    },
+                    None => {
+                        value: 0;
+                    }
+                };
+                for k in 0..<ops.Len() {
+                    edit self.Out(Inst.Store(At(first + off + k), ops[k]), at);
+                }
+                edit self.Out(Inst.Const(first, Value.Int(Num(false, U64(v)))), at);
+            },
+            _ => {
+                let t = edit self.New(self.locals[d].Type);
+                var r = Same(self.locals.Len());
+                edit r.Rename(d, t);
+                edit self.Out(edit r.Inst(y), at);
+                edit self.Apart(d, t, at);
+            }
+        }
+    }
+    // De un sitio a otro, si alguno de los dos está repartido.
+    fn Passed(self: edit, to: view Place, from: view Place, at: view Loc, splice: edit Renumber) -> Bool {
+        let a = if to.Proj.IsEmpty() then self.First(to.Base) else -1;
+        let b = if from.Proj.IsEmpty() then self.First(from.Base) else -1;
+        if a < 0 and b < 0 {
+            return false;
+        }
+        for k in 0..<self.parts[if a >= 0 then to.Base else from.Base].Len() {
+            if a >= 0 {
+                edit self.Out(Inst.Copy(a + k, if b >= 0 then At(b + k) else edit splice.Place(Under(from, k))), at);
+            } else {
+                edit self.Out(Inst.Store(edit splice.Place(Under(to, k)), Opnd.Local(b + k)), at);
+            }
+        }
+        return true;
+    }
+}
+
+fn Under(q: view Place, k: view I64) -> Place {
+    var out = q;
+    edit out.Proj.Push(Proj.Field(k));
+    return out;
 }
 
 // ---- No repetir ----
