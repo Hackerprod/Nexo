@@ -62,7 +62,7 @@ static void nx_out_u64(nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); n
 /* ---- Hash estructural (fórmula en ARQUITECTURA.md) ---- */
 #define NX_HASH_SEED UINT64_C(0xcbf29ce484222325)
 NX_INLINE nx_u64 nx_hash_u64(nx_u64 h, nx_u64 v) { return nx_texts_hash_word(h, v); }
-static nx_u64 nx_hash_f64(nx_u64 h, double x) { nx_u64 v; if (x == 0) x = 0; memcpy(&v, &x, 8); return nx_hash_u64(h, v); }
+static nx_u64 nx_hash_f64(nx_u64 h, double x) { nx_u64 v; if (x == 0) x = 0; memcpy(&v, &x, 8); if (x != x) v = UINT64_C(0x7ff8000000000000); return nx_hash_u64(h, v); }
 NX_INLINE nx_u64 nx_hash_bytes(nx_u64 h, const char* p, nx_i64 n) { return nx_texts_hash_bytes(h, NX_ADDR(p), n); }
 static nx_u64 nx_hash_str(nx_u64 h, const nx_str* s) { return nx_texts_hash_text(h, NX_ADDR(s)); }
 NX_INLINE nx_u64 nx_hash_end(nx_u64 h) { return h ^ h >> 32; }

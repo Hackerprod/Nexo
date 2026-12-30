@@ -166,7 +166,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
             if rest.Len() == 2 {
                 var o = toolchain.Plain();
                 o.Output = rest[1];
-                match toolchain.Build(cgen.Generate(p, runtime.Core(), runtime.Rest()), o) {
+                match toolchain.BuildProgram(p, o) {
                     Ok(_) => {
                         return 0;
                     },

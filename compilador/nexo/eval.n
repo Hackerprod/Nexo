@@ -131,6 +131,15 @@ pub fn Chunk(h: view U64, x: view U64, y: view U64) -> U64 with no_io {
     return Fold(h, x, y.BitXor(h.ShiftLeft(32)).BitXor(h.ShiftRight(32)));
 }
 
+// Un decimal, como lo ve su hash: los dos ceros son el mismo, y todo lo que no es un número también. El signo de `0.0 / 0.0` depende de la
+// máquina y de si la cuenta la hace el compilador.
+pub fn RealWord(x: view F64) -> U64 with no_io {
+    if x == 0.0 {
+        return 0;
+    }
+    return if x == x then math.Bits(x) else 9221120237041090560;
+}
+
 pub fn Fold(h: view U64, x: view U64, y: view U64) -> U64 with no_io {
     let a = h.BitXor(x);
     let b = y.BitXor(11400714819323198485);
@@ -1261,7 +1270,7 @@ extend Machine {
                 return h;
             },
             TyDef.F32 or TyDef.F64 => {
-                return Fold(h, if Real(x) == 0.0 then 0 else x.WrappingU64(), 0);
+                return Fold(h, RealWord(Real(x)), 0);
             },
             TyDef.String => {
                 return FoldText(h, self.strs[x]);

@@ -1,0 +1,14 @@
+// D08. Lo que no es un número tiene un solo hash, salga de donde salga: de una cuenta del compilador o del programa, y con cualquier signo.
+//> true
+//> true
+//> true
+//> true
+fn Cero(n: view I64) -> F64 { var z = 0.0; for _ in 0..<n { z *= 2.0; } return z; }
+fn Main() {
+    let z = Cero(1);
+    let a = z / z;
+    Print(HashOf(a) == HashOf(0.0 / 0.0));
+    Print(HashOf(a) == HashOf(-a));
+    Print(HashOf([a, 1.5]) == HashOf([0.0 / 0.0, 1.5]));
+    Print(HashOf(F32(a)) == HashOf(a));
+}

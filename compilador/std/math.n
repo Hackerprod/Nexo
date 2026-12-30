@@ -35,6 +35,7 @@ fn Whole(size: view U64, up: view Bool) -> F64 {
 }
 
 // Los 64 bits con que se guarda un decimal, y la vuelta: para calcular una suma de control o escribirlo en un formato binario.
+// Lo que no es un número da siempre bits de NaN, pero su signo depende de la máquina: `HashOf` los trata a todos igual.
 pub fn Bits(x: view F64) -> U64 with no_alloc, no_block, no_suspend, no_io { return BitsOf(x); }
 pub fn FromBits(bits: view U64) -> F64 with no_alloc, no_block, no_suspend, no_io { return OfBits(bits); }
 // Lo mismo con los 32 bits de un F32. Un NaN conserva su signo y su carga, siempre como NaN silencioso: el bit que lo dice se enciende.

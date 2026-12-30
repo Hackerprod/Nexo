@@ -585,7 +585,7 @@ Y lo escribe `cgen` para cada tipo: copiar, soltar, comparar, resumir y mostrar 
 
 Se multiplican dos números de 64 bits y se juntan las dos mitades del producto: `mezcla(h, a, b) = alto ^ bajo` de
 `(h ^ a) * (b ^ 0x9E3779B97F4A7C15)`. Cada parte del valor mezcla lo que lleva dentro, y al final `h ^= h >> 32`:
-enteros y Bool, el número con extensión de signo como `a` y 0 como `b`; decimales, los bits de su F64 (-0 cuenta como 0); String,
+enteros y Bool, el número con extensión de signo como `a` y 0 como `b`; decimales, los bits de su F64 (-0 cuenta como 0, y todo lo que no es un número, como 0x7FF8000000000000); String,
 `List<U8>` y `Slice<U8>`, primero `h ^= tamaño * 0x9E3779B97F4A7C15` y luego sus bytes de 16 en 16, los ocho primeros en `a` y los otros en
 `b`, con ceros en lo que falte del último trozo, y antes `b ^= h` con sus dos mitades cambiadas de sitio: si `h` solo entrara en `a`, un trozo con
 `b` elegido haría cero el producto y borraría todo lo anterior; las demás listas, su longitud y sus elementos; Struct, sus campos; Enum, su

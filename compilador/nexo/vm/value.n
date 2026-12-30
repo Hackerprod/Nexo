@@ -1028,11 +1028,11 @@ pub fn MixLeaf(p: view Program, t: view I64, h: view U64, at: view I64) -> U64 w
         },
         TyDef.F32 => {
             let x = F64(raw.GetF32(at, 0));
-            return eval.Fold(h, if x == 0.0 then 0 else math.Bits(x), 0);
+            return eval.Fold(h, eval.RealWord(x), 0);
         },
         TyDef.F64 => {
             let x = raw.GetF64(at, 0);
-            return eval.Fold(h, if x == 0.0 then 0 else math.Bits(x), 0);
+            return eval.Fold(h, eval.RealWord(x), 0);
         },
         TyDef.String => {
             return Bytes(h, raw.TextData(at), raw.TextLen(at));

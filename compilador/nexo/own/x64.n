@@ -137,6 +137,8 @@ struct Gen {
     tails: List<Tail>;
     pc: I64;
     hidden: I64;
+    // Lo que se resta es una negación: solo cambia cómo se dice el fallo.
+    negates: Bool;
     from: I64;
     saved: List<I64>;
     // Lo de `glue.n` que falta por escribir, y cuál es la función de ahora: la primera de `p.Funcs` es ese símbolo.
@@ -361,7 +363,7 @@ pub fn Write(p: view Program, stack: view I64) -> Out with no_io {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), Threads(p), -1);
+    var g = Gen(asm.New(), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), Threads(p), -1);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1246,6 +1248,7 @@ extend Gen {
         self.out = 0;
         self.tails = [];
         self.hidden = 0;
+        self.negates = false;
         self.from = 0;
         self.fused = -1;
         self.framed = p.Funcs[f].Item >= 0;
@@ -1908,6 +1911,10 @@ extend Gen {
             Inst.Drop(q) => {
                 let e = TypeOf(p, p.Funcs[f], q);
                 if not self.shapes.All[e].Drop {
+                    // No hay nada que soltar, pero el sitio tiene que existir.
+                    if not self.Bare(p, q) {
+                        let _ = edit self.Reach(p, q);
+                    }
                     return;
                 }
                 var m = edit self.Reach(p, q);
@@ -2106,7 +2113,9 @@ extend Gen {
                     edit self.Keep(p, d, to);
                     return;
                 }
+                self.negates = true;
                 edit self.Ints(p, d, Bin.Sub, Opnd.Const(Value.Int(ir.Whole(0))), o, k);
+                self.negates = false;
             },
             Inst.Trunc(_, o, _) => {
                 let r = edit self.Int(p, o, accumulator);
@@ -2422,7 +2431,7 @@ extend Gen {
                     value: "desbordamiento al sumar";
                 },
                 Bin.Sub => {
-                    value: "desbordamiento al restar";
+                    value: if self.negates then "desbordamiento al negar" else "desbordamiento al restar";
                 },
                 _ => {
                     value: "desbordamiento al multiplicar";
@@ -3188,7 +3197,7 @@ fn Jumps(x: view Inst) -> List<I64> {
     };
 }
 
-fn NameOf(x: view Inst) -> String {
+pub fn NameOf(x: view Inst) -> String with no_io {
     return match x {
         Inst.Low(_, _, _, _) => {
             value: "Low";
