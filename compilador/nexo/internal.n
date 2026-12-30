@@ -14,6 +14,7 @@
 use package.check.trust;
 use package.azar;
 use package.ast.{Decl, FnDecl, Mode, Type, TypeKind};
+use package.carried;
 use package.cgen;
 use package.lex;
 use package.load;
@@ -132,7 +133,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
         },
-        // Un ejecutable de Windows desde otro sistema, para probarlo: con el runtime ya compilado y la carpeta de bibliotecas de un Windows.
+        // Un ejecutable de Windows desde otro sistema, para probarlo: con la carpeta del runtime ya compilado, uno de cada clase, y la de bibliotecas de un Windows.
         "windows" => {
             if rest.Len() != 4 {
                 Print(usage);
@@ -144,12 +145,12 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                     for name in own.pe.Libraries {
                         own.pe.Offered(edit host, (fs.ReadBytes("{rest[2]}/{name}")).Or([]), name);
                     }
-                    let o = own.x64.Write(vm.inline.Inlined(p), 0, [], None, true);
-                    if rest[1] == "-" {
-                        Print("{o.Kind}");
-                        return 0;
+                    var made: List<carried.Piece> = [];
+                    for kind in own.rest.Carried {
+                        edit made.Push(carried.Piece("runtime/{kind}.o", (fs.ReadBytes("{rest[1]}/{kind}.o")).Or([])));
                     }
-                    match own.pe.Link(o, (fs.ReadBytes(rest[1])).Or([]), host) {
+                    let o = own.x64.Write(vm.inline.Inlined(p), 0, if carried.Asked(p) then carried.Pieces(p, made) else [], None, true);
+                    match own.pe.Link(o, (fs.ReadBytes("{rest[1]}/{o.Kind}.o")).Or([]), host) {
                         Ok(x) => {
                             return if (fs.WriteBytes(rest[3], x.Bytes)).IsOk() then 0 else 1;
                         },

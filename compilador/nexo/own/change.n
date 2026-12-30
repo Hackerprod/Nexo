@@ -5,8 +5,14 @@ use package.hot.morph;
 use package.ir.Program;
 use package.own.hot.Guide;
 use package.own.link;
+use package.own.pe;
 use package.own.x64;
 use package.own.x64.{Gen, Word};
+use std.raw;
+
+fn Windows() -> Bool {
+    return raw.Host() % 10 == 2;
+}
 
 // Lo que tiene que estar cerrado para poder seguir: cuál es de lo que se da, de qué tipo, y qué se dice si no lo está.
 pub struct Calm {
@@ -68,7 +74,7 @@ pub fn Frame(g: edit Gen, p: view Program, guide: view Guide, f: view I64) -> I6
 
 // `p`: el que dejó `hot.Prepared`. `points`: si cambian tipos, lo que hay en marcha.
 pub fn Write(p: view Program, guide: view Guide, links: view List<Link>, points: view Option<alive.Points>, types: view Option<morph.Plan>, sites: view link.Sites) -> Result<Done, String> with no_io {
-    var g = x64.Change(p, guide, false);
+    var g = x64.Change(p, guide, Windows());
     var ends = Ends([], NewMap());
     var list: List<Word> = [];
     var frames: Map<I64, I64> = NewMap();
@@ -153,7 +159,8 @@ pub fn Write(p: view Program, guide: view Guide, links: view List<Link>, points:
     let whole = edit g.Lay([Word.Symbol(files), Word.There(all), Word.There(mine), Word.There(made), Word.There(there), Word.N4(links.Len()), Word.N8(0)]);
     // La tabla de lo que está en el ejecutable la pone quien enlaza.
     let change = edit g.Lay([Word.There(whole), Word.N8(0), Word.N8(0), Word.N8(sites.Stamp), Word.There(tables)]);
-    let bytes = link.Change(edit g.Changed(change), sites)?;
+    let out = edit g.Changed(change);
+    let bytes = if Windows() then pe.Change(out, sites)? else link.Change(out, sites)?;
     var has: List<Bool> = [];
     for f in 0..<p.Funcs.Len() {
         edit has.Push(g.Has(f));

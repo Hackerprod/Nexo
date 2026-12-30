@@ -2,7 +2,7 @@
 //
 // Sale en cuatro trozos: el código, lo que solo se lee, los datos y lo que hay que mover si no se carga en su sitio. Cada uno está en el archivo donde va
 // a estar en la memoria, salvo el último. Las funciones del sistema se piden a la biblioteca que las tiene.
-use package.own.link.{Get, Host, Linked, NameAt, Pad, Poke, Put, StampOf, Up, Version};
+use package.own.link.{Aimed, Asked, Begins, Get, Host, Laid, Linked, NameAt, Pad, Poke, Put, Sites, StampOf, Up, Version};
 use package.own.rest.Hot;
 use package.own.x64.{InBlank, InData, Out};
 use std.text;
@@ -580,6 +580,69 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host) -> Result<Link
     let dirs = [[1, lists, listsEnd - lists], [9, threads, 40], [12, table, tableEnd - table]];
     let bytes = Whole(move w.out, w.later, [page, textEnd, fixed, fixedEnd, written, dataEnd, end], begin, 34, dirs);
     return Ok(Linked(bytes, sites));
+}
+
+// Una biblioteca con un cambio para un ejecutable en marcha. No pide nada a nadie: las funciones de él que usa las encuentra por dónde están, y se
+// apuntan al cargarla.
+pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with no_io {
+    let asked = Asked(o, sites)?;
+    var out: List<U8> = [];
+    for _ in 0..<page {
+        edit out.Push(0);
+    }
+    let text = out.Len();
+    for _ in asked.At {
+        edit out.Append([255, 37, 0, 0, 0, 0, 102, 144]);
+    }
+    Pad(edit out, 16);
+    let code = out.Len();
+    edit out.Append(o.Asm.Code);
+    let textEnd = out.Len();
+
+    // ---- Lo que solo se lee: el nombre por el que se encuentra ----
+    Pad(edit out, page);
+    let names = out.Len();
+    for _ in 0..<40 + 4 + 4 + 2 {
+        edit out.Push(0);
+    }
+    let name = out.Len();
+    edit out.Append(Begins.ToBytes());
+    edit out.Push(0);
+    let namesEnd = out.Len();
+    Poke(edit out, names + 12, name, 4);
+    for x in [[16, 1], [20, 1], [24, 1], [28, names + 40], [32, names + 44], [36, names + 48], [44, name]] {
+        Poke(edit out, names + x[0], x[1], 4);
+    }
+
+    // ---- Los datos ----
+    Pad(edit out, page);
+    let data = out.Len();
+    edit out.Append(o.Data);
+    Pad(edit out, 8);
+    let table = out.Len();
+    for at in asked.At {
+        Put(edit out, at, 8);
+    }
+    let dataEnd = out.Len();
+    let blank = Up(dataEnd, 64);
+    Poke(edit out, names + 40, data + o.Change, 4);
+
+    let laid = Laid(code, data, blank, text, asked.Ids);
+    for i in 0..<asked.At.Len() {
+        Poke(edit out, text + i * 8 + 2, table + i * 8 - text - i * 8 - 6, 4);
+    }
+    for r in o.Asm.Relocs {
+        Poke(edit out, code + r.At, Aimed(o, sites, laid, r, code + r.At)?, 4);
+    }
+    var later: List<I64> = [];
+    for x in o.Fixes {
+        Poke(edit out, data + x.At, home + laid.Of(o, x.Symbol) + x.More, 8);
+        edit later.Push(data + x.At);
+    }
+    Poke(edit out, data + o.Change + 8, home + table, 8);
+    edit later.Push(data + o.Change + 8);
+    Poke(edit out, data + o.Change + 16, asked.At.Len(), 8);
+    return Ok(Whole(move out, later, [text, textEnd, names, namesEnd, data, dataEnd, blank + o.Blank], 0, 8226, [[0, names, namesEnd - names]]));
 }
 
 // Pone delante la cabecera, y detrás, qué hay que mover. `parts`: dónde empieza y acaba el código, lo que se lee y los datos, y hasta dónde llegan en la

@@ -203,7 +203,7 @@ static void nx_vm_drop_RawSocket(void* to,int64_t* a){(void)to;(void)a;nx_res r=
 static void nx_vm_drop_RawProcess(void* to,int64_t* a){(void)to;(void)a;nx_res r=*(nx_res*)(intptr_t)a[0];if(r.id)nx_drop_RawProcess(r);}
 static void nx_vm_finish(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_finish(a[0]);}
 #define NX_VM(n) {#n,nx_vm_##n},
-static const struct{const char* name;void(*run)(void*,int64_t*);} nx_vm_all[]={
+static const struct{const char* name;void(NX_ABI *run)(void*,int64_t*);} nx_vm_all[]={
 /* De `std/`: lo escribe `nexo interno externas` */
 NX_VM(app_detail)
 NX_VM(app_exit)
@@ -640,7 +640,7 @@ static int64_t nx_spot_halt(void){
 #if defined(NX_USE_spot_spare)||defined(NX_USE_spot_shut)
 static struct{nx_live* p; size_t n,c;} nx_vm_kept;
 static void nx_spot_spare(const nx_str* kind,int64_t at){
-  static const struct{const char* name; void (*drop)(nx_res);} all[]={{"RawFile",nx_drop_RawFile},{"RawDir",nx_drop_RawDir},{"RawSocket",nx_drop_RawSocket},
+  static const struct{const char* name; void (NX_ABI *drop)(nx_res);} all[]={{"RawFile",nx_drop_RawFile},{"RawDir",nx_drop_RawDir},{"RawSocket",nx_drop_RawSocket},
     {"RawProcess",nx_drop_RawProcess},{"MockResource",nx_drop_MockResource},{"MockBlockingResource",nx_drop_MockResource}};
   size_t i; char* z=nx_str_cz(kind); nx_live x; x.r=*(nx_res*)(intptr_t)at; x.of=0; x.drop=0;
   for(i=0;i<sizeof all/sizeof *all;i++)if(!strcmp(all[i].name,z))x.drop=all[i].drop;

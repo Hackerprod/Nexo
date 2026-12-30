@@ -249,12 +249,18 @@ fn Missing() -> String {
 // Lo que ocupa en C, sin contar la biblioteca, cada parte en que se divide un programa grande.
 const unit: I64 = comptime 400000;
 
+// ¿Hay generador propio para esta máquina? En Windows hace falta además que `nexo` lleve dentro el runtime, o un clang que lo compile: otros compiladores
+// no saben llamar a las funciones como él.
+fn OwnHere(o: view Options) -> Bool {
+    return raw.Host() == 0 or raw.Host() == 2 and (HasReady() or Clang(o).IsSome());
+}
+
 // ¿Lo escribe entero el generador propio (`own/`), sin compilador de C? Sin optimizar, si no se ha pedido nada que sea de ese compilador.
 // `NEXO_PROPIO`: 1, también para lo optimizado; 0, nunca.
 fn Alone(p: view Program, o: view Options) -> Bool {
     let said = (env.Get("NEXO_PROPIO")).Or("");
     let asked = said == "1" or o.Debug and said != "0" and o.Cc.IsEmpty() and (env.Get("NEXO_UNIT")).IsNone();
-    return asked and raw.Host() == 0 and not o.Shared and (o.Hot.IsEmpty() or not carried.Asked(p)) and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.x64.Fits(p);
+    return asked and OwnHere(o) and not o.Shared and (o.Hot.IsEmpty() or not carried.Asked(p)) and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.x64.Fits(p);
 }
 
 // Crea el ejecutable de un programa. Sin optimizar y si es grande, por partes: a la vez, y solo las que han cambiado. Optimizado va siempre en un
@@ -262,7 +268,7 @@ fn Alone(p: view Program, o: view Options) -> Bool {
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Write);
     if Alone(p, o) {
-        let made = if o.Hot.IsEmpty() then package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else []) else Changing(p, o);
+        let made = if o.Hot.IsEmpty() then package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, Windows()) else Changing(p, o);
         times.Back(before);
         return OwnBuild(made, o);
     }
@@ -372,11 +378,11 @@ pub fn Build(code: view String, o: view Options) -> Result<(), String> with unre
 fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Link);
     let runtime = Ready(made.Kind, o)?;
-    let host = Machine()?;
-    let linked = package.own.link.Link(made, runtime, host, o.Debug)?;
+    let host = if Windows() then System()? else Machine()?;
+    let linked = if Windows() then package.own.pe.Link(made, runtime, host)? else package.own.link.Link(made, runtime, host, o.Debug)?;
     let folder = NewWorkspace()?;
-    let there = JoinPath(folder, "programa");
-    let done = if (fs.WriteBytes(there, linked.Bytes)).IsOk() and (fs.CopyRights("/proc/self/exe", there)).IsOk() then Placed(folder, there, o) else Err("no puedo escribir en {folder}");
+    let there = JoinPath(folder, if Windows() then "programa.exe" else "programa");
+    let done = if (fs.WriteBytes(there, linked.Bytes)).IsOk() and (Windows() or (fs.CopyRights("/proc/self/exe", there)).IsOk()) then Placed(folder, there, o) else Err("no puedo escribir en {folder}");
     Empty(folder);
     if not o.Hot.IsEmpty() and done.IsOk() {
         hot.native.SaveSites(o.Hot, linked.Sites);
@@ -389,7 +395,7 @@ fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), Strin
 fn Changing(p: view Program, o: view Options) -> package.own.x64.Out {
     var q = p;
     let guide = package.own.hot.Prepared(edit q, cgen.hot.NewPlan(p), NewMap(), o.Hot);
-    return package.own.x64.Write(q, o.Stack, [], Some(guide));
+    return package.own.x64.Write(q, o.Stack, [], Some(guide), Windows());
 }
 
 // Cómo se cargan los ejecutables en esta máquina: lo que dice el del propio compilador y las bibliotecas del sistema que tiene cargadas. Se guarda.
@@ -402,21 +408,12 @@ fn Machine() -> Result<package.own.link.Host, String> {
             edit libraries.Push(path);
         }
     }
-    var how = "{Version}\n";
-    for path in libraries {
-        edit how.Append("{path} {(fs.Size(path)).Or(0)} {(fs.Modified(path)).Or(0)}\n");
-    }
-    edit how.Append("{(fs.Size(me)).Or(0)} {(fs.Modified(me)).Or(0)}");
-    let store = cache.Open();
-    let key = sha.Of(how.ToBytes());
-    let had = store.Get(key);
-    if not had.IsEmpty() {
-        match package.own.link.Rewritten((fs.ReadText(had)).Or("")) {
-            Some(h) => {
-                return Ok(h);
-            },
-            None => {}
-        }
+    let key = Seen(libraries, me);
+    match Kept(key) {
+        Some(h) => {
+            return Ok(h);
+        },
+        None => {}
     }
     var out = Need(package.own.link.HostOf((fs.ReadBytes(me)).Or([])), "no sé cómo se cargan los ejecutables en esta máquina")?;
     for path in libraries {
@@ -425,12 +422,54 @@ fn Machine() -> Result<package.own.link.Host, String> {
             package.own.link.Offered(edit out, (fs.ReadBytes(path)).Or([]), name);
         }
     }
+    Keep(key, out)?;
+    return Ok(out);
+}
+
+// Lo mismo en Windows: qué biblioteca del sistema tiene cada función.
+fn System() -> Result<package.own.link.Host, String> {
+    let from = JoinPath((env.Get("SystemRoot")).Or("C:\\Windows"), "System32");
+    var libraries: List<String> = [];
+    for name in package.own.pe.Libraries {
+        edit libraries.Push(JoinPath(from, name));
+    }
+    let key = Seen(libraries, "");
+    match Kept(key) {
+        Some(h) => {
+            return Ok(h);
+        },
+        None => {}
+    }
+    var out = package.own.link.Host("", [], NewMap());
+    for path in libraries {
+        package.own.pe.Offered(edit out, (fs.ReadBytes(path)).Or([]), NameOf(path));
+    }
+    Keep(key, out)?;
+    return Ok(out);
+}
+
+// Lo que se sabe de unas bibliotecas vale mientras no cambien de fecha ni de tamaño.
+fn Seen(libraries: view List<String>, me: view String) -> String {
+    var how = "{Version}\n";
+    for path in libraries {
+        edit how.Append("{path} {(fs.Size(path)).Or(0)} {(fs.Modified(path)).Or(0)}\n");
+    }
+    edit how.Append("{(fs.Size(me)).Or(0)} {(fs.Modified(me)).Or(0)}");
+    return sha.Of(how.ToBytes());
+}
+
+fn Kept(key: view String) -> Option<package.own.link.Host> {
+    let had = cache.Open().Get(key);
+    return if had.IsEmpty() then None else package.own.link.Rewritten((fs.ReadText(had)).Or(""));
+}
+
+fn Keep(key: view String, host: view package.own.link.Host) -> Result<(), String> {
     let folder = NewWorkspace()?;
     let made = JoinPath(folder, "maquina");
-    Wrote(made, package.own.link.Written(out))?;
-    store.Put(key, made);
+    Wrote(made, package.own.link.Written(host))?;
+    cache.Open().Put(key, made);
     Empty(folder);
-    return Ok(out);
+    return Ok(());
 }
 
 // El runtime ya compilado, de lo guardado o hecho ahora.
@@ -445,6 +484,20 @@ fn Ready(kind: view I64, o: view Options) -> Result<Bytes, String> {
     return Made(kind, o);
 }
 
+// ¿Lleva `nexo` dentro el runtime compilado, y no se le pide otro?
+fn HasReady() -> Bool {
+    return (runtime.Elsewhere("NEXO_RT")).IsNone() and not (raw.Carried(Object(0))).IsEmpty();
+}
+
+// El compilador para el runtime de Windows, que tiene que ser clang.
+fn Clang(o: view Options) -> Option<Compiler> {
+    let c = Find(o.Cc)?;
+    if c.style == Style.Gnu and (NameOf(c.program)).ToLower().Contains("clang") {
+        return Some(c);
+    }
+    return Some(Gnu(InPath("clang")?));
+}
+
 fn Object(kind: view I64) -> String {
     return "runtime/{kind}.o";
 }
@@ -452,7 +505,7 @@ fn Object(kind: view I64) -> String {
 // Los que `nexo` lleva dentro, en los sistemas para los que hay generador propio.
 fn Compiled(o: view Options) -> Result<List<carried.Piece>, String> {
     var out: List<carried.Piece> = [];
-    if raw.Host() == 0 {
+    if OwnHere(o) {
         for kind in package.own.rest.Carried {
             edit out.Push(carried.Piece(Object(kind), Made(kind, o)?));
         }
@@ -461,9 +514,10 @@ fn Compiled(o: view Options) -> Result<List<carried.Piece>, String> {
 }
 
 fn Made(kind: view I64, o: view Options) -> Result<Bytes, String> {
-    let c = Chosen(o)?;
+    let c = if Windows() then Need(Clang(o), Missing())? else Chosen(o)?;
     let code = package.own.rest.Source(kind);
-    let flags = ["-std=gnu11", "-O2", "-fPIC", "-ftls-model=local-exec", "-ffunction-sections", "-fdata-sections", "-fno-common", "-fno-asynchronous-unwind-tables", "-fno-strict-aliasing", "-ffp-contract=off", "-w"];
+    var flags = ["-std=gnu11", "-O2", "-ffunction-sections", "-fdata-sections", "-fno-common", "-fno-strict-aliasing", "-ffp-contract=off", "-w"];
+    edit flags.Append(if Windows() then ["-D_UCRT", "-D__USE_MINGW_ANSI_STDIO=0"] else ["-fPIC", "-ftls-model=local-exec", "-fno-asynchronous-unwind-tables"]);
     let store = cache.Open();
     let key = sha.Of("{Version} {c.program} {text.Join(flags, " ")}\n{code}".ToBytes());
     let had = store.Get(key);

@@ -2,6 +2,7 @@
 //
 // Sale en tres trozos: lo que solo se lee, el código y los datos. Es independiente de dónde se cargue, y lo que lleva direcciones queda de solo lectura al
 // arrancar, como hacen los enlazadores de siempre. De la biblioteca de C del sistema se importa cada función por su nombre.
+use package.own.asm.Reloc;
 use package.own.rest.Hot;
 use package.own.x64.{InBlank, InData, Out};
 use std.parse;
@@ -984,33 +985,14 @@ pub fn SitesFrom(said: view String) -> Option<Sites> with no_io {
 }
 
 // Con qué nombre se busca lo que trae un cambio.
-const begins: String = comptime "nx_hot_begin";
+pub const Begins: String = comptime "nx_hot_begin";
 
 // Un cambio, como una biblioteca que se carga. No pide nada a nadie: lo que usa del ejecutable va por una tabla que completa `nx_hot_load`, porque
 // dónde se ha cargado el ejecutable solo se sabe entonces.
 pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with no_io {
     var out: List<U8> = [];
-    // Lo de fuera, en orden, y cuál es cada símbolo.
-    var asked: List<I64> = [];
-    var ids = NewMap<I64, I64>();
-    // Las funciones del programa que no hacen falta también tienen símbolo.
-    var used: List<I64> = [];
-    for r in o.Asm.Relocs {
-        edit used.Push(r.Symbol);
-    }
-    for x in o.Fixes {
-        edit used.Push(x.Symbol);
-    }
-    for i in used {
-        if o.Starts[i] == -1 and not ids.Has(i) {
-            let at = sites.funcs.GetOr(o.Names[i], 0);
-            if not sites.funcs.Has(o.Names[i]) {
-                return Err("ahora usa `{o.Names[i].RemovePrefix("nx_")}` de la biblioteca, que este ejecutable no lleva");
-            }
-            edit ids.Set(i, asked.Len());
-            edit asked.Push(at);
-        }
-    }
+    let outer = Asked(o, sites)?;
+    let asked = outer.At;
 
     // ---- Lo que solo se lee ----
     let heads = 5;
@@ -1028,7 +1010,7 @@ pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with n
     }
     let strings = out.Len();
     edit out.Push(0);
-    edit out.Append(begins.ToBytes());
+    edit out.Append(Begins.ToBytes());
     edit out.Push(0);
     Pad(edit out, 8);
     let fixed = out.Len();
@@ -1059,7 +1041,7 @@ pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with n
         Put(edit out, at, 8);
     }
     let dynamic = out.Len();
-    for x in [[4, search], [5, strings], [6, symbols], [10, begins.ByteLen() + 2], [11, 24], [7, fixed], [8, relas], [9, 24], [0, 0]] {
+    for x in [[4, search], [5, strings], [6, symbols], [10, Begins.ByteLen() + 2], [11, 24], [7, fixed], [8, relas], [9, 24], [0, 0]] {
         Put(edit out, x[0], 8);
         Put(edit out, x[1], 8);
     }
@@ -1067,21 +1049,12 @@ pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with n
     let blank = Up(dataEnd, 64);
 
     // ---- Las direcciones ----
-    let laid = Laid(code, data, blank, text, ids);
+    let laid = Laid(code, data, blank, text, outer.Ids);
     for i in 0..<asked.Len() {
         Poke(edit out, text + i * 8 + 2, table + i * 8 - text - i * 8 - 6, 4);
     }
     for r in o.Asm.Relocs {
-        let at = code + r.At;
-        if r.Kind == 23 {
-            let name = o.Names[r.Symbol];
-            if not sites.threads.Has(name) {
-                return Err("ahora usa `{name}`, que este ejecutable no lleva");
-            }
-            Poke(edit out, at, sites.threads.GetOr(name, 0) + r.More, 4);
-        } else {
-            Poke(edit out, at, laid.Of(o, r.Symbol) + r.More - at, 4);
-        }
+        Poke(edit out, code + r.At, Aimed(o, sites, laid, r, code + r.At)?, 4);
     }
     var all: List<U8> = [];
     for x in o.Fixes {
@@ -1114,18 +1087,58 @@ pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with n
     return Ok(out);
 }
 
+// Lo de fuera que usa un cambio, en orden: dónde está en el ejecutable, y cuál es cada símbolo.
+pub struct Outers {
+    pub At: List<I64>;
+    pub Ids: Map<I64, I64>;
+}
+
+pub fn Asked(o: view Out, sites: view Sites) -> Result<Outers, String> with no_io {
+    var out = Outers([], NewMap());
+    // Las funciones del programa que no hacen falta también tienen símbolo.
+    var used: List<I64> = [];
+    for r in o.Asm.Relocs {
+        edit used.Push(r.Symbol);
+    }
+    for x in o.Fixes {
+        edit used.Push(x.Symbol);
+    }
+    for i in used {
+        if o.Starts[i] == -1 and not out.Ids.Has(i) {
+            if not sites.funcs.Has(o.Names[i]) {
+                return Err("ahora usa `{o.Names[i].RemovePrefix("nx_")}` de la biblioteca, que este ejecutable no lleva");
+            }
+            edit out.Ids.Set(i, out.At.Len());
+            edit out.At.Push(sites.funcs.GetOr(o.Names[i], 0));
+        }
+    }
+    return Ok(move out);
+}
+
+// Lo que va en un hueco del código de un cambio, que está en `at`.
+pub fn Aimed(o: view Out, sites: view Sites, laid: view Laid, r: view Reloc, at: view I64) -> Result<I64, String> with no_io {
+    if r.Kind != 23 {
+        return Ok(laid.Of(o, r.Symbol) + r.More - at);
+    }
+    let name = o.Names[r.Symbol];
+    if not sites.threads.Has(name) {
+        return Err("ahora usa `{name}`, que este ejecutable no lleva");
+    }
+    return Ok(sites.threads.GetOr(name, 0) + r.More);
+}
+
 // Dónde ha quedado cada trozo de un cambio.
-struct Laid {
-    code: I64;
-    data: I64;
-    blank: I64;
-    jumps: I64;
-    ids: Map<I64, I64>;
+pub struct Laid {
+    pub Code: I64;
+    pub Data: I64;
+    pub Blank: I64;
+    pub Jumps: I64;
+    pub Ids: Map<I64, I64>;
 }
 
 extend Laid {
-    fn Of(self: view, o: view Out, id: view I64) -> I64 {
+    pub fn Of(self: view, o: view Out, id: view I64) -> I64 with no_io {
         let at = o.Starts[id];
-        return if at >= InBlank then self.blank + at - InBlank else if at >= InData then self.data + at - InData else if at >= 0 then self.code + at else self.jumps + self.ids.GetOr(id, 0) * 8;
+        return if at >= InBlank then self.Blank + at - InBlank else if at >= InData then self.Data + at - InData else if at >= 0 then self.Code + at else self.Jumps + self.Ids.GetOr(id, 0) * 8;
     }
 }
