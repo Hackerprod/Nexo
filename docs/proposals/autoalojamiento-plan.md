@@ -497,7 +497,8 @@ Por delegación del propietario, el 30 de diciembre:
 
 9. **Lo que el generador escribe para cada tipo pasa a la IR al empezar el backend propio**, y no antes: copiar, soltar, comparar, ordenar, resumir y mostrar un
    valor, las closures y `Shared`. D16 ya pone la limpieza y las etiquetas en el núcleo de la IR, y su M10, que una closure sea un registro y una función.
-   Hacerlo hoy en el generador de C sería escribir algo que se tira. M10 y M13a quedan abiertos en esa parte.
+   Hacerlo hoy en el generador de C sería escribir algo que se tira. M10 y M13a quedan abiertos en esa parte. **Hecho el mismo día**: `glue.n`, usado por los
+   dos. Queda de M13a que `List` y `Shared` sean tipos de la biblioteca.
 
 ## 9. Lo que sigue: E8 no es el final
 

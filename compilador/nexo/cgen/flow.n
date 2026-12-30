@@ -437,6 +437,9 @@ pub struct Straight {
 // `Par(z, z)`: el valor se copia aparte y de ahí a su campo. Si es grande y es de números, va derecho: el C no siempre quita la copia
 // de en medio. Es un local sin nombre que se copia de otro propio y que se usa una vez, justo detrás: entre medias solo hay otras copias, que no lo cambian. Y
 // lo que se llena no es de donde sale.
+//
+// Lo mismo con uno que se mueve, tenga o no algo que soltar: `let s = f()?; Ok(move s)` lo pasa por dos sitios antes de llegar al suyo. Quien lo usa
+// vacía el sitio de donde sale. Y si acaba en un valor igual que aquel del que salió, que se devuelve sin más, se devuelve aquel.
 pub fn Onward(p: view Program, f: view Func, targets: view List<I64>) -> List<Straight> with no_io {
     var found: List<Straight> = [];
     if f.Item >= 0 {
@@ -449,10 +452,92 @@ pub fn Onward(p: view Program, f: view Func, targets: view List<I64>) -> List<St
                     edit found.Push(Straight(d, from));
                 }
             },
+            Inst.Take(d, from) => {
+                if d >= f.Params and not f.Locals[d].IsRef and IsBlock(p, f.Locals[d].Type) and p.Layout(f.Locals[d].Type).Size >= 64 {
+                    // De dónde sale de verdad, si lo que se mueve tampoco se escribe.
+                    var real = from;
+                    for x in found {
+                        if x.Local == from.Base {
+                            real = x.From;
+                            edit real.Proj.Append(from.Proj);
+                        }
+                    }
+                    if d != real.Base and Within(p, f, real) and GoesOn(p, f, targets, i, d, real.Base) and Once(f, d) and not Dropped(f, d) {
+                        edit found.Push(Straight(d, real));
+                    }
+                }
+            },
+            Inst.MakeEnum(d, v, ops) => {
+                match Same(p, f, found, d, v, ops) {
+                    Some(from) => {
+                        if i + 1 < f.Code.Len() and targets[i + 1] == 0 and Returns(f.Code[i + 1], d) and Once(f, d) and not Dropped(f, d) {
+                            edit found.Push(Straight(d, Place(from, [])));
+                        }
+                    },
+                    None => {}
+                }
+            },
             _ => {}
         }
     }
     return found;
+}
+
+// `d` se llena con los datos de otro valor de su tipo, uno a uno y en la misma variante: cuál.
+fn Same(p: view Program, f: view Func, found: view List<Straight>, d: view I64, v: view I64, ops: view List<Opnd>) -> Option<I64> {
+    if d < f.Params or f.Locals[d].IsRef or ops.IsEmpty() {
+        return None;
+    }
+    let plain = match p.Types[f.Locals[d].Type] {
+        TyDef.Enum(_, _, close) => {
+            value: not close;
+        },
+        _ => {
+            value: false;
+        }
+    };
+    if not plain {
+        return None;
+    }
+    var from = -1;
+    for i in 0..<ops.Len() {
+        var there = false;
+        for x in found {
+            if ops[i] == Opnd.Local(x.Local) and x.From.Proj == [Proj.Payload(v, i)] and (i == 0 or from == x.From.Base) {
+                from = x.From.Base;
+                there = true;
+            }
+        }
+        if not there {
+            return None;
+        }
+    }
+    return if from != d and f.Locals[from].Type == f.Locals[d].Type then Some(from) else None;
+}
+
+fn Returns(x: view Inst, l: view I64) -> Bool {
+    return match x {
+        Inst.Ret(Opnd.Local(a)) => {
+            value: a == l;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Dropped(f: view Func, l: view I64) -> Bool {
+    for x in f.Code {
+        match x {
+            Inst.Drop(q) => {
+                if q.Base == l {
+                    return true;
+                }
+            },
+            _ => {}
+        }
+    }
+    return false;
 }
 
 // Un valor de números que no cabe en unos pocos registros.
@@ -489,6 +574,16 @@ fn Within(p: view Program, f: view Func, q: view Place) -> Bool {
                     }
                 }
             },
+            Proj.Payload(v, i) => {
+                match p.Types[t] {
+                    TyDef.Enum(_, cases, _) => {
+                        t = cases[v].Parts[i];
+                    },
+                    _ => {
+                        return false;
+                    }
+                }
+            },
             _ => {
                 return false;
             }
@@ -513,6 +608,12 @@ fn GoesOn(p: view Program, f: view Func, targets: view List<I64>, at: view I64, 
             Inst.Copy(x, _) or Inst.Const(x, _) => {
                 if here or x == from {
                     return false;
+                }
+            },
+            // Otro que se mueve: si es este, aquí acaba.
+            Inst.Take(x, _) => {
+                if here or x == from {
+                    return here and x != from and not f.Locals[x].IsRef;
                 }
             },
             Inst.MakeStruct(x, _) => {

@@ -334,27 +334,30 @@ pub struct Placed {
     pub Inst: Inst;
 }
 
-// Dónde se escribe cada uno, a qué distancia del primero está, y qué otras listas se leen mientras: tienen que estar aparte.
+// Dónde se escribe cada uno, a qué distancia del primero está, y qué otras listas se leen mientras: tienen que estar aparte. `Woven`: solo cambia de
+// sitio bytes que se leen de dos en dos, de cuatro en cuatro o de ocho en ocho (`Weaves`).
 pub struct Four {
     pub List: Key;
     pub At: List<I64>;
     pub Off: List<I64>;
     pub Read: List<Key>;
+    pub Woven: Bool;
 }
 
-// Un elemento que se lee, o un byte que se escribe: de qué lista, y cuál si se escribe, o -1.
+// Un elemento que se lee, o un byte que se escribe: de qué lista, y cuál, si es un byte, o -1.
 struct Touch {
     at: I64;
     list: Key;
     line: I64;
 }
 
-// Un byte que espera a los demás: en qué línea va, sin el número que se le suma, y de qué elementos leídos sale.
+// Un byte que espera a los demás: en qué línea va, sin el número que se le suma, de qué elementos leídos sale, y cuál es, si es uno tal cual.
 struct Waiting {
     at: I64;
     base: I64;
     off: Wide;
     from: List<I64>;
+    same: Option<Touch>;
 }
 
 struct Cut {
@@ -1805,7 +1808,15 @@ extend Look {
                     return None;
                 }
                 if at.all and self.last.Len() == 1 {
-                    edit self.touch.Push(Touch(k, self.last[0], -1));
+                    let line = match at.at.Proj[at.at.Proj.Len() - 1] {
+                        Proj.At(_) => {
+                            value: if at.moves and IsByte(p, f.Locals[d].Type) then at.line else -1;
+                        },
+                        _ => {
+                            value: -1;
+                        }
+                    };
+                    edit self.touch.Push(Touch(k, self.last[0], line));
                 }
                 edit self.Loaded(0);
                 return Some(Inst.Copy(d, at.at));
@@ -2041,6 +2052,8 @@ extend Look {
         }
         // De qué elementos leídos sale cada local.
         var from: List<List<I64>> = core.FillList([], f.Locals.Len());
+        // Qué elemento leído es cada local, si es uno tal cual.
+        var same: List<Option<Touch>> = core.FillList(None, f.Locals.Len());
         var out: List<Four> = [];
         var open: List<Waiting> = [];
         var list: Option<Key> = None;
@@ -2071,7 +2084,15 @@ extend Look {
                 Inst.Copy(_, q) => {
                     match touch {
                         Some(y) => {
-                            uses = Joined(uses, [x.At]);
+                            // El mismo elemento leído dos veces es uno solo.
+                            var first = x.At;
+                            for z in read {
+                                if y.line >= 0 and z.line == y.line and z.list == y.list {
+                                    first = z.at;
+                                    break;
+                                }
+                            }
+                            uses = Joined(uses, [first]);
                             if list == Some(y.list) {
                                 edit open.Clear();
                             } else {
@@ -2105,7 +2126,15 @@ extend Look {
                                         value: [];
                                     }
                                 };
-                                edit open.Push(Waiting(x.At, cut.base, cut.off, given));
+                                let what = match o {
+                                    Opnd.Local(l) => {
+                                        value: same[l];
+                                    },
+                                    _ => {
+                                        value: None;
+                                    }
+                                };
+                                edit open.Push(Waiting(x.At, cut.base, cut.off, given, what));
                                 if open.Len() >= 4 and Together(open[open.Len() - 4..<open.Len()]) {
                                     let four = open[open.Len() - 4..<open.Len()];
                                     if Shares(four) {
@@ -2121,7 +2150,7 @@ extend Look {
                                             edit at.Push(z.at);
                                             edit off.Push(Before(four, z.off));
                                         }
-                                        edit out.Push(Four(y.list, at, off, apart));
+                                        edit out.Push(Four(y.list, at, off, apart, self.Weaves(four)));
                                     }
                                     edit open.Clear();
                                 }
@@ -2139,9 +2168,54 @@ extend Look {
             let d = x.Inst.Dst();
             if d >= 0 {
                 from[d] = Joined(from[d], uses);
+                same[d] = match x.Inst {
+                    Inst.Copy(_, q) => {
+                        value: if touch.IsSome() then touch else if q.Proj.IsEmpty() then same[q.Base] else None;
+                    },
+                    Inst.Store(_, Opnd.Local(l)) => {
+                        value: same[l];
+                    },
+                    _ => {
+                        value: None;
+                    }
+                };
             }
         }
         return out;
+    }
+    // ¿Son los cuatro bytes de una misma lista, tal cual, y no todos el mismo, y en cada vuelta avanza dos, cuatro u ocho? Eso es solo entrelazar, y gcc lo
+    // hace bien de uno en uno: con `x2`, tres veces más rápido que juntándolos. Clang, al revés (issue 89).
+    fn Weaves(self: view, four: view Slice<Waiting>) -> Bool {
+        var first: Option<Touch> = None;
+        var many = false;
+        for z in four {
+            match z.same {
+                None => {
+                    return false;
+                },
+                Some(t) => {
+                    if t.line < 0 {
+                        return false;
+                    }
+                    match first {
+                        None => {
+                            let step = self.lines.Slope(t.line);
+                            if step != Some(wide.FromInt(2)) and step != Some(wide.FromInt(4)) and step != Some(wide.FromInt(8)) {
+                                return false;
+                            }
+                            first = Some(t);
+                        },
+                        Some(u) => {
+                            if u.list != t.list or self.lines.Slope(u.line) != self.lines.Slope(t.line) {
+                                return false;
+                            }
+                            many = many or u.line != t.line;
+                        }
+                    }
+                }
+            }
+        }
+        return many;
     }
     // Las listas del último lugar, menos las `skip` últimas, se leen.
     fn Loaded(self: edit, skip: view I64) {

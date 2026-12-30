@@ -22,6 +22,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `check/split.n`, `check/frames.n` | Tablas por columnas, y dónde vive el marco de cada función `async` |
 | `check/cost.n`, `check/trust.n`, `check/leaves.n` | `nexo check --costs` y `--trust`, y las tablas de CONTRATO.md |
 | `check/notes.n` | A qué se refiere cada nombre escrito, dicho por el comprobador si se le pide |
+| `glue.n` | Qué se hace con un valor de cada tipo, como funciones en IR |
 | `vm.n`, `vm/`, y en C `rt/nx_vm.h` | `nexo run`: la IR en instrucciones planas, y quien las ejecuta |
 | `cgen.n`, `cgen/`, `wide.n`, y en C `rt/nx_core.h` y `rt/nx_value.h` | De la IR al C; memoria, salida, fallos y arranque |
 | `machine.n`, y en Nexo `rt/*.n` | El runtime escrito en Nexo, y cómo se pasa a C |
@@ -54,8 +55,11 @@ construye el de este código, y con ese lo vuelve a construir, optimizado. Así 
 El intérprete guarda cada valor igual que un ejecutable, con el mismo tamaño y en el mismo orden, y llama al mismo runtime en C para los textos, los archivos,
 la red, las tareas y los hilos: esa parte no está escrita dos veces.
 
-- `vm/flat.n` convierte la IR en instrucciones planas, con los sitios ya calculados; `vm/run.n` las ejecuta; `vm/shape.n` copia, compara, resume y escribe un
-  valor según su tipo.
+- `vm/flat.n` convierte la IR en instrucciones planas, con los sitios ya calculados; `vm/run.n` las ejecuta; `vm/shape.n` sabe el tamaño y los
+  sitios de cada tipo.
+- Copiar, soltar, comparar, ordenar, resumir y escribir un valor no está escrito aquí ni en el generador de C: `glue.n` hace, para cada tipo, su función en IR, y
+  los dos la usan. `cgen.n` la pasa a C. `vm/value.n` la pasa, la primera vez que hace falta, a unas instrucciones pequeñas que ejecuta en una pila suya: así
+  soltar algo con cientos de miles de niveles no gasta la del programa. Es también de donde saldrá el generador propio.
 - Una llamada es un trozo de la pila del programa, que no es la del intérprete. El de un generador o el de una función `async` está aparte, y delante lleva lo
   que el runtime sabe de un trabajo (`nx_future`).
 - Cada hilo del programa es un hilo con su propio estado; el programa, las instrucciones y las formas se comparten sin cambiarlos.

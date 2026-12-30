@@ -52,6 +52,7 @@ enum Bit {
     Free(I32),
     Share(I32),
     Unshare(I32, I32),
+    Only(I32, I32),
     Unlock(I32),
     // Si no son los mismos bytes, salta: los dos, cuántos y a dónde.
     Bytes(I32, I32, I32, I32),
@@ -91,8 +92,8 @@ enum Bit {
 
 // Delante de los sitios: por dónde sigue quien llamó, su trozo, dónde quiere lo que dé y cuánto ocupa este.
 const head: I64 = comptime 32;
-// Cuántas operaciones hay: las de `Glue`, y copiar unos cuantos seguidos.
-const kinds: I64 = comptime 7;
+// Cuántas operaciones hay en `Glue`.
+const kinds: I64 = comptime 8;
 // Su pila, y lo que queda libre siempre encima: más de lo que ocupa cualquiera de estas funciones.
 const most: I64 = comptime 134217728;
 const slack: I64 = comptime 65536;
@@ -147,7 +148,7 @@ pub fn Outer(p: view Program, t: view I64) -> Bool with no_io {
     };
 }
 
-// Una lista de una región es, por dentro, una lista.
+// Una lista de una región es, por dentro, una lista; menos para soltarla, que su memoria es de la región.
 fn Bare(p: view Program, t: view I64) -> I64 {
     return match p.Types[t] {
         TyDef.Regional(e) => {
@@ -171,7 +172,7 @@ pub fn Leaf(p: view Program, t: view I64) -> Bool with no_io {
     };
 }
 
-fn IsText(p: view Program, t: view I64) -> Bool {
+pub fn IsText(p: view Program, t: view I64) -> Bool with no_io {
     return match p.Types[t] {
         TyDef.String => {
             value: true;
@@ -614,6 +615,15 @@ extend Maker {
                     edit self.Put(Bit.Share(r[0]));
                 } else if name == "spot_unshare" {
                     edit self.Put(Bit.Unshare(Reg(d), r[0]));
+                } else if name == "spot_only" {
+                    edit self.Put(Bit.Only(Reg(d), r[0]));
+                } else if name == "spot_put_i64" {
+                    match args[1] {
+                        Arg.Val(o) => {
+                            edit self.Put(Bit.Save(r[0], Small(KOf(o).Or(0)), r[2]));
+                        },
+                        _ => {}
+                    }
                 } else if name == "spot_unlock" {
                     edit self.Put(Bit.Unlock(r[0]));
                 } else if name == "spot_hash_bytes" {
@@ -729,6 +739,12 @@ extend Maker {
             LowOp.Own => {
                 let q = edit self.Both(p, shapes, places[0], places[1]);
                 let off = Small(q[0].off);
+                if not shapes.All[q[0].Type].Drop {
+                    let to = edit self.Flat(q[0]);
+                    let from = edit self.Flat(q[1]);
+                    edit self.Put(Bit.Bits(to, from, shapes.All[q[0].Type].Size));
+                    return;
+                }
                 edit self.Put(if IsText(p, q[0].Type) then Bit.OwnText(q[0].reg, q[1].reg, off) else Bit.Own(q[0].reg, q[1].reg, off, Small(q[0].Type)));
             },
             LowOp.End => {
@@ -783,20 +799,7 @@ extend Values {
         if self.basics.Unit < 0 {
             self.basics = glue.BasicsOf(p);
         }
-        if kind == 6 {
-            // De dónde, a dónde y cuántos: cada uno con su copia.
-            let from = self.ops.Len();
-            edit self.entries.Push(Entry(from, head + 6 * 8));
-            let size = shapes.All[t].Size;
-            edit self.ops.Push(Bit.Set(Reg(3), 0));
-            edit self.ops.Push(Bit.Item(Reg(4), Reg(0), Reg(3), size));
-            edit self.ops.Push(Bit.Item(Reg(5), Reg(1), Reg(3), size));
-            edit self.ops.Push(if IsText(p, t) then Bit.OwnText(Reg(5), Reg(4), 0) else Bit.Own(Reg(5), Reg(4), 0, Small(t)));
-            edit self.ops.Push(Bit.Next(Reg(3), Reg(2), Small(from + 1)));
-            edit self.ops.Push(Bit.Done);
-            return;
-        }
-        let op = [Glue.Copy, Glue.Drop, Glue.Eq, Glue.Cmp, Glue.Hash, Glue.Format][kind];
+        let op = [Glue.Copy, Glue.Drop, Glue.Eq, Glue.Cmp, Glue.Hash, Glue.Format, Glue.Split, Glue.Fill][kind];
         let f = glue.Of(p, self.basics, op, t);
         var m = Maker(f, [], 0, [], -1, [], -1, -1, false);
         match p.Types[t] {
@@ -1112,7 +1115,7 @@ extend Values {
             self.end = self.base;
             self.limit = self.base + size;
         }
-        let e = edit self.Way(p, shapes, Bare(p, t), kind);
+        let e = edit self.Way(p, shapes, if kind == 1 then t else Bare(p, t), kind);
         let b = self.free + 16;
         let size = self.entries[e].size;
         if not edit self.Fits(b + size) {
@@ -1127,7 +1130,7 @@ extend Values {
         return b;
     }
     pub fn Entry(self: view, p: view Program, t: view I64, kind: view I64) -> I64 with no_io {
-        return self.entries[self.ways[Bare(p, t) * kinds + kind]].at;
+        return self.entries[self.ways[(if kind == 1 then t else Bare(p, t)) * kinds + kind]].at;
     }
     // Lo que ha dado la que empezó en `b`.
     pub fn Result(self: view, b: view I64) -> I64 with no_io {
@@ -1353,6 +1356,10 @@ extend Values {
                 },
                 Bit.Unshare(d, a) => {
                     raw.PutI64(b, I64(d), if raw.Unshare(raw.GetI64(b, I64(a))) then 1 else 0);
+                    continue;
+                },
+                Bit.Only(d, a) => {
+                    raw.PutI64(b, I64(d), if raw.See(raw.GetI64(b, I64(a))) == 1 then 1 else 0);
                     continue;
                 },
                 Bit.OwnText(r, s, k) => {

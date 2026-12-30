@@ -179,6 +179,9 @@ extend Gen {
                         Proj.Field(i) => {
                             edit out.Append(".f{i}");
                         },
+                        Proj.Payload(v, i) => {
+                            edit out.Append(".u.v{v}.f{i}");
+                        },
                         _ => {}
                     }
                 }
@@ -197,8 +200,17 @@ extend Gen {
             }
         }
     }
+    // ¿No se escribe, porque se usa de donde sale?
+    fn Skips(self: view, l: view I64) -> Bool {
+        for x in self.Onward {
+            if x.Local == l {
+                return true;
+            }
+        }
+        return false;
+    }
     fn Emptied(self: view, p: view Program, v: view Val) -> String {
-        return if v.Moved < 0 then "" else self.Cleared(p, self.TypeOf(p, v.Moved), self.Variable(v.Moved));
+        return if v.Moved < 0 then "" else self.Cleared(p, self.TypeOf(p, v.Moved), self.Base(p, v.Moved));
     }
     // Tipo de un operando sin destino que lo diga: solo las llamadas externas.
     fn OpndType(self: view, p: view Program, o: view Opnd) -> I64 {
@@ -504,15 +516,16 @@ extend Gen {
                 return "{d}={edit self.Constant(p, c, t)};";
             },
             Inst.Copy(_, q) => {
-                for y in self.Onward {
-                    if y.Local == l {
-                        return "";
-                    }
+                if self.Skips(l) {
+                    return "";
                 }
                 let s = edit self.Place(p, q, at);
                 return "{d}={edit self.Copied(p, s.Type, s.text)};";
             },
             Inst.Take(_, q) => {
+                if self.Skips(l) {
+                    return "";
+                }
                 let s = edit self.Place(p, q, at);
                 return "{d}={s.text};{self.Cleared(p, s.Type, s.text)}";
             },
@@ -701,6 +714,9 @@ extend Gen {
                 }
             },
             Inst.MakeEnum(_, v, ops) => {
+                if self.Skips(l) {
+                    return "";
+                }
                 match p.Types[t] {
                     TyDef.Enum(_, cases, close) => {
                         return "{d}.tag={v};{if close then "{d}.vivo=1;" else ""}{edit self.Fill(p, ops, cases[v].Parts, "{d}.u.v{v}.f", "")}";
@@ -860,9 +876,7 @@ extend Gen {
             },
             Inst.Unique(q) => {
                 let s = edit self.Place(p, q, at);
-                let own = edit self.Copied(p, Inner(p, s.Type), "{s.text}->v");
-                let drop = edit self.Dropped(p, s.Type, s.text);
-                return "if(!NX_ALONE({s.text}->rc)){{S{s.Type}* u=(S{s.Type}*)nx_alloc(sizeof(S{s.Type}));u->rc=1;u->v={own};{drop}{s.text}=u;}}";
+                return "{edit self.Helper(cgen.Helper.Split, s.Type)}(NX_ADDR(&{s.text}));";
             },
             Inst.Alone(_, q) => {
                 return "{d}=NX_ALONE({(edit self.Place(p, q, at)).text}->rc);";
@@ -904,7 +918,7 @@ extend Gen {
                 let c = self.Names[e];
                 let room = if regional then "if(!{edit self.Room(p, s.Type, s.text, "{b}.n")}){edit self.Machine("regions", "full")}({at},NX_ADDR({s.text}.r));" else "if({b}.n>{a}.c-{a}.n){edit self.Wider(a, c, "{b}.n")}";
                 if self.Drops[e] {
-                    return "{{nx_i64 i;{room}for(i=0;i<{b}.n;i++)({a}.p+{a}.n)[i]={edit self.Copied(p, e, "{b}.p[i]")};{a}.n+={b}.n;}}";
+                    return "if({b}.n){{{room}{edit self.Helper(cgen.Helper.Fill, e)}(NX_ADDR({a}.p+{a}.n),NX_ADDR({b}.p),{b}.n);{a}.n+={b}.n;}}";
                 }
                 return "if({b}.n){{{room}memcpy({a}.p+{a}.n,{b}.p,(size_t){b}.n*sizeof({c}));{a}.n+={b}.n;}}";
             },

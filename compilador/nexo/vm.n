@@ -236,8 +236,6 @@ pub struct Code {
     pub Acts: List<Bool>;
     // Cada vuelta de un bucle mira si hay que dejarlo (la consola).
     pub Hears: Bool;
-    // Qué tipo es `String`.
-    pub Text: I64;
 }
 
 // Ejecuta un programa. Con `hot`, sus cambios los trae quien los tenga (`turn.n`).

@@ -1586,6 +1586,35 @@ fn Main() -> Result<(), I64> {
 tal cual
 ```
 
+`fs.OpenNew` es para un archivo que no existe todavía. Si ya hay algo con ese nombre, da -9203 y no lo toca, y de varios que lo intenten a la vez solo uno
+lo consigue. Con `fs.Rename`, que tampoco pisa nunca lo que hay, un archivo aparece entero o no aparece:
+
+```nexo
+use std.fs;
+
+fn Publicar(ruta: view String, texto: view String) -> Result<(), I64> {
+    var parte = fs.OpenNew("{ruta}.parte")?;
+    edit parte.WriteText(texto)?;
+    move parte.Finish()?;
+    return fs.Rename("{ruta}.parte", ruta);
+}
+
+fn Main() -> Result<(), I64> {
+    Publicar("informe.txt", "uno")?;
+    Print(Publicar("informe.txt", "dos"));
+    Print(fs.ReadText("informe.txt")?);
+    fs.Delete("informe.txt.parte")?;
+    return fs.Delete("informe.txt");
+}
+```
+```salida
+Err(-9203)
+uno
+```
+
+Lo mira el sistema en el mismo momento de crear o mover, no antes. Hay discos, sobre todo de red, que no saben mover sin pisar ni tienen enlaces: solo en
+esos, `Rename` mira primero si el nombre está libre, y si no puede saberlo, falla.
+
 `console.WriteBytes(bytes)` escribe bytes en la salida tal como son. Lo que se escribe en ella se junta y sale de vez en cuando: si otro programa espera una
 línea para seguir, `console.Flush()?` la saca ya. Si quien leía ya no está, estas funciones dan un error, y el programa puede limpiar lo suyo; `Print`, que
 no puede darlo, acaba el programa, como en `programa | head`.
@@ -3027,7 +3056,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 | `std.process` | Otros programas: `New`, `Arg`, `Run`, `Output`, `Start` |
 | `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program`, `IsWindows` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
-| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `OpenRead`, `OpenWrite`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
+| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `OpenRead`, `OpenWrite`, `OpenNew`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`, `RealPath`, `Modified`, `CopyRights`; y lo mismo con `Path`, para las rutas que no son texto |
 | `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray`, `CopyArray`, `FillList`, `MakeList` y `Each` |
 | `std.parse` | De texto a número: `I64`, `U64`, `F64`, `F32`, `LooseF64`, `LooseF32` |
 | `std.text` | `Join`, `Fixed`, `General`, `ReadF64`, `ReadF32`, `NumberAt`, `ScalarAt`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes`, `CheckUtf8`, `IsLetter` |

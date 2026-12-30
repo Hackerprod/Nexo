@@ -8,6 +8,7 @@ use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Local, LowOp, Opnd, Place, Program, Proj, TyDef, Value};
 
 // `Copy(a) -> T`, `Drop(a)`, `Eq(a, b) -> Bool`, `Cmp(a, b) -> I64`, `Hash(h, a) -> U64` y `Format(a dónde se escribe, a)`.
+// `Split(dónde)`: el `Shared` que hay en esa dirección pasa a tener lo suyo aparte, si alguien más lo tenía. `Fill(a dónde, de dónde, n)`: copia `n` valores seguidos.
 @derive(PartialEq, Hash, Format)
 pub enum Glue {
     Copy,
@@ -15,7 +16,9 @@ pub enum Glue {
     Eq,
     Cmp,
     Hash,
-    Format
+    Format,
+    Split,
+    Fill
 }
 
 // Los tipos que usan todas.
@@ -311,7 +314,13 @@ pub fn Of(p: view Program, b: view Basics, op: view Glue, t: view I64) -> Func w
         },
         _ => {}
     }
-    edit w.f.Locals.Push(Local(t, true, None));
+    if op == Glue.Split or op == Glue.Fill {
+        for _ in 0..<(if op == Glue.Split then 1 else 3) {
+            edit w.f.Locals.Push(Local(b.Int, false, None));
+        }
+    } else {
+        edit w.f.Locals.Push(Local(t, true, None));
+    }
     if op == Glue.Eq or op == Glue.Cmp {
         edit w.f.Locals.Push(Local(t, true, None));
     }
@@ -334,6 +343,12 @@ pub fn Of(p: view Program, b: view Basics, op: view Glue, t: view I64) -> Func w
         },
         Glue.Format => {
             FormatOf(edit w, p, t);
+        },
+        Glue.Split => {
+            SplitOf(edit w, p, t);
+        },
+        Glue.Fill => {
+            FillOf(edit w, p, t);
         }
     }
     return w.f;
@@ -407,6 +422,42 @@ fn CopyOf(w: edit Build, p: view Program, t: view I64) {
         }
     }
     edit w.Ret(Num(r));
+}
+
+fn SplitOf(w: edit Build, p: view Program, t: view I64) {
+    match p.Types[t] {
+        TyDef.Shared(e) => {
+            let s = edit w.Ask("spot_get_i64", [Num(0), Int(0)], w.b.Int);
+            let alone = edit w.Ask("spot_only", [Num(s)], w.b.Bool);
+            let more = w.f.Code.Len();
+            edit w.Do(Inst.Br(Num(alone), more + 1, more + 2));
+            edit w.Done();
+            let old = edit w.New(t, true);
+            edit w.Low(old, LowOp.Point, [], [Num(0)]);
+            let own = edit w.Ask("spot_new", [Int(8 + p.Layout(e).Size)], w.b.Int);
+            Drop(edit w.Ask("spot_put_i64", [Num(own), Int(0), Int(1)], w.b.Unit));
+            let at = edit w.Bin(Bin.WrapAdd, Num(own), Int(8), w.b.Int);
+            let there = edit w.New(e, true);
+            edit w.Low(there, LowOp.Point, [], [Num(at)]);
+            edit w.Low(-1, LowOp.Own, [At(there), Part(At(old), Proj.Field(0))], []);
+            // Mientras se copiaba, los demás han podido soltar el suyo.
+            edit w.Low(-1, LowOp.End, [At(old)], []);
+            Drop(edit w.Ask("spot_put_i64", [Num(0), Int(0), Num(own)], w.b.Unit));
+        },
+        _ => {
+            Fail("separar {t}");
+        }
+    }
+    edit w.Done();
+}
+
+fn FillOf(w: edit Build, p: view Program, t: view I64) {
+    let turn = edit w.Up(Num(2));
+    let y = edit w.Item(p, 0, turn.i, t);
+    let x = edit w.Item(p, 1, turn.i, t);
+    edit w.Low(-1, LowOp.Own, [At(y), At(x)], []);
+    edit w.Again(turn);
+    edit w.Done();
 }
 
 fn Owns(p: view Program, parts: view List<I64>) -> Bool {

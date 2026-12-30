@@ -5,9 +5,9 @@
 - **Escribir un decimal tarda entre 6 y 20 veces menos**, con las mismas cifras de siempre.
 - **Un mapa aguanta claves elegidas para hacerlo lento**, como las que puede mandar alguien a un servidor: 20.000 pasan de 567 ms a 1. El orden no cambia.
 - **Más runtime en Nexo**: la memoria, el reparto de tareas entre hilos, los textos, los decimales, las regiones, los bloques, lo que se lee de la consola y cómo
-  crece una lista ya no están en C. Lo que sigue en C, y por qué, está en `ARQUITECTURA.md`. Siguen en
-  el compilador, hasta que tenga su propio generador de código: copiar, soltar, comparar y mostrar un valor de cada tipo, añadir a una lista con sitio,
-  `Shared` y las closures.
+  crece una lista ya no están en C. Lo que sigue en C, y por qué, está en `ARQUITECTURA.md`.
+- **Copiar, soltar, comparar, ordenar y escribir un valor está hecho una sola vez** para `nexo run` y para los ejecutables. Es el primer paso del generador de
+  código propio. De paso, soltar datos con cientos de miles de niveles ya no falla en `nexo run` por falta de pila.
 - **`test.StorageOf(texto)`** dice desde una prueba qué memoria tiene un texto, si la comparte con otro y si ya se ha soltado.
 - `nexo run` va hasta 1,2 veces más rápido en programas que usan mucho la biblioteca.
 - Una función genérica que llama a otra promete `no_alloc`, `no_io` y lo demás con los tipos y las funciones que le da, también de una en otra, y no con lo
@@ -22,6 +22,11 @@
   error ve cómo preguntarlo. Todos juntos están en `ERRORES.md`.
 - **Dos equipos distintos sacan el mismo ejecutable**, byte a byte, con `--no-hot` y el mismo compilador de C. Ahora también en Windows y macOS.
 - `nexo check` dice ya si `Main` está escrita y no sirve para empezar, y no solo `nexo run` y `nexo build`.
+- **`fs.OpenNew` crea un archivo solo si no existe**, también con `Path`: si ya hay algo con ese nombre da -9203 y no lo toca, aunque lo intenten varios a la vez.
+- `fs.Rename` no pisa nunca lo que hay: ahora lo impide el sistema al mover. Antes, si el disco daba un error al mirar el destino, podía reemplazarlo.
+- Sacar un valor grande de un resultado y devolverlo en otro, como en `let x = f()?; return Ok(move x);`, ya no lo copia por el camino.
+- Con gcc, cambiar bytes de sitio en grupos de cuatro, como pasar gris y transparencia a color, vuelve a ir unas tres veces más rápido.
+- La recarga ya no toma por bueno un archivo a medio guardar cuando el disco va muy lento: uno que se queda vacío espera diez segundos, y no uno.
 
 ## 0.10
 

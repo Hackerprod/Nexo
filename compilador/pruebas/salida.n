@@ -208,6 +208,47 @@ fn TestCerrarMalSeDice() {
     }
 }
 
+// Mover nunca pisa lo que hay, tampoco en un disco que no sabe hacerlo solo, ni cuando mirar el destino falla (issue 88).
+fn TestMoverNoPisaTampocoEnUnDiscoQueNoSabe() {
+    if ayuda.System() != "linux" {
+        return;
+    }
+    let dir = test.TempDir();
+    let code = ayuda.Put(dir, "mueve.c", ayuda.TextOf("salida", "mueve"));
+    let made = ayuda.Ran(ayuda.Program("cc", ["-shared", "-fPIC", "-w", "-o", "{dir}/mueve.so", code, "-ldl"]));
+    test.Check(made.Code == 0, "{made}");
+    for e in Engines(dir) {
+        for links in [true, false] {
+            for bad in ["", "viejo", "nuevo"] {
+                for there in [true, false] {
+                    ayuda.Remove("{dir}/viejo");
+                    ayuda.Remove("{dir}/nuevo");
+                    Drop(ayuda.Put(dir, "viejo", "NEW"));
+                    if there {
+                        Drop(ayuda.Put(dir, "nuevo", "PRI"));
+                    }
+                    var c = ayuda.Launch(e, ["mueve", "{dir}/viejo", "{dir}/nuevo"]);
+                    edit c.Env("LD_PRELOAD", "{dir}/mueve.so");
+                    if not links {
+                        edit c.Env("ENLAZA", "no");
+                    }
+                    if not bad.IsEmpty() {
+                        edit c.Env("MALO", "{dir}/{bad}");
+                    }
+                    let out = ayuda.Ran(c).Out;
+                    let old = (fs.ReadText("{dir}/viejo")).Or("-");
+                    let new = (fs.ReadText("{dir}/nuevo")).Or("-");
+                    var want = if there then "Err(-9203)\n NEW PRI" else "Ok(())\n - NEW";
+                    if bad == "nuevo" or bad == "viejo" and not there {
+                        want = "Err(-9299)\n NEW {if there then "PRI" else "-"}";
+                    }
+                    AssertEq("{links} {bad} {out} {old} {new}", "{links} {bad} {want}");
+                }
+            }
+        }
+    }
+}
+
 fn TestLosArchivosSeEscribenPorPartes() {
     let dir = test.TempDir();
     for e in Engines(dir) {
