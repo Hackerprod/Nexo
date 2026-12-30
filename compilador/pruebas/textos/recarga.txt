@@ -46,6 +46,7 @@ let more = Twice(n); let text = "<{more}>"; for s in seen { if s == "zz" { Print
 >>> cambia
 fn Main
 >>> por
+use std.math;
 fn Twice(n: view I64) -> I64 { return n * 2; }
 fn Main
 >>> aviso applied
@@ -75,8 +76,16 @@ Print("[]{text}
 >>> sigue
 >>> di a
 >>> oye []<24>adiós 12 12 7
+>>> cambia
+Print("[]{text}
+>>> por
+Print("{math.Fmod(F64(n) + 0.5, 4.0)}{text}
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye 2.5<28>adiós 14 14 7
 >>> fin
->>> oye fin 12 12
+>>> oye fin 14 14
 === rechazos
 >>> programa
 use std.console;
