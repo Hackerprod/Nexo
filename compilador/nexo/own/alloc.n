@@ -388,7 +388,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
     for f in order {
         let a = of[f.One];
         let b = of[f.Other];
-        if a < 0 or b < 0 or a == b or kinds[f.One] != kinds[f.Other] or groups[a].need.Calls != groups[b].need.Calls or (groups[a].need.Cost > 0) != (groups[b].need.Cost > 0) or Meet(groups[a].need.Stays, groups[b].need.Stays) {
+        if a < 0 or b < 0 or a == b or kinds[f.One] != kinds[f.Other] or groups[a].need.Calls != groups[b].need.Calls or Meet(groups[a].need.Stays, groups[b].need.Stays) {
             continue;
         }
         for l in groups[b].all {
