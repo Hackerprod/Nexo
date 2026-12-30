@@ -2355,8 +2355,8 @@ extend Gen {
         }
         var blank: List<Blank> = [];
         var lands = false;
-        // Lo que no se suelta en ningún sitio no hace falta que empiece vacío.
-        var dropped = core.FillList(not self.guide.IsEmpty(), g.Locals.Len());
+        // En las de `glue.n`, lo que no se suelta no hace falta que empiece vacío. En las del programa puede pasar a otro que sí se suelte.
+        var dropped = core.FillList(self.first == 0, g.Locals.Len());
         for x in g.Code {
             match x {
                 Inst.Drop(q) => {
