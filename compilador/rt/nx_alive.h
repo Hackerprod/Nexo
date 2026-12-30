@@ -129,6 +129,10 @@ static nx_bool na_refused(const nx_str* s) {
   memcpy(b + k, nx_str_p(s), (size_t)n); b[k + n] = 0; na_stop('n', b, ""); return 0;
 }
 
+#ifdef NX_HOT_OWN
+static nx_bool nx_hot_refused(const nx_str* why) { return na_refused(why); }
+#endif
+
 /* ---- Mirar ---- */
 static void* na_new(nx_i64 size) {
   void* p;

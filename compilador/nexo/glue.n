@@ -285,6 +285,44 @@ fn Exact(p: view Program, t: view I64) -> Bool {
     };
 }
 
+// Lo que hace un `Upgrade`, llamado con dónde está el valor y dónde dejar el nuevo: ¿ha ido bien? Si no, `nx_hot_refused` dice por qué, y no vuelve.
+pub fn Raise(p: view Program, b: view Basics, f: view I64) -> Func with no_io {
+    var w = Build(b, Func("Raise", 2, b.Bool, [], [], [], -1, -1, -1));
+    let from = p.Funcs[f].Locals[0];
+    let ret = p.Funcs[f].Ret;
+    let a = edit w.New(from.Type, true);
+    let to = edit w.New(b.Int);
+    let r = edit w.New(ret);
+    if from.IsRef {
+        edit w.Do(Inst.Call(r, f, [Arg.Ref(At(a))]));
+    } else {
+        let v = edit w.New(from.Type);
+        edit w.Do(Inst.Copy(v, At(a)));
+        edit w.Do(Inst.Call(r, f, [Arg.Val(Num(v))]));
+    }
+    let tag = edit w.Tag(At(r));
+    let no = edit w.Case(tag, 0);
+    let good = match p.Types[ret] {
+        TyDef.Enum(_, cases, _) => {
+            value: cases[0].Parts[0];
+        },
+        _ => {
+            value: b.Unit;
+        }
+    };
+    let v = edit w.New(good);
+    let there = edit w.New(good, true);
+    edit w.Do(if p.NeedsDrop(good) then Inst.Take(v, Place(r, [Proj.Payload(0, 0)])) else Inst.Copy(v, Place(r, [Proj.Payload(0, 0)])));
+    edit w.Low(there, LowOp.Point, [], [Num(to)]);
+    edit w.Do(Inst.Store(At(there), Num(v)));
+    edit w.Ret(Opnd.Const(Value.Bool(true)));
+    edit w.Land(no);
+    let said = edit w.New(b.Bool);
+    edit w.Do(Inst.CallExt(said, "hot_refused", [Arg.Ref(Place(r, [Proj.Payload(1, 0)]))]));
+    edit w.Ret(Num(said));
+    return move w.f;
+}
+
 // La función de esa operación para ese tipo. `b`: los tipos de siempre.
 pub fn Of(p: view Program, b: view Basics, op: view Glue, t: view I64) -> Func with no_io {
     let ret = match op {

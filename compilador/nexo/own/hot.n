@@ -32,6 +32,8 @@ pub struct Hooks {
     pub Result: I64;
     // Cuántos locales tenía. Los de detrás no los conoce nadie más.
     pub Count: I64;
+    // De una copia sin marco propio: de qué tipo es lo que da, o -1.
+    pub Ret: I64;
     // De una con marco: dónde está cada uno que viene de fuera.
     pub Spots: List<Spot>;
 }
@@ -52,7 +54,7 @@ pub struct Guide {
 }
 
 pub fn NoHooks() -> Hooks with no_io {
-    return Hooks(-1, false, NewMap(), NewMap(), NewMap(), false, NewMap(), NewMap(), -1, 0, []);
+    return Hooks(-1, false, NewMap(), NewMap(), NewMap(), false, NewMap(), NewMap(), -1, 0, -1, []);
 }
 
 // Pega lo pequeño, sin tocar lo que se mira, y prepara cada función. `p` queda como lo escribirá el generador.
@@ -368,6 +370,7 @@ fn Lend(p: edit Program, b: view Basics, f: view I64, c: view Copy, given: move 
     h.Heads = move heads;
     h.Copied = true;
     h.Result = result;
+    h.Ret = if framed then -1 else g.Ret;
     h.Spots = move spots;
     p.Funcs[f] = Func(g.Name, if framed then g.Params else 2, if framed then g.Ret else b.Unit, move w.locals, move w.code, move w.locs, g.Item, g.Result, g.Closer);
     return move h;

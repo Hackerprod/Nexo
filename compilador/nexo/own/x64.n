@@ -448,8 +448,9 @@ fn Fresh(p: view Program, hot: view Bool) -> Gen {
 // Además de las de `Glue`: quien suelta el marco de una llamada, y quien suelta un trabajo, un generador o un recurso.
 const closer: I64 = comptime 8;
 const ender: I64 = comptime 9;
-// Y quien dice si en un valor no queda nada que cerrar.
+// Quien dice si en un valor no queda nada que cerrar, y quien pasa un valor a su tipo nuevo.
 const calmer: I64 = comptime 10;
+const raiser: I64 = comptime 11;
 
 // ¿Hay más de un hilo? Solo si se encargan tareas a otros.
 fn Threads(p: view Program) -> Bool {
@@ -594,6 +595,13 @@ extend Gen {
                         edit self.Ender(p, x.t);
                     } else if x.kind == calmer {
                         edit self.Calmer(p, x.t);
+                    } else if x.kind == raiser {
+                        // Llama a una del programa: hay que verlas todas.
+                        q.Funcs = p.Funcs;
+                        let f = q.Funcs.Len();
+                        edit q.Funcs.Push(glue.Raise(p, basics, x.t));
+                        self.first -= f;
+                        edit self.Func(q, f);
                     } else {
                         q.Funcs = [glue.Of(p, basics, kinds[x.kind], x.t)];
                         edit self.Func(q, 0);
@@ -640,6 +648,13 @@ extend Gen {
     }
     pub fn Shut(self: edit, f: view I64) -> I64 with no_io {
         return edit self.Made(closer, f);
+    }
+    // Quien suelta un valor de ese tipo, dado por su dirección, y quien lo convierte con ese `Upgrade`.
+    pub fn Dropper(self: edit, p: view Program, t: view I64) -> I64 with no_io {
+        return if IsText(p, t) then edit self.Outer("nx_str_drop") else edit self.Made(if IsClosed(p, t) then ender else 1, t);
+    }
+    pub fn Raiser(self: edit, f: view I64) -> I64 with no_io {
+        return edit self.Made(raiser, f);
     }
     // La función que dice si en un valor de ese tipo no queda nada que cerrar. `None`: nunca queda.
     pub fn Calm(self: edit, p: view Program, t: view I64) -> Option<I64> with no_io {

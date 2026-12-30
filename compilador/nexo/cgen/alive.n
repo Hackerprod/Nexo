@@ -9,9 +9,11 @@ use package.hot.{Pair, Stop};
 use package.hot.morph;
 use package.hot.morph.How;
 use package.own;
+use package.own.x64.Word;
 use package.ir.{Arg, Cap, Func, Inst, Opnd, Place, Program, Proj, TyDef};
 use extension package.cgen.hot.Gen;
 use extension package.cgen.types.Gen;
+use extension package.vm.flat.Program;
 use std.core;
 use std.text;
 
@@ -505,18 +507,30 @@ fn Fits(types: view List<I64>, c: view morph.Plan, today: view Func, new: view F
     return types.Len() == c.Now.Len() and c.Aligned(today, new);
 }
 
-// Los tipos de las tablas, por orden, y lo que se va escribiendo.
-struct Writing {
-    at: Map<I64, I64>;
-    list: List<I64>;
-    drops: List<String>;
-    // El nombre de cada función escrita, por su cuerpo, y cuántas había.
-    names: Map<String, String>;
-    start: I64;
-    funcs: List<Function>;
+// Una función que hace falta para las tablas: la que suelta un valor de ese tipo, o la que lo convierte con ese `Upgrade`.
+enum Need {
+    Drop(I64),
+    Raise(I64)
 }
 
-extend Writing {
+// Las tablas, sin decir aún cómo se escriben. En una fila, `Word.Symbol` es una de `needs`.
+struct Grid {
+    at: Map<I64, I64>;
+    list: List<I64>;
+    drops: List<I64>;
+    needs: List<Need>;
+    known: Map<String, I64>;
+    parts: List<List<Word>>;
+    variants: List<List<Word>>;
+    types: List<List<Word>>;
+    locals: List<List<Word>>;
+    // Sin lo último, que es lo que tiene que estar cerrado.
+    points: List<List<Word>>;
+    crosses: List<I64>;
+    most: I64;
+}
+
+extend Grid {
     fn Add(self: edit, t: view I64) -> I64 {
         let old = self.at.GetOr(t, -1);
         if old >= 0 {
@@ -526,6 +540,302 @@ extend Writing {
         edit self.list.Push(t);
         return self.list.Len() - 1;
     }
+    fn Needs(self: edit, key: view String, x: move Need) -> Word {
+        var at = self.known.GetOr(key, -1);
+        if at < 0 {
+            at = self.needs.Len();
+            edit self.known.Set(key, at);
+            edit self.needs.Push(move x);
+        }
+        return Word.Symbol(at);
+    }
+    fn Dropper(self: edit, p: view Program, t: view I64) -> Word {
+        return if p.NeedsDrop(t) then edit self.Needs("d{t}", Need.Drop(t)) else Word.Symbol(-1);
+    }
+    // Una parte de un tipo. `to`: dónde está ahora; nada, si ya no está y hay que soltarla.
+    fn Part(self: edit, p: view Program, c: view morph.Plan, off: view I64, t: view I64, to: view Option<I64>, ref: view Bool) {
+        let i = edit self.Add(t);
+        var flags: U64 = if ref then isRef else 0;
+        var drop = -1;
+        if to.IsNone() and p.NeedsDrop(t) {
+            if Moved(c, t) and c.Shares(c.Old.Value, t) {
+                flags += drops;
+            }
+            if hot.Closes(p.Types, t) {
+                flags += late;
+            }
+            drop = (self.drops.IndexOf(t)).Or(-1);
+            if drop < 0 {
+                drop = self.drops.Len();
+                edit self.drops.Push(t);
+            }
+        }
+        edit self.parts.Push([Word.N8(off), Word.N8(if ref then 8 else p.Layout(t).Size), Word.N8(to.Or(-1)), Word.N4(i), Word.N4(I64(flags)), Word.N4(drop)]);
+    }
+}
+
+fn Digit(b: view Bool) -> I64 {
+    return if b then 1 else 0;
+}
+
+// Las clases de `na_type`, por su orden en `nx_alive.h`.
+const leaf: I64 = comptime 0;
+const list: I64 = comptime 1;
+const slice: I64 = comptime 2;
+const array: I64 = comptime 3;
+const record: I64 = comptime 4;
+const choice: I64 = comptime 5;
+const shared: I64 = comptime 6;
+const common: I64 = comptime 7;
+const held: I64 = comptime 8;
+const future: I64 = comptime 9;
+const other: I64 = comptime 10;
+const letters: I64 = comptime 11;
+const closure: I64 = comptime 12;
+const handle: I64 = comptime 13;
+
+fn TablesOf(p: view Program, points: view Points, c: view morph.Plan) -> Grid {
+    var w = Grid(NewMap(), [], [], [], NewMap(), [], [], [], [], [], [], 1);
+    // Los sitios.
+    for x in points.all {
+        let from = w.locals.Len();
+        if x.rows.Len() > w.most {
+            w.most = x.rows.Len();
+        }
+        for r in x.rows {
+            let t = edit w.Add(r.type_);
+            edit w.locals.Push([Word.N4(t), Word.N4(I64(r.flags)), Word.N4(r.z), Word.N4(r.local), Word.N4(r.to), Word.N8(r.off), Word.N8(if r.flags % 2 == 1 then 8 else p.Layout(r.type_).Size), Word.N8(p.Layout(Now(c, r.type_)).Size)]);
+        }
+        var cross = -1;
+        if x.cross >= 0 {
+            cross = (w.crosses.IndexOf(x.cross)).Or(-1);
+            if cross < 0 {
+                cross = w.crosses.Len();
+                edit w.crosses.Push(x.cross);
+            }
+        }
+        edit w.points.Push([Word.N4(x.part), Word.N4(x.slot), Word.N4(x.h), Word.N4(from), Word.N4(x.rows.Len()), Word.N4(cross), Word.N4(x.entry), Word.N4(x.next), Word.N4(x.busy), Said(x.why)]);
+    }
+    // Los tipos, con lo que llevan dentro.
+    var at = 0;
+    while at < w.list.Len() {
+        edit w.Type(p, points, c, w.list[at]);
+        at += 1;
+    }
+    return move w;
+}
+
+fn Said(s: view String) -> Word {
+    return if s.IsEmpty() then Word.N8(0) else Word.Text(s);
+}
+
+// Lo que ocupa algo compartido: lo que cuenta quién lo tiene, `head`, y el valor.
+fn Whole(p: view Program, t: view I64, head: view I64) -> I64 {
+    return (head + p.Layout(t).Size + 7) / 8 * 8;
+}
+
+extend Grid {
+    fn Type(self: edit, p: view Program, points: view Points, c: view morph.Plan, t: view I64) {
+        let n = Now(c, t);
+        let moved = Moved(c, t);
+        // Con un `Upgrade`, o si no se puede, no hay parejas: lo de dentro solo se mira.
+        let known = c.How.Has(t);
+        let how = c.How.GetOr(t, How.Same);
+        var plain = true;
+        var bad = "";
+        match how {
+            How.No(why) => {
+                bad = why;
+                plain = false;
+            },
+            How.Upgrade(_) => {
+                plain = false;
+            },
+            _ => {}
+        }
+        var kind = leaf;
+        var elem = 0;
+        var size = 0;
+        var off = 0;
+        var noff = 0;
+        var from = 0;
+        var many = 0;
+        var alive = false;
+        match p.Types[t] {
+            TyDef.String => {
+                kind = letters;
+            },
+            TyDef.Resource(_) or TyDef.Handle(_, _) => {
+                kind = handle;
+            },
+            TyDef.List(e) => {
+                kind = list;
+                elem = edit self.Add(e);
+            },
+            TyDef.Slice(e) => {
+                kind = slice;
+                elem = edit self.Add(e);
+            },
+            TyDef.Array(e, k) => {
+                kind = array;
+                elem = edit self.Add(e);
+                size = I64(k);
+            },
+            TyDef.Future(_) => {
+                kind = future;
+            },
+            TyDef.Shared(e) => {
+                kind = shared;
+                elem = edit self.Add(e);
+                size = Whole(p, Now(c, e), 8);
+                off = 8;
+                noff = 8;
+            },
+            TyDef.Common(e) or TyDef.Held(e) => {
+                kind = match p.Types[t] {
+                    TyDef.Common(_) => {
+                        value: common;
+                    },
+                    _ => {
+                        value: held;
+                    }
+                };
+                elem = edit self.Add(e);
+                size = Whole(p, Now(c, e), 16);
+                off = 16;
+                noff = 16;
+            },
+            TyDef.Raw(_) or TyDef.Regional(_) or TyDef.Region or TyDef.Gen(_, _) => {
+                kind = other;
+            },
+            TyDef.Struct(_, fields, close) => {
+                kind = record;
+                from = self.parts.Len();
+                many = fields.Len();
+                alive = close;
+                for i in 0..<fields.Len() {
+                    let there = match how {
+                        How.Fields(list, _) => {
+                            value: (list.IndexOf(i)).Or(-1);
+                        },
+                        _ => {
+                            value: i;
+                        }
+                    };
+                    let to = if not plain then Some(0) else if there < 0 then None else Some(p.Offset(n, there));
+                    edit self.Part(p, c, p.Offset(t, i), fields[i].Type, to, false);
+                }
+            },
+            TyDef.Enum(_, list, close) => {
+                kind = choice;
+                alive = close;
+                size = if p.TagAt(t).Wide then 4 else 1;
+                off = p.TagAt(t).Off;
+                // Con una etiqueta de cuatro bytes, negado.
+                noff = if p.TagAt(n).Wide then -p.TagAt(n).Off - 1 else p.TagAt(n).Off;
+                var rows: List<List<Word>> = [];
+                for v in 0..<list.Len() {
+                    let to: Result<I64, String> = match how {
+                        How.Tags(tags) => {
+                            value: tags[v];
+                        },
+                        _ => {
+                            value: Ok(v);
+                        }
+                    };
+                    let first = self.parts.Len();
+                    let tag = match to {
+                        Ok(k) => {
+                            value: k;
+                        },
+                        Err(_) => {
+                            value: -1;
+                        }
+                    };
+                    for i in 0..<list[v].Parts.Len() {
+                        let there = if tag >= 0 and plain then p.Inside(n, tag, i).Off else 0;
+                        edit self.Part(p, c, p.Inside(t, v, i).Off, list[v].Parts[i], Some(there), false);
+                    }
+                    let why = match to {
+                        Ok(_) => {
+                            value: Word.N8(0);
+                        },
+                        Err(e) => {
+                            value: Word.Text(e);
+                        }
+                    };
+                    edit rows.Push([Word.N4(first), Word.N4(list[v].Parts.Len()), Word.N8(if tag < 0 then 0 else tag), why]);
+                }
+                from = self.variants.Len();
+                many = list.Len();
+                edit self.variants.Append(rows);
+            },
+            TyDef.Closure(_, caps) => {
+                kind = closure;
+                from = self.parts.Len();
+                many = caps.Len();
+                var fits = false;
+                match p.Types[n] {
+                    TyDef.Closure(_, b) => {
+                        fits = b.Len() == caps.Len();
+                        for i in 0..<caps.Len() {
+                            fits = fits and caps[i].Ref == b[i].Ref and Now(c, caps[i].Type) == b[i].Type;
+                        }
+                    },
+                    _ => {}
+                }
+                if moved and not fits {
+                    bad = "la guarda una closure que ahora captura otra cosa";
+                }
+                for i in 0..<caps.Len() {
+                    edit self.Part(p, c, p.Part(t, i).Off, caps[i].Type, Some(if fits then p.Part(n, i).Off else 0), caps[i].Ref);
+                }
+            },
+            _ => {}
+        }
+        var up = Word.Symbol(-1);
+        var drop = Word.Symbol(-1);
+        var undo = Word.Symbol(-1);
+        match how {
+            How.Upgrade(f) => {
+                up = edit self.Needs("u{f}", Need.Raise(f));
+                drop = edit self.Dropper(p, t);
+                undo = edit self.Dropper(p, n);
+            },
+            _ => {}
+        }
+        if moved and n != t {
+            match p.Types[t] {
+                TyDef.Shared(_) or TyDef.Common(_) => {
+                    undo = edit self.Dropper(p, n);
+                },
+                _ => {}
+            }
+        }
+        let name = if t < p.Names.Len() then morph.Short(p.Names[t]) else "";
+        let fields = match how {
+            How.Fields(_, _) => {
+                value: known;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        let deep = t < points.deep.Len() and points.deep[t];
+        edit self.types.Push([Word.N1(kind), Word.N1(Digit(moved)), Word.N1(Digit(deep)), Word.N1(Digit(alive)), Word.N4(elem), Word.N8(p.Layout(t).Size), Word.N8(p.Layout(n).Size), Word.N8(size), Word.N8(off), Word.N8(noff), Word.N4(from), Word.N4(many), up, drop, undo, Word.N1(Digit(fields)), Word.Text(name), Said(bad)]);
+    }
+}
+
+// ---- En C ----
+
+struct Writing {
+    // El nombre de cada función escrita, por su cuerpo, y cuántas había.
+    names: Map<String, String>;
+    start: I64;
+    funcs: List<Function>;
+}
+
+extend Writing {
     fn Named(self: edit, before: view String, after: view String, body: view String) -> String {
         let old = self.names.GetOr(body, "");
         if not old.IsEmpty() {
@@ -536,87 +846,69 @@ extend Writing {
         edit self.funcs.Push(Function(name, "{before}{name}{after}", body));
         return name;
     }
-    fn Action(self: edit, body: view String) -> String {
-        return edit self.Named("void ", "(void* p)", body);
+    fn Drop(self: edit, p: view Program, g: edit Gen, t: view I64) -> String {
+        return edit self.Named("void ", "(void* p)", "{{{edit g.Dropped(p, t, "(*({g.Names[t]}*)p)")}}}\n");
     }
-    // Una parte de un tipo. `to`: dónde está ahora; nada, si ya no está y hay que soltarla.
-    fn Part(self: edit, p: view Program, g: edit Gen, c: view morph.Plan, off: view String, t: view I64, to: view Option<String>, ref: view Bool) -> String {
-        let i = edit self.Add(t);
-        var flags: U64 = if ref then isRef else 0;
-        var drop = -1;
-        if to.IsNone() and g.Drops[t] {
-            if Moved(c, t) and c.Shares(c.Old.Value, t) {
-                flags += drops;
-            }
-            if hot.Closes(p.Types, t) {
-                flags += late;
-            }
-            let name = edit self.Action("{{{edit g.Dropped(p, t, "(*({g.Names[t]}*)p)")}}}\n");
-            drop = (self.drops.IndexOf(name)).Or(-1);
-            if drop < 0 {
-                drop = self.drops.Len();
-                edit self.drops.Push(name);
-            }
+}
+
+fn Listed(kind: view String, name: view String, rows: view List<List<Word>>, needs: view List<String>) -> String {
+    var all: List<String> = [];
+    for r in rows {
+        var cells: List<String> = [];
+        for x in r {
+            edit cells.Push(match x {
+                Word.N1(n) or Word.N4(n) or Word.N8(n) => {
+                    value: "{n}";
+                },
+                Word.Text(s) => {
+                    value: CString(s);
+                },
+                Word.Symbol(k) => {
+                    value: if k < 0 then "0" else needs[k];
+                },
+                _ => {
+                    value: "0";
+                }
+            });
         }
-        return "{{{off},{if ref then "sizeof(void*)" else "sizeof({g.Names[t]})"},{to.Or("-1")},{i},{flags},{drop}}}";
+        edit all.Push("{{{text.Join(cells, ",")}}}");
     }
-}
-
-fn Inside(c: view String, path: view String) -> String {
-    return "offsetof({c},{path})";
-}
-
-fn Listed(kind: view String, name: view String, all: view String) -> String {
-    return "static const {kind} {name}[]={{{if all.IsEmpty() then "{{0}}" else all}}};\n";
-}
-
-fn Digit(b: view Bool) -> I64 {
-    return if b then 1 else 0;
+    return "static const {kind} {name}[]={{{if all.IsEmpty() then "{{0}}" else text.Join(all, ",\n")}}};\n";
 }
 
 // Las tablas. Lo que hace falta y es código va a `funcs`.
 pub fn Tables(p: view Program, g: edit Gen, funcs: edit List<Function>, points: view Points, c: view morph.Plan, plan: view Plan) -> String with no_io {
-    var w = Writing(NewMap(), [], [], NewMap(), funcs.Len(), Replace(edit funcs, []));
-    // Los sitios.
-    var locals = "";
-    var places = "";
-    var most = 1;
-    var crosses: List<I64> = [];
-    var count = 0;
-    for x in points.all {
-        let from = count;
-        if x.rows.Len() > most {
-            most = x.rows.Len();
-        }
-        for r in x.rows {
-            let t = edit w.Add(r.type_);
-            edit locals.Append("{{{t},{r.flags},{r.z},{r.local},{r.to},{r.off},{if r.flags % 2 == 1 then "sizeof(void*)" else "sizeof({g.Names[r.type_]})"},sizeof({g.Names[Now(c, r.type_)]})}},\n");
-            count += 1;
-        }
-        var cross = -1;
-        if x.cross >= 0 {
-            cross = (crosses.IndexOf(x.cross)).Or(-1);
-            if cross < 0 {
-                cross = crosses.Len();
-                edit crosses.Push(x.cross);
+    var w = Writing(NewMap(), funcs.Len(), Replace(edit funcs, []));
+    var all = TablesOf(p, points, c);
+    var needs: List<String> = [];
+    for x in all.needs {
+        edit needs.Push(match x {
+            Need.Drop(t) => {
+                value: edit w.Drop(p, edit g, t);
+            },
+            Need.Raise(f) => {
+                let given = "{if p.Funcs[f].Locals[0].IsRef then "" else "*"}({g.Names[p.Funcs[f].Locals[0].Type]}*)a";
+                value: edit w.Named("nx_bool ", "(void* a,void* b)", "{{{g.Names[p.Funcs[f].Ret]} r={g.Funcs[f]}({given});if(r.tag==0){{*({g.Names[Raised(p, f)]}*)b=r.u.v0.f0;return 1;}}return na_refused(&r.u.v1.f0);}}\n");
             }
-        }
+        });
+    }
+    // Lo que tiene que estar cerrado en cada sitio.
+    for i in 0..<points.all.Len() {
         var calm = "";
-        for k in x.calm {
+        for k in points.all[i].calm {
             let e = g.Calm(p, k.type_, "(*({g.Names[k.type_]}*)z[{k.at}])");
             if e != "1" {
                 edit calm.Append("if(z[{k.at}]&&!{e})return {CString(k.text)};");
             }
         }
-        var still = "0";
+        edit all.points[i].Push(Word.Symbol(if calm.IsEmpty() then -1 else needs.Len()));
         if not calm.IsEmpty() {
-            still = edit w.Named("const char* ", "(void** z)", "{{{calm}return 0;}}\n");
+            edit needs.Push(edit w.Named("const char* ", "(void** z)", "{{{calm}return 0;}}\n"));
         }
-        edit places.Append("{{{x.part},{x.slot},{x.h},{from},{x.rows.Len()},{cross},{x.entry},{x.next},{x.busy},{if x.why.IsEmpty() then "0" else CString(x.why)},{still}}},\n");
     }
     // Por dónde se sigue.
     var ways = "";
-    for f in crosses {
+    for f in all.crosses {
         let slot = plan.Slot(f);
         let n = p.Funcs[f].Locals.Len();
         let size = if points.fresh[p.Funcs[f].Ret] then "sizeof({g.Names[p.Funcs[f].Ret]})" else "0";
@@ -632,259 +924,115 @@ pub fn Tables(p: view Program, g: edit Gen, funcs: edit List<Function>, points: 
         let name = edit w.Named("void* ", "(void** z,int e,void* s,void* cell)", "{{G{f}* g=(G{f}*)nx_zalloc(sizeof(G{f}));{set}g->head.run={g.Funcs[f]};g->head.drop=e{f};g->head.out=(void*)g->l{result};g->at=e<0?-1:-2-e;nx_host->wrap(s,&g->head,cell);return g;}}\n");
         edit ways.Append("{{0,{name},{slot},{n},{result},{size}}},\n");
     }
-    // Los tipos, con lo que llevan dentro.
-    var parts: List<String> = [];
-    var cases: List<String> = [];
-    var types: List<String> = [];
-    var at = 0;
-    while at < w.list.Len() {
-        let t = w.list[at];
-        at += 1;
-        let n = Now(c, t);
-        let moved = Moved(c, t);
-        let old = g.Names[t];
-        let new = g.Names[n];
-        // Con un `Upgrade`, o si no se puede, no hay parejas: lo de dentro solo se mira.
-        let known = c.How.Has(t);
-        let how = c.How.GetOr(t, How.Same);
-        var plain = true;
-        var bad: Option<String> = None;
-        match how {
-            How.No(why) => {
-                bad = Some(why);
-                plain = false;
-            },
-            How.Upgrade(_) => {
-                plain = false;
-            },
-            _ => {}
-        }
-        var kind = "NA_LEAF";
-        var elem = 0;
-        var size = "0";
-        var off = "0";
-        var noff = "0";
-        var from = 0;
-        var many = 0;
-        var alive = false;
-        match p.Types[t] {
-            TyDef.String => {
-                kind = "NA_STRING";
-            },
-            TyDef.Resource(_) or TyDef.Handle(_, _) => {
-                kind = "NA_ID";
-            },
-            TyDef.List(e) => {
-                kind = "NA_LIST";
-                elem = edit w.Add(e);
-            },
-            TyDef.Slice(e) => {
-                kind = "NA_SLICE";
-                elem = edit w.Add(e);
-            },
-            TyDef.Array(e, k) => {
-                kind = "NA_ARRAY";
-                elem = edit w.Add(e);
-                size = "{k}";
-            },
-            TyDef.Future(_) => {
-                kind = "NA_FUTURE";
-            },
-            TyDef.Shared(e) => {
-                kind = "NA_SHARED";
-                elem = edit w.Add(e);
-                size = "sizeof(S{n})";
-                off = "offsetof(S{t},v)";
-                noff = "offsetof(S{n},v)";
-            },
-            TyDef.Common(e) => {
-                kind = "NA_COMMON";
-                elem = edit w.Add(e);
-                size = "sizeof(K{Now(c, e)})";
-                off = "offsetof(K{e},v)";
-                noff = "offsetof(K{Now(c, e)},v)";
-            },
-            TyDef.Held(e) => {
-                kind = "NA_HELD";
-                elem = edit w.Add(e);
-                size = "sizeof(K{Now(c, e)})";
-                off = "offsetof(K{e},v)";
-                noff = "offsetof(K{Now(c, e)},v)";
-            },
-            TyDef.Raw(_) or TyDef.Regional(_) or TyDef.Region or TyDef.Gen(_, _) => {
-                kind = "NA_OTHER";
-            },
-            TyDef.Struct(_, fields, close) => {
-                kind = "NA_STRUCT";
-                from = parts.Len();
-                many = fields.Len();
-                alive = close;
-                for i in 0..<fields.Len() {
-                    let there = match how {
-                        How.Fields(list, _) => {
-                            value: (list.IndexOf(i)).Or(-1);
-                        },
-                        _ => {
-                            value: i;
-                        }
-                    };
-                    let to = if not plain then Some("0") else if there < 0 then None else Some(Inside(new, "f{there}"));
-                    edit parts.Push(edit w.Part(p, edit g, c, Inside(old, "f{i}"), fields[i].Type, to, false));
-                }
-            },
-            TyDef.Enum(_, list, close) => {
-                kind = "NA_ENUM";
-                alive = close;
-                size = if list.Len() >= 255 then "4" else "1";
-                off = Inside(old, "tag");
-                noff = if Wide(p, n) then "~(nx_i64)offsetof({new},tag)" else Inside(new, "tag");
-                var rows: List<String> = [];
-                for v in 0..<list.Len() {
-                    let to: Result<I64, String> = match how {
-                        How.Tags(tags) => {
-                            value: tags[v];
-                        },
-                        _ => {
-                            value: Ok(v);
-                        }
-                    };
-                    let first = parts.Len();
-                    let tag = match to {
-                        Ok(k) => {
-                            value: k;
-                        },
-                        Err(_) => {
-                            value: -1;
-                        }
-                    };
-                    for i in 0..<list[v].Parts.Len() {
-                        let there = if tag >= 0 and plain then Inside(new, "u.v{tag}.f{i}") else "0";
-                        edit parts.Push(edit w.Part(p, edit g, c, Inside(old, "u.v{v}.f{i}"), list[v].Parts[i], Some(there), false));
-                    }
-                    let why = match to {
-                        Ok(_) => {
-                            value: "0";
-                        },
-                        Err(e) => {
-                            value: CString(e);
-                        }
-                    };
-                    edit rows.Push("{{{first},{list[v].Parts.Len()},{if tag < 0 then 0 else tag},{why}}}");
-                }
-                from = cases.Len();
-                many = list.Len();
-                edit cases.Append(rows);
-            },
-            TyDef.Closure(_, caps) => {
-                kind = "NA_CLOSURE";
-                from = parts.Len();
-                many = caps.Len();
-                var fits = match p.Types[n] {
-                    TyDef.Closure(_, b) => {
-                        value: b.Len() == caps.Len();
-                    },
-                    _ => {
-                        value: false;
-                    }
-                };
-                match p.Types[n] {
-                    TyDef.Closure(_, b) => {
-                        for i in 0..<caps.Len() {
-                            fits = fits and caps[i].Ref == b[i].Ref and Now(c, caps[i].Type) == b[i].Type;
-                        }
-                    },
-                    _ => {}
-                }
-                if moved and not fits {
-                    bad = Some("la guarda una closure que ahora captura otra cosa");
-                }
-                for i in 0..<caps.Len() {
-                    edit parts.Push(edit w.Part(p, edit g, c, Inside(old, "c{i}"), caps[i].Type, Some(if fits then Inside(new, "c{i}") else "0"), caps[i].Ref));
-                }
-            },
-            _ => {}
-        }
-        var up = "0";
-        var drop = "0";
-        var undo = "0";
-        match how {
-            How.Upgrade(f) => {
-                let ret = g.Names[p.Funcs[f].Ret];
-                let given = "{if p.Funcs[f].Locals[0].IsRef then "" else "*"}({g.Names[p.Funcs[f].Locals[0].Type]}*)a";
-                up = edit w.Named("nx_bool ", "(void* a,void* b)", "{{{ret} r={g.Funcs[f]}({given});if(r.tag==0){{*({new}*)b=r.u.v0.f0;return 1;}}return na_refused(&r.u.v1.f0);}}\n");
-                if g.Drops[t] {
-                    drop = edit w.Action("{{{edit g.Dropped(p, t, "(*({old}*)p)")}}}\n");
-                }
-                if g.Drops[n] {
-                    undo = edit w.Action("{{{edit g.Dropped(p, n, "(*({new}*)p)")}}}\n");
-                }
-            },
-            _ => {}
-        }
-        if moved and n != t {
-            match p.Types[t] {
-                TyDef.Shared(_) or TyDef.Common(_) => {
-                    undo = edit w.Action("{{{edit g.Dropped(p, n, "(*({new}*)p)")}}}\n");
-                },
-                _ => {}
-            }
-        }
-        let name = if t < p.Names.Len() then morph.Short(p.Names[t]) else "";
-        let fields = match how {
-            How.Fields(_, _) => {
-                value: known;
-            },
-            _ => {
-                value: false;
-            }
-        };
-        let why = match bad {
-            Some(x) => {
-                value: CString(x);
-            },
-            None => {
-                value: "0";
-            }
-        };
-        let deep = t < points.deep.Len() and points.deep[t];
-        edit types.Push("{{{kind},{Digit(moved)},{Digit(deep)},{Digit(alive)},{elem},sizeof({old}),sizeof({new}),{size},{off},{noff},{from},{many},{up},{drop},{undo},{Digit(fields)},{CString(name)},{why}}}");
-    }
-    var out = Listed("na_part", "na_parts", text.Join(parts, ",\n"));
-    edit out.Append(Listed("na_variant", "na_variants", text.Join(cases, ",\n")));
-    edit out.Append(Listed("na_type", "na_types", text.Join(types, ",\n")));
+    var out = Listed("na_part", "na_parts", all.parts, needs);
+    edit out.Append(Listed("na_variant", "na_variants", all.variants, needs));
+    edit out.Append(Listed("na_type", "na_types", all.types, needs));
     edit out.Append("static void (*const na_drops[])(void*)={{");
-    for d in w.drops {
-        edit out.Append("{d},");
+    for t in all.drops {
+        edit out.Append("{edit w.Drop(p, edit g, t)},");
     }
     edit out.Append("0}};\n");
-    edit out.Append(Listed("na_local", "na_locals", locals));
-    edit out.Append(Listed("na_point", "na_points", places));
-    edit out.Append(Listed("na_cross", "na_crosses", ways));
+    edit out.Append(Listed("na_local", "na_locals", all.locals, needs));
+    edit out.Append(Listed("na_point", "na_points", all.points, needs));
+    edit out.Append("static const na_cross na_crosses[]={{{if ways.IsEmpty() then "{{0}}" else ways}}};\n");
     edit out.Append("static const int na_cares[][2]={{");
     for x in points.cares {
         edit out.Append("{{{x.Old},{x.New}}},");
     }
-    edit out.Append("{{-1,-1}}}};\nenum {{ na_point_n={points.all.Len()}, na_care_n={points.cares.Len()}, NA_MOST={most} }};\n");
+    edit out.Append("{{-1,-1}}}};\nenum {{ na_point_n={points.all.Len()}, na_care_n={points.cares.Len()}, NA_MOST={all.most} }};\n");
     funcs = move w.funcs;
     return out;
 }
 
-fn Wide(p: view Program, t: view I64) -> Bool {
-    return match p.Types[t] {
-        TyDef.Enum(_, list, _) => {
-            value: list.Len() >= 255;
+// El tipo que da ese `Upgrade` si va bien.
+fn Raised(p: view Program, f: view I64) -> I64 {
+    return match p.Types[p.Funcs[f].Ret] {
+        TyDef.Enum(_, cases, _) => {
+            value: cases[0].Parts[0];
         },
         _ => {
-            value: false;
+            value: -1;
         }
     };
 }
 
-// ---- Lo mismo para el generador propio ----
+// ---- Para el generador propio ----
 
 // En qué hueco de `na_tables` van los sitios del cambio.
 pub const Slotted: I64 = comptime 88;
 
+// Las escribe en los datos del cambio, y da dónde. Las funciones que hacen falta quedan pedidas.
 pub fn Lay(p: view Program, g: edit own.x64.Gen, guide: view own.hot.Guide, points: view Points, c: view morph.Plan) -> I64 with no_io {
-    return -1;
+    var all = TablesOf(p, points, c);
+    var needs: List<I64> = [];
+    for x in all.needs {
+        edit needs.Push(match x {
+            Need.Drop(t) => {
+                value: edit g.Dropper(p, t);
+            },
+            Need.Raise(f) => {
+                value: edit g.Raiser(f);
+            }
+        });
+    }
+    for i in 0..<points.all.Len() {
+        var calms: List<Word> = [];
+        for k in points.all[i].calm {
+            match edit g.Calm(p, k.type_) {
+                Some(f) => {
+                    edit calms.Append([Word.N8(k.at), Word.Symbol(f), Word.Text(k.text)]);
+                },
+                None => {}
+            }
+        }
+        edit all.points[i].Push(Word.There(if calms.IsEmpty() then -1 else edit g.Lay(JoinLists(calms, [Word.N8(0), Word.N8(0), Word.N8(0)]))));
+    }
+    var ways: List<List<Word>> = [];
+    for f in all.crosses {
+        let t = p.Funcs[f].Ret;
+        let framed = p.Funcs[f].Result >= 0;
+        // Lo que da una sin marco va a la referencia que recibe: su tipo ya no lo dice.
+        let ret = guide.Hooks[f].Ret;
+        let size = if points.fresh[if ret >= 0 then ret else t] then p.Layout(if ret >= 0 then ret else t).Size else 0;
+        let frame = if framed then own.change.Frame(edit g, p, guide, f) else -1;
+        edit ways.Push([Word.Symbol(if framed then -1 else f), Word.N8(0), Word.N4(guide.Plan.Slot(f)), Word.N4(guide.Hooks[f].Count), Word.N4(p.Funcs[f].Result), Word.N8(size), Word.There(frame)]);
+    }
+    var drops: List<Word> = [];
+    for t in all.drops {
+        edit drops.Push(Word.Symbol(edit g.Dropper(p, t)));
+    }
+    edit drops.Push(Word.N8(0));
+    var cares: List<Word> = [];
+    for x in points.cares {
+        edit cares.Append([Word.N4(x.Old), Word.N4(x.New)]);
+    }
+    edit cares.Append([Word.N4(-1), Word.N4(-1)]);
+    var out: List<Word> = [];
+    for t in [all.parts, all.variants, all.types] {
+        edit out.Push(Word.There(edit g.Lay(Flat(t, needs))));
+    }
+    edit out.Push(Word.There(edit g.Lay(drops)));
+    for t in [all.locals, all.points] {
+        edit out.Push(Word.There(edit g.Lay(Flat(t, needs))));
+    }
+    edit out.Append([Word.There(edit g.Lay(Flat(ways, []))), Word.There(edit g.Lay(cares)), Word.N8(points.all.Len()), Word.N8(points.cares.Len()), Word.N8(all.most), Word.N8(0)]);
+    return edit g.Lay(out);
+}
+
+// Todas las filas seguidas. `needs`: el símbolo de cada función que hacía falta; vacío, si ya son símbolos.
+fn Flat(rows: view List<List<Word>>, needs: view List<I64>) -> List<Word> {
+    var out: List<Word> = [];
+    for r in rows {
+        for x in r {
+            edit out.Push(match x {
+                Word.Symbol(k) => {
+                    value: Word.Symbol(if needs.IsEmpty() or k < 0 then k else needs[k]);
+                },
+                _ => {
+                    value: x;
+                }
+            });
+        }
+    }
+    return out;
 }
