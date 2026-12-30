@@ -1,0 +1,162 @@
+// Un cambio para un ejecutable en marcha, sin compilador de C: las funciones nuevas, por dónde se sigue desde cada sitio, y las tablas que lee
+// `rt/nx_hot.h` con todo eso. Qué hay que cambiar lo decide `cgen/change.n`.
+use package.cgen.alive;
+use package.hot.morph;
+use package.ir.Program;
+use package.own.hot.Guide;
+use package.own.link;
+use package.own.x64;
+use package.own.x64.{Gen, Word};
+
+// Lo que tiene que estar cerrado para poder seguir: cuál es de lo que se da, de qué tipo, y qué se dice si no lo está.
+pub struct Calm {
+    pub Z: I64;
+    pub Type: I64;
+    pub Note: String;
+}
+
+// Desde un sitio: a qué función se va, o por qué no se puede.
+pub struct Step {
+    pub H: I64;
+    pub To: I64;
+    pub Note: String;
+    pub Calms: List<Calm>;
+}
+
+pub struct Link {
+    pub Part: I64;
+    pub Slot: I64;
+    pub To: I64;
+    pub Steps: List<Step>;
+}
+
+pub struct Done {
+    pub Bytes: List<U8>;
+    // Las funciones que lleva.
+    pub Has: List<Bool>;
+}
+
+struct Ends {
+    list: List<Word>;
+    at: Map<String, I64>;
+}
+
+extend Ends {
+    fn Place(self: edit, key: view String, w: move Word) -> I64 {
+        let old = self.at.GetOr(key, -1);
+        if old >= 0 {
+            return old;
+        }
+        edit self.at.Set(key, self.list.Len());
+        edit self.list.Push(move w);
+        return self.list.Len() - 1;
+    }
+}
+
+// Lo que hace falta para hacer un marco nuevo por el que seguir.
+pub fn Frame(g: edit Gen, p: view Program, guide: view Guide, f: view I64) -> I64 with no_io {
+    let w = edit g.Framing(p, f);
+    var puts: List<Word> = [];
+    for x in guide.Hooks[f].Spots {
+        edit puts.Append([Word.N8(w[x.At + 1]), Word.N8(x.From), Word.N8(if x.Ref then 1 else 0), Word.N8(if x.Own >= 0 then w[x.Own + 1] else 0)]);
+    }
+    let all = edit g.Lay(puts);
+    let result = p.Funcs[f].Result;
+    let shut = edit g.Shut(f);
+    return edit g.Lay([Word.N8(w[0]), Word.N8(if result >= 0 then w[result + 1] else 0), Word.N8(guide.Hooks[f].Spots.Len()), Word.There(all), Word.Symbol(f), Word.Symbol(shut)]);
+}
+
+// `p`: el que dejó `hot.Prepared`. `points`: si cambian tipos, lo que hay en marcha.
+pub fn Write(p: view Program, guide: view Guide, links: view List<Link>, points: view Option<alive.Points>, types: view Option<morph.Plan>, sites: view link.Sites) -> Result<Done, String> with no_io {
+    var g = x64.Change(p, guide);
+    var ends = Ends([], NewMap());
+    var list: List<Word> = [];
+    var frames: Map<I64, I64> = NewMap();
+    for x in links {
+        var key = "";
+        for s in x.Steps {
+            edit key.Append("{s.H} {s.To} {s.Note}");
+            for c in s.Calms {
+                edit key.Append(" {c.Z} {c.Type} {c.Note}");
+            }
+            edit key.Append(";");
+        }
+        var way = ends.at.GetOr(key, -1);
+        if way < 0 {
+            var steps: List<Word> = [];
+            for s in x.Steps {
+                var calms: List<Word> = [];
+                var n = 0;
+                for c in s.Calms {
+                    match edit g.Calm(p, c.Type) {
+                        Some(f) => {
+                            edit calms.Append([Word.N8(c.Z), Word.Symbol(f), Word.Text(c.Note)]);
+                            n += 1;
+                        },
+                        None => {}
+                    }
+                }
+                let at = if n > 0 then edit g.Lay(calms) else -1;
+                var frame = -1;
+                if s.To >= 0 and p.Funcs[s.To].Result >= 0 {
+                    frame = frames.GetOr(s.To, -1);
+                    if frame < 0 {
+                        frame = Frame(edit g, p, guide, s.To);
+                        edit frames.Set(s.To, frame);
+                    }
+                }
+                edit steps.Append([Word.N8(s.H), if s.Note.IsEmpty() then Word.N8(0) else Word.Text(s.Note), Word.N8(n), Word.There(at), Word.Symbol(if frame < 0 then s.To else -1), Word.There(frame)]);
+            }
+            let at = edit g.Lay(steps);
+            let there = edit g.Lay([Word.N8(x.Steps.Len()), Word.There(at)]);
+            way = edit ends.Place(key, Word.There(there));
+        }
+        let to = edit ends.Place("f{x.To}", Word.Symbol(x.To));
+        edit list.Append([Word.N4(x.Part), Word.N4(x.Slot), Word.N4(to), Word.N4(way)]);
+    }
+    var tables = -1;
+    match points {
+        Some(x) => {
+            match types {
+                Some(c) => {
+                    tables = alive.Lay(p, edit g, guide, x, c);
+                },
+                None => {}
+            }
+        },
+        None => {}
+    }
+    let there = edit g.Lay(ends.list);
+    let made = edit g.Lay(list);
+    edit g.Drain(p);
+
+    // El sitio de una que no va aquí no se usa.
+    var slots: List<Word> = [];
+    var runs: List<Word> = [];
+    for i in 0..<guide.Plan.Slots.Len() {
+        let f = guide.Plan.Slots[i];
+        edit slots.Push(edit g.SlotOf(if g.Has(f) then i else guide.Plan.Slots.Len()));
+        let shut = g.Shutter(f);
+        if p.Funcs[f].Result >= 0 and g.Has(f) and shut >= 0 {
+            edit runs.Append([Word.N4(i), Word.Symbol(f), Word.Symbol(shut)]);
+        }
+    }
+    edit slots.Push(Word.N8(0));
+    edit runs.Append([Word.N4(0), Word.N8(0), Word.N8(0)]);
+    let all = edit g.Lay(slots);
+    let mine = edit g.Lay(runs);
+    if tables >= 0 {
+        // Lo último de las tablas: los sitios de este cambio.
+        edit g.Point(tables + alive.Slotted, all);
+    }
+    let files = edit g.Symbol("nx_files0");
+    let whole = edit g.Lay([Word.Symbol(files), Word.There(all), Word.There(mine), Word.There(made), Word.There(there), Word.N4(links.Len()), Word.N8(0)]);
+    // La tabla de lo que está en el ejecutable la pone quien enlaza.
+    let change = edit g.Lay([Word.There(whole), Word.N8(0), Word.N8(0), Word.N8(sites.Stamp), Word.There(tables)]);
+    let bytes = link.Change(edit g.Changed(change), sites)?;
+    var has: List<Bool> = [];
+    for f in 0..<p.Funcs.Len() {
+        edit has.Push(g.Has(f));
+    }
+    return Ok(Done(move bytes, move has));
+}

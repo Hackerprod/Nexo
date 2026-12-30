@@ -10,6 +10,7 @@ use package.hot;
 use package.hot.morph;
 use package.hot.Pair;
 use package.load;
+use package.own;
 use package.runtime;
 use package.ir.{Func, Inst, Loc, Program, TyDef};
 use extension package.cgen.hot.Gen;
@@ -332,6 +333,24 @@ pub struct Change {
     pub Part: Part;
 }
 
+// Lo mismo, ya hecho.
+pub struct Own {
+    pub Bytes: List<U8>;
+    pub Part: Part;
+}
+
+// Por qué no se puede seguir, si lo que sobra hay que cerrarlo.
+fn Left(name: view Option<String>) -> String {
+    return match name {
+        Some(n) => {
+            value: "la función nueva no tiene `{n}`, y hay que cerrarlo";
+        },
+        None => {
+            value: "el bucle tiene a medias algo que hay que cerrar";
+        }
+    };
+}
+
 // El programa de un ejecutable, que se construyó con el mismo.
 pub fn NewSession(p: view Program, runtime: view Runtime) -> Session with no_io {
     let q = cgen.PiecesOf(p, false, None);
@@ -360,6 +379,13 @@ struct Link {
     func: I64;
     to: I64;
     ways: List<Way>;
+}
+
+struct Begun {
+    m: Making;
+    links: List<Link>;
+    points: Option<alive.Points>;
+    plan: Plan;
 }
 
 struct Making {
@@ -418,34 +444,18 @@ extend Session {
     // La biblioteca que pone en marcha `new`. `past`: cuál es ahora cada función que ya no es la última. `types`: los que cambian, y qué se hace con
     // sus valores. `json`: cómo se escriben los avisos. `None`: en lo que hay en marcha no cambia nada.
     pub fn Next(self: view, new: view Program, past: view List<I64>, types: view Option<morph.Plan>, json: view Bool) -> Result<Option<Change>, String> with no_io {
-        var m = Making(new, NewMap(), NewMap(), NewMap());
-        var links: List<Link> = [];
-        for n in 0..<self.parts.Len() {
-            self.Links(n, new, past, types, edit m, edit links);
-        }
-        var points: Option<alive.Points> = None;
-        match types {
-            Some(c) => {
-                points = Some(alive.PointsOf(self.parts, c, new, past, edit m.p, edit m.copies, edit m.of));
+        var begun = match self.Begin(new, past, types) {
+            Some(move x) => {
+                value: move x;
             },
             None => {
-                if links.IsEmpty() {
-                    return Ok(None);
-                }
+                return Ok(None);
             }
-        }
-
-        // Las que ya son otras no van.
-        var plan = NewPlan(m.p);
-        var slots: List<I64> = [];
-        for f in plan.Slots {
-            let gone = f < past.Len() and past[f] >= 0;
-            plan.At[f] = if gone then -1 else slots.Len();
-            if not gone {
-                edit slots.Push(f);
-            }
-        }
-        plan.Slots = move slots;
+        };
+        let m = begun.m;
+        let links = begun.links;
+        let points = begun.points;
+        let plan = begun.plan;
         let shared = Shared(Value: move plan);
         var g = cgen.New(m.p, false);
         g.Copies = m.copies;
@@ -587,6 +597,97 @@ extend Session {
         let part = NewPart(m.p, new.Types.Len(), shared.Value, self.parts, need.Funcs, m.of, m.copies);
         return Ok(Some(Change(w.Out, part)));
     }
+    // Lo mismo sin compilador de C, para un ejecutable del generador propio. `sites`: dónde está lo que lleva.
+    pub fn NextOwn(self: view, new: view Program, past: view List<I64>, types: view Option<morph.Plan>, json: view Bool, sites: view own.link.Sites) -> Result<Option<Own>, String> with no_io {
+        if not own.x64.Fits(new) {
+            return Err("ahora usa una librería de C, y el ejecutable se hizo sin ella");
+        }
+        let begun = match self.Begin(new, past, types) {
+            Some(move x) => {
+                value: move x;
+            },
+            None => {
+                return Ok(None);
+            }
+        };
+        var p = begun.m.p;
+        let guide = own.hot.Prepared(edit p, begun.plan, begun.m.copies, "");
+        var links: List<own.change.Link> = [];
+        for x in begun.links {
+            edit links.Push(own.change.Link(x.part, x.slot, x.to, self.Steps(begun.m, x, json)));
+        }
+        let made = own.change.Write(p, guide, links, begun.points, types, sites)?;
+        var has = made.Has;
+        while has.Len() > begun.m.p.Funcs.Len() {
+            Drop(edit has.Pop());
+        }
+        let part = NewPart(begun.m.p, new.Types.Len(), begun.plan, self.parts, has, begun.m.of, begun.m.copies);
+        return Ok(Some(Own(made.Bytes, part)));
+    }
+    // Por dónde se sigue desde cada sitio de una función.
+    fn Steps(self: view, m: view Making, link: view Link, json: view Bool) -> List<own.change.Step> {
+        var out: List<own.change.Step> = [];
+        let f = match self.parts[link.part].Funcs.Get(link.func) {
+            Some(f) => {
+                value: f;
+            },
+            None => {
+                return out;
+            }
+        };
+        let short = Named(f.Value.Name);
+        for way in link.ways {
+            match way.to {
+                Err(why) => {
+                    edit out.Push(own.change.Step(way.h, -1, hot.Kept(json, short, why), []));
+                },
+                Ok(to) => {
+                    let copy = m.copies.GetOr(to, NoCopy());
+                    var calms: List<own.change.Calm> = [];
+                    for i in 0..<way.given.Len() {
+                        let l = f.Value.Locals[way.given[i]];
+                        if not l.IsRef and m.p.NeedsDrop(l.Type) and not copy.Takes(i) {
+                            edit calms.Push(own.change.Calm(i, l.Type, hot.Kept(json, short, Left(l.Name))));
+                        }
+                    }
+                    edit out.Push(own.change.Step(way.h, to, "", calms));
+                }
+            }
+        }
+        return out;
+    }
+    // Lo que cambia, sin escribirlo todavía. `None`: en lo que hay en marcha no cambia nada.
+    fn Begin(self: view, new: view Program, past: view List<I64>, types: view Option<morph.Plan>) -> Option<Begun> {
+        var m = Making(new, NewMap(), NewMap(), NewMap());
+        var links: List<Link> = [];
+        for n in 0..<self.parts.Len() {
+            self.Links(n, new, past, types, edit m, edit links);
+        }
+        var points: Option<alive.Points> = None;
+        match types {
+            Some(c) => {
+                points = Some(alive.PointsOf(self.parts, c, new, past, edit m.p, edit m.copies, edit m.of));
+            },
+            None => {
+                if links.IsEmpty() {
+                    return None;
+                }
+            }
+        }
+
+        // Las que ya son otras no van.
+        var plan = NewPlan(m.p);
+        var slots: List<I64> = [];
+        for f in plan.Slots {
+            let gone = f < past.Len() and past[f] >= 0;
+            plan.At[f] = if gone then -1 else slots.Len();
+            if not gone {
+                edit slots.Push(f);
+            }
+        }
+        plan.Slots = move slots;
+        return Some(Begun(move m, move links, move points, move plan));
+    }
     // ¿Guarda algo entre una llamada y otra esa función de la biblioteca de C? Entonces no puede haber dos copias.
     fn Keeps(self: view, name: view String) -> Bool {
         return self.state.GetOr(name, true);
@@ -711,14 +812,7 @@ extend Session {
                                 }
                                 let c = g.Calm(m.p, t, "(*({g.Names[t]}*)z[{i}])");
                                 if c != "1" {
-                                    edit o.Append(edit notes.Stop(short, "!{c}", match f.Value.Locals[l].Name {
-                                        Some(n) => {
-                                            value: "la función nueva no tiene `{n}`, y hay que cerrarlo";
-                                        },
-                                        None => {
-                                            value: "el bucle tiene a medias algo que hay que cerrar";
-                                        }
-                                    }));
+                                    edit o.Append(edit notes.Stop(short, "!{c}", Left(f.Value.Locals[l].Name)));
                                 }
                             }
                             if m.p.Funcs[to].Result >= 0 {

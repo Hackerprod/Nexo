@@ -6,6 +6,7 @@ use package.cgen;
 use package.cgen.hot.{After, Given, Role};
 use package.ir;
 use package.glue;
+use package.hot;
 use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Local, Loc, LowOp, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.alloc;
 use package.own.asm;
@@ -385,6 +386,41 @@ pub fn Fits(p: view Program) -> Bool with no_io {
 // entonces el que dejó `hot.Prepared`.
 pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>, guide: view Option<Guide> = None) -> Out with no_io {
     let hot = guide.IsSome();
+    var g = Fresh(p, hot);
+    edit g.Files(p, if hot then "nx_files0" else "nx_files");
+    edit g.Carry(inside);
+    match guide {
+        Some(x) => {
+            edit g.Guided(p, x);
+        },
+        None => {}
+    }
+    let asked = edit g.Outer("nx_stack_asked");
+    let room = edit g.Zone(8, 8);
+    g.starts[asked] = InData + room;
+    edit g.Poke(room, stack, 8);
+    for f in 0..<p.Funcs.Len() {
+        edit g.Func(p, f);
+    }
+    edit g.Begin(p);
+    edit g.Types(p);
+    edit g.a.Close();
+    let kind = if g.ids.Has("nx_spot_hold") then rest.Threads + rest.Machine else (if g.threads then rest.Threads else 0) + (if g.ids.Has("nx_text_origin") then rest.Watch else 0);
+    return Out(g.a, g.names, g.starts, g.data, g.fixes, if hot then kind / 2 % 2 * rest.Watch + rest.Threads + rest.Hot else kind, g.blank, -1);
+}
+
+// Lo que trae un cambio para un programa en marcha. Se escribe solo lo que hace falta, según se pide: `Drain` lo busca, y `Changed` acaba.
+pub fn Change(p: view Program, guide: view Guide) -> Gen with no_io {
+    var g = Fresh(p, true);
+    edit g.Files(p, "nx_files0");
+    g.guide = guide.Hooks;
+    g.slots = edit g.Outer("nx_slots");
+    g.starts[g.slots] = InBlank;
+    g.blank = guide.Plan.Slots.Len() * each + each;
+    return move g;
+}
+
+fn Fresh(p: view Program, hot: view Bool) -> Gen {
     var site = cgen.New(p, false);
     // Una de la biblioteca puede empezar por algo pegado del preludio: lo es si algo suyo está en la biblioteca.
     for f in 0..<p.Funcs.Len() {
@@ -406,52 +442,14 @@ pub fn Write(p: view Program, stack: view I64, inside: view List<carried.Piece>,
     }
     let base = edit g.Outer("nxo_data");
     g.starts[base] = InData;
-    edit g.Files(p, if hot then "nx_files0" else "nx_files");
-    edit g.Carry(inside);
-    match guide {
-        Some(x) => {
-            edit g.Guided(p, x);
-        },
-        None => {}
-    }
-    let asked = edit g.Outer("nx_stack_asked");
-    let room = edit g.Zone(8, 8);
-    g.starts[asked] = InData + room;
-    edit g.Poke(room, stack, 8);
-    for f in 0..<p.Funcs.Len() {
-        edit g.Func(p, f);
-    }
-    edit g.Begin(p);
-    // Lo de cada tipo: cada función puede pedir otras.
-    let basics = glue.BasicsOf(p);
-    let kinds = [glue.Glue.Copy, glue.Glue.Drop, glue.Glue.Eq, glue.Glue.Cmp, glue.Glue.Hash, glue.Glue.Format, glue.Glue.Split, glue.Glue.Fill];
-    var q = Program([], p.Types, [], 0, 0, [], [], [], []);
-    while true {
-        match edit g.pending.Pop() {
-            Some(x) => {
-                g.first = g.ids.GetOr("{x.kind} {x.t}", 0);
-                if x.kind == closer {
-                    edit g.Closer(p, x.t);
-                } else if x.kind == ender {
-                    edit g.Ender(p, x.t);
-                } else {
-                    q.Funcs = [glue.Of(p, basics, kinds[x.kind], x.t)];
-                    edit g.Func(q, 0);
-                }
-            },
-            None => {
-                break;
-            }
-        }
-    }
-    edit g.a.Close();
-    let kind = if g.ids.Has("nx_spot_hold") then rest.Threads + rest.Machine else (if g.threads then rest.Threads else 0) + (if g.ids.Has("nx_text_origin") then rest.Watch else 0);
-    return Out(g.a, g.names, g.starts, g.data, g.fixes, if hot then kind / 2 % 2 * rest.Watch + rest.Threads + rest.Hot else kind, g.blank, -1);
+    return move g;
 }
 
 // Además de las de `Glue`: quien suelta el marco de una llamada, y quien suelta un trabajo, un generador o un recurso.
 const closer: I64 = comptime 8;
 const ender: I64 = comptime 9;
+// Y quien dice si en un valor no queda nada que cerrar.
+const calmer: I64 = comptime 10;
 
 // ¿Hay más de un hilo? Solo si se encargan tareas a otros.
 fn Threads(p: view Program) -> Bool {
@@ -577,6 +575,101 @@ extend Gen {
             edit self.starts.Push(-1);
         }
         return id;
+    }
+    // Lo de cada tipo que falte: cada función puede pedir otras.
+    fn Types(self: edit, p: view Program) {
+        if self.pending.IsEmpty() {
+            return;
+        }
+        let basics = glue.BasicsOf(p);
+        let kinds = [glue.Glue.Copy, glue.Glue.Drop, glue.Glue.Eq, glue.Glue.Cmp, glue.Glue.Hash, glue.Glue.Format, glue.Glue.Split, glue.Glue.Fill];
+        var q = Program([], p.Types, [], 0, 0, [], [], [], []);
+        while true {
+            match edit self.pending.Pop() {
+                Some(x) => {
+                    self.first = self.ids.GetOr("{x.kind} {x.t}", 0);
+                    if x.kind == closer {
+                        edit self.Closer(p, x.t);
+                    } else if x.kind == ender {
+                        edit self.Ender(p, x.t);
+                    } else if x.kind == calmer {
+                        edit self.Calmer(p, x.t);
+                    } else {
+                        q.Funcs = [glue.Of(p, basics, kinds[x.kind], x.t)];
+                        edit self.Func(q, 0);
+                    }
+                },
+                None => {
+                    break;
+                }
+            }
+        }
+        self.first = 0;
+    }
+    // De un cambio: las funciones que nombra lo que ya está escrito, y las que nombren esas.
+    pub fn Drain(self: edit, p: view Program) with no_io {
+        var calls = 0;
+        var data = 0;
+        while true {
+            edit self.Types(p);
+            var next = -1;
+            while next < 0 and calls < self.a.Relocs.Len() {
+                next = self.Missing(p, self.a.Relocs[calls].Symbol);
+                calls += 1;
+            }
+            while next < 0 and data < self.fixes.Len() {
+                next = self.Missing(p, self.fixes[data].Symbol);
+                data += 1;
+            }
+            if next < 0 {
+                return;
+            }
+            edit self.Func(p, next);
+        }
+    }
+    fn Missing(self: view, p: view Program, s: view I64) -> I64 {
+        return if s < p.Funcs.Len() and self.starts[s] == -1 then s else -1;
+    }
+    // ¿Está escrita esa función?
+    pub fn Has(self: view, f: view I64) -> Bool with no_io {
+        return self.starts[f] >= 0;
+    }
+    // Lo que ya está pedido de una con marco: quien lo suelta, o -1.
+    pub fn Shutter(self: view, f: view I64) -> I64 with no_io {
+        return self.ids.GetOr("{closer} {f}", -1);
+    }
+    pub fn Shut(self: edit, f: view I64) -> I64 with no_io {
+        return edit self.Made(closer, f);
+    }
+    // La función que dice si en un valor de ese tipo no queda nada que cerrar. `None`: nunca queda.
+    pub fn Calm(self: edit, p: view Program, t: view I64) -> Option<I64> with no_io {
+        if not hot.Closes(p.Types, t) {
+            return None;
+        }
+        return Some(edit self.Made(calmer, t));
+    }
+    // De una con marco: cuánto ocupa y dónde va cada local.
+    pub fn Framing(self: edit, p: view Program, f: view I64) -> List<I64> with no_io {
+        let w = edit self.FrameOf(p, f);
+        var out = [w.size];
+        edit out.Append(w.locals);
+        return out;
+    }
+    // Lo escrito. `at`: qué hay en los datos que mire quien lo carga.
+    pub fn Changed(self: edit, at: view I64) -> Out with no_io {
+        edit self.a.Close();
+        return Out(self.a, self.names, self.starts, self.data, self.fixes, 0, self.blank, at);
+    }
+    // El sitio `i` de los de este cambio.
+    pub fn SlotOf(self: view, i: view I64) -> Word with no_io {
+        return Word.Beyond(self.slots, i * each);
+    }
+    // En ese hueco de los datos va dónde está `to`.
+    pub fn Point(self: edit, at: view I64, to: view I64) with no_io {
+        edit self.fixes.Push(Fix(at, self.base, to));
+    }
+    pub fn Symbol(self: edit, name: view String) -> I64 with no_io {
+        return edit self.Outer(name);
     }
     fn There(self: view, at: view I64) -> Mem {
         return Mem(0, -1, 1, at, self.base);
@@ -4874,6 +4967,7 @@ extend Gen {
             },
             TyDef.Gen(g, _) => {
                 let w = edit self.FrameOf(p, g);
+                let hooks = if g < self.guide.Len() then self.guide[g] else NoHooks();
                 edit self.a.Load(asm.Rbx, 8, false, Near(asm.Rdi, 0));
                 edit self.a.Test(8, asm.Rbx, asm.Rbx);
                 edit self.a.JumpIf(asm.Same, end);
@@ -4881,7 +4975,17 @@ extend Gen {
                 while i > 0 {
                     i -= 1;
                     let l = p.Funcs[g].Locals[i];
-                    if not l.IsRef and self.shapes.All[l.Type].Drop {
+                    if hooks.Copied and i >= hooks.Count {
+                        // Los suyos de una copia solo valen a través de la referencia de cada uno.
+                        continue;
+                    }
+                    if hooks.Lent.Has(i) and self.shapes.All[l.Type].Drop {
+                        // El marco de antes también lo suelta: se queda vacío.
+                        edit self.a.Load(asm.Rdi, 8, false, Near(asm.Rbx, w.locals[i]));
+                        edit self.Ends(p, l.Type);
+                        edit self.a.Load(asm.Rsi, 8, false, Near(asm.Rbx, w.locals[i]));
+                        edit self.Zeros(Near(asm.Rsi, 0), self.shapes.All[l.Type].Size);
+                    } else if not l.IsRef and self.shapes.All[l.Type].Drop {
                         edit self.a.Lea(asm.Rdi, Near(asm.Rbx, w.locals[i]));
                         edit self.Ends(p, l.Type);
                     }
@@ -4900,6 +5004,72 @@ extend Gen {
         edit self.a.Here(end);
         edit self.a.Load(asm.Rbx, 8, false, Near(asm.Rbp, -8));
         edit self.Shuts();
+    }
+    // `bool (void*)`: ¿no queda ahí nada que cerrar? Lo demás se puede soltar siempre.
+    fn Calmer(self: edit, p: view Program, t: view I64) {
+        self.starts[self.first] = edit self.a.Aligned();
+        let no = edit self.a.Label();
+        edit self.Calms(p, t, 0, no);
+        edit self.a.Set(accumulator, 1);
+        edit self.a.Ret();
+        edit self.a.Here(no);
+        edit self.a.Set(accumulator, 0);
+        edit self.a.Ret();
+    }
+    fn Calms(self: edit, p: view Program, t: view I64, at: view I64, no: view I64) {
+        if not hot.Closes(p.Types, t) {
+            return;
+        }
+        let s = self.shapes.All[t];
+        if s.Close {
+            edit self.a.AluK(asm.Cmp, 1, Rm.At(Near(asm.Rdi, at)), 0);
+            edit self.a.JumpIf(asm.NotSame, no);
+            return;
+        }
+        match p.Types[t] {
+            TyDef.Struct(_, fields, _) => {
+                for i in 0..<fields.Len() {
+                    edit self.Calms(p, fields[i].Type, at + s.Offs[0][i], no);
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                for i in 0..<caps.Len() {
+                    if not caps[i].Ref {
+                        edit self.Calms(p, caps[i].Type, at + s.Offs[0][i], no);
+                    }
+                }
+            },
+            TyDef.Enum(_, cases, _) => {
+                for v in 0..<cases.Len() {
+                    var some = false;
+                    for x in cases[v].Parts {
+                        some = some or hot.Closes(p.Types, x);
+                    }
+                    if not some {
+                        continue;
+                    }
+                    let past = edit self.a.Label();
+                    edit self.a.Load(accumulator, if s.Wide then 4 else 1, false, Near(asm.Rdi, at + s.Tag));
+                    edit self.a.AluK(asm.Cmp, 8, Rm.Reg(accumulator), v);
+                    edit self.a.JumpIf(asm.NotSame, past);
+                    for i in 0..<cases[v].Parts.Len() {
+                        edit self.Calms(p, cases[v].Parts[i], at + s.Offs[v][i], no);
+                    }
+                    edit self.a.Here(past);
+                }
+            },
+            TyDef.List(_) => {
+                edit self.a.AluK(asm.Cmp, 8, Rm.At(Near(asm.Rdi, at + 8)), 0);
+                edit self.a.JumpIf(asm.NotSame, no);
+            },
+            TyDef.Resource(_) or TyDef.Gen(_, _) or TyDef.Future(_) or TyDef.Shared(_) or TyDef.Common(_) or TyDef.Held(_) => {
+                edit self.a.AluK(asm.Cmp, 8, Rm.At(Near(asm.Rdi, at)), 0);
+                edit self.a.JumpIf(asm.NotSame, no);
+            },
+            _ => {
+                edit self.a.Jump(no);
+            }
+        }
     }
     // `int nx_program(void)`: llama a `Main` y da el código de salida del programa.
     fn Begin(self: edit, p: view Program) {

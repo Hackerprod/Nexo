@@ -8,6 +8,7 @@ use package.hot;
 use package.hot.{Pair, Stop};
 use package.hot.morph;
 use package.hot.morph.How;
+use package.own;
 use package.ir.{Arg, Cap, Func, Inst, Opnd, Place, Program, Proj, TyDef};
 use extension package.cgen.hot.Gen;
 use extension package.cgen.types.Gen;
@@ -877,4 +878,13 @@ fn Wide(p: view Program, t: view I64) -> Bool {
             value: false;
         }
     };
+}
+
+// ---- Lo mismo para el generador propio ----
+
+// En qué hueco de `na_tables` van los sitios del cambio.
+pub const Slotted: I64 = comptime 88;
+
+pub fn Lay(p: view Program, g: edit own.x64.Gen, guide: view own.hot.Guide, points: view Points, c: view morph.Plan) -> I64 with no_io {
+    return -1;
 }

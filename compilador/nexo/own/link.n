@@ -816,29 +816,10 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     }
 
     // ---- La cabecera ----
-    var head: List<U8> = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    Put(edit head, 3, 2);
-    Put(edit head, 62, 2);
-    Put(edit head, 1, 4);
-    Put(edit head, text, 8);
-    Put(edit head, 64, 8);
-    Put(edit head, 0, 8);
-    Put(edit head, 0, 4);
-    Put(edit head, 64, 2);
-    Put(edit head, 56, 2);
-    Put(edit head, heads, 2);
-    Put(edit head, 64, 2);
-    Put(edit head, 0, 4);
+    var head = Head(text, heads);
     // Clase, permisos (1 ejecutar, 2 escribir, 4 leer), de dónde, cuánto en el archivo, cuánto en la memoria, alineación.
     for x in [[6, 4, 64, heads * 56, heads * 56, 8], [3, 4, loader, host.Loader.ByteLen() + 1, host.Loader.ByteLen() + 1, 1], [1, 4, 0, readEnd, readEnd, page], [1, 5, text, textEnd - text, textEnd - text, page], [1, 6, written, dataEnd - written, end - written, page], [2, 6, dynamic, dynamicEnd - dynamic, dynamicEnd - dynamic, 8], [7, 4, w.tls, tlsEnd - w.tls, w.tlsSize, tlsAlign], [1685382481, 6, 0, 0, 0, 16], [1685382482, 4, written, fixedEnd - written, fixedEnd - written, 1]] {
-        Put(edit head, x[0], 4);
-        Put(edit head, x[1], 4);
-        Put(edit head, x[2], 8);
-        Put(edit head, x[2], 8);
-        Put(edit head, x[2], 8);
-        Put(edit head, x[3], 8);
-        Put(edit head, x[4], 8);
-        Put(edit head, x[5], 8);
+        Segment(edit head, x);
     }
     for i in 0..<head.Len() {
         w.out[i] = head[i];
@@ -853,6 +834,35 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
         Poke(edit w.out, Start(w, o, id), StampOf(sites), 8);
     }
     return Ok(Linked(w.out, sites));
+}
+
+// La cabecera de un archivo que empieza en `start`, antes de decir sus trozos.
+fn Head(start: view I64, count: view I64) -> List<U8> {
+    var head: List<U8> = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    Put(edit head, 3, 2);
+    Put(edit head, 62, 2);
+    Put(edit head, 1, 4);
+    Put(edit head, start, 8);
+    Put(edit head, 64, 8);
+    Put(edit head, 0, 8);
+    Put(edit head, 0, 4);
+    Put(edit head, 64, 2);
+    Put(edit head, 56, 2);
+    Put(edit head, count, 2);
+    Put(edit head, 64, 2);
+    Put(edit head, 0, 4);
+    return head;
+}
+
+fn Segment(head: edit List<U8>, x: view List<I64>) {
+    Put(edit head, x[0], 4);
+    Put(edit head, x[1], 4);
+    Put(edit head, x[2], 8);
+    Put(edit head, x[2], 8);
+    Put(edit head, x[2], 8);
+    Put(edit head, x[3], 8);
+    Put(edit head, x[4], 8);
+    Put(edit head, x[5], 8);
 }
 
 fn Up(n: view I64, align: view I64) -> I64 {
@@ -946,4 +956,176 @@ pub fn StampOf(sites: view String) -> I64 with no_io {
         h = h.BitXor(U64(sites.ByteAt(i))).WrappingMul(1099511628211);
     }
     return h.WrappingI64();
+}
+
+// Dónde está cada cosa del ejecutable que se va a cambiar, para lo que se cargue en él.
+pub struct Sites {
+    pub Stamp: I64;
+    funcs: Map<String, I64>;
+    // Las variables de cada hilo, desde donde acaban las suyas.
+    threads: Map<String, I64>;
+}
+
+pub fn SitesFrom(said: view String) -> Option<Sites> with no_io {
+    var out = Sites(StampOf(said), NewMap(), NewMap());
+    for l in said.Lines() {
+        let words = l.Split(" ");
+        if words.Len() != 3 {
+            return None;
+        }
+        let at = parse.I64(words[2]).Value()?;
+        if words[1] == "t" {
+            edit out.threads.Set(words[0], at);
+        } else {
+            edit out.funcs.Set(words[0], at);
+        }
+    }
+    return Some(move out);
+}
+
+// Con qué nombre se busca lo que trae un cambio.
+const begins: String = comptime "nx_hot_begin";
+
+// Un cambio, como una biblioteca que se carga. No pide nada a nadie: lo que usa del ejecutable va por una tabla que completa `nx_hot_load`, porque
+// dónde se ha cargado el ejecutable solo se sabe entonces.
+pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with no_io {
+    var out: List<U8> = [];
+    // Lo de fuera, en orden, y cuál es cada símbolo.
+    var asked: List<I64> = [];
+    var ids = NewMap<I64, I64>();
+    // Las funciones del programa que no hacen falta también tienen símbolo.
+    var used: List<I64> = [];
+    for r in o.Asm.Relocs {
+        edit used.Push(r.Symbol);
+    }
+    for x in o.Fixes {
+        edit used.Push(x.Symbol);
+    }
+    for i in used {
+        if o.Starts[i] == -1 and not ids.Has(i) {
+            let at = sites.funcs.GetOr(o.Names[i], 0);
+            if not sites.funcs.Has(o.Names[i]) {
+                return Err("ahora usa `{o.Names[i].RemovePrefix("nx_")}` de la biblioteca, que este ejecutable no lleva");
+            }
+            edit ids.Set(i, asked.Len());
+            edit asked.Push(at);
+        }
+    }
+
+    // ---- Lo que solo se lee ----
+    let heads = 5;
+    for _ in 0..<64 + heads * 56 {
+        edit out.Push(0);
+    }
+    let symbols = out.Len();
+    for _ in 0..<48 {
+        edit out.Push(0);
+    }
+    let search = out.Len();
+    // Un solo cajón, y en él, el único símbolo.
+    for n in [1, 2, 1, 0, 0] {
+        Put(edit out, n, 4);
+    }
+    let strings = out.Len();
+    edit out.Push(0);
+    edit out.Append(begins.ToBytes());
+    edit out.Push(0);
+    Pad(edit out, 8);
+    let fixed = out.Len();
+    let relas = (o.Fixes.Len() + 1) * 24;
+    for _ in 0..<relas {
+        edit out.Push(0);
+    }
+    let readEnd = out.Len();
+
+    // ---- El código ----
+    Pad(edit out, page);
+    let text = out.Len();
+    for _ in asked {
+        edit out.Append([255, 37, 0, 0, 0, 0, 102, 144]);
+    }
+    Pad(edit out, 16);
+    let code = out.Len();
+    edit out.Append(o.Asm.Code);
+    let textEnd = out.Len();
+
+    // ---- Los datos ----
+    Pad(edit out, page);
+    let data = out.Len();
+    edit out.Append(o.Data);
+    Pad(edit out, 8);
+    let table = out.Len();
+    for at in asked {
+        Put(edit out, at, 8);
+    }
+    let dynamic = out.Len();
+    for x in [[4, search], [5, strings], [6, symbols], [10, begins.ByteLen() + 2], [11, 24], [7, fixed], [8, relas], [9, 24], [0, 0]] {
+        Put(edit out, x[0], 8);
+        Put(edit out, x[1], 8);
+    }
+    let dataEnd = out.Len();
+    let blank = Up(dataEnd, 64);
+
+    // ---- Las direcciones ----
+    let laid = Laid(code, data, blank, text, ids);
+    for i in 0..<asked.Len() {
+        Poke(edit out, text + i * 8 + 2, table + i * 8 - text - i * 8 - 6, 4);
+    }
+    for r in o.Asm.Relocs {
+        let at = code + r.At;
+        if r.Kind == 23 {
+            let name = o.Names[r.Symbol];
+            if not sites.threads.Has(name) {
+                return Err("ahora usa `{name}`, que este ejecutable no lleva");
+            }
+            Poke(edit out, at, sites.threads.GetOr(name, 0) + r.More, 4);
+        } else {
+            Poke(edit out, at, laid.Of(o, r.Symbol) + r.More - at, 4);
+        }
+    }
+    var all: List<U8> = [];
+    for x in o.Fixes {
+        Put(edit all, data + x.At, 8);
+        Put(edit all, 8, 8);
+        Put(edit all, laid.Of(o, x.Symbol) + x.More, 8);
+    }
+    // En lo que mira quien lo carga: dónde está la tabla, y cuántas hay.
+    Put(edit all, data + o.Change + 8, 8);
+    Put(edit all, 8, 8);
+    Put(edit all, table, 8);
+    Poke(edit out, data + o.Change + 16, asked.Len(), 8);
+    for i in 0..<all.Len() {
+        out[fixed + i] = all[i];
+    }
+    Poke(edit out, symbols + 24, 1, 4);
+    Poke(edit out, symbols + 28, 17, 1);
+    Poke(edit out, symbols + 30, 1, 2);
+    Poke(edit out, symbols + 32, data + o.Change, 8);
+    Poke(edit out, symbols + 40, 40, 8);
+
+    // ---- La cabecera ----
+    var head = Head(0, heads);
+    for x in [[1, 4, 0, readEnd, readEnd, page], [1, 5, text, textEnd - text, textEnd - text, page], [1, 6, data, dataEnd - data, blank + o.Blank - data, page], [2, 6, dynamic, dataEnd - dynamic, dataEnd - dynamic, 8], [1685382481, 6, 0, 0, 0, 16]] {
+        Segment(edit head, x);
+    }
+    for i in 0..<head.Len() {
+        out[i] = head[i];
+    }
+    return Ok(out);
+}
+
+// Dónde ha quedado cada trozo de un cambio.
+struct Laid {
+    code: I64;
+    data: I64;
+    blank: I64;
+    jumps: I64;
+    ids: Map<I64, I64>;
+}
+
+extend Laid {
+    fn Of(self: view, o: view Out, id: view I64) -> I64 {
+        let at = o.Starts[id];
+        return if at >= InBlank then self.blank + at - InBlank else if at >= InData then self.data + at - InData else if at >= 0 then self.code + at else self.jumps + self.ids.GetOr(id, 0) * 8;
+    }
 }

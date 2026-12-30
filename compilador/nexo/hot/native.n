@@ -185,6 +185,8 @@ pub struct Running {
     made: I64;
     json: Bool;
     heard: Shared<task.Mutex<List<String>>>;
+    // Dónde está lo que lleva el ejecutable, si se hizo sin compilador de C: los cambios van igual.
+    sites: Option<package.own.link.Sites>;
 }
 
 extend Running {
@@ -201,8 +203,41 @@ extend Running {
         }
         return "";
     }
+    // Escribe en `file` la biblioteca del cambio, y da lo que habrá que recordar de ella.
+    fn Make(self: view, next: view Next, file: view String) -> Result<Option<change.Part>, String> with unrestricted {
+        match self.sites {
+            Some(sites) => {
+                match self.session.NextOwn(next.Unit.Program.Value, next.Unit.Past, next.Plan, self.json, sites)? {
+                    Some(x) => {
+                        if fs.WriteBytes(file, x.Bytes).IsErr() {
+                            return Err("no se puede escribir en {self.dir}");
+                        }
+                        return Ok(Some(x.Part));
+                    },
+                    None => {
+                        return Ok(None);
+                    }
+                }
+            },
+            None => {}
+        }
+        match self.session.Next(next.Unit.Program.Value, next.Unit.Past, next.Plan, self.json)? {
+            Some(x) => {
+                var o = self.options;
+                o.Shared = true;
+                o.Output = file;
+                toolchain.Build(x.Code, o)?;
+                return Ok(Some(x.Part));
+            },
+            None => {
+                return Ok(None);
+            }
+        }
+    }
     pub fn Put(self: edit, next: view Next, wait: move Waiting) -> Result<I64, Not> with unrestricted {
-        let made = match self.session.Next(next.Unit.Program.Value, next.Unit.Past, next.Plan, self.json) {
+        self.made += 1;
+        let file = JoinPath(self.dir, "cambio{self.made}.{if env.IsWindows() then "dll" else if raw.Host() % 10 == 1 then "dylib" else "so"}");
+        let made = match self.Make(next, file) {
             Ok(Some(move x)) => {
                 value: move x;
             },
@@ -213,24 +248,14 @@ extend Running {
                 return Err(Not.Restart(why));
             }
         };
-        self.made += 1;
-        var o = self.options;
-        o.Shared = true;
-        o.Output = JoinPath(self.dir, "cambio{self.made}.{if env.IsWindows() then "dll" else if raw.Host() % 10 == 1 then "dylib" else "so"}");
-        match toolchain.Build(made.Code, o) {
-            Ok(_) => {},
-            Err(why) => {
-                return Err(Not.Restart(why));
-            }
-        }
         var wait = move wait;
         while true {
-            Print(o.Output);
+            Print(file);
             console.Flush().Or(());
             let said = edit self.Hear();
             let more = (said.SliceBytes(2, said.ByteLen())).Or("");
             if said.StartsWith("a") {
-                edit self.session.Loaded(made.Part);
+                edit self.session.Loaded(made);
                 return Ok((parse.I64(more.Trim())).Or(0));
             }
             if said.StartsWith("y") {
@@ -328,8 +353,9 @@ pub fn Help(dir: view String) -> String with unrestricted {
     o.Cc = all[4];
     o.Stack = (parse.I64(all[5])).Or(0);
     o.Cpu = all[6];
+    let sites = package.own.link.SitesFrom((fs.ReadText(JoinPath(dir, "sitios"))).Or("x"));
     let session = change.NewSession(p, change.Runtime(runtime.Core(), runtime.Rest(), runtime.Alive()));
-    watch.Serve(Shared(Value: p), json, path, Running(move session, o, room, 0, json, heard));
+    watch.Serve(Shared(Value: p), json, path, Running(move session, o, room, 0, json, heard, sites));
     return "";
 }
 
