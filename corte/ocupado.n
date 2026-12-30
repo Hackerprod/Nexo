@@ -1,0 +1,65 @@
+use std.cli;
+use std.fs;
+use std.process;
+use std.task;
+use std.time;
+
+async fn Work(from: move fs.Path, to: move fs.Path) -> String {
+    let bytes = from.ReadBytes().Or([]);
+    for i in 0..<200 {
+        match to.WriteBytes(bytes) {
+            Ok(_) => {},
+            Err(e) => {
+                let t = time.UnixMillis();
+                var n = 0;
+                while to.WriteBytes(bytes).IsErr() and n < 3000 {
+                    n += 1;
+                    task.Run(task.Sleep(1));
+                }
+                return "escribir {i}: {e}, y tras {time.UnixMillis() - t} ms, {n} intentos";
+            }
+        }
+        var c = process.FromPath(to);
+        edit c.Args(["dice"]);
+        edit c.NoInput();
+        match c.Output() {
+            Ok(r) => {
+                if r.Code != 0 {
+                    return "sale {r.Code}";
+                }
+            },
+            Err(e) => {
+                let t = time.UnixMillis();
+                var n = 0;
+                while c.Output().IsErr() and n < 20 {
+                    n += 1;
+                }
+                return "lanzar {i}: {e}, y tras {time.UnixMillis() - t} ms, {n} intentos";
+            }
+        }
+        await task.Yield();
+    }
+    return "bien";
+}
+
+async fn All(paths: move List<fs.Path>) {
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<String>> = [];
+        for k in 1..<paths.Len() {
+            edit hands.Push(r.Spawn(Work(paths[0], paths[k])));
+        }
+        for x in await task.All(move hands) {
+            match x {
+                Completed(n) => {
+                    Print(n);
+                },
+                Cancelled => {}
+            }
+        }
+    }
+}
+
+fn Main() -> Result<(), I64> {
+    task.Run(All(cli.Paths()?));
+    return Ok(());
+}

@@ -3,12 +3,12 @@ on:
   workflow_dispatch:
     inputs:
       equipos:
-        default: windows
+        default: linux
 permissions:
   contents: read
 jobs:
   corte:
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
       run:
@@ -16,16 +16,14 @@ jobs:
         working-directory: compilador
     steps:
       - uses: actions/checkout@v4
-      - run: cmd //c construir.cmd --rapido
+      - run: sh construir.sh --rapido
       - run: |
-          hecho/nexo.exe build ../corte/corte.n -o corte.exe
-          export CORTE=1
-          for vuelta in 1 2; do
-          for modo in 0 1; do for como in http mano; do
-            ./corte.exe servir $modo > puerto.txt 2> servidor.txt &
-            sleep 2
-            p=$(head -1 puerto.txt | tr -d '\r')
-            echo "== modo $modo, $como"
-            ./corte.exe $como $p 2>&1 | sort | uniq -c | sort -rn | tail -30
-            echo "-- servidor"; tail -n +2 puerto.txt | sort | uniq -c; sort servidor.txt | uniq -c
-          done; done; done
+          uname -a; df -T . /tmp | cat
+          hecho/nexo build ../corte/ocupado.n -o ocupado
+          hecho/nexo build pruebas/sistema/hijo.n -o hijo
+          for d in /tmp /dev/shm; do for n in 1 2 4; do
+            mkdir -p $d/x; ps=""; for k in $(seq $n); do cp hijo $d/x/copia$k; ps="$ps $d/x/copia$k"; done
+            echo "== $d, $n"; for v in 1 2 3; do ./ocupado hijo $ps; done
+          done; done
+          (python3 -I ../corte/busca.py > quien.txt &)
+          for v in 1 2 3 4 5 6; do ./ocupado hijo $ps; done; sleep 14; cat quien.txt
