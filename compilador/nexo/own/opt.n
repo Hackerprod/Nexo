@@ -2814,6 +2814,12 @@ extend Work {
             Inst.Bin(_, _, _, _, _) => {
                 value: Pure(p, x) and self.OnlyPlain(x);
             },
+            Inst.Trunc(d, _, from) => {
+                // Si cabe siempre no cuesta nada.
+                let mine = Reaches(p, self.locals[d].Type);
+                let r = Reaches(p, from);
+                value: self.OnlyPlain(x) and (r.low < mine.low or r.high > mine.high);
+            },
             Inst.Cast(d, _, from) => {
                 value: match p.Types[self.locals[d].Type] {
                     TyDef.F64 or TyDef.F32 => {
@@ -3150,7 +3156,7 @@ extend Work {
                 continue;
             }
             let n = match self.code[i] {
-                Inst.Const(_, Value.Int(n)) or Inst.Store(_, Opnd.Const(Value.Int(n))) or Inst.Cast(_, Opnd.Const(Value.Int(n)), _) => {
+                Inst.Const(_, Value.Int(n)) or Inst.Store(_, Opnd.Const(Value.Int(n))) or Inst.Cast(_, Opnd.Const(Value.Int(n)), _) or Inst.Trunc(_, Opnd.Const(Value.Int(n)), _) => {
                     value: Some(n);
                 },
                 _ => {
@@ -3304,6 +3310,9 @@ extend Work {
             },
             Inst.Cast(d, o, t) => {
                 value: Inst.Cast(d, Fixed(o, fixed), t);
+            },
+            Inst.Trunc(d, o, t) => {
+                value: Inst.Trunc(d, Fixed(o, fixed), t);
             },
             Inst.Store(q, o) => {
                 value: Inst.Store(FixedAt(q, fixed), Fixed(o, fixed));

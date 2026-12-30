@@ -2672,10 +2672,15 @@ extend Gen {
                 edit self.Ints(p, d, Bin.Sub, Opnd.Const(Value.Int(ir.Whole(0))), o, k);
                 self.negates = false;
             },
-            Inst.Trunc(_, o, _) => {
+            Inst.Trunc(_, o, k) => {
                 let r = edit self.Int(p, o, accumulator);
                 let to = self.To(d);
-                edit self.a.Widen(to, self.shapes.All[t].Size, IsSigned(p, t), r);
+                if self.Inside(p, k, t) {
+                    // Cabe siempre, y en un registro ya está entero.
+                    edit self.a.Move(to, r);
+                } else {
+                    edit self.a.Widen(to, self.shapes.All[t].Size, IsSigned(p, t), r);
+                }
                 edit self.Keep(p, d, to);
             },
             Inst.Cast(_, o, k) => {
@@ -2685,6 +2690,12 @@ extend Gen {
                 edit self.More(p, x, d, t);
             }
         }
+    }
+    // ¿Todo lo que hay en un tipo de entero está en el otro?
+    fn Inside(self: view, p: view Program, from: view I64, to: view I64) -> Bool {
+        let one = self.shapes.All[from].Size;
+        let two = self.shapes.All[to].Size;
+        return if IsSigned(p, from) == IsSigned(p, to) then one <= two else not IsSigned(p, from) and one < two;
     }
     fn Loc(self: view, p: view Program, i: view I64) -> Loc {
         return if i < p.Funcs[self.f].Locs.Len() then p.Funcs[self.f].Locs[i] else Loc(0, 0, 0);
@@ -3011,21 +3022,23 @@ extend Gen {
         match op {
             Bin.Shl or Bin.Shr => {
                 let kind = if op == Bin.Shl then 4 else if signed then 7 else 5;
+                // Con 32 bits la máquina ya deja a cero lo de arriba.
+                let half = if op == Bin.Shl and size == 4 then 4 else 8;
                 match Whole(b) {
                     Some(n) => {
                         let x = edit self.Int(p, a, accumulator);
                         edit self.a.Move(to, x);
-                        edit self.a.Shift(kind, 8, to, n);
+                        edit self.a.Shift(kind, half, to, n);
                     },
                     None => {
                         let y = edit self.Int(p, b, second);
                         edit self.a.Move(second, y);
                         let x = edit self.Int(p, a, accumulator);
                         edit self.a.Move(to, x);
-                        edit self.a.Shift(kind, 8, to, -1);
+                        edit self.a.Shift(kind, half, to, -1);
                     }
                 }
-                if op == Bin.Shl {
+                if op == Bin.Shl and (half == 8 or signed) {
                     edit self.a.Widen(to, size, signed, to);
                 }
                 edit self.Keep(p, d, to);
