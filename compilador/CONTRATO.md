@@ -427,13 +427,13 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 269 funciones externas distintas, en 294 declaraciones.
+Hay 277 funciones externas distintas, en 302 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 163 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 166 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 36 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 65 | Una llamada al sistema, y se quedan |
+| Sistema | 70 | Una llamada al sistema, y se quedan |
 | Se puede partir | 2 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
 
@@ -521,6 +521,9 @@ Hay 269 funciones externas distintas, en 294 declaraciones.
 | `spot_go` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_grow` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_halt` | raw | Memoria | nada más | Para los hilos de una entrada de la consola que ha fallado, para el compilador |
+| `spot_heap_mine` | raw | Memoria | nada más | Para la memoria de los programas (`rt/heap.n`) |
+| `spot_heap_slab` | raw | Memoria | nada más | Para la memoria de los programas (`rt/heap.n`) |
+| `spot_heap_span` | raw | Memoria | nada más | Para la memoria de los programas (`rt/heap.n`) |
 | `spot_held` | raw | Memoria | nada más | La memoria que ocupa un proceso, para el compilador |
 | `spot_hold` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_hold_text` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
@@ -688,6 +691,11 @@ Hay 269 funciones externas distintas, en 294 declaraciones.
 | `process_write` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Deja algo en la entrada de un programa |
 | `spot_close_gate` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_doze` | raw | Sistema | nada más | Espera a que alguna conexión de las que miran las tareas pueda seguir |
+| `spot_heap_big` | raw | Sistema | nada más | Para la memoria de los programas (`rt/heap.n`) |
+| `spot_heap_map` | raw | Sistema | nada más | Para la memoria de los programas (`rt/heap.n`) |
+| `spot_heap_ready` | raw | Sistema | reserva memoria | Para la memoria de los programas (`rt/heap.n`) |
+| `spot_heap_return` | raw | Sistema | nada más | Para la memoria de los programas (`rt/heap.n`) |
+| `spot_heap_rewarm` | raw | Sistema | nada más | Para la memoria de los programas (`rt/heap.n`) |
 | `spot_join` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`): espera a que acabe un hilo |
 | `spot_make_bell` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |
 | `spot_open_gate` | raw | Sistema | nada más | Para el reparto de tareas (`rt/tasks.n`) |

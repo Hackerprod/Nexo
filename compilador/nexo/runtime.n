@@ -6,7 +6,7 @@ use std.raw;
 use std.test;
 
 pub fn Core() -> String with no_suspend {
-    return "{Named("core")}{Named("texts")}{Named("value")}{Named("raw")}";
+    return "{Named("core")}{Named("pages")}{Named("heap")}{Named("memory")}{Named("texts")}{Named("value")}{Named("raw")}";
 }
 
 pub fn Rest() -> String with no_suspend {
@@ -28,7 +28,7 @@ pub fn Python() -> String with no_suspend {
 }
 
 // Los trozos de `rt/`.
-pub const Pieces: List<String> = comptime ["alive", "blocks", "core", "deal", "floats", "hot", "lists", "net", "process", "python", "raw", "regions", "spot", "std", "task", "tasks", "texts", "tls", "value", "vm"];
+pub const Pieces: List<String> = comptime ["alive", "blocks", "core", "deal", "floats", "heap", "hot", "lists", "memory", "net", "pages", "process", "python", "raw", "regions", "spot", "std", "task", "tasks", "texts", "tls", "value", "vm"];
 
 pub fn Named(name: view String) -> String with no_suspend {
     return Text("NEXO_RT", "rt", "nx_{name}.h");

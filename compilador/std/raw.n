@@ -209,6 +209,26 @@ pub fn Spread<K: PartialEq and Hash, V>(m: view Map<K, V>) -> List<I64> with unr
     return MapSteps(m);
 }
 
+// Para la memoria (`rt/heap.n`): el montón de este hilo, el tramo de todos, en qué taco está algo y apartar el tramo (0: no se puede).
+@extern("spot_heap_mine")
+pub fn HeapMine() -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_heap_span")
+pub fn HeapSpan() -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_heap_slab")
+pub fn HeapSlab(p: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_heap_map")
+pub fn HeapMap() -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Un trozo del tramo se puede usar, y pedir a la biblioteca de C.
+@extern("spot_heap_ready")
+pub fn HeapReady(at: view I64, n: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_heap_big")
+pub fn HeapBig(n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Un taco devuelve su memoria al sistema, y la vuelve a tener.
+@extern("spot_heap_return")
+pub fn HeapReturn(slab: view I64) with no_alloc, no_block, no_suspend, no_io;
+@extern("spot_heap_rewarm")
+pub fn HeapRewarm(slab: view I64) -> Bool with no_alloc, no_block, no_suspend, no_io;
+
 // Para el reparto de tareas (`rt/tasks.n`): el de este hilo, un reloj en milisegundos y esperar a que pueda seguir alguna conexión.
 @extern("spot_deal")
 pub fn Deal() -> I64 with no_alloc, no_block, no_suspend, no_io;
