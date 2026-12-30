@@ -965,6 +965,11 @@ pub fn PlanOf(p: view Program, f: view Func, w: view Counted) -> Option<Plan> wi
     }
 }
 
+// Lo mismo, dejando cada cuenta que se pueda salir con su comprobación.
+pub fn Checked(p: view Program, f: view Func, w: view Counted) -> Option<Plan> with no_io {
+    return LookAt(p, f, w, false);
+}
+
 fn LookAt(p: view Program, f: view Func, w: view Counted, late: view Bool) -> Option<Plan> {
     let from = w.Head + 2;
     let end = w.Latch - 1;

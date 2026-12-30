@@ -8,7 +8,7 @@ mod fast;
 pub mod flow;
 pub mod hot;
 mod inst;
-mod loops;
+pub mod loops;
 mod python;
 pub mod types;
 pub mod units;

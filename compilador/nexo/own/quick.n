@@ -1,0 +1,572 @@
+// Los bucles que cuentan, escritos dos veces: una copia donde ya está demostrado que nada se sale, y detrás el de siempre. Antes de entrar en la
+// copia se comprueba, una vez, lo que `loops.n` pide; si algo no se cumple, se hace el de siempre, que falla donde tenga que fallar.
+//
+// Es IR como la demás: `nexo run` también la puede ejecutar.
+use package.cgen.flow;
+use package.cgen.loops;
+use package.cgen.loops.{Counted, Key, Line, Need, Plan, Step};
+use package.hot;
+use package.ir.{Bin, Func, Inst, IntKind, Loc, Local, Num, Opnd, Place, Program, Proj, TyDef, Value};
+use std.core;
+
+// Con menos vueltas que estas no compensa mirar nada.
+const few: I64 = comptime 4;
+
+// El valor de una línea en un extremo.
+struct End {
+    line: I64;
+    last: Bool;
+    value: Opnd;
+}
+
+// Una lista a la que se llega con el puntero a mano: `view`, en vez de lo que dice `list`.
+struct Near {
+    base: I64;
+    steps: List<Proj>;
+    seen: I64;
+}
+
+// Lo que se sabe de la función: qué locales son sueltos, en qué trozo está cada instrucción, y cuáles hacen falta al empezar cada trozo.
+pub struct Facts {
+    pub Plain: List<Bool>;
+    pub Of: List<I64>;
+    pub Needs: List<List<U64>>;
+}
+
+fn Needed(facts: view Facts, at: view I64, l: view I64) -> Bool {
+    if at >= facts.Of.Len() {
+        return false;
+    }
+    return facts.Needs[facts.Of[at]][l / 64].ShiftRight(l % 64).BitAnd(1) == 1;
+}
+
+// Una salida de la copia: por esa etiqueta, a esa instrucción de antes.
+struct Exit {
+    label: I64;
+    to: I64;
+}
+
+struct Writer {
+    code: List<Inst>;
+    locs: List<Loc>;
+    locals: List<Local>;
+    // Los saltos de `code` van a etiquetas; la etiqueta de una instrucción de antes es su número.
+    labels: List<I64>;
+    at: Loc;
+    whole: I64;
+    truth: I64;
+    slow: I64;
+    ends: List<End>;
+    first: Opnd;
+    last: Opnd;
+}
+
+fn Whole(n: view I64) -> Opnd {
+    return Opnd.Const(Value.Int(Num(n < 0, if n < 0 then n.WrappingU64().BitNot() + 1 else U64(n))));
+}
+
+// ¿Algún bucle suyo tiene copia? Entonces la función cambia.
+pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_io {
+    let code = p.Funcs[f].Code;
+    let live = flow.Live(code);
+    let n = code.Len();
+    var plans: List<Option<Plan>> = [];
+    var counts: List<Option<Counted>> = [];
+    var any = false;
+    for k in 0..<n {
+        edit plans.Push(None);
+        edit counts.Push(None);
+        if not live[k] {
+            continue;
+        }
+        match loops.CountedAt(p, p.Funcs[f], live, k) {
+            Some(c) => {
+                let plan = loops.Checked(p, p.Funcs[f], c);
+                match plan {
+                    Some(x) => {
+                        if not x.Needs.IsEmpty() or not x.Lists.IsEmpty() {
+                            plans[k] = plan;
+                            counts[k] = Some(c);
+                            any = true;
+                        }
+                    },
+                    None => {}
+                }
+            },
+            None => {}
+        }
+    }
+    if not any {
+        return false;
+    }
+    var w = Writer([], [], p.Funcs[f].Locals, core.FillList(-1, n + 1), p.Funcs[f].Locs[0], -1, -1, -1, [], Whole(0), Whole(0));
+    // A dónde van los que llegan a un bucle desde fuera.
+    var doors: List<I64> = [];
+    for k in 0..<n {
+        edit doors.Push(k);
+    }
+    edit doors.Push(n);
+    for k in 0..<n {
+        match plans[k] {
+            Some(_) => {
+                doors[k] = edit w.Label();
+            },
+            None => {}
+        }
+    }
+    for k in 0..<n {
+        match plans[k] {
+            Some(plan) => {
+                match counts[k] {
+                    Some(c) => {
+                        edit w.Here(doors[k]);
+                        w.at = p.Funcs[f].Locs[k];
+                        edit w.Copy(edit p, f, c, plan, doors, facts);
+                    },
+                    None => {}
+                }
+            },
+            None => {}
+        }
+        edit w.Here(k);
+        w.at = p.Funcs[f].Locs[k];
+        edit w.Add(match code[k] {
+            Inst.Jump(t) => {
+                value: Inst.Jump(if t <= k and plans[t].IsSome() and IsLatch(counts[t], k) then t else doors[t]);
+            },
+            Inst.Br(o, a, b) => {
+                value: Inst.Br(o, doors[a], doors[b]);
+            },
+            _ => {
+                value: code[k];
+            }
+        });
+    }
+    edit w.Here(n);
+    for k in 0..<w.code.Len() {
+        let new = match w.code[k] {
+            Inst.Jump(t) => {
+                value: Inst.Jump(w.labels[t]);
+            },
+            Inst.Br(o, a, b) => {
+                value: Inst.Br(o, w.labels[a], w.labels[b]);
+            },
+            _ => {
+                value: w.code[k];
+            }
+        };
+        w.code[k] = new;
+    }
+    p.Funcs[f].Code = w.code;
+    p.Funcs[f].Locs = w.locs;
+    p.Funcs[f].Locals = w.locals;
+    return true;
+}
+
+fn IsLatch(c: view Option<Counted>, k: view I64) -> Bool {
+    return match c {
+        Some(x) => {
+            value: x.Latch == k;
+        },
+        None => {
+            value: false;
+        }
+    };
+}
+
+fn SliceOf(p: edit Program, item: view I64) -> I64 {
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.Slice(e) => {
+                if e == item {
+                    return t;
+                }
+            },
+            _ => {}
+        }
+    }
+    edit p.Types.Push(TyDef.Slice(item));
+    return p.Types.Len() - 1;
+}
+
+extend Writer {
+    fn Label(self: edit) -> I64 {
+        edit self.labels.Push(-1);
+        return self.labels.Len() - 1;
+    }
+    fn Here(self: edit, l: view I64) {
+        self.labels[l] = self.code.Len();
+    }
+    fn Add(self: edit, x: move Inst) {
+        edit self.code.Push(move x);
+        edit self.locs.Push(self.at);
+    }
+    fn New(self: edit, t: view I64) -> I64 {
+        edit self.locals.Push(Local(t, false, None));
+        return self.locals.Len() - 1;
+    }
+    // Si no es `good`, al bucle de siempre.
+    fn Unless(self: edit, op: view Bin, a: view Opnd, b: view Opnd, good: view Bool) {
+        let c = edit self.New(self.truth);
+        edit self.Add(Inst.Bin(c, op, a, b, self.whole));
+        let next = edit self.Label();
+        edit self.Add(if good then Inst.Br(Opnd.Local(c), next, self.slow) else Inst.Br(Opnd.Local(c), self.slow, next));
+        edit self.Here(next);
+    }
+    fn Made(self: edit, op: view Bin, a: view Opnd, b: view Opnd) -> Opnd {
+        let d = edit self.New(self.whole);
+        edit self.Add(Inst.Bin(d, op, a, b, self.whole));
+        return Opnd.Local(d);
+    }
+
+    fn EndOf(self: edit, p: view Program, plan: view Plan, line: view I64, last: view Bool) -> Opnd {
+        let far = last and plan.Lines.Moves(line);
+        match plan.Lines.All[line] {
+            Line.I => {
+                return if last then self.last else self.first;
+            },
+            Line.Fixed(l) => {
+                return Opnd.Local(l);
+            },
+            Line.Number(n) => {
+                return Opnd.Const(Value.Int(n.Num()));
+            },
+            _ => {}
+        }
+        for x in self.ends {
+            if x.line == line and x.last == far {
+                return x.value;
+            }
+        }
+        let value = match plan.Lines.All[line] {
+            Line.Len(q) => {
+                value: edit self.LenOf(p, plan, q);
+            },
+            Line.Add(a, b) => {
+                value: edit self.Sum(p, plan, Bin.OverAdd, Bin.WrapAdd, a, b, last);
+            },
+            Line.Sub(a, b) => {
+                value: edit self.Sum(p, plan, Bin.OverSub, Bin.WrapSub, a, b, last);
+            },
+            Line.Mul(a, b) => {
+                value: edit self.Sum(p, plan, Bin.OverMul, Bin.WrapMul, a, b, last);
+            },
+            _ => {
+                Fail("no es una cuenta");
+            }
+        };
+        edit self.ends.Push(End(line, far, value));
+        return value;
+    }
+    fn LenOf(self: edit, p: view Program, plan: view Plan, q: view Key) -> Opnd {
+        let at = edit self.PlaceOf(p, plan, q);
+        let d = edit self.New(self.whole);
+        edit self.Add(Inst.Len(d, at));
+        return Opnd.Local(d);
+    }
+    fn Sum(self: edit, p: view Program, plan: view Plan, over: view Bin, op: view Bin, a: view I64, b: view I64, last: view Bool) -> Opnd {
+        let x = edit self.EndOf(p, plan, a, last);
+        let y = edit self.EndOf(p, plan, b, last);
+        edit self.Unless(over, x, y, false);
+        return edit self.Made(op, x, y);
+    }
+
+    // Un lugar que no cambia. Sus índices ya se han pedido antes: van delante en la lista de lo que hace falta.
+    fn PlaceOf(self: edit, p: view Program, plan: view Plan, q: view Key) -> Place {
+        var proj: List<Proj> = [];
+        for s in q.Steps {
+            let next = match s {
+                Step.Field(i) => {
+                    value: Proj.Field(i);
+                },
+                Step.Payload(v, i) => {
+                    value: Proj.Payload(v, i);
+                },
+                Step.At(l) => {
+                    value: Proj.At(edit self.EndOf(p, plan, l, false));
+                }
+            };
+            edit proj.Push(next);
+        }
+        return Place(q.Base, move proj);
+    }
+
+    fn Demand(self: edit, p: view Program, plan: view Plan, n: view Need) {
+        let line = match n {
+            Need.Inside(l, _) or Need.Between(l, _, _) or Need.Fits(l) => {
+                value: l;
+            }
+        };
+        let way = Way(plan, line);
+        for last in [false, true] {
+            if last and way == 0 {
+                break;
+            }
+            let x = edit self.EndOf(p, plan, line, last);
+            // De una que solo sube, el primero es el menor y el último el mayor.
+            let least = way == 0 or way == 2 or not last;
+            let most = way == 0 or way == 2 or last;
+            match n {
+                Need.Fits(_) => {},
+                Need.Between(_, low, high) => {
+                    if least and IntKind.I64.Min().Less(low.Num()) {
+                        edit self.Unless(Bin.Ge, x, Opnd.Const(Value.Int(low.Num())), true);
+                    }
+                    if most and high.Num().Less(IntKind.I64.Max()) {
+                        edit self.Unless(Bin.Le, x, Opnd.Const(Value.Int(high.Num())), true);
+                    }
+                },
+                Need.Inside(_, list) => {
+                    if least {
+                        edit self.Unless(Bin.Ge, x, Whole(0), true);
+                    }
+                    if most {
+                        let many = edit self.Many(p, plan, list);
+                        edit self.Unless(Bin.Lt, x, many, true);
+                    }
+                }
+            }
+        }
+    }
+    fn Many(self: edit, p: view Program, plan: view Plan, list: view Key) -> Opnd {
+        for l in 0..<plan.Lines.All.Len() {
+            if plan.Lines.All[l] == Line.Len(list) {
+                return edit self.EndOf(p, plan, l, false);
+            }
+        }
+        for x in self.ends {
+            if x.line < 0 and plan.Lists[-1 - x.line] == list {
+                return x.value;
+            }
+        }
+        let d = edit self.LenOf(p, plan, list);
+        for i in 0..<plan.Lists.Len() {
+            if plan.Lists[i] == list {
+                edit self.ends.Push(End(-1 - i, false, d));
+            }
+        }
+        return d;
+    }
+
+    fn Copy(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan, doors: view List<I64>, facts: view Facts) {
+        match p.Funcs[f].Code[c.Head] {
+            Inst.Bin(d, _, _, _, t) => {
+                self.truth = p.Funcs[f].Locals[d].Type;
+                self.whole = t;
+            },
+            _ => {
+                Fail("no es un bucle");
+            }
+        }
+        self.slow = c.Head;
+        edit self.ends.Clear();
+        let i = Opnd.Local(c.I);
+        edit self.Unless(Bin.Lt, i, c.End, true);
+        let turns = edit self.Made(Bin.WrapSub, c.End, i);
+        // Si da la vuelta es que son muchas; la de siempre no va mal con esas.
+        edit self.Unless(Bin.Ge, turns, Whole(few), true);
+        self.first = i;
+        self.last = edit self.Made(Bin.WrapSub, c.End, Whole(1));
+        for n in plan.Needs {
+            edit self.Demand(p, plan, n);
+        }
+        var near: List<Near> = [];
+        for list in plan.Lists {
+            let at = edit self.PlaceOf(p, plan, list);
+            let t = loops.PlaceType(p, p.Funcs[f], at);
+            let item = match p.Types[t] {
+                TyDef.List(e) => {
+                    value: e;
+                },
+                TyDef.Slice(e) => {
+                    value: if list.Steps.IsEmpty() and not self.locals[list.Base].IsRef then -1 else e;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if item < 0 {
+                continue;
+            }
+            let many = edit self.Many(p, plan, list);
+            let s = SliceOf(edit p, item);
+            let d = edit self.New(s);
+            edit self.Add(Inst.Slice(d, at, Whole(0), many));
+            edit near.Push(Near(at.Base, at.Proj, d));
+        }
+        let end = c.Latch - 1;
+        // Las etiquetas de la copia.
+        var kept = core.FillList(-1, p.Funcs[f].Code.Len() + 1);
+        for x in plan.Code {
+            kept[x.At] = 0;
+        }
+        kept[end] = 0;
+        // Lo que solo vale dentro de una vuelta tiene en la copia otro nombre: así cada una reparte los registros por su cuenta.
+        var names: List<I64> = [];
+        for l in 0..<self.locals.Len() {
+            edit names.Push(l);
+        }
+        var renamed: List<I64> = [];
+        for x in plan.Code {
+            let d = x.Inst.Dst();
+            if d >= 0 and facts.Plain[d] and names[d] == d and d != c.I and not Needed(facts, c.Head, d) {
+                names[d] = edit self.New(self.locals[d].Type);
+                edit names.Push(names[d]);
+                edit renamed.Push(d);
+            }
+        }
+        var splice = hot.NewShift([], [], names);
+        var exits: List<Exit> = [];
+        let top = edit self.Label();
+        for k in c.Head + 2..<c.Latch {
+            if kept[k] == 0 {
+                kept[k] = edit self.Label();
+            }
+        }
+        edit self.Here(top);
+        var j = 0;
+        for k in c.Head + 2..<end {
+            if kept[k] < 0 {
+                continue;
+            }
+            while plan.Code[j].At != k {
+                j = if j + 1 < plan.Code.Len() then j + 1 else 0;
+            }
+            edit self.Here(kept[k]);
+            self.at = p.Funcs[f].Locs[k];
+            let new = match edit splice.Inst(plan.Code[j].Inst.WithPlaces(near)) {
+                Inst.Jump(t) => {
+                    value: Inst.Jump(if kept[t] >= 0 then kept[t] else edit self.Leave(edit exits, t));
+                },
+                Inst.Br(o, a, b) => {
+                    let yes = if kept[a] >= 0 then kept[a] else edit self.Leave(edit exits, a);
+                    let other = if kept[b] >= 0 then kept[b] else edit self.Leave(edit exits, b);
+                    value: Inst.Br(o, yes, other);
+                },
+                x => {
+                    value: x;
+                }
+            };
+            edit self.Add(new);
+        }
+        edit self.Here(kept[end]);
+        self.at = p.Funcs[f].Locs[end];
+        edit self.Add(p.Funcs[f].Code[end]);
+        let more = edit self.New(self.truth);
+        edit self.Add(Inst.Bin(more, Bin.Lt, i, c.End, self.whole));
+        let no = match p.Funcs[f].Code[c.Head + 1] {
+            Inst.Br(_, _, b) => {
+                value: b;
+            },
+            _ => {
+                value: c.Head;
+            }
+        };
+        let out = edit self.Leave(edit exits, no);
+        edit self.Add(Inst.Br(Opnd.Local(more), top, out));
+        for x in exits {
+            edit self.Here(x.label);
+            for l in renamed {
+                if Needed(facts, x.to, l) {
+                    edit self.Add(Inst.Copy(l, Place(names[l], [])));
+                }
+            }
+            edit self.Add(Inst.Jump(doors[x.to]));
+        }
+    }
+    fn Leave(self: edit, exits: edit List<Exit>, to: view I64) -> I64 {
+        for x in exits {
+            if x.to == to {
+                return x.label;
+            }
+        }
+        let l = edit self.Label();
+        edit exits.Push(Exit(l, to));
+        return l;
+    }
+}
+
+// Hacia dónde va una línea de una vuelta a otra: 0, no se mueve; 1, solo sube; 2, no se sabe.
+fn Way(plan: view Plan, line: view I64) -> I64 {
+    return match plan.Lines.All[line] {
+        Line.I => {
+            value: 1;
+        },
+        Line.Fixed(_) or Line.Number(_) or Line.Len(_) => {
+            value: 0;
+        },
+        Line.Add(a, b) => {
+            value: Most(Way(plan, a), Way(plan, b));
+        },
+        Line.Sub(a, b) => {
+            value: if Way(plan, b) == 0 then Way(plan, a) else 2;
+        },
+        Line.Mul(a, b) => {
+            value: if Way(plan, a) == 0 and Way(plan, b) == 0 then 0 else if Way(plan, a) < 2 and Up(plan, b) or Way(plan, b) < 2 and Up(plan, a) then 1 else 2;
+        }
+    };
+}
+
+// Un número que no es negativo.
+fn Up(plan: view Plan, line: view I64) -> Bool {
+    return match plan.Lines.All[line] {
+        Line.Number(n) => {
+            value: not n.Neg;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Most(a: view I64, b: view I64) -> I64 {
+    return if a > b then a else b;
+}
+
+extend Inst {
+    // Lo mismo, con los elementos de esas listas por su puntero.
+    fn WithPlaces(self: view, near: view List<Near>) -> Inst {
+        return match self {
+            Inst.Copy(d, q) => {
+                value: Inst.Copy(d, Closer(q, near));
+            },
+            Inst.Store(q, o) => {
+                value: Inst.Store(Closer(q, near), o);
+            },
+            Inst.Ref(d, q) => {
+                value: Inst.Ref(d, Closer(q, near));
+            },
+            _ => {
+                value: self;
+            }
+        };
+    }
+}
+
+fn Closer(q: view Place, near: view List<Near>) -> Place {
+    for x in near {
+        let n = x.steps.Len();
+        if x.base != q.Base or q.Proj.Len() <= n {
+            continue;
+        }
+        var good = match q.Proj[n] {
+            Proj.At(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        for i in 0..<n {
+            good = good and q.Proj[i] == x.steps[i];
+        }
+        if good {
+            var proj: List<Proj> = [];
+            for i in n..<q.Proj.Len() {
+                edit proj.Push(q.Proj[i]);
+            }
+            return Place(x.seen, move proj);
+        }
+    }
+    return q;
+}

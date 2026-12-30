@@ -7,6 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Proj, TyDef, Use, Value};
+use package.own.quick;
 use package.vm.inline;
 use std.core;
 
@@ -26,6 +27,13 @@ pub fn Better(p: move Program) -> Program with no_io {
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
         p.Funcs[f].Locals = w.locals;
+        if quick.Quicken(edit p, f, edit w.Facts(p)) {
+            var again = NewWork(p.Funcs[f]);
+            edit again.Tidy(p);
+            p.Funcs[f].Code = again.code;
+            p.Funcs[f].Locs = again.locs;
+            p.Funcs[f].Locals = again.locals;
+        }
     }
     return move p;
 }
@@ -117,6 +125,16 @@ extend Work {
                 return;
             }
         }
+    }
+
+    fn Facts(self: edit, p: view Program) -> quick.Facts {
+        edit self.Look(p);
+        edit self.Needs();
+        var needs: List<List<U64>> = [];
+        for b in self.blocks {
+            edit needs.Push(b.needs);
+        }
+        return quick.Facts(self.plain, self.of, move needs);
     }
 
     // Lo que hace falta saber de la función, tal como está ahora.
