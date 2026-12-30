@@ -49,6 +49,13 @@ fn Text(said: view String, folder: view String, name: view String) -> String {
     return (fs.ReadText("{other.Or(folder)}/{name}")).Or("");
 }
 
+// Qué significa cada error, en `ERRORES.md`.
+pub fn Errors() -> String with no_suspend {
+    return Text("NEXO_STD", "std", "../ERRORES.md");
+}
+
+pub const ErrorsName: String = comptime "std/../ERRORES.md";
+
 // De qué revisión del código es este `nexo`, y si llevaba cambios sin guardar: `yes`, `no` o `unknown`.
 pub fn Revision() -> String with no_block, no_suspend {
     return Known(raw.Carried("revision"));

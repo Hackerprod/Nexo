@@ -36,6 +36,7 @@ pub fn Table(p: view Program) -> String with no_suspend {
     for n in runtime.Pieces {
         Add(edit out, edit names, edit count, "rt/nx_{n}.h", runtime.Named(n));
     }
+    Add(edit out, edit names, edit count, runtime.ErrorsName, runtime.Errors());
     let said = Revised(dir);
     Add(edit out, edit names, edit count, "revision", said[0]);
     Add(edit out, edit names, edit count, "dirty", said[1]);

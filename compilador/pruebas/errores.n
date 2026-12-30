@@ -58,14 +58,15 @@ fn TestLosIncorrectosSeRechazan() {
     Each(ayuda.Cases("errores"), "uno");
 }
 
-// Para ejecutarlo hace falta un `Main`; para mirarlo, no: puede ser una librería.
+// Para ejecutarlo hace falta un `Main`; para comprobarlo, no: puede ser una librería.
 fn TestSinMainNoSeEjecuta() {
     let dir = test.TempDir();
     for src in ["fn F(){{}}", "fn Main()->I64{{return 1;}}"] {
         let path = ayuda.Put(dir, "a.n", src);
         let r = ayuda.Ran(ayuda.Order(["run", path]));
         test.Check(r.Code == 1 and r.Err.Contains("NX-E0112") and r.Err.Contains("Main"), "{r}");
-        test.Check(ayuda.Errors(path).IsEmpty());
+        // La que falta no se echa de menos al comprobar. La que está escrita, y no sirve, se dice ya.
+        AssertEq(ayuda.Errors(path).IsEmpty(), not src.Contains("Main"));
     }
 }
 

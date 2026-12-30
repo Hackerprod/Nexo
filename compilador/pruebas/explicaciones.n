@@ -1,0 +1,89 @@
+// Cada error que el compilador puede dar está explicado en ERRORES.md, con un programa que lo da y otro arreglado, y `nexo explain` lo enseña.
+use package.ayuda;
+use std.fs;
+use std.test;
+
+// Los códigos que salen en un texto.
+fn Codes(source: view String, out: edit Map<String, Bool>) {
+    let parts = source.Split("NX-E");
+    for i in 1..<parts.Len() {
+        let n = (parts[i].SliceBytes(0, 4)).Or("");
+        if n.ByteLen() == 4 and n.ToBytes().Filter(fn(b: view U8) -> Bool {
+            return b < 48 or b > 57;
+        }).IsEmpty() {
+            edit out.Set("NX-E{n}", true);
+        }
+    }
+}
+
+fn Sources(dir: view String, out: edit Map<String, Bool>) -> Result<(), I64> {
+    for e in fs.ListDir(dir)? {
+        let path = "{dir}/{e}";
+        if e.EndsWith(".n") {
+            Codes(fs.ReadText(path)?, edit out);
+        } else if fs.IsDir(path) {
+            Sources(path, edit out)?;
+        }
+    }
+    return Ok(());
+}
+
+// Los que no caben en un solo archivo, o no los da un programa bien escrito.
+const alone: List<String> = comptime ["NX-E0000", "NX-E0004", "NX-E1311", "NX-E1315", "NX-E1329", "NX-E1602", "NX-E1701"];
+
+fn TestCadaErrorTieneSuExplicacion() -> Result<(), I64> {
+    var given: Map<String, Bool> = NewMap();
+    Sources("../nexo", edit given)?;
+    Sources("../std", edit given)?;
+    test.Check(given.Len() > 80, "solo {given.Len()} códigos");
+    let parts = ayuda.Read("../ERRORES.md").Split("\n## ");
+    var last = "";
+    for i in 1..<parts.Len() {
+        let code = ayuda.SplitAt(parts[i], ": ")[0];
+        test.Check(given.Has(code), "{code} ya no lo da nadie");
+        test.Check(code > last, "{code} no está en su sitio");
+        last = code;
+        Drop(edit given.Remove(code));
+        test.Check(parts[i].Contains("```nexo compile_fail {code}\n") != alone.Contains(code), "{code}: ¿lleva ejemplo?");
+    }
+    test.Check(given.IsEmpty(), "sin explicar en ERRORES.md: {given.Keys()}");
+    return Ok(());
+}
+
+@test(timeout: 600)
+fn TestLosEjemplosDanEseErrorYElArregloCompila() {
+    let dir = test.TempDir();
+    var args = ["fmt", "--check"];
+    let parts = ayuda.Read("../ERRORES.md").Split("\n```nexo");
+    for i in 1..<parts.Len() {
+        edit args.Push(ayuda.Put(dir, "e{i}.n", "{ayuda.SplitAt(ayuda.SplitAt(parts[i], "\n")[1], "\n```")[0]}\n"));
+    }
+    let shape = ayuda.Ran(ayuda.Order(args));
+    test.Check(shape.Out.Lines().Len() == 1, "{shape}");
+    Drop(ayuda.Good("..", ["test", "--doc", "ERRORES.md"]));
+}
+
+fn TestSePregunta() {
+    let dir = test.TempDir();
+    let r = ayuda.Good(dir, ["explain", "NX-E0105"]);
+    ayuda.Has(r, ["NX-E0105: Esto no se puede cambiar\n\nSolo cambia", "\nLo da:\n\n    fn Main() {{\n        let n = 1;", "\nArreglado:\n\n    fn Main() {{\n        var n = 1;"]);
+    AssertEq(ayuda.Good(dir, ["explain", "e105"]), r);
+    let j = ayuda.Good(dir, ["explain", "NX-E0105", "NX-E1701", "--json"]);
+    ayuda.Has(j, ["[{{\"code\":\"NX-E0105\",\"title\":\"Esto no se puede cambiar\",\"explanation\":\"Solo", "\"wrong\":\"fn Main() {{\\n    let n = 1;", "}},{{\"code\":\"NX-E1701\"", "\"wrong\":null,\"right\":null}}]"]);
+    let all = ayuda.Good(dir, ["explain"]);
+    test.Check(all.Lines().Len() == ayuda.Read("../ERRORES.md").Split("\n## ").Len() - 1, all);
+    AssertEq(ayuda.Said(dir, ["explain", "NX-E9999"]).Code, 2);
+    AssertEq(ayuda.Said(dir, ["explain", "--otra"]).Code, 2);
+    // Y el propio error dice cómo preguntar.
+    ayuda.Put(dir, "m.n", "fn Main() {{\n    let n = 1;\n    n = 2;\n}}\n");
+    ayuda.Has(ayuda.Said(dir, ["check", "m.n"]).Err, ["\n1 error\nqué significa, con un ejemplo: nexo explain NX-E0105\n"]);
+}
+
+// Una `Main` que no sirve se dice ya al comprobar, no solo al ejecutar.
+fn TestMainSeMiraAlComprobar() {
+    let dir = test.TempDir();
+    ayuda.Put(dir, "m.n", "fn Main(xs: view List<String>) {{}}\n");
+    ayuda.Has(ayuda.Said(dir, ["check", "m.n"]).Err, ["error[NX-E0112]"]);
+    ayuda.Put(dir, "l.n", "fn F() {{}}\n");
+    Drop(ayuda.Good(dir, ["check", "l.n"]));
+}

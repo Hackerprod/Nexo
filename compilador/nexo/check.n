@@ -833,9 +833,7 @@ extend Checker {
             None => {}
         }
         edit self.Define(move decls)?;
-        if want == Want.Main {
-            edit self.CheckMain()?;
-        }
+        edit self.CheckMain(want == Want.Main)?;
         return finish.Finish(edit self, want);
     }
     // La biblioteca entera, sin programa.
@@ -1010,7 +1008,8 @@ extend Checker {
         }
         return -1;
     }
-    fn CheckMain(self: edit) -> Result<(), Diag> {
+    // Que `Main` sirva para empezar. Solo es obligatoria para ejecutar, pero si está escrita, tiene que valer.
+    fn CheckMain(self: edit, needed: view Bool) -> Result<(), Diag> {
         var r = -1;
         for i in 0..<self.Modules.Len() {
             if self.Modules[i].Name == "package" {
@@ -1033,6 +1032,9 @@ extend Checker {
             }
         };
         if m < 0 {
+            if not needed {
+                return Ok(());
+            }
             return Err(diag.New(self.Modules[r].File, 0, 0, "NX-E0112", "falta la función de entrada `fn Main()`"));
         }
         let d = self.Fns[m].Decl;
