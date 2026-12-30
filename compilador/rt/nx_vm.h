@@ -141,17 +141,17 @@ static void nx_vm_task_stopping(void* to,int64_t* a){(void)to;(void)a;*(bool*)to
 static void nx_vm_mock_inspect(void* to,int64_t* a){(void)to;(void)a;nx_mock_inspect((nx_res*)(intptr_t)a[0]);}
 static void nx_vm_task_keep(void* to,int64_t* a){(void)to;(void)a;nx_task_keep(a[0],(nx_future*)(intptr_t)a[1]);}
 static void nx_vm_task_fetch(void* to,int64_t* a){(void)to;(void)a;*(nx_future**)to=nx_task_fetch(a[0]);}
-static void nx_vm_raw_reserve(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_raw_open(&l->p,&l->n,&l->c,(size_t)a[1],a[2],a[3]);}
-static void nx_vm_raw_resize(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_raw_resize(0,&l->p,&l->n,&l->c,(size_t)a[1],a[2]);}
+static void nx_vm_raw_reserve(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_blocks_open(a[0],a[1],a[2],a[3]);}
+static void nx_vm_raw_resize(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_blocks_resize(0,a[0],a[1],a[2]);}
 static void nx_vm_raw_tryroom(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=a[2]<=l->c-l->n||nx_array_try(&l->p,&l->c,l->n,a[2],(size_t)a[1]);}
-static void nx_vm_raw_release(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_raw_free(0,l->p,l->n);l->p=0;l->n=l->c=0;}
+static void nx_vm_raw_release(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_blocks_release(0,NX_ADDR(l->p),l->n);l->p=0;l->n=l->c=0;}
 static void nx_vm_raw_capacity(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=l->c;}
-static void nx_vm_raw_live(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=(nx_u64)a[2]<(nx_u64)l->n||nx_raw_has(l->p,l->c,a[2]);}
+static void nx_vm_raw_live(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=(nx_u64)a[2]<(nx_u64)l->n||nx_blocks_loose(NX_ADDR(l->p),l->c,a[2]);}
 static void nx_vm_raw_filled(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=l->n;}
-static void nx_vm_raw_init(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(a[2]!=l->n||a[2]>=l->c||NX_RAW(l->p)->loose)nx_raw_put(0,l->p,&l->n,l->c,(size_t)a[1],a[2]);else l->n++;memcpy((char*)l->p+a[2]*a[1],(void*)(intptr_t)a[3],(size_t)a[1]);}
-static void nx_vm_raw_take(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(a[2]!=l->n-1||a[2]<0||NX_RAW(l->p)->loose)nx_raw_out(0,l->p,&l->n,l->c,(size_t)a[1],a[2]);else l->n--;memcpy(to,(char*)l->p+a[2]*a[1],(size_t)a[1]);}
-static void nx_vm_raw_span(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(a[2]<0||a[3]<a[2]||a[3]>l->n)nx_raw_span(0,l->p,l->n,l->c,a[2],a[3]);}
-static void nx_vm_raw_spot(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if((nx_u64)a[2]>=(nx_u64)l->n&&!nx_raw_has(l->p,l->c,a[2]))nx_fail_raw(0,a[2],l->c);*(int64_t*)to=(int64_t)(intptr_t)((char*)l->p+a[2]*a[1]);}
+static void nx_vm_raw_init(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(a[2]!=l->n||a[2]>=l->c||NX_RAW(l->p)->loose)nx_blocks_put(0,a[0],a[1],a[2]);else l->n++;memcpy((char*)l->p+a[2]*a[1],(void*)(intptr_t)a[3],(size_t)a[1]);}
+static void nx_vm_raw_take(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(a[2]!=l->n-1||a[2]<0||NX_RAW(l->p)->loose)nx_blocks_out(0,a[0],a[1],a[2]);else l->n--;memcpy(to,(char*)l->p+a[2]*a[1],(size_t)a[1]);}
+static void nx_vm_raw_span(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(a[2]<0||a[3]<a[2]||a[3]>l->n)nx_blocks_span(0,a[0],a[2],a[3]);}
+static void nx_vm_raw_spot(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if((nx_u64)a[2]>=(nx_u64)l->n&&!nx_blocks_loose(NX_ADDR(l->p),l->c,a[2]))nx_blocks_missing(0,a[2],l->c);*(int64_t*)to=(int64_t)(intptr_t)((char*)l->p+a[2]*a[1]);}
 static void nx_vm_raw_source(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=l->p?NX_RAW(l->p)->source:0;}
 static void nx_vm_raw_mark(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];if(l->p)NX_RAW(l->p)->source=a[2];}
 static void nx_vm_raw_disown(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=nx_raw_disown(l->p,l->n,l->c);l->p=0;l->n=l->c=0;}
@@ -182,8 +182,8 @@ static void nx_vm_raw_store_U64(void* to,int64_t* a){(void)to;(void)a;uint64_t* 
 static void nx_vm_raw_cas_U64(void* to,int64_t* a){(void)to;(void)a;uint64_t* x=(uint64_t*)(intptr_t)a[0];*(uint64_t*)to=nx_atom_cas_U64(x,*(uint64_t*)(a+2),*(uint64_t*)(a+3));}
 static void nx_vm_raw_add_U64(void* to,int64_t* a){(void)to;(void)a;uint64_t* x=(uint64_t*)(intptr_t)a[0];uint64_t was;if(nx_atom_add_U64(x,*(uint64_t*)(a+2),&was))nx_fail(0,"desbordamiento al sumar");*(uint64_t*)to=was;}
 static void nx_vm_raw_sub_U64(void* to,int64_t* a){(void)to;(void)a;uint64_t* x=(uint64_t*)(intptr_t)a[0];uint64_t was;if(nx_atom_sub_U64(x,*(uint64_t*)(a+2),&was))nx_fail(0,"desbordamiento al restar");*(uint64_t*)to=was;}
-static void nx_vm_raw_close(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_raw_close(l->p);}
-static void nx_vm_raw_has(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=l->p&&nx_raw_has(l->p,l->c,a[2]);}
+static void nx_vm_raw_close(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_blocks_close(NX_ADDR(l->p));}
+static void nx_vm_raw_has(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=l->p&&nx_blocks_loose(NX_ADDR(l->p),l->c,a[2]);}
 static void nx_vm_raw_loose(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=l->p&&NX_RAW(l->p)->loose;}
 static void nx_vm_lock(void* to,int64_t* a){(void)to;(void)a;nx_lock((nx_busy*)(intptr_t)a[0],0);}
 static void nx_vm_unlock(void* to,int64_t* a){(void)to;(void)a;nx_unlock((nx_busy*)(intptr_t)a[0]);}

@@ -2,6 +2,7 @@
 //
 //   inventario           escribe en `CONTRATO.md` las tablas de lo que hay fuera de Nexo. Con `--check`, solo mira si están al día.
 //   externas [CARPETA]   escribe en `rt/nx_vm.h` cómo llama el intérprete a lo que `std/` declara con `@extern`. Con `--check`, solo mira si está al día.
+//   runtime [CARPETA]    pasa a C los módulos del runtime que están escritos en Nexo (`machine.n`). Con `--check`, solo mira si están al día.
 //   renombrar PROGRAMA…  si a cada declaración se le puede dar otro nombre sin que el programa cambie
 //   nombres PROGRAMA SEMILLA VECES CARPETA   le da nombres al azar, y deja en la carpeta los que se dan por buenos
 //   c PROGRAMA           su C en un solo archivo, sin recarga: para comparar dos compiladores
@@ -16,6 +17,7 @@ use package.ast.{Decl, FnDecl, Mode, Type, TypeKind};
 use package.cgen;
 use package.lex;
 use package.load;
+use package.machine;
 use package.parse;
 use package.rename;
 use package.repl;
@@ -31,7 +33,7 @@ use std.shared.Shared;
 
 const from: String = comptime "/* De `std/`: lo escribe `nexo interno externas` */\n";
 const to: String = comptime "/* Hasta aquí */\n";
-const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | inventario [--check] | renombrar PROGRAMA… | nombres PROGRAMA SEMILLA VECES CARPETA | c PROGRAMA | auditado PROGRAMA EXE | azar SEMILLA [EXE] | consola | entradas PROGRAMA";
+const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | runtime [--check] [CARPETA] | inventario [--check] | renombrar PROGRAMA… | nombres PROGRAMA SEMILLA VECES CARPETA | c PROGRAMA | auditado PROGRAMA EXE | azar SEMILLA [EXE] | consola | entradas PROGRAMA";
 
 pub fn Order(args: view List<String>) -> I64 with unrestricted {
     if args.IsEmpty() {
@@ -48,6 +50,15 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
             return Externals(root, rest.Contains("--check"));
+        },
+        "runtime" => {
+            var root = ".";
+            for a in rest {
+                if a != "--check" {
+                    root = a;
+                }
+            }
+            return machine.Write(root, rest.Contains("--check"));
         },
         "inventario" => {
             let path = "CONTRATO.md";

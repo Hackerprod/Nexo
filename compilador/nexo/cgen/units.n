@@ -113,7 +113,7 @@ fn Several(p: view Program, limit: view I64, core: view String, rest: view Strin
         edit parts.Push(if own < 2 then Part(0, key % groups, k) else Part(key, Fnv(s.stable[k]) % PowerOver(own), k));
     }
     edit parts.Sort();
-    let threads = cgen.Threads(q.Externs);
+    let threads = cgen.Ahead(p, q.Externs);
     let before = if plan.IsSome() then "#define NX_UNIT\n{hot.Before}{threads}extern const char* const* nx_files;\n" else "#define NX_UNIT\n{threads}extern const char* const nx_files[];\n";
     var out = [s.Main(p, q, plan, threads, core, lines, runtime)];
     var from = 0;

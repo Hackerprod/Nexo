@@ -49,6 +49,14 @@ pub fn Zero(at: view I64, n: view I64) with no_alloc, no_block, no_suspend, no_i
 pub fn New(n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_grow")
 pub fn Grow(at: view I64, n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io;
+// Lo mismo, y 0 si no hay memoria.
+@extern("spot_try_new")
+pub fn TryNew(n: view I64) -> I64 with no_block, no_suspend, no_io;
+@extern("spot_try_grow")
+pub fn TryGrow(at: view I64, n: view I64) -> I64 with no_block, no_suspend, no_io;
+// Para el programa, señalando el sitio que dice `at`.
+@extern("spot_fail")
+pub fn Fail(at: view U64, text: view String) with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_free")
 pub fn Free(at: view I64) with no_alloc, no_block, no_suspend, no_io;
 @extern("spot_text")

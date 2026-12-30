@@ -1,0 +1,361 @@
+// Bloques de memoria de `std.mem`. Quien tiene uno guarda seguidos `p`, `n` y `c`: dónde están los sitios, cuántos tienen valor seguidos desde el primero
+// y cuántos hay. Aquí llega la dirección de esos tres.
+//
+// Delante de los sitios va una cabecera, y detrás, un bit por sitio. Los que tienen valor sin ir seguidos (`loose`) solo están en los bits.
+// Sin sueltos los bits no se tocan: dicen que están llenos los `mark` primeros, que son los que había la última vez, y se ponen al día al aparecer
+// uno suelto. Con sueltos son exactos. Encima llevan otra fila con un bit por cada 64 sitios llenos, y así hasta una de una palabra: buscar el
+// siguiente hueco mira una o dos palabras por fila, por grande que sea el bloque.
+use std.math;
+use std.raw;
+use std.raw.{At, GetI64, GetU64, PutI64, PutU64};
+
+const p: I64 = comptime 0;
+const n: I64 = comptime 8;
+const c: I64 = comptime 16;
+
+// La cabecera, por delante de `p`.
+const head: I64 = comptime 48;
+const base: I64 = comptime -48;
+const loose: I64 = comptime -40;
+const mark: I64 = comptime -32;
+const source: I64 = comptime -24;
+const bits: I64 = comptime -16;
+const align: I64 = comptime -8;
+
+const full: U64 = comptime 18446744073709551615;
+const most: I64 = comptime 4611686018427387903;
+
+// El bit de `i` en su palabra, y dónde está esa palabra en la fila que empieza en `row`.
+fn Bit(i: view I64) -> U64 {
+    let one: U64 = 1;
+    return one.ShiftLeft(i % 64);
+}
+
+fn Word(row: view I64, i: view I64) -> I64 {
+    return At(row, i / 64 * 8);
+}
+
+fn Has(b: view I64, i: view I64) -> Bool {
+    return GetU64(Word(GetI64(b, bits), i), 0).BitAnd(Bit(i)) != 0;
+}
+
+// Lo que ocupan los valores, hasta el siguiente múltiplo de 8.
+fn Bytes(count: view I64, each: view I64) -> I64 {
+    return count.WrappingMul(each).WrappingAdd(7) / 8 * 8;
+}
+
+// Las palabras de todas las filas de bits.
+fn Words(count: view I64) -> I64 {
+    var all = 0;
+    var m = count;
+    while true {
+        m = (m + 63) / 64;
+        all += m;
+        if m <= 1 {
+            return all;
+        }
+    }
+}
+
+pub fn Open(r: view I64, each: view I64, count: view I64, to: view I64) -> Bool with unrestricted {
+    PutI64(r, p, 0);
+    PutI64(r, n, 0);
+    PutI64(r, c, 0);
+    if count == 0 {
+        return true;
+    }
+    if count < 0 or count > most / each {
+        return false;
+    }
+    let over = if to > 16 then to else 0;
+    let start = raw.TryNew(head + over + Bytes(count, each) + Words(count) * 8);
+    if start == 0 {
+        return false;
+    }
+    var at = At(start, head);
+    if over > 0 {
+        at = At(at, (over - at % over) % over);
+    }
+    PutI64(at, base, start);
+    PutI64(at, loose, 0);
+    PutI64(at, mark, 0);
+    PutI64(at, source, 0);
+    PutI64(at, bits, 0);
+    PutI64(at, align, to);
+    PutI64(r, p, at);
+    PutI64(r, c, count);
+    return true;
+}
+
+pub fn Close(b: view I64) with unrestricted {
+    if b != 0 {
+        raw.Free(GetI64(b, base));
+    }
+}
+
+pub fn Missing(where_: view U64, i: view I64, count: view I64) with unrestricted {
+    raw.Fail(where_, if i < 0 or i >= count then "sitio {i} fuera del bloque (capacidad {count})" else "el sitio {i} está vacío");
+}
+
+// ¿Tiene valor el sitio `i`, que no está entre los primeros?
+pub fn Loose(b: view I64, count: view I64, i: view I64) -> Bool with unrestricted {
+    return i >= 0 and i < count and GetI64(b, loose) != 0 and Has(b, i);
+}
+
+fn Set(b: view I64, count: view I64, i: view I64) {
+    var row = GetI64(b, bits);
+    var size = count;
+    var k = i;
+    while true {
+        let w = Word(row, k);
+        let now = GetU64(w, 0).BitOr(Bit(k));
+        PutU64(w, 0, now);
+        if now != full or size <= 64 {
+            return;
+        }
+        size = (size + 63) / 64;
+        row = At(row, size * 8);
+        k /= 64;
+    }
+}
+
+fn Unset(b: view I64, count: view I64, i: view I64) {
+    var row = GetI64(b, bits);
+    var size = count;
+    var k = i;
+    while true {
+        let w = Word(row, k);
+        let was = GetU64(w, 0);
+        PutU64(w, 0, was.BitAnd(Bit(k).BitNot()));
+        if was != full or size <= 64 {
+            return;
+        }
+        size = (size + 63) / 64;
+        row = At(row, size * 8);
+        k /= 64;
+    }
+}
+
+// Los bits se usan por primera vez, o pasan de decir `mark` a decir `filled`.
+fn Sync(b: view I64, filled: view I64, count: view I64, each: view I64) {
+    if GetI64(b, bits) == 0 {
+        let row = At(b, Bytes(count, each));
+        raw.Zero(row, Words(count) * 8);
+        PutI64(b, bits, row);
+        PutI64(b, mark, 0);
+    }
+    let was = GetI64(b, mark);
+    let put = was < filled;
+    var from = if put then was else filled;
+    var to = if put then filled else was;
+    PutI64(b, mark, filled);
+    var row = GetI64(b, bits);
+    var size = count;
+    while from < to {
+        var k = from;
+        while k < to {
+            let w = Word(row, k);
+            let end = if to - (k - k % 64) < 64 then to % 64 else 64;
+            let many = end - k % 64;
+            let m = if many == 64 then full else Bit(many).WrappingSub(1).ShiftLeft(k % 64);
+            PutU64(w, 0, if put then GetU64(w, 0).BitOr(m) else GetU64(w, 0).BitAnd(m.BitNot()));
+            k += many;
+        }
+        if size <= 64 {
+            return;
+        }
+        size = (size + 63) / 64;
+        row = At(row, size * 8);
+        from /= 64;
+        to /= 64;
+    }
+}
+
+// Cuántos unos seguidos hay desde el más bajo.
+fn Ones(x: view U64) -> I64 {
+    return if x == full then 64 else math.TrailingZeros(x.BitNot());
+}
+
+// El primer sitio vacío desde `from`, o `count`. Los que faltan en la última palabra de cada fila están a cero.
+fn Gap(b: view I64, count: view I64, from: view I64) -> I64 {
+    // Hacia arriba, mientras la palabra esté llena desde ahí; y hacia abajo, por donde diga la de arriba.
+    var i = from;
+    var size = count;
+    var row = GetI64(b, bits);
+    var up = 0;
+    while true {
+        if i >= size {
+            return count;
+        }
+        let ones = Ones(GetU64(Word(row, i), 0).ShiftRight(i % 64));
+        if ones + i % 64 < 64 {
+            i += ones;
+            break;
+        }
+        if size <= 64 {
+            return count;
+        }
+        i = i / 64 + 1;
+        size = (size + 63) / 64;
+        row = At(row, size * 8);
+        up += 1;
+    }
+    while up > 0 {
+        if i >= size {
+            return count;
+        }
+        up -= 1;
+        // La fila de abajo: su tamaño, contando otra vez desde la primera.
+        size = count;
+        row = GetI64(b, bits);
+        for _ in 0..<up {
+            size = (size + 63) / 64;
+            row = At(row, size * 8);
+        }
+        i = i * 64 + Ones(GetU64(At(row, i * 8), 0));
+    }
+    return if i < count then i else count;
+}
+
+// De `from` a `to`, sin incluirlo, ¿tienen todos valor?
+pub fn Span(where_: view U64, r: view I64, from: view I64, to: view I64) with unrestricted {
+    let count = GetI64(r, c);
+    if from < 0 or to < from or to > count {
+        raw.Fail(where_, "porción {from}..<{to} fuera del bloque (capacidad {count})");
+    }
+    let filled = GetI64(r, n);
+    if from == to or to <= filled {
+        return;
+    }
+    let b = GetI64(r, p);
+    let k = if from < filled then filled else if GetI64(b, loose) != 0 then Gap(b, count, from) else from;
+    if k < to {
+        Missing(where_, k, count);
+    }
+}
+
+// El último sitio con valor, más uno.
+fn Last(b: view I64, filled: view I64, count: view I64) -> I64 {
+    if GetI64(b, loose) == 0 {
+        return filled;
+    }
+    var i = count;
+    while not Has(b, i - 1) {
+        i -= 1;
+    }
+    return i;
+}
+
+// Cambia el número de sitios, con los valores donde estaban. Falso: no hay memoria.
+pub fn Resize(where_: view U64, r: view I64, each: view I64, count: view I64) -> Bool with unrestricted {
+    let b = GetI64(r, p);
+    if b == 0 {
+        return Open(r, each, count, 1);
+    }
+    let filled = GetI64(r, n);
+    let was = GetI64(r, c);
+    let last = Last(b, filled, was);
+    if last > count {
+        raw.Fail(where_, "el sitio {last - 1} tiene un valor y no cabe en {count}");
+    }
+    let lone = GetI64(b, loose);
+    let to = GetI64(b, align);
+    if count > 0 and lone == 0 and to <= 16 and count <= most / each {
+        let start = raw.TryGrow(GetI64(b, base), head + Bytes(count, each) + Words(count) * 8);
+        if start == 0 {
+            return false;
+        }
+        let at = At(start, head);
+        PutI64(at, base, start);
+        PutI64(at, bits, 0);
+        PutI64(at, mark, 0);
+        PutI64(r, p, at);
+        PutI64(r, c, count);
+        return true;
+    }
+    if not Open(r, each, count, to) {
+        // Queda como estaba.
+        PutI64(r, p, b);
+        PutI64(r, n, filled);
+        PutI64(r, c, was);
+        return false;
+    }
+    let q = GetI64(r, p);
+    PutI64(r, n, filled);
+    if count > 0 {
+        PutI64(q, source, GetI64(b, source));
+        raw.Copy(q, b, last * each);
+        if lone != 0 {
+            Sync(q, filled, count, each);
+            PutI64(q, loose, lone);
+            for k in filled..<last {
+                if Has(b, k) {
+                    Set(q, count, k);
+                }
+            }
+        }
+    }
+    Close(b);
+    return true;
+}
+
+// Apunta un valor en `i`. Quien llama lo escribe después.
+pub fn Put(where_: view U64, r: view I64, each: view I64, i: view I64) with unrestricted {
+    let count = GetI64(r, c);
+    if i < 0 or i >= count {
+        Missing(where_, i, count);
+    }
+    let b = GetI64(r, p);
+    let filled = GetI64(r, n);
+    if i < filled or (GetI64(b, loose) != 0 and Has(b, i)) {
+        raw.Fail(where_, "el sitio {i} ya tiene un valor");
+    }
+    if GetI64(b, loose) == 0 {
+        Sync(b, filled, count, each);
+    }
+    Set(b, count, i);
+    if i > filled {
+        PutI64(b, loose, GetI64(b, loose) + 1);
+        return;
+    }
+    // Los sueltos que iban detrás dejan de serlo.
+    let now = Gap(b, count, i + 1);
+    PutI64(r, n, now);
+    PutI64(b, loose, GetI64(b, loose) - (now - i - 1));
+    PutI64(b, mark, now);
+}
+
+// Apunta que `i` queda vacío. Quien llama se lleva el valor.
+pub fn Out(where_: view U64, r: view I64, each: view I64, i: view I64) with unrestricted {
+    let count = GetI64(r, c);
+    if i < 0 or i >= count {
+        Missing(where_, i, count);
+    }
+    let b = GetI64(r, p);
+    let filled = GetI64(r, n);
+    if i >= filled and not (GetI64(b, loose) != 0 and Has(b, i)) {
+        Missing(where_, i, count);
+    }
+    if GetI64(b, loose) == 0 {
+        Sync(b, filled, count, each);
+    }
+    Unset(b, count, i);
+    if i >= filled {
+        PutI64(b, loose, GetI64(b, loose) - 1);
+    } else {
+        PutI64(b, loose, GetI64(b, loose) + (filled - i - 1));
+        PutI64(r, n, i);
+    }
+    PutI64(b, mark, GetI64(r, n));
+}
+
+pub fn Release(where_: view U64, b: view I64, filled: view I64) with unrestricted {
+    if b == 0 {
+        return;
+    }
+    let live = filled + GetI64(b, loose);
+    if live != 0 {
+        raw.Fail(where_, "el bloque todavía tiene {live} valores: sácalos antes de devolverlo");
+    }
+    Close(b);
+}

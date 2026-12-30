@@ -5,7 +5,7 @@ use std.fs;
 use std.raw;
 
 pub fn Core() -> String with no_suspend {
-    return "{Named("core")}{Named("raw")}";
+    return "{Named("core")}{Named("raw")}{Named("blocks")}";
 }
 
 pub fn Rest() -> String with no_suspend {
@@ -27,7 +27,7 @@ pub fn Python() -> String with no_suspend {
 }
 
 // Los trozos de `rt/`.
-pub const Pieces: List<String> = comptime ["alive", "core", "hot", "net", "process", "python", "raw", "std", "task", "tls", "vm"];
+pub const Pieces: List<String> = comptime ["alive", "blocks", "core", "hot", "net", "process", "python", "raw", "std", "task", "tls", "vm"];
 
 pub fn Named(name: view String) -> String with no_suspend {
     return Text("NEXO_RT", "rt", "nx_{name}.h");
