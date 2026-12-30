@@ -233,6 +233,10 @@ fn Main() -> Result<(), I64> {
     if args[0] == "cierra" {
         return Cierra(args[1]);
     }
+    if args[0] == "mueve" {
+        Print(fs.Rename(args[1], args[2]));
+        return Ok(());
+    }
     if args[0] == "lleno" {
         return Lleno();
     }
@@ -259,4 +263,36 @@ int close(int f) {
     (void)!write(2, "cierra\n", 7);
     errno = EIO;
     return -1;
+}
+=== mueve
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+/* Un disco que no sabe mover sin pisar. Con ENLAZA=no tampoco tiene enlaces, y al mirar el archivo MALO falla. */
+long syscall(long n, ...) {
+    va_list v;
+    va_start(v, n);
+    long a[6];
+    for (int i = 0; i < 6; i++) a[i] = va_arg(v, long);
+    va_end(v);
+    if (n == SYS_renameat2) { errno = EINVAL; return -1; }
+    long (*real)(long, ...) = (long (*)(long, ...))dlsym(RTLD_NEXT, "syscall");
+    return real(n, a[0], a[1], a[2], a[3], a[4], a[5]);
+}
+int linkat(int d, const char *from, int e, const char *to, int flags) {
+    if (getenv("ENLAZA")) { errno = EPERM; return -1; }
+    int (*real)(int, const char *, int, const char *, int) = (int (*)(int, const char *, int, const char *, int))dlsym(RTLD_NEXT, "linkat");
+    return real(d, from, e, to, flags);
+}
+int lstat(const char *path, struct stat *data) {
+    const char *bad = getenv("MALO");
+    if (bad && strstr(path, bad)) { errno = EIO; return -1; }
+    return fstatat(AT_FDCWD, path, data, AT_SYMLINK_NOFOLLOW);
 }

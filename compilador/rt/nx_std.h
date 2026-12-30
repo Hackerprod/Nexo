@@ -22,6 +22,9 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -254,8 +257,8 @@ static inline wchar_t *nx_os_path(const char *p, int64_t n) {
     return full;
 }
 static inline NxHandle nx_os_open(const wchar_t *path, int64_t mode) {
-    DWORD access = mode == 0 ? GENERIC_READ : mode == 1 ? GENERIC_WRITE : FILE_APPEND_DATA | SYNCHRONIZE;
-    DWORD create = mode == 0 ? OPEN_EXISTING : mode == 1 ? CREATE_ALWAYS : OPEN_ALWAYS;
+    DWORD access = mode == 0 ? GENERIC_READ : mode == 2 ? FILE_APPEND_DATA | SYNCHRONIZE : GENERIC_WRITE;
+    DWORD create = mode == 0 ? OPEN_EXISTING : mode == 1 ? CREATE_ALWAYS : mode == 2 ? OPEN_ALWAYS : CREATE_NEW;
     return CreateFileW(path, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, create,
         FILE_ATTRIBUTE_NORMAL, NULL);
 }
@@ -292,9 +295,8 @@ static inline int nx_os_kind(const wchar_t *path, int64_t *size) {
 static inline bool nx_os_make_dir(const wchar_t *path) { return CreateDirectoryW(path, NULL); }
 static inline bool nx_os_remove_dir(const wchar_t *path) { return RemoveDirectoryW(path); }
 static inline bool nx_os_remove(const wchar_t *path) { return DeleteFileW(path); }
-static inline bool nx_os_rename(const wchar_t *from, const wchar_t *to) {
-    return MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING);
-}
+/* Nunca pone uno encima de otro: lo mira el sistema al hacerlo. */
+static inline bool nx_os_rename(const wchar_t *from, const wchar_t *to) { return MoveFileExW(from, to, 0) != 0; }
 /* Una carpeta que se recorre. La primera entrada llega al abrirla. */
 typedef struct { HANDLE h; WIN32_FIND_DATAW data; bool first; } NxDir;
 static inline NxDir *nx_os_dir(wchar_t *path) {
@@ -425,7 +427,7 @@ static inline char *nx_os_path(const char *p, int64_t n) {
     return out;
 }
 static inline NxHandle nx_os_open(const char *path, int64_t mode) {
-    int flags = mode == 0 ? O_RDONLY : O_WRONLY | O_CREAT | (mode == 1 ? O_TRUNC : O_APPEND);
+    int flags = mode == 0 ? O_RDONLY : O_WRONLY | O_CREAT | (mode == 1 ? O_TRUNC : mode == 2 ? O_APPEND : O_EXCL);
     int h;
     do h = open(path, flags | O_CLOEXEC, 0666); while (h < 0 && errno == EINTR);
     return h;
@@ -452,7 +454,31 @@ static inline int nx_os_kind(const char *path, int64_t *size) {
 static inline bool nx_os_make_dir(const char *path) { return mkdir(path, 0777) == 0; }
 static inline bool nx_os_remove_dir(const char *path) { return rmdir(path) == 0; }
 static inline bool nx_os_remove(const char *path) { return unlink(path) == 0; }
-static inline bool nx_os_rename(const char *from, const char *to) { return rename(from, to) == 0; }
+/* Nunca pone uno encima de otro: lo mira el sistema al hacerlo. Hay discos, sobre todo de red, que no saben: ahí un archivo se enlaza con el
+   nombre nuevo, que tampoco pisa nada, y luego se quita el viejo. Solo si tampoco tienen enlaces queda mirar antes, y si no se puede mirar, falla. */
+static inline bool nx_os_rename(const char *from, const char *to) {
+#if defined(__APPLE__)
+    if (renamex_np(from, to, RENAME_EXCL) == 0) return true;
+    if (errno != ENOTSUP && errno != EINVAL) return false;
+#elif defined(SYS_renameat2)
+    if (syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, 1 /* RENAME_NOREPLACE */) == 0) return true;
+    if (errno != ENOSYS && errno != EINVAL) return false;
+#endif
+    struct stat data;
+    if (lstat(to, &data) == 0) { errno = EEXIST; return false; }
+    if (errno != ENOENT || lstat(from, &data) != 0) return false;
+    if (!S_ISDIR(data.st_mode)) {
+        if (linkat(AT_FDCWD, from, AT_FDCWD, to, 0) == 0) {
+            if (unlink(from) == 0) return true;
+            int why = errno;
+            unlink(to);
+            errno = why;
+            return false;
+        }
+        if (errno != EPERM && errno != ENOTSUP && errno != EOPNOTSUPP && errno != ENOSYS && errno != EMLINK) return false;
+    }
+    return rename(from, to) == 0;
+}
 typedef DIR NxDir;
 static inline NxDir *nx_os_dir(char *path) { return opendir(path); }
 static inline int64_t nx_os_entry(NxDir *d, nx_u8s *out) {
@@ -721,7 +747,7 @@ static inline void nx_drop_RawFile(nx_res r) {
     nx_untrack(r.id, nx_drop_RawFile);
     nx_os_close((NxHandle)(intptr_t)(r.id - 1));
 }
-/* `mode`: 0 leer, 1 escribir desde el principio, 2 añadir. */
+/* `mode`: 0 leer, 1 escribir desde el principio, 2 añadir, 3 escribir uno que no existía. */
 static inline nx_res nx_file_open(const nx_u8s *s, int64_t mode, int64_t *code) {
     nx_res r = {0};
     NxPathChar *path = nx_path(s);
