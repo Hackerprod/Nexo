@@ -78,10 +78,35 @@ pasan con cada generador (`NEXO_PRUEBA` y una opción), y se comparan tres resul
    enlazador para construir. En Linux, hablar directamente con el núcleo, como pide R40, es de la B7: los programas con HTTPS o con librerías de C
    seguirán necesitando la del sistema, porque el cifrado es suyo.
 3. **El C no sale hasta que producción sea igual de rápida.** Son dos hitos distintos: no pedir un compilador de C para desarrollar (B3 a B5) y no tenerlo (B7).
+4. **Se sigue con la B6, y producción va por C mientras tanto.** Al cerrar la B5 la mediana es 1,60, por encima de la puerta de la sección 7, pero es la de un generador que
+   aún no optimiza nada, así que no contesta a la pregunta. Dejar C de forma indefinida, no: es deuda temporal (acuerdos, §9.1 y §9.2). Encaja con D17: R38 deja el
+   optimizador de siempre como opción mientras falte rendimiento, y R34 solo pedía que el primer generador no optimizara.
+
+### Cómo se hace la B6
+
+Los mismos programas con clang a menos nivel dicen de dónde sale la diferencia: `-O1` conserva casi todo lo que gana `-O3`, y los vectores pesan en tres o cuatro. Lo que falta
+es lo clásico. Son cuatro piezas, de una en una, como pasos de IR a IR siempre que se pueda:
+
+| Pieza | Qué hace |
+|---|---|
+| **1. Elegir sin saltar** | `if` que solo escoge entre dos valores ya hechos, sin un salto que el procesador no puede adivinar |
+| **2. Pegar funciones** | Más de las que se pegan hoy, y no solo las de la biblioteca |
+| **3. Campos en registros** | Un struct que nadie mira entero son sus campos, cada uno por su cuenta |
+| **4. No repetir** | Cuentas, longitudes y comprobaciones que ya están hechas, y las que se pueden hacer una vez antes de un bucle |
+
+Condiciones:
+
+- **Cada pieza se mide** al ejecutar y al construir, y se compara en tres motores: `nexo run`, C y propio. Lleva además su par de programas que falla si el paso se equivoca (R38).
+- **`nexo run` ejecuta también lo optimizado, y se compara con lo de sin optimizar.** Si solo se mirara lo optimizado, un fallo del paso saldría igual en los dos lados.
+- **Una comprobación solo se quita si está demostrado que se cumple.** Nada pensado para un programa concreto.
+- **La recarga en caliente sigue de serie**, también con funciones pegadas dentro de otras, y se prueba aparte.
+- **`--debug` no puede acabar tardando más en construir que por C.**
+- **Tras las cuatro se vuelve a medir**, en calma y con los mismos quince programas sin tocar. Por encima de 1,5, se para y se decide con el desglose por programa y lo que
+  costaría lo siguiente. Por debajo, se sigue hacia la barra de la sección 4, que no baja.
 
 ## 7. Riesgos, y dónde pararía
 
-- **La velocidad de producción (B6)** es lo más difícil: lo que hay enfrente es LLVM. Si tras la B5 la mediana sigue a más de 1,5 veces, se para y se decide si
-  producción se queda con C como opción.
+- **La velocidad de producción (B6)** es lo más difícil: lo que hay enfrente es LLVM. Si tras las cuatro piezas de la B6 la mediana sigue a más de 1,5 veces, se para y
+  se decide.
 - **Los tres resultados pueden diferir en decimales**: se comparan los bits, sin tolerancia.
 - **macOS firma**: un ejecutable sin firma no arranca en arm64. La firma local es un hash por página, y se escribe aquí.
