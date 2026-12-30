@@ -1,0 +1,408 @@
+// Instrucciones de x86-64 en bytes. Los registros van por su número: 0 a 15, en el orden de la máquina (rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8…).
+use std.math;
+
+pub const Rax: I64 = comptime 0;
+pub const Rcx: I64 = comptime 1;
+pub const Rdx: I64 = comptime 2;
+pub const Rbx: I64 = comptime 3;
+pub const Rsp: I64 = comptime 4;
+pub const Rbp: I64 = comptime 5;
+pub const Rsi: I64 = comptime 6;
+pub const Rdi: I64 = comptime 7;
+
+// Un sitio de la memoria: base + índice * escala + más allá. Sin índice, -1. Con `Symbol`, desde donde esté ese símbolo, y no hay base.
+pub struct Mem {
+    pub Base: I64;
+    pub Index: I64;
+    pub Scale: I64;
+    pub Disp: I64;
+    pub Symbol: I64;
+}
+
+pub fn Near(base: view I64, disp: view I64) -> Mem with no_io {
+    return Mem(base, -1, 1, disp, -1);
+}
+
+pub enum Rm {
+    Reg(I64),
+    At(Mem)
+}
+
+// Una dirección que se sabe al enlazar: dónde va, cuál de `Symbols`, y cuánto más allá. `Kind`: 2, desde aquí (PC32); 4, llamada (PLT32); 1, entera
+// (64).
+pub struct Reloc {
+    pub At: I64;
+    pub Symbol: I64;
+    pub Kind: I64;
+    pub More: I64;
+}
+
+struct Jump {
+    at: I64;
+    label: I64;
+}
+
+// Condiciones, como las numera la máquina.
+pub const Over: I64 = comptime 0;
+pub const Below: I64 = comptime 2;
+pub const NotBelow: I64 = comptime 3;
+pub const Same: I64 = comptime 4;
+pub const NotSame: I64 = comptime 5;
+pub const NotAbove: I64 = comptime 6;
+pub const Above: I64 = comptime 7;
+pub const Odd: I64 = comptime 10;
+pub const Even: I64 = comptime 11;
+pub const Less: I64 = comptime 12;
+pub const NotLess: I64 = comptime 13;
+pub const NotMore: I64 = comptime 14;
+pub const More: I64 = comptime 15;
+
+// Cuentas de dos, por su número en la forma con constante.
+pub const Add: I64 = comptime 0;
+pub const Or: I64 = comptime 1;
+pub const And: I64 = comptime 4;
+pub const Sub: I64 = comptime 5;
+pub const Xor: I64 = comptime 6;
+pub const Cmp: I64 = comptime 7;
+
+pub struct Asm {
+    pub Code: List<U8>;
+    pub Relocs: List<Reloc>;
+    labels: List<I64>;
+    jumps: List<Jump>;
+}
+
+pub fn New() -> Asm with no_io {
+    return Asm([], [], [], []);
+}
+
+pub fn Fits8(n: view I64) -> Bool with no_io {
+    return n >= -128 and n <= 127;
+}
+
+pub fn Fits32(n: view I64) -> Bool with no_io {
+    return n >= -2147483648 and n <= 2147483647;
+}
+
+extend Asm {
+    fn B(self: edit, n: view I64) {
+        edit self.Code.Push(n.WrappingU8());
+    }
+    fn D(self: edit, n: view I64) {
+        let u = n.WrappingU32();
+        for i in 0..<4 {
+            edit self.Code.Push(u.ShiftRight(i * 8).WrappingU8());
+        }
+    }
+    fn Q(self: edit, n: view I64) {
+        let u = n.WrappingU64();
+        for i in 0..<8 {
+            edit self.Code.Push(u.ShiftRight(i * 8).WrappingU8());
+        }
+    }
+    pub fn Label(self: edit) -> I64 with no_io {
+        edit self.labels.Push(-1);
+        return self.labels.Len() - 1;
+    }
+    pub fn Here(self: edit, l: view I64) with no_io {
+        self.labels[l] = self.Code.Len();
+    }
+    // Pone los saltos, cuando ya se sabe dónde está todo.
+    pub fn Close(self: edit) with no_io {
+        for j in self.jumps {
+            let n = (self.labels[j.label] - j.at - 4).WrappingU32();
+            for i in 0..<4 {
+                self.Code[j.at + i] = n.ShiftRight(i * 8).WrappingU8();
+            }
+        }
+        self.jumps = [];
+        self.labels = [];
+    }
+    // Una instrucción con un registro y un registro o memoria. `prefix`: 0, o el byte que va delante; `op`: uno o dos bytes (los de dos empiezan por 0F).
+    // `size`: 1, 2, 4 u 8 bytes. `low`: alguno de los registros es de un byte.
+    pub fn Do(self: edit, prefix: view I64, op: view I64, size: view I64, reg: view I64, rm: view Rm, after: view I64 = 0, low: view Bool = false) with no_io {
+        if size == 2 {
+            edit self.B(102);
+        }
+        if prefix != 0 {
+            edit self.B(prefix);
+        }
+        var rex = if size == 8 then 72 else 0;
+        if reg >= 8 {
+            rex = I64(U64(rex).BitOr(68));
+        }
+        match rm {
+            Rm.Reg(r) => {
+                if r >= 8 {
+                    rex = I64(U64(rex).BitOr(65));
+                }
+                if low and (reg >= 4 or r >= 4) and rex == 0 {
+                    rex = 64;
+                }
+            },
+            Rm.At(m) => {
+                if m.Base >= 8 {
+                    rex = I64(U64(rex).BitOr(65));
+                }
+                if m.Index >= 8 {
+                    rex = I64(U64(rex).BitOr(66));
+                }
+                if low and reg >= 4 and rex == 0 {
+                    rex = 64;
+                }
+            }
+        }
+        if rex != 0 {
+            edit self.B(rex);
+        }
+        if op >= 256 {
+            edit self.B(15);
+            edit self.B(op - 3840);
+        } else {
+            edit self.B(op);
+        }
+        let g = reg % 8 * 8;
+        match rm {
+            Rm.Reg(r) => {
+                edit self.B(192 + g + r % 8);
+            },
+            Rm.At(m) => {
+                if m.Symbol >= 0 {
+                    edit self.B(g + 5);
+                    edit self.Relocs.Push(Reloc(self.Code.Len(), m.Symbol, 2, m.Disp - 4 - after));
+                    edit self.D(0);
+                    return;
+                }
+                let b = m.Base % 8;
+                let mode = if m.Disp == 0 and b != 5 then 0 else if Fits8(m.Disp) then 64 else 128;
+                if m.Index >= 0 or b == 4 {
+                    edit self.B(mode + g + 4);
+                    let s = if m.Scale == 1 then 0 else if m.Scale == 2 then 64 else if m.Scale == 4 then 128 else 192;
+                    edit self.B(s + (if m.Index >= 0 then m.Index % 8 else 4) * 8 + b);
+                } else {
+                    edit self.B(mode + g + b);
+                }
+                if mode == 64 {
+                    edit self.B(m.Disp);
+                } else if mode == 128 {
+                    edit self.D(m.Disp);
+                }
+            }
+        }
+    }
+    // Entre registros, 32 bits si no hace falta más: es más corto y deja a cero lo de arriba.
+    pub fn Move(self: edit, to: view I64, source: view I64) with no_io {
+        if to != source {
+            edit self.Do(0, 137, 8, source, Rm.Reg(to));
+        }
+    }
+    pub fn Set(self: edit, to: view I64, n: view I64) with no_io {
+        if n == 0 {
+            edit self.Do(0, 49, 4, to, Rm.Reg(to));
+        } else if n > 0 and n <= 4294967295 {
+            if to >= 8 {
+                edit self.B(65);
+            }
+            edit self.B(184 + to % 8);
+            edit self.D(n);
+        } else if Fits32(n) {
+            edit self.Do(0, 199, 8, 0, Rm.Reg(to), 4);
+            edit self.D(n);
+        } else {
+            edit self.B(72 + (if to >= 8 then 1 else 0));
+            edit self.B(184 + to % 8);
+            edit self.Q(n);
+        }
+    }
+    // Lee un entero de ese tamaño y lo deja en todo el registro.
+    pub fn Load(self: edit, to: view I64, size: view I64, signed: view Bool, m: view Mem) with no_io {
+        if size == 8 {
+            edit self.Do(0, 139, 8, to, Rm.At(m));
+        } else if size == 4 {
+            edit self.Do(0, if signed then 99 else 139, if signed then 8 else 4, to, Rm.At(m));
+        } else {
+            let op = (if size == 1 then 4022 else 4023) + (if signed then 8 else 0);
+            edit self.Do(0, op, if signed then 8 else 4, to, Rm.At(m));
+        }
+    }
+    // Un registro que ya tiene un entero de ese tamaño, a todo el registro.
+    pub fn Widen(self: edit, to: view I64, size: view I64, signed: view Bool, source: view I64) with no_io {
+        if size == 8 {
+            edit self.Move(to, source);
+        } else if size == 4 {
+            edit self.Do(0, if signed then 99 else 139, if signed then 8 else 4, to, Rm.Reg(source));
+        } else {
+            let op = (if size == 1 then 4022 else 4023) + (if signed then 8 else 0);
+            edit self.Do(0, op, if signed then 8 else 4, to, Rm.Reg(source), 0, true);
+        }
+    }
+    pub fn Store(self: edit, size: view I64, m: view Mem, source: view I64) with no_io {
+        edit self.Do(0, if size == 1 then 136 else 137, size, source, Rm.At(m), 0, size == 1);
+    }
+    pub fn StoreK(self: edit, size: view I64, m: view Mem, n: view I64) with no_io {
+        edit self.Do(0, if size == 1 then 198 else 199, size, 0, Rm.At(m), if size == 8 then 4 else size);
+        edit self.Tail(size, n);
+    }
+    fn Tail(self: edit, size: view I64, n: view I64) {
+        if size == 1 {
+            edit self.B(n);
+        } else if size == 2 {
+            edit self.B(n);
+            edit self.B(n.WrappingU32().ShiftRight(8).WrappingI64());
+        } else {
+            edit self.D(n);
+        }
+    }
+    pub fn Lea(self: edit, to: view I64, m: view Mem) with no_io {
+        if m.Symbol < 0 and m.Index < 0 and m.Disp == 0 {
+            edit self.Move(to, m.Base);
+        } else {
+            edit self.Do(0, 141, 8, to, Rm.At(m));
+        }
+    }
+    // `a op= b`.
+    pub fn Alu(self: edit, op: view I64, size: view I64, a: view I64, b: view Rm) with no_io {
+        edit self.Do(0, op * 8 + (if size == 1 then 2 else 3), size, a, b, 0, size == 1);
+    }
+    pub fn AluK(self: edit, op: view I64, size: view I64, a: view Rm, n: view I64) with no_io {
+        if size == 1 {
+            edit self.Do(0, 128, 1, op, a, 1, true);
+            edit self.B(n);
+        } else if Fits8(n) {
+            edit self.Do(0, 131, size, op, a, 1);
+            edit self.B(n);
+        } else {
+            edit self.Do(0, 129, size, op, a, if size == 2 then 2 else 4);
+            edit self.Tail(size, n);
+        }
+    }
+    pub fn Mul(self: edit, size: view I64, a: view I64, b: view Rm) with no_io {
+        edit self.Do(0, 4015, size, a, b);
+    }
+    pub fn MulK(self: edit, size: view I64, a: view I64, b: view Rm, n: view I64) with no_io {
+        if Fits8(n) {
+            edit self.Do(0, 107, size, a, b, 1);
+            edit self.B(n);
+        } else {
+            edit self.Do(0, 105, size, a, b, 4);
+            edit self.D(n);
+        }
+    }
+    // De F7: 2 niega, 3 cambia el signo, 4 multiplica, 5 con signo, 6 divide, 7 con signo.
+    pub fn One(self: edit, kind: view I64, size: view I64, a: view Rm) with no_io {
+        edit self.Do(0, if size == 1 then 246 else 247, size, kind, a, 0, size == 1);
+    }
+    // 4 a la izquierda, 5 a la derecha, 7 con signo. Con el número en cl si `n` < 0.
+    pub fn Shift(self: edit, kind: view I64, size: view I64, a: view I64, n: view I64) with no_io {
+        if n < 0 {
+            edit self.Do(0, 211, size, kind, Rm.Reg(a));
+        } else {
+            edit self.Do(0, 193, size, kind, Rm.Reg(a), 1);
+            edit self.B(n);
+        }
+    }
+    // Extiende el signo de rax a rdx.
+    pub fn Spread(self: edit, size: view I64) with no_io {
+        if size == 8 {
+            edit self.B(72);
+        }
+        edit self.B(153);
+    }
+    pub fn Test(self: edit, size: view I64, a: view I64, b: view I64) with no_io {
+        edit self.Do(0, if size == 1 then 132 else 133, size, b, Rm.Reg(a), 0, size == 1);
+    }
+    pub fn SetIf(self: edit, how: view I64, a: view I64) with no_io {
+        edit self.Do(0, 3984 + how, 1, 0, Rm.Reg(a), 0, true);
+        edit self.Do(0, 4022, 4, a, Rm.Reg(a), 0, true);
+    }
+    pub fn MoveIf(self: edit, how: view I64, to: view I64, source: view I64) with no_io {
+        edit self.Do(0, 3904 + how, 8, to, Rm.Reg(source));
+    }
+    pub fn JumpIf(self: edit, how: view I64, label: view I64) with no_io {
+        edit self.B(15);
+        edit self.B(128 + how);
+        edit self.jumps.Push(Jump(self.Code.Len(), label));
+        edit self.D(0);
+    }
+    pub fn Jump(self: edit, label: view I64) with no_io {
+        edit self.B(233);
+        edit self.jumps.Push(Jump(self.Code.Len(), label));
+        edit self.D(0);
+    }
+    pub fn Call(self: edit, symbol: view I64) with no_io {
+        edit self.B(232);
+        edit self.Relocs.Push(Reloc(self.Code.Len(), symbol, 4, -4));
+        edit self.D(0);
+    }
+    pub fn Push(self: edit, r: view I64) with no_io {
+        if r >= 8 {
+            edit self.B(65);
+        }
+        edit self.B(80 + r % 8);
+    }
+    pub fn Pop(self: edit, r: view I64) with no_io {
+        if r >= 8 {
+            edit self.B(65);
+        }
+        edit self.B(88 + r % 8);
+    }
+    // Deshace `push rbp` y `mov rbp, rsp`.
+    pub fn Leave(self: edit) with no_io {
+        edit self.B(201);
+    }
+    // A cero, sin tocar los avisos de la última comparación.
+    pub fn Set0(self: edit, r: view I64) with no_io {
+        if r >= 8 {
+            edit self.B(65);
+        }
+        edit self.B(184 + r % 8);
+        edit self.D(0);
+    }
+    pub fn Ret(self: edit) with no_io {
+        edit self.B(195);
+    }
+    pub fn Never(self: edit) with no_io {
+        edit self.B(15);
+        edit self.B(11);
+    }
+    // ---- Decimales ----
+    pub fn LoadF(self: edit, to: view I64, wide: view Bool, m: view Mem) with no_io {
+        edit self.Do(if wide then 242 else 243, 3856, 4, to, Rm.At(m));
+    }
+    pub fn StoreF(self: edit, wide: view Bool, m: view Mem, source: view I64) with no_io {
+        edit self.Do(if wide then 242 else 243, 3857, 4, source, Rm.At(m));
+    }
+    pub fn MoveF(self: edit, to: view I64, source: view I64) with no_io {
+        if to != source {
+            edit self.Do(102, 3880, 4, to, Rm.Reg(source));
+        }
+    }
+    // 88 suma, 89 multiplica, 92 resta, 94 divide, 81 raíz.
+    pub fn AluF(self: edit, op: view I64, wide: view Bool, a: view I64, b: view Rm) with no_io {
+        edit self.Do(if wide then 242 else 243, 3840 + op, 4, a, b);
+    }
+    pub fn CmpF(self: edit, wide: view Bool, a: view I64, b: view Rm) with no_io {
+        edit self.Do(if wide then 102 else 0, 3886, 4, a, b);
+    }
+    // Los bits de un registro de los otros, y al revés.
+    pub fn BitsToF(self: edit, wide: view Bool, to: view I64, source: view I64) with no_io {
+        edit self.Do(102, 3950, if wide then 8 else 4, to, Rm.Reg(source));
+    }
+    pub fn FToBits(self: edit, wide: view Bool, to: view I64, source: view I64) with no_io {
+        edit self.Do(102, 3966, if wide then 8 else 4, source, Rm.Reg(to));
+    }
+    pub fn IntToF(self: edit, wide: view Bool, to: view I64, source: view I64) with no_io {
+        edit self.Do(if wide then 242 else 243, 3882, 8, to, Rm.Reg(source));
+    }
+    pub fn Resize(self: edit, wide: view Bool, to: view I64, source: view I64) with no_io {
+        // De F32 a F64 con `wide`, y al revés.
+        edit self.Do(if wide then 243 else 242, 3930, 4, to, Rm.Reg(source));
+    }
+    // Deja a cero sin mirar lo que hubiera.
+    pub fn ZeroF(self: edit, to: view I64) with no_io {
+        edit self.Do(0, 3927, 4, to, Rm.Reg(to));
+    }
+    pub fn XorF(self: edit, a: view I64, b: view I64) with no_io {
+        edit self.Do(102, 3927, 4, a, Rm.Reg(b));
+    }
+}

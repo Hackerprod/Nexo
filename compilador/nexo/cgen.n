@@ -135,6 +135,8 @@ pub struct Gen {
     // A qué locales puede apuntar cada uno, en bits, y de qué función es eso.
     pub Roots: List<List<U64>>;
     pub RootsOf: I64;
+    // Las que ya están en código máquina.
+    pub Made: List<Bool>;
 }
 
 // Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos; si mira dónde están sus textos, para apuntarlo; y si es el intérprete,
@@ -189,8 +191,25 @@ pub fn GenerateHot(p: view Program, core: view String, rest: view String, runtim
     return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))), [], true, None, quick, []);
 }
 
+// Lo que falta de un programa cuando algunas de sus funciones ya están en código máquina (`own/gen.n`), que encuentra lo de aquí por `asked`.
+pub fn GenerateRest(p: view Program, core: view String, rest: view String, site: view Gen, asked: view List<String>) -> String with no_io {
+    var g = site;
+    let funcs = edit g.Functions(p);
+    let entry = edit g.Entry(p, p.Main);
+    let q = edit g.Finish(p, funcs, entry);
+    var tail = "static const nx_str nxo_empty={{\"\",0,0}};\n";
+    for i in 0..<asked.Len() {
+        edit tail.Append("void* const nxo_{i}=(void*)({asked[i]});\n");
+    }
+    return "{Joined(p, core, rest, "", "", None, true, None, q, g.Made)}{tail}";
+}
+
 fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, online: view Bool, module: view Option<Module>, quick: view Bool, marks: view List<List<I64>>) -> String {
     let q = Pieced(p, quick, plan, entries, module, marks);
+    return Joined(p, core, rest, runtime, id, plan, online, module, q, []);
+}
+
+fn Joined(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>, online: view Bool, module: view Option<Module>, q: view Pieces, made: view List<Bool>) -> String {
     // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
     var out = "#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n";
     if plan.IsSome() {
@@ -224,7 +243,7 @@ fn Write(p: view Program, core: view String, rest: view String, runtime: view St
     var words: List<String> = [];
     // Las funciones del programa van primero, en su orden.
     for i in 0..<q.Funcs.Len() {
-        edit words.Push(if i < p.Funcs.Len() and Small(i, p.Funcs[i]) then "static inline " else "static ");
+        edit words.Push(if not made.IsEmpty() then "" else if i < p.Funcs.Len() and Small(i, p.Funcs[i]) then "static inline " else "static ");
     }
     for f in q.Helpers {
         edit out.Append("static {f.Signature};\n");
@@ -245,6 +264,9 @@ fn Write(p: view Program, core: view String, rest: view String, runtime: view St
         edit out.Append(f.Body);
     }
     for i in 0..<q.Funcs.Len() {
+        if i < made.Len() and made[i] {
+            continue;
+        }
         edit out.Append(words[i]);
         edit out.Append(q.Funcs[i].Signature);
         edit out.Append(q.Funcs[i].Body);
@@ -323,7 +345,7 @@ extend Gen {
         var funcs: List<Function> = [];
         for f in 0..<p.Funcs.Len() {
             let sign = self.Signature(p, f);
-            edit funcs.Push(Function(self.Funcs[f], sign, edit self.Function(p, f)));
+            edit funcs.Push(Function(self.Funcs[f], sign, if not self.Made.IsEmpty() and self.Made[f] then "" else edit self.Function(p, f)));
         }
         for f in 0..<p.Funcs.Len() {
             if p.Funcs[f].Result >= 0 {
@@ -487,10 +509,10 @@ pub fn New(p: view Program, quick: view Bool) -> Gen with no_io {
         edit funcs.Push("f{i}_{if name.ByteLen() > 48 then (name.SliceBytes(0, 48)).Or("") else name}");
         edit inner.Push(not p.Funcs[i].Locs.IsEmpty() and InLibrary(p, p.Funcs[i].Locs[0]));
     }
-    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], [], [], quick, [], [], [], [], fast.NoCopy(), [], None, NewMap(), [], [], -1);
+    return Gen(move names, move drops, move funcs, move inner, firsts, move wanted, [], NewMap(), [], NewMap(), NewMap(), move lines, "nx_caller", "", 0, false, [], [], [], [], [], quick, [], [], [], [], fast.NoCopy(), [], None, NewMap(), [], [], -1, []);
 }
 
-fn InLibrary(p: view Program, l: view Loc) -> Bool {
+pub fn InLibrary(p: view Program, l: view Loc) -> Bool with no_alloc, no_io {
     let f = I64(l.File);
     return f < p.Files.Len() and p.Files[f].Library;
 }
@@ -745,9 +767,12 @@ extend Gen {
         if InLibrary(p, l) {
             return self.From;
         }
+        return if I64(l.File) >= p.Files.Len() then "0" else "UINT64_C({self.Where(p, l)})";
+    }
+    pub fn Where(self: view, p: view Program, l: view Loc) -> U64 with no_io {
         let file = I64(l.File);
         if file >= p.Files.Len() {
-            return "0";
+            return 0;
         }
         let n = p.Files[file].Text.ByteLen();
         let start = if I64(l.Start) < n then I64(l.Start) else n;
@@ -768,7 +793,7 @@ extend Gen {
                 column += 1;
             }
         }
-        return "UINT64_C({U64(file) * 281474976710656 + U64((low + 1) % 268435456) * 1048576 + U64(if column < 1048575 then column else 1048575)})";
+        return U64(file) * 281474976710656 + U64((low + 1) % 268435456) * 1048576 + U64(if column < 1048575 then column else 1048575);
     }
     pub fn Text(self: edit, s: view String) -> String with no_io {
         if s.IsEmpty() {

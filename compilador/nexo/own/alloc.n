@@ -1,0 +1,256 @@
+// En qué registro va cada local: vida de cada uno y reparto por recorrido lineal.
+use package.ir.{Func, Inst, Use};
+use std.math;
+
+// Desde dónde hasta dónde hace falta, contando dos por instrucción: la 5 lee en 10 y escribe en 11. `Calls`: hay una llamada en medio, que solo respeta algunos registros.
+pub struct Life {
+    pub From: I64;
+    pub To: I64;
+    pub Calls: Bool;
+}
+
+struct Block {
+    from: I64;
+    to: I64;
+    next: List<I64>;
+}
+
+const bits: I64 = comptime 64;
+
+fn Has(s: view List<U64>, at: view I64) -> Bool {
+    return s[at / bits].ShiftRight(at % bits).BitAnd(1) == 1;
+}
+
+fn Put(s: edit List<U64>, at: view I64) {
+    s[at / bits] = s[at / bits].BitOr(U64(1).ShiftLeft(at % bits));
+}
+
+fn Blocks(code: view List<Inst>, live: view List<Bool>) -> List<Block> {
+    let n = code.Len();
+    var starts: List<Bool> = [];
+    for _ in 0..<n + 1 {
+        edit starts.Push(false);
+    }
+    starts[0] = true;
+    for i in 0..<n {
+        if not live[i] {
+            continue;
+        }
+        match code[i] {
+            Inst.Jump(t) => {
+                starts[t] = true;
+                starts[i + 1] = true;
+            },
+            Inst.Br(_, a, b) => {
+                starts[a] = true;
+                starts[b] = true;
+                starts[i + 1] = true;
+            },
+            Inst.Ret(_) or Inst.Fault(_) => {
+                starts[i + 1] = true;
+            },
+            _ => {}
+        }
+    }
+    var out: List<Block> = [];
+    var of: List<I64> = [];
+    for i in 0..<n {
+        if starts[i] {
+            edit out.Push(Block(i, i, []));
+        }
+        edit of.Push(out.Len() - 1);
+        out[out.Len() - 1].to = i;
+    }
+    for b in 0..<out.Len() {
+        let last = out[b].to;
+        out[b].next = match code[last] {
+            Inst.Jump(t) => {
+                value: [of[t]];
+            },
+            Inst.Br(_, x, y) => {
+                value: [of[x], of[y]];
+            },
+            Inst.Ret(_) or Inst.Fault(_) => {
+                value: [];
+            },
+            _ => {
+                value: if last + 1 < n then [of[last + 1]] else [];
+            }
+        };
+    }
+    return out;
+}
+
+// `wanted`: de qué locales interesa. `calls`: dónde hay llamadas.
+pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<Bool>) -> List<Life> with no_io {
+    let n = f.Code.Len();
+    let count = f.Locals.Len();
+    let width = count / bits + 1;
+    let blocks = Blocks(f.Code, live);
+    var use_: List<List<U64>> = [];
+    var def: List<List<U64>> = [];
+    var in_: List<List<U64>> = [];
+    var empty: List<U64> = [];
+    for _ in 0..<width {
+        edit empty.Push(0);
+    }
+    var places: List<Use> = [];
+    var out: List<Life> = [];
+    for _ in 0..<count {
+        edit out.Push(Life(n * 2 + 2, -1, false));
+    }
+    for b in blocks {
+        var u = empty;
+        var d = empty;
+        for i in b.from..<b.to + 1 {
+            if not live[i] {
+                continue;
+            }
+            f.Code[i].Places(edit places);
+            match f.Code[i] {
+                Inst.Drop(q) => {
+                    edit places.Push(Use(q, false));
+                },
+                _ => {}
+            }
+            let dst = f.Code[i].Dst();
+            for x in places {
+                let l = x.At.Base;
+                // Escribir entero un local no lo lee.
+                if wanted[l] and not (x.Write and x.At.Proj.IsEmpty() and not f.Locals[l].IsRef) {
+                    if not Has(d, l) {
+                        Put(edit u, l);
+                    }
+                    Wider(edit out[l], i * 2);
+                }
+            }
+            if dst >= 0 and wanted[dst] {
+                Put(edit d, dst);
+                Wider(edit out[dst], i * 2 + 1);
+            }
+        }
+        edit use_.Push(u);
+        edit in_.Push(move u);
+        edit def.Push(move d);
+    }
+    var again = true;
+    while again {
+        again = false;
+        var b = blocks.Len() - 1;
+        while b >= 0 {
+            for w in 0..<width {
+                var o = U64(0);
+                for s in blocks[b].next {
+                    o = o.BitOr(in_[s][w]);
+                }
+                let now = use_[b][w].BitOr(o.BitAnd(def[b][w].BitNot()));
+                if now != in_[b][w] {
+                    in_[b][w] = now;
+                    again = true;
+                }
+            }
+            b -= 1;
+        }
+    }
+    for b in 0..<blocks.Len() {
+        for w in 0..<width {
+            var o = U64(0);
+            for s in blocks[b].next {
+                o = o.BitOr(in_[s][w]);
+            }
+            Mark(in_[b][w], w, edit out, blocks[b].from * 2);
+            Mark(o, w, edit out, blocks[b].to * 2 + 2);
+        }
+    }
+    for l in 0..<f.Params {
+        if out[l].To >= 0 {
+            out[l].From = -1;
+        }
+    }
+    // Cuántas llamadas hay hasta cada sitio.
+    var before = [0];
+    for i in 0..<n {
+        edit before.Push(before[i] + (if calls[i] then 1 else 0));
+    }
+    for l in 0..<count {
+        if out[l].To >= 0 {
+            let first = (out[l].From + 1) / 2;
+            let last = (out[l].To + 1) / 2;
+            out[l].Calls = last > first and before[if last < n then last else n] > before[first];
+        }
+    }
+    return out;
+}
+
+fn Mark(set: view U64, w: view I64, out: edit List<Life>, at: view I64) {
+    var s = set;
+    while s != 0 {
+        let k = math.TrailingZeros(s);
+        Wider(edit out[w * bits + k], at);
+        s = s.BitAnd(s - 1);
+    }
+}
+
+fn Wider(x: edit Life, i: view I64) {
+    if i < x.From {
+        x.From = i;
+    }
+    if i > x.To {
+        x.To = i;
+    }
+}
+
+// De cada local, su registro, o -1. `floats`: cuáles van en los de decimales. `free`: los que se pueden usar; `kept`: los que respeta una llamada.
+pub fn Give(lives: view List<Life>, floats: view List<Bool>, weight: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> List<I64> with no_io {
+    var out: List<I64> = [];
+    var order: List<I64> = [];
+    for l in 0..<lives.Len() {
+        edit out.Push(-1);
+        if lives[l].To >= 0 {
+            edit order.Push(l);
+        }
+    }
+    edit order.SortBy(fn(l: view I64) -> I64 {
+        return lives[l].From * 1048576 + l;
+    });
+    // Quién tiene cada registro: los de siempre y, 16 más allá, los de decimales.
+    var owner: List<I64> = [];
+    for _ in 0..<32 {
+        edit owner.Push(-1);
+    }
+    for l in order {
+        for r in 0..<32 {
+            if owner[r] >= 0 and lives[owner[r]].To < lives[l].From {
+                owner[r] = -1;
+            }
+        }
+        let base = if floats[l] then 16 else 0;
+        var worst = -1;
+        for pass in 0..<2 {
+            for r in if floats[l] then others else if pass == 0 and not lives[l].Calls then free else kept {
+                if floats[l] and lives[l].Calls {
+                    break;
+                }
+                if out[l] >= 0 {
+                    break;
+                }
+                if owner[base + r] < 0 {
+                    owner[base + r] = l;
+                    out[l] = r;
+                } else if worst < 0 or weight[owner[base + r]] < weight[owner[base + worst]] {
+                    worst = r;
+                }
+            }
+        }
+        // No quedan: se queda sin él el que menos se usa.
+        if out[l] < 0 and worst >= 0 {
+            let other = owner[base + worst];
+            if weight[other] < weight[l] {
+                out[other] = -1;
+                out[l] = worst;
+                owner[base + worst] = l;
+            }
+        }
+    }
+    return out;
+}

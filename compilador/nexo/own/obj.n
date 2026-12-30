@@ -1,0 +1,109 @@
+// Un archivo objeto ELF de Linux x86-64, para enlazarlo con lo que todavía sale por C.
+use package.own.x64.Out;
+
+fn Put(to: edit List<U8>, n: view I64, size: view I64) {
+    let u = n.WrappingU64();
+    for i in 0..<size {
+        edit to.Push(u.ShiftRight(i * 8).WrappingU8());
+    }
+}
+
+fn Name(to: edit List<U8>, s: view String) -> I64 {
+    let at = to.Len();
+    for i in 0..<s.ByteLen() {
+        edit to.Push(s.ByteAt(i));
+    }
+    edit to.Push(0);
+    return at;
+}
+
+struct Part {
+    name: I64;
+    kind: I64;
+    flags: I64;
+    at: I64;
+    size: I64;
+    link: I64;
+    info: I64;
+    each: I64;
+}
+
+pub fn Write(o: view Out) -> List<U8> with no_io {
+    var names: List<U8> = [0];
+    var symbols: List<U8> = [];
+    for _ in 0..<24 {
+        edit symbols.Push(0);
+    }
+    for i in 0..<o.Names.Len() {
+        let at = if i < o.Starts.Len() then o.Starts[i] else -1;
+        Put(edit symbols, Name(edit names, o.Names[i]), 4);
+        // Global; una función, si está aquí.
+        Put(edit symbols, if at >= 0 then 18 else 16, 1);
+        Put(edit symbols, 0, 1);
+        Put(edit symbols, if at >= 0 then 1 else 0, 2);
+        Put(edit symbols, if at >= 0 then at else 0, 8);
+        Put(edit symbols, 0, 8);
+    }
+    var relocs: List<U8> = [];
+    for r in o.Asm.Relocs {
+        Put(edit relocs, r.At, 8);
+        Put(edit relocs, (r.Symbol + 1) * 4294967296 + r.Kind, 8);
+        Put(edit relocs, r.More, 8);
+    }
+    var titles: List<U8> = [0];
+    var parts = [Part(0, 0, 0, 0, 0, 0, 0, 0)];
+    var out: List<U8> = [];
+    for _ in 0..<64 {
+        edit out.Push(0);
+    }
+    edit parts.Push(Part(Name(edit titles, ".text"), 1, 6, out.Len(), o.Asm.Code.Len(), 0, 0, 0));
+    edit out.Append(o.Asm.Code);
+    for x in [[".rela.text", "4"], [".symtab", "2"], [".strtab", "3"]] {
+        while out.Len() % 8 != 0 {
+            edit out.Push(0);
+        }
+        let k = parts.Len();
+        let b = if k == 2 then relocs else if k == 3 then symbols else names;
+        edit parts.Push(Part(Name(edit titles, x[0]), if k == 2 then 4 else k - 1, 0, out.Len(), b.Len(), if k == 2 then 3 else if k == 3 then 4 else 0, 1, if k == 4 then 0 else 24));
+        edit out.Append(b);
+    }
+    // Sin pila ejecutable.
+    edit parts.Push(Part(Name(edit titles, ".note.GNU-stack"), 1, 0, out.Len(), 0, 0, 0, 0));
+    let last = Name(edit titles, ".shstrtab");
+    edit parts.Push(Part(last, 3, 0, out.Len(), titles.Len(), 0, 0, 0));
+    edit out.Append(titles);
+    while out.Len() % 8 != 0 {
+        edit out.Push(0);
+    }
+    let table = out.Len();
+    for s in parts {
+        Put(edit out, s.name, 4);
+        Put(edit out, s.kind, 4);
+        Put(edit out, s.flags, 8);
+        Put(edit out, 0, 8);
+        Put(edit out, s.at, 8);
+        Put(edit out, s.size, 8);
+        Put(edit out, s.link, 4);
+        Put(edit out, s.info, 4);
+        Put(edit out, if s.kind == 1 then 16 else 8, 8);
+        Put(edit out, s.each, 8);
+    }
+    var head: List<U8> = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    Put(edit head, 1, 2);
+    Put(edit head, 62, 2);
+    Put(edit head, 1, 4);
+    Put(edit head, 0, 8);
+    Put(edit head, 0, 8);
+    Put(edit head, table, 8);
+    Put(edit head, 0, 4);
+    Put(edit head, 64, 2);
+    Put(edit head, 0, 2);
+    Put(edit head, 0, 2);
+    Put(edit head, 64, 2);
+    Put(edit head, parts.Len(), 2);
+    Put(edit head, parts.Len() - 1, 2);
+    for i in 0..<64 {
+        out[i] = head[i];
+    }
+    return out;
+}

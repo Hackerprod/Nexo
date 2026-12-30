@@ -1,0 +1,5 @@
+// El generador de código máquina propio, sin C: de la IR a los bytes de cada procesador.
+pub mod alloc;
+pub mod asm;
+pub mod x64;
+pub mod obj;

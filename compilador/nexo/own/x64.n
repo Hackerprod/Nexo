@@ -1,0 +1,2714 @@
+// De la IR a x86-64 (System V). Cada función se escribe sola; lo que aún no se sabe hacer lo dice `Knows`, y esa sigue por C.
+//
+// Un entero en un registro está siempre extendido a 64 bits según su signo. rax, rcx, rdx, xmm0 y xmm1 son de paso: ningún local vive en ellos.
+use package.cgen;
+use package.ir;
+use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Local, Loc, Opnd, Place, Program, Proj, TyDef, Use, Value};
+use package.own.alloc;
+use package.own.asm;
+use package.own.asm.{Asm, Mem, Near, Rm};
+use std.map;
+use std.math;
+use extension package.cgen.types.Gen;
+use extension package.vm.flat.Program;
+use package.vm.shape;
+use package.vm.shape.Shapes;
+
+const free: List<I64> = comptime [6, 7, 8, 9, 10, 11];
+const kept: List<I64> = comptime [3, 12, 13, 14, 15];
+const others: List<I64> = comptime [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+const passed: List<I64> = comptime [7, 6, 2, 1, 8, 9];
+
+// Dónde vive un local. `Slot`: cuánto más allá de rbp. `Pair`: una vista, en dos registros o sitios.
+@derive(PartialEq)
+enum Home {
+    None,
+    Gpr(I64),
+    Xmm(I64),
+    Slot(I64),
+    Pair(I64, I64)
+}
+
+pub struct Global {
+    pub Name: String;
+    // Dónde empieza en el código, o -1 si es de fuera.
+    pub At: I64;
+    pub Size: I64;
+}
+
+// Lo que falla o casi nunca pasa va al final de la función.
+struct Tail {
+    label: I64;
+    kind: I64;
+    site: Loc;
+    // Según `kind`.
+    a: Opnd;
+    m: Mem;
+    text: String;
+    back: I64;
+    saved: List<Save>;
+}
+
+struct Save {
+    reg: I64;
+    float: Bool;
+    at: I64;
+}
+
+pub struct Out {
+    pub Asm: Asm;
+    // Los símbolos, por su número: las funciones del programa van primero.
+    pub Names: List<String>;
+    // Dónde empieza cada función, o -1 si no está.
+    pub Starts: List<I64>;
+    // Lo que se pide al C, como punteros con nombre.
+    pub Asked: List<String>;
+    pub Skipped: Map<String, I64>;
+    pub Site: cgen.Gen;
+}
+
+struct Gen {
+    a: Asm;
+    names: List<String>;
+    starts: List<I64>;
+    asked: List<String>;
+    ids: Map<String, I64>;
+    shapes: Shapes;
+    made: List<Bool>;
+    site: cgen.Gen;
+    int: I64;
+    // De la función de ahora.
+    f: I64;
+    homes: List<Home>;
+    kinds: List<I64>;
+    frame: I64;
+    out: I64;
+    labels: List<I64>;
+    targets: List<I64>;
+    reads: List<I64>;
+    tails: List<Tail>;
+    pc: I64;
+    hidden: I64;
+    from: I64;
+    saved: List<I64>;
+    // La comparación que espera al salto que viene: 0 a 15, o -1; 16 y 17, iguales y distintos en decimales.
+    fused: I64;
+}
+
+fn KindOf(p: view Program, t: view I64) -> Option<IntKind> {
+    return match p.Types[t] {
+        TyDef.Int(k) => {
+            value: Some(k);
+        },
+        TyDef.Bool or TyDef.Unit => {
+            value: Some(IntKind.U8);
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+fn IsFloat(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.F32 or TyDef.F64 => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsWide(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.F64 => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsScalar(p: view Program, t: view I64) -> Bool {
+    return IsFloat(p, t) or (KindOf(p, t)).IsSome();
+}
+
+fn IsSlice(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Slice(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Las clases de System V de lo que ocupa un valor: de cada ocho bytes, 0 si hay enteros y 1 si solo decimales. Nada: va por memoria.
+fn Classes(p: view Program, t: view I64) -> List<I64> {
+    let s = p.Layout(t).Size;
+    if s > 16 {
+        return [];
+    }
+    var out = if s > 8 then [2, 2] else [2];
+    Class(p, t, 0, edit out);
+    for i in 0..<out.Len() {
+        if out[i] == 2 {
+            out[i] = 1;
+        }
+    }
+    return out;
+}
+
+fn Class(p: view Program, t: view I64, at: view I64, out: edit List<I64>) {
+    match p.Types[t] {
+        TyDef.F32 or TyDef.F64 => {
+            if out[at / 8] == 2 {
+                out[at / 8] = 1;
+            }
+        },
+        TyDef.Struct(_, fields, close) => {
+            if close or fields.IsEmpty() {
+                out[at / 8] = 0;
+            }
+            for i in 0..<fields.Len() {
+                Class(p, fields[i].Type, at + p.Offset(t, i), edit out);
+            }
+        },
+        TyDef.Enum(_, cases, _) => {
+            out[at / 8] = 0;
+            for v in 0..<cases.Len() {
+                for i in 0..<cases[v].Parts.Len() {
+                    Class(p, cases[v].Parts[i], at + p.Inside(t, v, i).Off, edit out);
+                }
+            }
+        },
+        TyDef.Array(e, n) => {
+            let each = p.Layout(e).Size;
+            for i in 0..<I64(n) {
+                Class(p, e, at + i * each, edit out);
+            }
+        },
+        TyDef.Closure(_, caps) => {
+            out[at / 8] = 0;
+            for i in 0..<caps.Len() {
+                let q = p.Part(t, i);
+                if q.Ref {
+                    out[(at + q.Off) / 8] = 0;
+                } else {
+                    Class(p, q.Type, at + q.Off, edit out);
+                }
+            }
+        },
+        _ => {
+            out[at / 8] = 0;
+            if p.Layout(t).Size > 8 {
+                out[at / 8 + 1] = 0;
+            }
+        }
+    }
+}
+
+fn WordOf(v: view Value) -> I64 {
+    return match v {
+        Value.Int(n) => {
+            value: if n.Neg then n.Abs.BitNot().WrappingAdd(1).WrappingI64() else n.Abs.WrappingI64();
+        },
+        Value.Bool(b) => {
+            value: if b then 1 else 0;
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
+
+fn Beyond(m: view Mem, n: view I64) -> Mem {
+    return Mem(m.Base, m.Index, m.Scale, m.Disp + n, m.Symbol);
+}
+
+// Lo que hay que mover a la vez: de dónde (un registro, la memoria, una dirección o un número) y a qué registro.
+enum From {
+    Reg(I64),
+    // Un entero de ese tamaño, con signo o sin él.
+    At(Mem, I64, Bool),
+    AtF(Mem, Bool),
+    Lea(Mem),
+    Num(I64),
+    NumF(F64, Bool)
+}
+
+struct Move {
+    to: I64;
+    from: From;
+}
+
+fn Touches(m: view Mem, r: view I64) -> Bool {
+    return m.Symbol < 0 and (m.Base == r or m.Index == r);
+}
+
+fn Uses(m: view Move, r: view I64, float: view Bool) -> Bool {
+    return match m.from {
+        From.Reg(x) => {
+            value: x == r;
+        },
+        From.At(q, _, _) or From.Lea(q) => {
+            value: Touches(q, r);
+        },
+        From.AtF(q, _) => {
+            value: not float and Touches(q, r);
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Swapped(m: view Mem, r: view I64, to: view I64) -> Mem {
+    return if m.Symbol >= 0 then m else Mem(if m.Base == r then to else m.Base, if m.Index == r then to else m.Index, m.Scale, m.Disp, -1);
+}
+
+pub fn Write(p: view Program) -> Out with unrestricted {
+    let site = cgen.New(p, false);
+    var g = Gen(asm.New(), site.Funcs, [], [], NewMap(), shape.Of(p), [], site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, 0, [], -1);
+    var skipped = NewMap<String, I64>();
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.Int(IntKind.I64) => {
+                g.int = t;
+            },
+            _ => {}
+        }
+    }
+    for f in p.Funcs {
+        let why = Lacks(p, f, g.shapes);
+        edit g.made.Push(why.IsEmpty());
+        if not why.IsEmpty() {
+            edit skipped.Set(why, skipped.GetOr(why, 0) + 1);
+        }
+    }
+    for f in 0..<p.Funcs.Len() {
+        edit g.starts.Push(-1);
+        if g.made[f] {
+            edit g.Func(p, f);
+        }
+    }
+    edit g.a.Close();
+    g.site.Made = g.made;
+    return Out(g.a, g.names, g.starts, g.asked, move skipped, g.site);
+}
+
+// Qué instrucción le falta por saber; vacío, si la sabe entera.
+fn Lacks(p: view Program, f: view Func, shapes: view Shapes) -> String {
+    if f.Item >= 0 or f.Result >= 0 {
+        return "generador o async";
+    }
+    for l in f.Locals {
+        if not l.IsRef and shapes.All[l.Type].Size > 512 {
+            return "valor grande";
+        }
+    }
+    let live = cgen.flow.Live(f.Code);
+    var places: List<Use> = [];
+    for i in 0..<f.Code.Len() {
+        if not live[i] {
+            continue;
+        }
+        f.Code[i].Places(edit places);
+        for u in places {
+            var t = f.Locals[u.At.Base].Type;
+            for x in u.At.Proj {
+                match p.Types[t] {
+                    TyDef.Gen(_, _) or TyDef.Raw(_) => {
+                        return "lugar de otra clase";
+                    },
+                    _ => {}
+                }
+                t = Under(p, t, x);
+            }
+        }
+        let why = match f.Code[i] {
+            Inst.Const(_, _) or Inst.Copy(_, _) or Inst.Take(_, _) or Inst.Store(_, _) or Inst.Ref(_, _) or Inst.Slice(_, _, _, _) or Inst.Drop(_) or Inst.Un(_, _, _, _) or Inst.Trunc(_, _, _) or Inst.Len(_, _) or Inst.Tag(_, _) or Inst.Call(_, _, _) or Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.MakeEnum(_, _, _) or Inst.Runs(_, _, _) or Inst.Fault(_) => {
+                value: "";
+            },
+            Inst.CallExt(_, name, _) => {
+                value: if name.StartsWith("task_") or name.StartsWith("net_") then "CallExt con su sitio" else "";
+            },
+            Inst.Bin(_, op, _, _, k) => {
+                value: if IsFloat(p, k) and op == Bin.Rem then "resto de decimales" else "";
+            },
+            Inst.Cast(d, _, k) => {
+                value: if IsFloat(p, k) and not IsFloat(p, f.Locals[d].Type) then "de decimal a entero" else "";
+            },
+            Inst.Push(q, _) => {
+                value: match p.Types[TypeOf(p, f, q)] {
+                    TyDef.List(_) => {
+                        value: "";
+                    },
+                    _ => {
+                        value: "Push en una región";
+                    }
+                };
+            },
+            Inst.MakeStruct(l, _) => {
+                value: match p.Types[f.Locals[l].Type] {
+                    TyDef.Struct(_, _, _) or TyDef.Array(_, _) => {
+                        value: "";
+                    },
+                    _ => {
+                        value: "MakeStruct de otra cosa";
+                    }
+                };
+            },
+            Inst.MakeList(_, ops) => {
+                value: if ops.IsEmpty() then "" else "MakeList";
+            },
+            _ => {
+                value: "otra";
+            }
+        };
+        if not why.IsEmpty() {
+            return why;
+        }
+    }
+    return "";
+}
+
+// El tipo de lo que hay en ese trozo de un valor de tipo `t`.
+fn Under(p: view Program, t: view I64, x: view Proj) -> I64 {
+    match x {
+        Proj.Field(i) => {
+            match p.Types[t] {
+                TyDef.Struct(_, fields, _) => {
+                    return fields[i].Type;
+                },
+                TyDef.Closure(_, caps) => {
+                    return caps[i].Type;
+                },
+                TyDef.Regional(e) or TyDef.Shared(e) or TyDef.Common(e) or TyDef.Held(e) => {
+                    return e;
+                },
+                _ => {}
+            }
+        },
+        Proj.Payload(v, i) => {
+            match p.Types[t] {
+                TyDef.Enum(_, cases, _) => {
+                    return cases[v].Parts[i];
+                },
+                _ => {}
+            }
+        },
+        Proj.Index(_) or Proj.At(_) => {
+            match p.Types[t] {
+                TyDef.List(e) or TyDef.Slice(e) or TyDef.Array(e, _) or TyDef.Raw(e) => {
+                    return e;
+                },
+                _ => {}
+            }
+        }
+    }
+    Fail("lugar sin tipo");
+}
+
+fn TypeOf(p: view Program, f: view Func, q: view Place) -> I64 {
+    var t = f.Locals[q.Base].Type;
+    for x in q.Proj {
+        t = Under(p, t, x);
+    }
+    return t;
+}
+
+fn Whole(o: view Opnd) -> Option<I64> {
+    return match o {
+        Opnd.Const(Value.Int(_)) or Opnd.Const(Value.Bool(_)) or Opnd.Const(Value.Unit) => {
+            value: Some(match o {
+                Opnd.Const(v) => {
+                    value: WordOf(v);
+                },
+                _ => {
+                    value: 0;
+                }
+            });
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+fn Number(v: view Value) -> F64 {
+    return match v {
+        Value.Float(x) => {
+            value: x;
+        },
+        Value.Int(n) => {
+            value: if n.Neg then -F64(n.Abs) else F64(n.Abs);
+        },
+        _ => {
+            value: 0.0;
+        }
+    };
+}
+
+fn Bits(x: view F64, wide: view Bool) -> I64 {
+    return if wide then math.Bits(x).WrappingI64() else I64(math.Bits32(F32(x)));
+}
+
+fn Power(n: view I64) -> Bool {
+    return n == 1 or n == 2 or n == 4 or n == 8;
+}
+
+fn Up(n: view I64, to: view I64) -> I64 {
+    return (n + to - 1) / to * to;
+}
+
+const accumulator: I64 = comptime 0;
+const second: I64 = comptime 1;
+const third: I64 = comptime 2;
+
+extend Gen {
+    // El número de un puntero que pone el C: `text`, lo que hay que escribir allí para que lo dé.
+    fn Ask(self: edit, text: view String) -> Mem {
+        var id = self.ids.GetOr(text, -1);
+        if id < 0 {
+            id = self.names.Len();
+            edit self.ids.Set(text, id);
+            edit self.names.Push("nxo_{self.asked.Len()}");
+            edit self.asked.Push(text);
+        }
+        return Mem(0, -1, 1, 0, id);
+    }
+    fn Reaches(self: edit, text: view String) {
+        let m = edit self.Ask(text);
+        edit self.a.Do(0, 255, 4, 2, Rm.At(m));
+    }
+    // Un sitio nuevo en el marco.
+    fn Room(self: edit, size: view I64) -> I64 {
+        self.frame += Up(if size < 8 then 8 else size, 8);
+        return -self.frame;
+    }
+    fn Site(self: edit, p: view Program, reg: view I64, l: view Loc) {
+        if cgen.InLibrary(p, l) {
+            if self.from != 0 {
+                edit self.a.Load(reg, 8, false, Near(asm.Rbp, self.from));
+            } else {
+                edit self.a.Set(reg, 0);
+            }
+            return;
+        }
+        edit self.a.Set(reg, self.site.Where(p, l).WrappingI64());
+    }
+
+    // ---- Dónde está cada cosa ----
+    fn Pointer(self: edit, l: view I64, scratch: view I64) -> I64 {
+        match self.homes[l] {
+            Home.Gpr(r) => {
+                return r;
+            },
+            Home.Slot(at) => {
+                edit self.a.Load(scratch, 8, false, Near(asm.Rbp, at));
+                return scratch;
+            },
+            _ => {
+                Fail("puntero sin sitio");
+            }
+        }
+    }
+    // Usa rcx y rdx, y nada más.
+    fn Reach(self: edit, p: view Program, q: view Place) -> Mem {
+        let f = self.f;
+        var t = p.Funcs[f].Locals[q.Base].Type;
+        var m = Near(asm.Rbp, 0);
+        var k = 0;
+        if p.Funcs[f].Locals[q.Base].IsRef {
+            m = Near(edit self.Pointer(q.Base, second), 0);
+        } else {
+            match self.homes[q.Base] {
+                Home.Slot(at) => {
+                    m = Near(asm.Rbp, at);
+                },
+                Home.Pair(a, b) => {
+                    // Un elemento de una vista que está en registros.
+                    let o = match q.Proj[0] {
+                        Proj.Index(o) or Proj.At(o) => {
+                            value: o;
+                        },
+                        _ => {
+                            Fail("campo de una vista");
+                        }
+                    };
+                    let e = Under(p, t, q.Proj[0]);
+                    m = edit self.Item(p, a, b, Near(asm.Rbp, 0), o, e, IsChecked(q.Proj[0]), -1);
+                    t = e;
+                    k = 1;
+                },
+                _ => {
+                    Fail("lugar en un registro");
+                }
+            }
+        }
+        while k < q.Proj.Len() {
+            match q.Proj[k] {
+                Proj.Field(i) => {
+                    match p.Types[t] {
+                        TyDef.Struct(_, _, _) => {
+                            m = Beyond(m, self.shapes.All[t].Offs[0][i]);
+                        },
+                        TyDef.Closure(_, caps) => {
+                            m = Beyond(m, self.shapes.All[t].Offs[0][i]);
+                            if caps[i].Ref {
+                                edit self.a.Load(second, 8, false, m);
+                                m = Near(second, 0);
+                            }
+                        },
+                        TyDef.Regional(_) => {},
+                        TyDef.Shared(_) => {
+                            edit self.a.Load(second, 8, false, m);
+                            m = Near(second, 8);
+                        },
+                        _ => {
+                            edit self.a.Load(second, 8, false, m);
+                            m = Near(second, 16);
+                        }
+                    }
+                },
+                Proj.Payload(v, i) => {
+                    m = Beyond(m, self.shapes.All[t].Offs[v][i]);
+                },
+                Proj.Index(o) or Proj.At(o) => {
+                    let e = Under(p, t, q.Proj[k]);
+                    let n = match p.Types[t] {
+                        TyDef.Array(_, n) => {
+                            value: I64(n);
+                        },
+                        _ => {
+                            value: -1;
+                        }
+                    };
+                    if m.Index >= 0 {
+                        edit self.a.Lea(second, m);
+                        m = Near(second, 0);
+                    }
+                    m = edit self.Item(p, -1, -1, m, o, e, IsChecked(q.Proj[k]), n);
+                }
+            }
+            t = Under(p, t, q.Proj[k]);
+            k += 1;
+        }
+        return m;
+    }
+    // Un elemento. `data` y `count`: los registros de una vista, o -1 y entonces está en `m`: una lista, o un `Array` de `fixed`.
+    fn Item(self: edit, p: view Program, data: view I64, count: view I64, m: view Mem, o: view Opnd, e: view I64, checked: view Bool, fixed: view I64) -> Mem {
+        let size = self.shapes.All[e].Size;
+        let known = Whole(o);
+        if checked {
+            let fail = edit self.Later(1, o, if fixed >= 0 then Mem(-1, -1, 0, fixed, -1) else if count >= 0 then Mem(count, -1, 0, 0, -1) else Beyond(m, 8), "");
+            match known {
+                Some(n) => {
+                    if fixed >= 0 {
+                        if n < 0 or n >= fixed {
+                            edit self.a.Jump(fail);
+                        }
+                    } else {
+                        edit self.a.AluK(asm.Cmp, 8, if count >= 0 then Rm.Reg(count) else Rm.At(Beyond(m, 8)), n);
+                        edit self.a.JumpIf(asm.NotAbove, fail);
+                    }
+                },
+                None => {
+                    let i = edit self.Int(p, o, third);
+                    if fixed >= 0 {
+                        edit self.a.AluK(asm.Cmp, 8, Rm.Reg(i), fixed);
+                    } else {
+                        edit self.a.Alu(asm.Cmp, 8, i, if count >= 0 then Rm.Reg(count) else Rm.At(Beyond(m, 8)));
+                    }
+                    edit self.a.JumpIf(asm.NotBelow, fail);
+                }
+            }
+        }
+        // La dirección del primero, y sin cambiar rdx, donde puede estar el índice.
+        var b = m;
+        if data >= 0 {
+            b = Near(data, 0);
+        } else if fixed < 0 {
+            edit self.a.Load(second, 8, false, m);
+            b = Near(second, 0);
+        }
+        match known {
+            Some(n) => {
+                return Beyond(b, n * size);
+            },
+            None => {}
+        }
+        let i = edit self.Int(p, o, third);
+        if Power(size) {
+            return Mem(b.Base, i, size, b.Disp, -1);
+        }
+        if size == 16 or size == 32 {
+            edit self.a.Move(third, i);
+            edit self.a.Shift(4, 8, third, if size == 16 then 4 else 5);
+        } else {
+            edit self.a.MulK(8, third, Rm.Reg(i), size);
+        }
+        return Mem(b.Base, third, 1, b.Disp, -1);
+    }
+    fn Later(self: edit, kind: view I64, a: view Opnd, m: view Mem, text: view String) -> I64 {
+        let l = edit self.a.Label();
+        edit self.tails.Push(Tail(l, kind, Loc(0, 0, 0), a, m, text, self.pc, []));
+        return l;
+    }
+
+    // ---- Valores ----
+    // Un entero, en algún registro: `scratch`, si no está ya en uno.
+    fn Int(self: edit, p: view Program, o: view Opnd, scratch: view I64) -> I64 {
+        match o {
+            Opnd.Const(v) => {
+                edit self.a.Set(scratch, WordOf(v));
+                return scratch;
+            },
+            Opnd.Local(l) => {
+                let t = p.Funcs[self.f].Locals[l].Type;
+                let size = self.shapes.All[t].Size;
+                if p.Funcs[self.f].Locals[l].IsRef {
+                    let r = edit self.Pointer(l, scratch);
+                    edit self.a.Load(scratch, size, IsSigned(p, t), Near(r, 0));
+                    return scratch;
+                }
+                match self.homes[l] {
+                    Home.Gpr(r) => {
+                        return r;
+                    },
+                    Home.Slot(at) => {
+                        edit self.a.Load(scratch, size, IsSigned(p, t), Near(asm.Rbp, at));
+                        return scratch;
+                    },
+                    _ => {
+                        Fail("entero sin sitio");
+                    }
+                }
+            }
+        }
+    }
+    // Un decimal, igual.
+    fn Float(self: edit, p: view Program, o: view Opnd, t: view I64, scratch: view I64) -> I64 {
+        let wide = IsWide(p, t);
+        match o {
+            Opnd.Const(v) => {
+                let b = Bits(Number(v), wide);
+                if b == 0 {
+                    edit self.a.ZeroF(scratch);
+                } else {
+                    edit self.a.Set(accumulator, b);
+                    edit self.a.BitsToF(wide, scratch, accumulator);
+                }
+                return scratch;
+            },
+            Opnd.Local(l) => {
+                if p.Funcs[self.f].Locals[l].IsRef {
+                    let r = edit self.Pointer(l, accumulator);
+                    edit self.a.LoadF(scratch, wide, Near(r, 0));
+                    return scratch;
+                }
+                match self.homes[l] {
+                    Home.Xmm(r) => {
+                        return r;
+                    },
+                    Home.Slot(at) => {
+                        edit self.a.LoadF(scratch, wide, Near(asm.Rbp, at));
+                        return scratch;
+                    },
+                    _ => {
+                        Fail("decimal sin sitio");
+                    }
+                }
+            }
+        }
+    }
+    // El registro donde conviene dejar un entero que va a `d`, y ponerlo en su sitio.
+    fn To(self: view, d: view I64) -> I64 {
+        return match self.homes[d] {
+            Home.Gpr(r) => {
+                value: r;
+            },
+            _ => {
+                value: accumulator;
+            }
+        };
+    }
+    fn Keep(self: edit, p: view Program, d: view I64, r: view I64) {
+        match self.homes[d] {
+            Home.Gpr(x) => {
+                edit self.a.Move(x, r);
+            },
+            Home.Slot(at) => {
+                edit self.a.Store(if p.Funcs[self.f].Locals[d].IsRef then 8 else self.shapes.All[p.Funcs[self.f].Locals[d].Type].Size, Near(asm.Rbp, at), r);
+            },
+            _ => {}
+        }
+    }
+    fn ToF(self: view, d: view I64) -> I64 {
+        return match self.homes[d] {
+            Home.Xmm(r) => {
+                value: r;
+            },
+            _ => {
+                value: 0;
+            }
+        };
+    }
+    fn KeepF(self: edit, p: view Program, d: view I64, r: view I64) {
+        match self.homes[d] {
+            Home.Xmm(x) => {
+                edit self.a.MoveF(x, r);
+            },
+            Home.Slot(at) => {
+                edit self.a.StoreF(IsWide(p, p.Funcs[self.f].Locals[d].Type), Near(asm.Rbp, at), r);
+            },
+            _ => {}
+        }
+    }
+    // Copia bytes, con rax y xmm0.
+    fn Bytes(self: edit, to: view Mem, from: view Mem, size: view I64) {
+        var at = 0;
+        while size - at >= 16 {
+            edit self.a.Do(0, 3856, 4, 0, Rm.At(Beyond(from, at)));
+            edit self.a.Do(0, 3857, 4, 0, Rm.At(Beyond(to, at)));
+            at += 16;
+        }
+        for n in [8, 4, 2, 1] {
+            while size - at >= n {
+                edit self.a.Load(accumulator, n, false, Beyond(from, at));
+                edit self.a.Store(n, Beyond(to, at), accumulator);
+                at += n;
+            }
+        }
+    }
+    // Pone un operando en la memoria. No cambia rcx ni rdx.
+    fn Put(self: edit, p: view Program, to: view Mem, o: view Opnd, t: view I64) {
+        let size = self.shapes.All[t].Size;
+        if IsFloat(p, t) {
+            let r = edit self.Float(p, o, t, 0);
+            edit self.a.StoreF(IsWide(p, t), to, r);
+            return;
+        }
+        match o {
+            Opnd.Const(Value.Str(s)) => {
+                let from = edit self.Said(s);
+                edit self.a.Load(accumulator, 8, false, from);
+                edit self.Bytes(to, Near(accumulator, 0), 24);
+                return;
+            },
+            Opnd.Const(v) => {
+                let n = WordOf(v);
+                if size < 8 or asm.Fits32(n) {
+                    edit self.a.StoreK(size, to, n);
+                } else {
+                    edit self.a.Set(accumulator, n);
+                    edit self.a.Store(8, to, accumulator);
+                }
+                return;
+            },
+            Opnd.Local(l) => {
+                if (KindOf(p, t)).IsSome() {
+                    let r = edit self.Int(p, o, accumulator);
+                    edit self.a.Store(size, to, r);
+                    return;
+                }
+                match self.homes[l] {
+                    Home.Pair(a, b) => {
+                        edit self.a.Store(8, to, a);
+                        edit self.a.Store(8, Beyond(to, 8), b);
+                    },
+                    Home.Slot(at) => {
+                        if p.Funcs[self.f].Locals[l].IsRef {
+                            Fail("un valor entero por referencia");
+                        }
+                        edit self.Bytes(to, Near(asm.Rbp, at), size);
+                        if self.shapes.All[t].Drop {
+                            edit self.Clear(p, t, Near(asm.Rbp, at));
+                        }
+                    },
+                    _ => {
+                        Fail("valor sin sitio");
+                    }
+                }
+            }
+        }
+    }
+    // Dónde está un texto constante.
+    fn Said(self: edit, s: view String) -> Mem {
+        let name = if s.IsEmpty() then "nxo_empty" else edit self.site.Text(s);
+        return edit self.Ask("&{name}");
+    }
+    // Deja un sitio de forma que soltarlo no haga nada.
+    fn Clear(self: edit, p: view Program, t: view I64, m: view Mem) {
+        if not self.shapes.All[t].Drop {
+            return;
+        }
+        match p.Types[t] {
+            TyDef.String => {
+                edit self.a.StoreK(8, Beyond(m, 16), 0);
+            },
+            TyDef.List(_) or TyDef.Raw(_) or TyDef.Regional(_) => {
+                for i in 0..<3 {
+                    edit self.a.StoreK(8, Beyond(m, i * 8), 0);
+                }
+            },
+            TyDef.Array(e, n) => {
+                for i in 0..<I64(n) {
+                    edit self.Clear(p, e, Beyond(m, i * self.shapes.All[e].Size));
+                }
+            },
+            TyDef.Struct(_, fields, close) => {
+                for i in 0..<fields.Len() {
+                    edit self.Clear(p, fields[i].Type, Beyond(m, self.shapes.All[t].Offs[0][i]));
+                }
+                if close {
+                    edit self.a.StoreK(1, m, 0);
+                }
+            },
+            TyDef.Enum(_, _, close) => {
+                edit self.a.StoreK(if self.shapes.All[t].Wide then 4 else 1, Beyond(m, self.shapes.All[t].Tag), 255);
+                if close {
+                    edit self.a.StoreK(1, m, 0);
+                }
+            },
+            TyDef.Closure(_, caps) => {
+                for i in 0..<caps.Len() {
+                    if not caps[i].Ref {
+                        edit self.Clear(p, caps[i].Type, Beyond(m, self.shapes.All[t].Offs[0][i]));
+                    }
+                }
+            },
+            _ => {
+                edit self.a.StoreK(8, m, 0);
+            }
+        }
+    }
+    // Lleva a un local lo que hay en la memoria, tal cual.
+    fn Fetch(self: edit, p: view Program, d: view I64, t: view I64, m: view Mem) {
+        match self.homes[d] {
+            Home.Gpr(r) => {
+                edit self.a.Load(r, self.shapes.All[t].Size, IsSigned(p, t), m);
+            },
+            Home.Xmm(r) => {
+                edit self.a.LoadF(r, IsWide(p, t), m);
+            },
+            Home.Slot(at) => {
+                edit self.Bytes(Near(asm.Rbp, at), m, self.shapes.All[t].Size);
+            },
+            Home.Pair(a, b) => {
+                edit self.a.Load(accumulator, 8, false, m);
+                edit self.a.Load(b, 8, false, Beyond(m, 8));
+                edit self.a.Move(a, accumulator);
+            },
+            Home.None => {}
+        }
+    }
+    // ¿Está ese lugar en un registro, él solo?
+    fn Bare(self: view, p: view Program, q: view Place) -> Bool {
+        if not q.Proj.IsEmpty() or p.Funcs[self.f].Locals[q.Base].IsRef {
+            return false;
+        }
+        return match self.homes[q.Base] {
+            Home.Gpr(_) or Home.Xmm(_) or Home.Pair(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    fn Set(self: edit, p: view Program, d: view I64, o: view Opnd) {
+        let t = p.Funcs[self.f].Locals[d].Type;
+        match self.homes[d] {
+            Home.Gpr(r) => {
+                let x = edit self.Int(p, o, r);
+                edit self.a.Move(r, x);
+            },
+            Home.Xmm(r) => {
+                let x = edit self.Float(p, o, t, r);
+                edit self.a.MoveF(r, x);
+            },
+            Home.Pair(a, b) => {
+                match o {
+                    Opnd.Local(l) => {
+                        match self.homes[l] {
+                            Home.Pair(c, e) => {
+                                edit self.Two(a, c, b, e);
+                            },
+                            Home.Slot(at) => {
+                                edit self.a.Load(a, 8, false, Near(asm.Rbp, at));
+                                edit self.a.Load(b, 8, false, Near(asm.Rbp, at + 8));
+                            },
+                            _ => {}
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            Home.Slot(at) => {
+                edit self.Put(p, Near(asm.Rbp, at), o, t);
+            },
+            Home.None => {}
+        }
+    }
+    // `a = c` y `b = e`, a la vez.
+    fn Two(self: edit, a: view I64, c: view I64, b: view I64, e: view I64) {
+        if a != e {
+            edit self.a.Move(a, c);
+            edit self.a.Move(b, e);
+        } else {
+            edit self.a.Move(accumulator, c);
+            edit self.a.Move(b, e);
+            edit self.a.Move(a, accumulator);
+        }
+    }
+    // Todas a la vez: nadie lee un registro que ya se ha escrito.
+    fn Moves(self: edit, all: view List<Move>, float: view Bool) {
+        var left = all;
+        while not left.IsEmpty() {
+            var one = -1;
+            for i in 0..<left.Len() {
+                var free = true;
+                for k in 0..<left.Len() {
+                    free = free and (k == i or not Uses(left[k], left[i].to, float));
+                }
+                if free {
+                    one = i;
+                    break;
+                }
+            }
+            if one >= 0 {
+                let m = left[one];
+                Drop(edit left.RemoveAt(one));
+                match m.from {
+                    From.Reg(r) => {
+                        if float {
+                            edit self.a.MoveF(m.to, r);
+                        } else {
+                            edit self.a.Move(m.to, r);
+                        }
+                    },
+                    From.At(q, size, signed) => {
+                        edit self.a.Load(m.to, size, signed, q);
+                    },
+                    From.AtF(q, wide) => {
+                        edit self.a.LoadF(m.to, wide, q);
+                    },
+                    From.Lea(q) => {
+                        edit self.a.Lea(m.to, q);
+                    },
+                    From.Num(n) => {
+                        edit self.a.Set(m.to, n);
+                    },
+                    From.NumF(x, wide) => {
+                        edit self.a.Set(accumulator, Bits(x, wide));
+                        edit self.a.BitsToF(wide, m.to, accumulator);
+                    }
+                }
+                continue;
+            }
+            // Se esperan unas a otras: se aparta el registro que quiere la primera.
+            let r = left[0].to;
+            let apart = if float then 15 else accumulator;
+            if float {
+                edit self.a.MoveF(apart, r);
+            } else {
+                edit self.a.Move(apart, r);
+            }
+            for edit m in left {
+                m.from = match m.from {
+                    From.Reg(x) => {
+                        value: From.Reg(if x == r then apart else x);
+                    },
+                    From.At(q, size, signed) => {
+                        value: From.At(if float then q else Swapped(q, r, apart), size, signed);
+                    },
+                    From.Lea(q) => {
+                        value: From.Lea(Swapped(q, r, apart));
+                    },
+                    x => {
+                        value: x;
+                    }
+                };
+            }
+        }
+    }
+}
+
+fn IsChecked(x: view Proj) -> Bool {
+    return match x {
+        Proj.Index(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsSigned(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(k) => {
+            value: k.Signed();
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Cómo se dice al revés una condición.
+fn Not(how: view I64) -> I64 {
+    return if how % 2 == 0 then how + 1 else how - 1;
+}
+
+extend Gen {
+    fn Func(self: edit, p: view Program, f: view I64) {
+        self.f = f;
+        self.frame = 0;
+        self.out = 0;
+        self.tails = [];
+        self.hidden = 0;
+        self.from = 0;
+        self.fused = -1;
+        let live = cgen.flow.Live(p.Funcs[f].Code);
+        self.targets = cgen.flow.Targets(p.Funcs[f].Code, live);
+        edit self.Share(p, f, live);
+        self.labels = [];
+        for i in 0..=p.Funcs[f].Code.Len() {
+            edit self.labels.Push(if self.targets[i] > 0 then edit self.a.Label() else -1);
+        }
+        while self.a.Code.Len() % 16 != 0 {
+            edit self.a.Code.Push(144);
+        }
+        self.starts[f] = self.a.Code.Len();
+        edit self.a.Push(asm.Rbp);
+        edit self.a.Move(asm.Rbp, asm.Rsp);
+        for r in self.saved {
+            edit self.a.Push(r);
+        }
+        self.frame = self.saved.Len() * 8 + self.frame;
+        // Cuánto baja la pila se sabe al final.
+        edit self.a.Do(0, 129, 8, 5, Rm.Reg(asm.Rsp), 4);
+        let depth = self.a.Code.Len();
+        for _ in 0..<4 {
+            edit self.a.Code.Push(0);
+        }
+        edit self.Enter(p, f, live);
+        for i in 0..<p.Funcs[f].Code.Len() {
+            if self.labels[i] >= 0 {
+                edit self.a.Here(self.labels[i]);
+            }
+            if live[i] {
+                self.pc = i;
+                edit self.Inst(p, p.Funcs[f].Code[i]);
+            }
+        }
+        var k = 0;
+        while k < self.tails.Len() {
+            let t = self.tails[k];
+            edit self.Tail(p, t);
+            k += 1;
+        }
+        // Tras los `push` la pila ya ha bajado eso, más quien llama y rbp: 16.
+        let pushed = self.saved.Len() * 8;
+        let down = (Up(self.frame + self.out, 16) - pushed).WrappingU32();
+        for i in 0..<4 {
+            self.a.Code[depth + i] = down.ShiftRight(i * 8).WrappingU8();
+        }
+    }
+
+    // Dónde va cada local.
+    fn Share(self: edit, p: view Program, f: view I64, live: view List<Bool>) {
+        let n = p.Funcs[f].Locals.Len();
+        let code = p.Funcs[f].Code;
+        // 0, memoria; 1, un registro; 2, uno de decimales; 3, dos.
+        var kinds: List<I64> = [];
+        for i in 0..<n {
+            let l = p.Funcs[f].Locals[i];
+            edit kinds.Push(if l.IsRef then 1 else if IsFloat(p, l.Type) then 2 else if (KindOf(p, l.Type)).IsSome() then 1 else if IsSlice(p, l.Type) then 3 else 0);
+        }
+        var weight: List<I64> = [];
+        self.reads = [];
+        for _ in 0..<n {
+            edit weight.Push(0);
+            edit self.reads.Push(0);
+        }
+        var deep: List<I64> = [];
+        for _ in 0..=code.Len() {
+            edit deep.Push(1);
+        }
+        for i in 0..<code.Len() {
+            if not live[i] {
+                continue;
+            }
+            for to in Jumps(code[i]) {
+                if to <= i {
+                    for k in to..=i {
+                        deep[k] = if deep[k] < 100000 then deep[k] * 10 else deep[k];
+                    }
+                }
+            }
+        }
+        var calls: List<Bool> = [];
+        var places: List<Use> = [];
+        for i in 0..<code.Len() {
+            edit calls.Push(false);
+            if not live[i] {
+                continue;
+            }
+            calls[i] = self.Leaves(p, p.Funcs[f], code[i]);
+            code[i].Places(edit places);
+            for u in places {
+                let l = u.At.Base;
+                weight[l] += deep[i];
+                self.reads[l] += 1;
+                if not p.Funcs[f].Locals[l].IsRef and not u.At.Proj.IsEmpty() and not (kinds[l] == 3 and IsElement(u.At.Proj[0])) {
+                    kinds[l] = 0;
+                }
+            }
+            let d = code[i].Dst();
+            if d >= 0 {
+                weight[d] += deep[i];
+            }
+            match code[i] {
+                Inst.Ref(_, q) => {
+                    if q.Proj.IsEmpty() and not p.Funcs[f].Locals[q.Base].IsRef {
+                        kinds[q.Base] = 0;
+                    }
+                },
+                Inst.Call(_, _, args) or Inst.CallExt(_, _, args) => {
+                    for a in args {
+                        match a {
+                            Arg.Ref(q) => {
+                                if q.Proj.IsEmpty() and not p.Funcs[f].Locals[q.Base].IsRef {
+                                    kinds[q.Base] = 0;
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        var wanted: List<Bool> = [];
+        for l in 0..<n {
+            edit wanted.Push(kinds[l] > 0);
+        }
+        var lives = alloc.Lives(p.Funcs[f], live, wanted, calls);
+        var floats: List<Bool> = [];
+        for l in 0..<n {
+            edit floats.Push(kinds[l] == 2);
+        }
+        // El segundo registro de una vista va detrás de todos.
+        var pairs: List<I64> = [];
+        for l in 0..<n {
+            edit pairs.Push(-1);
+            if kinds[l] == 3 {
+                pairs[l] = lives.Len();
+                edit lives.Push(lives[l]);
+                edit floats.Push(false);
+                edit weight.Push(weight[l]);
+            }
+        }
+        let given = alloc.Give(lives, floats, weight, free, kept, others);
+        self.saved = [];
+        for i in 0..<given.Len() {
+            if not floats[i] and given[i] >= 0 and kept.Contains(given[i]) and not self.saved.Contains(given[i]) {
+                edit self.saved.Push(given[i]);
+            }
+        }
+        // Los sitios del marco van debajo de los registros guardados.
+        self.frame = 0;
+        let below = self.saved.Len() * 8;
+        self.homes = [];
+        for l in 0..<n {
+            let there = given[l];
+            let home = if kinds[l] == 1 and there >= 0 then Home.Gpr(there) else if kinds[l] == 2 and there >= 0 then Home.Xmm(there) else if kinds[l] == 3 and there >= 0 and given[pairs[l]] >= 0 then Home.Pair(there, given[pairs[l]]) else Home.None;
+            edit self.homes.Push(home);
+        }
+        for l in 0..<n {
+            if self.homes[l] == Home.None and (l < p.Funcs[f].Params or kinds[l] == 0 or lives[l].To >= 0) {
+                if l < p.Funcs[f].Params and not p.Funcs[f].Locals[l].IsRef and InMemory(p, p.Funcs[f].Locals[l].Type, self.shapes) {
+                    continue;
+                }
+                let size = if p.Funcs[f].Locals[l].IsRef then 8 else self.shapes.All[p.Funcs[f].Locals[l].Type].Size;
+                self.homes[l] = Home.Slot((edit self.Room(size)) - below);
+            }
+        }
+    }
+    // ¿Llama a algo esta instrucción? Lo que solo pasa al fallar no cuenta.
+    fn Leaves(self: view, p: view Program, f: view Func, x: view Inst) -> Bool {
+        return match x {
+            Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Push(_, _) => {
+                value: true;
+            },
+            Inst.Drop(q) => {
+                value: self.shapes.All[TypeOf(p, f, q)].Drop;
+            },
+            Inst.Copy(_, q) => {
+                value: self.shapes.All[TypeOf(p, f, q)].Drop;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+
+    // Los parámetros, a su sitio.
+    fn Enter(self: edit, p: view Program, f: view I64, live: view List<Bool>) {
+        let g = p.Funcs[f];
+        var ints = 0;
+        var reals = 0;
+        var above = 16;
+        let ret = InMemory(p, g.Ret, self.shapes);
+        if ret {
+            self.hidden = edit self.Room(8);
+            edit self.a.Store(8, Near(asm.Rbp, self.hidden), passed[0]);
+            ints = 1;
+        }
+        var moves: List<Move> = [];
+        var realMoves: List<Move> = [];
+        var narrow: List<I64> = [];
+        for l in 0..<g.Params {
+            let t = g.Locals[l].Type;
+            let size = self.shapes.All[t].Size;
+            if not g.Locals[l].IsRef and InMemory(p, t, self.shapes) {
+                self.homes[l] = Home.Slot(above);
+                above += Up(size, 8);
+                continue;
+            }
+            let classes = if g.Locals[l].IsRef then [0] else Classes(p, t);
+            var needInts = 0;
+            var needReals = 0;
+            for c in classes {
+                if c == 0 {
+                    needInts += 1;
+                } else {
+                    needReals += 1;
+                }
+            }
+            if ints + needInts > 6 or reals + needReals > 8 {
+                // Llega en la pila.
+                let from = Near(asm.Rbp, above);
+                above += Up(if g.Locals[l].IsRef then 8 else size, 8);
+                match self.homes[l] {
+                    Home.Slot(_) => {
+                        self.homes[l] = Home.Slot(from.Disp);
+                    },
+                    Home.Gpr(r) => {
+                        edit moves.Push(Move(r, if g.Locals[l].IsRef then From.At(from, 8, false) else From.At(from, size, IsSigned(p, t))));
+                    },
+                    Home.Xmm(r) => {
+                        edit realMoves.Push(Move(r, From.AtF(from, IsWide(p, t))));
+                    },
+                    Home.Pair(a, b) => {
+                        edit moves.Push(Move(a, From.At(from, 8, false)));
+                        edit moves.Push(Move(b, From.At(Beyond(from, 8), 8, false)));
+                    },
+                    Home.None => {}
+                }
+                continue;
+            }
+            match self.homes[l] {
+                Home.Slot(at) => {
+                    for k in 0..<classes.Len() {
+                        let whole = if g.Locals[l].IsRef then 8 else size;
+                        let part = if whole - k * 8 >= 8 then 8 else whole - k * 8;
+                        if classes[k] == 0 {
+                            edit self.Partly(Near(asm.Rbp, at + k * 8), passed[ints], part);
+                            ints += 1;
+                        } else {
+                            edit self.a.StoreF(part == 8, Near(asm.Rbp, at + k * 8), reals);
+                            reals += 1;
+                        }
+                    }
+                },
+                Home.Gpr(r) => {
+                    edit moves.Push(Move(r, From.Reg(passed[ints])));
+                    ints += 1;
+                    if not g.Locals[l].IsRef and size < 8 {
+                        edit narrow.Push(l);
+                    }
+                },
+                Home.Xmm(r) => {
+                    edit realMoves.Push(Move(r, From.Reg(reals)));
+                    reals += 1;
+                },
+                Home.Pair(a, b) => {
+                    edit moves.Push(Move(a, From.Reg(passed[ints])));
+                    edit moves.Push(Move(b, From.Reg(passed[ints + 1])));
+                    ints += 2;
+                },
+                Home.None => {
+                    ints += needInts;
+                    reals += needReals;
+                }
+            }
+        }
+        edit self.Moves(moves, false);
+        edit self.Moves(realMoves, true);
+        for l in narrow {
+            let t = g.Locals[l].Type;
+            let r = self.To(l);
+            edit self.a.Widen(r, self.shapes.All[t].Size, IsSigned(p, t), r);
+        }
+        if self.site.Inner[f] {
+            self.from = edit self.Room(8);
+            let m = edit self.Ask("&nx_caller");
+            edit self.a.Load(accumulator, 8, false, m);
+            edit self.a.Load(accumulator, 8, false, Near(accumulator, 0));
+            edit self.a.Store(8, Near(asm.Rbp, self.from), accumulator);
+        }
+        // Lo que se puede soltar sin haber recibido nada tiene que estar vacío.
+        let unset = cgen.flow.Unset(g, live);
+        var calls = false;
+        for i in 0..<g.Code.Len() {
+            match g.Code[i] {
+                Inst.Call(_, _, _) => {
+                    calls = calls or live[i];
+                },
+                _ => {}
+            }
+        }
+        for l in g.Params..<g.Locals.Len() {
+            if unset[l] and not g.Locals[l].IsRef and self.shapes.All[g.Locals[l].Type].Drop {
+                match self.homes[l] {
+                    Home.Slot(at) => {
+                        let size = self.shapes.All[g.Locals[l].Type].Size;
+                        for k in 0..<size / 8 {
+                            edit self.a.StoreK(8, Near(asm.Rbp, at + k * 8), 0);
+                        }
+                        for k in size / 8 * 8..<size {
+                            edit self.a.StoreK(1, Near(asm.Rbp, at + k), 0);
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        }
+        if calls {
+            let m = edit self.Ask("&nx_stack_limit");
+            edit self.a.Load(accumulator, 8, false, m);
+            edit self.a.Alu(asm.Cmp, 8, asm.Rsp, Rm.At(Near(accumulator, 0)));
+            self.pc = 0;
+            let full = edit self.Fails("se agotó la pila de llamadas");
+            edit self.a.JumpIf(asm.Below, full);
+        }
+    }
+    // Guarda los `n` primeros bytes de un registro.
+    fn Partly(self: edit, m: view Mem, r: view I64, n: view I64) {
+        if n == 8 or Power(n) {
+            edit self.a.Store(n, m, r);
+            return;
+        }
+        edit self.a.Move(accumulator, r);
+        var at = 0;
+        for k in [4, 2, 1] {
+            if n - at >= k {
+                edit self.a.Store(k, Beyond(m, at), accumulator);
+                edit self.a.Shift(5, 8, accumulator, k * 8);
+                at += k;
+            }
+        }
+    }
+    fn Fails(self: edit, text: view String) -> I64 {
+        return edit self.Later(0, Opnd.Const(Value.Unit), Near(0, 0), text);
+    }
+
+    // ---- Lo que va al final ----
+    fn Tail(self: edit, p: view Program, t: view Tail) {
+        let locs = p.Funcs[self.f].Locs;
+        self.pc = t.back;
+        edit self.a.Here(t.label);
+        match t.kind {
+            0 => {
+                edit self.Site(p, asm.Rdi, locs[t.back]);
+                let m = edit self.Ask(cgen.CString(t.text));
+                edit self.a.Load(asm.Rsi, 8, false, m);
+                edit self.Dies("nx_fail");
+            },
+            // Un índice.
+            1 => {
+                let i = edit self.Int(p, t.a, accumulator);
+                edit self.a.Push(i);
+                if t.m.Scale == 0 {
+                    if t.m.Base < 0 {
+                        edit self.a.Set(second, t.m.Disp);
+                    } else {
+                        edit self.a.Move(second, t.m.Base);
+                    }
+                } else {
+                    edit self.a.Load(second, 8, false, t.m);
+                }
+                edit self.a.Pop(asm.Rsi);
+                edit self.a.Set(third, match t.a {
+                    Opnd.Local(l) => {
+                        value: if IsBig(p, p.Funcs[self.f].Locals[l].Type) then 1 else 0;
+                    },
+                    _ => {
+                        value: 0;
+                    }
+                });
+                edit self.Site(p, asm.Rdi, locs[t.back]);
+                edit self.Dies("nx_fail_index");
+            },
+            // Un entero que no cabe.
+            2 => {
+                let i = edit self.Int(p, t.a, accumulator);
+                edit self.a.Move(asm.Rsi, i);
+                edit self.a.Set(third, t.m.Disp);
+                let m = edit self.Ask(cgen.CString(t.text));
+                edit self.a.Load(second, 8, false, m);
+                edit self.Site(p, asm.Rdi, locs[t.back]);
+                edit self.Dies("nx_fail_cast_i");
+            },
+            // Una lista llena: `m` está en `a`… y se vuelve con todo como estaba.
+            _ => {
+                edit self.a.Store(8, Near(asm.Rbp, t.m.Disp), second);
+                for s in t.saved {
+                    if s.float {
+                        edit self.a.StoreF(true, Near(asm.Rbp, s.at), s.reg);
+                    } else {
+                        edit self.a.Store(8, Near(asm.Rbp, s.at), s.reg);
+                    }
+                }
+                edit self.a.Move(asm.Rdi, second);
+                edit self.a.Set(asm.Rsi, t.m.Scale);
+                edit self.Reaches("nx_lists_grow");
+                for s in t.saved {
+                    if s.float {
+                        edit self.a.LoadF(s.reg, true, Near(asm.Rbp, s.at));
+                    } else {
+                        edit self.a.Load(s.reg, 8, false, Near(asm.Rbp, s.at));
+                    }
+                }
+                edit self.a.Load(second, 8, false, Near(asm.Rbp, t.m.Disp));
+                edit self.a.Load(accumulator, 8, false, Near(second, 8));
+                edit self.a.Jump(t.m.Symbol);
+            }
+        }
+    }
+    fn Dies(self: edit, name: view String) {
+        edit self.a.AluK(asm.And, 8, Rm.Reg(asm.Rsp), -16);
+        edit self.Reaches(name);
+        edit self.a.Never();
+    }
+
+    // ---- Instrucciones ----
+    fn Inst(self: edit, p: view Program, x: view Inst) {
+        let f = self.f;
+        let d = x.Dst();
+        let t = if d >= 0 then p.Funcs[f].Locals[d].Type else 0;
+        match x {
+            Inst.Runs(_, _, _) => {},
+            Inst.Const(_, v) => {
+                edit self.Set(p, d, Opnd.Const(v));
+            },
+            Inst.Copy(_, q) or Inst.Take(_, q) => {
+                let takes = match x {
+                    Inst.Take(_, _) => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                if self.Bare(p, q) {
+                    edit self.Set(p, d, Opnd.Local(q.Base));
+                    return;
+                }
+                let m = edit self.Reach(p, q);
+                if not self.shapes.All[t].Drop {
+                    edit self.Fetch(p, d, t, m);
+                    return;
+                }
+                if takes {
+                    edit self.Fetch(p, d, t, m);
+                    edit self.Clear(p, t, m);
+                    return;
+                }
+                let name = match p.Types[t] {
+                    TyDef.String => {
+                        value: "nx_str_copy";
+                    },
+                    _ => {
+                        value: edit self.site.Helper(cgen.Helper.Copy, t);
+                    }
+                };
+                edit self.Returning(p, d, t, m, name);
+            },
+            Inst.Store(q, o) => {
+                if self.Bare(p, q) {
+                    edit self.Set(p, q.Base, o);
+                    return;
+                }
+                let m = edit self.Reach(p, q);
+                edit self.Put(p, m, o, TypeOf(p, p.Funcs[f], q));
+            },
+            Inst.Ref(_, q) => {
+                let m = edit self.Reach(p, q);
+                let r = self.To(d);
+                edit self.a.Lea(r, m);
+                edit self.Keep(p, d, r);
+            },
+            Inst.Slice(_, q, from, n) => {
+                let whole = TypeOf(p, p.Funcs[f], q);
+                let e = Under(p, whole, Proj.At(from));
+                let size = self.shapes.All[e].Size;
+                var b = Near(0, 0);
+                if self.Bare(p, q) {
+                    match self.homes[q.Base] {
+                        Home.Pair(a, _) => {
+                            b = Near(a, 0);
+                        },
+                        _ => {}
+                    }
+                } else {
+                    b = edit self.Reach(p, q);
+                    match p.Types[whole] {
+                        TyDef.Array(_, _) => {
+                            if b.Index >= 0 {
+                                edit self.a.Lea(second, b);
+                                b = Near(second, 0);
+                            }
+                        },
+                        _ => {
+                            edit self.a.Load(second, 8, false, b);
+                            b = Near(second, 0);
+                        }
+                    }
+                }
+                match Whole(from) {
+                    Some(k) => {
+                        edit self.a.Lea(accumulator, Beyond(b, k * size));
+                    },
+                    None => {
+                        let i = edit self.Int(p, from, third);
+                        if Power(size) {
+                            edit self.a.Lea(accumulator, Mem(b.Base, i, size, b.Disp, -1));
+                        } else {
+                            edit self.a.MulK(8, third, Rm.Reg(i), size);
+                            edit self.a.Lea(accumulator, Mem(b.Base, third, 1, b.Disp, -1));
+                        }
+                    }
+                }
+                let c = edit self.Int(p, n, third);
+                match self.homes[d] {
+                    Home.Pair(a, b) => {
+                        edit self.a.Move(b, c);
+                        edit self.a.Move(a, accumulator);
+                    },
+                    Home.Slot(at) => {
+                        edit self.a.Store(8, Near(asm.Rbp, at), accumulator);
+                        edit self.a.Store(8, Near(asm.Rbp, at + 8), c);
+                    },
+                    _ => {}
+                }
+            },
+            Inst.Drop(q) => {
+                let e = TypeOf(p, p.Funcs[f], q);
+                if not self.shapes.All[e].Drop {
+                    return;
+                }
+                var m = edit self.Reach(p, q);
+                let done = edit self.a.Label();
+                let text = IsText(p, e);
+                if text {
+                    edit self.a.AluK(asm.Cmp, 8, Rm.At(Beyond(m, 16)), 0);
+                    edit self.a.JumpIf(asm.NotMore, done);
+                }
+                edit self.a.Lea(asm.Rdi, m);
+                var kept = 0;
+                if m.Base != asm.Rbp or m.Index >= 0 {
+                    kept = edit self.Room(8);
+                    edit self.a.Store(8, Near(asm.Rbp, kept), asm.Rdi);
+                }
+                let name = if text then "nx_str_drop" else edit self.site.Helper(cgen.Helper.Drop, e);
+                edit self.Reaches(name);
+                if kept != 0 {
+                    edit self.a.Load(second, 8, false, Near(asm.Rbp, kept));
+                    m = Near(second, 0);
+                }
+                edit self.Clear(p, e, m);
+                edit self.a.Here(done);
+            },
+            Inst.Len(_, q) => {
+                let whole = TypeOf(p, p.Funcs[f], q);
+                match p.Types[whole] {
+                    TyDef.Array(_, n) => {
+                        edit self.Set(p, d, Opnd.Const(Value.Int(ir.Whole(I64(n)))));
+                        return;
+                    },
+                    _ => {}
+                }
+                if self.Bare(p, q) {
+                    match self.homes[q.Base] {
+                        Home.Pair(_, b) => {
+                            edit self.Keep(p, d, b);
+                        },
+                        _ => {}
+                    }
+                    return;
+                }
+                let m = edit self.Reach(p, q);
+                let r = self.To(d);
+                edit self.a.Load(r, 8, false, Beyond(m, 8));
+                edit self.Keep(p, d, r);
+            },
+            Inst.Tag(_, q) => {
+                let e = TypeOf(p, p.Funcs[f], q);
+                let m = edit self.Reach(p, q);
+                let r = self.To(d);
+                edit self.a.Load(r, if self.shapes.All[e].Wide then 4 else 1, false, Beyond(m, self.shapes.All[e].Tag));
+                edit self.Keep(p, d, r);
+            },
+            Inst.MakeEnum(_, v, ops) => {
+                let at = self.Slot(d);
+                let s = self.shapes.All[t];
+                if s.Close {
+                    edit self.a.StoreK(1, Near(asm.Rbp, at), 1);
+                }
+                edit self.a.StoreK(if s.Wide then 4 else 1, Near(asm.Rbp, at + s.Tag), v);
+                for i in 0..<ops.Len() {
+                    edit self.Put(p, Near(asm.Rbp, at + s.Offs[v][i]), ops[i], Under(p, t, Proj.Payload(v, i)));
+                }
+            },
+            Inst.MakeStruct(_, ops) => {
+                let at = self.Slot(d);
+                match p.Types[t] {
+                    TyDef.Array(e, _) => {
+                        let size = self.shapes.All[e].Size;
+                        if ops.IsEmpty() {
+                            for i in 0..<self.shapes.All[t].Size / 8 {
+                                edit self.a.StoreK(8, Near(asm.Rbp, at + i * 8), 0);
+                            }
+                            for i in self.shapes.All[t].Size / 8 * 8..<self.shapes.All[t].Size {
+                                edit self.a.StoreK(1, Near(asm.Rbp, at + i), 0);
+                            }
+                        }
+                        for i in 0..<ops.Len() {
+                            edit self.Put(p, Near(asm.Rbp, at + i * size), ops[i], e);
+                        }
+                    },
+                    _ => {
+                        if self.shapes.All[t].Close {
+                            edit self.a.StoreK(1, Near(asm.Rbp, at), 1);
+                        }
+                        for i in 0..<ops.Len() {
+                            edit self.Put(p, Near(asm.Rbp, at + self.shapes.All[t].Offs[0][i]), ops[i], Under(p, t, Proj.Field(i)));
+                        }
+                    }
+                }
+            },
+            Inst.MakeList(_, _) => {
+                let at = self.Slot(d);
+                for i in 0..<3 {
+                    edit self.a.StoreK(8, Near(asm.Rbp, at + i * 8), 0);
+                }
+            },
+            Inst.Push(q, o) => {
+                edit self.Append(p, q, o);
+            },
+            Inst.Call(_, g, args) => {
+                var types: List<I64> = [];
+                for i in 0..<p.Funcs[g].Params {
+                    edit types.Push(p.Funcs[g].Locals[i].Type);
+                }
+                edit self.Call(p, d, t, args, types, g, "");
+            },
+            Inst.CallExt(_, name, args) => {
+                var types: List<I64> = [];
+                for a in args {
+                    edit types.Push(match a {
+                        Arg.Val(Opnd.Local(l)) => {
+                            value: p.Funcs[f].Locals[l].Type;
+                        },
+                        Arg.Val(Opnd.Const(Value.Unit)) => {
+                            value: self.site.Firsts[0];
+                        },
+                        Arg.Val(Opnd.Const(Value.Bool(_))) => {
+                            value: self.site.Firsts[1];
+                        },
+                        Arg.Val(Opnd.Const(Value.Float(_))) => {
+                            value: self.site.Firsts[3];
+                        },
+                        Arg.Val(Opnd.Const(Value.Str(_))) => {
+                            value: self.site.Firsts[4];
+                        },
+                        _ => {
+                            value: self.site.Firsts[2];
+                        }
+                    });
+                }
+                edit self.site.Externs.Set("nx_{name}", true);
+                edit self.Call(p, d, t, args, types, -1, "nx_{name}");
+            },
+            Inst.Jump(to) => {
+                edit self.Go(to);
+            },
+            Inst.Br(o, yes, no) => {
+                edit self.Branch(p, o, yes, no);
+            },
+            Inst.Ret(o) => {
+                edit self.Give(p, o);
+            },
+            Inst.Fault(o) => {
+                let at = edit self.Room(24);
+                edit self.Put(p, Near(asm.Rbp, at), o, self.site.Firsts[4]);
+                edit self.a.Lea(asm.Rsi, Near(asm.Rbp, at));
+                edit self.Site(p, asm.Rdi, p.Funcs[f].Locs[self.pc]);
+                edit self.Dies("nx_fail_str");
+            },
+            Inst.Bin(_, op, a, b, k) => {
+                if IsFloat(p, k) {
+                    edit self.Reals(p, d, op, a, b, k);
+                } else {
+                    edit self.Ints(p, d, op, a, b, k);
+                }
+            },
+            Inst.Un(_, minus, o, k) => {
+                if IsFloat(p, k) {
+                    let r = edit self.Float(p, o, k, 1);
+                    edit self.a.MoveF(1, r);
+                    edit self.a.Set(accumulator, if IsWide(p, k) then -9223372036854775807 - 1 else 2147483648);
+                    edit self.a.BitsToF(IsWide(p, k), 0, accumulator);
+                    edit self.a.XorF(0, 1);
+                    edit self.KeepF(p, d, 0);
+                    return;
+                }
+                if not minus {
+                    let r = edit self.Int(p, o, accumulator);
+                    let to = self.To(d);
+                    edit self.a.Move(to, r);
+                    edit self.a.AluK(asm.Xor, 4, Rm.Reg(to), 1);
+                    edit self.Keep(p, d, to);
+                    return;
+                }
+                edit self.Ints(p, d, Bin.Sub, Opnd.Const(Value.Int(ir.Whole(0))), o, k);
+            },
+            Inst.Trunc(_, o, _) => {
+                let r = edit self.Int(p, o, accumulator);
+                let to = self.To(d);
+                edit self.a.Widen(to, self.shapes.All[t].Size, IsSigned(p, t), r);
+                edit self.Keep(p, d, to);
+            },
+            Inst.Cast(_, o, k) => {
+                edit self.Cast(p, d, t, o, k);
+            },
+            _ => {
+                Fail("sin hacer");
+            }
+        }
+    }
+    fn Slot(self: view, d: view I64) -> I64 {
+        return match self.homes[d] {
+            Home.Slot(at) => {
+                value: at;
+            },
+            _ => {
+                value: 0;
+            }
+        };
+    }
+    fn Go(self: edit, to: view I64) {
+        if to != self.pc + 1 {
+            edit self.a.Jump(self.labels[to]);
+        }
+    }
+    fn Branch(self: edit, p: view Program, o: view Opnd, yes: view I64, no: view I64) {
+        var how = self.fused;
+        self.fused = -1;
+        match Whole(o) {
+            Some(n) => {
+                edit self.Go(if n == 0 then no else yes);
+                return;
+            },
+            None => {}
+        }
+        if how < 0 {
+            let r = edit self.Int(p, o, accumulator);
+            edit self.a.Test(4, r, r);
+            how = asm.NotSame;
+        }
+        if how == 16 {
+            // Iguales, y ninguno es «no es un número».
+            edit self.a.JumpIf(asm.NotSame, self.labels[no]);
+            edit self.a.JumpIf(asm.Odd, self.labels[no]);
+            edit self.Go(yes);
+            return;
+        }
+        if how == 17 {
+            edit self.a.JumpIf(asm.NotSame, self.labels[yes]);
+            edit self.a.JumpIf(asm.Odd, self.labels[yes]);
+            edit self.Go(no);
+            return;
+        }
+        if yes == self.pc + 1 {
+            edit self.a.JumpIf(Not(how), self.labels[no]);
+        } else {
+            edit self.a.JumpIf(how, self.labels[yes]);
+            edit self.Go(no);
+        }
+    }
+    // ¿La siguiente es el salto que mira `d`, y nadie más lo mira?
+    fn Next(self: view, p: view Program, d: view I64) -> Bool {
+        if self.pc + 1 >= p.Funcs[self.f].Code.Len() or self.targets[self.pc + 1] > 0 or self.reads[d] != 1 {
+            return false;
+        }
+        return match p.Funcs[self.f].Code[self.pc + 1] {
+            Inst.Br(Opnd.Local(l), _, _) => {
+                value: l == d;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    fn Verdict(self: edit, p: view Program, d: view I64, how: view I64) {
+        if self.Next(p, d) {
+            self.fused = how;
+            return;
+        }
+        let r = self.To(d);
+        if how >= 16 {
+            edit self.a.SetIf(asm.Even, accumulator);
+            edit self.a.Set0(third);
+            edit self.a.MoveIf(asm.NotSame, accumulator, third);
+            if how == 17 {
+                edit self.a.AluK(asm.Xor, 4, Rm.Reg(accumulator), 1);
+            }
+            edit self.Keep(p, d, accumulator);
+            return;
+        }
+        edit self.a.SetIf(how, r);
+        edit self.Keep(p, d, r);
+    }
+    fn Reals(self: edit, p: view Program, d: view I64, op: view Bin, a: view Opnd, b: view Opnd, t: view I64) {
+        let wide = IsWide(p, t);
+        let x = edit self.Float(p, a, t, 0);
+        let y = edit self.Float(p, b, t, 1);
+        match op {
+            Bin.Lt => {
+                edit self.a.CmpF(wide, y, Rm.Reg(x));
+                edit self.Verdict(p, d, asm.Above);
+            },
+            Bin.Le => {
+                edit self.a.CmpF(wide, y, Rm.Reg(x));
+                edit self.Verdict(p, d, asm.NotBelow);
+            },
+            Bin.Gt => {
+                edit self.a.CmpF(wide, x, Rm.Reg(y));
+                edit self.Verdict(p, d, asm.Above);
+            },
+            Bin.Ge => {
+                edit self.a.CmpF(wide, x, Rm.Reg(y));
+                edit self.Verdict(p, d, asm.NotBelow);
+            },
+            Bin.Eq => {
+                edit self.a.CmpF(wide, x, Rm.Reg(y));
+                edit self.Verdict(p, d, 16);
+            },
+            Bin.Ne => {
+                edit self.a.CmpF(wide, x, Rm.Reg(y));
+                edit self.Verdict(p, d, 17);
+            },
+            _ => {
+                let to = self.ToF(d);
+                let r = if to == y then 0 else to;
+                edit self.a.MoveF(r, x);
+                edit self.a.AluF(match op {
+                    Bin.Add => {
+                        value: 88;
+                    },
+                    Bin.Sub => {
+                        value: 92;
+                    },
+                    Bin.Mul => {
+                        value: 89;
+                    },
+                    _ => {
+                        value: 94;
+                    }
+                }, wide, r, Rm.Reg(y));
+                edit self.KeepF(p, d, r);
+            }
+        }
+    }
+    fn Compare(self: edit, p: view Program, a: view Opnd, b: view Opnd) {
+        let x = edit self.Int(p, a, accumulator);
+        match Whole(b) {
+            Some(n) => {
+                if n == 0 {
+                    edit self.a.Test(8, x, x);
+                    return;
+                }
+                if asm.Fits32(n) {
+                    edit self.a.AluK(asm.Cmp, 8, Rm.Reg(x), n);
+                    return;
+                }
+            },
+            None => {}
+        }
+        let y = edit self.Int(p, b, second);
+        edit self.a.Alu(asm.Cmp, 8, x, Rm.Reg(y));
+    }
+    // Deja en `r` el entero recortado a su tamaño, y salta a `fail` si era otro.
+    fn Shorten(self: edit, r: view I64, size: view I64, signed: view Bool, fail: view I64) {
+        edit self.a.Widen(second, size, signed, r);
+        edit self.a.Alu(asm.Cmp, 8, r, Rm.Reg(second));
+        edit self.a.JumpIf(asm.NotSame, fail);
+    }
+    fn Ints(self: edit, p: view Program, d: view I64, op: view Bin, a: view Opnd, b: view Opnd, t: view I64) {
+        let size = self.shapes.All[t].Size;
+        let signed = IsSigned(p, t);
+        // Sin signo solo hay que distinguirlo con 64 bits: lo demás cabe con su signo.
+        let big = size == 8 and not signed;
+        let how = match op {
+            Bin.Lt => {
+                value: if big then asm.Below else asm.Less;
+            },
+            Bin.Le => {
+                value: if big then asm.NotAbove else asm.NotMore;
+            },
+            Bin.Gt => {
+                value: if big then asm.Above else asm.More;
+            },
+            Bin.Ge => {
+                value: if big then asm.NotBelow else asm.NotLess;
+            },
+            Bin.Eq => {
+                value: asm.Same;
+            },
+            Bin.Ne => {
+                value: asm.NotSame;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if how >= 0 {
+            edit self.Compare(p, a, b);
+            edit self.Verdict(p, d, how);
+            return;
+        }
+        let to = self.To(d);
+        match op {
+            Bin.Shl or Bin.Shr => {
+                let kind = if op == Bin.Shl then 4 else if signed then 7 else 5;
+                match Whole(b) {
+                    Some(n) => {
+                        let x = edit self.Int(p, a, accumulator);
+                        edit self.a.Move(to, x);
+                        edit self.a.Shift(kind, 8, to, n);
+                    },
+                    None => {
+                        let y = edit self.Int(p, b, second);
+                        edit self.a.Move(second, y);
+                        let x = edit self.Int(p, a, accumulator);
+                        edit self.a.Move(to, x);
+                        edit self.a.Shift(kind, 8, to, -1);
+                    }
+                }
+                if op == Bin.Shl {
+                    edit self.a.Widen(to, size, signed, to);
+                }
+                edit self.Keep(p, d, to);
+                return;
+            },
+            Bin.Div or Bin.Rem => {
+                edit self.Divide(p, d, op == Bin.Div, a, b, size, signed);
+                return;
+            },
+            _ => {}
+        }
+        let x = edit self.Int(p, a, accumulator);
+        var y = Rm.Reg(second);
+        var known = false;
+        var k = 0;
+        match Whole(b) {
+            Some(n) => {
+                known = asm.Fits32(n);
+                k = n;
+                if not known {
+                    edit self.a.Set(second, n);
+                }
+            },
+            None => {
+                y = Rm.Reg(edit self.Int(p, b, second));
+            }
+        }
+        let same = match y {
+            Rm.Reg(r) => {
+                value: r == to and not known;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        let r = if same then accumulator else to;
+        let sum = match op {
+            Bin.Add or Bin.WrapAdd or Bin.OverAdd => {
+                value: asm.Add;
+            },
+            Bin.Sub or Bin.WrapSub or Bin.OverSub => {
+                value: asm.Sub;
+            },
+            Bin.And => {
+                value: asm.And;
+            },
+            Bin.Or => {
+                value: asm.Or;
+            },
+            Bin.Xor => {
+                value: asm.Xor;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        let checked = op == Bin.Add or op == Bin.Sub or op == Bin.Mul;
+        let over = op == Bin.OverAdd or op == Bin.OverSub or op == Bin.OverMul;
+        let short = checked and size == 4 and signed;
+        let wide = if short then 4 else 8;
+        if sum >= 0 {
+            // `a - b` con `a` conocido no puede empezar en el registro de `b`: eso ya lo dice `same`.
+            edit self.a.Move(r, x);
+            if known {
+                edit self.a.AluK(sum, wide, Rm.Reg(r), k);
+            } else {
+                edit self.a.Alu(sum, wide, r, y);
+            }
+        } else if big and (checked or over) {
+            edit self.a.Move(accumulator, x);
+            if known {
+                edit self.a.Set(second, k);
+            }
+            edit self.a.One(4, 8, if known then Rm.Reg(second) else y);
+            edit self.a.Move(r, accumulator);
+        } else if known {
+            edit self.a.MulK(wide, r, Rm.Reg(x), k);
+        } else {
+            edit self.a.Move(r, x);
+            edit self.a.Mul(wide, r, y);
+        }
+        if checked {
+            let fail = edit self.Fails(match op {
+                Bin.Add => {
+                    value: "desbordamiento al sumar";
+                },
+                Bin.Sub => {
+                    value: "desbordamiento al restar";
+                },
+                _ => {
+                    value: "desbordamiento al multiplicar";
+                }
+            });
+            if size == 8 or short {
+                edit self.a.JumpIf(if big and sum >= 0 then asm.Below else asm.Over, fail);
+                if short {
+                    edit self.a.Widen(r, 4, true, r);
+                }
+            } else {
+                edit self.Shorten(r, size, signed, fail);
+            }
+        } else if over {
+            if size == 8 {
+                edit self.Verdict(p, d, if big and sum >= 0 then asm.Below else asm.Over);
+            } else {
+                edit self.a.Widen(second, size, signed, r);
+                edit self.a.Alu(asm.Cmp, 8, r, Rm.Reg(second));
+                edit self.Verdict(p, d, asm.NotSame);
+            }
+            return;
+        } else if size < 8 and (op == Bin.WrapAdd or op == Bin.WrapSub or op == Bin.WrapMul) {
+            edit self.a.Widen(r, size, signed, r);
+        }
+        edit self.Keep(p, d, r);
+    }
+    fn Divide(self: edit, p: view Program, d: view I64, whole: view Bool, a: view Opnd, b: view Opnd, size: view I64, signed: view Bool) {
+        let known = Whole(b);
+        let k = known.Or(0);
+        if known.IsSome() and k == 0 {
+            let zero = edit self.Fails("división por cero");
+            edit self.a.Jump(zero);
+            return;
+        }
+        let x = edit self.Int(p, a, accumulator);
+        // Entre una potencia de dos, sin dividir.
+        if known.IsSome() and k > 0 and U64(k).BitAnd(U64(k - 1)) == 0 {
+            let n = math.TrailingZeros(U64(k));
+            if not signed {
+                edit self.a.Move(accumulator, x);
+                if whole {
+                    edit self.a.Shift(5, 8, accumulator, n);
+                } else if asm.Fits32(k - 1) {
+                    edit self.a.AluK(asm.And, 8, Rm.Reg(accumulator), k - 1);
+                } else {
+                    edit self.a.Set(second, k - 1);
+                    edit self.a.Alu(asm.And, 8, accumulator, Rm.Reg(second));
+                }
+                edit self.Keep(p, d, accumulator);
+                return;
+            }
+            if n > 0 {
+                // Los negativos se redondean hacia cero.
+                edit self.a.Move(third, x);
+                edit self.a.Shift(7, 8, third, 63);
+                edit self.a.Shift(5, 8, third, 64 - n);
+                edit self.a.Move(accumulator, x);
+                edit self.a.Alu(asm.Add, 8, accumulator, Rm.Reg(third));
+                if whole {
+                    edit self.a.Shift(7, 8, accumulator, n);
+                } else if asm.Fits32(-k) {
+                    edit self.a.Move(second, x);
+                    edit self.a.AluK(asm.And, 8, Rm.Reg(accumulator), -k);
+                    edit self.a.Alu(asm.Sub, 8, second, Rm.Reg(accumulator));
+                    edit self.a.Move(accumulator, second);
+                } else {
+                    edit self.a.Shift(7, 8, accumulator, n);
+                    edit self.a.Shift(4, 8, accumulator, n);
+                    edit self.a.Move(second, x);
+                    edit self.a.Alu(asm.Sub, 8, second, Rm.Reg(accumulator));
+                    edit self.a.Move(accumulator, second);
+                }
+                edit self.Keep(p, d, accumulator);
+                return;
+            }
+        }
+        let y = edit self.Int(p, b, second);
+        let done = edit self.a.Label();
+        if known.IsNone() {
+            edit self.a.Test(8, y, y);
+            let zero = edit self.Fails("división por cero");
+            edit self.a.JumpIf(asm.Same, zero);
+        }
+        if signed and (known.IsNone() or k == -1) {
+            let go = edit self.a.Label();
+            edit self.a.AluK(asm.Cmp, 8, Rm.Reg(y), -1);
+            edit self.a.JumpIf(asm.NotSame, go);
+            if whole {
+                let fail = edit self.Fails("desbordamiento al dividir");
+                edit self.a.Move(accumulator, x);
+                edit self.a.One(3, 8, Rm.Reg(accumulator));
+                edit self.a.JumpIf(asm.Over, fail);
+                if size < 8 {
+                    edit self.a.Widen(third, size, true, accumulator);
+                    edit self.a.Alu(asm.Cmp, 8, third, Rm.Reg(accumulator));
+                    edit self.a.JumpIf(asm.NotSame, fail);
+                }
+            } else {
+                edit self.a.Set0(accumulator);
+                edit self.a.Set0(third);
+            }
+            edit self.a.Jump(done);
+            // Si vale -1, `x` puede haberse quedado en rax: no se vuelve a leer después.
+            edit self.a.Here(go);
+        }
+        let wide = if size == 8 then 8 else 4;
+        edit self.a.Move(accumulator, x);
+        if signed {
+            edit self.a.Spread(wide);
+            edit self.a.One(7, wide, Rm.Reg(y));
+        } else {
+            edit self.a.Set0(third);
+            edit self.a.One(6, wide, Rm.Reg(y));
+        }
+        if wide == 4 {
+            edit self.a.Widen(accumulator, 4, signed, accumulator);
+            edit self.a.Widen(third, 4, signed, third);
+        }
+        edit self.a.Here(done);
+        edit self.Keep(p, d, if whole then accumulator else third);
+    }
+    fn Cast(self: edit, p: view Program, d: view I64, t: view I64, o: view Opnd, from: view I64) {
+        if IsFloat(p, t) {
+            let wide = IsWide(p, t);
+            if IsFloat(p, from) {
+                let r = edit self.Float(p, o, from, 0);
+                if wide == IsWide(p, from) {
+                    edit self.KeepF(p, d, r);
+                } else {
+                    edit self.a.Resize(wide, 0, r);
+                    edit self.KeepF(p, d, 0);
+                }
+                return;
+            }
+            let r = edit self.Int(p, o, accumulator);
+            edit self.a.ZeroF(0);
+            if IsBig(p, from) {
+                let high = edit self.a.Label();
+                let done = edit self.a.Label();
+                edit self.a.Test(8, r, r);
+                edit self.a.JumpIf(8, high);
+                edit self.a.IntToF(wide, 0, r);
+                edit self.a.Jump(done);
+                edit self.a.Here(high);
+                // La mitad, sin perder el último bit, y el doble.
+                edit self.a.Move(second, r);
+                edit self.a.Move(third, r);
+                edit self.a.Shift(5, 8, second, 1);
+                edit self.a.AluK(asm.And, 4, Rm.Reg(third), 1);
+                edit self.a.Alu(asm.Or, 8, second, Rm.Reg(third));
+                edit self.a.IntToF(wide, 0, second);
+                edit self.a.AluF(88, wide, 0, Rm.Reg(0));
+                edit self.a.Here(done);
+            } else {
+                edit self.a.IntToF(wide, 0, r);
+            }
+            edit self.KeepF(p, d, 0);
+            return;
+        }
+        let r = edit self.Int(p, o, accumulator);
+        match KindOf(p, from) {
+            Some(a) => {
+                match KindOf(p, t) {
+                    Some(b) => {
+                        let low = a.Min().Less(b.Min());
+                        let high = b.Max().Less(a.Max());
+                        if low or high {
+                            let big = a == IntKind.U64;
+                            let fail = edit self.Later(2, o, Near(0, if big then 1 else 0), b.Name());
+                            if low {
+                                edit self.Bound(r, WordOf(Value.Int(b.Min())), asm.Less, fail);
+                            }
+                            if high {
+                                edit self.Bound(r, WordOf(Value.Int(b.Max())), if big then asm.Above else asm.More, fail);
+                            }
+                        }
+                    },
+                    None => {}
+                }
+            },
+            None => {}
+        }
+        edit self.Keep(p, d, r);
+    }
+    fn Bound(self: edit, r: view I64, n: view I64, how: view I64, fail: view I64) {
+        if n == 0 {
+            edit self.a.Test(8, r, r);
+        } else if asm.Fits32(n) {
+            edit self.a.AluK(asm.Cmp, 8, Rm.Reg(r), n);
+        } else {
+            edit self.a.Set(second, n);
+            edit self.a.Alu(asm.Cmp, 8, r, Rm.Reg(second));
+        }
+        edit self.a.JumpIf(how, fail);
+    }
+
+    // Añadir a una lista.
+    fn Append(self: edit, p: view Program, q: view Place, o: view Opnd) {
+        let f = self.f;
+        let e = Under(p, TypeOf(p, p.Funcs[f], q), Proj.At(o));
+        let size = self.shapes.All[e].Size;
+        let m = edit self.Reach(p, q);
+        edit self.a.Lea(second, m);
+        edit self.a.Load(accumulator, 8, false, Near(second, 8));
+        edit self.a.Alu(asm.Cmp, 8, accumulator, Rm.At(Near(second, 16)));
+        // Lo que aún hace falta después de hacerla crecer.
+        var saved: List<Save> = [];
+        match o {
+            Opnd.Local(l) => {
+                match self.homes[l] {
+                    Home.Gpr(r) => {
+                        if free.Contains(r) {
+                            edit saved.Push(Save(r, false, edit self.Room(8)));
+                        }
+                    },
+                    Home.Xmm(r) => {
+                        edit saved.Push(Save(r, true, edit self.Room(8)));
+                    },
+                    Home.Pair(a, b) => {
+                        for r in [a, b] {
+                            if free.Contains(r) {
+                                edit saved.Push(Save(r, false, edit self.Room(8)));
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+        let grow = edit self.a.Label();
+        let back = edit self.a.Label();
+        let kept = edit self.Room(8);
+        edit self.tails.Push(Tail(grow, 3, Loc(0, 0, 0), o, Mem(0, -1, size, kept, back), "", self.pc, move saved));
+        edit self.a.JumpIf(asm.Same, grow);
+        edit self.a.Here(back);
+        edit self.a.Load(third, 8, false, Near(second, 0));
+        if Power(size) {
+            edit self.a.Lea(third, Mem(third, accumulator, size, 0, -1));
+        } else {
+            edit self.a.MulK(8, accumulator, Rm.Reg(accumulator), size);
+            edit self.a.Alu(asm.Add, 8, third, Rm.Reg(accumulator));
+        }
+        edit self.a.AluK(asm.Add, 8, Rm.At(Near(second, 8)), 1);
+        edit self.Put(p, Near(third, 0), o, e);
+    }
+
+    // ---- Llamadas ----
+    // `g`: una función del programa, o -1 y entonces `name`, una del C.
+    fn Call(self: edit, p: view Program, d: view I64, t: view I64, args: view List<Arg>, types: view List<I64>, g: view I64, name: view String) {
+        let f = self.f;
+        var ints = 0;
+        var reals = 0;
+        var above = 0;
+        let hidden = InMemory(p, t, self.shapes);
+        var moves: List<Move> = [];
+        var realMoves: List<Move> = [];
+        var direct = hidden;
+        if hidden {
+            ints = 1;
+        }
+        // Primero lo que va en la pila y los lugares que hay que calcular: usan los registros de paso.
+        for i in 0..<args.Len() {
+            match args[i] {
+                Arg.Ref(q) => {
+                    if not p.Funcs[f].Locals[q.Base].IsRef and q.Base == d {
+                        direct = false;
+                    }
+                    var m = Near(0, 0);
+                    if q.Proj.IsEmpty() and p.Funcs[f].Locals[q.Base].IsRef {
+                        m = match self.homes[q.Base] {
+                            Home.Gpr(r) => {
+                                value: Near(r, 0);
+                            },
+                            _ => {
+                                value: Mem(-1, -1, 0, self.Slot(q.Base), -1);
+                            }
+                        };
+                    } else {
+                        m = edit self.Reach(p, q);
+                        if Touches(m, second) or Touches(m, third) {
+                            let at = edit self.Room(8);
+                            edit self.a.Lea(accumulator, m);
+                            edit self.a.Store(8, Near(asm.Rbp, at), accumulator);
+                            m = Mem(-1, -1, 0, at, -1);
+                        }
+                    }
+                    let from = if m.Scale == 0 then From.At(Near(asm.Rbp, m.Disp), 8, false) else From.Lea(m);
+                    if ints < 6 {
+                        edit moves.Push(Move(passed[ints], from));
+                        ints += 1;
+                    } else {
+                        if m.Scale == 0 {
+                            edit self.a.Load(accumulator, 8, false, Near(asm.Rbp, m.Disp));
+                        } else {
+                            edit self.a.Lea(accumulator, m);
+                        }
+                        edit self.a.Store(8, Near(asm.Rsp, above), accumulator);
+                        above += 8;
+                    }
+                },
+                Arg.Val(o) => {
+                    let a = types[i];
+                    let size = self.shapes.All[a].Size;
+                    let classes = Classes(p, a);
+                    var needInts = 0;
+                    var needReals = 0;
+                    for c in classes {
+                        if c == 0 {
+                            needInts += 1;
+                        } else {
+                            needReals += 1;
+                        }
+                    }
+                    if classes.IsEmpty() or ints + needInts > 6 or reals + needReals > 8 {
+                        if size < 8 and (KindOf(p, a)).IsSome() {
+                            let r = edit self.Int(p, o, accumulator);
+                            edit self.a.Store(8, Near(asm.Rsp, above), r);
+                        } else {
+                            edit self.Put(p, Near(asm.Rsp, above), o, a);
+                        }
+                        above += Up(size, 8);
+                        continue;
+                    }
+                    if IsFloat(p, a) {
+                        edit realMoves.Push(Move(reals, edit self.FloatFrom(p, o, a)));
+                        reals += 1;
+                        continue;
+                    }
+                    if (KindOf(p, a)).IsSome() {
+                        edit moves.Push(Move(passed[ints], self.IntFrom(p, o)));
+                        ints += 1;
+                        continue;
+                    }
+                    let l = match o {
+                        Opnd.Local(l) => {
+                            value: l;
+                        },
+                        _ => {
+                            value: -1;
+                        }
+                    };
+                    match self.homes[l] {
+                        Home.Pair(x, y) => {
+                            edit moves.Push(Move(passed[ints], From.Reg(x)));
+                            edit moves.Push(Move(passed[ints + 1], From.Reg(y)));
+                            ints += 2;
+                        },
+                        Home.Slot(at) => {
+                            // Leer hasta ocho bytes de más no importa: el sitio mide un múltiplo de ocho.
+                            for k in 0..<classes.Len() {
+                                if classes[k] == 0 {
+                                    edit moves.Push(Move(passed[ints], From.At(Near(asm.Rbp, at + k * 8), 8, false)));
+                                    ints += 1;
+                                } else {
+                                    edit realMoves.Push(Move(reals, From.AtF(Near(asm.Rbp, at + k * 8), true)));
+                                    reals += 1;
+                                }
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            }
+        }
+        var at = 0;
+        if hidden {
+            at = if direct then self.Slot(d) else edit self.Room(self.shapes.All[t].Size);
+            edit moves.Push(Move(passed[0], From.Lea(Near(asm.Rbp, at))));
+        }
+        self.out = if above > self.out then above else self.out;
+        edit self.Moves(realMoves, true);
+        edit self.Moves(moves, false);
+        // Lo que se ha entregado queda vacío.
+        for i in 0..<args.Len() {
+            match args[i] {
+                Arg.Val(Opnd.Local(l)) => {
+                    if not p.Funcs[f].Locals[l].IsRef and self.shapes.All[types[i]].Drop {
+                        edit self.Clear(p, types[i], Near(asm.Rbp, self.Slot(l)));
+                    }
+                },
+                _ => {}
+            }
+        }
+        if g >= 0 {
+            if self.site.Inner[g] {
+                edit self.Site(p, accumulator, p.Funcs[f].Locs[self.pc]);
+                let m = edit self.Ask("&nx_caller");
+                // r10 y r11 no llevan argumentos.
+                edit self.a.Load(11, 8, false, m);
+                edit self.a.Store(8, Near(11, 0), accumulator);
+            }
+            edit self.a.Call(g);
+        } else {
+            edit self.Reaches(name);
+        }
+        if hidden {
+            if not direct {
+                edit self.Bytes(Near(asm.Rbp, self.Slot(d)), Near(asm.Rbp, at), self.shapes.All[t].Size);
+            }
+            return;
+        }
+        edit self.Got(p, d, t);
+    }
+    // Lo que ha dado una llamada, a su sitio.
+    fn Got(self: edit, p: view Program, d: view I64, t: view I64) {
+        let size = self.shapes.All[t].Size;
+        match self.homes[d] {
+            Home.Gpr(r) => {
+                edit self.a.Widen(r, size, IsSigned(p, t), accumulator);
+            },
+            Home.Xmm(r) => {
+                edit self.a.MoveF(r, 0);
+            },
+            Home.Pair(a, b) => {
+                edit self.a.Move(b, third);
+                edit self.a.Move(a, accumulator);
+            },
+            Home.Slot(at) => {
+                let classes = Classes(p, t);
+                var ints = 0;
+                var reals = 0;
+                for k in 0..<classes.Len() {
+                    let part = if size - k * 8 >= 8 then 8 else size - k * 8;
+                    if classes[k] == 0 {
+                        edit self.Partly(Near(asm.Rbp, at + k * 8), if ints == 0 then accumulator else third, part);
+                        ints += 1;
+                    } else {
+                        edit self.a.StoreF(part == 8, Near(asm.Rbp, at + k * 8), reals);
+                        reals += 1;
+                    }
+                }
+            },
+            Home.None => {}
+        }
+    }
+    fn IntFrom(self: view, p: view Program, o: view Opnd) -> From {
+        match o {
+            Opnd.Const(v) => {
+                return From.Num(WordOf(v));
+            },
+            Opnd.Local(l) => {
+                let t = p.Funcs[self.f].Locals[l].Type;
+                let size = self.shapes.All[t].Size;
+                let there = p.Funcs[self.f].Locals[l].IsRef;
+                match self.homes[l] {
+                    Home.Gpr(r) => {
+                        return if there then From.At(Near(r, 0), size, IsSigned(p, t)) else From.Reg(r);
+                    },
+                    Home.Slot(at) => {
+                        if there {
+                            Fail("referencia sin registro");
+                        }
+                        return From.At(Near(asm.Rbp, at), size, IsSigned(p, t));
+                    },
+                    _ => {
+                        return From.Num(0);
+                    }
+                }
+            }
+        }
+    }
+    fn FloatFrom(self: edit, p: view Program, o: view Opnd, t: view I64) -> From {
+        let wide = IsWide(p, t);
+        match o {
+            Opnd.Const(v) => {
+                return From.NumF(Number(v), wide);
+            },
+            Opnd.Local(l) => {
+                let there = p.Funcs[self.f].Locals[l].IsRef;
+                match self.homes[l] {
+                    Home.Xmm(r) => {
+                        return From.Reg(r);
+                    },
+                    Home.Gpr(r) => {
+                        return From.AtF(Near(r, 0), wide);
+                    },
+                    Home.Slot(at) => {
+                        if there {
+                            Fail("referencia sin registro");
+                        }
+                        return From.AtF(Near(asm.Rbp, at), wide);
+                    },
+                    _ => {
+                        return From.NumF(0.0, wide);
+                    }
+                }
+            }
+        }
+    }
+    // `d = name(&m)`.
+    fn Returning(self: edit, p: view Program, d: view I64, t: view I64, m: view Mem, name: view String) {
+        if InMemory(p, t, self.shapes) {
+            edit self.Moves([Move(passed[0], From.Lea(Near(asm.Rbp, self.Slot(d)))), Move(passed[1], From.Lea(m))], false);
+            edit self.Reaches(name);
+            return;
+        }
+        edit self.a.Lea(passed[0], m);
+        edit self.Reaches(name);
+        edit self.Got(p, d, t);
+    }
+    fn Give(self: edit, p: view Program, o: view Opnd) {
+        let t = p.Funcs[self.f].Ret;
+        let size = self.shapes.All[t].Size;
+        if self.hidden != 0 {
+            edit self.a.Load(second, 8, false, Near(asm.Rbp, self.hidden));
+            edit self.Put(p, Near(second, 0), o, t);
+            edit self.a.Move(accumulator, second);
+        } else if IsFloat(p, t) {
+            let r = edit self.Float(p, o, t, 0);
+            edit self.a.MoveF(0, r);
+        } else if (KindOf(p, t)).IsSome() {
+            let r = edit self.Int(p, o, accumulator);
+            edit self.a.Move(accumulator, r);
+        } else {
+            match o {
+                Opnd.Local(l) => {
+                    match self.homes[l] {
+                        Home.Pair(a, b) => {
+                            edit self.a.Move(accumulator, a);
+                            edit self.a.Move(third, b);
+                        },
+                        Home.Slot(at) => {
+                            let classes = Classes(p, t);
+                            var ints = 0;
+                            var reals = 0;
+                            for k in 0..<classes.Len() {
+                                if classes[k] == 0 {
+                                    edit self.a.Load(if ints == 0 then accumulator else third, 8, false, Near(asm.Rbp, at + k * 8));
+                                    ints += 1;
+                                } else {
+                                    edit self.a.LoadF(reals, true, Near(asm.Rbp, at + k * 8));
+                                    reals += 1;
+                                }
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
+        if not self.saved.IsEmpty() {
+            edit self.a.Lea(asm.Rsp, Near(asm.Rbp, -8 * self.saved.Len()));
+            var i = self.saved.Len() - 1;
+            while i >= 0 {
+                edit self.a.Pop(self.saved[i]);
+                i -= 1;
+            }
+            edit self.a.Pop(asm.Rbp);
+        } else {
+            edit self.a.Leave();
+        }
+        edit self.a.Ret();
+    }
+}
+
+fn InMemory(p: view Program, t: view I64, shapes: view Shapes) -> Bool {
+    return shapes.All[t].Size > 16;
+}
+
+fn IsText(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.String => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsBig(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(IntKind.U64) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsElement(x: view Proj) -> Bool {
+    return match x {
+        Proj.Index(_) or Proj.At(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Jumps(x: view Inst) -> List<I64> {
+    return match x {
+        Inst.Jump(t) => {
+            value: [t];
+        },
+        Inst.Br(_, a, b) => {
+            value: [a, b];
+        },
+        _ => {
+            value: [];
+        }
+    };
+}
