@@ -348,10 +348,7 @@ fn TestSeConstruyeIgualEnCualquierCarpeta() {
         test.Check(r.Code == 2 and r.Err.Contains("--no-hot"), "{r}");
     }
     test.Check(made[0] == made[1]);
-    // Los enlazadores de Windows y de macOS apuntan la hora o la carpeta por su cuenta.
-    if OnLinux() {
-        test.Check(exes[0] == exes[1]);
-    }
+    test.Check(exes[0] == exes[1]);
 }
 
 fn Holds(all: view Bytes, part: view Bytes) -> Bool {

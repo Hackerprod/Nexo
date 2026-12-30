@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       equipos:
-        description: linux-arm, mac-arm, mac-arm-26, linux, windows
+        description: linux-arm, mac-arm, mac-arm-26, linux, windows; y los más viejos, linux-22, linux-arm-22, windows-2022, mac-arm-14
         default: linux-arm mac-arm linux windows
       pruebas:
         description: solo estas (nombres de compilador/pruebas, y `nexo` para las del compilador por dentro); vacío, todas
@@ -20,12 +20,15 @@ on:
       sueltos:
         description: cada trabajo construye el suyo y no espera a nadie (si o no); para cuando GitHub tarda en dar una máquina
         default: "no"
+      iguales:
+        description: en vez de las pruebas, construir en dos equipos limpios y comparar los ejecutables (si o no)
+        default: "no"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}-${{ inputs.sueltos }}
+  group: ci-${{ github.ref }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}-${{ inputs.sueltos }}-${{ inputs.iguales }}
   cancel-in-progress: true
 
 jobs:
@@ -43,7 +46,9 @@ jobs:
         run: |
           python3 -I - <<'FIN' >> "$GITHUB_OUTPUT"
           import json, os
-          maquina = {"linux-arm": "ubuntu-24.04-arm", "mac-arm": "macos-15", "mac-arm-26": "macos-26", "linux": "ubuntu-24.04", "windows": "windows-2025"}
+          maquina = {"linux-arm": "ubuntu-24.04-arm", "mac-arm": "macos-15", "mac-arm-26": "macos-26", "linux": "ubuntu-24.04", "windows": "windows-2025",
+                     # Los sistemas más viejos en que se comprueba: «Versiones mínimas», en CONTRATO.md.
+                     "linux-22": "ubuntu-22.04", "linux-arm-22": "ubuntu-22.04-arm", "windows-2022": "windows-2022", "mac-arm-14": "macos-14"}
           # Lo que más tarda, repartido.
           grupos = ["contrato visibilidad cli paquetes documentacion guia tablas sistema", "fuzz nombres generaciones red librerias_c", "nexo biblioteca aplicaciones",
                     "costes comparar escala errores formato derivacion", "consola salida lineas entrada ordenes confianza bucles probar python velocidad", "recarga", "tipos", "carreras"]
@@ -56,7 +61,7 @@ jobs:
 
   construir:
     needs: plan
-    if: ${{ inputs.sueltos != 'si' }}
+    if: ${{ inputs.sueltos != 'si' && inputs.iguales != 'si' }}
     name: construir (${{ matrix.equipo }})
     runs-on: ${{ matrix.maquina }}
     timeout-minutes: 30
@@ -85,7 +90,7 @@ jobs:
   probar:
     needs: [plan, construir]
     name: ${{ matrix.equipo }} · ${{ matrix.pruebas }}
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && inputs.iguales != 'si' }}
     runs-on: ${{ matrix.maquina }}
     timeout-minutes: 60
     strategy:
@@ -167,3 +172,55 @@ jobs:
         env:
           CXX: ${{ matrix.equipo == 'windows' && 'cl' || startsWith(matrix.equipo, 'mac') && 'clang++' || 'g++' }}
         run: cd pruebas && ../hecho/nexo run medir.n velocidad
+
+  # Dos equipos distintos, recién puestos, con el código en carpetas distintas.
+  huellas:
+    needs: plan
+    if: ${{ inputs.iguales == 'si' }}
+    name: huellas (${{ matrix.equipo.equipo }}, ${{ matrix.carpeta }})
+    runs-on: ${{ matrix.equipo.maquina }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        equipo: ${{ fromJSON(needs.plan.outputs.equipos) }}
+        carpeta: [uno, otra/carpeta]
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ matrix.carpeta }}/compilador
+    steps:
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@v4
+        with:
+          path: ${{ matrix.carpeta }}
+      - run: if [ "$RUNNER_OS" = Windows ]; then cmd //c construir.cmd; else sh construir.sh; fi
+      - run: |
+          (uname -a; cc --version; clang --version) 2>&1 || true
+          bash pruebas/huellas.sh | tee hecho/huellas.txt
+          echo "nombre=huellas-${{ matrix.equipo.equipo }}-$(echo '${{ matrix.carpeta }}' | tr / -)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.nombre }}
+          path: |
+            ${{ matrix.carpeta }}/compilador/hecho/huellas.txt
+            ${{ matrix.carpeta }}/compilador/hecho/huellas
+            ${{ matrix.carpeta }}/compilador/hecho/nexo*
+          retention-days: 3
+
+  iguales:
+    needs: [plan, huellas]
+    if: ${{ !cancelled() && inputs.iguales == 'si' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+      - run: |
+          mal=
+          for uno in huellas-*-uno; do
+            e=${uno#huellas-}; e=${e%-uno}
+            if diff "$uno/huellas.txt" "huellas-$e-otra-carpeta/huellas.txt"; then echo "$e: iguales, $(wc -l < "$uno/huellas.txt")"
+            else echo "$e: DISTINTOS"; mal=1; fi
+          done
+          [ -z "$mal" ]
