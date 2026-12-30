@@ -366,6 +366,8 @@ pub enum RawOp {
     Lanes(Lane),
     // Dos vistas: Bool, ¿no tienen ningún byte en común?
     Apart,
+    // De unos bytes, el que ocupa ese sitio, o -1 si no hay tantos.
+    Letter,
     // Uno sin sitios. No lleva lugar.
     Empty,
     // Da sitio para tantos valores, alineado a tanto, a uno que no lo tiene. Bool: había memoria.

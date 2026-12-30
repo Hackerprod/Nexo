@@ -25,11 +25,13 @@ pub fn Better(p: move Program) -> Program with no_io {
         }
     }
     p = inline.Wide(move p);
+    let bytes = BytesOf(edit p);
     for f in 0..<p.Funcs.Len() {
         if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() {
             continue;
         }
         var w = NewWork(p.Funcs[f]);
+        edit w.Letters(bytes);
         for _ in 0..<6 {
             if not (edit w.Split(p)) {
                 break;
@@ -62,6 +64,27 @@ pub fn Better(p: move Program) -> Program with no_io {
         p.Funcs[f].Locals = w.locals;
     }
     return move p;
+}
+
+// El tipo de los bytes de un texto, sin copiarlos.
+fn BytesOf(p: edit Program) -> I64 {
+    var byte = -1;
+    for t in 0..<p.Types.Len() {
+        if p.Types[t] == TyDef.Int(ir.IntKind.U8) {
+            byte = t;
+        }
+    }
+    if byte < 0 {
+        edit p.Types.Push(TyDef.Int(ir.IntKind.U8));
+        byte = p.Types.Len() - 1;
+    }
+    for t in 0..<p.Types.Len() {
+        if p.Types[t] == TyDef.Slice(byte) {
+            return t;
+        }
+    }
+    edit p.Types.Push(TyDef.Slice(byte));
+    return p.Types.Len() - 1;
 }
 
 // Una lista que solo se hace para dar a una función un trozo de otra no se hace: se le da el trozo.
@@ -752,7 +775,7 @@ extend Work {
             Inst.Take(_, _) or Inst.Store(_, Opnd.Local(_)) => {
                 value: hollow;
             },
-            Inst.Const(_, _) => {
+            Inst.Const(_, _) or Inst.Peek(_, _) => {
                 value: true;
             },
             Inst.MakeEnum(d, _, v) or Inst.MakeStruct(d, v) => {
@@ -809,7 +832,7 @@ extend Work {
 // ¿Solo mira o mueve los lugares que nombra, y no se queda con ninguno?
 fn Watches(x: view Inst) -> Bool {
     return match x {
-        Inst.Copy(_, _) or Inst.Take(_, _) or Inst.Store(_, _) or Inst.Drop(_) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.MakeStruct(_, _) or Inst.MakeEnum(_, _, _) or Inst.Ret(_) or Inst.Br(_, _, _) or Inst.Const(_, _) or Inst.Fault(_) or Inst.Push(_, _) or Inst.Jump(_) => {
+        Inst.Copy(_, _) or Inst.Take(_, _) or Inst.Store(_, _) or Inst.Drop(_) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.MakeStruct(_, _) or Inst.MakeEnum(_, _, _) or Inst.Ret(_) or Inst.Br(_, _, _) or Inst.Const(_, _) or Inst.Fault(_) or Inst.Push(_, _) or Inst.Jump(_) or Inst.Raw(_, RawOp.Letter, _, _) or Inst.Peek(_, _) => {
             value: true;
         },
         _ => {
@@ -1552,8 +1575,20 @@ struct Facts {
 
 extend Work {
     // Lo que ya está calculado y sigue valiendo se usa. A un bloque al que solo se llega desde otro le vale lo que sabía ese.
+    // ¿Solo dice dónde están los bytes de un texto, en un local que no se vuelve a escribir?
+    fn Sees(self: view, p: view Program, x: view Inst) -> Bool {
+        return match x {
+            Inst.Peek(d, _) => {
+                value: self.held[d] and self.writes[d] == 1 and d >= self.params and IsView(p, self.locals[d].Type);
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
     fn Again(self: edit, p: view Program) -> Bool {
         var did = false;
+        var twins: List<Twins> = [];
         let roots = self.Roots();
         // De cada bloque, desde cuál se llega, si es uno solo.
         var from = core.FillList(-1, self.blocks.Len());
@@ -1577,6 +1612,11 @@ extend Work {
                 if Repeats(self, p, x) {
                     match Find(facts, x) {
                         Some(l) => {
+                            if self.Sees(p, x) {
+                                // La misma vista: todos usan la primera.
+                                edit twins.Push(Twins(x.Dst(), l));
+                                continue;
+                            }
                             self.code[i] = Inst.Store(At(x.Dst()), Opnd.Local(l));
                             did = true;
                             edit self.Forget(edit facts, self.code[i], roots, p);
@@ -1596,6 +1636,34 @@ extend Work {
                 facts.had = facts.had[facts.had.Len() - 64..<facts.had.Len()].ToList();
             }
             known[b] = Some(move facts);
+        }
+        if not twins.IsEmpty() {
+            var names = Same(self.locals.Len());
+            // Al revés: la primera de todas es la que queda.
+            for k in 0..<twins.Len() {
+                let t = twins[twins.Len() - 1 - k];
+                for j in 0..<twins.Len() {
+                    if twins[j].copy == t.from {
+                        twins[twins.Len() - 1 - k].from = twins[j].from;
+                    }
+                }
+            }
+            for t in twins {
+                edit names.Rename(t.copy, t.from);
+            }
+            for i in 0..<self.code.Len() {
+                let x = self.code[i];
+                var twin = false;
+                for t in twins {
+                    twin = twin or x.Dst() == t.copy;
+                }
+                if twin {
+                    self.gone[i] = true;
+                } else {
+                    self.code[i] = edit names.Inst(x);
+                }
+            }
+            did = true;
         }
         return did;
     }
@@ -1816,6 +1884,54 @@ fn Holds64(p: view Program, t: view I64, n: view Num) -> Bool {
     return not big and x >= r.low and x <= r.high;
 }
 
+// Dos vistas de lo mismo.
+struct Twins {
+    copy: I64;
+    from: I64;
+}
+
+fn IsView(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Slice(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+struct Letter {
+    to: I64;
+    text: Place;
+    at: Option<Opnd>;
+}
+
+fn LetterIn(d: view I64, name: view String, args: view List<Arg>) -> Option<Letter> {
+    if name != "text_byte_len" and name != "text_byte_at" {
+        return None;
+    }
+    let q = match args[0] {
+        Arg.Ref(q) => {
+            value: q;
+        },
+        _ => {
+            return None;
+        }
+    };
+    if name == "text_byte_len" {
+        return Some(Letter(d, q, None));
+    }
+    return match args[1] {
+        Arg.Val(o) => {
+            value: Some(Letter(d, q, Some(o)));
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
 // `at` vale lo que `from` más `by`.
 struct Sum {
     at: I64;
@@ -1877,7 +1993,13 @@ fn Sure(q: view Place, facts: view Facts, did: edit Bool) -> Place {
 // Lo que se puede guardar: un número que sale de otros, o de un sitio de la memoria.
 fn Repeats(w: view Work, p: view Program, x: view Inst) -> Bool {
     let d = x.Dst();
-    if d < 0 or not w.plain[d] {
+    if d < 0 {
+        return false;
+    }
+    if w.Sees(p, x) {
+        return true;
+    }
+    if not w.plain[d] {
         return false;
     }
     return match x {
@@ -1907,6 +2029,16 @@ fn Find(facts: view Facts, x: view Inst) -> Option<I64> {
 
 fn Alike(a: view Inst, b: view Inst) -> Bool {
     return match a {
+        Inst.Peek(_, q) => {
+            value: match b {
+                Inst.Peek(_, r) => {
+                    value: q == r;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
         Inst.Bin(_, op, x, y, t) => {
             value: match b {
                 Inst.Bin(_, o, z, w, u) => {
@@ -1994,7 +2126,7 @@ fn Like(a: view Place, b: view Place) -> Bool {
 // De qué local sale lo que lee de la memoria, o -1 si solo mira números.
 fn Memory(x: view Inst) -> I64 {
     return match x {
-        Inst.Len(_, q) or Inst.Tag(_, q) or Inst.Copy(_, q) => {
+        Inst.Len(_, q) or Inst.Tag(_, q) or Inst.Copy(_, q) or Inst.Peek(_, q) => {
             value: q.Base;
         },
         _ => {
@@ -2021,7 +2153,7 @@ fn Touches(plain: view List<Bool>, x: view Inst) -> Touch {
         Inst.Push(q, _) or Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(q), _) => {
             value: Touch.Place(q);
         },
-        Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) => {
+        Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) or Inst.Raw(_, RawOp.Letter, _, _) => {
             value: Touch.Nothing;
         },
         _ => {
@@ -2209,7 +2341,7 @@ extend Work {
                 _ => {}
             }
             let d = x.Dst();
-            if d < self.params or not self.plain[d] or self.writes[d] != 1 {
+            if d < self.params or not (self.plain[d] or self.Sees(p, x)) or self.writes[d] != 1 {
                 continue;
             }
             let y = self.code[i];
@@ -2283,7 +2415,7 @@ extend Work {
                     }
                 };
             },
-            Inst.Copy(_, q) or Inst.Len(_, q) => {
+            Inst.Copy(_, q) or Inst.Len(_, q) or Inst.Peek(_, q) => {
                 value: not (q.Proj.IsEmpty() and self.plain[q.Base]) and Fields(q) and not all and roots[q.Base] >= 0 and not hit[roots[q.Base]] and TypeAt(p, self.locals, q) >= 0 and (not self.locals[q.Base].IsRef or self.Set(q.Base, head));
             },
             _ => {
@@ -2734,6 +2866,42 @@ extend Work {
             }
         }
         return Reaches(p, self.locals[l].Type);
+    }
+    // Mirar un byte de un texto, o cuántos tiene, sin llamar a nadie: se ve dónde están una vez, y después es como una vista.
+    fn Letters(self: edit, bytes: view I64) {
+        var extra: List<Extra> = [];
+        for i in 0..<self.code.Len() {
+            let new = match self.code[i] {
+                Inst.CallExt(d, name, args) => {
+                    value: LetterIn(d, name, args);
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            match new {
+                Some(x) => {
+                    edit self.locals.Push(Local(bytes, false, None));
+                    let v = self.locals.Len() - 1;
+                    edit extra.Push(Extra(i, [Inst.Peek(v, x.text)]));
+                    self.code[i] = match x.at {
+                        Some(o) => {
+                            value: Inst.Raw(x.to, RawOp.Letter, None, [Opnd.Local(v), o]);
+                        },
+                        None => {
+                            value: Inst.Len(x.to, At(v));
+                        }
+                    };
+                },
+                None => {}
+            }
+        }
+        if not extra.IsEmpty() {
+            self.splice = Same(self.locals.Len());
+            self.live = flow.Live(self.code);
+            self.gone = core.FillList(false, self.code.Len());
+            edit self.Insert(move extra, -1);
+        }
     }
     // Lo que solo falla, al final.
     fn Chill(self: edit, p: view Program) {

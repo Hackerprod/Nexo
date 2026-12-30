@@ -1731,7 +1731,7 @@ extend Gen {
                     }
                 };
             },
-            Inst.Raw(_, RawOp.Cut, _, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) => {
+            Inst.Raw(_, RawOp.Cut, _, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) or Inst.Raw(_, RawOp.Letter, _, _) => {
                 value: 0;
             },
             Inst.Veil(_, _) or Inst.Extend(_, _) or Inst.MakeGen(_, _) or Inst.MakeFuture(_, _, _, _) or Inst.Raw(_, _, _, _) => {
@@ -4161,6 +4161,57 @@ extend Gen {
         edit self.Keep(p, d, r);
     }
 
+    // Dónde están los bytes de un texto y cuántos son. Con el primer bit de la última palabra puesto van dentro, y los siete
+    // siguientes dicen cuántos.
+    fn Bytes16(self: edit, p: view Program, d: view I64, q: view Place) {
+        let m = edit self.Reach(p, q);
+        let out = edit self.a.Label();
+        let end = edit self.a.Label();
+        edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
+        edit self.a.Test(8, accumulator, accumulator);
+        edit self.a.JumpIf(asm.NotLess, out);
+        edit self.a.Shift(5, 8, accumulator, 56);
+        edit self.a.AluK(asm.And, 4, Rm.Reg(accumulator), 127);
+        edit self.a.Lea(third, m);
+        edit self.a.Jump(end);
+        edit self.a.Here(out);
+        edit self.a.Load(accumulator, 8, false, Beyond(m, 8));
+        edit self.a.Load(third, 8, false, m);
+        edit self.a.Here(end);
+        match self.HomeOf(d) {
+            Home.Pair(a, b) => {
+                edit self.a.Move(a, third);
+                edit self.a.Move(b, accumulator);
+            },
+            _ => {
+                let to = self.Slot(d);
+                edit self.a.Store(8, to, third);
+                edit self.a.Store(8, Beyond(to, 8), accumulator);
+            }
+        }
+    }
+    fn Letter(self: edit, p: view Program, d: view I64, v: view List<Opnd>) {
+        let i = edit self.Int(p, v[1], third);
+        let end = edit self.a.Label();
+        var data = second;
+        match self.HomeOf(NamedBy(v[0])) {
+            Home.Pair(a, b) => {
+                edit self.a.Alu(asm.Cmp, 8, i, Rm.Reg(b));
+                data = a;
+            },
+            _ => {
+                let at = self.Slot(NamedBy(v[0]));
+                edit self.a.Load(second, 8, false, at);
+                edit self.a.Alu(asm.Cmp, 8, i, Rm.At(Beyond(at, 8)));
+            }
+        }
+        // Escribir un número no cambia los avisos.
+        edit self.a.SetK(accumulator, -1);
+        edit self.a.JumpIf(asm.NotBelow, end);
+        edit self.a.Load(accumulator, 1, false, Mem(data, i, 1, 0, -1));
+        edit self.a.Here(end);
+        edit self.Keep(p, d, accumulator);
+    }
     // Las que casi nunca están en un bucle que pese, y las de `glue.n`.
     fn More(self: edit, p: view Program, x: view Inst, d: view I64, t: view I64) {
         let f = self.f;
@@ -4169,6 +4220,10 @@ extend Gen {
                 edit self.Low(p, d, t, op, places, ops);
             },
             Inst.Peek(_, q) => {
+                if IsText(p, TypeOf(p, p.Funcs[f], q)) {
+                    edit self.Bytes16(p, d, q);
+                    return;
+                }
                 if IsSlice(p, TypeOf(p, p.Funcs[f], q)) and not IsSlice(p, t) {
                     // Un trozo, visto como una lista entera.
                     let to = self.Slot(d);
@@ -5247,6 +5302,10 @@ extend Gen {
                 edit self.Apart(p, d, v);
                 return;
             },
+            RawOp.Letter => {
+                edit self.Letter(p, d, v);
+                return;
+            },
             _ => {}
         }
         var e = t;
@@ -5328,7 +5387,7 @@ extend Gen {
                 edit self.Run(p, "nxo_source", [list]);
                 edit self.Answer(p, d, 8, true);
             },
-            RawOp.Lanes(_) or RawOp.Apart => {},
+            RawOp.Lanes(_) or RawOp.Apart or RawOp.Letter => {},
             RawOp.Cut => {
                 let a = edit self.Again(m, second);
                 let n = edit self.Int(p, v[0], accumulator);
