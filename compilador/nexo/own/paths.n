@@ -91,6 +91,23 @@ extend Env {
             return;
         }
         let v = self.Result(x, plain);
+        // Una copia de otro: mientras ninguno cambie, valen lo mismo.
+        let from = match x {
+            Inst.Copy(_, q) => {
+                value: if q.Proj.IsEmpty() then q.Base else -1;
+            },
+            Inst.Store(_, Opnd.Local(a)) => {
+                value: a;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if from >= 0 and from != d and plain[from] and v.IsNone() {
+            edit self.Lose(d);
+            edit self.tests.Push(Test(d, from, Value.Bool(true), true));
+            return;
+        }
         match x {
             Inst.Bin(_, op, Opnd.Local(a), o, _) => {
                 if op == Bin.Eq or op == Bin.Ne {
@@ -186,6 +203,12 @@ extend Env {
         }
         if self.Get(Opnd.Local(l)).IsNone() {
             edit self.known.Push(Known(l, Value.Bool(yes)));
+            // Y sus copias.
+            for t in self.tests {
+                if t.left == l and self.Get(Opnd.Local(t.local)).IsNone() {
+                    edit self.known.Push(Known(t.local, Value.Bool((t.right == Value.Bool(yes)) == t.same)));
+                }
+            }
         }
     }
 }

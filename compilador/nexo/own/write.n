@@ -2748,7 +2748,7 @@ extend Gen {
             },
             _ => {}
         }
-        let x = edit self.Int(p, a, accumulator);
+        var x = edit self.Int(p, a, accumulator);
         var y = Rm.Reg(second);
         var known = false;
         var k = 0;
@@ -2764,7 +2764,7 @@ extend Gen {
                 y = Rm.Reg(edit self.Int(p, b, second));
             }
         }
-        let same = match y {
+        var same = match y {
             Rm.Reg(r) => {
                 value: r == to and not known;
             },
@@ -2772,6 +2772,23 @@ extend Gen {
                 value: false;
             }
         };
+        let turns = match op {
+            Bin.Add or Bin.WrapAdd or Bin.And or Bin.Or or Bin.Xor or Bin.WrapMul => {
+                value: true;
+            },
+            Bin.Mul => {
+                value: not big;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if same and turns {
+            // Da igual el orden: se empieza por el que ya está en su sitio.
+            y = Rm.Reg(x);
+            x = to;
+            same = false;
+        }
         let r = if same then accumulator else to;
         let sum = match op {
             Bin.Add or Bin.WrapAdd or Bin.OverAdd => {
@@ -2796,7 +2813,9 @@ extend Gen {
         let checked = op == Bin.Add or op == Bin.Sub or op == Bin.Mul;
         let over = op == Bin.OverAdd or op == Bin.OverSub or op == Bin.OverMul;
         let short = checked and size == 4 and signed;
-        let wide = if short then 4 else 8;
+        // Sin signo, el acarreo de la cuenta de 32 bits ya lo dice, y lo de arriba queda a cero.
+        let carry = size == 4 and not signed and sum >= 0 and (checked or op == Bin.WrapAdd or op == Bin.WrapSub);
+        let wide = if short or carry then 4 else 8;
         if sum >= 0 {
             // `a - b` con `a` conocido no puede empezar en el registro de `b`: eso ya lo dice `same`.
             edit self.a.Move(r, x);
@@ -2830,8 +2849,8 @@ extend Gen {
                     value: "desbordamiento al multiplicar";
                 }
             });
-            if size == 8 or short {
-                edit self.a.JumpIf(if big and sum >= 0 then asm.Below else asm.Over, fail);
+            if size == 8 or short or carry {
+                edit self.a.JumpIf(if (big or carry) and sum >= 0 then asm.Below else asm.Over, fail);
                 if short {
                     edit self.a.Widen(r, 4, true, r);
                 }
@@ -2847,7 +2866,7 @@ extend Gen {
                 edit self.Verdict(p, d, asm.NotSame);
             }
             return;
-        } else if size < 8 and (op == Bin.WrapAdd or op == Bin.WrapSub or op == Bin.WrapMul) {
+        } else if size < 8 and not carry and (op == Bin.WrapAdd or op == Bin.WrapSub or op == Bin.WrapMul) {
             edit self.a.Widen(r, size, signed, r);
         }
         edit self.Keep(p, d, r);
