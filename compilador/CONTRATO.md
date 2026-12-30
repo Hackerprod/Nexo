@@ -300,7 +300,7 @@ diferencias, las tres más estrictas:
 ### Qué textos comparten memoria
 
 P04 y P06: dónde vive un texto es cosa del ejecutable y no cambia lo que hace el programa, así que ninguna función lo dice. Lo que sí se promete, para poder
-guardar trozos sin guardar lo grande, está en la guía («Memoria», en los textos) y lo comprueba por dentro `texts_share_what_the_guide_says`, en
+guardar trozos sin guardar lo grande, está en la guía («Memoria», en los textos) y lo comprueba por dentro `TestLosTextosCompartenLoQueDiceLaGuia`, en
 `pruebas/ordenes.n`:
 
 - Un trozo de más de 23 bytes, de `SliceBytes`, `Trim`, `Split`, `Lines`, `Words` y demás, mantiene viva la memoria del texto entero.
