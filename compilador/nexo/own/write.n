@@ -231,6 +231,14 @@ pub struct Gen {
     did: I64;
     // Es para Windows: cambia cómo se llega a lo de cada hilo, y que la pila se pide página a página.
     windows: Bool;
+    // Dónde está lo que se compara a continuación, que aún no se ha leído, y qué local es.
+    waiting: Option<Wait>;
+}
+
+// Un local que se compara a continuación, y dónde está, que aún no se ha leído.
+struct Wait {
+    at: Mem;
+    of: I64;
 }
 
 fn KindOf(p: view Program, t: view I64) -> Option<IntKind> {
@@ -510,7 +518,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -2665,6 +2673,10 @@ extend Gen {
                     return;
                 }
                 let m = edit self.Reach(p, q);
+                if not takes and self.Waits(p, d, t, m) {
+                    self.waiting = Some(Wait(m, d));
+                    return;
+                }
                 if not self.shapes.All[t].Drop {
                     edit self.Fetch(p, d, t, m);
                     return;
@@ -3327,6 +3339,67 @@ extend Gen {
         let y = edit self.Int(p, b, second);
         edit self.a.Alu(asm.Cmp, 8, x, Rm.Reg(y));
     }
+    // ¿Solo quiere `d`, que se lee de ahí, la comparación que viene? Entonces se compara con la memoria, si la otra parte está a mano.
+    fn Waits(self: view, p: view Program, d: view I64, t: view I64, m: view Mem) -> Bool {
+        let f = self.f;
+        let next = self.pc + 1;
+        let loose = m.Base == accumulator or m.Base == second or m.Base == third or m.Index == accumulator or m.Index == second or m.Index == third;
+        if self.a.Arm or self.framed or not self.guide.IsEmpty() or loose or m.Symbol >= 0 or next >= p.Funcs[f].Code.Len() or self.targets[next] > 0 or self.reads[d] != 1 {
+            return false;
+        }
+        if next < self.turns.Len() and self.turns[next] or not IsInt(p, t) {
+            return false;
+        }
+        return match p.Funcs[f].Code[next] {
+            Inst.Bin(_, op, a, b, of) => {
+                value: of == t and IsCompare(op) and (a == Opnd.Local(d) and self.Handy(p, b, t) or b == Opnd.Local(d) and self.Handy(p, a, t));
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    fn Handy(self: view, p: view Program, o: view Opnd, t: view I64) -> Bool {
+        let size = self.shapes.All[t].Size;
+        return match o {
+            Opnd.Const(_) => {
+                value: match Whole(o) {
+                    Some(n) => {
+                        value: size != 2 and asm.Fits32(n);
+                    },
+                    None => {
+                        value: false;
+                    }
+                };
+            },
+            Opnd.Local(l) => {
+                value: not p.Funcs[self.f].Locals[l].IsRef and (match self.homes[l] {
+                    Home.Gpr(_) => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                });
+            }
+        };
+    }
+    // Compara con lo que hay en `m`, que es la parte que no está a mano, y da cómo hay que mirarlo.
+    fn Against(self: edit, p: view Program, a: view Opnd, b: view Opnd, w: view Wait, size: view I64, how: view I64) -> I64 {
+        let m = w.at;
+        let first = a == Opnd.Local(w.of);
+        let other = if first then b else a;
+        match Whole(other) {
+            Some(n) => {
+                edit self.a.AluK(asm.Cmp, size, Rm.At(m), n);
+                return if first then how else Turned(how);
+            },
+            None => {}
+        }
+        let r = edit self.Int(p, other, accumulator);
+        edit self.a.Alu(asm.Cmp, size, r, Rm.At(m));
+        return if first then Turned(how) else how;
+    }
     // Deja en `r` el entero recortado a su tamaño, y salta a `fail` si era otro.
     fn Shorten(self: edit, r: view I64, size: view I64, signed: view Bool, fail: view I64) {
         edit self.a.Widen(second, size, signed, r);
@@ -3362,8 +3435,18 @@ extend Gen {
             }
         };
         if how >= 0 {
-            edit self.Compare(p, a, b);
-            edit self.Verdict(p, d, how);
+            let waiting = self.waiting;
+            self.waiting = None;
+            match waiting {
+                Some(m) => {
+                    let seen = edit self.Against(p, a, b, m, size, if size < 8 and not signed then Unsigned(how) else how);
+                    edit self.Verdict(p, d, seen);
+                },
+                None => {
+                    edit self.Compare(p, a, b);
+                    edit self.Verdict(p, d, how);
+                }
+            }
             return;
         }
         let to = self.To(d);
@@ -3492,7 +3575,18 @@ extend Gen {
         // Sin signo, el acarreo de la cuenta de 32 bits ya lo dice, y lo de arriba queda a cero.
         let carry = size == 4 and not signed and sum >= 0 and (checked or op == Bin.WrapAdd or op == Bin.WrapSub);
         let wide = if short or carry then 4 else 8;
-        if sum >= 0 {
+        let near = match y {
+            Rm.Reg(r) => {
+                value: r;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if size == 8 and r != x and (op == Bin.WrapAdd and (known or near >= 0) or op == Bin.WrapSub and known and k != -2147483648) {
+            // Sumar en otro sitio es una sola instrucción.
+            edit self.a.Lea(r, if known then Near(x, if op == Bin.WrapSub then -k else k) else Mem(x, near, 1, 0, -1));
+        } else if sum >= 0 {
             // `a - b` con `a` conocido no puede empezar en el registro de `b`: eso ya lo dice `same`.
             edit self.a.Move(r, x);
             if known {
@@ -4373,6 +4467,38 @@ fn IsBig(p: view Program, t: view I64) -> Bool {
             value: false;
         }
     };
+}
+
+fn IsInt(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsCompare(op: view Bin) -> Bool {
+    return match op {
+        Bin.Lt or Bin.Le or Bin.Gt or Bin.Ge or Bin.Eq or Bin.Ne => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Lo mismo, con las partes al revés.
+fn Turned(how: view I64) -> I64 {
+    return if how == asm.Less then asm.More else if how == asm.More then asm.Less else if how == asm.NotLess then asm.NotMore else if how == asm.NotMore then asm.NotLess else if how == asm.Below then asm.Above else if how == asm.Above then asm.Below else if how == asm.NotBelow then asm.NotAbove else if how == asm.NotAbove then asm.NotBelow else how;
+}
+
+// Lo mismo, sin signo.
+fn Unsigned(how: view I64) -> I64 {
+    return if how == asm.Less then asm.Below else if how == asm.More then asm.Above else if how == asm.NotLess then asm.NotBelow else if how == asm.NotMore then asm.NotAbove else how;
 }
 
 // En qué va cada local: 0, memoria; 1, un registro; 2, uno de decimales; 3, dos.
