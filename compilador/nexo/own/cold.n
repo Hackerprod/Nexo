@@ -43,6 +43,95 @@ pub fn Doomed(code: view List<Inst>, live: view List<Bool>) -> List<Bool> with n
     return out;
 }
 
+// Cuántas veces se pasa por cada instrucción, más o menos: 1024, las de siempre; en un bucle, ocho veces más; en un camino de dos, la mitad. Lo
+// apartado para fallar, 0.
+pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>) -> List<I64> with no_io {
+    let n = code.Len();
+    // Hasta dónde llega el bucle más pequeño que empieza antes y pasa por aquí, y dónde empieza.
+    var ends = core.FillList(-1, n + 1);
+    var heads = core.FillList(-1, n + 1);
+    for i in 0..<n {
+        if not live[i] or cold[i] {
+            continue;
+        }
+        for to in Jumps(code[i]) {
+            if to <= i and ends[to] < i {
+                ends[to] = i;
+            }
+        }
+    }
+    let far = ends;
+    var open: List<I64> = [];
+    for i in 0..<n {
+        while not open.IsEmpty() and far[open[open.Len() - 1]] < i {
+            let _ = edit open.Pop();
+        }
+        if far[i] >= 0 {
+            edit open.Push(i);
+        }
+        if not open.IsEmpty() {
+            heads[i] = open[open.Len() - 1];
+            ends[i] = far[heads[i]];
+        }
+    }
+    var out = core.FillList(0, n + 1);
+    out[0] = 1024;
+    for i in 0..<n {
+        if not live[i] or cold[i] {
+            // Lo que no se hace no tiene quien venga de antes.
+            if cold[i] {
+                out[i] = 0;
+            } else if out[i] > 0 {
+                out[i + 1] = Sum(out[i + 1], out[i]);
+                out[i] = 0;
+            }
+            continue;
+        }
+        if far[i] >= 0 {
+            out[i] = Sum(0, out[i] * 8);
+        }
+        if out[i] == 0 {
+            out[i] = 1;
+        }
+        let now = out[i];
+        let inside = heads[i];
+        match code[i] {
+            Inst.Br(_, a, b) => {
+                let left = inside >= 0 and (a < inside or a > ends[i]);
+                let right = inside >= 0 and (b < inside or b > ends[i]);
+                if cold[a] or cold[b] {
+                    let to = if cold[a] then b else a;
+                    if to > i {
+                        out[to] = Sum(out[to], now);
+                    }
+                } else {
+                    for k in 0..<2 {
+                        let to = if k == 0 then a else b;
+                        let away = if k == 0 then left else right;
+                        if to > i {
+                            out[to] = Sum(out[to], if away then now / 8 + 1 else if left != right then now else now / 2 + 1);
+                        }
+                    }
+                }
+            },
+            Inst.Jump(to) => {
+                if to > i {
+                    out[to] = Sum(out[to], now);
+                }
+            },
+            Inst.Ret(_) or Inst.Fault(_) => {},
+            _ => {
+                out[i + 1] = Sum(out[i + 1], now);
+            }
+        }
+    }
+    return out;
+}
+fn Sum(a: view I64, b: view I64) -> I64 {
+    let most = 17179869184;
+    return if a + b > most then most else a + b;
+}
+
 // ¿Está ya apartado? Entonces dentro nadie mira un registro, salvo al entrar, para guardarlo.
 pub fn Ready(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>, kinds: view List<I64>) -> Bool with no_io {
     let n = kinds.Len();
@@ -251,4 +340,18 @@ extend Chilled {
         edit self.Code.Push(move x);
         edit self.Locs.Push(at);
     }
+}
+
+pub fn Jumps(x: view Inst) -> List<I64> with no_io {
+    return match x {
+        Inst.Jump(t) => {
+            value: [t];
+        },
+        Inst.Br(_, a, b) => {
+            value: [a, b];
+        },
+        _ => {
+            value: [];
+        }
+    };
 }

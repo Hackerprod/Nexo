@@ -4,12 +4,6 @@ use std.core;
 use std.math;
 
 // Desde dónde hasta dónde hace falta, contando dos por instrucción: la 5 lee en 10 y escribe en 11. `Calls`: hay una llamada en medio, que solo respeta algunos registros.
-pub struct Life {
-    pub From: I64;
-    pub To: I64;
-    pub Calls: Bool;
-}
-
 pub struct Block {
     pub From: I64;
     pub To: I64;
@@ -141,10 +135,11 @@ fn Fills(x: view Use, locals: view List<Local>) -> Bool {
     return x.Write and x.At.Proj.IsEmpty() and not locals[x.At.Base].IsRef;
 }
 
-// Los ratos en que hace falta cada local, en orden, y si alguno pasa por una llamada.
+// Los ratos en que hace falta cada local, en orden, y si alguno pasa por una llamada que no deja apartarlo. `Cost`: cuántas veces habría que apartarlo.
 pub struct Need {
     pub Stays: List<Stay>;
     pub Calls: Bool;
+    pub Cost: I64;
 }
 
 pub struct Stay {
@@ -152,19 +147,21 @@ pub struct Stay {
     pub To: I64;
 }
 
-// `wanted`: de qué locales interesa. `calls`: dónde hay llamadas: 1, después de leer lo suyo; 2, antes de acabar de leerlo. `cold`: lo que está
-// apartado para fallar (`cold.n`), que no cuenta: ahí nadie más que la entrada mira un registro.
-pub fn Needs(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>, cold: view List<Bool>) -> List<Need> with no_io {
+// `wanted`: de qué locales interesa. `calls`: dónde hay llamadas: 1, después de leer lo suyo; 2, antes de acabar de leerlo. `often`: cuántas
+// veces se pasa por cada sitio, más o menos; lo que está apartado para fallar (`cold.n`), 0: no cuenta, porque ahí nadie más que la entrada mira un registro.
+pub fn Needs(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>, often: view List<I64>) -> List<Need> with no_io {
     let n = f.Code.Len();
     let count = f.Locals.Len();
     let blocks = Blocks(f.Code, live);
     let entering = Entering(f.Code, f.Locals, live, wanted);
-    // Cuántas llamadas hay hasta cada sitio.
+    // Cuántas llamadas hay hasta cada sitio: las que no dejan apartar nada, y cuántas veces se hacen las demás.
     var before = [0];
+    var soft = [0];
     for i in 0..<n {
-        edit before.Push(before[i] + (if calls[i] > 0 then 1 else 0));
+        edit before.Push(before[i] + (if calls[i] == 2 then 1 else 0));
+        edit soft.Push(soft[i] + (if calls[i] == 1 then often[i] else 0));
     }
-    var out: List<Need> = core.FillList(Need([], false), count);
+    var out: List<Need> = core.FillList(Need([], false, 0), count);
     var places: List<Use> = [];
     // Hasta dónde hace falta ahora, mirando hacia atrás; -1, no hace falta.
     var till = core.FillList(-1, count);
@@ -173,7 +170,7 @@ pub fn Needs(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
     while k >= 0 {
         let b = blocks[k];
         k -= 1;
-        if cold[b.From] {
+        if often[b.From] == 0 {
             continue;
         }
         for w in 0..<count / bits + 1 {
@@ -222,9 +219,13 @@ pub fn Needs(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
         edit out[l].Stays.Reverse();
         for s in out[l].Stays {
             let first = (s.From + 1) / 2;
-            let last = (s.To + 1) / 2;
-            if last > first and before[if last < n then last else n] > before[first] {
-                out[l].Calls = true;
+            let end = (s.To + 1) / 2;
+            let last = if end < n then end else n;
+            if last > first {
+                if before[last] > before[first] {
+                    out[l].Calls = true;
+                }
+                out[l].Cost += soft[last] - soft[first];
             }
         }
     }
@@ -248,9 +249,15 @@ extend Need {
         }
         return n;
     }
-    // Desde el primero hasta el último.
-    pub fn Whole(self: view) -> Life with no_io {
-        return if self.Stays.IsEmpty() then Life(0, -1, false) else Life(self.Stays[0].From, self.Stays[self.Stays.Len() - 1].To, self.Calls);
+    // ¿Hace falta antes y después de ese momento?
+    pub fn Passes(self: view, at: view I64) -> Bool with no_io {
+        let k = From(self.Stays, at);
+        return k < self.Stays.Len() and self.Stays[k].From < at;
+    }
+    // ¿Hace falta en algún momento entre esos dos?
+    pub fn Meets(self: view, from: view I64, to: view I64) -> Bool with no_io {
+        let k = From(self.Stays, from);
+        return k < self.Stays.Len() and self.Stays[k].From <= to;
     }
 }
 
@@ -344,7 +351,7 @@ pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64
     for f in order {
         let a = of[f.One];
         let b = of[f.Other];
-        if a < 0 or b < 0 or a == b or kinds[f.One] != kinds[f.Other] or groups[a].need.Calls != groups[b].need.Calls or Meet(groups[a].need.Stays, groups[b].need.Stays) {
+        if a < 0 or b < 0 or a == b or kinds[f.One] != kinds[f.Other] or groups[a].need.Calls != groups[b].need.Calls or (groups[a].need.Cost > 0) != (groups[b].need.Cost > 0) or Meet(groups[a].need.Stays, groups[b].need.Stays) {
             continue;
         }
         for l in groups[b].all {
@@ -354,7 +361,8 @@ pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64
         edit groups[a].all.Append(more.all);
         groups[a].weight += more.weight;
         groups[a].need.Stays = Joined(groups[a].need.Stays, more.need.Stays);
-        groups[b] = Group([], Need([], false), 0);
+        groups[a].need.Cost += more.need.Cost;
+        groups[b] = Group([], Need([], false, 0), 0);
     }
     var stays: List<List<Stay>> = core.FillList([], 32);
     var left: List<I64> = [];
@@ -368,7 +376,7 @@ pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64
     });
     for g in left {
         let x = groups[g];
-        if Place(x.all, x.need, kinds, free, kept, others, edit stays, edit out) or x.all.Len() == 1 {
+        if Place(x.all, x.need, x.weight, kinds, free, kept, others, edit stays, edit out) or x.all.Len() == 1 {
             continue;
         }
         // Juntos no caben: cada uno por su cuenta.
@@ -377,7 +385,7 @@ pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64
             return -(weight[l] * 1024 / (needs[l].Long() + 8));
         });
         for l in alone {
-            Drop(Place([l], needs[l], kinds, free, kept, others, edit stays, edit out));
+            Drop(Place([l], needs[l], weight[l], kinds, free, kept, others, edit stays, edit out));
         }
     }
     return out;
@@ -388,14 +396,16 @@ pub struct Given {
     pub Second: List<I64>;
 }
 
-fn Place(all: view List<I64>, need: view Need, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) -> Bool {
+fn Place(all: view List<I64>, need: view Need, weight: view I64, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) -> Bool {
     let kind = kinds[all[0]];
-    if kind == 2 and need.Calls {
+    // Apartarlo en cada llamada es guardarlo y volver a leerlo: tiene que salir a cuenta.
+    let spare = not need.Calls and weight > need.Cost * (if kind == 3 then 4 else 2);
+    if kind == 2 and not spare {
         return false;
     }
     let base = if kind == 2 then 16 else 0;
     var got = -1;
-    for list in [if kind == 2 then others else if need.Calls then kept else free, if kind == 2 or need.Calls then [] else kept] {
+    for list in [if kind == 2 then others else if need.Calls or need.Cost > 0 then kept else free, if kind == 2 or not spare then [] else if need.Cost > 0 then free else kept] {
         for r in list {
             if Meet(stays[base + r], need.Stays) {
                 continue;

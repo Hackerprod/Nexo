@@ -10,6 +10,7 @@ use package.hot;
 use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Lane, Local, Loc, LowOp, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.alloc;
 use package.own.cold as chill;
+use package.own.cold.{Jumps};
 use package.own.asm;
 use package.own.asm.{Asm, Mem, Near, Rm};
 use package.own.hot.{Guide, Hooks, NoHooks};
@@ -159,7 +160,9 @@ pub struct Gen {
     targets: List<I64>;
     reads: List<I64>;
     // Desde dónde hasta dónde hace falta cada local, y dónde se guarda cada registro mientras dura una llamada poco probable.
-    spans: List<alloc.Life>;
+    needs: List<alloc.Need>;
+    // Dónde se aparta lo que una llamada no respeta.
+    asides: List<Bool>;
     keeps: List<Save>;
     tails: List<Tail>;
     pc: I64;
@@ -469,7 +472,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1510,7 +1513,10 @@ extend Gen {
                     }
                 }
                 if self.guide.IsEmpty() {
+                    let over = i < self.asides.Len() and self.asides[i];
+                    let held = if over then edit self.Across(p.Funcs[f].Code[i].Dst()) else [];
                     edit self.Inst(p, p.Funcs[f].Code[i]);
+                    edit self.Back(held);
                 } else {
                     edit self.Watched(p, p.Funcs[f].Code[i]);
                 }
@@ -1590,7 +1596,8 @@ extend Gen {
         let n = p.Funcs[f].Locals.Len();
         let code = p.Funcs[f].Code;
         var kinds = Kinds(p, code, p.Funcs[f].Locals, live);
-        self.spans = [];
+        self.needs = [];
+        self.asides = [];
         self.keeps = [];
         if self.framed {
             let w = edit self.FrameOf(p, f);
@@ -1611,26 +1618,11 @@ extend Gen {
             edit weight.Push(0);
             edit self.reads.Push(0);
         }
-        var deep: List<I64> = [];
-        for _ in 0..=code.Len() {
-            edit deep.Push(1);
-        }
-        for i in 0..<code.Len() {
-            if not live[i] {
-                continue;
-            }
-            for to in Jumps(code[i]) {
-                if to <= i {
-                    for k in to..=i {
-                        deep[k] = if deep[k] < 100000 then deep[k] * 10 else deep[k];
-                    }
-                }
-            }
-        }
         var cold = chill.Doomed(code, live);
         if not chill.Ready(code, live, cold, kinds) {
             cold = core.FillList(false, code.Len() + 1);
         }
+        let often = chill.Often(code, live, cold);
         // Los que solo están ahí, en la memoria.
         for l in chill.Inside(code, live, cold, n) {
             kinds[l] = 0;
@@ -1643,15 +1635,18 @@ extend Gen {
                 continue;
             }
             calls[i] = self.Leaves(p, p.Funcs[f], code[i]);
+            if calls[i] == 1 and not self.guide.IsEmpty() {
+                calls[i] = 2;
+            }
             code[i].Every(edit places);
             for u in places {
                 let l = u.At.Base;
-                weight[l] += if cold[i] then 0 else deep[i];
+                weight[l] += often[i];
                 self.reads[l] += 1;
             }
             let d = code[i].Dst();
             if d >= 0 {
-                weight[d] += if cold[i] then 0 else deep[i];
+                weight[d] += often[i];
             }
         }
         // Lo que se da a quien siga por aquí tiene que estar en algún sitio.
@@ -1673,12 +1668,11 @@ extend Gen {
         for l in 0..<n {
             edit wanted.Push(kinds[l] > 0);
         }
-        let needs = alloc.Needs(p.Funcs[f], live, wanted, calls, cold);
-        self.spans = [];
-        for x in needs {
-            edit self.spans.Push(x.Whole());
+        self.needs = alloc.Needs(p.Funcs[f], live, wanted, calls, often);
+        for i in 0..<code.Len() {
+            edit self.asides.Push(calls[i] == 1 and often[i] > 0);
         }
-        let given = alloc.Give(needs, kinds, weight, Friends(code, live, deep), free, kept, others);
+        let given = alloc.Give(self.needs, kinds, weight, Friends(code, live, often), free, kept, others);
         self.saved = [];
         for r in kept {
             var used = given.Second.Contains(r);
@@ -1699,7 +1693,7 @@ extend Gen {
             edit self.homes.Push(home);
         }
         for l in 0..<n {
-            if IsNone(self.homes[l]) and (l < p.Funcs[f].Params or kinds[l] == 0 or not needs[l].Stays.IsEmpty()) {
+            if IsNone(self.homes[l]) and (l < p.Funcs[f].Params or kinds[l] == 0 or not self.needs[l].Stays.IsEmpty()) {
                 if l < p.Funcs[f].Params and not p.Funcs[f].Locals[l].IsRef and InMemory(p, p.Funcs[f].Locals[l].Type, self.shapes) {
                     continue;
                 }
@@ -1777,11 +1771,17 @@ extend Gen {
 
     // Guarda los registros con algo que hace falta y que una llamada no respeta. `d`, lo que se va a escribir, no. Después, `Back`.
     fn Guard(self: edit, d: view I64) -> List<Save> {
-        var out: List<Save> = [];
-        for l in 0..<self.spans.Len() {
-            if l == d or self.spans[l].From > self.pc * 2 + 1 or self.spans[l].To < self.pc * 2 {
-                continue;
+        var out: List<I64> = [];
+        for l in 0..<self.needs.Len() {
+            if l != d and self.needs[l].Meets(self.pc * 2, self.pc * 2 + 1) {
+                edit out.Push(l);
             }
+        }
+        return edit self.Aside(out);
+    }
+    fn Aside(self: edit, all: view List<I64>) -> List<Save> {
+        var out: List<Save> = [];
+        for l in all {
             match self.homes[l] {
                 Home.Gpr(r) => {
                     edit self.Guards(r, false, edit out);
@@ -1804,6 +1804,16 @@ extend Gen {
             }
         }
         return out;
+    }
+    // Lo que sigue haciendo falta después de la llamada de aquí.
+    fn Across(self: edit, d: view I64) -> List<Save> {
+        var out: List<I64> = [];
+        for l in 0..<self.needs.Len() {
+            if l != d and self.needs[l].Passes(self.pc * 2 + 1) {
+                edit out.Push(l);
+            }
+        }
+        return edit self.Aside(out);
     }
     fn Guards(self: edit, r: view I64, float: view Bool, out: edit List<Save>) {
         if not float and not free.Contains(r) {
@@ -3815,20 +3825,6 @@ fn IsElement(x: view Proj) -> Bool {
         },
         _ => {
             value: false;
-        }
-    };
-}
-
-fn Jumps(x: view Inst) -> List<I64> {
-    return match x {
-        Inst.Jump(t) => {
-            value: [t];
-        },
-        Inst.Br(_, a, b) => {
-            value: [a, b];
-        },
-        _ => {
-            value: [];
         }
     };
 }
