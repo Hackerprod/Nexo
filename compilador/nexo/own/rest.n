@@ -8,6 +8,8 @@ pub const Watch: I64 = comptime 2;
 pub const Machine: I64 = comptime 4;
 // Que se puede cambiar en marcha: siempre con hilos, porque hay uno mirando los archivos.
 pub const Hot: I64 = comptime 8;
+// Los que van dentro de `nexo`, ya compilados: todos los que puede pedir un programa.
+pub const Carried: List<I64> = comptime [0, 1, 2, 3, 9, 11];
 
 const hidden: String = comptime "__attribute__((visibility(\"hidden\")))";
 

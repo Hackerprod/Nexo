@@ -436,7 +436,7 @@ fn Machine() -> Result<package.own.link.Host, String> {
 // El runtime ya compilado, de lo guardado o hecho ahora.
 // El del propio compilador no va dentro: solo hace falta para construirlo a él.
 fn Ready(kind: view I64, o: view Options) -> Result<Bytes, String> {
-    if kind < package.own.rest.Machine and (env.Get("NEXO_RT")).IsNone() {
+    if package.own.rest.Carried.Contains(kind) and (env.Get("NEXO_RT")).IsNone() {
         let own = raw.Carried(Object(kind)).ToBytes();
         if not own.IsEmpty() {
             return Ok(own);
@@ -453,7 +453,7 @@ fn Object(kind: view I64) -> String {
 fn Compiled(o: view Options) -> Result<List<carried.Piece>, String> {
     var out: List<carried.Piece> = [];
     if raw.Host() == 0 {
-        for kind in 0..<package.own.rest.Machine {
+        for kind in package.own.rest.Carried {
             edit out.Push(carried.Piece(Object(kind), Made(kind, o)?));
         }
     }

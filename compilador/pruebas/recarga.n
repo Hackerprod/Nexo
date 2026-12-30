@@ -40,6 +40,20 @@ fn TestUnCuerpoCambiaYElEstadoSigue() {
     }
 }
 
+// Donde Nexo escribe el código máquina, tampoco hace falta compilador de C para cambiar un programa en marcha: ni una función ni un tipo.
+fn TestSinCompiladorDeC() {
+    if not ayuda.HasOwn() {
+        return;
+    }
+    let dir = test.TempDir();
+    var p = en_marcha.StartWith("{dir}/p", Program("contador"), "propio", ["PATH", "{dir}/nada", "NEXO_RT", ""]);
+    AssertEq(edit p.Ask("a"), "hola 1 1 1");
+    edit p.Applied("\"hola\"", "\"adiós\"");
+    Drop(edit p.Ask("a"));
+    test.Check((edit p.Ask("a")).StartsWith("adiós "));
+    Drop(edit p.End());
+}
+
 // Quien guarda vacía el archivo y luego lo escribe. Si tarda entre lo uno y lo otro, no es un programa con errores.
 fn TestGuardarDespacioEsUnSoloCambio() {
     for engine in en_marcha.Engines() {

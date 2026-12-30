@@ -2,8 +2,10 @@
 
 ## Sin publicar
 
-- **En Linux x86-64, `nexo build --debug --no-hot` ya no necesita un compilador de C**: el código máquina y el ejecutable los escribe Nexo. Un programa
-  pequeño se construye en unas 5 centésimas de segundo. Con `--cc`, `--cpu` o librerías de C sigue yendo por C, y también lo optimizado y lo que se recarga.
+- **En Linux x86-64, `nexo build --debug` ya no necesita un compilador de C**: el código máquina y el ejecutable los escribe Nexo. Un programa pequeño se
+  construye en unas 5 centésimas de segundo. Con `--cc`, `--cpu` o librerías de C sigue yendo por C, y también lo optimizado.
+- **La recarga de esos ejecutables tampoco lo necesita**, ni al cambiar un tipo, y un cambio entra en unas 3 décimas de segundo en vez de 1. Un cambio puede
+  usar ya cualquier cosa de la biblioteca, aunque el ejecutable no la usara.
 - **Todo lo que no es un número tiene el mismo `HashOf`**: el de `0.0 / 0.0` podía ser uno con `nexo run` y otro en el ejecutable.
 - **Escribir un decimal tarda entre 6 y 20 veces menos**, con las mismas cifras de siempre.
 - **Un mapa aguanta claves elegidas para hacerlo lento**, como las que puede mandar alguien a un servidor: 20.000 pasan de 567 ms a 1. El orden no cambia.

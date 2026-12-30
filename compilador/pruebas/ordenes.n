@@ -82,7 +82,6 @@ fn TestUnProyectoSeEjecutaConArgumentosYSinRuta() {
     test.Check(r.Code == 2 and r.Err.Contains("opción desconocida: --nada"), "{r}");
 }
 
-// Un compilador de C que no va no es un fallo de Nexo.
 // Sin optimizar, en Linux x86-64 no hace falta compilador de C: ni el de C ni su enlazador.
 fn TestSeConstruyeSinCompiladorDeC() {
     if not ayuda.HasOwn() {
@@ -95,6 +94,7 @@ fn TestSeConstruyeSinCompiladorDeC() {
     AssertEq(ayuda.Ran(ayuda.Program("{dir}/x", [])), Ended(0, "42\n0.30000000000000004\n", ""));
 }
 
+// Un compilador de C que no va no es un fallo de Nexo.
 fn TestUnCompiladorDeCRotoNoSeAchacaANexo() {
     if ayuda.System() == "windows" {
         return;
