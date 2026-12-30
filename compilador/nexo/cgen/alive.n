@@ -100,7 +100,7 @@ fn Offsets(p: view Part, id: view I64, f: view Func) -> List<Offset> {
             align = I64(shape.Align);
         }
         at = (at + align - 1) / align * align;
-        edit out.Push(Offset(at, lent));
+        edit out.Push(Offset(at, lent and not (p.Own and f.Locals[l].IsRef)));
         at += size;
     }
     return out;

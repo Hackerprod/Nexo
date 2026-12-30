@@ -41,6 +41,8 @@ pub struct Part {
     // De las de detrás: de cuál son copia.
     of: Map<I64, I64>;
     pub Copies: Map<I64, Copy>;
+    // Del generador propio: en el marco de una copia, una referencia que viene de fuera es una más, y no dónde está la de fuera.
+    pub Own: Bool;
     // Cuántas funciones había, y cuántos tipos son del programa; los de detrás, de esas copias.
     pub Count: I64;
     pub Limit: I64;
@@ -123,7 +125,7 @@ fn NewPart(p: view Program, limit: view I64, plan: view Plan, before: view List<
     for t in list {
         edit defs.Push(hot.Moved(p.Types[t], to));
     }
-    var out = Part(move funcs, move order, [], NewMap(), NewMap(), of, NewMap(), p.Funcs.Len(), limit, Program([], move defs, [], 0, 0, [], [], [], []), move small);
+    var out = Part(move funcs, move order, [], NewMap(), NewMap(), of, NewMap(), false, p.Funcs.Len(), limit, Program([], move defs, [], 0, 0, [], [], [], []), move small);
     for k in 0..<plan.Slots.Len() {
         if has[plan.Slots[k]] {
             edit out.Slots.Push(Slot(k, plan.Slots[k]));
@@ -621,7 +623,8 @@ extend Session {
         while has.Len() > begun.m.p.Funcs.Len() {
             Drop(edit has.Pop());
         }
-        let part = NewPart(begun.m.p, new.Types.Len(), begun.plan, self.parts, has, begun.m.of, begun.m.copies);
+        var part = NewPart(begun.m.p, new.Types.Len(), begun.plan, self.parts, has, begun.m.of, begun.m.copies);
+        part.Own = true;
         return Ok(Some(Own(made.Bytes, part)));
     }
     // Por dónde se sigue desde cada sitio de una función.
