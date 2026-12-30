@@ -4,11 +4,17 @@
 // literales, paréntesis y comentarios son los escritos. Solo elige los espacios, pone o quita `;` y `,` donde no cambian nada, y
 // abrevia una rama que únicamente entrega un valor. Antes de darlo por bueno vuelve a leer lo que ha escrito.
 use super.ast.Decl;
+use super.azar;
+use super.corpus;
 use super.diag.Diag;
 use super.lex;
 use super.lex.{Tok, Token};
 use super.parse;
 use super.parse.{Mark, Role};
+use std.env;
+use std.fs;
+use std.parse as numbers;
+use std.test;
 
 pub enum Fail {
     // El mismo error que daría `check`.
@@ -598,4 +604,230 @@ fn Space(a: view Part, b: view Part, attached: view Bool) -> Bool {
             value: true;
         }
     };
+}
+
+// ---- Pruebas ----
+
+// Los comentarios, sin el espacio que lleven al final. Los cuenta el analizador léxico, y no lo de arriba.
+fn CommentsIn(src: view String, toks: view List<Token>) -> List<String> {
+    var out: List<String> = [];
+    var from = 0;
+    for t in toks {
+        if I64(t.Start) > from {
+            let gap = (src.SliceBytes(from, I64(t.Start))).Or("");
+            if gap.Contains("//") {
+                for l in gap.Replace("\r", "\n").Split("\n") {
+                    match l.IndexOf("//") {
+                        Some(i) => {
+                            edit out.Push(((l.SliceBytes(i, l.ByteLen())).Or("")).TrimEnd());
+                        },
+                        None => {}
+                    }
+                }
+            }
+        }
+        from = I64(t.End);
+    }
+    return out;
+}
+
+// Nombres, números, textos y palabras tal como están escritos.
+fn WordsIn(src: view String, toks: view List<Token>) -> List<String> {
+    var out: List<String> = [];
+    for t in toks {
+        let skip = match t.Tok {
+            Tok.Sym(_) or Tok.Eof => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        let w = (src.SliceBytes(I64(t.Start), I64(t.End))).Or("");
+        if not skip and w != "value" {
+            edit out.Push(w);
+        }
+    }
+    return out;
+}
+
+// El árbol de un programa que se puede leer.
+fn TreeOf(src: view String) -> Option<String> {
+    match lex.Lex(0, src) {
+        Ok(move toks) => {
+            let p = parse.ParseAll(0, move toks);
+            return if p.Bad.IsEmpty() then Some(Bare(p.Decls)) else None;
+        },
+        Err(_) => {
+            return None;
+        }
+    }
+}
+
+// Lo que se le pide a cada resultado, o el fallo. Nada si el programa no se puede leer.
+fn Right(src: view String, tree: view Option<String>) -> Result<String, String> {
+    let new = match Format(0, src) {
+        Ok(t) => {
+            value: t;
+        },
+        Err(e) => {
+            return match e {
+                Fail.Changed => {
+                    value: Err("no sabe escribirlo");
+                },
+                Fail.Syntax(_) => {
+                    value: if tree.IsNone() then Ok("") else Err("no lo da por válido, y lo es");
+                }
+            };
+        }
+    };
+    if tree.IsNone() {
+        return Err("lo da por válido, y no lo es");
+    }
+    let was = (lex.Lex(0, src)).Or([]);
+    let now = (lex.Lex(0, new)).Or([]);
+    if TreeOf(new) != tree {
+        return Err("cambia el programa:\n{new}");
+    }
+    if CommentsIn(new, now) != CommentsIn(src, was) {
+        return Err("cambia los comentarios:\n{new}");
+    }
+    if WordsIn(new, now) != WordsIn(src, was) {
+        return Err("cambia nombres o literales:\n{new}");
+    }
+    if (match Format(0, new) {
+        Ok(t) => {
+            value: t != new;
+        },
+        Err(_) => {
+            value: true;
+        }
+    }) {
+        return Err("la segunda vez cambia:\n{new}");
+    }
+    for l in new.Split("\n") {
+        if l.TrimEnd() != l or l.TrimStart() != l and l.TrimStart().StartsWith("\t") {
+            return Err("espacios de más:\n{new}");
+        }
+    }
+    if new.Contains("\n\n\n") or new.Contains("\r") or not new.IsEmpty() and (not new.EndsWith("\n") or new.EndsWith("\n\n") or new.StartsWith("\n")) {
+        return Err("líneas de más:\n{new}");
+    }
+    return Ok(new);
+}
+
+fn Sources() -> List<String> {
+    return corpus.All().Map(fn(p: view String) -> String {
+        return (fs.ReadText(p)).Or("").Replace("\r\n", "\n");
+    });
+}
+
+@test(timeout: 600)
+fn TestCadaProgramaDelRepositorio() {
+    var good = 0;
+    var bad = 0;
+    let names = corpus.All();
+    let all = Sources();
+    for k in 0..<all.Len() {
+        let tree = TreeOf(all[k]);
+        match Right(all[k], tree) {
+            Ok(_) => {
+                if tree.IsSome() {
+                    good += 1;
+                } else {
+                    bad += 1;
+                }
+            },
+            Err(why) => {
+                test.Check(false, "{names[k]}: {why}");
+            }
+        }
+    }
+    test.Check(good > 300 and bad > 5, "{good} con forma y {bad} con errores de sintaxis");
+}
+
+// El mismo programa con otros espacios y, si `notes`, con comentarios en cualquier sitio.
+fn Scrambled(r: edit azar.Rng, src: view String, toks: view List<Token>, notes: view I64) -> String {
+    var out = "";
+    var from = 0;
+    for i in 0..<toks.Len() {
+        let t = toks[i];
+        let gap = (src.SliceBytes(from, I64(t.Start))).Or("");
+        if gap.Contains("//") or t.Tok == Tok.Eof {
+            edit out.Append(gap);
+        } else {
+            // Una palabra no puede tocar a otra, y `<` pegado o suelto significa cosas distintas.
+            var new = gap;
+            match edit r.Below(6) {
+                0 => {
+                    new = edit r.Pick(["\t ", "   ", " "]);
+                },
+                1 => {
+                    new = edit r.Pick(if t.Nl then ["\n", "\r\n", "\n\n\n", "\r", " \n\t\n  "] else ["\n", "\r\n\t"]);
+                },
+                2 => {
+                    new = if gap.IsEmpty() then "" else " ";
+                },
+                _ => {}
+            }
+            if t.Tok == Tok.Sym("<") and gap.IsEmpty() {
+                new = "";
+                out = out.TrimEnd();
+            }
+            edit out.Append(new);
+            if edit r.Below(100) < notes {
+                edit out.Append(edit r.Pick([" // nota {i} \t\n", "\n  //nota {i}\r\n", "\n\n/// nota {i}\n\n//\n"]));
+            }
+        }
+        edit out.Append((src.SliceBytes(I64(t.Start), I64(t.End))).Or(""));
+        from = I64(t.End);
+    }
+    return out;
+}
+
+// `NEXO_FUZZ=N` cambia cuántas veces se descoloca cada archivo y `NEXO_SEMILLA=N` por dónde se empieza.
+fn Number(name: view String, usual: view I64) -> I64 {
+    return (numbers.I64((env.Get(name)).Or(""))).Or(usual);
+}
+
+@test(timeout: 1800)
+fn TestLosDescolocados() {
+    let first = Number("NEXO_SEMILLA", 0);
+    var same = 0;
+    var other = 0;
+    let names = corpus.All();
+    let all = Sources();
+    for k in 0..<all.Len() {
+        let src = all[k];
+        let before = TreeOf(src);
+        if before.IsNone() {
+            continue;
+        }
+        let toks = (lex.Lex(0, src)).Or([]);
+        // Sin comentarios la forma es una sola, salvo las líneas en blanco.
+        let plain = if CommentsIn(src, toks).IsEmpty() then Right(src, before).Or("").Replace("\n\n", "\n") else "";
+        for n in first..<first + Number("NEXO_FUZZ", 1) {
+            var r = azar.NewRng(n * 1048576 + k);
+            let notes = [0, 2, 15, 60][edit r.Below(4)];
+            let mixed = Scrambled(edit r, src, toks, notes);
+            let tree = TreeOf(mixed);
+            match Right(mixed, tree) {
+                Ok(new) => {
+                    // Un salto de línea de más puede cambiar el programa.
+                    if tree != before {
+                        other += 1;
+                        continue;
+                    }
+                    same += 1;
+                    if notes == 0 and not plain.IsEmpty() and new.Replace("\n\n", "\n") != plain {
+                        test.Check(false, "{names[k]} semilla {n}: dos formas para el mismo programa, de:\n{mixed}");
+                    }
+                },
+                Err(why) => {
+                    test.Check(false, "{names[k]} semilla {n}: {why}\n--- de:\n{mixed}");
+                }
+            }
+        }
+    }
+    test.Check(same > other / 4 and same > 100, "{same} son el mismo programa y {other} ya no");
 }

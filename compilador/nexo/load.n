@@ -12,6 +12,7 @@ use package.runtime;
 use package.times;
 use std.env;
 use std.fs;
+use std.test;
 
 // Los módulos de la biblioteca.
 pub const Modules: List<String> = comptime ["prelude", "alloc", "app", "arena", "atomic", "cli", "console", "core", "env", "fs", "http", "json", "log", "map", "math", "mem", "memory", "net", "parse", "persistent", "process", "random", "raw", "reload", "shared", "table", "task", "test", "text", "time", "tls"];
@@ -231,4 +232,43 @@ fn Seen(c: view check.Checker, bad: view List<Diag>) -> Bad {
 pub fn Unmarked(s: view String) -> String with no_io {
     let marked = s.ByteLen() > 2 and s.ByteAt(0) == 239 and s.ByteAt(1) == 187 and s.ByteAt(2) == 191;
     return if marked then (s.SliceBytes(3, s.ByteLen())).Or("") else s;
+}
+
+// ---- Pruebas ----
+
+// Lo que promete la biblioteca es verdad, también de lo que está escrito fuera de Nexo, y en un programa con varios hilos.
+fn TestLaBibliotecaCumpleSusContratos() {
+    var c = New();
+    test.Check((edit c.RunLibrary()).IsOk(), "la biblioteca no compila");
+    c.Threads = true;
+    test.Check(check.finish.Finish(edit c, Want.Check).IsOk(), "la biblioteca no acaba de compilar");
+    let kept = check.effects.KeptBy(edit c);
+    var bad = "";
+    for d in check.effects.Check(edit c) {
+        edit bad.Append("{c.Files[I64(d.File)].Name}: {d.Msg}\n");
+    }
+    AssertEq(bad, "");
+    var open = 0;
+    for f in c.Fns {
+        let d = f.Decl.Value;
+        // `std.raw` es solo del compilador, y sus contratos no los mira nadie más.
+        if not d.Public.IsAll() or c.Modules[f.Module].Name == "std.raw" {
+            continue;
+        }
+        match d.With {
+            Some(w) => {
+                if w.Items[0].Name == "unrestricted" {
+                    open += 1;
+                } else if d.External.IsSome() {
+                    let has = kept.GetOr(check.effects.Kept(f.Module, d.Name.Span.Start), "");
+                    for i in w.Items {
+                        test.Check(has.Contains(i.Name), "`{d.Name.Name}` promete `{i.Name}` y cumple `{has}`");
+                    }
+                }
+            },
+            None => {}
+        }
+    }
+    // `unrestricted` en todas partes no diría nada: se queda para lo que ejecuta código de quien llama.
+    test.Check(open < 75, "{open}");
 }

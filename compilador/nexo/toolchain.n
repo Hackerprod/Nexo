@@ -20,6 +20,7 @@ use std.shared.Shared;
 use std.task;
 use std.text;
 use std.time;
+use std.test;
 use extension package.cache.Cache;
 
 pub const Version: String = comptime "0.9.0";
@@ -44,6 +45,7 @@ pub struct Options {
     pub Names: List<Alias>;
 }
 
+@derive(PartialEq, Format)
 pub struct Alias {
     pub From: String;
     pub To: String;
@@ -1074,4 +1076,34 @@ fn Newest(folder: view String, probe: view String) -> Option<String> {
         }
     }
     return best;
+}
+
+// ---- Pruebas ----
+
+fn TestLasRutasLlevanSuNombreNuevo() {
+    var names: List<Alias> = [];
+    for n in ["/a/b=x", "/a/b/c/=y/z/", "rel/./d/..=", "/solo=s"] {
+        match Renamed(n) {
+            Ok(move a) => {
+                edit names.Push(move a);
+            },
+            Err(e) => {
+                Fail("{n}: {e}");
+            }
+        }
+    }
+    for x in [["/a/b/m.n", "x/m.n"], ["/a/b/c/m.n", "y/z/m.n"], ["/a/bc/m.n", "/a/bc/m.n"], ["/a/b/c/../m.n", "x/m.n"], ["rel/m.n", "m.n"], ["std/fs.n", "std/fs.n"], ["/solo/ñ/m.n", "s/ñ/m.n"], ["m.n", "m.n"]] {
+        AssertEq((Rename([Text(x[0], "", x[0].StartsWith("std/"))], names))[0].Name, x[1]);
+    }
+    for bad in ["", "/a", "=x", "/a=std", "/a=std/x"] {
+        test.Check((Renamed(bad)).IsErr(), bad);
+    }
+    match Renamed("/=raiz") {
+        Ok(a) => {
+            AssertEq(a, Alias("/", "raiz"));
+        },
+        Err(e) => {
+            Fail(e);
+        }
+    }
 }

@@ -143,6 +143,10 @@ pub fn Remove(path: view String) with unrestricted {
     }
 }
 
+pub fn IsFile(path: view String) -> Bool with unrestricted {
+    return fs.Exists(path) and not fs.IsDir(path);
+}
+
 // Lo que hay en una carpeta, en orden. Nada si no está.
 pub fn Listed(dir: view String) -> List<String> with unrestricted {
     var out = (fs.ListDir(dir)).Or([]);

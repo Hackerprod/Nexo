@@ -2,6 +2,7 @@
 // Solo mira declaraciones: quien usa un nombre lo escribe como esté declarado.
 use super.ast.{AdtBody, Arm, Block, Bound, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Param, PatKind, Pattern, Span, Stmt, StmtKind, StrPart, TypeKind, Vis};
 use super.lex;
+use std.test;
 
 // El nombre tal como está y el que pide la convención.
 pub struct Odd {
@@ -382,5 +383,32 @@ extend Checked {
             },
             ExprKind.Int(_) or ExprKind.Float(_) or ExprKind.Bool(_) or ExprKind.Unit or ExprKind.Name(_) => {}
         }
+    }
+}
+
+// ---- Pruebas ----
+
+fn TestComoSeConvierteUnNombre() {
+    for x in [
+        ["HTTPServer", "HttpServer", "httpServer"], ["read_text", "ReadText", "readText"], ["max_connections", "MaxConnections", "maxConnections"], ["I64", "I64", "i64"], ["x", "X", "x"],
+        ["GET", "Get", "get"], ["vx2", "Vx2", "vx2"]
+    ] {
+        AssertEq(Convert(x[0], Style.Pascal), x[1]);
+        AssertEq(Convert(x[0], Style.Camel), x[2]);
+        AssertEq(Convert(x[1], Style.Pascal), x[1]);
+        AssertEq(Convert(x[2], Style.Camel), x[2]);
+    }
+    AssertEq(Convert("redLocal", Style.Module), "red_local");
+    // Un `_` detrás aparta el nombre de una palabra reservada; en los demás, sobra.
+    for x in [["type_", ""], ["with_", ""], ["edit_", "edit"], ["largo_", "largo"]] {
+        let said = match Variable(Ident(x[0], Span(0, 0))) {
+            Some(o) => {
+                value: o.Want;
+            },
+            None => {
+                value: "";
+            }
+        };
+        AssertEq(said, x[1]);
     }
 }

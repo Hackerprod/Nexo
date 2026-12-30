@@ -4,6 +4,7 @@
 // cómo está escrito. Después vuelve a comprobar el programa cambiado y exige que cada nombre se refiera a lo mismo y que el código sea igual. Si algo
 // no cuadra no se cambia nada: ni se añaden sufijos ni se deja a medias.
 use package.ast.{AdtBody, AdtDecl, Arm, Block, Bound, Decl, Expr, ExprKind, FnDecl, Generic, Ident, Mode, Param, PatKind, Pattern, Provenance, Span, Stmt, StmtKind, StrPart, Type, TypeKind};
+use package.azar;
 use package.check;
 use package.check.{Builtin, Checker, Item, Site};
 use package.check.finish;
@@ -1437,6 +1438,88 @@ pub fn Trial(root: view String) -> String with unrestricted {
         edit out.Append("`{b.Old}` {b.Why}\n");
     }
     return if out.IsEmpty() and plan.Changes.Len() != n then "solo cambian {plan.Changes.Len()} de {n}\n" else out;
+}
+
+// Nombres al azar que chocan, tapan o no molestan. Lo que se da por bueno se escribe en `folder`, en una carpeta por intento, para ver que hace lo
+// mismo; devuelve por qué se rechaza cada uno de los demás.
+pub fn Gamble(root: view String, seed: view I64, tries: view I64, folder: view String) -> List<String> with unrestricted {
+    let s = match See(root, [], NewMap(), NewMap()) {
+        Ok(move x) => {
+            value: move x;
+        },
+        Err(_) => {
+            return [];
+        }
+    };
+    let home = project.Folder(Whole(root));
+    var all: Map<String, String> = NewMap();
+    var shown: Map<Place, Bool> = NewMap();
+    for f in s.files {
+        if f.std {
+            continue;
+        }
+        if not f.path.StartsWith(home) {
+            return [];
+        }
+        edit all.Set(f.path, f.text);
+        for k in (Observed((parse.ParseAll(0, (lex.LexAll(0, f.text)).Or([]))).Decls)).Keys() {
+            edit shown.Set(Place(f.path, k), true);
+        }
+    }
+    var places = s.Sites.Keys();
+    edit places.Sort();
+    var own: List<NewName> = [];
+    // También los de la biblioteca y del lenguaje que usa el programa.
+    var words: List<String> = [];
+    for p in places {
+        let x = s.Sites.GetOr(p, Found(0, Target.Other("")));
+        let old = TextAt(all, p, x.End);
+        if ["self", "Main", "package", "super"].Contains(old) {
+            continue;
+        }
+        if not words.Contains(old) {
+            edit words.Push(old);
+        }
+        if x.What == Target.At(p) and not shown.Has(p) and not finish.NamesTest(old) {
+            edit own.Push(NewName(x.What, old, ""));
+        }
+    }
+    if own.IsEmpty() {
+        return [];
+    }
+    var r = azar.NewRng(seed);
+    var out: List<String> = [];
+    let one = [move s];
+    for n in 0..<tries {
+        var names: List<NewName> = [];
+        for _ in 0..<1 + (edit r.Below(3)) {
+            let x = own[edit r.Below(own.Len())];
+            var again = false;
+            for y in names {
+                again = again or y.What == x.What;
+            }
+            if not again {
+                edit names.Push(NewName(x.What, x.Old, edit r.Pick(words)));
+            }
+        }
+        var every: List<I64> = [];
+        for i in 0..<names.Len() {
+            edit every.Push(i);
+        }
+        match Attempt(one, all, names, every) {
+            Ok(texts) => {
+                for f in all.Entries() {
+                    let to = "{folder}/{n}/{(project.Slashes(f.Key.RemovePrefix(home))).RemovePrefix("/")}";
+                    Drop(fs.CreateDir(project.Folder(to)));
+                    Drop(fs.WriteText(to, texts.GetOr(f.Key, f.Value)));
+                }
+            },
+            Err(why) => {
+                edit out.Push(why);
+            }
+        }
+    }
+    return out;
 }
 
 fn PlaceOf(t: view Target) -> Place {

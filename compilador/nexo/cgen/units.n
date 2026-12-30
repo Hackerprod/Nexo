@@ -6,6 +6,10 @@ use package.cgen.hot;
 use package.ir.{Func, Inst, Program, TyDef};
 use std.core;
 use std.shared.Shared;
+use package.check.effects;
+use package.check.leaves;
+use package.runtime;
+use std.test;
 
 // Qué es cada nombre: la clase y su número en `Pieces`, todo en uno para que ordenarlos sea ordenar por clase.
 const span: I64 = comptime 1000000000;
@@ -671,5 +675,37 @@ extend Split {
         let host = if plan.IsSome() then hot.Host(p, q.Externs, runtime) else "";
         edit out.Append(self.Emit(q, [], "{host}{q.Checks}static int nx_program(void){{{if plan.IsSome() then hot.Start else ""}{q.Entry}}}", plan));
         return out;
+    }
+}
+
+// ---- Pruebas ----
+
+// Una función de la biblioteca de C que aquí no se encuentre dejaría los programas que la usan en un solo `.c`.
+fn TestSeEncuentraCadaFuncionDeLaBiblioteca() {
+    let lines = "{runtime.Core()}\n{runtime.Rest()}".Split("\n");
+    var missing: List<String> = [];
+    for l in leaves.All() {
+        // Las que son una instrucción de la IR no se llaman.
+        if ["list_append", "list_room", "region_array", "shared_alone", "task_advance", "task_finish", "task_pause"].Contains(l.Name) {
+            continue;
+        }
+        if (effects.RawOf(l.Name)).IsNone() and Declaration(lines, "nx_{l.Name}").IsEmpty() {
+            edit missing.Push(l.Name);
+        }
+    }
+    for n in ["drop_RawFile", "drop_RawDir", "drop_RawSocket", "drop_RawProcess", "drop_MockResource"] {
+        if Declaration(lines, "nx_{n}").IsEmpty() {
+            edit missing.Push(n);
+        }
+    }
+    AssertEq(missing, []);
+}
+
+// Una variable `static` de `nx_core.h` sería otra en cada `.c`.
+fn TestLoQueGuardaElRuntimeEsDeTodos() {
+    for l in runtime.Core().Split("\n") {
+        if l.TrimStart().StartsWith("static ") and not l.Contains("const") and not l.Contains("typedef") {
+            test.Check(l.Contains("("), "ponle NX_STATE en vez de `static`: {l}");
+        }
     }
 }

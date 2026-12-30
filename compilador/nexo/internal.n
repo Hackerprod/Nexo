@@ -1,12 +1,17 @@
 // Lo que solo usa quien desarrolla el compilador: `nexo interno ORDEN …`, con `NEXO_INTERNO=1`.
 //
+//   inventario           escribe en `CONTRATO.md` las tablas de lo que hay fuera de Nexo. Con `--check`, solo mira si están al día.
 //   externas [CARPETA]   escribe en `rt/nx_vm.h` cómo llama el intérprete a lo que `std/` declara con `@extern`. Con `--check`, solo mira si está al día.
 //   renombrar PROGRAMA…  si a cada declaración se le puede dar otro nombre sin que el programa cambie
+//   nombres PROGRAMA SEMILLA VECES CARPETA   le da nombres al azar, y deja en la carpeta los que se dan por buenos
 //   c PROGRAMA           su C en un solo archivo, sin recarga: para comparar dos compiladores
 //   auditado PROGRAMA EXE   un ejecutable que cuenta sus reservas y se para, con código 99, donde `nexo check --costs` no diga la verdad;
 //                           o su C, si acaba en `.c`
+//   azar SEMILLA [EXE]   un programa hecho de IR al azar (`azar.n`): lo ejecuta, o lo construye
 //   consola              la consola tal como se ve en una terminal, aunque no la haya
 //   entradas PROGRAMA    lo escribe en la consola: sus declaraciones y luego cada sentencia de `Main`. Con código 3 si no se puede partir así
+use package.check.trust;
+use package.azar;
 use package.ast.{Decl, FnDecl, Mode, Type, TypeKind};
 use package.cgen;
 use package.lex;
@@ -17,14 +22,16 @@ use package.repl;
 use package.runtime;
 use package.session;
 use package.toolchain;
+use package.vm;
 use std.console;
 use std.fs;
+use std.parse as numbers;
 use std.raw;
 use std.shared.Shared;
 
 const from: String = comptime "/* De `std/`: lo escribe `nexo interno externas` */\n";
 const to: String = comptime "/* Hasta aquí */\n";
-const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | renombrar PROGRAMA… | c PROGRAMA | auditado PROGRAMA EXE | consola | entradas PROGRAMA";
+const usage: String = comptime "uso: nexo interno externas [--check] [CARPETA] | inventario [--check] | renombrar PROGRAMA… | nombres PROGRAMA SEMILLA VECES CARPETA | c PROGRAMA | auditado PROGRAMA EXE | azar SEMILLA [EXE] | consola | entradas PROGRAMA";
 
 pub fn Order(args: view List<String>) -> I64 with unrestricted {
     if args.IsEmpty() {
@@ -42,9 +49,39 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
             }
             return Externals(root, rest.Contains("--check"));
         },
+        "inventario" => {
+            let path = "CONTRATO.md";
+            let now = (fs.ReadText(path)).Or("").Replace("\r", "");
+            match trust.Inventory(now) {
+                None => {
+                    Print("error: a {path} le faltan las marcas del inventario");
+                    return 1;
+                },
+                Some(want) => {
+                    if want == now {
+                        return 0;
+                    }
+                    if rest.Contains("--check") {
+                        Print("error: {path} no dice lo que hay: `nexo interno inventario`");
+                        return 1;
+                    }
+                    return if fs.WriteText(path, want).IsOk() then 0 else 1;
+                }
+            }
+        },
         "renombrar" => {
             for path in rest {
                 console.Print("=== {path}\n{rename.Trial(path)}").Or(());
+            }
+            return 0;
+        },
+        "nombres" => {
+            if rest.Len() != 4 {
+                Print(usage);
+                return 2;
+            }
+            for why in rename.Gamble(rest[0], (numbers.I64(rest[1])).Or(0), (numbers.I64(rest[2])).Or(0), rest[3]) {
+                console.Print("{why}\n").Or(());
             }
             return 0;
         },
@@ -89,6 +126,32 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 },
                 Err(_) => {
                     return 1;
+                }
+            }
+        },
+        "azar" => {
+            let p = azar.Random((numbers.I64((rest.Get(0)).Or(""))).Or(0));
+            if rest.Len() == 2 {
+                var o = toolchain.Plain();
+                o.Output = rest[1];
+                match toolchain.Build(cgen.Generate(p, runtime.Core(), runtime.Rest()), o) {
+                    Ok(_) => {
+                        return 0;
+                    },
+                    Err(e) => {
+                        Print(e);
+                        return 1;
+                    }
+                }
+            }
+            raw.Args(2);
+            match vm.Start(vm.turn.NewWhole(Shared(Value: move p)), None) {
+                Ok(_) => {
+                    return 0;
+                },
+                Err(e) => {
+                    Print(e);
+                    return 101;
                 }
             }
         },
@@ -228,6 +291,10 @@ fn Scalar(t: view String) -> String {
 
 // Las del intérprete no se llaman a sí mismas, y las de memoria y las que paran una tarea son instrucciones.
 fn Skipped(n: view String) -> Bool {
+    // Salvo las que usa el resto del compilador: así sus pruebas se ejecutan también interpretadas.
+    if ["spot_part", "spot_spent", "spot_mark", "spot_host", "spot_held", "spot_place", "spot_enter", "spot_nap"].Contains(n) {
+        return false;
+    }
     for x in ["mem_", "atomic_", "region_", "spot_", "list_", "shared_"] {
         if n.StartsWith(x) {
             return true;

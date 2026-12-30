@@ -22,6 +22,7 @@ use std.console.PrintError;
 use std.fs;
 use std.shared.Shared;
 use std.text;
+use package.check.lower.Intrinsics;
 
 const usage: String = comptime "uso: nexo doc [archivo.n, carpeta, std.modulo o dependencia] [Nombre] [--all] [--json]";
 
@@ -1420,4 +1421,22 @@ fn Overview(all: view List<Module>) {
         }
     }
     Print("\nMás: `nexo doc std.json` enseña un módulo y `nexo doc std.json.Parse`, una función.");
+}
+
+// ---- Pruebas ----
+
+fn TestEstanTodasLasFuncionesDelLenguaje() {
+    var mine: List<String> = [];
+    for x in language {
+        edit mine.Push(Native(x[0], x[1]).name);
+    }
+    var real: List<String> = [];
+    for n in Intrinsics {
+        if not n.StartsWith("Mock") and n != "Inspect" {
+            edit real.Push(n);
+        }
+    }
+    edit mine.Sort();
+    edit real.Sort();
+    AssertEq(mine, real);
 }

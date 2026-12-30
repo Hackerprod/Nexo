@@ -1,0 +1,64 @@
+// `nexo check --trust`: en qué se confía sin comprobarlo (D16 R15). Que no falte nada lo mira `nexo/check/trust.n`, contra lo que de verdad se ejecuta.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.test;
+
+fn Said(dir: view String, args: view List<String>) -> Ended {
+    // Sin cambiar las barras de las rutas: en JSON, `\"` lleva una.
+    var c = ayuda.Order(args);
+    ayuda.Within(edit c, dir);
+    let r = ayuda.Ran(c);
+    return Ended(r.Code, "{r.Out}{r.Err}", "");
+}
+
+// Una librería de C, un módulo de confianza de un paquete, lo que se alcanza por una closure, un genérico sin usar y un nombre reexportado.
+fn TestUnProgramaConSuPropiaConfianza() {
+    let dir = "{test.TempDir()}/propio";
+    Drop(ayuda.Put(dir, "nexo.toml", "[package]\nname = \"app\"\nversion = \"1.0.0\"\nroot = \"main.n\"\n\n[dependencies]\ncaja = {{ path = \"caja\" }}\n"));
+    Drop(ayuda.Put(dir, "main.n", "@link(\"m\") unsafe mod c;\nuse caja;\nfn Raiz(x: view I64) -> F64 {{ return c.Raiz(F64(x)); }}\nfn Main() {{\n    let f = fn (x: view I64) -> F64 {{ return Raiz(x) + c.Otra(1.0); }};\n    Print(f(9)); Print(caja.Una(4));\n}}\n"));
+    Drop(ayuda.Put(dir, "c.n", "@extern(\"sqrt\") pub fn Raiz(x: view F64) -> F64 with no_io, no_alloc, no_block;\n@extern(\"fabs\") pub fn Otra(x: view F64) -> F64 with unrestricted;\n@extern(\"free\") pub fn Nunca(x: view F64) with unrestricted;\n@close(\"cerrar\") pub struct Cosa;\n"));
+    Drop(ayuda.Put(dir, "caja/nexo.toml", "[package]\nname = \"caja\"\nversion = \"2.1.0\"\nroot = \"main.n\"\n"));
+    Drop(ayuda.Put(dir, "caja/main.n", "unsafe mod dentro;\npub use dentro.Una;\n"));
+    Drop(ayuda.Put(dir, "caja/dentro.n", "use std.mem;\nuse std.mem.RawAllocation;\n/// Guarda y saca.\npub fn Una(x: view I64) -> I64 with unrestricted {{\n    var b: RawAllocation<I64> = mem.Allocate<I64>(1);\n    mem.Init(edit b, 0, x);\n    return mem.Take(edit b, 0);\n}}\nfn Suelta<T>(b: edit RawAllocation<T>) -> T {{ return mem.Take(edit b, 0); }}\n"));
+    AssertEq(Said(dir, ["lock"]).Code, 0);
+    let plain = Said(dir, ["check", "--trust", "main.n"]);
+    AssertEq(plain.Code, 0);
+    for want in [
+        "c.n: módulo de confianza, con la librería de C `m`\n",
+        "  1: `Raiz` llama a `sqrt`, de C; se cree que cumple `no_io`, `no_alloc`, `no_block`\n      la llama `Raiz`\n",
+        "  2: `Otra` llama a `fabs`, de C, que no promete nada\n      la llama `Main`\n",
+        "  3: `Nunca` llama a `free`, de C, que no promete nada\n  4: `Cosa` se cierra con `cerrar`, de C\n",
+        "dentro.n: módulo de confianza, del paquete `caja` 2.1.0\n",
+        "  4: `Una` es Nexo, y usa `std.mem.Allocate`, `std.mem.Init`, `std.mem.Take`\n      la llama `Main`\n",
+        "  9: `Suelta` es Nexo, y usa `std.mem.Take`\n",
+        "`mem_take`"
+    ] {
+        test.Check(plain.Out.Contains(want), "falta {want}\n{plain.Out}");
+    }
+    let json = Said(dir, ["check", "--trust", "--json", "main.n"]);
+    AssertEq(json.Code, 0);
+    for want in [
+        "\"errors\":[]",
+        "\"links\":[\"m\"],\"package\":{{\"name\":\"app\",\"version\":\"1.0.0\",\"checksum\":\"sha256:",
+        "\"package\":{{\"name\":\"caja\",\"version\":\"2.1.0\",\"checksum\":\"sha256:",
+        "\"name\":\"c.Raiz\",\"kind\":\"c\",\"symbol\":\"sqrt\",\"module\":\"c\",\"file\":\"c.n\",\"line\":1,",
+        "\"signature\":\"@extern(\\\"sqrt\\\") pub fn Raiz(x: view F64) -> F64 with no_io, no_alloc, no_block\",\"effects\":[],\"promises\":[\"no_io\",\"no_alloc\",\"no_block\"]",
+        "\"effects\":[\"alloc\",\"io\",\"block\"],\"promises\":[\"unrestricted\"]",
+        "\"hooks\":[{{\"does\":\"drop\",\"type\":\"Cosa\"}}]",
+        "\"name\":\"caja.dentro.Suelta\",\"kind\":\"trusted\",\"symbol\":null",
+        "\"name\":\"std.mem.Take\",\"kind\":\"runtime\",\"symbol\":\"mem_take\",\"module\":\"std.mem\"",
+        "\"used\":true,\"used_by\":[\"caja.dentro.Suelta\",\"caja.dentro.Una\"]"
+    ] {
+        test.Check(json.Out.Contains(want), "falta {want}\n{json.Out}");
+    }
+    // Lo que no usa nadie de la biblioteca no se dice.
+    test.Check(not json.Out.Contains("net_open") and not json.Out.Contains("sin clase"), json.Out);
+    Drop(ayuda.Put(dir, "main.n", "fn Main() {{ Print(x); }}\n"));
+    let bad = Said(dir, ["check", "--trust", "--json", "main.n"]);
+    test.Check(bad.Code == 1 and bad.Out.Contains("\"errors\":[{{") and bad.Out.Contains("\"functions\":[]"), bad.Out);
+    AssertEq(Said(dir, ["check", "--trust", "--costs", "main.n"]).Code, 2);
+    let alone = "{test.TempDir()}/solo";
+    Drop(ayuda.Put(alone, "main.n", "fn Main() {{ }}\n"));
+    let none = Said(alone, ["check", "--trust", "main.n"]);
+    test.Check(none.Code == 0 and none.Out.StartsWith("El programa no tiene módulos de confianza ni librerías de C.\n"), none.Out);
+}

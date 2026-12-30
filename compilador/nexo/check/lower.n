@@ -349,7 +349,7 @@ const pending: String = comptime "lo usa un trabajo `async` que todavía no ha a
 const byFor: String = comptime "lo está recorriendo un `for`";
 const byMatch: String = comptime "lo está examinando un `match`";
 const unshares: String = comptime "abre con `PrepareUnique` algo compartido, que copia si lo tiene alguien más";
-const intrinsics: List<String> = comptime ["Print", "AssertEq", "Drop", "Fail", "Len", "Push", "Pop", "Next", "HashOf", "Replace", "Swap", "MockOpen", "MockBlockingOpen", "Inspect"];
+pub const Intrinsics: List<String> = comptime ["Print", "AssertEq", "Drop", "Fail", "Len", "Push", "Pop", "Next", "HashOf", "Replace", "Swap", "MockOpen", "MockBlockingOpen", "Inspect"];
 
 fn Empty(c: view Checker, module: view I64) -> Lower {
     return NewLower(c, module, NoEnv());
@@ -4490,7 +4490,7 @@ extend Lower {
                         return Err(self.Bad(e.Span, "NX-E0101", "`{n}` no se puede usar en un valor `comptime`"));
                     }
                 }
-                if intrinsics.Contains(n) or (Builtin(n)).IsSome() {
+                if Intrinsics.Contains(n) or (Builtin(n)).IsSome() {
                     return Err(self.Bad(e.Span, "NX-E0101", "`{n}` se usa llamándolo: `{n}(…)`"));
                 }
                 return Err(c.Unknown(self.module, Ident(n, e.Span)));
@@ -7565,7 +7565,7 @@ extend Lower {
                         return Err(self.Bad(f.Span, "NX-E0111", "`{n}` es un parámetro de tipo, no una función"));
                     }
                     let b = Builtin(n);
-                    if not ts.IsEmpty() and (b.IsSome() or intrinsics.Contains(n)) {
+                    if not ts.IsEmpty() and (b.IsSome() or Intrinsics.Contains(n)) {
                         return Err(self.Bad(e.Span, "NX-E0102", "`{n}` no lleva argumentos de tipo"));
                     }
                     match b {
@@ -7576,7 +7576,7 @@ extend Lower {
                         },
                         None => {}
                     }
-                    if intrinsics.Contains(n) {
+                    if Intrinsics.Contains(n) {
                         self.NoRecv(recv, e.Span)?;
                         return edit self.Intrinsic(edit c, n, args, e);
                     }

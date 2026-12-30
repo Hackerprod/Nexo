@@ -1,11 +1,13 @@
 // El compilador de Nexo, escrito en Nexo: `ARQUITECTURA.md` dice cómo está hecho.
 mod ast;
+mod azar;
 mod cache;
 mod carried;
 mod cgen;
 mod check;
 mod constants;
 mod contracts;
+mod corpus;
 mod diag;
 mod docs;
 mod dump;

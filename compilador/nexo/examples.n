@@ -2,6 +2,7 @@
 // ejecuta: `src/doc.rs`.
 
 // Un ejemplo. `Source` ocupa las mismas líneas y columnas que en su archivo.
+@derive(PartialEq)
 pub struct Example {
     // Línea de la valla que lo abre, desde 1.
     pub Line: I64;
@@ -11,7 +12,9 @@ pub struct Example {
     // El bloque ```` ```salida ```` que sigue: su primera línea y su texto.
     pub Output: Option<Output>;
 }
+use std.test;
 
+@derive(PartialEq)
 pub struct Output {
     pub Line: I64;
     pub Text: String;
@@ -142,4 +145,22 @@ pub fn Of(text: view String, comments: view Bool) -> List<Example> with no_io {
         }
     }
     return out;
+}
+
+// ---- Pruebas ----
+
+fn TestLosBloquesConservanSuSitio() {
+    let found = Of("a\n```nexo\nfn A() {{}}\n```\n\n```salida\nx\n\ny\n```\n````md\n```nexo\nno\n```\n````\n~~~nexo no_run, timeout=5\nB\n~~~\ntexto\n```salida\nsuelta\n```\n", false);
+    AssertEq(found.Len(), 2);
+    AssertEq(found[0], Example(2, "\n\nfn A() {{}}\n", [], Some(Output(7, "x\n\ny\n"))));
+    AssertEq(found[1].Line, 16);
+    AssertEq(found[1].Words, ["no_run", "timeout=5"]);
+    AssertEq(found[1].Output, None);
+    AssertEq(found[1].Source.Split("\n")[16], "B");
+}
+
+fn TestLosComentariosConservanSusColumnas() {
+    let text = "// ```nexo\n//  fn A() {{}}\n// ```\nfn B() {{}}\n    /// ```nexo\n    /// C\nlet x;\n// ```salida\n// z\n// ```\n";
+    AssertEq(Of(text, true), [Example(1, "\n    fn A() {{}}\n", [], None), Example(5, "\n\n\n\n\n        C\n", [], None)]);
+    test.Check((Of("```nexo\nA\n```\n", true)).IsEmpty(), "fuera de un comentario");
 }

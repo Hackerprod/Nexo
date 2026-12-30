@@ -1,4 +1,5 @@
 // SHA-256 (FIPS 180-4).
+use std.test;
 
 fn Primes(n: view I64) -> List<I64> {
     var out: List<I64> = [];
@@ -158,4 +159,12 @@ fn Block(h: edit List<U32>, w: edit List<U32>, k: view List<U32>, data: view Sli
     for i in 0..<8 {
         h[i] = h[i].WrappingAdd(v[i]);
     }
+}
+
+// ---- Pruebas ----
+
+fn TestEsElSha256DeSiempre() {
+    AssertEq(Of(("").ToBytes()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    AssertEq(Of(("abc").ToBytes()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    AssertEq(Of((("a").Repeat(1000)).ToBytes()), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
 }

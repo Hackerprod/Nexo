@@ -1,0 +1,46 @@
+// Los programas del repositorio, para las pruebas del propio compilador. Se ejecutan desde `nexo/`.
+use super.project;
+use std.fs;
+
+fn Walk(dir: view String, out: edit List<String>) with no_suspend {
+    var names = (fs.ListDir(dir)).Or([]);
+    edit names.Sort();
+    for n in names {
+        let path = project.JoinPath(dir, n);
+        if n.EndsWith(".n") {
+            edit out.Push(path);
+        } else if n != "target" and n != ".nexo" and fs.IsDir(path) {
+            Walk(path, edit out);
+        }
+    }
+}
+
+pub fn In(folders: view List<String>) -> List<String> with no_suspend {
+    var out: List<String> = [];
+    for d in folders {
+        Walk("../{d}", edit out);
+    }
+    return out;
+}
+
+// Todos los `.n`, también los que no compilan.
+pub fn All() -> List<String> with no_suspend {
+    return In(["std", "nexo", "ejemplos", "contrato", "pruebas"]);
+}
+
+// Los válidos del contrato y los ejemplos: la raíz de cada uno.
+pub fn Programs() -> List<String> with no_suspend {
+    var out: List<String> = [];
+    for d in ["../contrato/valido", "../ejemplos", "../ejemplos/validacion"] {
+        var names = (fs.ListDir(d)).Or([]);
+        edit names.Sort();
+        for n in names {
+            for path in ["{d}/{n}/raiz.n", "{d}/{n}/main.n", "{d}/{n}"] {
+                if path.EndsWith(".n") and project.IsFile(path) {
+                    edit out.Push(path);
+                }
+            }
+        }
+    }
+    return out;
+}

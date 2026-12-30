@@ -424,13 +424,13 @@ El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía i
 pide algo mantenido y auditado que no existe. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones.
 
 <!-- inventario: lo escribe el compilador -->
-Hay 222 funciones externas distintas, en 245 declaraciones.
+Hay 224 funciones externas distintas, en 247 declaraciones.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 130 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 131 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 16 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 53 | Una llamada al sistema, y se quedan |
+| Sistema | 54 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: el planificador de tareas |
 | Cifrado | 3 | Las del sistema |
 
@@ -484,6 +484,7 @@ Hay 222 funciones externas distintas, en 245 declaraciones.
 | `spot_args` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_at` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_call` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
+| `spot_carried` | raw | Memoria | reserva memoria | Da un archivo de los que el compilador lleva dentro |
 | `spot_commit` | raw | Memoria | nada más | Lo de fuera por su número, para el intérprete |
 | `spot_copy` | raw | Memoria | nada más | Memoria por su dirección, para el intérprete |
 | `spot_cut` | raw | Memoria | nada más | Atiende a Ctrl+C en la consola interactiva, para el compilador |
@@ -629,6 +630,7 @@ Hay 222 funciones externas distintas, en 245 declaraciones.
 | `process_start` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Lanza un programa |
 | `process_stop` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Corta un programa |
 | `process_wait` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera a que un programa acabe |
+| `process_write` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Deja algo en la entrada de un programa |
 | `system_windows` | prelude | Sistema | nada más | En qué sistema está. Lo usan las rutas |
 | `task_clock` | http, task | Sistema | nada más | El mismo reloj que usa la espera de tareas |
 | `test_dir` | test | Sistema | reserva memoria | La carpeta que `nexo test` da a cada prueba |

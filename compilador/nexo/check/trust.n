@@ -27,6 +27,10 @@ use package.types;
 use package.types.Ty;
 use std.core.FillList;
 use std.text;
+use package.corpus;
+use package.load;
+use std.fs;
+use std.test;
 
 const span: I64 = comptime 4294967296;
 
@@ -825,4 +829,136 @@ pub fn Tables(r: view Report) -> String with no_io {
         }
     }
     return o;
+}
+
+const opens: String = comptime "<!-- inventario: lo escribe el compilador -->\n";
+const closes: String = comptime "<!-- fin del inventario -->";
+
+// Lo de la biblioteca entera.
+fn OfLibrary() -> Report {
+    var c = load.New();
+    c.Asked.On = true;
+    test.Check((edit c.RunLibrary()).IsOk(), "la biblioteca no compila");
+    return ReportOf(edit c, true);
+}
+
+// Lo que `CONTRATO.md` dice que hay fuera de Nexo, y lo que debería decir: `nexo interno inventario`.
+pub fn Inventory(contract: view String) -> Option<String> with unrestricted {
+    let said = Tables(OfLibrary());
+    let parts = contract.Split(opens);
+    if parts.Len() != 2 {
+        return None;
+    }
+    let rest = parts[1].Split(closes);
+    if rest.Len() != 2 {
+        return None;
+    }
+    return Some("{parts[0]}{opens}{said}{closes}{rest[1]}");
+}
+
+// ---- Pruebas ----
+
+// Cada función de fuera de Nexo está en `leaves.n` una vez, y no sobra ninguna.
+fn TestElInventarioNombraTodasLasFunciones() {
+    var said: List<String> = [];
+    for l in leaves.All() {
+        edit said.Push(l.Name);
+    }
+    for l in leaves.Language() {
+        edit said.Push(l.Name);
+    }
+    AssertEq(Unique(said).Len(), said.Len());
+    var real: List<String> = [];
+    for s in OfLibrary().Symbols {
+        if s.Kind == Kind.Runtime {
+            edit real.Push(s.Symbol.Or(""));
+        }
+    }
+    real = Unique(real);
+    edit said.Sort();
+    edit real.Sort();
+    AssertEq(said, real);
+}
+
+fn TestElContratoTieneLasTablasDelCompilador() {
+    let now = test.Value(fs.ReadText("../CONTRATO.md")).Replace("\r", "");
+    test.Check(Inventory(now) == Some(now), "CONTRATO.md no dice lo que hay: `nexo interno inventario` lo vuelve a escribir");
+}
+
+// Los nombres de fuera de Nexo a los que llega un programa desde `Main`, mirando las instrucciones que se ejecutan.
+fn Reached(g: view Graph, p: view ir.Program) -> List<String> {
+    var seen: Map<I64, Bool> = NewMap();
+    var out: Map<String, Bool> = NewMap();
+    var work = [p.Main];
+    while not work.IsEmpty() {
+        let k = (edit work.Pop()).Or(0);
+        if seen.Has(k) {
+            continue;
+        }
+        edit seen.Set(k, true);
+        let f = p.Funcs[k];
+        if f.Closer >= 0 {
+            edit work.Push(f.Closer);
+        }
+        for i in f.Code {
+            let n = g.Outside(i);
+            if not n.IsEmpty() {
+                edit out.Set(n, true);
+            }
+            match i {
+                Inst.Call(_, x, _) or Inst.MakeFuture(_, x, _, _) or Inst.Static(_, x) => {
+                    edit work.Push(x);
+                },
+                Inst.MakeClosure(l, _) or Inst.MakeGen(l, _) => {
+                    match p.Types[f.Locals[l].Type] {
+                        ir.TyDef.Closure(x, _) or ir.TyDef.Gen(x, _) => {
+                            edit work.Push(x);
+                        },
+                        _ => {}
+                    }
+                },
+                Inst.CallC(_, x, _) => {
+                    edit out.Set(p.Foreign[x].Symbol, true);
+                },
+                _ => {}
+            }
+        }
+    }
+    return out.Keys();
+}
+
+// En todos los programas válidos del contrato y en los ejemplos, lo que se ejecuta está en el inventario, y como usado.
+@test(timeout: 600)
+fn TestNoFaltaNadaDeLoQueSeEjecuta() {
+    var count = 0;
+    for path in corpus.Programs() {
+        let src = (fs.ReadText(path)).Or("");
+        if not src.Contains("fn Main(") {
+            continue;
+        }
+        count += 1;
+        var c = load.New();
+        c.Asked.On = true;
+        Drop(load.Began(edit c, path, src, check.Want.Main));
+        test.Check(c.Errors.IsEmpty(), "{path} no compila");
+        let r = ReportOf(edit c, false);
+        let g = NewGraph(c);
+        var known: Map<String, Bool> = NewMap();
+        for s in r.Symbols {
+            if s.Used {
+                edit known.Set(s.Symbol.Or(""), true);
+            }
+        }
+        match load.Ended(edit c) {
+            Ok(p) => {
+                for n in Reached(g, p) {
+                    test.Check(known.Has(n), "{path}: el inventario no dice `{n}`");
+                }
+            },
+            Err(_) => {
+                Fail("{path} no compila");
+            }
+        }
+    }
+    test.Check(count > 250, "solo hay {count}");
 }

@@ -4,6 +4,8 @@
 #define nx_vm_bytes(to,x) do{__typeof__(x) r_=x;memcpy(to,&r_,sizeof r_);}while(0)
 #include <setjmp.h>
 typedef struct{void* p;nx_i64 n,c;} nx_vm_list;
+static int64_t nx_spot_part(int64_t),nx_spot_spent(int64_t),nx_spot_mark(const nx_str*,int64_t),nx_spot_host(void),nx_spot_held(int64_t);
+static bool nx_spot_place(const nx_str*,const nx_str*),nx_spot_enter(const nx_str*); static void nx_spot_nap(int64_t);
 /* De `std/`: lo escribe `nexo interno externas` */
 static void nx_vm_app_detail(void* to,int64_t* a){(void)to;(void)a;*(nx_str*)to=nx_app_detail();}
 static void nx_vm_app_exit(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_app_exit(*(void**)(a+0),*(int64_t*)(a+1),*(bool*)(a+2));}
@@ -78,6 +80,14 @@ static void nx_vm_process_start(void* to,int64_t* a){(void)to;(void)a;__typeof__
 static void nx_vm_process_stop(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_stop(*(void**)(a+0));}
 static void nx_vm_process_wait(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_wait(*(void**)(a+0),*(int64_t*)(a+1),*(void**)(a+2));}
 static void nx_vm_process_write(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_process_write(*(void**)(a+0),**(nx_part**)(a+1),*(bool*)(a+2));}
+static void nx_vm_spot_enter(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_spot_enter(*(void**)(a+0));}
+static void nx_vm_spot_held(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_held(*(int64_t*)(a+0));}
+static void nx_vm_spot_host(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_host();}
+static void nx_vm_spot_mark(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_mark(*(void**)(a+0),*(int64_t*)(a+1));}
+static void nx_vm_spot_nap(void* to,int64_t* a){(void)to;(void)a;nx_spot_nap(*(int64_t*)(a+0));}
+static void nx_vm_spot_part(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_part(*(int64_t*)(a+0));}
+static void nx_vm_spot_place(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_spot_place(*(void**)(a+0),*(void**)(a+1));}
+static void nx_vm_spot_spent(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_spot_spent(*(int64_t*)(a+0));}
 static void nx_vm_system_windows(void* to,int64_t* a){(void)to;(void)a;*(bool*)to=nx_system_windows();}
 static void nx_vm_task_alarm(void* to,int64_t* a){(void)to;(void)a;nx_task_alarm(*(int64_t*)(a+0));}
 static void nx_vm_task_clock(void* to,int64_t* a){(void)to;(void)a;*(int64_t*)to=nx_task_clock();}
@@ -257,6 +267,14 @@ NX_VM(process_start)
 NX_VM(process_stop)
 NX_VM(process_wait)
 NX_VM(process_write)
+NX_VM(spot_enter)
+NX_VM(spot_held)
+NX_VM(spot_host)
+NX_VM(spot_mark)
+NX_VM(spot_nap)
+NX_VM(spot_part)
+NX_VM(spot_place)
+NX_VM(spot_spent)
 NX_VM(system_windows)
 NX_VM(task_alarm)
 NX_VM(task_clock)

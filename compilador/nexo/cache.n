@@ -8,6 +8,8 @@ use std.fs;
 use std.process;
 use std.raw;
 use std.text;
+use std.task;
+use std.test;
 
 // Al pasar de esto se borra lo que hace más que no se usa, hasta quedar en tres cuartos.
 const most: I64 = comptime 1073741824;
@@ -86,6 +88,9 @@ extend Cache {
     }
     // Quita lo más viejo si ocupa demasiado.
     pub fn Trim(self: view) with no_suspend {
+        self.Cut(most);
+    }
+    fn Cut(self: view, most: view I64) with no_suspend {
         if self.Folder.IsEmpty() {
             return;
         }
@@ -124,4 +129,26 @@ struct File {
 
 pub fn Copied(from: view String, to: view String) -> Result<(), I64> with no_suspend {
     return fs.WriteBytes(to, fs.ReadBytes(from)?);
+}
+
+// ---- Pruebas ----
+
+fn TestSeBorraLoMasViejo() {
+    let dir = test.TempDir();
+    let cache = Cache(dir);
+    let made = project.JoinPath(dir, "hecho");
+    test.Value(fs.WriteText(made, ("x").Repeat(100)));
+    for k in ["a", "b", "c", "d"] {
+        cache.Put(k, made);
+        task.Run(task.Sleep(30));
+    }
+    // `a` se acaba de usar: la más vieja es ahora `b`.
+    test.Check(not cache.Get("a").IsEmpty() and cache.Get("z").IsEmpty(), "a está y z no");
+    cache.Cut(400);
+    for k in ["a", "b", "c", "d"] {
+        test.Check(fs.Exists(cache.Path(k)), k);
+    }
+    cache.Cut(399);
+    AssertEq([fs.Exists(cache.Path("a")), fs.Exists(cache.Path("b")), fs.Exists(cache.Path("c")), fs.Exists(cache.Path("d"))], [true, false, false, true]);
+    test.Check(fs.Exists(made), "solo borra lo suyo");
 }

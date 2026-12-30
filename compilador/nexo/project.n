@@ -8,6 +8,7 @@ use super.toml.{Entry, Quote, Value};
 use std.env;
 use std.fs;
 use std.text;
+use std.test;
 
 pub const Manifest: String = comptime "nexo.toml";
 const example: String = comptime "así: `geometria = {{ path = \"../geometria\" }}`";
@@ -577,4 +578,29 @@ fn Add(all: edit List<Package>, dir: view String, src: view Source, open: edit L
 // Qué línea habría que añadir en `[dependencies]` del paquete `from` para usar `to`.
 pub fn LineFor(from: view Package, to: view Package) -> String with no_io {
     return "{to.Name} = {{ path = {Quote(Slashes(Shown(Between(from.Whole, to.Whole))))} }}";
+}
+
+// ---- Pruebas ----
+
+fn TestLasRutasSonCortas() {
+    for x in [["a/../b/./c", "b/c"], ["../a/..", ".."], ["./x", "x"], ["a/..", ""], ["../../x", "../../x"], ["/..", "/"]] {
+        AssertEq(Slashes(Clean(x[0])), x[1]);
+    }
+    for x in [["x/y", "x/z", "../z"], ["", "a/b", "a/b"], ["a/b", "a/b", ""], ["a", "", ".."]] {
+        AssertEq(Slashes(Between(x[0], x[1])), x[2]);
+    }
+}
+
+fn TestLasVersionesYLosNombres() {
+    for v in ["0.1.0", "1.20.3", "1.0.0-beta.2"] {
+        test.Check(IsVersion(v), v);
+    }
+    for v in ["1.0", "1.0.0.0", "01.0.0", "1.0.x", "v1.0.0", "1.0.0-", ""] {
+        test.Check(not IsVersion(v), v);
+    }
+    test.Check((NameError("mi_juego2")).IsNone(), "mi_juego2");
+    test.Check(((NameError("mi-juego")).Or("")).Contains("`mi_juego`"), "mi-juego");
+    for n in ["std", "package", "fn", "2d", "", "ñu"] {
+        test.Check((NameError(n)).IsSome(), n);
+    }
 }

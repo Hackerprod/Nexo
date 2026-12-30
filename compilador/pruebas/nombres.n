@@ -1,0 +1,107 @@
+// `nexo fmt --fix-names` por dentro: a cada declaración de cada programa se le puede dar otro nombre sin que cambie lo que hace, y cuando dos nombres
+// chocan o uno tapa a otro se rechaza el cambio.
+//
+// `NEXO_FUZZ=N` cambia cuántos intentos se hacen con cada programa y `NEXO_SEMILLA=N` por dónde se empieza.
+use package.ayuda;
+use package.ayuda.Ended;
+use std.atomic;
+use std.test;
+
+// La raíz de cada programa de esas carpetas.
+fn Programs(folders: view List<String>) -> List<String> {
+    var out: List<String> = [];
+    for d in folders {
+        for n in ayuda.Listed(d) {
+            for path in ["{d}/{n}/raiz.n", "{d}/{n}/main.n", "{d}/{n}"] {
+                if path.EndsWith(".n") and ayuda.IsFile(path) {
+                    edit out.Push(path);
+                    break;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+fn Internal(args: view List<String>) -> Ended {
+    var c = ayuda.Order(args);
+    edit c.Env("NEXO_INTERNO", "1");
+    return ayuda.Ran(c);
+}
+
+// Si falta por seguir un solo sitio, el programa deja de compilar o nombra otra cosa.
+@test(timeout: 900, memory: 8000)
+fn TestCadaDeclaracionPuedeLlamarseDeOtraManera() {
+    let all = Programs(["../ejemplos", "../ejemplos/validacion", "../contrato/valido", "programas", "biblioteca"]);
+    test.Check(all.Len() > 300, "solo hay {all.Len()}");
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all](k: view I64) -> String {
+        let r = Internal(["interno", "renombrar", all[k]]);
+        return if r.Code == 0 and r.Out.Trim() == "=== {all[k]}" then "" else "{r.Out}{r.Err}";
+    });
+    ayuda.NoneWrong(wrong, all.Len());
+}
+
+// Los que esperan a alguien, agotan la memoria o no dan siempre lo mismo no sirven aquí.
+fn Steady(path: view String) -> Bool {
+    // Los de un paquete necesitan los que hay a su lado.
+    if path.Contains("sin_memoria") or ayuda.IsFile("{ayuda.FolderOf(path)}/nexo.toml") {
+        return false;
+    }
+    let src = ayuda.Read(path);
+    for x in ["std.http", "std.net", "std.fs", "std.time", "std.random", "std.test", "std.process", "9000000000", "@link"] {
+        if src.Contains(x) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Dónde falla no cuenta: con otros nombres, las columnas son otras.
+fn Plain(r: view Ended) -> String {
+    return "{r.Code}\n{r.Out}";
+}
+
+@test(timeout: 1800, memory: 8000)
+fn TestLoQueSeDaPorBuenoHaceLoMismo() {
+    let all = Programs(["../ejemplos", "../contrato/valido", "programas"]).Filter(fn(p: view String) -> Bool {
+        return Steady(p);
+    });
+    let tries = ayuda.Number("NEXO_FUZZ", 6);
+    let first = ayuda.Number("NEXO_SEMILLA", 1);
+    let tmp = test.TempDir();
+    let good = atomic.New(0);
+    let broken = atomic.New(0);
+    let others = atomic.New(0);
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy tries, copy first, copy tmp, copy good, copy broken, copy others](k: view I64) -> String {
+        let path = all[k];
+        let folder = "{tmp}/{k}";
+        let r = Internal(["interno", "nombres", path, "{first * 1000 + k}", "{tries}", folder]);
+        if r.Code != 0 {
+            return "{path}: {r.Code} {r.Err}";
+        }
+        for why in r.Out.Lines() {
+            Drop(if why.Contains("pasaría a nombrar") then others.FetchAdd(1) else broken.FetchAdd(1));
+        }
+        var before: Option<String> = None;
+        for n in 0..<tries {
+            let new = "{folder}/{n}/{ayuda.NameOf(path)}";
+            if not ayuda.IsFile(new) {
+                continue;
+            }
+            if before.IsNone() {
+                before = Some(Plain(ayuda.Ran(ayuda.Order(["run", "--no-hot", path]))));
+            }
+            let now = Plain(ayuda.Ran(ayuda.Order(["run", "--no-hot", new])));
+            if before != Some(now) {
+                return "{path}: con otros nombres no hace lo mismo:\n{ayuda.Short(now, 1000)}\n{ayuda.Short(ayuda.Read(new), 3000)}";
+            }
+            Drop(good.FetchAdd(1));
+        }
+        return "";
+    });
+    Print("{good.Load()} cambios dan lo mismo; rechazados: {broken.Load()} no compilan o hacen otra cosa y {others.Load()} nombrarían otra cosa");
+    ayuda.NoneWrong(wrong, all.Len());
+    if tries >= 6 {
+        test.Check(good.Load() > 200 and broken.Load() > 200 and others.Load() > 5, "{good.Load()} {broken.Load()} {others.Load()}");
+    }
+}

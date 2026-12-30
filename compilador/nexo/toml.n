@@ -3,6 +3,7 @@
 use super.ast.{Ident, Span};
 use super.diag.Diag;
 use std.parse;
+use std.test;
 
 @derive(PartialEq)
 pub enum Kind {
@@ -332,4 +333,58 @@ extend Reader {
 // Un texto como se escribe en TOML.
 pub fn Quote(s: view String) -> String with no_io {
     return "\"{(s.Replace("\\", "\\\\")).Replace("\"", "\\\"")}\"";
+}
+
+// ---- Pruebas ----
+
+fn TestSeLeeLoQueEscribeNexo() {
+    let t = match Parse("# a\r\nformat = 1\r\n[package] # b\nname = \"a#b\"\nroot = 'x\\y'\n[dependencies]\n\"g\" = {{ path = \"../g\", ok = true }}\n[[package]]\nl = [\n \"a\", # c\n 'b',\n]\n[[package]]\n") {
+        Ok(move t) => {
+            value: move t;
+        },
+        Err(e) => {
+            Fail(e.Msg);
+            return;
+        }
+    };
+    AssertEq(t.Len(), 5);
+    AssertEq(t[0].Entries[0].Value.Kind, Kind.Int(1));
+    AssertEq(t[1].Entries[0].Value.Kind, Kind.Text("a#b"));
+    AssertEq(t[1].Entries[1].Value.Kind, Kind.Text("x\\y"));
+    match t[2].Entries[0].Value.Kind {
+        Kind.Table(x) => {
+            AssertEq(x.Len(), 2);
+            AssertEq(x[1].Value.Kind, Kind.Bool(true));
+        },
+        _ => {
+            Fail("no es una tabla");
+        }
+    }
+    match t[3].Entries[0].Value.Kind {
+        Kind.List(x) => {
+            AssertEq(x.Len(), 2);
+        },
+        _ => {
+            Fail("no es una lista");
+        }
+    }
+    test.Check(t[3].Many, "[[package]]");
+}
+
+fn TestLosErroresDicenDonde() {
+    for x in [
+        ["a = 1\na = 2", "a", "dos veces"], ["a = x", "x", "no es un valor"], ["a", "", "falta `=`"], ["a = \"x", "\"", "comillas"], ["a = 1 b", "b", "sobra"], ["[a]\n[a]", "[a]", "ya está"],
+        ["a = \"..\\geo\"", "\\g", "barra"], ["a = ", "", "falta el valor"], ["a = [1 2]", "2", "falta `,`"], ["a.b = 1", ".", "punto"], ["[a", "", "falta `]`"], ["= 1", "=", "un nombre"],
+        ["á = 1", "á", "un nombre"]
+    ] {
+        match Parse(x[0]) {
+            Ok(_) => {
+                Fail("se da por bueno: {x[0]}");
+            },
+            Err(e) => {
+                test.Check(e.Msg.Contains(x[2]), "{x[0]}: {e.Msg}");
+                AssertEq((x[0].SliceBytes(I64(e.Start), I64(e.End))).Or("?"), x[1]);
+            }
+        }
+    }
 }

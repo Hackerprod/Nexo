@@ -259,6 +259,36 @@ fn TestLosProgramasAlAzarCoinciden() {
     ayuda.NoneWrong(wrong, count);
 }
 
+// Hechos de IR, sin pasar por el comprobador (`nexo/azar.n`): valores de tipos que nadie escribiría.
+@test(timeout: 3600, memory: 8000)
+fn TestLaIrAlAzarCoincide() {
+    let count = ayuda.Number("NEXO_FUZZ", 60);
+    let first = First();
+    let tmp = test.TempDir();
+    let faults = atomic.New(0);
+    let wrong = ayuda.Wrong(count, fn [copy first, copy tmp, copy faults](k: view I64) -> String {
+        let seed = first + k;
+        let exe = ayuda.Exe("{tmp}/ir{seed}");
+        var run = ayuda.Order(["interno", "azar", "{seed}"]);
+        edit run.Env("NEXO_INTERNO", "1");
+        var build = ayuda.Order(["interno", "azar", "{seed}", exe]);
+        edit build.Env("NEXO_INTERNO", "1");
+        let made = ayuda.Ran(build);
+        if made.Code != 0 {
+            return "ir {seed}: no se construye: {ayuda.Short("{made.Out}{made.Err}", 2000)}";
+        }
+        let a = ayuda.Ran(run);
+        let b = ayuda.Ran(ayuda.Program(exe, []));
+        ayuda.Remove(exe);
+        if a.Code != 0 {
+            Drop(faults.FetchAdd(1));
+        }
+        return if a == b then "" else "ir {seed}: intérprete {Shown(a)}\nejecutable {Shown(b)}\n{Different(a, b)}";
+    });
+    Print("{count} programas, {faults.Load()} acaban en un fallo");
+    ayuda.NoneWrong(wrong, count);
+}
+
 fn Corpus() -> List<String> {
     var out: List<String> = [];
     for dir in ["../contrato/valido", "../contrato/invalido", "programas"] {

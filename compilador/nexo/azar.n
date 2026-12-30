@@ -1,0 +1,292 @@
+// Programas al azar hechos de IR, sin pasar por el comprobador: `nexo interno azar SEMILLA [EXE]`. Aritmética de todos los tipos, conversiones, y valores
+// compuestos que se copian, se mueven, se comparan y se sueltan. El intérprete y el ejecutable tienen que dar lo mismo.
+use super.ir;
+use super.ir.{At, Bin, Case, Func, Inst, IntKind, Loc, Local, Member, Num, Opnd, Place, Program, Proj, TyDef, Value};
+use std.core.FillList;
+
+pub struct Rng {
+    s: U64;
+}
+
+pub fn NewRng(seed: view I64) -> Rng with no_io {
+    return Rng(seed.WrappingU64().WrappingMul(11400714819323198485));
+}
+
+extend Rng {
+    // De 0 a `n` sin llegar.
+    pub fn Below(self: edit, n: view I64) -> I64 with no_io {
+        self.s = self.s.WrappingAdd(11400714819323198485);
+        var z = self.s;
+        z = z.BitXor(z.ShiftRight(30)).WrappingMul(13787848793156543929);
+        z = z.BitXor(z.ShiftRight(27)).WrappingMul(10723151780598845931);
+        return I64(z.BitXor(z.ShiftRight(31)) % U64(if n < 1 then 1 else n));
+    }
+    pub fn Pick(self: edit, xs: view List<String>) -> String with no_io {
+        return xs[edit self.Below(xs.Len())];
+    }
+}
+
+// Los primeros tipos de todos los programas: ocho enteros, y detrás estos.
+const single: I64 = comptime 8;
+const double: I64 = comptime 9;
+const truth: I64 = comptime 10;
+const unit: I64 = comptime 11;
+const words: I64 = comptime 12;
+const whole: I64 = comptime 3;
+const count: I64 = comptime 7;
+
+fn Ints() -> List<IntKind> {
+    return [IntKind.I8, IntKind.I16, IntKind.I32, IntKind.I64, IntKind.U8, IntKind.U16, IntKind.U32, IntKind.U64];
+}
+
+fn Ops() -> List<Bin> {
+    return [
+        Bin.Add, Bin.Sub, Bin.Mul, Bin.Div, Bin.Rem, Bin.Lt, Bin.Le, Bin.Gt, Bin.Ge, Bin.Eq, Bin.Ne, Bin.WrapAdd, Bin.WrapSub, Bin.WrapMul, Bin.OverAdd, Bin.OverSub,
+        Bin.OverMul
+    ];
+}
+
+struct Builder {
+    r: Rng;
+    types: List<TyDef>;
+    locals: List<Local>;
+    code: List<Inst>;
+}
+
+fn Fixed(n: view I64) -> Opnd {
+    return Opnd.Const(Value.Int(ir.Whole(n)));
+}
+
+extend Builder {
+    fn Local(self: edit, t: view I64) -> I64 {
+        edit self.locals.Push(Local(t, false, None));
+        return self.locals.Len() - 1;
+    }
+    fn Put(self: edit, i: move Inst) {
+        edit self.code.Push(move i);
+    }
+    fn Show(self: edit, l: view I64) {
+        edit self.Put(Inst.Print(At(l)));
+    }
+    fn Integer(self: edit, k: view IntKind) -> Num {
+        let near = ir.Whole(edit self.r.Below(3));
+        let n = match edit self.r.Below(6) {
+            0 => {
+                value: k.Min();
+            },
+            1 => {
+                value: k.Max();
+            },
+            2 => {
+                value: (k.Min().Add(near)).Or(near);
+            },
+            3 => {
+                value: (k.Max().Add(near.Minus())).Or(near);
+            },
+            _ => {
+                value: ir.Whole((edit self.r.Below(41)) - 20);
+            }
+        };
+        return if k.Fits(n) then n else ir.Whole(0);
+    }
+    fn Parts(self: edit, list: view List<I64>, depth: view I64) -> List<Opnd> {
+        var out: List<Opnd> = [];
+        for t in list {
+            edit out.Push(Opnd.Local(edit self.Make(t, depth + 1)));
+        }
+        return out;
+    }
+    // Un valor cualquiera de ese tipo, en un local nuevo.
+    fn Make(self: edit, t: view I64, depth: view I64) -> I64 {
+        var parts: List<Opnd> = [];
+        var value = Value.Unit;
+        var kind = -1;
+        let what = self.types[t];
+        match what {
+            TyDef.Int(k) => {
+                value = Value.Int(edit self.Integer(k));
+            },
+            TyDef.F32 or TyDef.F64 => {
+                let all = [0.0, -0.0, 1.5, -2.25, 0.1, 1e16, 3e9, 1e-7, 0.0 / 0.0, 1.0 / 0.0, 255.9, -128.5, 1e300, 18446744073709549568.0];
+                value = Value.Float(all[edit self.r.Below(all.Len())]);
+            },
+            TyDef.Bool => {
+                value = Value.Bool(edit self.r.Below(2) == 0);
+            },
+            TyDef.String => {
+                value = Value.Str(edit self.r.Pick(["", "a", "ñandú", "b\"\\\n", "??/ trigrafo"]));
+            },
+            TyDef.List(e) => {
+                let n = if depth > 2 then 0 else edit self.r.Below(4);
+                parts = edit self.Parts(FillList(e, n), depth);
+                kind = 0;
+            },
+            TyDef.Array(e, n) => {
+                parts = edit self.Parts(FillList(e, I64(n)), depth);
+                kind = 1;
+            },
+            TyDef.Struct(_, fields, _) => {
+                parts = edit self.Parts(fields.Map(fn(f: view Member) -> I64 {
+                    return f.Type;
+                }), depth);
+                kind = 1;
+            },
+            TyDef.Enum(_, cases, _) => {
+                let i = edit self.r.Below(3);
+                parts = edit self.Parts(cases[i].Parts, depth);
+                kind = 2 + i;
+            },
+            _ => {}
+        }
+        let l = edit self.Local(t);
+        edit self.Put(if kind < 0 then Inst.Const(l, value) else if kind == 0 then Inst.MakeList(l, parts) else if kind == 1 then Inst.MakeStruct(l, parts) else Inst.MakeEnum(l, kind - 2, parts));
+        return l;
+    }
+    fn Numbers(self: edit, t: view I64, a: view I64, b: view I64) {
+        let ops = Ops();
+        var op = ops[edit self.r.Below(if t < single then ops.Len() else 11)];
+        // El comprobador no deja usar `%` con decimales.
+        if t >= single and op == Bin.Rem {
+            op = Bin.Div;
+        }
+        let compares = [Bin.Lt, Bin.Le, Bin.Gt, Bin.Ge, Bin.Eq, Bin.Ne, Bin.OverAdd, Bin.OverSub, Bin.OverMul].Contains(op);
+        let x = edit self.Local(if compares then truth else t);
+        let fixed = t < single and edit self.r.Below(3) == 0;
+        let right = if fixed then Opnd.Const(Value.Int(edit self.Integer(Ints()[t]))) else Opnd.Local(b);
+        edit self.Put(Inst.Bin(x, op, Opnd.Local(a), right, t));
+        edit self.Show(x);
+        if edit self.r.Below(4) == 0 {
+            let minus = edit self.Local(t);
+            edit self.Put(Inst.Un(minus, true, Opnd.Local(a), t));
+            edit self.Show(minus);
+        }
+        if edit self.r.Below(3) == 0 {
+            let to = edit self.r.Below(10);
+            let other = edit self.Local(to);
+            edit self.Put(Inst.Cast(other, Opnd.Local(a), t));
+            edit self.Show(other);
+        }
+    }
+    fn Items(self: edit, e: view I64, a: view I64) {
+        let more = edit self.Make(e, 1);
+        edit self.Put(Inst.Push(At(a), Opnd.Local(more)));
+        let i = edit self.Local(whole);
+        let far = (edit self.r.Below(9)) - 4;
+        let outside = edit self.r.Below(8) == 0;
+        edit self.Put(Inst.Const(i, Value.Int(ir.Whole(if outside then far else 0))));
+        let spot = Place(a, [Proj.Index(Opnd.Local(i))]);
+        let new = edit self.Make(e, 1);
+        edit self.Put(Inst.Drop(spot));
+        edit self.Put(Inst.Store(spot, Opnd.Local(new)));
+        edit self.Put(Inst.Print(spot));
+        edit self.Show(a);
+    }
+    // Una vista de lo mismo, entera o sin las puntas, se lee igual.
+    fn Views(self: edit, e: view I64, a: view I64, fixed: view I64) {
+        edit self.types.Push(TyDef.Slice(e));
+        let t = self.types.Len() - 1;
+        let n = edit self.Local(whole);
+        edit self.Put(Inst.Len(n, At(a)));
+        let s = edit self.Local(t);
+        edit self.Put(Inst.Slice(s, At(a), Fixed(0), Opnd.Local(n)));
+        edit self.Show(s);
+        let h = edit self.Local(count);
+        edit self.Put(Inst.Hash(h, At(s)));
+        edit self.Show(h);
+        if fixed > 0 {
+            let u = edit self.Local(t);
+            edit self.Put(Inst.Slice(u, At(s), Fixed(1), Fixed(fixed - 1)));
+            edit self.Show(u);
+            let x = edit self.Local(whole);
+            edit self.Put(Inst.Cmp(x, At(s), At(u)));
+            edit self.Show(x);
+        }
+    }
+    fn Round(self: edit, t: view I64) {
+        let a = edit self.Make(t, 0);
+        edit self.Show(a);
+        var b = -1;
+        if edit self.r.Below(2) == 0 {
+            b = edit self.Make(t, 0);
+        } else {
+            b = edit self.Local(t);
+            edit self.Put(Inst.Copy(b, At(a)));
+        }
+        let same = edit self.Local(truth);
+        edit self.Put(Inst.Eq(same, At(a), At(b)));
+        edit self.Show(same);
+        let order = edit self.Local(whole);
+        edit self.Put(Inst.Cmp(order, At(a), At(b)));
+        edit self.Show(order);
+        let hash = edit self.Local(count);
+        edit self.Put(Inst.Hash(hash, At(a)));
+        edit self.Show(hash);
+        if t < truth {
+            edit self.Numbers(t, a, b);
+        }
+        let what = self.types[t];
+        match what {
+            TyDef.List(e) => {
+                edit self.Items(e, a);
+                edit self.Views(e, a, 0);
+            },
+            TyDef.Array(e, n) => {
+                edit self.Views(e, a, I64(n));
+            },
+            _ => {}
+        }
+        let said = edit self.Local(words);
+        edit self.Put(Inst.Format(said, At(b)));
+        let twice = edit self.Local(words);
+        edit self.Put(Inst.Concat(twice, [At(said), At(said)]));
+        let longer = edit self.Local(words);
+        edit self.Put(Inst.Concat(longer, [At(twice), At(said)]));
+        edit self.Show(longer);
+        edit self.Show(twice);
+        for l in [longer, said, twice, a, b] {
+            edit self.Put(Inst.Drop(At(l)));
+        }
+    }
+}
+
+pub fn Random(seed: view I64) -> Program with no_io {
+    var g = Builder(NewRng(seed), [], [], []);
+    for k in Ints() {
+        edit g.types.Push(TyDef.Int(k));
+    }
+    for t in [TyDef.F32, TyDef.F64, TyDef.Bool, TyDef.Unit, TyDef.String] {
+        edit g.types.Push(t);
+    }
+    for i in 0..<8 {
+        let n = g.types.Len();
+        let a = edit g.r.Below(n);
+        let b = edit g.r.Below(n);
+        let c = edit g.r.Below(n);
+        edit g.types.Push(match i % 4 {
+            0 => {
+                value: TyDef.List(a);
+            },
+            1 => {
+                value: TyDef.Struct("m.S{i}<x>", [Member("a", a), Member("b", b)], false);
+            },
+            2 => {
+                value: TyDef.Enum("E{i}", [Case("Nada", [], []), Case("Uno", [a], []), Case("Dos", [b, c], [])], false);
+            },
+            _ => {
+                value: TyDef.Array(b, U64(i / 4 * 2 + 1));
+            }
+        });
+    }
+    let made = g.types.Len();
+    for _ in 0..<10 {
+        let t = edit g.r.Below(made);
+        edit g.Round(t);
+    }
+    edit g.Put(Inst.Ret(Opnd.Const(Value.Unit)));
+    var locs: List<Loc> = [];
+    for i in 0..<g.code.Len() {
+        edit locs.Push(Loc(0, U32(i * 2), 0));
+    }
+    let main = Func("Main", 0, unit, g.locals, g.code, move locs, -1, -1, -1);
+    return Program([ir.Text("r.n", ("x\n").Repeat(g.code.Len()), false)], g.types, [main], 0, 0, [], [], [], []);
+}

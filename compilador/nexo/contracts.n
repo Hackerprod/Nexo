@@ -5,6 +5,9 @@ use super.diag.Diag;
 use super.lex;
 use super.parse;
 use super.parse.{Edit, Gap, Parsed};
+use super.corpus;
+use std.fs;
+use std.test;
 
 pub struct Told {
     pub Span: Span;
@@ -72,4 +75,29 @@ fn Applied(text: view String, edits: view List<Edit>) -> String {
     }
     edit out.Append((text.SliceBytes(from, text.ByteLen())).Or(""));
     return out;
+}
+
+// ---- Pruebas ----
+
+// Todo lo que hay en el repositorio dice ya sus contratos, también la biblioteca.
+fn TestNoFaltaNingunContrato() {
+    for path in corpus.All() {
+        let src = (fs.ReadText(path)).Or("");
+        // Menos los que se rechazan por eso.
+        var skip = false;
+        for code in ["NX-E1310", "NX-E0417", "NX-E1112", "NX-E1202"] {
+            if src.Contains("//! {code}") {
+                skip = true;
+            }
+        }
+        if skip {
+            continue;
+        }
+        match Add(0, src) {
+            Ok(a) => {
+                test.Check(a.Gaps.IsEmpty(), "{path}: le falta algún contrato");
+            },
+            Err(_) => {}
+        }
+    }
 }
