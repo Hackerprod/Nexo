@@ -800,8 +800,18 @@ extend Slice<T> {
     pub fn EditTwo<F: CallMut(edit T, edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, first: view I64, second: view I64, action: move F) -> Bool with unrestricted {
         if first == second or first < 0 or second < 0 or first >= Len(self) or second >= Len(self) { return false; }
         // El compilador rechaza dos `edit` de la misma lista porque no sabe si son el mismo sitio. Aquí se acaba de mirar que no, y esta es
-        // la única función en la que se fía (`Lower::clash`).
+        // una de las dos funciones en que se fía (`Lower.Clash`).
         edit action(edit self[first], edit self[second]);
+        return true;
+    }
+    // Pasa a `action` dos partes a la vez, donde están: de `first` a `firstEnd` y de `second` a `secondEnd`, sin incluir los finales:
+    // `edit xs.EditParts(0, 3, 6, 9, fn(a: edit Slice<T>, b: edit Slice<T>) { … })`. Falso, sin llamarla, si alguna se sale o si se pisan. No copia
+    // nada, y mientras dura nadie más usa la lista.
+    pub fn EditParts<F: CallMut(edit Slice<T>, edit Slice<T>) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, first: view I64, firstEnd: view I64, second: view I64, secondEnd: view I64, action: move F) -> Bool with unrestricted {
+        if first < 0 or first > firstEnd or firstEnd > Len(self) or second < 0 or second > secondEnd or secondEnd > Len(self) { return false; }
+        if first < secondEnd and second < firstEnd and first < firstEnd and second < secondEnd { return false; }
+        // Aquí también se fía el compilador: se acaba de mirar que son sitios distintos.
+        edit action(edit self[first..<firstEnd], edit self[second..<secondEnd]);
         return true;
     }
 
@@ -964,11 +974,15 @@ const homeSlots: I64 = comptime 4294967296;
 // Una tabla libre de ese tamaño, que es una potencia de dos desde 8.
 fn FreeSlots(size: view I64) -> List<U64> {
     if size <= 8 { return [0, 0, 0, 0, 0, 0, 0, 0]; }
-    let some = FreeSlots(if size > 8192 then 1024 else size / 8);
     var out: List<U64> = [];
     Drop(ListRoom(edit out, size));
-    while Len(out) < size { AddAll(edit out, some); }
+    FillFree(edit out, size);
     return out;
+}
+// Lo mismo en una lista vacía que ya tiene el sitio.
+fn FillFree(out: edit List<U64>, size: view I64) {
+    let some = FreeSlots(if size > 8192 then 1024 else size / 8);
+    while Len(out) < size { AddAll(edit out, some); }
 }
 
 pub fn NewMap<K: PartialEq and Hash, V>() -> Map<K, V> with no_block, no_suspend, no_io { return Map([], [], 0, 0); }
@@ -1000,9 +1014,17 @@ extend Map<K, V> {
         self.slots[at] = U64(entry + 1).ShiftLeft(64 - self.bits).BitOr(hash.ShiftLeft(self.bits).ShiftRight(self.bits));
     }
     // Quita lo de las claves borradas y deja la tabla con sitio para `more` más.
-    fn Rebuild(self: edit, more: view I64) {
+    fn Rebuild(self: edit, more: view I64) { edit self.Rehash([], FreeSlots(self.SizeFor(more))); }
+    // Los sitios que hacen falta para `more` claves más.
+    fn SizeFor(self: view, more: view I64) -> I64 {
+        var size = 8;
+        while size * 2 < (self.count + more) * 3 { size *= 2; }
+        return size;
+    }
+    // Pasa todo a `fresh`, una tabla libre. `moves` está vacía, y si tiene sitio para todas las entradas, aquí no se pide memoria.
+    fn Rehash(self: edit, moves: move List<I64>, fresh: move List<U64>) {
         // Adónde va cada entrada, si alguna cambia de sitio.
-        var moved: List<I64> = [];
+        var moved = move moves;
         if self.count < Len(self.entries) {
             var kept = 0;
             for i in 0..<Len(self.entries) {
@@ -1014,12 +1036,10 @@ extend Map<K, V> {
             }
             while Len(self.entries) > kept { Drop(Pop(edit self.entries)); }
         }
-        var size = 8;
-        while size * 2 < (self.count + more) * 3 { size *= 2; }
-        let old = Replace(edit self.slots, []);
+        let size = Len(fresh);
+        let old = Replace(edit self.slots, move fresh);
         let shift = 64 - self.bits;
         self.bits = TrailingZeros(U64(size));
-        self.slots = FreeSlots(size);
         if size < Len(old) or size > homeSlots {
             // Para un sitio más pequeño, o para uno enorme, falta parte del hash.
             for i in 0..<self.count { edit self.Link(i, self.HashAt(i)); }
@@ -1055,6 +1075,22 @@ extend Map<K, V> {
         // Primero esto: si es demasiado, se dice que no queda memoria.
         Drop(ListRoom(edit self.entries, count));
         if (Len(self.entries) + count) * 3 > Len(self.slots) * 2 { edit self.Rebuild(if count > self.count then count else self.count); }
+    }
+
+    // Lo mismo, pero si no queda memoria da Err(-9901) en vez de parar el programa, y el mapa sigue entero: `edit m.TryReserve(n)?`. Después caben
+    // `count` claves más sin pedir memoria. Como en `List.TryReserve`, solo dice lo que contesta el sistema al pedirla.
+    pub fn TryReserve(self: edit, count: view I64) -> Result<(), I64> with no_suspend {
+        if count <= 0 { return Ok(()); }
+        if not ListTry(edit self.entries, count) { return Err(-9901); }
+        if (Len(self.entries) + count) * 3 <= Len(self.slots) * 2 { return Ok(()); }
+        // Todo lo que hará falta se pide antes de tocar nada.
+        let size = self.SizeFor(count);
+        var fresh: List<U64> = [];
+        var moves: List<I64> = [];
+        if not ListTry(edit fresh, size) or not ListTry(edit moves, if self.count < Len(self.entries) then Len(self.entries) else 0) { return Err(-9901); }
+        FillFree(edit fresh, size);
+        edit self.Rehash(move moves, move fresh);
+        return Ok(());
     }
 
     // Añade la clave o cambia su valor sin moverla de sitio.

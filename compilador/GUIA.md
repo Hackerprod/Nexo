@@ -282,6 +282,8 @@ Luis
 - `Sort` y `SortBy` ordenan la lista donde está, y los que empatan quedan como estaban. Para ordenar por dos cosas, la
   clave es una lista, `return [p.edad, p.altura];`, o se ordena dos veces, primero por la que menos manda.
 - `edit xs.EditTwo(i, j, fn(a: edit, b: edit) { … })` cambia dos elementos a la vez, donde están y sin copiarlos.
+- `edit xs.EditParts(0, 3, 6, 9, fn(a: edit, b: edit) { … })` hace lo mismo con dos partes, aquí del 0 al 2 y del 6 al 8: dos filas de una matriz, por
+  ejemplo. Si se pisan o alguna se sale da `false`, sin llamar a la función.
 - En una función escrita dentro de una llamada se puede dejar el tipo, `p: view`, pero no el modo.
 
 ## Funciones
@@ -627,7 +629,7 @@ Some([Ana, Alba])
   `EditOr(clave, inicial, fn(v: edit) { … })` la añade antes si falta. `View` es como `Edit`, para mirar algo grande.
 - Mientras se cambia un valor nadie más usa el mapa: dentro de esa función no se puede leer.
 - `Visit(fn(clave: view, valor: view) { … })` los recorre sin copiar ninguno; `Entries()` hace una lista con una copia de cada uno.
-- `edit m.Reserve(n)` guarda sitio para `n` claves más de una vez. Quitar una clave suelta su memoria en ese momento.
+- `edit m.Reserve(n)` guarda sitio para `n` claves más de una vez, y `edit m.TryReserve(n)?`, igual, pero sin memoria da un error y el mapa sigue entero. Quitar una clave suelta su memoria en ese momento.
 
 ## Genéricos y traits
 
@@ -3083,5 +3085,4 @@ y en `ejemplos/python`, un módulo para Python.
 En la biblioteca: CSV, expresiones regulares, compresión, HTTP/2 y WebSocket. Tampoco un sitio de donde bajar paquetes: las dependencias son carpetas de
 tu disco. Un mapa entero no se puede imprimir ni comparar: se recorre con `Entries()`.
 
-En el lenguaje: tuplas, textos de varias líneas, números en hexadecimal, `%` con decimales (está `math.Fmod`) y dos vistas a la vez para cambiar dos
-partes de una lista. Para dos elementos sueltos, `EditTwo`.
+En el lenguaje: tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales (está `math.Fmod`).

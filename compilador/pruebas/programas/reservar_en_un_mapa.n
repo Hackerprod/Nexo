@@ -1,0 +1,28 @@
+// `Map.TryReserve`: lo mismo que `Reserve`, pero sin memoria lo dice y el mapa sigue como estaba, también con huecos de claves borradas (issue 84).
+use std.map;
+
+fn Main() {
+    var m = map.New<I64, I64>();
+    edit m.Set(7, 42);
+    Print("{edit m.TryReserve(1000)} {m.Len()} {m.Get(7)}");
+    for n in [9223372036854775807, 4611686018427387904, 1000000000000000, 1152921504606846976] {
+        Print("{edit m.TryReserve(n)} {m.Len()} {m.Get(7)}");
+    }
+    for i in 0..<5000 {
+        edit m.Set(i, i);
+    }
+    for i in 0..<5000 {
+        if i % 3 != 0 {
+            Drop(edit m.Remove(i));
+        }
+    }
+    Print("{edit m.TryReserve(3000)} {m.Len()} {m.Keys()[0..<5]}");
+    for i in 0..<5000 {
+        edit m.Set(i, i * 2);
+    }
+    var ok = true;
+    for i in 0..<5000 {
+        ok = ok and m.Get(i) == Some(i * 2);
+    }
+    Print("{ok} {m.Len()} {m.Keys()[0..<5]} {edit m.TryReserve(0)} {edit m.TryReserve(-4)}");
+}
