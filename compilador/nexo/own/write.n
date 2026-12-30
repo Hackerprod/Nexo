@@ -1673,31 +1673,20 @@ extend Gen {
         for l in 0..<n {
             edit wanted.Push(kinds[l] > 0);
         }
-        var lives = alloc.Lives(p.Funcs[f], live, wanted, calls, cold);
-        var floats: List<Bool> = [];
-        for l in 0..<n {
-            edit floats.Push(kinds[l] == 2);
-        }
-        // El segundo registro de una vista va detrás de todos.
-        var pairs: List<I64> = [];
-        for l in 0..<n {
-            edit pairs.Push(-1);
-            if kinds[l] == 3 {
-                pairs[l] = lives.Len();
-                edit lives.Push(lives[l]);
-                edit floats.Push(false);
-                edit weight.Push(weight[l]);
-            }
-        }
+        let needs = alloc.Needs(p.Funcs[f], live, wanted, calls, cold);
         self.spans = [];
-        for l in 0..<n {
-            edit self.spans.Push(lives[l]);
+        for x in needs {
+            edit self.spans.Push(x.Whole());
         }
-        let given = alloc.Give(lives, floats, weight, pairs, Friends(code, live, n), free, kept, others);
+        let given = alloc.Give(needs, kinds, weight, Friends(code, live, deep), free, kept, others);
         self.saved = [];
-        for i in 0..<given.Len() {
-            if not floats[i] and given[i] >= 0 and kept.Contains(given[i]) and not self.saved.Contains(given[i]) {
-                edit self.saved.Push(given[i]);
+        for r in kept {
+            var used = given.Second.Contains(r);
+            for l in 0..<n {
+                used = used or kinds[l] != 2 and given.First[l] == r;
+            }
+            if used {
+                edit self.saved.Push(r);
             }
         }
         // Los sitios del marco van debajo de los registros guardados.
@@ -1705,12 +1694,12 @@ extend Gen {
         let below = self.saved.Len() * 8;
         self.homes = [];
         for l in 0..<n {
-            let there = given[l];
-            let home = if kinds[l] == 1 and there >= 0 then Home.Gpr(there) else if kinds[l] == 2 and there >= 0 then Home.Xmm(there) else if kinds[l] == 3 and there >= 0 and given[pairs[l]] >= 0 then Home.Pair(there, given[pairs[l]]) else Home.None;
+            let there = given.First[l];
+            let home = if kinds[l] == 1 and there >= 0 then Home.Gpr(there) else if kinds[l] == 2 and there >= 0 then Home.Xmm(there) else if kinds[l] == 3 and there >= 0 then Home.Pair(there, given.Second[l]) else Home.None;
             edit self.homes.Push(home);
         }
         for l in 0..<n {
-            if IsNone(self.homes[l]) and (l < p.Funcs[f].Params or kinds[l] == 0 or lives[l].To >= 0) {
+            if IsNone(self.homes[l]) and (l < p.Funcs[f].Params or kinds[l] == 0 or not needs[l].Stays.IsEmpty()) {
                 if l < p.Funcs[f].Params and not p.Funcs[f].Locals[l].IsRef and InMemory(p, p.Funcs[f].Locals[l].Type, self.shapes) {
                     continue;
                 }
@@ -3714,8 +3703,8 @@ pub fn Kinds(p: view Program, code: view List<Inst>, locals: view List<Local>, l
 }
 
 // De quién le conviene a cada local el mismo registro: del que se copia, o del primer dato de la cuenta que lo hace.
-fn Friends(code: view List<Inst>, live: view List<Bool>, count: view I64) -> List<List<I64>> {
-    var out: List<List<I64>> = core.FillList([], count);
+fn Friends(code: view List<Inst>, live: view List<Bool>, deep: view List<I64>) -> List<alloc.Friend> {
+    var out: List<alloc.Friend> = [];
     for i in 0..<code.Len() {
         if not live[i] {
             continue;
@@ -3736,8 +3725,7 @@ fn Friends(code: view List<Inst>, live: view List<Bool>, count: view I64) -> Lis
             }
         };
         if from >= 0 and from != d {
-            edit out[d].Push(from);
-            edit out[from].Push(d);
+            edit out.Push(alloc.Friend(d, from, deep[i]));
         }
     }
     return out;

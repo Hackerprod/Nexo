@@ -141,175 +141,280 @@ fn Fills(x: view Use, locals: view List<Local>) -> Bool {
     return x.Write and x.At.Proj.IsEmpty() and not locals[x.At.Base].IsRef;
 }
 
+// Los ratos en que hace falta cada local, en orden, y si alguno pasa por una llamada.
+pub struct Need {
+    pub Stays: List<Stay>;
+    pub Calls: Bool;
+}
+
+pub struct Stay {
+    pub From: I64;
+    pub To: I64;
+}
+
 // `wanted`: de qué locales interesa. `calls`: dónde hay llamadas: 1, después de leer lo suyo; 2, antes de acabar de leerlo. `cold`: lo que está
 // apartado para fallar (`cold.n`), que no cuenta: ahí nadie más que la entrada mira un registro.
-pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>, cold: view List<Bool>) -> List<Life> with no_io {
+pub fn Needs(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>, cold: view List<Bool>) -> List<Need> with no_io {
     let n = f.Code.Len();
     let count = f.Locals.Len();
-    let width = count / bits + 1;
     let blocks = Blocks(f.Code, live);
     let entering = Entering(f.Code, f.Locals, live, wanted);
-    var places: List<Use> = [];
-    var out: List<Life> = [];
-    for _ in 0..<count {
-        edit out.Push(Life(n * 2 + 2, -1, false));
-    }
-    for i in 0..<n {
-        if not live[i] or cold[i] {
-            continue;
-        }
-        f.Code[i].Every(edit places);
-        for x in places {
-            let l = x.At.Base;
-            if wanted[l] and not Fills(x, f.Locals) {
-                Wider(edit out[l], if calls[i] == 2 then i * 2 + 2 else i * 2);
-            }
-        }
-        let dst = f.Code[i].Dst();
-        if dst >= 0 and wanted[dst] {
-            Wider(edit out[dst], i * 2 + 1);
-        }
-    }
-    for b in 0..<blocks.Len() {
-        if cold[blocks[b].From] {
-            continue;
-        }
-        for w in 0..<width {
-            var o = U64(0);
-            for s in blocks[b].Next {
-                o = o.BitOr(entering[s][w]);
-            }
-            Mark(entering[b][w], w, edit out, blocks[b].From * 2);
-            Mark(o, w, edit out, blocks[b].To * 2 + 2);
-        }
-    }
-    for l in 0..<f.Params {
-        if out[l].To >= 0 {
-            out[l].From = -1;
-        }
-    }
     // Cuántas llamadas hay hasta cada sitio.
     var before = [0];
     for i in 0..<n {
         edit before.Push(before[i] + (if calls[i] > 0 then 1 else 0));
     }
+    var out: List<Need> = core.FillList(Need([], false), count);
+    var places: List<Use> = [];
+    // Hasta dónde hace falta ahora, mirando hacia atrás; -1, no hace falta.
+    var till = core.FillList(-1, count);
+    var open: List<I64> = [];
+    var k = blocks.Len() - 1;
+    while k >= 0 {
+        let b = blocks[k];
+        k -= 1;
+        if cold[b.From] {
+            continue;
+        }
+        for w in 0..<count / bits + 1 {
+            var o = U64(0);
+            for s in b.Next {
+                o = o.BitOr(entering[s][w]);
+            }
+            while o != 0 {
+                let l = w * bits + math.TrailingZeros(o);
+                till[l] = b.To * 2 + 2;
+                edit open.Push(l);
+                o = o.BitAnd(o - 1);
+            }
+        }
+        var i = b.To;
+        while i >= b.From {
+            if live[i] {
+                let d = f.Code[i].Dst();
+                if d >= 0 and wanted[d] {
+                    edit out[d].Add(Stay(i * 2 + 1, if till[d] < 0 then i * 2 + 1 else till[d]));
+                    till[d] = -1;
+                }
+                f.Code[i].Every(edit places);
+                for x in places {
+                    let l = x.At.Base;
+                    if wanted[l] and not Fills(x, f.Locals) and till[l] < 0 {
+                        till[l] = if calls[i] == 2 then i * 2 + 2 else i * 2;
+                        edit open.Push(l);
+                    }
+                }
+            }
+            i -= 1;
+        }
+        for l in open {
+            if till[l] >= 0 {
+                edit out[l].Add(Stay(if b.From == 0 and l < f.Params then -1 else b.From * 2, till[l]));
+                till[l] = -1;
+            }
+        }
+        edit open.Clear();
+    }
     for l in 0..<count {
-        if out[l].To >= 0 {
-            let first = (out[l].From + 1) / 2;
-            let last = (out[l].To + 1) / 2;
-            out[l].Calls = last > first and before[if last < n then last else n] > before[first];
+        if out[l].Stays.IsEmpty() {
+            continue;
+        }
+        edit out[l].Stays.Reverse();
+        for s in out[l].Stays {
+            let first = (s.From + 1) / 2;
+            let last = (s.To + 1) / 2;
+            if last > first and before[if last < n then last else n] > before[first] {
+                out[l].Calls = true;
+            }
         }
     }
     return out;
 }
 
-fn Mark(set: view U64, w: view I64, out: edit List<Life>, at: view I64) {
-    var s = set;
-    while s != 0 {
-        let k = math.TrailingZeros(s);
-        Wider(edit out[w * bits + k], at);
-        s = s.BitAnd(s - 1);
+extend Need {
+    // Uno que va delante de todos: se junta con el primero si se tocan.
+    fn Add(self: edit, s: view Stay) {
+        let n = self.Stays.Len();
+        if n > 0 and self.Stays[n - 1].From <= s.To + 1 {
+            self.Stays[n - 1].From = if s.From < self.Stays[n - 1].From then s.From else self.Stays[n - 1].From;
+            return;
+        }
+        edit self.Stays.Push(s);
+    }
+    fn Long(self: view) -> I64 {
+        var n = 0;
+        for s in self.Stays {
+            n += s.To - s.From + 1;
+        }
+        return n;
+    }
+    // Desde el primero hasta el último.
+    pub fn Whole(self: view) -> Life with no_io {
+        return if self.Stays.IsEmpty() then Life(0, -1, false) else Life(self.Stays[0].From, self.Stays[self.Stays.Len() - 1].To, self.Calls);
     }
 }
 
-fn Wider(x: edit Life, i: view I64) {
-    if i < x.From {
-        x.From = i;
+// ¿Coinciden en algún rato?
+fn Meet(a: view List<Stay>, b: view List<Stay>) -> Bool {
+    var i = 0;
+    var j = 0;
+    if a.IsEmpty() or b.IsEmpty() {
+        return false;
     }
-    if i > x.To {
-        x.To = i;
+    // Lo que acaba antes de que empiece el otro no se mira uno a uno.
+    if a.Len() > b.Len() * 8 {
+        i = From(a, b[0].From);
+    } else if b.Len() > a.Len() * 8 {
+        j = From(b, a[0].From);
     }
+    while i < a.Len() and j < b.Len() {
+        if a[i].To < b[j].From {
+            i += 1;
+        } else if b[j].To < a[i].From {
+            j += 1;
+        } else {
+            return true;
+        }
+    }
+    return false;
 }
 
-// Un registro ocupado de un sitio a otro.
-struct Stay {
-    from: I64;
-    to: I64;
-}
-
-// Los ratos en que está ocupado un registro, en orden. Dónde iría uno nuevo, o -1 si no cabe.
-fn Slot(stays: view List<Stay>, x: view Life) -> I64 {
+// El primero que no ha acabado antes de ese sitio.
+fn From(a: view List<Stay>, at: view I64) -> I64 {
     var low = 0;
-    var high = stays.Len();
+    var high = a.Len();
     while low < high {
         let mid = (low + high) / 2;
-        if stays[mid].to < x.From {
+        if a[mid].To < at {
             low = mid + 1;
         } else {
             high = mid;
         }
     }
-    return if low < stays.Len() and stays[low].from <= x.To then -1 else low;
+    return low;
 }
 
-// De cada local, su registro, o -1. Eligen primero los que más lo aprovechan: los que más se usan para lo que lo ocupan. `floats`: cuáles van en los de
-// decimales. `pairs`: el segundo de una vista, o -1; van los dos o ninguno. `friends`: de quién le conviene el mismo. `free`: los que se pueden usar;
-// `kept`: los que respeta una llamada.
-pub fn Give(lives: view List<Life>, floats: view List<Bool>, weight: view List<I64>, pairs: view List<I64>, friends: view List<List<I64>>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> List<I64> with no_io {
-    let n = pairs.Len();
-    var out: List<I64> = core.FillList(-1, lives.Len());
-    var order: List<I64> = [];
+fn Joined(a: view List<Stay>, b: view List<Stay>) -> List<Stay> {
+    var out: List<Stay> = [];
+    var i = 0;
+    var j = 0;
+    while i < a.Len() or j < b.Len() {
+        let s = if j == b.Len() or i < a.Len() and a[i].From < b[j].From then a[i] else b[j];
+        if j == b.Len() or i < a.Len() and a[i].From < b[j].From {
+            i += 1;
+        } else {
+            j += 1;
+        }
+        edit out.Push(s);
+    }
+    return out;
+}
+
+// Dos que conviene que vayan en el mismo registro, y cuánto.
+pub struct Friend {
+    pub One: I64;
+    pub Other: I64;
+    pub Gain: I64;
+}
+
+// Los que van juntos.
+struct Group {
+    all: List<I64>;
+    need: Need;
+    weight: I64;
+}
+
+// De cada local, su registro, o -1. Eligen primero los que más lo aprovechan: los que más se usan para lo que lo ocupan. `kinds`: 1, uno; 2, uno de
+// decimales; 3, dos, y el segundo se da en `Second`. `free`: los que se pueden usar; `kept`: los que respeta una llamada.
+pub fn Give(needs: view List<Need>, kinds: view List<I64>, weight: view List<I64>, friends: view List<Friend>, free: view List<I64>, kept: view List<I64>, others: view List<I64>) -> Given with no_io {
+    let n = needs.Len();
+    var out = Given(core.FillList(-1, n), core.FillList(-1, n));
+    var groups: List<Group> = [];
+    var of = core.FillList(-1, n);
     for l in 0..<n {
-        if lives[l].To >= 0 {
-            edit order.Push(l);
+        if kinds[l] > 0 and not needs[l].Stays.IsEmpty() {
+            of[l] = groups.Len();
+            edit groups.Push(Group([l], needs[l], weight[l]));
         }
     }
-    edit order.SortBy(fn(l: view I64) -> I64 {
-        return -(weight[l] * 1024 / (lives[l].To - lives[l].From + 8));
+    var order = friends;
+    edit order.SortBy(fn(f: view Friend) -> I64 {
+        return -f.Gain;
     });
+    for f in order {
+        let a = of[f.One];
+        let b = of[f.Other];
+        if a < 0 or b < 0 or a == b or kinds[f.One] != kinds[f.Other] or groups[a].need.Calls != groups[b].need.Calls or Meet(groups[a].need.Stays, groups[b].need.Stays) {
+            continue;
+        }
+        for l in groups[b].all {
+            of[l] = a;
+        }
+        let more = groups[b];
+        edit groups[a].all.Append(more.all);
+        groups[a].weight += more.weight;
+        groups[a].need.Stays = Joined(groups[a].need.Stays, more.need.Stays);
+        groups[b] = Group([], Need([], false), 0);
+    }
     var stays: List<List<Stay>> = core.FillList([], 32);
-    for l in order {
-        let x = lives[l];
-        if floats[l] and x.Calls {
+    var left: List<I64> = [];
+    for g in 0..<groups.Len() {
+        if not groups[g].all.IsEmpty() {
+            edit left.Push(g);
+        }
+    }
+    edit left.SortBy(fn(g: view I64) -> I64 {
+        return -(groups[g].weight * 1024 / (groups[g].need.Long() + 8));
+    });
+    for g in left {
+        let x = groups[g];
+        if Place(x.all, x.need, kinds, free, kept, others, edit stays, edit out) or x.all.Len() == 1 {
             continue;
         }
-        let two = pairs[l] >= 0;
-        var got = -1;
-        var also = -1;
-        var tries: List<I64> = [];
-        for f in friends[l] {
-            if f < n and out[f] >= 0 and floats[f] == floats[l] {
-                edit tries.Push(out[f]);
-            }
-        }
-        if floats[l] {
-            edit tries.Append(others);
-        } else {
-            if not x.Calls {
-                edit tries.Append(free);
-            }
-            edit tries.Append(kept);
-        }
-        for r in tries {
-            if got == r or x.Calls and not kept.Contains(r) {
-                continue;
-            }
-            if Slot(stays[if floats[l] then r + 16 else r], x) < 0 {
-                continue;
-            }
-            if got < 0 {
-                got = r;
-                if not two {
-                    break;
-                }
-            } else {
-                also = r;
-                break;
-            }
-        }
-        if got < 0 or two and also < 0 {
-            continue;
-        }
-        out[l] = got;
-        Settle(edit stays[if floats[l] then got + 16 else got], x);
-        if two {
-            out[pairs[l]] = also;
-            Settle(edit stays[also], x);
+        // Juntos no caben: cada uno por su cuenta.
+        var alone = x.all;
+        edit alone.SortBy(fn(l: view I64) -> I64 {
+            return -(weight[l] * 1024 / (needs[l].Long() + 8));
+        });
+        for l in alone {
+            Drop(Place([l], needs[l], kinds, free, kept, others, edit stays, edit out));
         }
     }
     return out;
 }
 
-fn Settle(stays: edit List<Stay>, x: view Life) {
-    edit stays.Insert(Slot(stays, x), Stay(x.From, x.To));
+pub struct Given {
+    pub First: List<I64>;
+    pub Second: List<I64>;
+}
+
+fn Place(all: view List<I64>, need: view Need, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) -> Bool {
+    let kind = kinds[all[0]];
+    if kind == 2 and need.Calls {
+        return false;
+    }
+    let base = if kind == 2 then 16 else 0;
+    var got = -1;
+    for list in [if kind == 2 then others else if need.Calls then kept else free, if kind == 2 or need.Calls then [] else kept] {
+        for r in list {
+            if Meet(stays[base + r], need.Stays) {
+                continue;
+            }
+            if kind != 3 or got >= 0 {
+                for l in all {
+                    out.First[l] = if kind == 3 then got else r;
+                    if kind == 3 {
+                        out.Second[l] = r;
+                    }
+                }
+                stays[base + r] = Joined(stays[base + r], need.Stays);
+                if kind == 3 {
+                    stays[got] = Joined(stays[got], need.Stays);
+                }
+                return true;
+            }
+            got = r;
+        }
+    }
+    return false;
 }
