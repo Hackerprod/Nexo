@@ -522,7 +522,8 @@ pub fn CountedAt(p: view Program, f: view Func, live: view List<Bool>, head: vie
             if not IsI64(p, t) or f.Locals[i].IsRef {
                 return None;
             }
-            var latch = (if no < f.Code.Len() then no else f.Code.Len()) - 1;
+            // Se sale a lo que va detrás, o a la cabeza de otro bucle que lo lleva dentro.
+            var latch = (if no > head and no < f.Code.Len() then no else f.Code.Len()) - 1;
             while latch >= head + 2 and not (live[latch] and JumpsTo(f, latch, head)) {
                 latch -= 1;
             }
