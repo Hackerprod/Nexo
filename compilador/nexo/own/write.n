@@ -1939,7 +1939,7 @@ extend Gen {
                 self.needs[l].Calls = true;
             }
         }
-        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(code, live, often), free, kept, others);
+        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(p, code, live, often), free, kept, others);
         self.saved = [];
         if not landed.IsEmpty() {
             self.landing = given.First[n];
@@ -4564,8 +4564,10 @@ pub fn Kinds(p: view Program, code: view List<Inst>, locals: view List<Local>, l
 }
 
 // De quién le conviene a cada local el mismo registro: del que se copia, o del primer dato de la cuenta que lo hace.
-fn Friends(code: view List<Inst>, live: view List<Bool>, deep: view List<I64>) -> List<alloc.Friend> {
+fn Friends(p: view Program, code: view List<Inst>, live: view List<Bool>, deep: view List<I64>) -> List<alloc.Friend> {
     var out: List<alloc.Friend> = [];
+    // Dónde está cada pareja en `out`: lo que se gana en varios sitios se suma.
+    var at = NewMap<I64, I64>();
     for i in 0..<code.Len() {
         if not live[i] {
             continue;
@@ -4574,22 +4576,70 @@ fn Friends(code: view List<Inst>, live: view List<Bool>, deep: view List<I64>) -
         if d < 0 {
             continue;
         }
-        let from = match code[i] {
+        var first = -1;
+        var other = -1;
+        var gain = 4;
+        match code[i] {
             Inst.Copy(_, q) or Inst.Take(_, q) => {
-                value: if q.Proj.IsEmpty() then q.Base else -1;
+                if q.Proj.IsEmpty() {
+                    first = q.Base;
+                }
             },
-            Inst.Store(_, Opnd.Local(l)) or Inst.Bin(_, _, Opnd.Local(l), _, _) or Inst.Cast(_, Opnd.Local(l), _) or Inst.Trunc(_, Opnd.Local(l), _) => {
-                value: l;
+            Inst.Store(_, Opnd.Local(l)) or Inst.Cast(_, Opnd.Local(l), _) or Inst.Trunc(_, Opnd.Local(l), _) => {
+                first = l;
             },
-            _ => {
-                value: -1;
+            Inst.Bin(_, op, a, b, t) => {
+                if not IsCompare(op) {
+                    first = LocalOf(a);
+                    if IsFair(op) {
+                        other = LocalOf(b);
+                    }
+                    // Sumar en otro sitio cuesta casi lo mismo.
+                    if (op == Bin.WrapAdd or op == Bin.WrapSub) and p.Layout(t).Size == 8 {
+                        gain = 1;
+                    }
+                }
+            },
+            _ => {}
+        }
+        for l in [first, other] {
+            if l < 0 or l == d {
+                continue;
             }
-        };
-        if from >= 0 and from != d {
-            edit out.Push(alloc.Friend(d, from, deep[i]));
+            let key = if l < d then l * 1048576 + d else d * 1048576 + l;
+            let k = at.GetOr(key, -1);
+            if k >= 0 {
+                out[k].Gain += deep[i] * gain;
+            } else {
+                edit at.Set(key, out.Len());
+                edit out.Push(alloc.Friend(d, l, deep[i] * gain));
+            }
         }
     }
     return out;
+}
+
+fn LocalOf(o: view Opnd) -> I64 {
+    return match o {
+        Opnd.Local(l) => {
+            value: l;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// ¿Da igual el orden de sus dos partes?
+fn IsFair(op: view Bin) -> Bool {
+    return match op {
+        Bin.Add or Bin.WrapAdd or Bin.And or Bin.Or or Bin.Xor or Bin.WrapMul or Bin.Mul => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }
 
 // Por qué se multiplica, cuánto se corre después, y si hay que volver a sumar el número.
