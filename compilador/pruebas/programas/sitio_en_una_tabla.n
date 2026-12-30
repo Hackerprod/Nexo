@@ -1,0 +1,58 @@
+// `Reserve` y `TryReserve` de una tabla, por filas y por columnas: no cambian lo que hay, tampoco si no se puede (issue 91).
+use std.table;
+
+@derive(Format, PartialEq)
+struct Fila {
+    id: I64;
+    marca: U8;
+    precio: F64;
+    nombre: String;
+}
+
+fn Hecha(n: view I64) -> Fila {
+    return Fila(n, (n % 200).WrappingU8(), F64(n) / 2.0, "fila {n}");
+}
+
+fn Prueba<L: table.TableLayout>(nombre: view String) {
+    var t = table.New<Fila, L>();
+    edit t.Reserve(0);
+    edit t.Reserve(3);
+    AssertEq(t.Len(), 0);
+    AssertEq(edit t.TryReserve(10), Ok(()));
+    AssertEq(edit t.Pop(), None);
+    for i in 0..<10 {
+        edit t.Push(Hecha(i));
+    }
+    // Lo que no cabe en ninguna memoria, lo que no es nada y lo que no puede ser.
+    for n in [1000000000000000, 9223372036854775807, 0, -1, -9223372036854775807] {
+        Print("{nombre} {n} {edit t.TryReserve(n)} {t.Len()}");
+    }
+    edit t.Reserve(5000);
+    for i in 10..<1200 {
+        edit t.Push(Hecha(i));
+        if i % 100 == 0 {
+            AssertEq(edit t.TryReserve(i), Ok(()));
+        }
+    }
+    AssertEq(edit t.TryReserve(1000000000000000), Err(-9901));
+    var k = 0;
+    for x in t {
+        AssertEq(x, Hecha(k));
+        k += 1;
+    }
+    AssertEq(k, 1200);
+    AssertEq(edit t.Pop(), Some(Hecha(1199)));
+    AssertEq(t.Row(1198), Hecha(1198));
+    let copia = t;
+    edit t.Set(3, Hecha(77));
+    Print("{nombre} {t.Row(3)} {copia.Row(3)} {copia.Len()}");
+    var n = table.New<I64, L>();
+    edit n.Reserve(4);
+    edit n.Push(8);
+    Print("{edit n.TryReserve(1000)} {n}");
+}
+
+fn Main() {
+    Prueba<table.Aos>("filas");
+    Prueba<table.Soa>("columnas");
+}

@@ -1236,6 +1236,7 @@ fn Main() {
   con `for edit p in v` y `v.Row(i).campo = x`. No reserva memoria, y mientras dura nadie más toca `ps`.
 - `v` se pasa con `edit` a quien recibe `edit UniqueTableView<T, L>`. No se copia ni se guarda.
 - También hay `Len`, `IsEmpty`, `Push`, `Pop` y `ToList`, y `table.New<T, Soa>()` da una vacía. Las filas tienen que poder copiarse.
+- `edit t.Reserve(n)` guarda sitio para `n` filas más de una vez, y `edit t.TryReserve(n)?`, igual, pero sin memoria da un error y las filas siguen como estaban.
 
 **Cuál elegir.** `Soa` si recorres muchas filas mirando pocos campos; `Aos` si usas cada fila entera o saltas de una a
 otra. Con un millón de filas de diez campos `F32`, cambiar uno a partir de otro fue entre 4 y 6 veces más rápido por

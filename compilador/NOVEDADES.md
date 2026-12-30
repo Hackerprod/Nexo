@@ -26,6 +26,7 @@
 - `fs.Rename` no pisa nunca lo que hay: ahora lo impide el sistema al mover. Antes, si el disco daba un error al mirar el destino, podía reemplazarlo.
 - Sacar un valor grande de un resultado y devolverlo en otro, como en `let x = f()?; return Ok(move x);`, ya no lo copia por el camino.
 - Con gcc, cambiar bytes de sitio en grupos de cuatro, como pasar gris y transparencia a color, vuelve a ir unas tres veces más rápido.
+- **`Reserve` y `TryReserve` también en una tabla**, por filas y por columnas.
 - La recarga ya no toma por bueno un archivo a medio guardar cuando el disco va muy lento: uno que se queda vacío espera diez segundos, y no uno.
 
 ## 0.10
