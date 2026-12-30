@@ -1,0 +1,192 @@
+// Varios bytes seguidos que se juntan en un número, el primero abajo, se leen de una vez: `U32(b[j]).BitOr(U32(b[j + 1]).ShiftLeft(8))…`.
+use package.ir;
+use package.ir.{Bin, Inst, Local, Num, Opnd, Place, Program, Proj, TyDef, Value};
+use std.core;
+
+// Un número hecho de `Count` bytes seguidos de `Base`, desde `By` más allá de `Index`, y `Shift` bits por debajo a cero.
+struct Run {
+    base: I64;
+    index: Opnd;
+    by: I64;
+    count: I64;
+    shift: I64;
+}
+
+// En `At` se acaba de juntar un número de tipo `Type`, que está entero en ese lugar.
+pub struct Whole {
+    pub At: I64;
+    pub To: I64;
+    pub From: Place;
+    pub Type: I64;
+}
+
+// Los bytes de un entero sin signo; 0 si es otra cosa.
+fn Width(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.Int(k) => {
+            value: match k {
+                ir.IntKind.U8 => {
+                    value: 1;
+                },
+                ir.IntKind.U16 => {
+                    value: 2;
+                },
+                ir.IntKind.U32 => {
+                    value: 4;
+                },
+                ir.IntKind.U64 => {
+                    value: 8;
+                },
+                _ => {
+                    value: 0;
+                }
+            };
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
+
+// El byte que se lee en ese lugar, si no hay nada que comprobar.
+fn ByteAt(p: view Program, locals: view List<Local>, d: view I64, q: view Place) -> Option<Run> {
+    if q.Proj.Len() != 1 or p.Types[locals[d].Type] != TyDef.Int(ir.IntKind.U8) {
+        return None;
+    }
+    return match q.Proj[0] {
+        Proj.At(o) => {
+            value: Some(Run(q.Base, o, 0, 1, 0));
+        },
+        Proj.Past(o, by) => {
+            value: Some(Run(q.Base, o, by, 1, 0));
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+fn RunOf(runs: view List<Option<Run>>, o: view Opnd) -> Option<Run> {
+    return match o {
+        Opnd.Local(l) => {
+            value: runs[l];
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+fn Both(a: view Run, b: view Run) -> Option<Run> {
+    if a.base != b.base or a.index != b.index {
+        return None;
+    }
+    if a.by + a.count == b.by and a.shift + a.count * 8 == b.shift {
+        return Some(Run(a.base, a.index, a.by, a.count + b.count, a.shift));
+    }
+    if b.by + b.count == a.by and b.shift + b.count * 8 == a.shift {
+        return Some(Run(b.base, b.index, b.by, a.count + b.count, b.shift));
+    }
+    return None;
+}
+
+// `edges`: dónde empieza un trozo que se ejecuta seguido.
+pub fn Wholes(p: view Program, code: view List<Inst>, locals: view List<Local>, plain: view List<Bool>, edges: view List<Bool>) -> List<Whole> with no_io {
+    var out: List<Whole> = [];
+    var runs: List<Option<Run>> = core.FillList(None, locals.Len());
+    var some = false;
+    for i in 0..<code.Len() {
+        let x = code[i];
+        let still = match x {
+            Inst.Copy(_, _) or Inst.Trunc(_, _, _) or Inst.Cast(_, _, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Len(_, _) or Inst.Ref(_, _) or Inst.Peek(_, _) => {
+                value: plain[x.Dst()] or locals[x.Dst()].IsRef;
+            },
+            Inst.Store(q, _) => {
+                value: q.Proj.IsEmpty() and plain[q.Base];
+            },
+            Inst.Const(d, _) => {
+                value: plain[d];
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if some and (edges[i] or not still) {
+            runs = core.FillList(None, locals.Len());
+            some = false;
+        }
+        if not still {
+            continue;
+        }
+        let d = x.Dst();
+        let run = match x {
+            Inst.Copy(_, q) => {
+                value: ByteAt(p, locals, d, q);
+            },
+            Inst.Trunc(_, o, _) or Inst.Cast(_, o, _) => {
+                value: RunOf(runs, o);
+            },
+            Inst.Bin(_, Bin.Shl, o, Opnd.Const(Value.Int(n)), _) => {
+                value: match RunOf(runs, o) {
+                    Some(r) => {
+                        value: if n.Abs < 64 and n.Abs % 8 == 0 then Some(Run(r.base, r.index, r.by, r.count, r.shift + I64(n.Abs))) else None;
+                    },
+                    None => {
+                        value: None;
+                    }
+                };
+            },
+            Inst.Bin(_, Bin.Or, a, b, _) or Inst.Bin(_, Bin.Xor, a, b, _) or Inst.Bin(_, Bin.WrapAdd, a, b, _) => {
+                value: match RunOf(runs, a) {
+                    Some(r) => {
+                        value: match RunOf(runs, b) {
+                            Some(s) => {
+                                value: Both(r, s);
+                            },
+                            None => {
+                                value: None;
+                            }
+                        };
+                    },
+                    None => {
+                        value: None;
+                    }
+                };
+            },
+            _ => {
+                value: None;
+            }
+        };
+        if some {
+            for l in 0..<runs.Len() {
+                let old = match runs[l] {
+                    Some(r) => {
+                        value: r.base == d or r.index == Opnd.Local(d);
+                    },
+                    None => {
+                        value: false;
+                    }
+                };
+                if old {
+                    runs[l] = None;
+                }
+            }
+        }
+        runs[d] = None;
+        match run {
+            Some(r) => {
+                let wide = Width(p, locals[d].Type);
+                if not plain[d] or r.base == d or r.index == Opnd.Local(d) or r.shift + r.count * 8 > wide * 8 {
+                    continue;
+                }
+                runs[d] = Some(r);
+                some = true;
+                if r.shift == 0 and r.count == wide and wide > 1 {
+                    edit out.Push(Whole(i, d, Place(r.base, [if r.by == 0 then Proj.At(r.index) else Proj.Past(r.index, r.by)]), locals[d].Type));
+                }
+            },
+            None => {}
+        }
+    }
+    return out;
+}

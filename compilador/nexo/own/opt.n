@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
-use package.own.{cold, fronts, merge, paths, quick, ranges, reads, steps, write};
+use package.own.{cold, fronts, merge, paths, quick, ranges, reads, steps, words, write};
 use package.vm.inline;
 use std.core;
 use std.math;
@@ -71,6 +71,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Steps(p, rows);
         edit w.Thin(p, rows);
         edit w.Lean(p);
+        edit w.Joined(p);
         edit w.Merge(p);
         edit w.Chill(p);
         edit w.Early(p);
@@ -4828,6 +4829,33 @@ extend Work {
     }
 
     // Si se mira varias veces el mismo elemento de una lista, se busca una vez.
+    // Los números que se leen byte a byte, de una vez.
+    fn Joined(self: edit, p: view Program) {
+        edit self.Look(p);
+        var edges: List<Bool> = [];
+        for i in 0..<self.code.Len() {
+            edit edges.Push(self.targets[i] > 0 or i > 0 and Ends(self.code[i - 1]));
+        }
+        let wholes = words.Wholes(p, self.code, self.locals, self.plain, edges);
+        if wholes.IsEmpty() {
+            return;
+        }
+        var extra: List<Extra> = [];
+        for w in wholes {
+            edit self.locals.Push(Local(w.Type, true, None));
+            let r = self.locals.Len() - 1;
+            self.code[w.At] = Inst.Copy(w.To, Place(r, []));
+            edit extra.Push(Extra(w.At, [Inst.Ref(r, w.From)]));
+        }
+        edit self.Insert(extra, -1);
+        edit self.Look(p);
+        edit self.Needs();
+        while edit self.Dead(p) {
+            edit self.Compact();
+            edit self.Look(p);
+            edit self.Needs();
+        }
+    }
     fn Elements(self: edit, p: view Program) {
         edit self.Look(p);
         edit self.Needs();

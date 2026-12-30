@@ -20,4 +20,5 @@ mod ranges;
 mod reads;
 mod table;
 mod steps;
+mod words;
 pub mod pe;
