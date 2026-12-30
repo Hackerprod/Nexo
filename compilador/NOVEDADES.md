@@ -4,7 +4,8 @@
 
 - **Escribir un decimal tarda entre 6 y 20 veces menos**, con las mismas cifras de siempre.
 - **Un mapa aguanta claves elegidas para hacerlo lento**, como las que puede mandar alguien a un servidor: 20.000 pasan de 567 ms a 1. El orden no cambia.
-- **Más runtime en Nexo**: los textos, los decimales, las regiones, los bloques de memoria y cómo crece una lista ya no están en C. Siguen en
+- **Más runtime en Nexo**: la memoria, el reparto de tareas entre hilos, los textos, los decimales, las regiones, los bloques, lo que se lee de la consola y cómo
+  crece una lista ya no están en C. Lo que sigue en C, y por qué, está en `ARQUITECTURA.md`. Siguen en
   el compilador, hasta que tenga su propio generador de código: copiar, soltar, comparar y mostrar un valor de cada tipo, añadir a una lista con sitio,
   `Shared` y las closures.
 - **`test.StorageOf(texto)`** dice desde una prueba qué memoria tiene un texto, si la comparte con otro y si ya se ha soltado.

@@ -2,7 +2,9 @@
  * resultado y los argumentos tal como quedan. Lo compara pruebas/biblioteca.n. */
 static const char* const nx_files[] = {"prueba", 0};
 #define NX_USE_lists_grow
+#define NX_USE_console_find
 #include "nx_core.h"
+#include "nx_pages.h"
 /* Lo que sale de Nexo no está escrito para leerse. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-label"
@@ -10,6 +12,8 @@ static const char* const nx_files[] = {"prueba", 0};
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wmisleading-indentation"
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+#include "nx_heap.h"
+#include "nx_memory.h"
 #include "nx_texts.h"
 #pragma GCC diagnostic pop
 #include "nx_value.h"
@@ -23,6 +27,15 @@ static const char* const nx_files[] = {"prueba", 0};
 #include "nx_lists.h"
 #pragma GCC diagnostic pop
 #include "nx_std.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-label"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wmisleading-indentation"
+#include "nx_exits.h"
+#include "nx_input.h"
+#pragma GCC diagnostic pop
+#include "nx_console.h"
 
 typedef struct { char k; nx_str s; int64_t i; double f; nx_strs ss; nx_i64s is; nx_u8s bs; nx_res r; } V;
 

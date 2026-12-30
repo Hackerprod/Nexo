@@ -135,7 +135,7 @@ de la biblioteca de C de Linux.
   grande de lo que es, porque cada suma lleva su comprobación, y sin el aviso la deja como llamada y no hace varias vueltas a la vez.
 - **Un texto que nadie cambia** mientras dura la función (`cgen/flow.n`) se mira una vez al entrar: dónde empieza y cuánto ocupa, que si es
   corto va dentro del valor. `ByteAt` y `WordAt` leen de ahí. Se sabe siguiendo a quién se le pasa cada parámetro; ante la duda, se mira siempre.
-- **Memoria pequeña.** Lo que ocupa hasta 1024 bytes sale de trozos de 64 KB, uno por tamaño (`nx_get` y `nx_free`, en `nx_core.h`), y lo
+- **Memoria pequeña.** Lo que ocupa hasta 1024 bytes sale de trozos de 64 KB, uno por tamaño (`nx_get` y `nx_free`, en `nx_memory.h`, y lo demás en `rt/heap.n`), y lo
   demás, de `malloc`. Pedir y soltar son tres o cuatro instrucciones. De quién es un puntero se sabe por su dirección: todos los trozos están en
   un mismo tramo de 64 GB, que se reserva sin ocuparlo. Los que quedan vacíos se vuelven a usar, y si sobran muchos su memoria vuelve al sistema.
   Con `executor: migrable` cada hilo tiene sus trozos (`nx_heap_s`), y pedir o soltar lo suyo no lleva cerrojo ni instrucción atómica. Lo que
@@ -546,22 +546,36 @@ enteras están en `pruebas/medir.n`.
 
 | Módulo de `rt/` | Qué hace |
 |---|---|
-| `texts.n` | `String`: cómo se guarda, copiar, trocear, juntar, comparar y su hash; construir un texto poco a poco; escribir un entero |
+| `heap.n` | La memoria: los trozos de 64 KB por tamaño, y qué se hace cuando uno se llena, se vacía o lo suelta otro hilo |
+| `texts.n` | `String`: cómo se guarda, copiar, trocear, juntar, comparar y su hash; construir un texto poco a poco; si unos bytes son UTF-8; escribir un entero |
 | `lists.n` | Cómo crece una `List` |
-| `blocks.n` | Los bloques de `std.mem` |
+| `blocks.n` | Los bloques de `std.mem`, también los que se quedan sin dueño |
 | `regions.n` | Abrir una región y repartirla |
 | `floats.n` | Las cifras de un decimal |
+| `tasks.n` | El reparto de tareas: turnos, alarmas, cierres y varios hilos |
+| `input.n` | Lo leído de la consola y aún sin pedir |
+| `exits.n` | Los errores de `cli.Exit` |
 
 - **Se pasan a C una vez**, con `nexo interno runtime`: de `rt/lists.n` sale `rt/nx_lists.h`, con `nx_lists_grow` y las demás. No se toca a mano, y
   `pruebas/generaciones.n` falla si se queda viejo. Ese C va dentro del compilador como el resto, así que construir un programa no cuesta más, y
   `nexo run` llama a la misma función ya hecha.
 - **Trabajan con direcciones** (`std.raw`) y con números. Quien tiene una lista le da la dirección de sus tres campos en una copia (`nx_block`): si le
   diera la de la suya, el compilador de C ya no podría tenerla en registros. `NX_LAY` hace la cuenta con el puntero, y no con el número, por lo mismo.
-- `texts.n` está en todos los programas y va delante de la biblioteca: llega a la memoria con `nx_lay_…`, de `nx_core.h`. Los demás van detrás, y solo si
-  se usan (`Gen.Machine`), como cualquier externa. Así un cambio en marcha también los encuentra.
+- `heap.n` y `texts.n` están en todos los programas y van delante de la biblioteca: llegan a la memoria con `nx_lay_…`, de `nx_core.h` y `nx_memory.h`. Los
+  demás van detrás, y solo si se usan (`Gen.Machine`), como cualquier externa. Así un cambio en marcha también los encuentra.
 - Un fallo ahí dentro no señala ningún sitio (`NX_NO_SITE`): quien llama pasa el suyo si puede fallar por culpa del programa.
-- **Sigue en C**: pedir memoria (`nx_get`), la salida, los fallos, el arranque, los hilos y las llamadas al sistema. Y lo escribe `cgen` para cada tipo:
-  copiar, soltar, comparar, resumir y mostrar un valor, y añadir a una lista en la que hay sitio.
+
+### Qué sigue en C, y por qué
+
+Son 5.700 líneas escritas a mano. Se quedan por uno de tres motivos, y los tres se van con el generador de código propio:
+
+| Qué | Dónde | Por qué |
+|---|---|---|
+| **Llamar al sistema**: archivos, consola, reloj, red, procesos, páginas de memoria, hilos, señales, y el cifrado del sistema | `nx_std.h`, `nx_net.h`, `nx_tls.h`, `nx_process.h`, `nx_pages.h`, `nx_deal.h`, `nx_task.h` | Las constantes y la forma de cada estructura las dan las cabeceras de C de cada sistema. Sin ellas hay que escribirlas para los cuatro, y eso es del generador, que tampoco las tendrá. El cifrado sigue siendo el del sistema |
+| **Lo que va dentro del código de cada programa**: sumar y mirar si desborda, contar dueños, leer un `String` corto, pedir y soltar memoria por el camino de siempre, escribir en la salida, fallar | `nx_core.h`, `nx_memory.h`, `nx_value.h`, `nx_raw.h`, `nx_spot.h` | Son una o dos instrucciones del procesador, puestas donde se usan. El generador las escribirá él: una función aparte costaría en cada paso |
+| **Lo que depende de cómo escribe C `cgen`**: convertir los valores vivos con sus tablas, parar los hilos y cargar un cambio, llamar a una externa por su número, y el módulo de Python | `nx_alive.h`, `nx_hot.h`, `nx_vm.h`, `nx_python.h`, `nx_console.h` | Recorren tablas que `cgen` escribe por cada tipo, o cargan una biblioteca que sale del compilador de C. Con esas operaciones en la IR se escriben una vez; ahora serían para tirar. De `nx_vm.h`, más de la mitad lo escribe `nexo interno` |
+
+Y lo escribe `cgen` para cada tipo: copiar, soltar, comparar, resumir y mostrar un valor, y añadir a una lista en la que hay sitio.
 
 ## Hash estructural
 

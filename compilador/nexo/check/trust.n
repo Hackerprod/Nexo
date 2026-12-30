@@ -594,7 +594,7 @@ struct Class {
     says: String;
 }
 
-const classes: List<Class> = comptime [Class("memory", "Memoria", "Tocan por dentro un valor o una tarea. No hacen cuentas"), Class("state", "Estado", "Guardan algo que dura más que quien lo apunta"), Class("system", "Sistema", "Una llamada al sistema, y se quedan"), Class("pending", "Se puede partir", "Lo que falta: el planificador de tareas"), Class("crypto", "Cifrado", "Las del sistema")];
+const classes: List<Class> = comptime [Class("memory", "Memoria", "Tocan por dentro un valor o una tarea. No hacen cuentas"), Class("state", "Estado", "Guardan algo que dura más que quien lo apunta"), Class("system", "Sistema", "Una llamada al sistema, y se quedan"), Class("crypto", "Cifrado", "Las del sistema")];
 
 fn Listed(v: view List<String>) -> String {
     return "[{text.Join(v, ",")}]";

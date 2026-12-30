@@ -432,9 +432,8 @@ Hay 287 funciones externas distintas, en 312 declaraciones.
 | Clase | Cuántas | Qué son |
 |---|---|---|
 | Memoria | 173 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 36 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 73 | Una llamada al sistema, y se quedan |
-| Se puede partir | 2 | Lo que falta: el planificador de tareas |
+| Estado | 37 | Guardan algo que dura más que quien lo apunta |
+| Sistema | 74 | Una llamada al sistema, y se quedan |
 | Cifrado | 3 | Las del sistema |
 
 | Función | Módulos | Clase | Qué puede hacer | Por qué |
@@ -644,6 +643,7 @@ Hay 287 funciones externas distintas, en 312 declaraciones.
 | `task_state` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
 | `task_stop` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
 | `task_stopped` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
+| `task_stopping` | prelude | Estado | nada más | Si han parado la tarea en marcha: lo mira cada `await`. Escrito en Nexo: `rt/tasks.n` |
 | `task_wake` | http, task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
 | `task_watch` | task | Estado | nada más | El reparto de tareas de un hilo, escrito en Nexo: `rt/tasks.n` |
 | `text_alive` | test | Estado | nada más | Mira si sigue ocupado un búfer de texto que se está siguiendo |
@@ -689,6 +689,7 @@ Hay 287 funciones externas distintas, en 312 declaraciones.
 | `net_send_text` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Envía lo que quepa de un texto, sin copiarlo antes a una lista |
 | `net_shut_write` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Avisa de que no se escribe más |
 | `net_wait` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera a que se pueda leer o escribir en una conexión |
+| `net_watch` | net | Sistema | reserva memoria, entra o sale del programa, puede esperar | Apunta qué conexión espera una tarea, y las mira todas a la vez |
 | `process_id` | process | Sistema | entra o sale del programa | El número que da el sistema a un programa |
 | `process_own` | process | Sistema | entra o sale del programa | El número que da el sistema a este programa |
 | `process_read` | process | Sistema | reserva memoria, entra o sale del programa, puede esperar | Espera un tiempo a que un programa escriba algo, y lo lee |
@@ -721,8 +722,6 @@ Hay 287 funciones externas distintas, en 312 declaraciones.
 | `time_cpu_ticks` | time | Sistema | entra o sale del programa | Cuánto procesador ha gastado el programa |
 | `time_ticks` | net, time | Sistema | entra o sale del programa | El reloj que no retrocede |
 | `time_unix_millis` | time | Sistema | entra o sale del programa | La hora |
-| `net_watch` | net | Se puede partir | reserva memoria, entra o sale del programa, puede esperar | Apunta en el planificador qué conexión espera una tarea. Va con `task_send` |
-| `task_stopping` | prelude | Se puede partir | nada más | Si han parado la tarea en marcha: lo mira cada `await`. Va con `task_open` |
 | `net_agree` | net | Cifrado | reserva memoria, entra o sale del programa, puede esperar | El saludo de una conexión cifrada: Schannel en Windows y OpenSSL en Linux y macOS |
 | `net_identity` | net | Cifrado | reserva memoria, entra o sale del programa, puede esperar | Prepara el certificado de un servidor. Leer los archivos de certificados ya es Nexo |
 | `net_secure` | net | Cifrado | reserva memoria, entra o sale del programa, puede esperar | Schannel en Windows y OpenSSL en Linux y macOS |
@@ -797,7 +796,8 @@ backend propio, y no se emite código máquina hasta que esté en la IR, con una
 | `Map`, `Option`, `Result`, `Mutex`, tablas | todo lo suyo | |
 | `String` | guardarlo, copiar, trocear, juntar, comparar, su hash y construirlo (`rt/texts.n`) | |
 | Decimales y enteros a texto | todo (`rt/floats.n`, `rt/texts.n`) | |
-| Bloques de `std.mem` | abrir, meter, sacar, crecer, buscar y cerrar (`rt/blocks.n`) | prestar uno sin dueño (`nx_raw.h`), que va con el runtime |
+| Bloques de `std.mem` | todo, también los que se quedan sin dueño (`rt/blocks.n`) | |
+| Tareas | el reparto entero, con uno o varios hilos (`rt/tasks.n`) | |
 | Regiones | abrir y repartir (`rt/regions.n`) | |
 | `List` | crecer y guardar sitio (`rt/lists.n`) | añadir cuando hay sitio, copiarla y soltarla |
 | `Shared` | | crear, contar quién lo tiene, copiar y soltar |
@@ -808,10 +808,9 @@ backend propio, y no se emite código máquina hasta que esté en la IR, con una
 compilador.
 
 - Los operadores de los números los hace el compilador, sin pasar por un trait escrito en Nexo (M09a).
-- De lo que se puede partir, queda el planificador de tareas, en 20 funciones externas. Leer líneas de la consola ya es Nexo.
-  El planificador se queda fuera por ahora, medido: su cola y sus turnos, escritos en Nexo, cuestan 9 ns por turno en un ejecutable, de los 21 que
-  cuesta hoy uno entero; pero en `nexo run` cada turno pasaría de 0,9 a unos 3 µs. Y necesita algo que Nexo no tiene: un estado propio de cada
-  hilo al que lleguen `Spawn` y `Sleep` sin recibirlo. Los hilos, los cerrojos y la espera de la red seguirían fuera igual.
+- El planificador de tareas ya es Nexo (`rt/tasks.n`), con una sola definición para `nexo run` y los ejecutables. Lo que está ya pasado a C no se interpreta, y
+  un turno no tarda más que antes. La biblioteca llega a él por funciones externas, porque necesita un estado propio de cada hilo, que el lenguaje no tiene.
+  Lo que sigue en C, y por qué, está en `ARQUITECTURA.md`, en «El runtime en Nexo».
 - `const length: I64` se escribe `length: I64`: es una diferencia elegida, en «Decisiones».
 - `unsafe fn` y los bloques `unsafe { }`: descartados por el propietario. HTTP con TLS escrito en Nexo: propuesto en §12, sin aprobar.
 

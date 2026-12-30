@@ -507,7 +507,7 @@ runtime en C. Los dos son deuda temporal y no decisiones definitivas. Se quitan 
 | Paso | Qué quita | Se cierra cuando |
 |---|---|---|
 | **Las dos capas** | `List`, `String`, closures, `Shared`, `Mutex`, regiones y tablas dejan de ser piezas del compilador y pasan a Nexo | dan lo mismo y no tardan más que las de hoy. Cerradas el 30 de diciembre, salvo lo de la decisión 9: la lista, en `CONTRATO.md` |
-| **El runtime** | Lo que pueda escribirse en Nexo de esas líneas de C. En C quedaría, si queda algo, la llamada al sistema | hay una lista de lo que sigue en C, con el porqué de cada parte |
+| **El runtime** | Lo que pueda escribirse en Nexo de esas líneas de C. En C quedaría, si queda algo, la llamada al sistema | hay una lista de lo que sigue en C, con el porqué de cada parte. Hecha el 30 de diciembre: «Qué sigue en C, y por qué», en `ARQUITECTURA.md` |
 | **Backend propio** | El compilador de C y el enlazador | **Puerta de entrada:** lo de la decisión 9 está en la IR, con una sola definición para `nexo run` y los ejecutables; antes no se emite código máquina. Después, hace los programas de los cuatro sistemas, con la misma velocidad y la misma recarga |
 
 El backend es además lo que puede bajar el tiempo de una construcción optimizada, que hoy es casi todo del compilador de C. Ocupa el
