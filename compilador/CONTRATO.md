@@ -96,7 +96,7 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 
 | Qué pide el roadmap | Cómo está | Con qué se sabe, o qué falta |
 |---|---|---|
-| Ejecutables, sin optimizar y optimizados | Hecho de otra forma | `nexo build` y `--debug`, por medio de C y no de LLVM (D04). El roadmap y F0 nombran LLVM: falta que el propietario lo dé por bueno |
+| Ejecutables, sin optimizar y optimizados | Hecho de otra forma | `nexo build` y `--debug`, por medio de C y no de LLVM (D04). El propietario lo aceptó el 27 de diciembre de 2026, como paso temporal hasta el generador de código propio: `docs/proposals/autoalojamiento-plan.md` |
 | Intérprete y ejecutable dan lo mismo, con 10.000 programas al azar | Hecho | `pruebas/fuzz.n`: cada programa se interpreta, se compila sin optimizar (la mitad partido en muchos `.c`) y se compila optimizado, y los tres dan lo mismo |
 | `run`, `check`, `build`, `repl`, `test`, `fmt`, `doc` | Hecho | Una batería por orden en `pruebas/`; `fmt` es idempotente y conserva el árbol en todo el repositorio |
 | Errores en JSON | Hecho | `check`, `test`, `doc` y `build --python` con `--json` |
@@ -116,9 +116,10 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Compilación a escala (T26) | Hecho para F2 | `medidas/escala.md`: 10.000 y 100.000 líneas de un corpus sintético variado, con desglose, p95, memoria y ocho clases de cambio. Todas las puertas de §4.3 se pasan y, salvo compilar optimizado 100.000 líneas de golpe, también se llega a las metas. Queda para F6 el proyecto de verdad de ese tamaño |
 | Backend rápido de prueba (D04) | No hace falta hoy | §4.3 lo activa si una puerta no se pasa, y se pasan todas. `nexo run` no genera código |
 | Diagnósticos con causa y arreglo (T25) | Hecho, menos lo que miden personas | `pruebas/errores.n` |
+| Explicación de cada código que se pueda consultar (P09) | Hecho | `nexo explain`, también con `--json`, con el texto de `ERRORES.md`. `pruebas/explicaciones.n` falla si el compilador puede dar un código sin explicar, y comprueba sus ejemplos |
 | Plataformas de §4.2 | Hecho | Las cuatro pasan la batería entera en máquinas de verdad: «Plataformas» |
 
-De F2 falta que el propietario dé por bueno compilar por medio de C (D04), lo que él ha aplazado.
+De F2 falta solo lo que el propietario ha aplazado.
 
 ### Plataformas
 
@@ -310,7 +311,7 @@ guardar trozos sin guardar lo grande, está en la guía («Memoria», en los tex
 - `Compact()` da un texto cuya memoria no pasa del doble de sus bytes y 64. Si ya era así, es la misma.
 - `Replace` acaba con `Compact`, y `Repeat` y un cambio de mayúsculas tienen la suya.
 
-En `nexo run` cada trozo se copia. Cuando `String` esté escrito en Nexo, los dos modos los guardarán igual.
+Desde la 0.10 vale también para `nexo run`, que guarda los textos igual que un ejecutable.
 
 ## F5: concurrencia
 
@@ -563,7 +564,7 @@ Hay 227 funciones externas distintas, en 250 declaraciones.
 | `text_held` | prelude | Memoria | nada más | Lee cuánta memoria mantiene ocupada un texto |
 | `text_is_utf8` | text | Memoria | nada más | Mira si unos bytes son UTF-8, de 32 en 32 mientras son ASCII |
 | `text_room` | prelude | Memoria | reserva memoria | Amplía el sitio que le sobra a un texto |
-| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. En un ejecutable, uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
+| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. Uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
 | `text_to_bytes` | prelude | Memoria | reserva memoria | Copia de un texto a una lista |
 | `text_word_at` | prelude | Memoria | nada más | Lee ocho bytes del texto de una vez: con ella se buscan y se leen números y JSON en Nexo |
 | `u64_high` | math, prelude | Memoria | nada más | La mitad alta de un producto de 64 bits por 64: una instrucción del procesador |
@@ -740,7 +741,7 @@ A 26 de diciembre, con la 0.9. Lo que el propietario ha descartado o aplazado se
 
 - Recarga en caliente (§7): está, con sus tres niveles; lo que se aparta, en «Recarga en caliente». El diseño de H3, cambiar tipos con datos
   vivos, aprobado: `docs/proposals/recarga-h3-datos-vivos.md`.
-- El generador de código propio, sin LLVM ni C (§6).
+- El generador de código propio, sin LLVM ni C (§6). Hasta entonces se compila por medio de C, aceptado por el propietario como paso temporal.
 
 ## Recarga en caliente
 
