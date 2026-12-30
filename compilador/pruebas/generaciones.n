@@ -1,5 +1,6 @@
 // El compilador se compila a sí mismo: cada generación escribe el mismo C que la anterior, y lo que lleva escrito a máquina está al día.
 use package.ayuda;
+use std.fs;
 use std.test;
 
 fn Internal(nexo: view String, args: view List<String>) -> ayuda.Ended {
@@ -26,6 +27,8 @@ fn TestCadaGeneracionEscribeLoMismo() {
     let tmp = test.TempDir();
     var nexo = ayuda.Nexo();
     var code = "";
+    var exe: List<U8> = [];
+    let alone = ayuda.HasOwn();
     for n in 1..=3 {
         let new = ayuda.Exe("{tmp}/nexo{n}");
         let r = Internal(nexo, ["build", "--debug", "--no-hot", "nexo/main.n", "-o", new]);
@@ -39,6 +42,12 @@ fn TestCadaGeneracionEscribeLoMismo() {
             test.Check(now == code, "la generación {n} no escribe el mismo C");
         }
         code = now;
+        // El generador propio, además, escribe el mismo ejecutable.
+        if alone {
+            let bytes = (fs.ReadBytes(nexo)).Or([]);
+            test.Check(n < 3 or bytes == exe, "la generación {n} no escribe el mismo ejecutable");
+            exe = bytes;
+        }
     }
 }
 

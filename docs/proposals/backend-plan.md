@@ -42,6 +42,18 @@ Cada una se cierra con las pruebas enteras en los cuatro sistemas y se une a `ma
 | **B6. Producción** | Optimizar: funciones pequeñas dentro de quien las llama, comprobaciones que sobran, cuentas repetidas, bucles y vectores | La barra de la sección 4 |
 | **B7. Sin C** | Salen `cgen`, las líneas de C de `rt/` y la semilla en C: `nexo` se construye con el `nexo` anterior | Tres generaciones idénticas en máquinas limpias sin compilador de C (R40) |
 
+### Cómo va
+
+- **B1**, hecha: `glue.n` es la única definición, con closures y `Shared`.
+- **B2**, hecha: escribir el código del compilador entero cuesta menos de un segundo, y lo escrito va por delante de `clang -O0`. Se sigue con ese diseño.
+- **B3**, hecha en Linux x86-64: `own/x64.n` sabe toda la IR y `own/link.n` escribe el ejecutable. El compilador se construye a sí mismo así, y la
+  segunda vez sale idéntico byte a byte.
+
+**Un cambio de diseño en la B3.** Decía que lo que hoy es C y llama al sistema se escribiría ya en Nexo. En su lugar, ese C se compila una sola vez, al
+construir `nexo`, y va dentro de él (`runtime/N.o`, uno por cada combinación de hilos y vigilancia). `nexo build --debug` lo une con el programa, así que
+quien usa Nexo ya no necesita compilador de C. Para construir `nexo` mismo sigue haciendo falta, y pasar esas líneas a Nexo queda en la B7, que es donde
+se quita. Así cada pieza se cambia con las pruebas del propio ya en marcha, y no a la vez que él.
+
 ## 4. La barra de velocidad
 
 - **Al construir:** `--debug` más rápido que con C en el corpus de 10.000 y 100.000 líneas (`medidas/escala.md`), limpio y tras un cambio. Medianas y p95.

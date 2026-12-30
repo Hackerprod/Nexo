@@ -83,6 +83,18 @@ fn TestUnProyectoSeEjecutaConArgumentosYSinRuta() {
 }
 
 // Un compilador de C que no va no es un fallo de Nexo.
+// Sin optimizar, en Linux x86-64 no hace falta compilador de C: ni el de C ni su enlazador.
+fn TestSeConstruyeSinCompiladorDeC() {
+    if not ayuda.HasOwn() {
+        return;
+    }
+    let dir = test.TempDir();
+    Put(dir, "main.n", "use std.task;\nasync fn Doble(n: view I64) -> I64 {{ return n * 2; }}\nfn Main() {{ Print(task.Run(Doble(21))); Print(\"{{0.1 + 0.2}}\"); }}\n");
+    // Sin nada en la ruta ni lo que se guardó de otras veces. El runtime, el que lleva dentro.
+    AssertEq(Shell(dir, "unset NEXO_RT; PATH={dir}/nada XDG_CACHE_HOME={dir}/guardado exec \"$0\" build --debug --no-hot main.n -o x"), Ended(0, "", ""));
+    AssertEq(ayuda.Ran(ayuda.Program("{dir}/x", [])), Ended(0, "42\n0.30000000000000004\n", ""));
+}
+
 fn TestUnCompiladorDeCRotoNoSeAchacaANexo() {
     if ayuda.System() == "windows" {
         return;

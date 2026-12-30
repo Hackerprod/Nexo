@@ -26,6 +26,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `vm.n`, `vm/`, y en C `rt/nx_vm.h` | `nexo run`: la IR en instrucciones planas, y quien las ejecuta |
 | `cgen.n`, `cgen/`, `wide.n`, y en C `rt/nx_core.h` y `rt/nx_value.h` | De la IR al C; memoria, salida, fallos y arranque |
 | `machine.n`, y en Nexo `rt/*.n` | El runtime escrito en Nexo, y cómo se pasa a C |
+| `own/`, y en C `rt/nx_own.h` | El generador propio: de la IR al ejecutable, sin compilador de C ni enlazador |
 | `cgen/units.n`, `cache.n`, `toolchain.n`, `sha.n` | Un programa en muchos `.c`, lo ya compilado y el compilador de C |
 | `hot.n`, `hot/` | Recarga en caliente: qué cabe, unir la IR nueva a la vieja, qué tipos cambian, vigilar los archivos y preparar los cambios de un ejecutable |
 | `vm/turn.n`, `vm/alive.n` | Pasar a lo nuevo en `nexo run`, y convertir valores vivos, todo o nada |
@@ -34,7 +35,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `orders.n`, `orders/tests.n`, `examples.n`, `docs.n`, `python.n`, `times.n` | Las órdenes: `nexo test`, los ejemplos de la documentación, `nexo doc`, el módulo de Python y `--times` |
 | `project.n`, `lock.n`, `toml.n`, `load.n` | `nexo.toml`, el grafo de dependencias, `nexo.lock`, y compilar un programa entero |
 | `repl.n`, `session.n`, `check/lower/cells.n`, `vm/keep.n` | `nexo repl`: el texto y las órdenes; la sesión; su cuerpo en IR; qué valores siguen valiendo |
-| `carried.n`, `runtime.n` | La biblioteca y el runtime, dentro del ejecutable. `NEXO_STD` y `NEXO_RT` ponen otros en su lugar |
+| `carried.n`, `runtime.n` | La biblioteca y el runtime, también ya compilado, dentro del ejecutable. `NEXO_STD` y `NEXO_RT` ponen otros en su lugar |
 | `internal.n`, `azar.n` | `nexo interno`, lo que solo usa quien desarrolla el compilador, con `NEXO_INTERNO=1` |
 
 ## Construirlo
@@ -489,6 +490,28 @@ siempre» es que todo camino hasta un `return` pasa por un sitio seguro; «como 
 una recursión. Una función genérica se cuenta por su definición (`Draft.Points`), y aparte se dice con qué tipos reserva.
 **Quien añada una instrucción que reserve la pone en `effects.Of` y en `cost.Cause`**: `GenerateAudited` escribe el programa de
 forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `pruebas/costes.n` lo hace con todo el repositorio.
+
+## El generador propio
+
+En Linux x86-64, `nexo build --debug --no-hot` va por `own/` (`toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita y `=1` lo pone también en lo
+optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
+
+| Módulo | Qué hace |
+|---|---|
+| `x64.n` | De cada función en IR, ya con lo pequeño pegado (`vm.inline`), a código máquina. Cada función se escribe sola, de una pasada |
+| `alloc.n` | Qué local vive en qué registro: tramos de vida y recorrido lineal. Los que hay que señalar con una dirección van a memoria |
+| `asm.n` | Los bytes de cada instrucción, las etiquetas y lo que queda por enlazar |
+| `rest.n` | El runtime en C como un solo archivo con todo a la vista. Se compila una vez por combinación: con hilos, vigilando los textos, y la del propio `nexo` |
+| `link.n` | Une las dos cosas y escribe el ejecutable: solo lo que se usa, `.dynamic`, TLS, RELRO y la versión de cada símbolo del sistema |
+| `obj.n` | Lo mismo como un `.o`, para mirarlo con `objdump`: `nexo interno propio PROGRAMA SALIDA` |
+
+- **El runtime ya compilado va dentro de `nexo`** (`runtime/N.o`, `carried.n`), así que no hace falta compilador de C. Con `NEXO_RT` se compila el de esa
+  carpeta y se guarda en la caché. El de `nexo` mismo no va dentro: construirlo aún lo pide.
+- **Qué bibliotecas y qué versión de cada símbolo** se leen del propio `nexo` y de las del sistema que tiene cargadas (`toolchain.Machine`), y se guardan.
+- **Las funciones de cada tipo** (`glue.n`) se escriben solo si alguien las pide, y una vez.
+- **Un entero en un registro está siempre extendido** a 64 bits según su signo, y `rax`, `rcx`, `rdx`, `xmm0` y `xmm1` son de paso.
+- **Lo prueban** el contrato entero, los programas al azar y la IR al azar, que comparan `nexo run`, C y propio; y `pruebas/generaciones.n`, que `nexo`
+  construido así escriba otra vez el mismo ejecutable.
 
 ## Programas grandes
 

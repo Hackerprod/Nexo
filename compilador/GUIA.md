@@ -26,7 +26,7 @@ Hola, Ana
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
 | `nexo doc std.json` | Enseña cómo se usa algo, como en «Leer la documentación» |
 | `nexo explain NX-E0105` | Qué significa ese error, un programa que lo da y el mismo arreglado. Sin código, la lista de todos; con `--json`, para otro programa. Es lo que hay en `ERRORES.md` |
-| `nexo build hola.n -o hola` | Crea un ejecutable, o con `--python` un módulo para Python. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
+| `nexo build hola.n -o hola` | Crea un ejecutable, o con `--python` un módulo para Python. Necesita un compilador de C, menos en Linux x86-64 con `--debug --no-hot`; en Windows valen las Build Tools de Visual Studio |
 | `nexo build hola.n --debug` | Lo mismo sin optimizar: para probar mientras escribes. En un programa grande solo se vuelve a compilar lo que ha cambiado |
 | `--times`, con `check` o `build` | Añade cuánto ha tardado cada parte y la memoria usada |
 

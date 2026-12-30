@@ -35,7 +35,7 @@ fn From(c: view process.Command, path: view String) -> Ended {
 }
 
 // Lo que no sale bien de un programa válido, o nada. `mac`: allí ningún nombre de archivo deja de ser UTF-8.
-fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64) -> String {
+fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64, alone: view Bool) -> String {
     let src = ayuda.Read(x.path);
     let own = mac and x.name == "d10_rutas_del_sistema";
     let code = (parse.I64(ayuda.Marked(src, "//x").Trim())).Or(0);
@@ -46,13 +46,17 @@ fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64) -> St
     for b in x.name.ToBytes() {
         bytes += I64(b);
     }
-    for way in ["intérprete", "ejecutable", "por partes"] {
+    for way in ["intérprete", "ejecutable", "propio", "por partes"] {
+        // Con el generador propio, sin compilador de C.
+        if way == "propio" and not alone {
+            continue;
+        }
         // Uno de cada doce, además, como un programa grande: sin optimizar y en muchos `.c`. `NEXO_CONTRATO_PARTES=1`, todos.
         if way == "por partes" and bytes % every != 0 {
             break;
         }
         if way != "intérprete" {
-            var c = ayuda.Order(if way == "ejecutable" then ["build", file, "-o", exe] else ["build", "--debug", file, "-o", exe]);
+            var c = ayuda.Order(if way == "ejecutable" then ["build", file, "-o", exe] else if way == "propio" then ["build", "--debug", "--no-hot", file, "-o", exe] else ["build", "--debug", file, "-o", exe]);
             if way == "por partes" {
                 edit c.Env("NEXO_UNIT", "800");
                 edit c.Env("NEXO_CACHE", "no");
@@ -93,8 +97,9 @@ fn TestLaTablaDiceLaVerdad() {
     Found("invalido", false, edit all);
     let mac = ayuda.System() == "macos";
     let every = ayuda.Number("NEXO_CONTRATO_PARTES", 12);
-    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy tmp, copy mac, copy every](k: view I64) -> String {
-        let why = if all[k].good then Valid(all[k], tmp, mac, every) else Invalid(all[k]);
+    let alone = ayuda.HasOwn();
+    let wrong = ayuda.Wrong(all.Len(), fn [copy all, copy tmp, copy mac, copy every, copy alone](k: view I64) -> String {
+        let why = if all[k].good then Valid(all[k], tmp, mac, every, alone) else Invalid(all[k]);
         return if why.IsEmpty() then "" else "{all[k].name}\n{why}";
     });
     // De cada programa, por qué no, o nada si va bien.

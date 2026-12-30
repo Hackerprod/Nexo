@@ -456,6 +456,11 @@ pub fn System() -> String with unrestricted {
     return if Ran(Program("uname", ["-s"])).Out.Trim() == "Darwin" then "macos" else "linux";
 }
 
+// ¿Hay aquí generador de código propio, que construye sin compilador de C?
+pub fn HasOwn() -> Bool with unrestricted {
+    return not env.IsWindows() and Ran(Program("uname", ["-sm"])).Out.Trim() == "Linux x86_64";
+}
+
 pub fn Env(c: edit process.Command, name: view String, value: view String) with unrestricted {
     edit c.Env(name, value);
 }

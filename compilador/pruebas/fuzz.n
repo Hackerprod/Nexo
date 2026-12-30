@@ -147,6 +147,9 @@ fn Skipped() -> Outcome {
     return Outcome("", false);
 }
 
+// Con el generador propio, sin compilador de C.
+const own: String = comptime "propio";
+
 // El mismo programa con `nexo run` y como ejecutable, de cada una de esas formas.
 fn Both(src: view String, tmp: view String, seed: view I64, modes: view List<String>) -> Outcome {
     let file = ayuda.Put(tmp, "{seed}.n", src);
@@ -181,14 +184,20 @@ fn Both(src: view String, tmp: view String, seed: view I64, modes: view List<Str
         return ran;
     }
     let exe = "{tmp}/{seed}.exe";
-    for how in modes {
+    var ways = modes;
+    if ayuda.HasOwn() {
+        edit ways.Push(own);
+    }
+    for how in ways {
         // Sin optimizar, la mitad en varias partes, como un programa grande; en la otra mitad, el ejecutable comprueba además lo que
         // `nexo check --costs` dice de cada instrucción.
         let audited = how == "--debug" and seed % 2 == 0;
-        var c = if audited then ayuda.Order(["interno", "auditado", file, exe]) else ayuda.Order(["build", file, "-o", exe, how]);
+        var c = if audited then ayuda.Order(["interno", "auditado", file, exe]) else if how == own then ayuda.Order(["build", file, "-o", exe, "--debug", "--no-hot"]) else ayuda.Order(["build", file, "-o", exe, how]);
         edit c.Env("NEXO_INTERNO", "1");
-        edit c.Env("NEXO_UNIT", "2000");
-        edit c.Env("NEXO_CACHE", "no");
+        if how != own {
+            edit c.Env("NEXO_UNIT", "2000");
+            edit c.Env("NEXO_CACHE", "no");
+        }
         let made = ayuda.Ran(c);
         if made.Code != 0 {
             return Bad("no se construye con {how}: {ayuda.Short("{made.Out}{made.Err}", 2000)}");
@@ -273,19 +282,26 @@ fn TestLaIrAlAzarCoincide() {
         let exe = ayuda.Exe("{tmp}/ir{seed}");
         var run = ayuda.Order(["interno", "azar", "{seed}"]);
         edit run.Env("NEXO_INTERNO", "1");
-        var build = ayuda.Order(["interno", "azar", "{seed}", exe]);
-        edit build.Env("NEXO_INTERNO", "1");
-        let made = ayuda.Ran(build);
-        if made.Code != 0 {
-            return "ir {seed}: no se construye: {ayuda.Short("{made.Out}{made.Err}", 2000)}";
-        }
         let a = ayuda.Ran(run);
-        let b = ayuda.Ran(ayuda.Program(exe, []));
-        ayuda.Remove(exe);
         if a.Code != 0 {
             Drop(faults.FetchAdd(1));
         }
-        return if a == b then "" else "ir {seed}: intérprete {Shown(a)}\nejecutable {Shown(b)}\n{Different(a, b)}";
+        // Por C, y con el generador propio donde lo hay.
+        for way in if ayuda.HasOwn() then ["0", "1"] else ["0"] {
+            var build = ayuda.Order(["interno", "azar", "{seed}", exe]);
+            edit build.Env("NEXO_INTERNO", "1");
+            edit build.Env("NEXO_PROPIO", way);
+            let made = ayuda.Ran(build);
+            if made.Code != 0 {
+                return "ir {seed}: no se construye: {ayuda.Short("{made.Out}{made.Err}", 2000)}";
+            }
+            let b = ayuda.Ran(ayuda.Program(exe, []));
+            ayuda.Remove(exe);
+            if a != b {
+                return "ir {seed}: intérprete {Shown(a)}\nejecutable ({if way == "1" then own else "C"}) {Shown(b)}\n{Different(a, b)}";
+            }
+        }
+        return "";
     });
     Print("{count} programas, {faults.Load()} acaban en un fallo");
     ayuda.NoneWrong(wrong, count);

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       equipos:
-        description: linux-arm, mac-arm, mac-arm-26, linux, windows; y los más viejos, linux-22, linux-arm-22, windows-2022, mac-arm-14
+        description: linux-arm, mac-arm, mac-arm-26, linux, windows; y los más viejos, linux-22, linux-arm-22, windows-2022
         default: linux-arm mac-arm linux windows
       pruebas:
         description: solo estas (nombres de compilador/pruebas, y `nexo` para las del compilador por dentro); vacío, todas
@@ -51,7 +51,7 @@ jobs:
           import json, os
           maquina = {"linux-arm": "ubuntu-24.04-arm", "mac-arm": "macos-15", "mac-arm-26": "macos-26", "linux": "ubuntu-24.04", "windows": "windows-2025",
                      # Los sistemas más viejos en que se comprueba: «Versiones mínimas», en CONTRATO.md.
-                     "linux-22": "ubuntu-22.04", "linux-arm-22": "ubuntu-22.04-arm", "windows-2022": "windows-2022", "mac-arm-14": "macos-14"}
+                     "linux-22": "ubuntu-22.04", "linux-arm-22": "ubuntu-22.04-arm", "windows-2022": "windows-2022"}
           # Lo que más tarda, repartido.
           grupos = ["contrato visibilidad cli paquetes documentacion guia tablas sistema", "fuzz nombres generaciones red librerias_c", "nexo biblioteca aplicaciones",
                     "costes comparar escala errores formato derivacion", "consola salida lineas entrada ordenes confianza bucles probar python velocidad", "recarga", "tipos", "carreras"]
