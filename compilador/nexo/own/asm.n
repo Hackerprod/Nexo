@@ -100,6 +100,13 @@ extend Asm {
             edit self.Code.Push(u.ShiftRight(i * 8).WrappingU8());
         }
     }
+    // Dónde empieza la función que viene.
+    pub fn Aligned(self: edit) -> I64 with no_io {
+        while self.Code.Len() % 16 != 0 {
+            edit self.B(144);
+        }
+        return self.Code.Len();
+    }
     pub fn Label(self: edit) -> I64 with no_io {
         edit self.labels.Push(-1);
         return self.labels.Len() - 1;

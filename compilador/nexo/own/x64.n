@@ -8,6 +8,7 @@ use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Local, Loc, LowOp, Opnd, Plac
 use package.own.alloc;
 use package.own.asm;
 use package.own.asm.{Asm, Mem, Near, Rm};
+use package.own.rest;
 use std.map;
 use std.math;
 use extension package.cgen.types.Gen;
@@ -50,6 +51,12 @@ struct Tail {
     again: I64;
 }
 
+// Un trozo del marco que hay que vaciar.
+struct Blank {
+    from: I64;
+    to: I64;
+}
+
 struct Save {
     reg: I64;
     float: Bool;
@@ -78,22 +85,44 @@ pub struct Out {
     pub Asm: Asm;
     // Los símbolos, por su número: las funciones del programa van primero.
     pub Names: List<String>;
-    // Dónde empieza cada función, o -1 si no está.
+    // Dónde empieza cada uno: en el código; a partir de `InData`, en los datos; -1, si no está aquí, y -2, si además es de cada hilo.
     pub Starts: List<I64>;
-    // Lo que se pide al C, como punteros con nombre.
-    pub Asked: List<String>;
-    pub Skipped: Map<String, I64>;
-    pub Site: cgen.Gen;
+    pub Data: List<U8>;
+    pub Fixes: List<Fix>;
+    // Qué runtime necesita: lo que suma `rest.n`.
+    pub Kind: I64;
+}
+
+pub const InData: I64 = comptime 1099511627776;
+
+// Un puntero que hay en los datos, en `At`: a ese símbolo, y `More` más allá.
+pub struct Fix {
+    pub At: I64;
+    pub Symbol: I64;
+    pub More: I64;
+}
+
+// Un valor constante a medio montar. `count`: cuántos elementos, si es una lista.
+struct Blob {
+    bytes: List<U8>;
+    fixes: List<Fix>;
+    count: I64;
 }
 
 struct Gen {
     a: Asm;
     names: List<String>;
     starts: List<I64>;
-    asked: List<String>;
+    // El símbolo de los datos.
+    base: I64;
+    data: List<U8>;
+    fixes: List<Fix>;
+    // Lo que ya está en los datos: cada texto, cada texto de C y cada constante.
+    texts: Map<String, I64>;
+    letters: Map<String, I64>;
+    tables: Map<I64, I64>;
     ids: Map<String, I64>;
     shapes: Shapes;
-    made: List<Bool>;
     site: cgen.Gen;
     int: I64;
     // De la función de ahora.
@@ -300,10 +329,39 @@ fn Swapped(m: view Mem, r: view I64, to: view I64) -> Mem {
     return if m.Symbol >= 0 then m else Mem(if m.Base == r then to else m.Base, if m.Index == r then to else m.Index, m.Scale, m.Disp, -1);
 }
 
-pub fn Write(p: view Program) -> Out with unrestricted {
-    let site = cgen.New(p, false);
-    var g = Gen(asm.New(), site.Funcs, [], [], NewMap(), shape.Of(p), [], site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), Threads(p), -1);
-    var skipped = NewMap<String, I64>();
+// ¿Sabe escribir este programa? Lo que usa librerías de C sale por C.
+pub fn Fits(p: view Program) -> Bool with no_io {
+    for t in p.Types {
+        match t {
+            TyDef.Handle(_, _) => {
+                return false;
+            },
+            _ => {}
+        }
+    }
+    for f in p.Funcs {
+        for x in f.Code {
+            match x {
+                Inst.CallC(_, _, _) => {
+                    return false;
+                },
+                _ => {}
+            }
+        }
+    }
+    return true;
+}
+
+// `stack`: cuánta pila se pide, o 0.
+pub fn Write(p: view Program, stack: view I64) -> Out with no_io {
+    var site = cgen.New(p, false);
+    // Una de la biblioteca puede empezar por algo pegado del preludio: lo es si algo suyo está en la biblioteca.
+    for f in 0..<p.Funcs.Len() {
+        for l in p.Funcs[f].Locs {
+            site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
+        }
+    }
+    var g = Gen(asm.New(), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], 0, 0, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), Threads(p), -1);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -312,21 +370,20 @@ pub fn Write(p: view Program) -> Out with unrestricted {
             _ => {}
         }
     }
-    for f in p.Funcs {
-        let why = Lacks(p, f, g.shapes);
-        edit g.made.Push(why.IsEmpty());
-        if not why.IsEmpty() {
-            edit skipped.Set(why, skipped.GetOr(why, 0) + 1);
-        }
-    }
     for _ in p.Funcs {
         edit g.starts.Push(-1);
     }
+    let base = edit g.Outer("nxo_data");
+    g.starts[base] = InData;
+    edit g.Files(p);
+    let asked = edit g.Outer("nx_stack_asked");
+    let room = edit g.Zone(8, 8);
+    g.starts[asked] = InData + room;
+    edit g.Poke(room, stack, 8);
     for f in 0..<p.Funcs.Len() {
-        if g.made[f] {
-            edit g.Func(p, f);
-        }
+        edit g.Func(p, f);
     }
+    edit g.Begin(p);
     // Lo de cada tipo: cada función puede pedir otras.
     let basics = glue.BasicsOf(p);
     let kinds = [glue.Glue.Copy, glue.Glue.Drop, glue.Glue.Eq, glue.Glue.Cmp, glue.Glue.Hash, glue.Glue.Format, glue.Glue.Split, glue.Glue.Fill];
@@ -334,9 +391,15 @@ pub fn Write(p: view Program) -> Out with unrestricted {
     while true {
         match edit g.pending.Pop() {
             Some(x) => {
-                q.Funcs = [glue.Of(p, basics, kinds[x.kind], x.t)];
                 g.first = g.ids.GetOr("{x.kind} {x.t}", 0);
-                edit g.Func(q, 0);
+                if x.kind == closer {
+                    edit g.Closer(p, x.t);
+                } else if x.kind == ender {
+                    edit g.Ender(p, x.t);
+                } else {
+                    q.Funcs = [glue.Of(p, basics, kinds[x.kind], x.t)];
+                    edit g.Func(q, 0);
+                }
             },
             None => {
                 break;
@@ -344,18 +407,21 @@ pub fn Write(p: view Program) -> Out with unrestricted {
         }
     }
     edit g.a.Close();
-    g.site.Made = g.made;
-    return Out(g.a, g.names, g.starts, g.asked, move skipped, g.site);
+    let kind = if g.ids.Has("nx_spot_hold") then rest.Threads + rest.Machine else (if g.threads then rest.Threads else 0) + (if g.ids.Has("nx_text_origin") then rest.Watch else 0);
+    return Out(g.a, g.names, g.starts, g.data, g.fixes, kind);
 }
 
-// Qué instrucción le falta por saber; vacío, si la sabe entera.
+// Además de las de `Glue`: quien suelta el marco de una llamada, y quien suelta un trabajo, un generador o un recurso.
+const closer: I64 = comptime 8;
+const ender: I64 = comptime 9;
+
 // ¿Hay más de un hilo? Solo si se encargan tareas a otros.
 fn Threads(p: view Program) -> Bool {
     for f in p.Funcs {
         for x in f.Code {
             match x {
                 Inst.CallExt(_, name, _) => {
-                    if name == "task_send" {
+                    if name == "task_send" or name == "spot_hold" {
                         return true;
                     }
                 },
@@ -364,37 +430,6 @@ fn Threads(p: view Program) -> Bool {
         }
     }
     return false;
-}
-
-fn Lacks(p: view Program, f: view Func, shapes: view Shapes) -> String {
-    let live = cgen.flow.Live(f.Code);
-    for i in 0..<f.Code.Len() {
-        if not live[i] {
-            continue;
-        }
-        let why = match f.Code[i] {
-            Inst.CallC(_, _, _) => {
-                value: "CallC";
-            },
-            Inst.Raw(_, op, _, _) => {
-                value: match op {
-                    RawOp.AtomLoad or RawOp.AtomStore or RawOp.AtomCas or RawOp.AtomAdd or RawOp.AtomSub or RawOp.Fence => {
-                        value: "{op}";
-                    },
-                    _ => {
-                        value: "";
-                    }
-                };
-            },
-            _ => {
-                value: "";
-            }
-        };
-        if not why.IsEmpty() {
-            return why;
-        }
-    }
-    return "";
 }
 
 // El tipo de lo que hay en ese trozo de un valor de tipo `t`.
@@ -494,17 +529,24 @@ const second: I64 = comptime 1;
 const third: I64 = comptime 2;
 
 extend Gen {
-    // El número de un puntero que pone el C: `text`, lo que hay que escribir allí para que lo dé.
-    fn Ask(self: edit, text: view String) -> Mem {
-        var id = self.ids.GetOr(text, -1);
+    // El símbolo de algo que no está aquí.
+    fn Outer(self: edit, name: view String) -> I64 {
+        var id = self.ids.GetOr(name, -1);
         if id < 0 {
             id = self.names.Len();
-            edit self.ids.Set(text, id);
-            edit self.names.Push("nxo_{self.asked.Len()}");
+            edit self.ids.Set(name, id);
+            edit self.names.Push(name);
             edit self.starts.Push(-1);
-            edit self.asked.Push(text);
         }
-        return Mem(0, -1, 1, 0, id);
+        return id;
+    }
+    fn There(self: view, at: view I64) -> Mem {
+        return Mem(0, -1, 1, at, self.base);
+    }
+    // Un texto de C.
+    fn Lettered(self: edit, s: view String) -> Mem {
+        let at = edit self.Letters(s);
+        return self.There(at);
     }
     // Una variable de este hilo; si el programa solo tiene uno, como las demás.
     fn Own(self: edit, name: view String) -> Mem {
@@ -518,8 +560,8 @@ extend Gen {
         return Mem(if self.threads then -1 else 0, -1, 1, 0, id);
     }
     fn Reaches(self: edit, text: view String) {
-        let m = edit self.Ask(text);
-        edit self.a.Do(0, 255, 4, 2, Rm.At(m));
+        let id = edit self.Outer(text);
+        edit self.a.Call(id);
     }
     // Un sitio nuevo en el marco.
     fn Room(self: edit, size: view I64) -> I64 {
@@ -535,7 +577,8 @@ extend Gen {
             if self.from != 0 {
                 edit self.a.Load(reg, 8, false, Near(asm.Rbp, self.from));
             } else {
-                edit self.a.Set(reg, 0);
+                let m = edit self.Own("nx_caller");
+                edit self.a.Load(reg, 8, false, m);
             }
             return;
         }
@@ -853,6 +896,17 @@ extend Gen {
             }
             return;
         }
+        if size >= 16 {
+            // xmm1 es de paso.
+            edit self.a.Do(0, 3927, 4, 1, Rm.Reg(1));
+            for i in 0..<size / 16 {
+                edit self.a.Do(0, 3857, 4, 1, Rm.At(Beyond(at, i * 16)));
+            }
+            if size % 16 > 0 {
+                edit self.a.Do(0, 3857, 4, 1, Rm.At(Beyond(at, size - 16)));
+            }
+            return;
+        }
         for i in 0..<size / 8 {
             edit self.a.StoreK(8, Beyond(at, i * 8), 0);
         }
@@ -900,8 +954,7 @@ extend Gen {
         match o {
             Opnd.Const(Value.Str(s)) => {
                 let from = edit self.Said(s);
-                edit self.a.Load(accumulator, 8, false, from);
-                edit self.Bytes(to, Near(accumulator, 0), 24);
+                edit self.Bytes(to, from, 24);
                 return;
             },
             Opnd.Const(v) => {
@@ -943,8 +996,8 @@ extend Gen {
     }
     // Dónde está un texto constante.
     fn Said(self: edit, s: view String) -> Mem {
-        let name = if s.IsEmpty() then "nxo_empty" else edit self.site.Text(s);
-        return edit self.Ask("&{name}");
+        let at = edit self.Text(s);
+        return self.There(at);
     }
     // Deja un sitio de forma que soltarlo no haga nada.
     fn Clear(self: edit, p: view Program, t: view I64, m: view Mem) {
@@ -1205,10 +1258,7 @@ extend Gen {
         for i in 0..=p.Funcs[f].Code.Len() {
             edit self.labels.Push(if self.targets[i] > 0 then edit self.a.Label() else -1);
         }
-        while self.a.Code.Len() % 16 != 0 {
-            edit self.a.Code.Push(144);
-        }
-        self.starts[self.first + f] = self.a.Code.Len();
+        self.starts[self.first + f] = edit self.a.Aligned();
         edit self.a.Push(asm.Rbp);
         edit self.a.Move(asm.Rbp, asm.Rsp);
         for r in self.saved {
@@ -1589,21 +1639,28 @@ extend Gen {
                 _ => {}
             }
         }
+        var blank: List<Blank> = [];
         for l in g.Params..<g.Locals.Len() {
             if unset[l] and not g.Locals[l].IsRef and self.shapes.All[g.Locals[l].Type].Drop {
                 match self.HomeOf(l) {
                     Home.Slot(at) => {
-                        let size = self.shapes.All[g.Locals[l].Type].Size;
-                        for k in 0..<size / 8 {
-                            edit self.a.StoreK(8, Beyond(at, k * 8), 0);
-                        }
-                        for k in size / 8 * 8..<size {
-                            edit self.a.StoreK(1, Beyond(at, k), 0);
-                        }
+                        edit blank.Push(Blank(at.Disp, at.Disp + Up(self.shapes.All[g.Locals[l].Type].Size, 8)));
                     },
                     _ => {}
                 }
             }
+        }
+        // Los que van seguidos, de una vez.
+        edit blank.SortBy(fn(x: view Blank) -> I64 {
+            return x.from;
+        });
+        var last = 0;
+        for i in 0..<blank.Len() {
+            if i + 1 < blank.Len() and blank[i].to == blank[i + 1].from {
+                continue;
+            }
+            edit self.Zeros(Near(asm.Rbp, blank[last].from), blank[i].to - blank[last].from);
+            last = i + 1;
         }
         if calls {
             let m = edit self.Own("nx_stack_limit");
@@ -1640,8 +1697,8 @@ extend Gen {
         match t.kind {
             0 => {
                 edit self.Site(p, asm.Rdi, self.Loc(p, t.back));
-                let m = edit self.Ask(cgen.CString(t.text));
-                edit self.a.Load(asm.Rsi, 8, false, m);
+                let m = edit self.Lettered(t.text);
+                edit self.a.Lea(asm.Rsi, m);
                 edit self.Dies("nx_fail");
             },
             // Un índice.
@@ -1674,15 +1731,15 @@ extend Gen {
                 let i = edit self.Int(p, t.a, accumulator);
                 edit self.a.Move(asm.Rsi, i);
                 edit self.a.Set(third, t.m.Disp);
-                let m = edit self.Ask(cgen.CString(t.text));
-                edit self.a.Load(second, 8, false, m);
+                let m = edit self.Lettered(t.text);
+                edit self.a.Lea(second, m);
                 edit self.Site(p, asm.Rdi, self.Loc(p, t.back));
                 edit self.Dies("nx_fail_cast_i");
             },
             // Un decimal que no cabe: sigue en xmm0.
             5 => {
-                let m = edit self.Ask(cgen.CString(t.text));
-                edit self.a.Load(asm.Rsi, 8, false, m);
+                let m = edit self.Lettered(t.text);
+                edit self.a.Lea(asm.Rsi, m);
                 edit self.a.Set(third, 1 - Whole(t.a).Or(0));
                 edit self.Site(p, asm.Rdi, self.Loc(p, t.back));
                 edit self.Dies("nxo_fail_real");
@@ -2966,14 +3023,17 @@ extend Gen {
         if IsText(p, t) {
             edit self.Reaches("nx_str_drop");
         } else if IsClosed(p, t) {
-            let name = edit self.site.Helper(cgen.Helper.Drop, t);
-            edit self.Reaches(name);
+            edit self.Glued(ender, t);
         } else {
             edit self.Glued(1, t);
         }
     }
     // Llama a una función de `glue.n`: el número es el de `Glue`.
     fn Glued(self: edit, kind: view I64, t: view I64) {
+        let id = edit self.Made(kind, t);
+        edit self.a.Call(id);
+    }
+    fn Made(self: edit, kind: view I64, t: view I64) -> I64 {
         let key = "{kind} {t}";
         var id = self.ids.GetOr(key, -1);
         if id < 0 {
@@ -2983,7 +3043,7 @@ extend Gen {
             edit self.starts.Push(-1);
             edit self.pending.Push(Asked(kind, t));
         }
-        edit self.a.Call(id);
+        return id;
     }
     fn Give(self: edit, p: view Program, o: view Opnd) {
         let t = p.Funcs[self.f].Ret;
@@ -3368,7 +3428,7 @@ extend Gen {
                     value: From.Num(n);
                 },
                 Datum.Said(t) => {
-                    value: From.At(edit self.Ask(cgen.CString(t)), 8, false);
+                    value: From.Lea(edit self.Lettered(t));
                 },
                 Datum.Here => {
                     value: edit self.Spot(p);
@@ -3390,7 +3450,7 @@ extend Gen {
             return From.Num(0);
         }
         if cgen.InLibrary(p, l) {
-            return if self.from != 0 then From.At(Near(asm.Rbp, self.from), 8, false) else From.Num(0);
+            return From.At(if self.from != 0 then Near(asm.Rbp, self.from) else edit self.Own("nx_caller"), 8, false);
         }
         return From.Num(self.site.Where(p, l).WrappingI64());
     }
@@ -3446,10 +3506,10 @@ extend Gen {
                 edit self.Fetch(p, d, t, m);
             },
             Inst.Static(_, g) => {
-                let name = edit self.site.Table(p, g);
-                let m = edit self.Ask("&{name}");
+                let at = edit self.Table(p, g);
+                let m = self.There(at);
                 let r = self.To(d);
-                edit self.a.Load(r, 8, false, m);
+                edit self.a.Lea(r, m);
                 edit self.Keep(p, d, r);
             },
             Inst.Eq(_, a, b) => {
@@ -3808,8 +3868,8 @@ extend Gen {
         edit self.a.Store(8, self.Slot(d), accumulator);
         edit self.a.Lea(second, Mem(0, -1, 1, 0, g));
         edit self.a.Store(8, Near(accumulator, 0), second);
-        let closer = edit self.Ask("e{g}");
-        edit self.a.Load(second, 8, false, closer);
+        let there = edit self.Made(closer, g);
+        edit self.a.Lea(second, Mem(0, -1, 1, 0, there));
         edit self.a.Store(8, Near(accumulator, 8), second);
         edit self.a.Lea(second, Near(accumulator, w.locals[p.Funcs[g].Result]));
         edit self.a.Store(8, Near(accumulator, 16), second);
@@ -4419,10 +4479,53 @@ extend Gen {
             RawOp.Lend(edits) => {
                 edit self.Machine(p, "blocks", "lend", [Datum.Here, list, Datum.Of(v[0]), Datum.Of(v[1]), Datum.Num(if edits then 1 else 0)]);
             },
-            _ => {
-                Fail("sin hacer: {op}");
+            RawOp.Fence => {
+                edit self.Run(p, "nxo_fence", []);
+            },
+            RawOp.AtomLoad or RawOp.AtomStore or RawOp.AtomCas or RawOp.AtomAdd or RawOp.AtomSub => {
+                edit self.Atom(p, d, op, whole, m, v);
             }
         }
+    }
+    fn Atom(self: edit, p: view Program, d: view I64, op: view RawOp, t: view I64, m: view Mem, v: view List<Opnd>) {
+        let k = (KindOf(p, t)).Or(IntKind.I64);
+        let name = match op {
+            RawOp.AtomLoad => {
+                value: "load";
+            },
+            RawOp.AtomStore => {
+                value: "store";
+            },
+            RawOp.AtomCas => {
+                value: "cas";
+            },
+            RawOp.AtomAdd => {
+                value: "add";
+            },
+            _ => {
+                value: "sub";
+            }
+        };
+        var all = [Datum.To(m)];
+        for o in v {
+            edit all.Push(Datum.Of(o));
+        }
+        let sums = op == RawOp.AtomAdd or op == RawOp.AtomSub;
+        let was = Near(asm.Rbp, edit self.Room(8));
+        if sums {
+            edit all.Push(Datum.To(was));
+        }
+        edit self.Run(p, "nx_atom_{name}_{k.Name()}", all);
+        if op == RawOp.AtomStore {
+            return;
+        }
+        if sums {
+            let fail = edit self.Fails(if op == RawOp.AtomAdd then "desbordamiento al sumar" else "desbordamiento al restar");
+            edit self.a.Test(1, accumulator, accumulator);
+            edit self.a.JumpIf(asm.NotSame, fail);
+            edit self.a.Load(accumulator, 8, false, was);
+        }
+        edit self.Answer(p, d, k.Bits() / 8, k.Signed());
     }
     fn Count(self: edit, p: view Program, d: view I64, n: view I64) {
         edit self.Set(p, d, Opnd.Const(Value.Int(ir.Whole(n))));
@@ -4438,4 +4541,369 @@ fn IsRegional(p: view Program, t: view I64) -> Bool {
             value: false;
         }
     };
+}
+
+// ---- Los datos: textos, constantes y lo que el runtime espera encontrar ----
+extend Gen {
+    // Un sitio nuevo, a ceros.
+    fn Zone(self: edit, align: view I64, size: view I64) -> I64 {
+        while self.data.Len() % align > 0 {
+            edit self.data.Push(0);
+        }
+        let at = self.data.Len();
+        for _ in 0..<size {
+            edit self.data.Push(0);
+        }
+        return at;
+    }
+    fn Poke(self: edit, at: view I64, n: view I64, size: view I64) {
+        Write8(edit self.data, at, n, size);
+    }
+    // Las letras de un texto de C, acabadas en cero.
+    fn Letters(self: edit, s: view String) -> I64 {
+        let had = self.letters.GetOr(s, -1);
+        if had >= 0 {
+            return had;
+        }
+        let at = self.data.Len();
+        for i in 0..<s.ByteLen() {
+            edit self.data.Push(s.ByteAt(i));
+        }
+        edit self.data.Push(0);
+        edit self.letters.Set(s, at);
+        return at;
+    }
+    fn Text(self: edit, s: view String) -> I64 {
+        let had = self.texts.GetOr(s, -1);
+        if had >= 0 {
+            return had;
+        }
+        let b = edit self.Saying(s);
+        let at = edit self.Rest(8, b);
+        edit self.texts.Set(s, at);
+        return at;
+    }
+    // Deja un valor ya montado en los datos.
+    fn Rest(self: edit, align: view I64, b: view Blob) -> I64 {
+        let at = edit self.Zone(align, 0);
+        edit self.data.Append(b.bytes);
+        for x in b.fixes {
+            edit self.fixes.Push(Fix(at + x.At, x.Symbol, x.More));
+        }
+        return at;
+    }
+    // Un `nx_str`. Si es corto, dentro del propio valor, como en `cgen.Literal`.
+    fn Saying(self: edit, s: view String) -> Blob {
+        var out = Zeroed(24);
+        let n = s.ByteLen();
+        if n == 0 or n > 23 {
+            let at = edit self.Letters(s);
+            edit out.fixes.Push(Fix(0, self.base, at));
+            Write8(edit out.bytes, 8, n, 8);
+            return out;
+        }
+        for i in 0..<n {
+            out.bytes[i] = s.ByteAt(i);
+        }
+        out.bytes[23] = U8(128 + n);
+        return out;
+    }
+    // Las rutas de los archivos, que se dicen al fallar.
+    fn Files(self: edit, p: view Program) {
+        var all: List<I64> = [];
+        for f in p.Files {
+            edit all.Push(edit self.Letters(f.Name));
+        }
+        let at = edit self.Zone(8, all.Len() * 8 + 8);
+        for i in 0..<all.Len() {
+            edit self.fixes.Push(Fix(at + i * 8, self.base, all[i]));
+        }
+        let id = edit self.Outer("nx_files");
+        self.starts[id] = InData + at;
+    }
+    // El valor de una constante: su código, que solo monta valores, hecho ahora.
+    fn Table(self: edit, p: view Program, f: view I64) -> I64 {
+        let had = self.tables.GetOr(f, -1);
+        if had >= 0 {
+            return had;
+        }
+        var made: List<Blob> = [];
+        for _ in p.Funcs[f].Locals {
+            edit made.Push(Zeroed(0));
+        }
+        for x in p.Funcs[f].Code {
+            match x {
+                Inst.MakeList(l, ops) => {
+                    let e = Under(p, p.Funcs[f].Locals[l].Type, Proj.At(Opnd.Const(Value.Unit)));
+                    made[l] = Zeroed(0);
+                    for o in ops {
+                        Join(edit made[l], edit self.Still(p, f, made, o, e));
+                    }
+                },
+                Inst.Push(q, o) => {
+                    let e = Under(p, p.Funcs[f].Locals[q.Base].Type, Proj.At(o));
+                    let one = edit self.Still(p, f, made, o, e);
+                    Join(edit made[q.Base], one);
+                },
+                Inst.MakeStruct(l, ops) => {
+                    let t = p.Funcs[f].Locals[l].Type;
+                    var out = Zeroed(self.shapes.All[t].Size);
+                    match p.Types[t] {
+                        TyDef.Array(e, _) => {
+                            for k in 0..<ops.Len() {
+                                Lay(edit out, k * self.shapes.All[e].Size, edit self.Still(p, f, made, ops[k], e));
+                            }
+                        },
+                        _ => {
+                            for k in 0..<ops.Len() {
+                                Lay(edit out, self.shapes.All[t].Offs[0][k], edit self.Still(p, f, made, ops[k], Under(p, t, Proj.Field(k))));
+                            }
+                        }
+                    }
+                    made[l] = move out;
+                },
+                Inst.MakeEnum(l, v, ops) => {
+                    let t = p.Funcs[f].Locals[l].Type;
+                    let s = self.shapes.All[t];
+                    var out = Zeroed(s.Size);
+                    Write8(edit out.bytes, s.Tag, v, if s.Wide then 4 else 1);
+                    for k in 0..<ops.Len() {
+                        Lay(edit out, s.Offs[v][k], edit self.Still(p, f, made, ops[k], Under(p, t, Proj.Payload(v, k))));
+                    }
+                    made[l] = move out;
+                },
+                Inst.Ret(o) => {
+                    let b = edit self.Still(p, f, made, o, p.Funcs[f].Ret);
+                    let at = edit self.Rest(16, b);
+                    edit self.tables.Set(f, at);
+                    return at;
+                },
+                _ => {
+                    Fail("constante sin calcular");
+                }
+            }
+        }
+        Fail("constante sin valor");
+    }
+    fn Still(self: edit, p: view Program, f: view I64, made: view List<Blob>, o: view Opnd, t: view I64) -> Blob {
+        match o {
+            Opnd.Const(Value.Str(s)) => {
+                return edit self.Saying(s);
+            },
+            Opnd.Const(v) => {
+                var out = Zeroed(self.shapes.All[t].Size);
+                let n = if IsFloat(p, t) then Bits(Number(v), IsWide(p, t)) else WordOf(v);
+                Write8(edit out.bytes, 0, n, out.bytes.Len());
+                return out;
+            },
+            Opnd.Local(l) => {
+                match p.Types[p.Funcs[f].Locals[l].Type] {
+                    TyDef.List(_) => {
+                        var out = Zeroed(24);
+                        if made[l].count > 0 {
+                            let at = edit self.Rest(16, made[l]);
+                            edit out.fixes.Push(Fix(0, self.base, at));
+                            Write8(edit out.bytes, 8, made[l].count, 8);
+                            Write8(edit out.bytes, 16, made[l].count, 8);
+                        }
+                        return out;
+                    },
+                    _ => {
+                        return made[l];
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Funciones que no salen de la IR ----
+    fn Opens(self: edit, id: view I64) {
+        self.starts[id] = edit self.a.Aligned();
+        edit self.a.Push(asm.Rbp);
+        edit self.a.Move(asm.Rbp, asm.Rsp);
+    }
+    fn Shuts(self: edit) {
+        edit self.a.Leave();
+        edit self.a.Ret();
+    }
+    // Suelta el marco de una llamada `async` que se da por su dirección.
+    fn Closer(self: edit, p: view Program, g: view I64) {
+        edit self.Opens(self.first);
+        edit self.a.AluK(asm.Sub, 8, Rm.Reg(asm.Rsp), 16);
+        edit self.a.Store(8, Near(asm.Rbp, -8), asm.Rdi);
+        edit self.a.Lea(asm.Rdi, Near(asm.Rbp, -8));
+        edit self.a.Call(p.Funcs[g].Closer);
+        edit self.Shuts();
+    }
+    // Suelta lo que solo sabe cerrar quien lo hizo. Llega dónde está.
+    fn Ender(self: edit, p: view Program, t: view I64) {
+        edit self.Opens(self.first);
+        edit self.a.Push(asm.Rbx);
+        edit self.a.Push(asm.Rbx);
+        let end = edit self.a.Label();
+        match p.Types[t] {
+            TyDef.Future(_) => {
+                edit self.a.Move(asm.Rbx, asm.Rdi);
+                edit self.a.Load(asm.Rdi, 8, false, Near(asm.Rbx, 0));
+                edit self.a.Test(8, asm.Rdi, asm.Rdi);
+                edit self.a.JumpIf(asm.Same, end);
+                edit self.a.StoreK(8, Near(asm.Rbx, 0), 0);
+                edit self.a.Do(0, 255, 4, 2, Rm.At(Near(asm.Rdi, 8)));
+            },
+            TyDef.Resource(name) => {
+                edit self.a.Load(asm.Rsi, 8, false, Near(asm.Rdi, 8));
+                edit self.a.Load(asm.Rdi, 8, false, Near(asm.Rdi, 0));
+                edit self.a.Test(8, asm.Rdi, asm.Rdi);
+                edit self.a.JumpIf(asm.Same, end);
+                edit self.Reaches("nx_drop_{name}");
+            },
+            TyDef.Gen(g, _) => {
+                let w = edit self.FrameOf(p, g);
+                edit self.a.Load(asm.Rbx, 8, false, Near(asm.Rdi, 0));
+                edit self.a.Test(8, asm.Rbx, asm.Rbx);
+                edit self.a.JumpIf(asm.Same, end);
+                var i = p.Funcs[g].Locals.Len();
+                while i > 0 {
+                    i -= 1;
+                    let l = p.Funcs[g].Locals[i];
+                    if not l.IsRef and self.shapes.All[l.Type].Drop {
+                        edit self.a.Lea(asm.Rdi, Near(asm.Rbx, w.locals[i]));
+                        edit self.Ends(p, l.Type);
+                    }
+                }
+                if p.Funcs[g].Result >= 0 {
+                    edit self.a.AluK(asm.Cmp, 1, Rm.At(Near(asm.Rbx, 24)), 0);
+                    edit self.a.JumpIf(asm.NotSame, end);
+                }
+                edit self.a.Move(asm.Rdi, asm.Rbx);
+                edit self.Reaches("nx_free");
+            },
+            _ => {
+                Fail("liberación de un tipo que no se cierra");
+            }
+        }
+        edit self.a.Here(end);
+        edit self.a.Load(asm.Rbx, 8, false, Near(asm.Rbp, -8));
+        edit self.Shuts();
+    }
+    // `int nx_program(void)`: llama a `Main` y da el código de salida del programa.
+    fn Begin(self: edit, p: view Program) {
+        let id = edit self.Outer("nx_program");
+        let t = p.Funcs[p.Main].Ret;
+        let size = Up(self.shapes.All[t].Size, 8);
+        var said = -1;
+        match p.Types[t] {
+            TyDef.Enum(_, cases, _) => {
+                if cases.Len() > 1 and not cases[1].Parts.IsEmpty() {
+                    let e = cases[1].Parts[0];
+                    if e == self.int {
+                        said = p.Report;
+                    } else {
+                        // Quien lo escribe, de su dirección.
+                        said = edit self.Outer("nxo_error");
+                        var string = -1;
+                        for k in 0..<p.Types.Len() {
+                            if IsText(p, k) {
+                                string = k;
+                            }
+                        }
+                        let q = Program([], p.Types, [ir.Func("nxo_error", 1, string, [Local(e, true, None), Local(string, false, None)], [Inst.Format(1, Place(0, [])), Inst.Ret(Opnd.Local(1))], [], -1, -1, -1)], 0, 0, [], [], [], []);
+                        self.first = said;
+                        edit self.Func(q, 0);
+                    }
+                }
+            },
+            _ => {}
+        }
+        edit self.Opens(id);
+        let there = Near(asm.Rbp, -size);
+        let words = Near(asm.Rbp, -size - 24);
+        edit self.a.AluK(asm.Sub, 8, Rm.Reg(asm.Rsp), Up(size + 24, 16));
+        let memory = InMemory(p, t, self.shapes);
+        if memory {
+            edit self.a.Lea(asm.Rdi, there);
+        }
+        edit self.a.Call(p.Main);
+        match p.Types[t] {
+            TyDef.Enum(_, cases, _) => {
+                if not memory {
+                    edit self.Parts(p, t, there);
+                }
+                let s = self.shapes.All[t];
+                let bad = edit self.a.Label();
+                edit self.a.AluK(asm.Cmp, if s.Wide then 4 else 1, Rm.At(Beyond(there, s.Tag)), 0);
+                edit self.a.JumpIf(asm.NotSame, bad);
+                edit self.a.Set(accumulator, 0);
+                edit self.Shuts();
+                edit self.a.Here(bad);
+                if said >= 0 {
+                    let e = Beyond(there, s.Offs[1][0]);
+                    if cases[1].Parts[0] == self.int {
+                        let on = edit self.a.Label();
+                        edit self.a.Load(asm.Rdi, 8, false, e);
+                        edit self.Reaches("nx_app_finish");
+                        edit self.a.Test(4, accumulator, accumulator);
+                        edit self.a.JumpIf(asm.Less, on);
+                        edit self.Shuts();
+                        edit self.a.Here(on);
+                        edit self.a.Load(asm.Rsi, 8, false, e);
+                    } else {
+                        edit self.a.Lea(asm.Rsi, e);
+                    }
+                    edit self.a.Lea(asm.Rdi, words);
+                    edit self.a.Call(said);
+                } else {
+                    for i in 0..<3 {
+                        edit self.a.StoreK(8, Beyond(words, i * 8), 0);
+                    }
+                }
+                edit self.a.Lea(asm.Rdi, words);
+                edit self.Reaches("nxo_said");
+            },
+            _ => {}
+        }
+        edit self.a.Set(accumulator, match p.Types[t] {
+            TyDef.Enum(_, _, _) => {
+                value: 1;
+            },
+            _ => {
+                value: 0;
+            }
+        });
+        edit self.Shuts();
+    }
+}
+
+fn Zeroed(size: view I64) -> Blob {
+    var out = Blob([], [], 0);
+    for _ in 0..<size {
+        edit out.bytes.Push(0);
+    }
+    return out;
+}
+
+fn Write8(to: edit List<U8>, at: view I64, n: view I64, size: view I64) {
+    let u = n.WrappingU64();
+    for i in 0..<size {
+        to[at + i] = u.ShiftRight(i * 8).WrappingU8();
+    }
+}
+
+// Un elemento más de una lista.
+fn Join(to: edit Blob, one: view Blob) {
+    for x in one.fixes {
+        edit to.fixes.Push(Fix(to.bytes.Len() + x.At, x.Symbol, x.More));
+    }
+    edit to.bytes.Append(one.bytes);
+    to.count += 1;
+}
+
+// Un campo.
+fn Lay(to: edit Blob, at: view I64, one: view Blob) {
+    for x in one.fixes {
+        edit to.fixes.Push(Fix(at + x.At, x.Symbol, x.More));
+    }
+    for i in 0..<one.bytes.Len() {
+        to.bytes[at + i] = one.bytes[i];
+    }
 }

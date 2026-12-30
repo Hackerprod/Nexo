@@ -252,6 +252,13 @@ const unit: I64 = comptime 400000;
 // solo `.c`, para que el compilador de C pueda meter unas funciones en otras.
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Write);
+    // El generador propio, de momento solo para probarlo: lo que sabe, en un `.o`, y el resto por C.
+    if (env.Get("NEXO_PROPIO")).IsSome() and raw.Host() == 0 and not o.Shared and o.Hot.IsEmpty() and package.own.x64.Fits(p) {
+        let made = package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack);
+        let bytes = package.own.obj.Write(made);
+        times.Back(before);
+        return Joined(bytes, package.own.rest.Source(made.Kind), o);
+    }
     if o.Debug and not o.Shared {
         let limit = match env.Get("NEXO_UNIT") {
             Some(n) => {
@@ -349,6 +356,17 @@ pub fn Build(code: view String, o: view Options) -> Result<(), String> with unre
             value: Err(Failed(e, false));
         }
     };
+    times.Back(before);
+    return Ended(folder, done);
+}
+
+fn Joined(ready: view Bytes, code: view String, o: view Options) -> Result<(), String> with unrestricted {
+    let before = times.In(times.Compile);
+    let c = Chosen(o)?;
+    let folder = NewWorkspace()?;
+    let source = JoinPath(folder, "programa.c");
+    let made = JoinPath(folder, "propio.o");
+    let done = if (fs.WriteBytes(made, ready)).IsOk() and Wrote(source, code).IsOk() then Finish(c, folder, [source, made], o, code) else Err(Failed("no puedo escribir en {folder}", false));
     times.Back(before);
     return Ended(folder, done);
 }

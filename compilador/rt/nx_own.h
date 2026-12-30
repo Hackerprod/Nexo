@@ -1,5 +1,4 @@
 /* ---- Lo que pide el generador propio (nexo/own) y en C son macros o varias llamadas ---- */
-static const nx_str nxo_empty={"",0,0};
 static nx_bool nxo_loose(const nx_block* b, nx_i64 i, nx_u64 at) {
 #if defined(NX_USE_blocks_loose) || defined(NX_VM)
   if (nx_blocks_loose((nx_i64)b->p, b->c, i)) return 1;
@@ -54,3 +53,6 @@ static char* nxo_out(nx_u64 at, nx_block* b, nx_i64 each, nx_i64 i) {
 #if defined(NX_USE_blocks_span) || defined(NX_VM)
 static void nxo_span(nx_u64 at, nx_block* b, nx_i64 i, nx_i64 j) { if (i < 0 || j < i || j > b->n) nx_blocks_span(at, NX_ADDR(b), i, j); }
 #endif
+static void nxo_fence(void) { NX_FENCE(); }
+/* El error con que acaba `Main`. */
+static void nxo_said(nx_str* t) { nx_sb b = {0, 0}; nx_sb_cstr(&b, "error: "); nxo_show_text(&b, t); nx_sb_cstr(&b, "\n"); nx_err_bytes(b.b->data, b.b->used); nx_free(b.b); nx_str_drop(t); }

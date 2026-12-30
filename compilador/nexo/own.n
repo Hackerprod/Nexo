@@ -3,3 +3,4 @@ pub mod alloc;
 pub mod asm;
 pub mod x64;
 pub mod obj;
+pub mod rest;

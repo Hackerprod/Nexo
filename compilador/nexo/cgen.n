@@ -193,19 +193,6 @@ pub fn GenerateHot(p: view Program, core: view String, rest: view String, runtim
     return Write(p, core, rest, runtime, id, Some(Shared(Value: hot.NewPlan(p))), [], true, None, quick, []);
 }
 
-// Lo que falta de un programa cuando algunas de sus funciones ya están en código máquina (`own/gen.n`), que encuentra lo de aquí por `asked`.
-pub fn GenerateRest(p: view Program, core: view String, rest: view String, own: view String, site: view Gen, asked: view List<String>) -> String with no_io {
-    var g = site;
-    let funcs = edit g.Functions(p);
-    let entry = edit g.Entry(p, p.Main);
-    let q = edit g.Finish(p, funcs, entry);
-    var tail = own;
-    for i in 0..<asked.Len() {
-        edit tail.Append("void* const nxo_{i}=(void*)({asked[i]});\n");
-    }
-    return "#define NX_OUTSIDE\n{Joined(p, core, rest, "", "", None, true, None, q, g.Made)}{tail}";
-}
-
 fn Write(p: view Program, core: view String, rest: view String, runtime: view String, id: view String, plan: view Option<Shared<hot.Plan>>, entries: view List<I64>, online: view Bool, module: view Option<Module>, quick: view Bool, marks: view List<List<I64>>) -> String {
     let q = Pieced(p, quick, plan, entries, module, marks);
     return Joined(p, core, rest, runtime, id, plan, online, module, q, []);
@@ -221,7 +208,7 @@ fn Joined(p: view Program, core: view String, rest: view String, runtime: view S
     }
     edit out.Append(Threads(q.Externs));
     edit out.Append(core);
-    edit out.Append("{if made.IsEmpty() then "static " else ""}NX_LOCAL nx_u64 nx_caller;\n");
+    edit out.Append("static NX_LOCAL nx_u64 nx_caller;\n");
     match plan {
         Some(h) => {
             edit out.Append(hot.Sites(h.Value, q.Funcs, "static "));

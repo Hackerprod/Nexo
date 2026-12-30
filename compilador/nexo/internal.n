@@ -113,7 +113,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
         },
-        // Lo que ya sabe el generador propio, en `SALIDA.o`, y el resto en `SALIDA.c`.
+        // Lo que escribe el generador propio, en `SALIDA`, para mirarlo, y el runtime que necesita, en C.
         "propio" => {
             if rest.Len() != 2 {
                 Print(usage);
@@ -121,21 +121,11 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
             }
             match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
                 Ok(p) => {
-                    let q = vm.inline.Inlined(p);
                     let start = time.Ticks();
-                    let o = own.x64.Write(q);
+                    let o = own.x64.Write(vm.inline.Inlined(p), 0);
                     let bytes = own.obj.Write(o);
-                    let took = time.Ticks() - start;
-                    var made = 0;
-                    for s in o.Starts {
-                        made += if s >= 0 then 1 else 0;
-                    }
-                    Print("{made} de {o.Starts.Len()} funciones, {o.Asm.Code.Len()} bytes, {took}");
-                    for x in o.Skipped.Entries() {
-                        Print("  {x.Key}: {x.Value}");
-                    }
-                    let c = cgen.GenerateRest(q, runtime.Core(), runtime.Rest(), runtime.Own(), o.Site, o.Asked);
-                    return if (fs.WriteBytes("{rest[1]}.o", bytes)).IsOk() and (fs.WriteText("{rest[1]}.c", c)).IsOk() then 0 else 1;
+                    Print("{o.Starts.Len()} símbolos, {o.Asm.Code.Len()} bytes de código, {o.Data.Len()} de datos, {time.Ticks() - start}");
+                    return if (fs.WriteBytes("{rest[1]}.o", bytes)).IsOk() and (fs.WriteText("{rest[1]}.c", own.rest.Source(o.Kind))).IsOk() then 0 else 1;
                 },
                 Err(_) => {
                     return 1;

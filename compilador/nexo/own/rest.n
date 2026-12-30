@@ -1,0 +1,47 @@
+// El runtime en C, entero y en un solo archivo, para compilarlo una vez y no con cada programa. Lo que escribe `x64.n` lo llama por su nombre.
+use package.cgen;
+use package.runtime;
+
+// Qué runtime necesita un programa. Se suman: con varios hilos; mirando dónde están sus textos; y el del propio compilador, que lleva dentro el intérprete.
+pub const Threads: I64 = comptime 1;
+pub const Watch: I64 = comptime 2;
+pub const Machine: I64 = comptime 4;
+
+const hidden: String = comptime "__attribute__((visibility(\"hidden\")))";
+
+// Las funciones, que en un programa entero son suyas, aquí se tienen que ver desde fuera. Y se pone todo lo que en otro caso va solo si se pide.
+pub fn Source(kind: view I64) -> String with no_suspend {
+    let rest = runtime.Rest();
+    let core = runtime.Core();
+    var out = "#define NXF {hidden}\n#define NX_OUTSIDE\nNXF extern const char* const nx_files[];\nNXF extern const unsigned long long nx_stack_asked;\n{if kind % 2 == 1 then "#define NX_THREADS\n" else ""}{if kind / 2 % 2 == 1 then "#define NX_WATCH\n" else ""}{if kind >= Machine then "#define NX_VM\n" else ""}";
+    edit out.Append("#define NX_STACK_BYTES (nx_stack_asked ? nx_stack_asked : (size_t)256 << 20)\n#define NX_STACK_LEAST (nx_stack_asked ? nx_stack_asked : (size_t)16 << 20)\n");
+    var had: List<String> = [];
+    for text in [rest, runtime.Own()] {
+        for part in text.Split("NX_USE_") {
+            var n = 0;
+            while n < part.ByteLen() and Letter(part.ByteAt(n)) {
+                n += 1;
+            }
+            let name = (part.SliceBytes(0, n)).Or("");
+            // Lo de `spot_` es del intérprete.
+            if n > 0 and not had.Contains(name) and (kind >= Machine or not name.StartsWith("spot_")) {
+                edit had.Push(name);
+                edit out.Append("#define NX_USE_{name}\n");
+            }
+        }
+    }
+    edit out.Append(Seen(core));
+    edit out.Append("NXF NX_LOCAL nx_u64 nx_caller;\n");
+    edit out.Append(Seen(rest));
+    edit out.Append(Seen(runtime.Own()));
+    return out;
+}
+
+fn Letter(b: view U8) -> Bool {
+    return b >= 97 and b <= 122 or b >= 65 and b <= 90 or b >= 48 and b <= 57 or b == 95;
+}
+
+// Lo que es de todo el archivo, a la vista: empieza en la primera columna. Y cuánta pila se pide no se sabe hasta que hay programa.
+fn Seen(text: view String) -> String {
+    return text.Replace("\nstatic inline ", "\nNXF ").Replace("\nstatic ", "\nNXF ").Replace("NX_INLINE static inline __attribute__((always_inline,unused))", "NX_INLINE NXF __attribute__((unused))").Replace("nx_stack_got = NX_STACK_BYTES", "nx_stack_got").Replace("nx_argc = argc;", "nx_argc = argc; nx_stack_got = NX_STACK_BYTES;");
+}
