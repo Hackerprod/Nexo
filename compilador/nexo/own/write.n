@@ -198,6 +198,11 @@ pub struct Gen {
     tails: List<Tail>;
     pc: I64;
     hidden: I64;
+    // Dónde se deja lo que da la función, si es más que un par de palabras: el registro que lleva esa dirección, o -1. Los locales que solo están para
+    // darse se hacen allí mismo, sin copiarlos al final.
+    landing: I64;
+    // De qué locales hay alguna dirección guardada. Vacía, sin mirar aún.
+    pointed: List<Bool>;
     // Lo que se resta es una negación: solo cambia cómo se dice el fallo.
     negates: Bool;
     from: I64;
@@ -503,7 +508,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1172,7 +1177,7 @@ extend Gen {
         }
     }
     fn Bytes(self: edit, to: view Mem, from: view Mem, size: view I64) {
-        if size > 256 {
+        if size > 512 {
             edit self.a.Lea(accumulator, to);
             for r in [asm.Rsi, asm.Rdi, second, accumulator] {
                 edit self.a.Push(r);
@@ -1505,6 +1510,37 @@ fn IsSigned(p: view Program, t: view I64) -> Bool {
     };
 }
 
+// De qué locales hay alguna dirección guardada en otro. Lo que solo se le deja a una llamada mientras dura no cuenta, si no da nada que la pueda llevar.
+fn Pointed(p: view Program, f: view Func, live: view List<Bool>) -> List<Bool> {
+    var out = core.FillList(false, f.Locals.Len());
+    var places: List<Use> = [];
+    for i in 0..<f.Code.Len() {
+        if not live.IsEmpty() and not live[i] {
+            continue;
+        }
+        let keeps = match f.Code[i] {
+            Inst.Call(d, _, args) or Inst.CallExt(d, _, args) or Inst.CallC(d, _, args) => {
+                value: d >= 0 and not args.IsEmpty() and (f.Locals[d].IsRef or not IsScalar(p, f.Locals[d].Type) and not IsText(p, f.Locals[d].Type));
+            },
+            Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Slice(_, _, _, _) or Inst.Veil(_, _) or Inst.MakeClosure(_, _) or Inst.MakeGen(_, _) or Inst.MakeFuture(_, _, _, _) or Inst.Scatter(_, _) or Inst.Low(_, _, _, _) or Inst.Next(_, _) or Inst.Gather(_, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if keeps {
+            f.Code[i].Every(edit places);
+            for u in places {
+                if not f.Locals[u.At.Base].IsRef {
+                    out[u.At.Base] = true;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 // Dice que ahí está la dirección, y no el valor.
 fn Flagged(m: view Mem) -> Mem {
     return Mem(m.Base, -1, 0, m.Disp, -1);
@@ -1526,6 +1562,8 @@ extend Gen {
         self.out = 0;
         self.tails = [];
         self.hidden = 0;
+        self.landing = -1;
+        self.pointed = [];
         self.negates = false;
         self.from = 0;
         self.fused = -1;
@@ -1799,6 +1837,13 @@ extend Gen {
             edit wanted.Push(kinds[l] > 0);
         }
         self.needs = alloc.Needs(p.Funcs[f], live, wanted, calls, often);
+        let landed = if self.guide.IsEmpty() then edit self.Landed(p, p.Funcs[f], live, calls, often) else [];
+        if not landed.IsEmpty() {
+            // Uno más, que no es de la función: la dirección.
+            edit kinds.Push(1);
+            edit weight.Push(self.shapes.All[p.Funcs[f].Ret].Size / 4 * often[0]);
+            edit self.needs.Push(alloc.Need([alloc.Stay(-1, code.Len() * 2 + 2)], true, 0));
+        }
         for i in 0..<code.Len() {
             edit self.asides.Push(calls[i] == 1 and often[i] > 0);
         }
@@ -1811,8 +1856,12 @@ extend Gen {
         }
         let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(code, live, often), free, kept, others);
         self.saved = [];
+        if not landed.IsEmpty() {
+            self.landing = given.First[n];
+            Drop(edit self.needs.Pop());
+        }
         for r in kept {
-            var used = given.Second.Contains(r);
+            var used = given.Second.Contains(r) or r == self.landing;
             for l in 0..<n {
                 used = used or kinds[l] != 2 and given.First[l] == r;
             }
@@ -1835,6 +1884,10 @@ extend Gen {
             edit self.spots.Push(Spot(s.Local, s.From, s.To, s.Changes, HomeIn(kinds[s.Local], s.First, s.Second), Home.None, []));
         }
         for l in 0..<n {
+            if self.landing >= 0 and landed.Contains(l) {
+                self.homes[l] = Home.Slot(Near(self.landing, 0));
+                continue;
+            }
             if IsNone(self.homes[l]) and (l < p.Funcs[f].Params or kinds[l] == 0 or not self.needs[l].Stays.IsEmpty()) {
                 if l < p.Funcs[f].Params and not p.Funcs[f].Locals[l].IsRef and InMemory(p, p.Funcs[f].Locals[l].Type, self.shapes) {
                     continue;
@@ -1843,6 +1896,49 @@ extend Gen {
                 self.homes[l] = Home.Slot(Near(asm.Rbp, (edit self.Room(size)) - below));
             }
         }
+    }
+    // Los que se pueden hacer donde se deja lo que da la función: se dan, y no coinciden dos a la vez.
+    fn Landed(self: edit, p: view Program, f: view Func, live: view List<Bool>, calls: view List<I64>, often: view List<I64>) -> List<I64> {
+        var out: List<I64> = [];
+        if not InMemory(p, f.Ret, self.shapes) {
+            return out;
+        }
+        var wanted = core.FillList(false, f.Locals.Len());
+        for i in 0..<f.Code.Len() {
+            match f.Code[i] {
+                Inst.Ret(Opnd.Local(l)) => {
+                    if live[i] and l >= f.Params and not f.Locals[l].IsRef and f.Locals[l].Type == f.Ret and not wanted[l] {
+                        wanted[l] = true;
+                        edit out.Push(l);
+                    }
+                },
+                _ => {}
+            }
+        }
+        if out.Len() < 2 {
+            return out;
+        }
+        self.pointed = Pointed(p, f, live);
+        let needs = alloc.Needs(f, live, wanted, calls, often);
+        var kept: List<I64> = [];
+        for l in out {
+            var apart = not self.pointed[l];
+            for k in kept {
+                // Ni uno detrás de otro: el segundo podría hacerse con el primero.
+                apart = apart and not alloc.Close(needs[l].Stays, needs[k].Stays);
+            }
+            if apart {
+                edit kept.Push(l);
+            }
+        }
+        return kept;
+    }
+    // ¿Puede lo que recibe una llamada llevar a lo que hay en `d`? Entonces no se escribe ahí hasta que acabe.
+    fn Reached(self: edit, p: view Program, d: view I64) -> Bool {
+        if self.pointed.IsEmpty() {
+            self.pointed = Pointed(p, p.Funcs[self.f], []);
+        }
+        return self.pointed[d];
     }
     // ¿Llama a algo esta instrucción? 1, cuando ya ha leído lo suyo; 2, antes de leerlo todo. Lo que solo pasa al fallar no cuenta.
     fn Leaves(self: view, p: view Program, f: view Func, x: view Inst) -> I64 {
@@ -2109,11 +2205,15 @@ extend Gen {
         var above = 16;
         let ret = InMemory(p, g.Ret, self.shapes);
         if ret {
-            self.hidden = edit self.Room(8);
-            edit self.a.Store(8, Near(asm.Rbp, self.hidden), passed[0]);
             ints = 1;
         }
         var moves: List<Move> = [];
+        if ret and self.landing >= 0 {
+            edit moves.Push(Move(self.landing, From.Reg(passed[0])));
+        } else if ret {
+            self.hidden = edit self.Room(8);
+            edit self.a.Store(8, Near(asm.Rbp, self.hidden), passed[0]);
+        }
         var realMoves: List<Move> = [];
         var narrow: List<I64> = [];
         for l in 0..<g.Params {
@@ -2214,15 +2314,23 @@ extend Gen {
             }
         }
         var blank: List<Blank> = [];
+        var lands = false;
         for l in g.Params..<g.Locals.Len() {
             if unset[l] and not g.Locals[l].IsRef and self.shapes.All[g.Locals[l].Type].Drop {
                 match self.HomeOf(l) {
                     Home.Slot(at) => {
+                        if at.Base != asm.Rbp {
+                            lands = true;
+                            continue;
+                        }
                         edit blank.Push(Blank(at.Disp, at.Disp + Up(self.shapes.All[g.Locals[l].Type].Size, 8)));
                     },
                     _ => {}
                 }
             }
+        }
+        if lands {
+            edit self.Zeros(Near(self.landing, 0), self.shapes.All[g.Ret].Size);
         }
         // Los que van seguidos, de una vez.
         edit blank.SortBy(fn(x: view Blank) -> I64 {
@@ -2430,6 +2538,14 @@ extend Gen {
                 if takes {
                     edit self.Fetch(p, d, t, m);
                     edit self.Clear(p, t, m);
+                    return;
+                }
+                if InMemory(p, t, self.shapes) and (q.Base == d or p.Funcs[f].Locals[q.Base].IsRef and (edit self.Reached(p, d))) {
+                    // Es una parte de lo que había ahí.
+                    let at = Near(asm.Rbp, edit self.Room(self.shapes.All[t].Size));
+                    edit self.Moves([Move(passed[0], From.Lea(at)), Move(passed[1], From.Lea(m))], false);
+                    edit self.Copies(p, t);
+                    edit self.Bytes(self.Slot(d), at, self.shapes.All[t].Size);
                     return;
                 }
                 edit self.Returning(p, d, t, m);
@@ -3718,6 +3834,19 @@ extend Gen {
         }
         var at = Near(0, 0);
         if hidden {
+            for i in 0..<args.Len() {
+                let plain = match args[i] {
+                    Arg.Val(_) => {
+                        value: IsScalar(p, types[i]);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                if direct and not plain and (edit self.Reached(p, d)) {
+                    direct = false;
+                }
+            }
             at = if direct then self.Slot(d) else Near(asm.Rbp, edit self.Room(self.shapes.All[t].Size));
             edit moves.Push(Move(passed[0], From.Lea(at)));
         }
@@ -3936,7 +4065,27 @@ extend Gen {
             edit self.Leave();
             return;
         }
-        if self.hidden != 0 {
+        if self.landing >= 0 {
+            let there = match o {
+                Opnd.Local(l) => {
+                    value: match self.HomeOf(l) {
+                        Home.Slot(m) => {
+                            value: m.Base == self.landing;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if not there {
+                edit self.Put(p, Near(self.landing, 0), o, t);
+            }
+            edit self.a.Move(accumulator, self.landing);
+        } else if self.hidden != 0 {
             edit self.a.Load(second, 8, false, Near(asm.Rbp, self.hidden));
             edit self.Put(p, Near(second, 0), o, t);
             edit self.a.Move(accumulator, second);

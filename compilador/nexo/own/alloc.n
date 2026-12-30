@@ -286,6 +286,18 @@ fn Meet(a: view List<Stay>, b: view List<Stay>) -> Bool {
     return false;
 }
 
+// ¿Coinciden, o empieza uno justo donde acaba el otro?
+pub fn Close(a: view List<Stay>, b: view List<Stay>) -> Bool with no_io {
+    for s in a {
+        for t in b {
+            if s.From <= t.To + 1 and t.From <= s.To + 1 {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // El primero que no ha acabado antes de ese sitio.
 fn From(a: view List<Stay>, at: view I64) -> I64 {
     var low = 0;
