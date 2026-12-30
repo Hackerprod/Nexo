@@ -3847,30 +3847,43 @@ extend Work {
     }
     // Quién vale lo que mide `v` antes de entrar en el bucle.
     fn Equals(self: view, p: view Program, l: view Loop, v: view Place, roots: view List<I64>, same: edit List<Equal>) {
-        for i in 0..<self.code.Len() {
-            if self.live[i] and (i < l.head - 1 or i > l.end) and hot.Nexts(self.code[i], i).Contains(l.head) {
-                return;
-            }
+        if not Fields(v) {
+            return;
         }
-        var i = l.head - 1;
-        while i >= 0 {
-            let x = self.code[i];
-            match x {
+        for i in 0..<l.head {
+            match self.code[i] {
                 Inst.Len(n, q) => {
-                    if q == v and self.plain[n] and self.writes[n] == 1 {
+                    if self.live[i] and q == v and self.plain[n] and self.writes[n] == 1 and self.Lasts(i, l.head, v, roots) {
                         edit same.Push(Equal(n, self.locals.Len()));
                     }
                 },
                 _ => {}
             }
-            if x.Dst() == v.Base or Grows(x, v, roots, self.asks) or self.targets[i] > 0 {
-                return;
-            }
-            i -= 1;
-            if i >= 0 and Ends(self.code[i]) and not hot.Nexts(self.code[i], i).Contains(i + 1) {
-                return;
+        }
+    }
+    // ¿Mide `v` en `to` lo mismo que en `from`, que va antes? Se mira todo lo que se puede ejecutar entre medias sin volver a pasar por `from`.
+    fn Lasts(self: view, from: view I64, to: view I64, v: view Place, roots: view List<I64>) -> Bool {
+        var last = to - 1;
+        var more = true;
+        while more {
+            more = false;
+            for k in last + 1..<self.code.Len() {
+                if self.live[k] {
+                    for t in hot.Nexts(self.code[k], k) {
+                        if t > from and t <= last + 1 {
+                            last = k;
+                            more = true;
+                        }
+                    }
+                }
             }
         }
+        for k in from + 1..=last {
+            if self.live[k] and (self.code[k].Dst() == v.Base or Grows(self.code[k], v, roots, self.asks)) {
+                return false;
+            }
+        }
+        return true;
     }
     // Los que conviene ver una vez antes de ese bucle.
     fn Viewed(self: view, p: view Program, l: view Loop, roots: view List<I64>, slices: view List<I64>) -> List<Place> {
@@ -3979,7 +3992,7 @@ extend Work {
                                             still = still and self.code[k].Dst() != l;
                                         }
                                         if still {
-                                            let bit = FactOf(edit facts, Below(l, self.Whose(high)));
+                                            let bit = FactOf(edit facts, Below(l, self.Whose(p, high)));
                                             if op == Bin.Lt or op == Bin.Gt {
                                                 one.yes = bit;
                                             } else {
@@ -4154,13 +4167,14 @@ extend Work {
         }
     }
     // Qué es lo que hay a la derecha de «menor que»: lo que mide una vista, que nunca cambia, u otro local.
-    fn Whose(self: view, o: view Opnd) -> Bound {
+    fn Whose(self: view, p: view Program, o: view Opnd) -> Bound {
         return match o {
             Opnd.Local(l) => {
                 if self.plain[l] and self.makers[l] >= 0 {
                     match self.code[self.makers[l]] {
                         Inst.Len(_, q) => {
-                            if q.Proj.IsEmpty() and not self.locals[q.Base].IsRef and self.writes[q.Base] == 1 and q.Base >= self.params {
+                            // Una lista puede medir otra cosa después.
+                            if q.Proj.IsEmpty() and not self.locals[q.Base].IsRef and IsView(p, self.locals[q.Base].Type) and self.writes[q.Base] == 1 and q.Base >= self.params {
                                 return Bound.List(q.Base);
                             }
                         },

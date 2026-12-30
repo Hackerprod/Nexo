@@ -1,0 +1,15 @@
+// D16. Si la lista encoge dentro de un bucle que contó con lo que medía antes, leer fuera de ella sigue parando el programa.
+//> 0 10
+//> 1 30
+//x 101
+//~ fallo: índice 2 fuera de rango (longitud 2) en d16_lista_encoge_en_el_bucle.n:11:19
+fn Main() {
+    var xs = [10, 20, 30, 40];
+    let n = xs.Len();
+    var sum = 0;
+    for i in 0..<n {
+        sum += xs[i];
+        Print("{i} {sum}");
+        let _ = edit xs.Pop();
+    }
+}
