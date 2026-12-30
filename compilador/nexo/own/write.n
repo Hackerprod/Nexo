@@ -3286,11 +3286,27 @@ extend Gen {
             }
         };
         // Si el segundo ya está donde va el resultado, en las que da igual el orden se empieza por él.
-        let turn = (op == Bin.Add or op == Bin.Mul) and self.InF(b) == to and to >= 2;
+        let held = self.waiting;
+        self.waiting = None;
+        let turn = match held {
+            Some(w) => {
+                value: a == Opnd.Local(w.of);
+            },
+            None => {
+                value: (op == Bin.Add or op == Bin.Mul) and self.InF(b) == to and to >= 2;
+            }
+        };
         let one = if turn then b else a;
         let two = if turn then a else b;
-        let y = edit self.FloatAt(p, two, t, 1);
-        let r = if self.InF(two) == to then 0 else to;
+        let y = match held {
+            Some(w) => {
+                value: Rm.At(w.at);
+            },
+            None => {
+                value: edit self.FloatAt(p, two, t, 1);
+            }
+        };
+        let r = if held.IsNone() and self.InF(two) == to then 0 else to;
         let x = edit self.Float(p, one, t, r);
         edit self.a.MoveF(r, x);
         edit self.a.AluF(code, wide, r, y);
@@ -3357,15 +3373,67 @@ extend Gen {
         if self.a.Arm or self.framed or not self.guide.IsEmpty() or loose or m.Symbol >= 0 or next >= p.Funcs[f].Code.Len() or self.targets[next] > 0 or self.reads[d] != 1 {
             return false;
         }
-        if next < self.turns.Len() and self.turns[next] or not IsInt(p, t) {
+        if next < self.turns.Len() and self.turns[next] {
             return false;
         }
         return match p.Funcs[f].Code[next] {
-            Inst.Bin(_, op, a, b, of) => {
-                value: of == t and IsCompare(op) and (a == Opnd.Local(d) and self.Handy(p, b, t) or b == Opnd.Local(d) and self.Handy(p, a, t));
+            Inst.Bin(to, op, a, b, of) => {
+                if of != t {
+                    return false;
+                }
+                if not IsInt(p, t) {
+                    return IsFloat(p, t) and (op == Bin.Add or op == Bin.Mul or (op == Bin.Sub or op == Bin.Div) and b == Opnd.Local(d));
+                }
+                if IsCompare(op) {
+                    return a == Opnd.Local(d) and self.Handy(p, b, t) or b == Opnd.Local(d) and self.Handy(p, a, t);
+                }
+                let size = self.shapes.All[t].Size;
+                let signed = IsSigned(p, t);
+                let fits = match op {
+                    Bin.Add or Bin.Sub => {
+                        value: size == 8 or size == 4;
+                    },
+                    Bin.WrapAdd or Bin.WrapSub => {
+                        value: size == 8 or size == 4 and not signed;
+                    },
+                    Bin.And or Bin.Or or Bin.Xor or Bin.WrapMul => {
+                        value: size == 8;
+                    },
+                    Bin.Mul => {
+                        value: size == 8 and signed;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                let other = if b == Opnd.Local(d) then a else b;
+                if not fits or b != Opnd.Local(d) and (op == Bin.Sub or op == Bin.WrapSub) or not self.Handy(p, other, t) {
+                    return false;
+                }
+                // El otro pasa antes al sitio del resultado: con él no se puede llegar a la memoria, salvo que ya fuera el mismo.
+                let r = self.To(to);
+                value: Whole(other).IsNone() and (r != m.Base and r != m.Index or self.InR(other) == r);
             },
             _ => {
                 value: false;
+            }
+        };
+    }
+    // En qué registro está ya un entero, o -1.
+    fn InR(self: view, o: view Opnd) -> I64 {
+        return match o {
+            Opnd.Local(l) => {
+                value: match self.HomeOf(l) {
+                    Home.Gpr(r) => {
+                        value: r;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+            },
+            _ => {
+                value: -1;
             }
         };
     }
@@ -3459,6 +3527,20 @@ extend Gen {
             }
             return;
         }
+        // Lo que espera en la memoria es siempre el segundo: solo se deja esperar si da igual el orden.
+        let held = self.waiting;
+        self.waiting = None;
+        let swaps = match held {
+            Some(w) => {
+                value: a == Opnd.Local(w.of);
+            },
+            None => {
+                value: false;
+            }
+        };
+        let first = a;
+        let a = if swaps then b else a;
+        let b = if swaps then first else b;
         let to = self.To(d);
         match op {
             Bin.Shl or Bin.Shr => {
@@ -3492,7 +3574,7 @@ extend Gen {
             _ => {}
         }
         // Si hay que traerlo, ya a su sitio.
-        let apart = match b {
+        let apart = held.IsSome() or (match b {
             Opnd.Local(l) => {
                 value: match self.HomeOf(l) {
                     Home.Gpr(r) => {
@@ -3509,7 +3591,7 @@ extend Gen {
             _ => {
                 value: true;
             }
-        };
+        });
         var x = edit self.Int(p, a, if apart then to else accumulator);
         var y = Rm.Reg(second);
         var known = false;
@@ -3523,12 +3605,19 @@ extend Gen {
                 }
             },
             None => {
-                y = match self.Word(p, b) {
-                    Some(m) => {
-                        value: Rm.At(m);
+                y = match held {
+                    Some(w) => {
+                        value: Rm.At(w.at);
                     },
                     None => {
-                        value: Rm.Reg(edit self.Int(p, b, second));
+                        value: match self.Word(p, b) {
+                            Some(m) => {
+                                value: Rm.At(m);
+                            },
+                            None => {
+                                value: Rm.Reg(edit self.Int(p, b, second));
+                            }
+                        };
                     }
                 };
             }
