@@ -26,6 +26,7 @@ pub fn Better(p: move Program) -> Program with no_io {
     }
     p = inline.Wide(move p);
     let bytes = BytesOf(edit p);
+    let slices = SlicesOf(edit p);
     for f in 0..<p.Funcs.Len() {
         if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() {
             continue;
@@ -53,6 +54,8 @@ pub fn Better(p: move Program) -> Program with no_io {
             p.Funcs[f].Locals = again.locals;
             w = move again;
         }
+        let same = edit w.Views(p, slices);
+        edit w.Bounds(p, same);
         edit w.Hoist(p);
         edit w.Turn(p);
         edit w.Verdicts(p);
@@ -85,6 +88,37 @@ fn BytesOf(p: edit Program) -> I64 {
     }
     edit p.Types.Push(TyDef.Slice(byte));
     return p.Types.Len() - 1;
+}
+
+// De cada tipo de lista, el de una vista de ella; de una vista, ella misma. De los demás, -1.
+fn SlicesOf(p: edit Program) -> List<I64> {
+    var out: List<I64> = [];
+    var of: List<I64> = core.FillList(-1, p.Types.Len());
+    let n = p.Types.Len();
+    for t in 0..<n {
+        match p.Types[t] {
+            TyDef.Slice(e) => {
+                of[e] = t;
+            },
+            _ => {}
+        }
+    }
+    for t in 0..<n {
+        let e = match p.Types[t] {
+            TyDef.List(e) => {
+                value: e;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if e >= 0 and of[e] < 0 {
+            edit p.Types.Push(TyDef.Slice(e));
+            of[e] = p.Types.Len() - 1;
+        }
+        edit out.Push(if IsView(p, t) then t else if e >= 0 then of[e] else -1);
+    }
+    return out;
 }
 
 // Una lista que solo se hace para dar a una función un trozo de otra no se hace: se le da el trozo.
@@ -1901,6 +1935,215 @@ fn IsView(p: view Program, t: view I64) -> Bool {
     };
 }
 
+// Un local que vale lo que mide una vista.
+@derive(PartialEq)
+struct Equal {
+    length: I64;
+    list: I64;
+}
+
+// Con qué se ha comparado: lo que mide una vista, un local o un número.
+@derive(PartialEq)
+enum Bound {
+    List(I64),
+    Local(I64),
+    Fixed
+}
+
+// Uno que es menor que otro.
+@derive(PartialEq)
+struct Below {
+    what: I64;
+    of: Bound;
+}
+
+struct Learnt {
+    yes: U64;
+    no: U64;
+}
+
+fn FactOf(facts: edit List<Below>, x: view Below) -> U64 {
+    for k in 0..<facts.Len() {
+        if facts[k] == x {
+            return U64(1).ShiftLeft(k);
+        }
+    }
+    if facts.Len() == 64 {
+        return 0;
+    }
+    edit facts.Push(x);
+    return U64(1).ShiftLeft(facts.Len() - 1);
+}
+
+// A un sitio se llega sabiendo solo lo que se sabe por todos los caminos. ¿Ha cambiado?
+fn Meets(known: edit List<U64>, of: view List<I64>, to: view I64, now: view U64) -> Bool {
+    if to >= of.Len() {
+        return false;
+    }
+    let b = of[to];
+    let new = known[b].BitAnd(now);
+    let other = new != known[b];
+    known[b] = new;
+    return other;
+}
+
+fn NotLess(o: view Opnd) -> Bool {
+    return match o {
+        Opnd.Const(Value.Int(n)) => {
+            value: not n.Neg;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// El mismo lugar, sin mirar el primer índice.
+fn Unchecked(q: view Place, l: view I64) -> Place {
+    var new = q;
+    new.Proj[0] = Proj.At(Opnd.Local(l));
+    return new;
+}
+
+// De un lugar que entra en una lista por índice, la lista: solo se llega a ella por campos.
+fn HeadOf(q: view Place) -> Option<Place> {
+    var v = Place(q.Base, []);
+    for x in q.Proj {
+        match x {
+            Proj.Field(_) => {
+                edit v.Proj.Push(x);
+            },
+            Proj.Index(_) or Proj.At(_) => {
+                return Some(v);
+            },
+            _ => {
+                return None;
+            }
+        }
+    }
+    return None;
+}
+
+// ¿Puede cambiar esa instrucción cuántos tiene la lista de `v`, o dónde están? Cambiar un elemento, no.
+fn Grows(x: view Inst, v: view Place, roots: view List<I64>) -> Bool {
+    return match x {
+        Inst.Const(_, _) or Inst.Copy(_, _) or Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Slice(_, _, _, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) or Inst.Static(_, _) or Inst.Live(_, _) or Inst.Print(_) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Hash(_, _) => {
+            value: false;
+        },
+        Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) or Inst.Raw(_, RawOp.Letter, _, _) => {
+            value: false;
+        },
+        Inst.Store(q, _) or Inst.Push(q, _) or Inst.Drop(q) or Inst.Take(_, q) => {
+            value: Reached(q, v, roots);
+        },
+        Inst.Call(_, _, args) or Inst.CallExt(_, _, args) => {
+            value: Lends(args, v, roots);
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+// ¿Lleva una referencia desde la que se llega a `v`?
+fn Lends(args: view List<Arg>, v: view Place, roots: view List<I64>) -> Bool {
+    for a in args {
+        let near = match a {
+            Arg.Ref(q) => {
+                value: Reached(q, v, roots);
+            },
+            Arg.Val(Opnd.Local(l)) => {
+                // Una closure puede llevar dentro lo que sea.
+                value: roots[l] < 0;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if near {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ¿Está `v` en ese lugar o debajo de él, o ese lugar en la cabeza de `v`?
+fn Reached(q: view Place, v: view Place, roots: view List<I64>) -> Bool {
+    let r = roots[q.Base];
+    if r < 0 {
+        return true;
+    }
+    if r != roots[v.Base] {
+        return false;
+    }
+    if q.Base != v.Base {
+        return true;
+    }
+    for k in 0..<q.Proj.Len() {
+        if k >= v.Proj.Len() {
+            // Entra en ella: es un elemento suyo.
+            return match q.Proj[k] {
+                Proj.Index(_) or Proj.At(_) => {
+                    value: false;
+                },
+                _ => {
+                    value: true;
+                }
+            };
+        }
+        if q.Proj[k] != v.Proj[k] {
+            return match q.Proj[k] {
+                Proj.Field(_) => {
+                    value: false;
+                },
+                _ => {
+                    value: true;
+                }
+            };
+        }
+    }
+    return true;
+}
+
+// La misma instrucción, con las vistas en lugar de las listas.
+fn Seen(x: view Inst, all: view List<Place>, first: view I64) -> Inst {
+    return match x {
+        Inst.Copy(d, q) => {
+            value: Inst.Copy(d, SeenAt(q, all, first));
+        },
+        Inst.Ref(d, q) => {
+            value: Inst.Ref(d, SeenAt(q, all, first));
+        },
+        Inst.Store(q, o) => {
+            value: Inst.Store(SeenAt(q, all, first), o);
+        },
+        Inst.Len(d, q) => {
+            value: if all.Contains(q) then Inst.Len(d, SeenAt(q, all, first)) else x;
+        },
+        _ => {
+            value: x;
+        }
+    };
+}
+fn SeenAt(q: view Place, all: view List<Place>, first: view I64) -> Place {
+    for k in 0..<all.Len() {
+        let v = all[k];
+        let whole = q == v;
+        let inside = match HeadOf(q) {
+            Some(h) => {
+                value: h == v;
+            },
+            None => {
+                value: false;
+            }
+        };
+        if whole or inside {
+            return Place(first + k, q.Proj[v.Proj.Len()..<q.Proj.Len()].ToList());
+        }
+    }
+    return q;
+}
+
 struct Letter {
     to: I64;
     text: Place;
@@ -2902,6 +3145,377 @@ extend Work {
             self.gone = core.FillList(false, self.code.Len());
             edit self.Insert(move extra, -1);
         }
+    }
+    // Los sitios de listas que se miran por índice en un bucle que no las alarga ni las cambia por otras: se ve una vez dónde empiezan y cuántos tienen.
+    // Da los locales que ya valían eso mismo.
+    fn Views(self: edit, p: view Program, slices: view List<I64>) -> List<Equal> {
+        var same: List<Equal> = [];
+        for round in 0..<12 {
+            edit self.Look(p);
+            let roots = self.Roots();
+            var did = false;
+            let loops = self.Loops();
+            for k in 0..<loops.Len() {
+                let l = loops[loops.Len() - 1 - k];
+                let new = self.Viewed(p, l, roots, slices);
+                if new.IsEmpty() or not self.Clean(l) {
+                    continue;
+                }
+                let first = self.locals.Len();
+                var code: List<Inst> = [];
+                for v in new {
+                    edit code.Push(Inst.Peek(self.locals.Len(), v));
+                    edit self.Equals(p, l, v, roots, edit same);
+                    edit self.locals.Push(Local(slices[TypeAt(p, self.locals, v)], false, None));
+                }
+                for i in l.head..=l.end {
+                    self.code[i] = Seen(self.code[i], new, first);
+                }
+                edit self.Insert([Extra(l.head, move code)], l.end);
+                did = true;
+                break;
+            }
+            if not did {
+                break;
+            }
+        }
+        return same;
+    }
+    // Quién vale lo que mide `v` antes de entrar en el bucle.
+    fn Equals(self: view, p: view Program, l: view Loop, v: view Place, roots: view List<I64>, same: edit List<Equal>) {
+        for i in 0..<self.code.Len() {
+            if self.live[i] and (i < l.head - 1 or i > l.end) and hot.Nexts(self.code[i], i).Contains(l.head) {
+                return;
+            }
+        }
+        var i = l.head - 1;
+        while i >= 0 {
+            let x = self.code[i];
+            match x {
+                Inst.Len(n, q) => {
+                    if q == v and self.plain[n] and self.writes[n] == 1 {
+                        edit same.Push(Equal(n, self.locals.Len()));
+                    }
+                },
+                _ => {}
+            }
+            if x.Dst() == v.Base or Grows(x, v, roots) or self.targets[i] > 0 {
+                return;
+            }
+            i -= 1;
+            if i >= 0 and Ends(self.code[i]) and not hot.Nexts(self.code[i], i).Contains(i + 1) {
+                return;
+            }
+        }
+    }
+    // Los que conviene ver una vez antes de ese bucle.
+    fn Viewed(self: view, p: view Program, l: view Loop, roots: view List<I64>, slices: view List<I64>) -> List<Place> {
+        var out: List<Place> = [];
+        for i in l.head..=l.end {
+            if not self.live[i] {
+                continue;
+            }
+            let q = match self.code[i] {
+                Inst.Copy(_, q) or Inst.Ref(_, q) or Inst.Store(q, _) => {
+                    value: q;
+                },
+                _ => {
+                    value: At(0);
+                }
+            };
+            match HeadOf(q) {
+                Some(v) => {
+                    let t = TypeAt(p, self.locals, v);
+                    let bare = v.Proj.IsEmpty() and not self.locals[v.Base].IsRef;
+                    if t >= 0 and t < slices.Len() and slices[t] >= 0 and not (bare and IsView(p, t)) and out.Len() < 8 and not out.Contains(v) {
+                        edit out.Push(v);
+                    }
+                },
+                None => {}
+            }
+        }
+        var k = 0;
+        while k < out.Len() {
+            let v = out[k];
+            var fits = roots[v.Base] >= 0 and (not self.locals[v.Base].IsRef or self.Set(v.Base, l.head));
+            for i in 0..<self.code.Len() {
+                if not self.live[i] or not fits {
+                    continue;
+                }
+                if i >= l.head and i <= l.end {
+                    fits = self.code[i].Dst() != v.Base and not Grows(self.code[i], v, roots);
+                } else {
+                    // Quien se la queda la puede cambiar desde donde lo llamen.
+                    fits = match self.code[i] {
+                        Inst.MakeClosure(_, args) or Inst.MakeGen(_, args) or Inst.MakeFuture(_, _, args, _) => {
+                            value: not Lends(args, v, roots);
+                        },
+                        _ => {
+                            value: true;
+                        }
+                    };
+                }
+            }
+            if fits {
+                k += 1;
+            } else {
+                Drop(edit out.RemoveAt(k));
+            }
+        }
+        return out;
+    }
+    // Los índices que se sabe que están dentro no se miran: vienen de comparar con lo que mide la lista, y no son negativos.
+    fn Bounds(self: edit, p: view Program, same: view List<Equal>) {
+        edit self.Look(p);
+        edit self.Needs();
+        let n = self.locals.Len();
+        self.makers = core.FillList(-1, n);
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if self.live[i] and d >= 0 and self.writes[d] == 1 {
+                self.makers[d] = i;
+            }
+        }
+        var facts: List<Below> = [];
+        // De cada bloque, lo que se aprende al salir por un lado y por el otro.
+        var gains: List<Learnt> = [];
+        for b in self.blocks {
+            var one = Learnt(0, 0);
+            match self.code[b.to] {
+                Inst.Br(Opnd.Local(c), _, _) => {
+                    var i = b.to - 1;
+                    while i >= b.from and self.code[i].Dst() != c {
+                        i -= 1;
+                    }
+                    if i >= b.from {
+                        match self.code[i] {
+                            Inst.Bin(_, op, x, y, t) => {
+                                let less = op == Bin.Lt or op == Bin.Ge;
+                                let more = op == Bin.Gt or op == Bin.Le;
+                                let low = if less then x else y;
+                                let high = if less then y else x;
+                                match low {
+                                    Opnd.Local(l) => {
+                                        var still = (less or more) and self.plain[l] and p.Types[t] == TyDef.Int(ir.IntKind.I64);
+                                        for k in i..<b.to {
+                                            still = still and self.code[k].Dst() != l;
+                                        }
+                                        if still {
+                                            let bit = FactOf(edit facts, Below(l, self.Whose(high)));
+                                            if op == Bin.Lt or op == Bin.Gt {
+                                                one.yes = bit;
+                                            } else {
+                                                one.no = bit;
+                                            }
+                                        }
+                                    },
+                                    _ => {}
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                },
+                _ => {}
+            }
+            edit gains.Push(one);
+        }
+        if facts.IsEmpty() {
+            return;
+        }
+        // Lo que se pierde al cambiar cada local.
+        var lost: List<U64> = core.FillList(0, n);
+        for k in 0..<facts.Len() {
+            lost[facts[k].what] = lost[facts[k].what].BitOr(U64(1).ShiftLeft(k));
+            match facts[k].of {
+                Bound.Local(l) or Bound.List(l) => {
+                    lost[l] = lost[l].BitOr(U64(1).ShiftLeft(k));
+                },
+                _ => {}
+            }
+        }
+        var known: List<U64> = core.FillList(U64(0).BitNot(), self.blocks.Len());
+        known[0] = 0;
+        var more = true;
+        while more {
+            more = false;
+            for b in 0..<self.blocks.Len() {
+                var now = known[b];
+                for i in self.blocks[b].from..=self.blocks[b].to {
+                    let d = self.code[i].Dst();
+                    if d >= 0 {
+                        now = now.BitAnd(lost[d].BitNot());
+                    }
+                }
+                let last = self.blocks[b].to;
+                match self.code[last] {
+                    Inst.Br(_, yes, no) => {
+                        more = Meets(edit known, self.of, yes, now.BitOr(gains[b].yes)) or more;
+                        more = Meets(edit known, self.of, no, now.BitOr(gains[b].no)) or more;
+                    },
+                    _ => {
+                        for t in hot.Nexts(self.code[last], last) {
+                            if t < self.code.Len() {
+                                more = Meets(edit known, self.of, t, now) or more;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Qué se sabe en cada instrucción.
+        var here: List<U64> = [];
+        for b in 0..<self.blocks.Len() {
+            var now = known[b];
+            for i in self.blocks[b].from..=self.blocks[b].to {
+                edit here.Push(now);
+                let d = self.code[i].Dst();
+                if d >= 0 {
+                    now = now.BitAnd(lost[d].BitNot());
+                }
+            }
+        }
+        var signs: List<I64> = core.FillList(-1, n);
+        for i in 0..<self.code.Len() {
+            if here[i] == 0 or not self.live[i] {
+                continue;
+            }
+            let q = PlaceIn(self.code[i]);
+            if q.Proj.IsEmpty() {
+                continue;
+            }
+            let l = match q.Proj[0] {
+                Proj.Index(Opnd.Local(l)) => {
+                    value: l;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if l < 0 {
+                continue;
+            }
+            var fits = false;
+            for k in 0..<facts.Len() {
+                if here[i].BitAnd(U64(1).ShiftLeft(k)) != 0 and facts[k].what == l {
+                    fits = fits or (match facts[k].of {
+                        Bound.List(v) => {
+                            value: v == q.Base;
+                        },
+                        Bound.Local(m) => {
+                            value: same.Contains(Equal(m, q.Base));
+                        },
+                        Bound.Fixed => {
+                            value: false;
+                        }
+                    });
+                }
+            }
+            if not fits {
+                continue;
+            }
+            let good = self.Positive(p, l, facts, here, edit signs);
+            // Los que se han supuesto por el camino: valen todos o no se sabe de ninguno.
+            for k in 0..<n {
+                if signs[k] == 0 {
+                    signs[k] = if good then 1 else -1;
+                }
+            }
+            if good {
+                let new = Unchecked(q, l);
+                self.code[i] = match self.code[i] {
+                    Inst.Copy(d, _) => {
+                        value: Inst.Copy(d, new);
+                    },
+                    Inst.Store(_, o) => {
+                        value: Inst.Store(new, o);
+                    },
+                    x => {
+                        value: x;
+                    }
+                };
+            }
+        }
+    }
+    // Qué es lo que hay a la derecha de «menor que»: lo que mide una vista, que nunca cambia, u otro local.
+    fn Whose(self: view, o: view Opnd) -> Bound {
+        return match o {
+            Opnd.Local(l) => {
+                if self.plain[l] and self.makers[l] >= 0 {
+                    match self.code[self.makers[l]] {
+                        Inst.Len(_, q) => {
+                            if q.Proj.IsEmpty() and not self.locals[q.Base].IsRef and self.writes[q.Base] == 1 and q.Base >= self.params {
+                                return Bound.List(q.Base);
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+                value: Bound.Local(l);
+            },
+            Opnd.Const(_) => {
+                value: Bound.Fixed;
+            }
+        };
+    }
+    // ¿No es nunca negativo? Se supone que no y se mira si todo lo que lo cambia lo mantiene. 0, se supone; 1, no lo es; 2, puede serlo.
+    fn Positive(self: view, p: view Program, l: view I64, facts: view List<Below>, here: view List<U64>, signs: edit List<I64>) -> Bool {
+        if signs[l] >= 0 {
+            return signs[l] < 2;
+        }
+        if l < self.params or not self.plain[l] {
+            signs[l] = 2;
+            return false;
+        }
+        signs[l] = 0;
+        var good = true;
+        for i in 0..<self.code.Len() {
+            if not good or not self.live[i] or self.code[i].Dst() != l {
+                continue;
+            }
+            good = match self.code[i] {
+                Inst.Store(_, o) => {
+                    value: self.Sign(p, o, facts, here, edit signs);
+                },
+                Inst.Const(_, v) => {
+                    value: NotLess(Opnd.Const(v));
+                },
+                Inst.Len(_, _) => {
+                    value: true;
+                },
+                Inst.Bin(_, Bin.Add, a, b, _) or Inst.Bin(_, Bin.Mul, a, b, _) or Inst.Bin(_, Bin.Div, a, b, _) => {
+                    value: self.Sign(p, a, facts, here, edit signs) and self.Sign(p, b, facts, here, edit signs);
+                },
+                Inst.Bin(_, Bin.WrapAdd, Opnd.Local(a), Opnd.Const(Value.Int(k)), t) => {
+                    // Es menor que otro: sumarle uno no da la vuelta.
+                    var under = false;
+                    for f in 0..<facts.Len() {
+                        under = under or facts[f].what == a and here[i].BitAnd(U64(1).ShiftLeft(f)) != 0;
+                    }
+                    value: under and not k.Neg and k.Abs == 1 and p.Types[t] == TyDef.Int(ir.IntKind.I64) and self.Sign(p, Opnd.Local(a), facts, here, edit signs);
+                },
+                Inst.Cast(_, Opnd.Local(_), from) => {
+                    value: Reaches(p, from).low >= 0;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        }
+        if not good {
+            signs[l] = 2;
+        }
+        return good;
+    }
+    fn Sign(self: view, p: view Program, o: view Opnd, facts: view List<Below>, here: view List<U64>, signs: edit List<I64>) -> Bool {
+        return match o {
+            Opnd.Local(l) => {
+                value: self.Positive(p, l, facts, here, edit signs);
+            },
+            _ => {
+                value: NotLess(o);
+            }
+        };
     }
     // Lo que solo falla, al final.
     fn Chill(self: edit, p: view Program) {
