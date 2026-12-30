@@ -632,16 +632,14 @@ fn Still(q: view Place) -> Bool {
 // Las partes de un tipo que se puede repartir: los campos de un struct; de un enum, cuál es y los datos de cada variante. Vacía, no se puede.
 fn PartsOf(p: view Program, t: view I64) -> List<I64> {
     var out: List<I64> = [];
-    if p.NeedsDrop(t) {
-        return out;
-    }
+    // Con un `close`, soltarlo es algo más que soltar sus partes.
     match p.Types[t] {
-        TyDef.Struct(_, fields, _) => {
+        TyDef.Struct(_, fields, false) => {
             for m in fields {
                 edit out.Push(m.Type);
             }
         },
-        TyDef.Enum(_, cases, _) => {
+        TyDef.Enum(_, cases, false) => {
             edit out.Push(IntOf(p));
             for c in cases {
                 edit out.Append(c.Parts);
@@ -697,6 +695,8 @@ extend Work {
             return false;
         }
         let deep = self.Depths();
+        // Un enum pasa entero de un local a otro solo si los dos se reparten.
+        var pairs: List<Pass> = [];
         var uses: List<Use> = [];
         for i in 0..<self.code.Len() {
             if not self.live[i] {
@@ -719,7 +719,30 @@ extend Work {
                     }
                 }
             }
+            match x {
+                Inst.Drop(q) => {
+                    let part = q.Proj.IsEmpty() or (match q.Proj[0] {
+                        Proj.Field(_) or Proj.Payload(_, _) => {
+                            value: true;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    });
+                    if part {
+                        gain[q.Base] += deep[i];
+                    } else {
+                        can[q.Base] = false;
+                    }
+                },
+                _ => {}
+            }
             let d = x.Dst();
+            let moved = WholeAt(x);
+            if moved >= 0 and d >= 0 and IsEnum(p, self.locals[moved].Type) and not self.locals[d].IsRef and not self.locals[moved].IsRef {
+                edit pairs.Push(Pass(d, moved));
+                continue;
+            }
             if d >= 0 and can[d] {
                 if IsEnum(p, self.locals[d].Type) {
                     match x {
@@ -790,6 +813,24 @@ extend Work {
                 _ => {}
             }
         }
+        var more = true;
+        while more {
+            more = false;
+            for x in pairs {
+                if can[x.from] != can[x.to] or can[x.from] and gain[x.from] + gain[x.to] <= 0 {
+                    can[x.from] = false;
+                    can[x.to] = false;
+                    more = true;
+                }
+            }
+        }
+        for x in pairs {
+            // Van juntos: con que uno compense, los dos.
+            if can[x.from] {
+                gain[x.from] = 1;
+                gain[x.to] = 1;
+            }
+        }
         var shares: List<Option<Share>> = [];
         var any = false;
         for l in 0..<n {
@@ -812,7 +853,10 @@ extend Work {
         }
         self.splice = Same(self.locals.Len());
         edit self.splice.Shares(shares);
-        var o = Dealt(shares, parts, [], [], self.locals);
+        var o = Dealt(shares, parts, [], [], self.locals, []);
+        for l in self.locals {
+            edit o.owns.Push(not l.IsRef and p.NeedsDrop(l.Type));
+        }
         // Los parámetros se reparten al entrar.
         for l in 0..<self.params {
             edit o.Apart(l, l, self.locs[0]);
@@ -859,6 +903,21 @@ extend Work {
     }
 }
 
+// El local que una instrucción lleva entero a otro sitio, o -1.
+fn WholeAt(x: view Inst) -> I64 {
+    match x {
+        Inst.Copy(_, q) or Inst.Take(_, q) => {
+            return if q.Proj.IsEmpty() then q.Base else -1;
+        },
+        Inst.Store(w, Opnd.Local(l)) => {
+            return if w.Proj.IsEmpty() then l else -1;
+        },
+        _ => {
+            return -1;
+        }
+    }
+}
+
 fn IsEnum(p: view Program, t: view I64) -> Bool {
     return match p.Types[t] {
         TyDef.Enum(_, _, _) => {
@@ -877,9 +936,15 @@ struct Dealt {
     code: List<Inst>;
     locs: List<Loc>;
     locals: List<Local>;
+    // De cada uno, si hay que soltarlo.
+    owns: List<Bool>;
 }
 
 extend Dealt {
+    // Pasa una parte de un sitio a otro. `take`: se la lleva.
+    fn Part(self: edit, d: view I64, from: view Place, take: view Bool, at: view Loc) {
+        edit self.Out(if take and self.owns[d] then Inst.Take(d, from) else Inst.Copy(d, from), at);
+    }
     fn First(self: view, l: view I64) -> I64 {
         if l < 0 or l >= self.shares.Len() {
             return -1;
@@ -899,6 +964,7 @@ extend Dealt {
     }
     fn New(self: edit, t: view I64) -> I64 {
         edit self.locals.Push(Local(t, false, None));
+        edit self.owns.Push(false);
         return self.locals.Len() - 1;
     }
     // Reparte lo que hay entero en `from`, que es el mismo struct que `l`.
@@ -906,7 +972,7 @@ extend Dealt {
         let first = self.First(l);
         if first >= 0 {
             for k in 0..<self.parts[l].Len() {
-                edit self.Out(Inst.Copy(first + k, Place(from, [Proj.Field(k)])), at);
+                edit self.Part(first + k, Place(from, [Proj.Field(k)]), true, at);
             }
         }
     }
@@ -931,13 +997,29 @@ extend Dealt {
                     return;
                 }
             },
-            Inst.Copy(_, q) or Inst.Take(_, q) => {
-                if edit self.Passed(At(d), q, at, edit splice) {
+            Inst.Drop(q) => {
+                let from = if q.Proj.IsEmpty() then self.First(q.Base) else -1;
+                if from >= 0 {
+                    for k in 0..<self.parts[q.Base].Len() {
+                        if self.owns[from + k] {
+                            edit self.Out(Inst.Drop(At(from + k)), at);
+                        }
+                    }
+                    return;
+                }
+            },
+            Inst.Copy(_, q) => {
+                if edit self.Passed(At(d), q, false, at, edit splice) {
+                    return;
+                }
+            },
+            Inst.Take(_, q) => {
+                if edit self.Passed(At(d), q, true, at, edit splice) {
                     return;
                 }
             },
             Inst.Store(w, Opnd.Local(l)) => {
-                if edit self.Passed(w, At(l), at, edit splice) {
+                if edit self.Passed(w, At(l), true, at, edit splice) {
                     return;
                 }
             },
@@ -998,7 +1080,7 @@ extend Dealt {
         }
     }
     // De un sitio a otro, si alguno de los dos está repartido.
-    fn Passed(self: edit, to: view Place, from: view Place, at: view Loc, splice: edit Renumber) -> Bool {
+    fn Passed(self: edit, to: view Place, from: view Place, take: view Bool, at: view Loc, splice: edit Renumber) -> Bool {
         let a = if to.Proj.IsEmpty() then self.First(to.Base) else -1;
         let b = if from.Proj.IsEmpty() then self.First(from.Base) else -1;
         if a < 0 and b < 0 {
@@ -1006,7 +1088,11 @@ extend Dealt {
         }
         for k in 0..<self.parts[if a >= 0 then to.Base else from.Base].Len() {
             if a >= 0 {
-                edit self.Out(Inst.Copy(a + k, if b >= 0 then At(b + k) else edit splice.Place(Under(from, k))), at);
+                edit self.Part(a + k, if b >= 0 then At(b + k) else edit splice.Place(Under(from, k)), take, at);
+            } else if self.owns[b + k] and not take {
+                let t = edit self.New(self.locals[b + k].Type);
+                edit self.Out(Inst.Copy(t, At(b + k)), at);
+                edit self.Out(Inst.Store(edit splice.Place(Under(to, k)), Opnd.Local(t)), at);
             } else {
                 edit self.Out(Inst.Store(edit splice.Place(Under(to, k)), Opnd.Local(b + k)), at);
             }
