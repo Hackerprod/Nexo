@@ -458,7 +458,9 @@ pub fn System() -> String with unrestricted {
 
 // ¿Hay aquí generador de código propio, que construye sin compilador de C?
 pub fn HasOwn() -> Bool with unrestricted {
-    return not env.IsWindows() and Ran(Program("uname", ["-sm"])).Out.Trim() == "Linux x86_64";
+    var c = Order(["interno", "generador"]);
+    edit c.Env("NEXO_INTERNO", "1");
+    return Ran(c).Out.Trim() == "propio";
 }
 
 pub fn Env(c: edit process.Command, name: view String, value: view String) with unrestricted {

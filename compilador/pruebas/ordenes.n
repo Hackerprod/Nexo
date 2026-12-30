@@ -82,7 +82,7 @@ fn TestUnProyectoSeEjecutaConArgumentosYSinRuta() {
     test.Check(r.Code == 2 and r.Err.Contains("opción desconocida: --nada"), "{r}");
 }
 
-// Sin optimizar, en Linux x86-64 no hace falta compilador de C: ni el de C ni su enlazador.
+// Donde hay generador propio, sin optimizar no hace falta compilador de C, ni su enlazador.
 fn TestSeConstruyeSinCompiladorDeC() {
     if not ayuda.HasOwn() {
         return;
@@ -90,8 +90,13 @@ fn TestSeConstruyeSinCompiladorDeC() {
     let dir = test.TempDir();
     Put(dir, "main.n", "use std.task;\nasync fn Doble(n: view I64) -> I64 {{ return n * 2; }}\nfn Main() {{ Print(task.Run(Doble(21))); Print(\"{{0.1 + 0.2}}\"); }}\n");
     // Sin nada en la ruta ni lo que se guardó de otras veces. El runtime, el que lleva dentro.
-    AssertEq(Shell(dir, "unset NEXO_RT; PATH={dir}/nada XDG_CACHE_HOME={dir}/guardado exec \"$0\" build --debug --no-hot main.n -o x"), Ended(0, "", ""));
-    AssertEq(ayuda.Ran(ayuda.Program("{dir}/x", [])), Ended(0, "42\n0.30000000000000004\n", ""));
+    var c = ayuda.Order(["build", "--debug", "--no-hot", "main.n", "-o", "x.exe"]);
+    ayuda.Within(edit c, dir);
+    for x in [["NEXO_RT", ""], ["PATH", "{dir}/nada"], ["NEXO_CACHE", "{dir}/guardado"]] {
+        ayuda.Env(edit c, x[0], x[1]);
+    }
+    AssertEq(ayuda.Ran(c), Ended(0, "", ""));
+    AssertEq(ayuda.Ran(ayuda.Program("{dir}/x.exe", [])), Ended(0, "42\n0.30000000000000004\n", ""));
 }
 
 // Un compilador de C que no va no es un fallo de Nexo.

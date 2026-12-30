@@ -251,7 +251,7 @@ const unit: I64 = comptime 400000;
 
 // ¿Hay generador propio para esta máquina? En Windows hace falta además que `nexo` lleve dentro el runtime, o un clang que lo compile: otros compiladores
 // no saben llamar a las funciones como él.
-fn OwnHere(o: view Options) -> Bool {
+pub fn OwnHere(o: view Options) -> Bool with unrestricted {
     return raw.Host() == 0 or raw.Host() == 2 and (HasReady() or Clang(o).IsSome());
 }
 

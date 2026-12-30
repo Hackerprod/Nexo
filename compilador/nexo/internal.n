@@ -165,6 +165,11 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
         },
+        // ¿Hay aquí generador propio? Lo miran las pruebas.
+        "generador" => {
+            Print(if toolchain.OwnHere(toolchain.Plain()) then "propio" else "ninguno");
+            return 0;
+        },
         // El runtime ya preparado para compilarse aparte.
         "resto" => {
             Print(own.rest.Source((numbers.I64((rest.Get(0)).Or(""))).Or(0)));
