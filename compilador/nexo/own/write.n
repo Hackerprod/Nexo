@@ -2253,6 +2253,34 @@ extend Gen {
                 edit self.a.Lea(asm.Rsi, m);
                 edit self.Dies("nx_fail");
             },
+            // Una lista en la que no cabe: se le busca sitio, y si es de una región puede no haberlo.
+            22 => {
+                match p.Funcs[self.f].Code[t.back] {
+                    Inst.Room(d, q, n) => {
+                        let whole = TypeOf(p, p.Funcs[self.f], q);
+                        let regional = IsRegional(p, whole);
+                        let e = Under(p, if regional then Under(p, whole, Proj.Field(0)) else whole, Proj.At(n));
+                        let m = edit self.Place(p, q);
+                        let held = edit self.Guard(d);
+                        if regional {
+                            let k = edit self.Int(p, n, third);
+                            let again = edit self.Again(m, second);
+                            // El número puede estar en rsi: se aparta antes.
+                            edit self.a.Move(third, k);
+                            edit self.a.Lea(asm.Rsi, again);
+                            edit self.Machine(p, "regions", "room", [Datum.Word(Near(asm.Rsi, 24)), Datum.Reg(asm.Rsi), Datum.Reg(third), Datum.Num(self.shapes.All[e].Size)]);
+                            edit self.Back(held);
+                            edit self.a.Test(1, accumulator, accumulator);
+                            edit self.a.JumpIf(asm.Same, t.m.Disp);
+                        } else {
+                            edit self.Machine(p, "lists", "room", [Datum.To(m), Datum.Num(self.shapes.All[e].Size), Datum.Of(n)]);
+                            edit self.Back(held);
+                        }
+                        edit self.a.Jump(t.m.Symbol);
+                    },
+                    _ => {}
+                }
+            },
             // Lo que se sustituye por otra función.
             20 => {
                 edit self.a.JumpAt(self.SlotAt(0));
@@ -2729,6 +2757,11 @@ extend Gen {
     fn Branch(self: edit, p: view Program, o: view Opnd, yes: view I64, no: view I64) {
         var how = self.fused;
         self.fused = -1;
+        if how == 18 {
+            // Si no, ya se ha ido por otro lado.
+            edit self.Go(yes);
+            return;
+        }
         match Whole(o) {
             Some(n) => {
                 edit self.Go(if n == 0 then no else yes);
@@ -5318,6 +5351,35 @@ extend Gen {
         let whole = TypeOf(p, p.Funcs[self.f], q);
         let regional = IsRegional(p, whole);
         let e = Under(p, if regional then Under(p, whole, Proj.Field(0)) else whole, Proj.At(n));
+        if self.Next(p, d) {
+            // Casi siempre cabe: lo demás, al final.
+            let no = match p.Funcs[self.f].Code[self.pc + 1] {
+                Inst.Br(_, _, no) => {
+                    value: edit self.Way(no);
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            let list = edit self.Reach(p, q);
+            let full = edit self.a.Label();
+            let back = edit self.a.Label();
+            if Whole(n) == Some(1) {
+                edit self.a.Load(accumulator, 8, false, Beyond(list, 8));
+                edit self.a.Alu(asm.Cmp, 8, accumulator, Rm.At(Beyond(list, 16)));
+                edit self.a.JumpIf(asm.Same, full);
+            } else {
+                edit self.a.Load(accumulator, 8, false, Beyond(list, 16));
+                edit self.a.Alu(asm.Sub, 8, accumulator, Rm.At(Beyond(list, 8)));
+                let k = edit self.Int(p, n, third);
+                edit self.a.Alu(asm.Cmp, 8, k, Rm.Reg(accumulator));
+                edit self.a.JumpIf(asm.More, full);
+            }
+            edit self.a.Here(back);
+            edit self.tails.Push(Tail(full, 22, Loc(0, 0, 0), n, Mem(0, -1, 0, no, back), "", self.pc, [], -1));
+            self.fused = 18;
+            return;
+        }
         let m = edit self.Place(p, q);
         let fits = edit self.a.Label();
         let done = edit self.a.Label();
@@ -5335,28 +5397,11 @@ extend Gen {
             edit self.a.Lea(asm.Rsi, again);
             edit self.Machine(p, "regions", "room", [Datum.Word(Near(asm.Rsi, 24)), Datum.Reg(asm.Rsi), Datum.Reg(third), Datum.Num(self.shapes.All[e].Size)]);
             edit self.Back(held);
-            if self.Next(p, d) {
-                // Como si hubiera cabido, o no.
-                edit self.a.AluK(asm.Xor, 4, Rm.Reg(accumulator), 1);
-                edit self.a.Test(1, accumulator, accumulator);
-                edit self.a.Here(fits);
-                edit self.a.Here(done);
-                self.fused = asm.NotMore;
-                return;
-            }
             edit self.Answer(p, d, 1, false);
             edit self.a.Jump(done);
         } else {
             edit self.Machine(p, "lists", "room", [Datum.To(m), Datum.Num(self.shapes.All[e].Size), Datum.Of(n)]);
             edit self.Back(held);
-            if self.Next(p, d) {
-                edit self.a.Set0(accumulator);
-                edit self.a.Test(4, accumulator, accumulator);
-                edit self.a.Here(fits);
-                edit self.a.Here(done);
-                self.fused = asm.NotMore;
-                return;
-            }
         }
         edit self.a.Here(fits);
         edit self.Set(p, d, Opnd.Const(Value.Bool(true)));
