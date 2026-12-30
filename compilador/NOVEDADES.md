@@ -12,6 +12,7 @@
 - **`edit m.TryReserve(n)` en un mapa**: guarda sitio para `n` claves más, y si no queda memoria da un error, con el mapa entero.
 - **`nexo explain NX-E0105` dice qué significa un error**, con un programa que lo da y el mismo arreglado. Están los 83, también con `--json`, y quien ve un
   error ve cómo preguntarlo. Todos juntos están en `ERRORES.md`.
+- **Dos equipos distintos sacan el mismo ejecutable**, byte a byte, con `--no-hot` y el mismo compilador de C. Ahora también en Windows y macOS.
 - `nexo check` dice ya si `Main` está escrita y no sirve para empezar, y no solo `nexo run` y `nexo build`.
 
 ## 0.10

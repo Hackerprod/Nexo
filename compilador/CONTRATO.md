@@ -131,7 +131,7 @@ diciembre de 2026 con b64cd4c2, que lleva ya lo posterior a la 0.9:
 | Plataforma | Dónde | Compilador de C | Qué no se aplica |
 |---|---|---|---|
 | Linux x86-64 | Contenedor con Ubuntu 24.04 | clang 18 y gcc 13 | Nada |
-| Windows x86-64 | GitHub, `windows-2025` | Visual C++ | `pruebas/carreras.n`, porque Visual C++ no tiene ThreadSanitizer, y cuatro pruebas de cosas de Unix: argumentos que no son UTF-8, guardar con `nexo fmt` cuando no se puede, `.so` ya compiladas y parar con una señal |
+| Windows x86-64 | GitHub, `windows-2025` | clang 20 y Visual C++ | `pruebas/carreras.n`, porque en Windows no hay ThreadSanitizer, y cuatro pruebas de cosas de Unix: argumentos que no son UTF-8, guardar con `nexo fmt` cuando no se puede, `.so` ya compiladas y parar con una señal |
 | Linux arm64 | GitHub, `ubuntu-24.04-arm` | clang 18 | Nada |
 | macOS arm64 | GitHub, `macos-15` | El clang de Xcode | Abrir un archivo cuyo nombre no es UTF-8: el sistema no los admite, y se prueba que lo dice. Y escribir en una consola llena, que se prueba con `/dev/full`, de Linux |
 
@@ -142,7 +142,35 @@ diciembre de 2026 con b64cd4c2, que lleva ya lo posterior a la 0.9:
   se sueltan no se devuelven al sistema hasta acabar.
 - En el PC del propietario, con Windows, la última batería entera es la de c2f04dc4. Falta repetirla allí con lo posterior, y medir otra vez la
   velocidad: la de leer líneas solo está medida en Linux.
-- Se lanza a mano desde Actions, `ci.yml`, eligiendo los equipos.
+- Se lanza a mano desde Actions, `ci.yml`, eligiendo los equipos y, si se quiere, el compilador de C.
+
+### Versiones mínimas
+
+§4.2 pide fijarlas. Aquí están las más viejas en que ha pasado la batería entera, el 30 de diciembre de 2026, en máquinas de GitHub. Puede que valgan otras
+anteriores, pero no se han probado:
+
+| Plataforma | Sistema | Compilador de C | Cifrado |
+|---|---|---|---|
+| Linux x86-64 | Ubuntu 22.04, con glibc 2.35 | clang 14 o gcc 11 | OpenSSL 3.0.2 |
+| Linux arm64 | Ubuntu 22.04, con glibc 2.35 | clang 14 | OpenSSL 3.0.2 |
+| Windows x86-64 | Windows Server 2022, versión 10.0.20348 | clang 20, con las bibliotecas de Visual Studio 2022 | El del sistema |
+| macOS arm64 | macOS 15 | El clang de Xcode | OpenSSL 3, de Homebrew |
+
+- Con clang 14 los programas hacen lo mismo, y el de `listas` de `medidas/velocidad.md` va algo más lento que el tope: la velocidad se vigila con los compiladores
+  de arriba.
+- Los ejecutables no usan ninguna instrucción que no tenga cualquier procesador x86-64 o ARMv8 de 64 bits, salvo si se pide con `--cpu`.
+- Uno de Linux necesita la glibc del equipo en que se construyó, o una posterior.
+- Los módulos de Python necesitan CPython 3.11 o posterior. En Ubuntu 22.04, que trae el 3.10, no se han probado.
+
+### El mismo ejecutable en dos equipos
+
+F6 pide reconstruir lo mismo en dos entornos limpios. Comprobado el 30 de diciembre de 2026 en las cuatro plataformas: dos máquinas distintas de GitHub recién
+puestas, con la misma versión de todo y el código en carpetas distintas, sacan byte a byte el mismo compilador, el mismo C y los mismos ejecutables de siete
+programas de `ejemplos/`. Se repite con `ci.yml` y `iguales`, y `pruebas/ordenes.n` lo mira en cada batería con dos carpetas.
+
+- Vale con `--no-hot`, y con rutas relativas o `--map-path`. Un ejecutable que se puede cambiar en marcha apunta dónde está su código, que es de cada equipo.
+- Con `--debug` también, menos en macOS, donde los símbolos apuntan la hora y la carpeta de paso.
+- Otra versión del compilador de C da otro ejecutable. No se firma nada, así que no hay firma que apartar.
 
 ### Perfil de Python
 

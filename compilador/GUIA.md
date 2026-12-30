@@ -30,6 +30,8 @@ Hola, Ana
 | `nexo build hola.n --debug` | Lo mismo sin optimizar: para probar mientras escribes. En un programa grande solo se vuelve a compilar lo que ha cambiado |
 | `--times`, con `check` o `build` | Añade cuánto ha tardado cada parte y la memoria usada |
 
+Vale en Linux, Windows y macOS. Las versiones más viejas en que está comprobado están en `CONTRATO.md`, en «Versiones mínimas».
+
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
 
 Cada hilo de un ejecutable reserva 256 MB de direcciones para su pila, aunque solo ocupe lo que usa. Donde ese espacio esté limitado,
@@ -39,8 +41,8 @@ Cada hilo de un ejecutable reserva 256 MB de direcciones para su pila, aunque so
 `nexo build --cpu x86-64-v3` aprovecha las instrucciones de ese procesador (AVX2, en este caso), y las cuentas dan lo mismo. Los nombres son los del
 compilador de C; `native` es el de este equipo. El ejecutable no vale en un procesador anterior: si le falta SSE4.2, AVX2 o AVX-512, lo dice al empezar.
 
-El mismo código da el mismo ejecutable con `--no-hot` si se compila desde la misma carpeta o con rutas relativas. Un ejecutable lleva dentro los nombres de sus
-archivos, para decir dónde falla: si se piden con la ruta entera, `--map-path /home/yo/juego=juego` los guarda como `juego/…`, también los de sus dependencias.
+El mismo código da el mismo ejecutable con `--no-hot`, también en otro equipo con el mismo compilador de C, si se compila desde la misma carpeta o con rutas
+relativas. Un ejecutable lleva dentro los nombres de sus archivos, para decir dónde falla: si se piden con la ruta entera, `--map-path /home/yo/juego=juego` los guarda como `juego/…`, también los de sus dependencias.
 
 `nexo build --debug` parte un programa grande, compila las partes a la vez y las guarda para la próxima en la carpeta de caché
 de tu usuario (`~/.cache/nexo`, o `%LOCALAPPDATA%\nexo\cache` en Windows). Ocupa hasta 1 GB y puedes borrarla cuando quieras.
