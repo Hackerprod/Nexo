@@ -725,3 +725,84 @@ pub fn ZeroF(a: edit Asm, to: view I64) with no_io {
 pub fn XorF(a: edit Asm, x: view I64, y: view I64) with no_io {
     W(edit a, 1847598080 + V(y) * 65536 + V(x) * 32 + V(x));
 }
+
+// ---- Al enlazar ----
+
+fn Said(b: view List<U8>, at: view I64) -> I64 {
+    return I64(b[at]) + I64(b[at + 1]) * 256 + I64(b[at + 2]) * 65536 + I64(b[at + 3]) * 16777216;
+}
+
+fn Say(b: edit List<U8>, at: view I64, word: view I64) {
+    let u = word.WrappingU32();
+    for i in 0..<4 {
+        b[at + i] = u.ShiftRight(i * 8).WrappingU8();
+    }
+}
+
+// Los que buscan una dirección en la tabla.
+pub fn IsSlot(kind: view I64) -> Bool with no_io {
+    return kind == 311 or kind == 312;
+}
+
+// Pone una dirección dentro de la instrucción que hay en `at`. `there`: a dónde va, o desde dónde empieza lo de cada hilo. Falso, si no se sabe hacer.
+pub fn Fit(b: edit List<U8>, at: view I64, kind: view I64, there: view I64) -> Bool with no_io {
+    let word = Said(b, at);
+    match kind {
+        275 or 311 => {
+            // Cuántas páginas hay de aquí allí.
+            let n = (there / 4096 - at / 4096).WrappingU32().BitAnd(2097151).WrappingI64();
+            Say(edit b, at, word + n % 4 * 536870912 + n / 4 * 32);
+        },
+        277 or 278 or 551 => {
+            Say(edit b, at, word + there % 4096 * 1024);
+        },
+        284 => {
+            Say(edit b, at, word + there % 4096 / 2 * 1024);
+        },
+        285 => {
+            Say(edit b, at, word + there % 4096 / 4 * 1024);
+        },
+        286 or 312 => {
+            Say(edit b, at, word + there % 4096 / 8 * 1024);
+        },
+        299 => {
+            Say(edit b, at, word + there % 4096 / 16 * 1024);
+        },
+        549 => {
+            Say(edit b, at, word + there / 4096 * 1024);
+        },
+        282 or 283 => {
+            Say(edit b, at, word + ((there - at) / 4).WrappingU32().BitAnd(67108863).WrappingI64());
+        },
+        261 => {
+            Say(edit b, at, there - at);
+        },
+        _ => {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Salta a la dirección que hay en `slot`. Son dieciséis bytes.
+pub fn Stub(b: edit List<U8>, at: view I64, slot: view I64) with no_io {
+    Say(edit b, at, 2415919104 + near);
+    Say(edit b, at + 4, 4181721088 + near * 32 + value);
+    Say(edit b, at + 8, 3592355840 + value * 32);
+    Say(edit b, at + 12, 3573751839);
+    Drop(Fit(edit b, at, 275, slot));
+    Drop(Fit(edit b, at + 4, 286, slot));
+}
+
+// Donde empieza un ejecutable de Linux: lo mismo que hace `_start` de la biblioteca de C. `begin`: el salto a `__libc_start_main`.
+pub const StartSize: I64 = comptime 48;
+pub fn Start(b: edit List<U8>, at: view I64, main: view I64, begin: view I64) with no_io {
+    // mov x29, 0; mov x30, 0; mov x5, x0; ldr x1, [sp]; add x2, sp, 8; mov x6, sp; adrp x0; add x0; mov x3, 0; mov x4, 0; bl; brk
+    let all = [3531603968 + 29, 3531603968 + 30, 2852127712 + 5, 4181721088 + 992 + 1, 2432696320 + 8192 + 992 + 2, 2432696320 + 992 + 6, 2415919104, 2432696320, 3531603968 + 3, 3531603968 + 4, 2483027968, 3558866976];
+    for i in 0..<all.Len() {
+        Say(edit b, at + i * 4, all[i]);
+    }
+    Drop(Fit(edit b, at + 24, 275, main));
+    Drop(Fit(edit b, at + 28, 277, main));
+    Drop(Fit(edit b, at + 40, 283, begin));
+}

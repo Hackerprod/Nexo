@@ -627,12 +627,12 @@ pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with n
     let blank = Up(dataEnd, 64);
     Poke(edit out, names + 40, data + o.Change, 4);
 
-    let laid = Laid(code, data, blank, text, asked.Ids);
+    let laid = Laid(code, data, blank, text, 8, asked.Ids);
     for i in 0..<asked.At.Len() {
         Poke(edit out, text + i * 8 + 2, table + i * 8 - text - i * 8 - 6, 4);
     }
     for r in o.Asm.Relocs {
-        Poke(edit out, code + r.At, Aimed(o, sites, laid, r, code + r.At)?, 4);
+        Aimed(edit out, o, sites, laid, r, code + r.At)?;
     }
     var later: List<I64> = [];
     for x in o.Fixes {

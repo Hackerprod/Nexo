@@ -1,7 +1,8 @@
-// El enlazador: con lo que escribe `x64.n` y el runtime, que llega como un objeto ELF ya compilado, hace un ejecutable de Linux x86-64. No llama a nadie.
+// El enlazador: con lo que escribe `x64.n` y el runtime, que llega como un objeto ELF ya compilado, hace un ejecutable de Linux, para x86-64 o arm64. No llama a nadie.
 //
 // Sale en tres trozos: lo que solo se lee, el código y los datos. Es independiente de dónde se cargue, y lo que lleva direcciones queda de solo lectura al
 // arrancar, como hacen los enlazadores de siempre. De la biblioteca de C del sistema se importa cada función por su nombre.
+use package.own.arm;
 use package.own.asm.Reloc;
 use package.own.rest.Hot;
 use package.own.x64.{InBlank, InData, Out};
@@ -57,7 +58,29 @@ struct Object {
     named: Map<String, I64>;
 }
 
-const page: I64 = comptime 4096;
+// De cuánto en cuánto van los trozos: en arm64 hay sistemas con páginas de 64 K.
+fn Page(arm: view Bool) -> I64 {
+    return if arm then 65536 else 4096;
+}
+
+// Lo que ocupa un salto a algo de fuera.
+fn Leap(arm: view Bool) -> I64 {
+    return if arm then 16 else 8;
+}
+
+// Lo que hay que apuntar para quien lo carga: una dirección de aquí, una de fuera, y una de fuera en la tabla.
+fn Here(arm: view Bool) -> I64 {
+    return if arm then 1027 else 8;
+}
+
+fn There(arm: view Bool) -> I64 {
+    return if arm then 257 else 1;
+}
+
+fn Slotted(arm: view Bool) -> I64 {
+    return if arm then 1025 else 6;
+}
+
 const writes: I64 = comptime 1;
 const loads: I64 = comptime 2;
 const runs: I64 = comptime 4;
@@ -88,7 +111,7 @@ pub fn NameAt(b: view List<U8>, at: view I64) -> String with no_io {
 }
 
 fn IsElf(b: view List<U8>) -> Bool {
-    return b.Len() > 64 and b[0] == 127 and b[1] == 69 and b[2] == 76 and b[3] == 70 and b[4] == 2 and Get(b, 18, 2) == 62;
+    return b.Len() > 64 and b[0] == 127 and b[1] == 69 and b[2] == 76 and b[3] == 70 and b[4] == 2 and (Get(b, 18, 2) == 62 or Get(b, 18, 2) == 183);
 }
 
 fn Read(b: view List<U8>) -> Option<Object> {
@@ -345,6 +368,9 @@ struct Work {
     tlsSize: I64;
     // Lo nuestro que empieza a cero.
     blank: I64;
+    arm: Bool;
+    // Cuánto hay hasta lo de cada hilo desde donde señala la máquina.
+    ahead: I64;
 }
 
 // Un ejecutable y, si se puede cambiar en marcha, dónde ha quedado cada cosa del runtime.
@@ -405,7 +431,7 @@ extend Work {
     // Una dirección que solo se sabe al cargar.
     fn Later(self: edit, at: view I64, to: view I64) {
         Put(edit self.relas, at, 8);
-        Put(edit self.relas, 8, 8);
+        Put(edit self.relas, Here(self.arm), 8);
         Put(edit self.relas, to, 8);
         Poke(edit self.out, at, to, 8);
     }
@@ -414,7 +440,7 @@ extend Work {
         let s = self.o.symbols[k];
         if s.section == 0 {
             let id = own.GetOr(s.name, -1);
-            return if id >= 0 then Start(self, o, id) else self.jumps + self.ids.GetOr(s.name, 0) * 8;
+            return if id >= 0 then Start(self, o, id) else self.jumps + self.ids.GetOr(s.name, 0) * Leap(self.arm);
         }
         return self.places[s.section] + s.value;
     }
@@ -429,11 +455,18 @@ extend Work {
                 let s = self.o.symbols[r.symbol];
                 let there = self.Address(r.symbol, o, own);
                 let outside = s.section == 0 and not own.Has(s.name);
+                let slot = self.table + (if outside then self.ids.GetOr(s.name, 0) else self.imports.Len() + self.slots.GetOr(r.symbol, 0)) * 8;
+                if self.arm and r.kind != 257 {
+                    let to = if arm.IsSlot(r.kind) then slot else if r.kind == 549 or r.kind == 551 then there + self.ahead else there;
+                    if arm.Fit(edit self.out, at, r.kind, to + r.more) {
+                        continue;
+                    }
+                }
                 match r.kind {
-                    1 => {
+                    1 or 257 => {
                         if outside {
                             Put(edit self.relas, at, 8);
-                            Put(edit self.relas, 1, 4);
+                            Put(edit self.relas, There(self.arm), 4);
                             Put(edit self.relas, self.ids.GetOr(s.name, 0) + 1, 4);
                             Put(edit self.relas, r.more, 8);
                         } else {
@@ -444,11 +477,10 @@ extend Work {
                         Poke(edit self.out, at, there + r.more - at, 4);
                     },
                     9 or 41 or 42 => {
-                        let slot = self.table + (if outside then self.ids.GetOr(s.name, 0) else self.imports.Len() + self.slots.GetOr(r.symbol, 0)) * 8;
                         Poke(edit self.out, at, slot + r.more - at, 4);
                     },
                     23 => {
-                        Poke(edit self.out, at, there + r.more - self.tls - self.tlsSize, 4);
+                        Poke(edit self.out, at, there + r.more + self.ahead, 4);
                     },
                     24 => {
                         Poke(edit self.out, at, there + r.more - at, 8);
@@ -480,7 +512,7 @@ fn Start(w: view Work, o: view Out, id: view I64) -> I64 {
         let s = w.o.symbols[k];
         return w.places[s.section] + s.value;
     }
-    return w.jumps + w.ids.GetOr(o.Names[id], 0) * 8;
+    return w.jumps + w.ids.GetOr(o.Names[id], 0) * Leap(w.arm);
 }
 
 fn IsText(s: view Section) -> Bool {
@@ -519,7 +551,8 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     for _ in object.sections {
         edit places.Push(-1);
     }
-    var w = Work(move object, [], move places, [], [], NewMap(), NewMap(), [], 0, 0, [], 0, 0, 0, 0, 0);
+    var w = Work(move object, [], move places, [], [], NewMap(), NewMap(), [], 0, 0, [], 0, 0, 0, 0, 0, o.Asm.Arm, 0);
+    let page = Page(w.arm);
     var own = NewMap<String, I64>();
     for i in 0..<o.Names.Len() {
         if o.Starts[i] >= 0 {
@@ -574,8 +607,8 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
         let all = w.o.relocs[i];
         for r in all {
             let s = w.o.symbols[r.symbol];
-            let slot = r.kind == 9 or r.kind == 41 or r.kind == 42;
-            if r.kind == 1 {
+            let slot = if w.arm then arm.IsSlot(r.kind) else r.kind == 9 or r.kind == 41 or r.kind == 42;
+            if r.kind == There(w.arm) {
                 later += 1;
             }
             if s.section == 0 {
@@ -700,11 +733,17 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     Pad(edit w.out, page);
     let text = w.out.Len();
     // Donde empieza todo: lo mismo que hace `_start` de la biblioteca de C.
-    edit w.out.Append([49, 237, 73, 137, 209, 94, 72, 137, 226, 72, 131, 228, 240, 80, 84, 69, 49, 192, 49, 201, 72, 141, 61, 0, 0, 0, 0, 255, 21, 0, 0, 0, 0, 244]);
+    if w.arm {
+        for _ in 0..<arm.StartSize {
+            edit w.out.Push(0);
+        }
+    } else {
+        edit w.out.Append([49, 237, 73, 137, 209, 94, 72, 137, 226, 72, 131, 228, 240, 80, 84, 69, 49, 192, 49, 201, 72, 141, 61, 0, 0, 0, 0, 255, 21, 0, 0, 0, 0, 244]);
+    }
     Pad(edit w.out, 8);
     w.jumps = w.out.Len();
     for _ in 0..<outside {
-        edit w.out.Append([255, 37, 0, 0, 0, 0, 102, 144]);
+        Jumper(edit w.out, w.arm);
     }
     Pad(edit w.out, 16);
     w.code = w.out.Len();
@@ -738,6 +777,8 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
         }
     }
     w.tlsSize = Up(tlsSize, tlsAlign);
+    // En x86-64 va justo antes de donde se señala; en arm64, detrás, tras dos palabras del sistema.
+    w.ahead = if w.arm then Up(16, tlsAlign) - w.tls else -w.tls - w.tlsSize;
     Pad(edit w.out, 16);
     w.data = w.out.Len();
     edit w.out.Append(o.Data);
@@ -784,11 +825,10 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     // ---- Las direcciones ----
     for i in 0..<outside {
         Put(edit w.relas, w.table + i * 8, 8);
-        Put(edit w.relas, 6, 4);
+        Put(edit w.relas, Slotted(w.arm), 4);
         Put(edit w.relas, i + 1, 4);
         Put(edit w.relas, 0, 8);
-        let at = w.jumps + i * 8;
-        Poke(edit w.out, at + 2, w.table + i * 8 - at - 6, 4);
+        Jumping(edit w.out, w.jumps + i * Leap(w.arm), w.table + i * 8, w.arm);
     }
     for i in 0..<w.slotted.Len() {
         let there = w.Address(w.slotted[i], o, own);
@@ -799,12 +839,17 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
         edit w.Later(w.data + x.At, there + x.More);
     }
     let main = w.places[w.o.symbols[first].section] + w.o.symbols[first].value;
-    Poke(edit w.out, text + 23, main - text - 27, 4);
-    Poke(edit w.out, text + 29, w.table + start * 8 - text - 33, 4);
+    if w.arm {
+        arm.Start(edit w.out, text, main, w.jumps + start * Leap(true));
+    } else {
+        Poke(edit w.out, text + 23, main - text - 27, 4);
+        Poke(edit w.out, text + 29, w.table + start * 8 - text - 33, 4);
+    }
     for r in o.Asm.Relocs {
         let at = w.code + r.At;
         let there = Start(w, o, r.Symbol) + r.More;
-        Poke(edit w.out, at, if r.Kind == 23 then there - w.tls - w.tlsSize else there - at, 4);
+        let own = r.Kind == 23 or r.Kind == 549 or r.Kind == 551;
+        Aim(edit w.out, at, r.Kind, if own then there + w.ahead else there);
     }
     match edit w.Relocate(o, own) {
         Some(e) => {
@@ -817,7 +862,7 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     }
 
     // ---- La cabecera ----
-    var head = Head(text, heads);
+    var head = Head(text, heads, w.arm);
     // Clase, permisos (1 ejecutar, 2 escribir, 4 leer), de dónde, cuánto en el archivo, cuánto en la memoria, alineación.
     for x in [[6, 4, 64, heads * 56, heads * 56, 8], [3, 4, loader, host.Loader.ByteLen() + 1, host.Loader.ByteLen() + 1, 1], [1, 4, 0, readEnd, readEnd, page], [1, 5, text, textEnd - text, textEnd - text, page], [1, 6, written, dataEnd - written, end - written, page], [2, 6, dynamic, dynamicEnd - dynamic, dynamicEnd - dynamic, 8], [7, 4, w.tls, tlsEnd - w.tls, w.tlsSize, tlsAlign], [1685382481, 6, 0, 0, 0, 16], [1685382482, 4, written, fixedEnd - written, fixedEnd - written, 1]] {
         Segment(edit head, x);
@@ -837,11 +882,36 @@ pub fn Link(o: view Out, runtime: view List<U8>, host: view Host, names: view Bo
     return Ok(Linked(w.out, sites));
 }
 
+// Pone a dónde va una instrucción nuestra: `there`, o desde donde se señala lo de cada hilo.
+fn Aim(b: edit List<U8>, at: view I64, kind: view I64, there: view I64) {
+    if kind > 100 {
+        Drop(arm.Fit(edit b, at, kind, there));
+    } else {
+        Poke(edit b, at, if kind == 23 then there else there - at, 4);
+    }
+}
+
+// El sitio de un salto a lo que haya en la tabla, y el salto cuando se sabe dónde está.
+fn Jumper(b: edit List<U8>, arm: view Bool) {
+    edit b.Append([255, 37, 0, 0, 0, 0, 102, 144]);
+    if arm {
+        Put(edit b, 0, 8);
+    }
+}
+
+fn Jumping(b: edit List<U8>, at: view I64, slot: view I64, onArm: view Bool) {
+    if onArm {
+        arm.Stub(edit b, at, slot);
+    } else {
+        Poke(edit b, at + 2, slot - at - 6, 4);
+    }
+}
+
 // La cabecera de un archivo que empieza en `start`, antes de decir sus trozos.
-fn Head(start: view I64, count: view I64) -> List<U8> {
+fn Head(start: view I64, count: view I64, arm: view Bool) -> List<U8> {
     var head: List<U8> = [127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     Put(edit head, 3, 2);
-    Put(edit head, 62, 2);
+    Put(edit head, if arm then 183 else 62, 2);
     Put(edit head, 1, 4);
     Put(edit head, start, 8);
     Put(edit head, 64, 8);
@@ -941,10 +1011,10 @@ fn SitesOf(w: view Work) -> String {
             continue;
         }
         let at = w.places[s.section] + s.value;
-        edit all.Push(if IsThread(w.o.sections[s.section]) then "{s.name} t {at - w.tls - w.tlsSize}" else "{s.name} f {at - from}");
+        edit all.Push(if IsThread(w.o.sections[s.section]) then "{s.name} t {at + w.ahead}" else "{s.name} f {at - from}");
     }
     for i in 0..<w.imports.Len() {
-        edit all.Push("{w.imports[i]} f {w.jumps + i * 8 - from}");
+        edit all.Push("{w.imports[i]} f {w.jumps + i * Leap(w.arm) - from}");
     }
     edit all.Sort();
     return text.Join(all, "\n");
@@ -991,6 +1061,7 @@ pub const Begins: String = comptime "nx_hot_begin";
 // dónde se ha cargado el ejecutable solo se sabe entonces.
 pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with no_io {
     var out: List<U8> = [];
+    let page = Page(o.Asm.Arm);
     let outer = Asked(o, sites)?;
     let asked = outer.At;
 
@@ -1024,7 +1095,7 @@ pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with n
     Pad(edit out, page);
     let text = out.Len();
     for _ in asked {
-        edit out.Append([255, 37, 0, 0, 0, 0, 102, 144]);
+        Jumper(edit out, o.Asm.Arm);
     }
     Pad(edit out, 16);
     let code = out.Len();
@@ -1049,22 +1120,22 @@ pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with n
     let blank = Up(dataEnd, 64);
 
     // ---- Las direcciones ----
-    let laid = Laid(code, data, blank, text, outer.Ids);
+    let laid = Laid(code, data, blank, text, Leap(o.Asm.Arm), outer.Ids);
     for i in 0..<asked.Len() {
-        Poke(edit out, text + i * 8 + 2, table + i * 8 - text - i * 8 - 6, 4);
+        Jumping(edit out, text + i * laid.Leap, table + i * 8, o.Asm.Arm);
     }
     for r in o.Asm.Relocs {
-        Poke(edit out, code + r.At, Aimed(o, sites, laid, r, code + r.At)?, 4);
+        Aimed(edit out, o, sites, laid, r, code + r.At)?;
     }
     var all: List<U8> = [];
     for x in o.Fixes {
         Put(edit all, data + x.At, 8);
-        Put(edit all, 8, 8);
+        Put(edit all, Here(o.Asm.Arm), 8);
         Put(edit all, laid.Of(o, x.Symbol) + x.More, 8);
     }
     // En lo que mira quien lo carga: dónde está la tabla, y cuántas hay.
     Put(edit all, data + o.Change + 8, 8);
-    Put(edit all, 8, 8);
+    Put(edit all, Here(o.Asm.Arm), 8);
     Put(edit all, table, 8);
     Poke(edit out, data + o.Change + 16, asked.Len(), 8);
     for i in 0..<all.Len() {
@@ -1077,7 +1148,7 @@ pub fn Change(o: view Out, sites: view Sites) -> Result<List<U8>, String> with n
     Poke(edit out, symbols + 40, 40, 8);
 
     // ---- La cabecera ----
-    var head = Head(0, heads);
+    var head = Head(0, heads, o.Asm.Arm);
     for x in [[1, 4, 0, readEnd, readEnd, page], [1, 5, text, textEnd - text, textEnd - text, page], [1, 6, data, dataEnd - data, blank + o.Blank - data, page], [2, 6, dynamic, dataEnd - dynamic, dataEnd - dynamic, 8], [1685382481, 6, 0, 0, 0, 16]] {
         Segment(edit head, x);
     }
@@ -1115,16 +1186,18 @@ pub fn Asked(o: view Out, sites: view Sites) -> Result<Outers, String> with no_i
     return Ok(move out);
 }
 
-// Lo que va en un hueco del código de un cambio, que está en `at`.
-pub fn Aimed(o: view Out, sites: view Sites, laid: view Laid, r: view Reloc, at: view I64) -> Result<I64, String> with no_io {
-    if r.Kind != 23 {
-        return Ok(laid.Of(o, r.Symbol) + r.More - at);
+// Completa una instrucción de un cambio, que está en `at`.
+pub fn Aimed(b: edit List<U8>, o: view Out, sites: view Sites, laid: view Laid, r: view Reloc, at: view I64) -> Result<(), String> with no_io {
+    if r.Kind != 23 and r.Kind != 549 and r.Kind != 551 {
+        Aim(edit b, at, r.Kind, laid.Of(o, r.Symbol) + r.More);
+        return Ok(());
     }
     let name = o.Names[r.Symbol];
     if not sites.threads.Has(name) {
         return Err("ahora usa `{name}`, que este ejecutable no lleva");
     }
-    return Ok(sites.threads.GetOr(name, 0) + r.More);
+    Aim(edit b, at, r.Kind, sites.threads.GetOr(name, 0) + r.More);
+    return Ok(());
 }
 
 // Dónde ha quedado cada trozo de un cambio.
@@ -1133,12 +1206,14 @@ pub struct Laid {
     pub Data: I64;
     pub Blank: I64;
     pub Jumps: I64;
+    // Lo que ocupa cada salto.
+    pub Leap: I64;
     pub Ids: Map<I64, I64>;
 }
 
 extend Laid {
     pub fn Of(self: view, o: view Out, id: view I64) -> I64 with no_io {
         let at = o.Starts[id];
-        return if at >= InBlank then self.Blank + at - InBlank else if at >= InData then self.Data + at - InData else if at >= 0 then self.Code + at else self.Jumps + self.Ids.GetOr(id, 0) * 8;
+        return if at >= InBlank then self.Blank + at - InBlank else if at >= InData then self.Data + at - InData else if at >= 0 then self.Code + at else self.Jumps + self.Ids.GetOr(id, 0) * self.Leap;
     }
 }

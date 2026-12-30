@@ -520,7 +520,7 @@ optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
   `sysv_abi`), así que hace falta clang para compilarlo; con otro compilador, `nexo` se construye sin él y va por C. Solo cambian tres cosas: lo de cada
   hilo se busca por `gs:[0x58]`, con el índice 0, que es siempre el del ejecutable; un marco de una página o más se baja tocando cada página; y las
   funciones de la biblioteca de C pasan por una del runtime (`nxo_…`), porque tienen el otro convenio. De qué DLL es cada función se lee de las del
-  sistema (`toolchain.System`), y se guarda. Se puede probar desde Linux con Wine: `nexo interno windows PROGRAMA RUNTIMES SYSTEM32 SALIDA`.
+  sistema (`toolchain.System`), y se guarda. Se puede probar desde Linux con Wine: `nexo interno otro windows PROGRAMA RUNTIMES SALIDA SYSTEM32`.
 - **Las funciones de cada tipo** (`glue.n`) se escriben solo si alguien las pide, y una vez.
 - **Un entero en un registro está siempre extendido** a 64 bits según su signo, y `rax`, `rcx`, `rdx`, `xmm0` y `xmm1` son de paso.
 - **Lo prueban** el contrato entero, los programas al azar y la IR al azar, que comparan `nexo run`, C y propio; y `pruebas/generaciones.n`, que `nexo`

@@ -252,7 +252,7 @@ const unit: I64 = comptime 400000;
 // ¿Hay generador propio para esta máquina? En Windows hace falta además que `nexo` lleve dentro el runtime, o un clang que lo compile: otros compiladores
 // no saben llamar a las funciones como él.
 pub fn OwnHere(o: view Options) -> Bool with unrestricted {
-    return raw.Host() == 0 or raw.Host() == 2 and (HasReady() or Clang(o).IsSome());
+    return raw.Host() % 10 == 0 or raw.Host() == 2 and (HasReady() or Clang(o).IsSome());
 }
 
 // ¿Lo escribe entero el generador propio (`own/`), sin compilador de C? Sin optimizar, si no se ha pedido nada que sea de ese compilador.
@@ -518,6 +518,10 @@ fn Made(kind: view I64, o: view Options) -> Result<Bytes, String> {
     let code = package.own.rest.Source(kind);
     var flags = ["-std=gnu11", "-O2", "-ffunction-sections", "-fdata-sections", "-fno-common", "-fno-strict-aliasing", "-ffp-contract=off", "-w"];
     edit flags.Append(if Windows() then ["-D_UCRT", "-D__USE_MINGW_ANSI_STDIO=0"] else ["-fPIC", "-ftls-model=local-exec", "-fno-asynchronous-unwind-tables"]);
+    if Linux() and Arm() {
+        // Si no, las cuentas entre hilos llaman a una biblioteca del compilador, que aquí no se enlaza.
+        edit flags.Push("-mno-outline-atomics");
+    }
     let store = cache.Open();
     let key = sha.Of("{Version} {c.program} {text.Join(flags, " ")}\n{code}".ToBytes());
     let had = store.Get(key);
