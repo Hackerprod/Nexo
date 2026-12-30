@@ -69,6 +69,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Verdicts(p);
         edit w.Elements(p);
         edit w.Steps(p, rows);
+        edit w.Thin(p, rows);
         edit w.Lean(p);
         edit w.Merge(p);
         edit w.Chill(p);
@@ -4408,6 +4409,101 @@ extend Work {
             }
         }
         return false;
+    }
+
+    // De una vista cuyos elementos ya se sabe que existen solo hace falta dónde empieza: cuántos son se pregunta una vez, y no ocupa un registro.
+    fn Thin(self: edit, p: view Program, rows: view List<I64>) {
+        edit self.Look(p);
+        let n = self.locals.Len();
+        var made = core.FillList(-1, n);
+        var uses = core.FillList(0, n);
+        for l in 0..<n {
+            let t = self.locals[l];
+            if t.IsRef or t.Type >= rows.Len() or rows[t.Type] < 0 {
+                made[l] = -2;
+            } else if l < self.params {
+                made[l] = self.code.Len();
+            }
+        }
+        var places: List<Use> = [];
+        for i in 0..<self.code.Len() {
+            if not self.live[i] {
+                continue;
+            }
+            let x = self.code[i];
+            let d = x.Dst();
+            if d >= 0 {
+                made[d] = if made[d] == -1 then i else -2;
+            }
+            let easy = match x {
+                Inst.Len(_, q) => {
+                    value: if q.Proj.IsEmpty() then q.Base else -1;
+                },
+                _ => {
+                    value: match steps.PlaceIn(x) {
+                        Some(q) => {
+                            value: if q.Proj.IsEmpty() then -1 else (match q.Proj[0] {
+                                Proj.At(_) or Proj.Past(_, _) => {
+                                    value: q.Base;
+                                },
+                                _ => {
+                                    value: -1;
+                                }
+                            });
+                        },
+                        None => {
+                            value: -1;
+                        }
+                    };
+                }
+            };
+            x.Every(edit places);
+            for u in places {
+                let l = u.At.Base;
+                if l != easy {
+                    made[l] = -2;
+                } else if not u.At.Proj.IsEmpty() {
+                    uses[l] += 1;
+                }
+            }
+        }
+        var first: List<Inst> = [];
+        var extra: List<Extra> = [];
+        var into = core.FillList(-1, n);
+        for l in 0..<n {
+            if made[l] < 0 or uses[l] == 0 {
+                continue;
+            }
+            edit self.locals.Push(Local(rows[self.locals[l].Type], true, None));
+            into[l] = self.locals.Len() - 1;
+            let x = Inst.Ref(into[l], Place(l, [Proj.At(steps.Whole(0))]));
+            if made[l] == self.code.Len() {
+                edit first.Push(x);
+            } else {
+                edit extra.Push(Extra(made[l] + 1, [x]));
+            }
+        }
+        if first.IsEmpty() and extra.IsEmpty() {
+            return;
+        }
+        for i in 0..<self.code.Len() {
+            match steps.PlaceIn(self.code[i]) {
+                Some(q) => {
+                    if into[q.Base] >= 0 {
+                        self.code[i] = steps.With(self.code[i], Place(into[q.Base], q.Proj));
+                    }
+                },
+                None => {}
+            }
+        }
+        edit self.Advance(extra);
+        if not first.IsEmpty() {
+            edit self.gone.Clear();
+            for _ in 0..<self.code.Len() {
+                edit self.gone.Push(false);
+            }
+            edit self.Insert([Extra(0, move first)], -1);
+        }
     }
 
     // Las direcciones que solo cambian con el contador de un bucle (`steps.n`).

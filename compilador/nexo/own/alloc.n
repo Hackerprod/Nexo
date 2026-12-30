@@ -480,7 +480,7 @@ fn Sites(f: view Func, often: view List<I64>, kinds: view List<I64>) -> List<Lis
 // Un registro para `l` en los bucles donde salga a cuenta.
 fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, hard: view List<I64>, soft: view List<I64>, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) {
     let all = sites[l];
-    if all.Len() < 2 {
+    if all.IsEmpty() {
         return;
     }
     let first = all[0].at;
