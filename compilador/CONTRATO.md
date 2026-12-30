@@ -156,8 +156,7 @@ anteriores, pero no se han probado:
 | Windows x86-64 | Windows Server 2022, versión 10.0.20348 | clang 20, con las bibliotecas de Visual Studio 2022 | El del sistema |
 | macOS arm64 | macOS 15 | El clang de Xcode | OpenSSL 3, de Homebrew |
 
-- Con clang 14 los programas hacen lo mismo, y el de `listas` de `medidas/velocidad.md` va algo más lento que el tope: la velocidad se vigila con los compiladores
-  de arriba.
+- Con clang 14, el programa `listas` de `medidas/velocidad.md` roza el tope y lo pasó una vez de dos: la velocidad se vigila con los compiladores de arriba.
 - Los ejecutables no usan ninguna instrucción que no tenga cualquier procesador x86-64 o ARMv8 de 64 bits, salvo si se pide con `--cpu`.
 - Uno de Linux necesita la glibc del equipo en que se construyó, o una posterior.
 - Los módulos de Python necesitan CPython 3.11 o posterior. En Ubuntu 22.04, que trae el 3.10, no se han probado.
