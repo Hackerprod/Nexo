@@ -16,4 +16,5 @@ mod lanes;
 mod merge;
 mod paths;
 mod quick;
+mod ranges;
 pub mod pe;

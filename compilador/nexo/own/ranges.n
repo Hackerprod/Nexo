@@ -1,0 +1,843 @@
+// Entre qué dos números está cada local en cada sitio, contando con lo que se ha preguntado por el camino. Con eso se sabe qué cuentas no se
+// pueden salir, qué preguntas ya están contestadas y qué índices no son negativos.
+use package.ir;
+use package.ir.{At, Bin, Inst, IntKind, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.hot;
+use package.own.opt;
+use package.own.quick.Facts;
+use std.core;
+use std.math;
+
+// Con más trabajo que este no se mira.
+const most: I64 = comptime 2000000;
+// Nada tiene más elementos: no hay direcciones para tantos.
+const memory: I64 = comptime 72057594037927936;
+const least: I64 = comptime -9223372036854775808;
+const top: I64 = comptime 9223372036854775807;
+
+// Del menor al mayor. En los de 64 bits sin signo, `top` quiere decir que no se sabe hasta dónde.
+@derive(PartialEq)
+struct Reach {
+    low: I64;
+    high: I64;
+}
+
+pub struct Ranged {
+    pub Code: List<Inst>;
+    pub Fair: List<Bool>;
+}
+
+struct Block {
+    from: I64;
+    to: I64;
+    // Los números que hacen falta al entrar, y entre qué está cada uno.
+    who: List<I64>;
+    what: List<Reach>;
+    seen: I64;
+}
+
+struct Walk {
+    locals: List<Local>;
+    kinds: List<Option<IntKind>>;
+    now: List<Reach>;
+}
+
+fn KindOf(p: view Program, t: view I64) -> Option<IntKind> {
+    return match p.Types[t] {
+        TyDef.Int(k) => {
+            value: Some(k);
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// Los de un tipo.
+fn Full(k: view IntKind) -> Reach {
+    if k.Bits() == 64 {
+        return Reach(if k.Signed() then least else 0, top);
+    }
+    let two = I64(U64(1).ShiftLeft(if k.Signed() then k.Bits() - 1 else k.Bits()));
+    return Reach(if k.Signed() then -two else 0, two - 1);
+}
+
+fn IsBig(k: view IntKind) -> Bool {
+    return k == IntKind.U64;
+}
+
+// ¿No se sabe hasta dónde llega?
+fn Open(k: view IntKind, r: view Reach) -> Bool {
+    return IsBig(k) and r.high == top;
+}
+
+fn Exact(n: view Num) -> Option<I64> {
+    return if n.Abs >= 4611686018427387904 then None else Some(if n.Neg then -I64(n.Abs) else I64(n.Abs));
+}
+
+fn Lower(a: view I64, b: view I64) -> I64 {
+    return if a < b then a else b;
+}
+
+fn Upper(a: view I64, b: view I64) -> I64 {
+    return if a > b then a else b;
+}
+
+// Lo que tienen en común. Puede quedar vacío.
+fn Both(a: view Reach, b: view Reach) -> Reach {
+    return Reach(Upper(a.low, b.low), Lower(a.high, b.high));
+}
+
+fn Fits(r: view Reach, k: view IntKind) -> Bool {
+    let f = Full(k);
+    return r.low >= f.low and r.high <= f.high;
+}
+
+// Una cuenta con los extremos; nada si no cabe.
+fn Sum(op: view Bin, a: view I64, b: view I64) -> Option<I64> {
+    let out = match op {
+        Bin.Add => {
+            value: a.TryAdd(b);
+        },
+        Bin.Sub => {
+            value: a.TrySub(b);
+        },
+        _ => {
+            value: a.TryMul(b);
+        }
+    };
+    return match out {
+        Ok(n) => {
+            value: Some(n);
+        },
+        Err(_) => {
+            value: None;
+        }
+    };
+}
+
+// El resultado de sumar, restar o multiplicar, si seguro que cabe.
+fn Counted(op: view Bin, k: view IntKind, a: view Reach, b: view Reach) -> Option<Reach> {
+    if Open(k, a) or Open(k, b) {
+        return None;
+    }
+    var out = Reach(0, 0);
+    match op {
+        Bin.Add => {
+            out = Reach(Sum(op, a.low, b.low)?, Sum(op, a.high, b.high)?);
+        },
+        Bin.Sub => {
+            out = Reach(Sum(op, a.low, b.high)?, Sum(op, a.high, b.low)?);
+        },
+        _ => {
+            let one = Sum(op, a.low, b.low)?;
+            let two = Sum(op, a.low, b.high)?;
+            let three = Sum(op, a.high, b.low)?;
+            let four = Sum(op, a.high, b.high)?;
+            out = Reach(Lower(Lower(one, two), Lower(three, four)), Upper(Upper(one, two), Upper(three, four)));
+        }
+    }
+    // Un `top` de verdad no se distingue de no saberlo.
+    if IsBig(k) and out.high == top {
+        return None;
+    }
+    return if Fits(out, k) then Some(out) else None;
+}
+
+// La misma, y si se sale se para: de lo que sigue se sabe que cabía.
+fn Clamped(op: view Bin, k: view IntKind, a: view Reach, b: view Reach) -> Reach {
+    let f = Full(k);
+    return match op {
+        Bin.Add => {
+            let low = a.low.TryAdd(b.low).Or(if a.low < 0 then least else top);
+            let high = if Open(k, a) or Open(k, b) then top else a.high.TryAdd(b.high).Or(if a.high < 0 then least else top);
+            value: Both(Reach(low, high), f);
+        },
+        Bin.Sub => {
+            let low = if Open(k, b) then f.low else a.low.TrySub(b.high).Or(if a.low < 0 then least else top);
+            let high = if Open(k, a) then top else a.high.TrySub(b.low).Or(if a.high < 0 then least else top);
+            value: Both(Reach(low, high), f);
+        },
+        _ => {
+            value: if a.low >= 0 and b.low >= 0 then Reach(0, f.high) else f;
+        }
+    };
+}
+
+// Todos los unos hasta donde llega.
+fn Ones(n: view I64) -> I64 {
+    var out = 1;
+    while out < n and out < top {
+        out = if out >= top / 2 then top else out * 2 + 1;
+    }
+    return out;
+}
+
+// Uno que no es negativo, corrido a la derecha.
+fn Halved(n: view I64, by: view I64) -> I64 {
+    return I64(U64(n).ShiftRight(by));
+}
+
+fn Swept(op: view Bin, k: view IntKind, a: view Reach, b: view Reach) -> Reach {
+    let f = Full(k);
+    let same = b.low == b.high;
+    return match op {
+        Bin.And => {
+            value: if a.low >= 0 and b.low >= 0 then Reach(0, Lower(a.high, b.high)) else if a.low >= 0 then Reach(0, a.high) else if b.low >= 0 then Reach(0, b.high) else f;
+        },
+        Bin.Or or Bin.Xor => {
+            value: if a.low >= 0 and b.low >= 0 and not Open(k, a) and not Open(k, b) then Reach(0, Lower(Ones(Upper(a.high, b.high)), f.high)) else f;
+        },
+        Bin.Shl => {
+            if same and b.low >= 0 and b.low < 62 and a.low >= 0 and not Open(k, a) and a.high <= Halved(f.high, b.low) {
+                return Reach(I64(U64(a.low).ShiftLeft(b.low)), I64(U64(a.high).ShiftLeft(b.low)));
+            }
+            value: f;
+        },
+        Bin.Shr => {
+            if a.low < 0 {
+                return f;
+            }
+            if same and b.low > 0 and b.low < 64 {
+                let high = if Open(k, a) then I64(U64(0).BitNot().ShiftRight(b.low)) else Halved(a.high, b.low);
+                return Reach(Halved(a.low, b.low), high);
+            }
+            value: Reach(0, a.high);
+        },
+        Bin.Div => {
+            if same and b.low > 0 {
+                let high = if Open(k, a) then (if b.low >= 2 then top / (b.low / 2) else top) else a.high / b.low;
+                return Reach(a.low / b.low, high);
+            }
+            value: if a.low >= 0 and b.low >= 0 then Reach(0, a.high) else f;
+        },
+        Bin.Rem => {
+            if b.low >= 0 and b.high > 0 and not Open(k, b) {
+                return Reach(if a.low >= 0 then 0 else 1 - b.high, if Open(k, a) then b.high - 1 else Lower(Upper(a.high, 0), b.high - 1));
+            }
+            value: if a.low >= 0 then Reach(0, a.high) else f;
+        },
+        _ => {
+            value: f;
+        }
+    };
+}
+
+// El siguiente escalón, para no subir de uno en uno.
+fn Down(n: view I64) -> I64 {
+    for k in [0, -1, -128, -32768, -2147483648, -memory] {
+        if n >= k {
+            return k;
+        }
+    }
+    return least;
+}
+
+fn Up(n: view I64) -> I64 {
+    for k in [0, 1, 255, 65535, 2147483647, 4294967295, memory] {
+        if n <= k {
+            return k;
+        }
+    }
+    return top;
+}
+
+extend Walk {
+    fn Of(self: view, o: view Opnd, k: view IntKind) -> Reach {
+        return match o {
+            Opnd.Local(l) => {
+                value: if self.kinds[l].IsSome() then self.now[l] else Full(k);
+            },
+            Opnd.Const(Value.Int(n)) => {
+                value: match Exact(n) {
+                    Some(x) => {
+                        value: Reach(x, x);
+                    },
+                    None => {
+                        value: Full(k);
+                    }
+                };
+            },
+            _ => {
+                value: Full(k);
+            }
+        };
+    }
+    // Lo que se aprende de haber mirado con ese índice.
+    fn Looked(self: edit, p: view Program, q: view Place) {
+        for j in 0..<q.Proj.Len() {
+            match q.Proj[j] {
+                Proj.Index(Opnd.Local(l)) or Proj.At(Opnd.Local(l)) => {
+                    if self.kinds[l].IsSome() {
+                        let many = ManyAt(p, self.locals, Place(q.Base, q.Proj[0..<j].ToList()));
+                        let r = Both(self.now[l], Reach(0, if many == top then top else many - 1));
+                        if r.low <= r.high {
+                            self.now[l] = r;
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+    // Lo que pasa con los números al hacer `x`.
+    fn Do(self: edit, p: view Program, x: view Inst) {
+        match x {
+            Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Ref(_, q) => {
+                edit self.Looked(p, q);
+            },
+            _ => {}
+        }
+        let d = x.Dst();
+        if d < 0 {
+            return;
+        }
+        let k = match self.kinds[d] {
+            Some(k) => {
+                value: k;
+            },
+            None => {
+                return;
+            }
+        };
+        let f = Full(k);
+        let new = match x {
+            Inst.Const(_, v) => {
+                value: self.Of(Opnd.Const(v), k);
+            },
+            Inst.Store(_, o) => {
+                value: self.Of(o, k);
+            },
+            Inst.Copy(_, q) => {
+                value: if q.Proj.IsEmpty() and not self.locals[q.Base].IsRef then self.Of(Opnd.Local(q.Base), k) else f;
+            },
+            Inst.Len(_, q) => {
+                value: Reach(0, ManyAt(p, self.locals, q));
+            },
+            Inst.Raw(_, RawOp.Letter, _, _) => {
+                value: Reach(-1, 255);
+            },
+            Inst.Tag(_, _) => {
+                value: Reach(0, 2147483647);
+            },
+            Inst.Cast(_, o, t) => {
+                value: match KindOf(p, t) {
+                    Some(from) => {
+                        let r = self.Of(o, from);
+                        // De uno que no se sabe hasta dónde llega, lo que quepa.
+                        value: if Open(from, r) then Reach(Upper(r.low, f.low), f.high) else Both(r, f);
+                    },
+                    None => {
+                        value: f;
+                    }
+                };
+            },
+            Inst.Trunc(_, o, t) => {
+                value: match KindOf(p, t) {
+                    Some(from) => {
+                        let r = self.Of(o, from);
+                        value: if Fits(r, k) and not Open(from, r) then r else f;
+                    },
+                    None => {
+                        value: if p.Types[t] == TyDef.Bool then Reach(0, 1) else f;
+                    }
+                };
+            },
+            Inst.Bin(_, op, a, b, t) => {
+                value: match KindOf(p, t) {
+                    Some(of) => {
+                        let u = self.Of(a, of);
+                        let v = self.Of(b, of);
+                        value: match op {
+                            Bin.Add or Bin.Sub or Bin.Mul => {
+                                value: Counted(op, of, u, v).Or(Clamped(op, of, u, v));
+                            },
+                            Bin.WrapAdd => {
+                                value: Counted(Bin.Add, of, u, v).Or(f);
+                            },
+                            Bin.WrapSub => {
+                                value: Counted(Bin.Sub, of, u, v).Or(f);
+                            },
+                            Bin.WrapMul => {
+                                value: Counted(Bin.Mul, of, u, v).Or(f);
+                            },
+                            _ => {
+                                value: Swept(op, of, u, v);
+                            }
+                        };
+                    },
+                    None => {
+                        value: f;
+                    }
+                };
+            },
+            _ => {
+                value: f;
+            }
+        };
+        self.now[d] = if new.low <= new.high then new else f;
+    }
+    // Lo mismo dicho con menos: lo que no se puede salir no lo mira, y lo que ya se sabe se escribe.
+    fn Said(self: view, p: view Program, x: view Inst) -> Inst {
+        return match x {
+            Inst.Bin(d, op, a, b, t) => {
+                let of = match KindOf(p, t) {
+                    Some(k) => {
+                        value: k;
+                    },
+                    None => {
+                        return x;
+                    }
+                };
+                let u = self.Of(a, of);
+                let v = self.Of(b, of);
+                value: match op {
+                    Bin.Add => {
+                        value: if Counted(op, of, u, v).IsSome() then Inst.Bin(d, Bin.WrapAdd, a, b, t) else x;
+                    },
+                    Bin.Sub => {
+                        value: if Counted(op, of, u, v).IsSome() then Inst.Bin(d, Bin.WrapSub, a, b, t) else x;
+                    },
+                    Bin.Mul => {
+                        value: if Counted(op, of, u, v).IsSome() then Inst.Bin(d, Bin.WrapMul, a, b, t) else x;
+                    },
+                    Bin.OverAdd => {
+                        value: if Counted(Bin.Add, of, u, v).IsSome() then Inst.Const(d, Value.Bool(false)) else x;
+                    },
+                    Bin.OverSub => {
+                        value: if Counted(Bin.Sub, of, u, v).IsSome() then Inst.Const(d, Value.Bool(false)) else x;
+                    },
+                    Bin.OverMul => {
+                        value: if Counted(Bin.Mul, of, u, v).IsSome() then Inst.Const(d, Value.Bool(false)) else x;
+                    },
+                    _ => {
+                        value: match Answer(op, of, u, v) {
+                            Some(yes) => {
+                                value: Inst.Const(d, Value.Bool(yes));
+                            },
+                            None => {
+                                value: x;
+                            }
+                        };
+                    }
+                };
+            },
+            Inst.Cast(d, Opnd.Local(o), t) => {
+                match KindOf(p, t) {
+                    Some(from) => {
+                        match self.kinds[d] {
+                            Some(k) => {
+                                let r = self.Of(Opnd.Local(o), from);
+                                if self.kinds[o].IsSome() and Fits(r, k) and not Open(from, r) {
+                                    return Inst.Trunc(d, Opnd.Local(o), t);
+                                }
+                            },
+                            None => {}
+                        }
+                    },
+                    None => {}
+                }
+                value: x;
+            },
+            Inst.Copy(d, q) => {
+                value: Inst.Copy(d, self.Free(p, q));
+            },
+            Inst.Store(q, o) => {
+                value: Inst.Store(self.Free(p, q), o);
+            },
+            _ => {
+                value: x;
+            }
+        };
+    }
+    // Sin mirar los índices que siempre caen dentro de un `Array`.
+    fn Free(self: view, p: view Program, q: view Place) -> Place {
+        var out = q;
+        for j in 0..<q.Proj.Len() {
+            match q.Proj[j] {
+                Proj.Index(Opnd.Local(l)) => {
+                    if self.kinds[l].IsSome() {
+                        let size = SizeAt(p, self.locals, Place(q.Base, q.Proj[0..<j].ToList()));
+                        if self.now[l].low >= 0 and self.now[l].high < size {
+                            out.Proj[j] = Proj.At(Opnd.Local(l));
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        return out;
+    }
+    // ¿Mira primero un elemento, con un índice que no es negativo?
+    fn Fair(self: view, x: view Inst) -> Bool {
+        return match x {
+            Inst.Copy(_, q) or Inst.Store(q, _) => {
+                if q.Proj.IsEmpty() {
+                    return false;
+                }
+                value: match q.Proj[0] {
+                    Proj.Index(Opnd.Local(l)) => {
+                        value: self.kinds[l].IsSome() and self.now[l].low >= 0;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    // Lo que se sabe de los dos después de contestar. ¿Puede pasar?
+    fn Learn(self: edit, op: view Bin, k: view IntKind, a: view Opnd, b: view Opnd, yes: view Bool) -> Bool {
+        let u = self.Of(a, k);
+        let v = self.Of(b, k);
+        // Uno menos y uno más, sin salirse, y sin inventar un final a quien no lo tiene.
+        let under = if Open(k, v) or v.high == least then v.high else v.high - 1;
+        let above = if u.low == top then top else u.low + 1;
+        let under2 = if Open(k, u) or u.high == least then u.high else u.high - 1;
+        let above2 = if v.low == top then top else v.low + 1;
+        var x = u;
+        var y = v;
+        match op {
+            Bin.Lt or Bin.Ge => {
+                if yes == (op == Bin.Lt) {
+                    x = Reach(u.low, Lower(u.high, under));
+                    y = Reach(Upper(v.low, above), v.high);
+                } else {
+                    x = Reach(Upper(u.low, v.low), u.high);
+                    y = Reach(v.low, Lower(v.high, u.high));
+                }
+            },
+            Bin.Gt or Bin.Le => {
+                if yes == (op == Bin.Gt) {
+                    x = Reach(Upper(u.low, above2), u.high);
+                    y = Reach(v.low, Lower(v.high, under2));
+                } else {
+                    x = Reach(u.low, Lower(u.high, v.high));
+                    y = Reach(Upper(v.low, u.low), v.high);
+                }
+            },
+            Bin.Eq or Bin.Ne => {
+                if yes == (op == Bin.Eq) {
+                    x = Both(u, v);
+                    y = x;
+                } else if v.low == v.high {
+                    if u.low == v.low and u.low < top {
+                        x = Reach(u.low + 1, u.high);
+                    } else if u.high == v.low and not Open(k, u) and u.high > least {
+                        x = Reach(u.low, u.high - 1);
+                    }
+                }
+            },
+            _ => {
+                return true;
+            }
+        }
+        if x.low > x.high or y.low > y.high {
+            return false;
+        }
+        for side in [true, false] {
+            match (if side then a else b) {
+                Opnd.Local(l) => {
+                    if self.kinds[l].IsSome() {
+                        self.now[l] = if side then x else y;
+                    }
+                },
+                _ => {}
+            }
+        }
+        return true;
+    }
+}
+
+// Lo que contesta siempre.
+fn Answer(op: view Bin, k: view IntKind, a: view Reach, b: view Reach) -> Option<Bool> {
+    let less = if Open(k, a) then false else a.high < b.low;
+    let up = if Open(k, a) then false else a.high <= b.low;
+    let more = if Open(k, b) then false else a.low > b.high;
+    let down = if Open(k, b) then false else a.low >= b.high;
+    return match op {
+        Bin.Lt => {
+            value: if less then Some(true) else if down then Some(false) else None;
+        },
+        Bin.Ge => {
+            value: if less then Some(false) else if down then Some(true) else None;
+        },
+        Bin.Gt => {
+            value: if more then Some(true) else if up then Some(false) else None;
+        },
+        Bin.Le => {
+            value: if more then Some(false) else if up then Some(true) else None;
+        },
+        Bin.Eq => {
+            value: if less or more then Some(false) else if a == b and a.low == a.high and not Open(k, a) then Some(true) else None;
+        },
+        Bin.Ne => {
+            value: if less or more then Some(true) else if a == b and a.low == a.high and not Open(k, a) then Some(false) else None;
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// Cuántos sitios tiene, si es un `Array`; si no, -1.
+fn SizeAt(p: view Program, locals: view List<Local>, q: view Place) -> I64 {
+    let t = opt.TypeAt(p, locals, q);
+    return if t < 0 then -1 else (match p.Types[t] {
+        TyDef.Array(_, n) => {
+            value: if n < 4611686018427387904 then I64(n) else -1;
+        },
+        _ => {
+            value: -1;
+        }
+    });
+}
+
+// Cuántos elementos puede tener como mucho.
+fn ManyAt(p: view Program, locals: view List<Local>, q: view Place) -> I64 {
+    let t = opt.TypeAt(p, locals, q);
+    return if t < 0 then top else (match p.Types[t] {
+        TyDef.String => {
+            value: memory;
+        },
+        TyDef.List(e) or TyDef.Slice(e) => {
+            // De los que no ocupan nada puede haber los que sean.
+            value: if (p.Layout(e)).Size > 0 then memory else top;
+        },
+        TyDef.Array(_, n) => {
+            value: if n > 0 and n < 4611686018427387904 then I64(n) else top;
+        },
+        _ => {
+            value: top;
+        }
+    });
+}
+
+// La pregunta de la que sale el salto con que acaba un trozo, si nadie cambia después lo que compara.
+fn Asked(code: view List<Inst>, b: view Block) -> Option<Inst> {
+    let c = match code[b.to] {
+        Inst.Br(Opnd.Local(c), _, _) => {
+            value: c;
+        },
+        _ => {
+            return None;
+        }
+    };
+    var i = b.to - 1;
+    var hit: List<I64> = [];
+    while i >= b.from {
+        let d = code[i].Dst();
+        if d == c {
+            match code[i] {
+                Inst.Bin(_, _, x, y, _) => {
+                    for o in [x, y] {
+                        match o {
+                            Opnd.Local(l) => {
+                                if hit.Contains(l) or l == c {
+                                    return None;
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                    return Some(code[i]);
+                },
+                _ => {
+                    return None;
+                }
+            }
+        }
+        if d >= 0 {
+            edit hit.Push(d);
+        }
+        i -= 1;
+    }
+    return None;
+}
+
+pub fn Ranges(p: view Program, code: view List<Inst>, locals: view List<Local>, params: view I64, facts: view Facts) -> Option<Ranged> with no_io {
+    let n = locals.Len();
+    var kinds: List<Option<IntKind>> = [];
+    for l in 0..<n {
+        edit kinds.Push(if facts.Plain[l] then KindOf(p, locals[l].Type) else None);
+    }
+    // Los trozos, con los números que hacen falta al entrar en cada uno.
+    var blocks: List<Block> = [];
+    var work = code.Len();
+    for i in 0..<code.Len() {
+        if facts.Of[i] == blocks.Len() {
+            var who: List<I64> = [];
+            let needs = facts.Needs[facts.Of[i]];
+            for w in 0..<needs.Len() {
+                var bits = needs[w];
+                var l = w * 64;
+                while bits != 0 {
+                    if bits.BitAnd(1) == 1 and kinds[l].IsSome() {
+                        edit who.Push(l);
+                    }
+                    bits = bits.ShiftRight(1);
+                    l += 1;
+                }
+            }
+            work += who.Len();
+            edit blocks.Push(Block(i, i, move who, [], 0));
+        }
+        blocks[blocks.Len() - 1].to = i;
+    }
+    if blocks.IsEmpty() or work > most {
+        return None;
+    }
+    var walk = Walk(locals, kinds, core.FillList(Reach(least, top), n));
+    var asked: List<Option<Inst>> = [];
+    for b in blocks {
+        edit asked.Push(Asked(code, b));
+    }
+    for l in blocks[0].who {
+        edit blocks[0].what.Push(match kinds[l] {
+            Some(k) => {
+                value: Full(k);
+            },
+            None => {
+                value: Reach(least, top);
+            }
+        });
+    }
+    blocks[0].seen = 1;
+    var todo = core.FillList(false, blocks.Len());
+    todo[0] = true;
+    var more = true;
+    while more {
+        more = false;
+        for b in 0..<blocks.Len() {
+            if not todo[b] {
+                continue;
+            }
+            todo[b] = false;
+            edit walk.Enter(blocks[b]);
+            for i in blocks[b].from..=blocks[b].to {
+                edit walk.Do(p, code[i]);
+            }
+            let last = blocks[b].to;
+            let nexts = hot.Nexts(code[last], last);
+            for j in 0..<nexts.Len() {
+                if nexts[j] >= code.Len() {
+                    continue;
+                }
+                let s = facts.Of[nexts[j]];
+                var kept: List<Reach> = [];
+                var can = true;
+                let two = nexts.Len() == 2 and nexts[0] != nexts[1];
+                match asked[b] {
+                    Some(Inst.Bin(_, op, x, y, t)) => {
+                        match KindOf(p, t) {
+                            Some(k) => {
+                                if two {
+                                    kept = [walk.Of(x, k), walk.Of(y, k)];
+                                    can = edit walk.Learn(op, k, x, y, j == 0);
+                                    if can and Reaches(edit blocks[s], walk) {
+                                        todo[s] = true;
+                                        more = true;
+                                    }
+                                    edit walk.Back(x, kept[0]);
+                                    edit walk.Back(y, kept[1]);
+                                    continue;
+                                }
+                            },
+                            None => {}
+                        }
+                    },
+                    _ => {}
+                }
+                if Reaches(edit blocks[s], walk) {
+                    todo[s] = true;
+                    more = true;
+                }
+            }
+        }
+    }
+    var out = Ranged(code, core.FillList(false, code.Len()));
+    for b in 0..<blocks.Len() {
+        if blocks[b].seen == 0 {
+            continue;
+        }
+        edit walk.Enter(blocks[b]);
+        for i in blocks[b].from..=blocks[b].to {
+            out.Fair[i] = walk.Fair(code[i]);
+            out.Code[i] = walk.Said(p, code[i]);
+            edit walk.Do(p, code[i]);
+        }
+        // Una pregunta contestada, y justo detrás su salto.
+        let last = blocks[b].to;
+        if last > blocks[b].from {
+            let new = match out.Code[last] {
+                Inst.Br(Opnd.Local(c), yes, no) => {
+                    value: match out.Code[last - 1] {
+                        Inst.Const(d, Value.Bool(is)) => {
+                            value: if d == c then Inst.Jump(if is then yes else no) else out.Code[last];
+                        },
+                        _ => {
+                            value: out.Code[last];
+                        }
+                    };
+                },
+                _ => {
+                    value: out.Code[last];
+                }
+            };
+            out.Code[last] = new;
+        }
+    }
+    return Some(out);
+}
+
+extend Walk {
+    fn Enter(self: edit, b: view Block) {
+        for j in 0..<b.who.Len() {
+            self.now[b.who[j]] = b.what[j];
+        }
+    }
+    fn Back(self: edit, o: view Opnd, r: view Reach) {
+        match o {
+            Opnd.Local(l) => {
+                if self.kinds[l].IsSome() {
+                    self.now[l] = r;
+                }
+            },
+            _ => {}
+        }
+    }
+}
+
+// A ese trozo también se llega con esto. ¿Cambia lo que se sabía?
+fn Reaches(b: edit Block, walk: view Walk) -> Bool {
+    if b.seen == 0 {
+        for l in b.who {
+            edit b.what.Push(walk.now[l]);
+        }
+        b.seen = 1;
+        return true;
+    }
+    var did = false;
+    for j in 0..<b.who.Len() {
+        let old = b.what[j];
+        let new = walk.now[b.who[j]];
+        if new.low >= old.low and new.high <= old.high {
+            continue;
+        }
+        did = true;
+        var low = Lower(old.low, new.low);
+        var high = Upper(old.high, new.high);
+        if b.seen > 2 {
+            low = if low < old.low then Down(low) else low;
+            high = if high > old.high then Up(high) else high;
+        }
+        b.what[j] = Reach(low, high);
+    }
+    if did {
+        b.seen += 1;
+    }
+    return did;
+}

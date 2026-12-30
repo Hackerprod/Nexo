@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
-use package.own.{cold, fronts, merge, paths, quick, write};
+use package.own.{cold, fronts, merge, paths, quick, ranges, write};
 use package.vm.inline;
 use std.core;
 use std.math;
@@ -59,7 +59,8 @@ pub fn Better(p: move Program) -> Program with no_io {
             edit w.Tidy(p);
         }
         let same = edit w.Views(p, slices);
-        edit w.Bounds(p, same);
+        let fair = edit w.Numbered(p);
+        edit w.Bounds(p, same, fair);
         edit w.Hoist(p);
         edit w.Turn(p);
         edit w.Verdicts(p);
@@ -3912,7 +3913,21 @@ extend Work {
         return out;
     }
     // Los índices que se sabe que están dentro no se miran: vienen de comparar con lo que mide la lista, y no son negativos.
-    fn Bounds(self: edit, p: view Program, same: view List<Equal>) {
+    // Lo que se sabe de cada número por el camino que lleva a él: qué cuentas no se pueden salir y qué preguntas ya están contestadas. Devuelve
+    // qué instrucciones miran un elemento con un índice que no es negativo.
+    fn Numbered(self: edit, p: view Program) -> List<Bool> {
+        let facts = edit self.Facts(p);
+        return match ranges.Ranges(p, self.code, self.locals, self.params, facts) {
+            Some(r) => {
+                self.code = r.Code;
+                value: r.Fair;
+            },
+            None => {
+                value: core.FillList(false, self.code.Len());
+            }
+        };
+    }
+    fn Bounds(self: edit, p: view Program, same: view List<Equal>, fair: view List<Bool>) {
         edit self.Look(p);
         edit self.Needs();
         let n = self.locals.Len();
@@ -4061,7 +4076,7 @@ extend Work {
             if not fits {
                 continue;
             }
-            let good = self.Positive(p, l, facts, here, edit signs);
+            let good = fair[i] or self.Positive(p, l, facts, here, edit signs);
             // Los que se han supuesto por el camino: valen todos o no se sabe de ninguno.
             for k in 0..<n {
                 if signs[k] == 0 {
@@ -4556,7 +4571,7 @@ fn Fields(q: view Place) -> Bool {
 }
 
 // El tipo de un lugar al que se llega por campos y elementos, o -1.
-fn TypeAt(p: view Program, locals: view List<Local>, q: view Place) -> I64 {
+pub fn TypeAt(p: view Program, locals: view List<Local>, q: view Place) -> I64 with no_io {
     var t = locals[q.Base].Type;
     for x in q.Proj {
         t = match x {
