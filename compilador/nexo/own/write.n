@@ -3321,19 +3321,21 @@ extend Gen {
                 edit self.a.Move(third, x);
                 edit self.a.Shift(7, 8, third, 63);
                 edit self.a.Shift(5, 8, third, 64 - n);
+                // `x` puede estar en el acumulador, que cambia enseguida.
+                if not whole {
+                    edit self.a.Move(second, x);
+                }
                 edit self.a.Move(accumulator, x);
                 edit self.a.Alu(asm.Add, 8, accumulator, Rm.Reg(third));
                 if whole {
                     edit self.a.Shift(7, 8, accumulator, n);
                 } else if asm.Fits32(-k) {
-                    edit self.a.Move(second, x);
                     edit self.a.AluK(asm.And, 8, Rm.Reg(accumulator), -k);
                     edit self.a.Alu(asm.Sub, 8, second, Rm.Reg(accumulator));
                     edit self.a.Move(accumulator, second);
                 } else {
                     edit self.a.Shift(7, 8, accumulator, n);
                     edit self.a.Shift(4, 8, accumulator, n);
-                    edit self.a.Move(second, x);
                     edit self.a.Alu(asm.Sub, 8, second, Rm.Reg(accumulator));
                     edit self.a.Move(accumulator, second);
                 }
