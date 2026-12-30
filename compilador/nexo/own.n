@@ -18,4 +18,5 @@ mod paths;
 mod quick;
 mod ranges;
 mod reads;
+mod table;
 pub mod pe;

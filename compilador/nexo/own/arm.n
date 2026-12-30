@@ -550,9 +550,23 @@ pub fn Jump(a: edit Asm, label: view I64) with no_io {
     W(edit a, 335544320);
 }
 
+// La dirección de una etiqueta cercana.
+pub fn Here(a: edit Asm, reg: view I64, label: view I64) with no_io {
+    edit a.Jumps(label);
+    W(edit a, 268435456 + R(reg));
+}
+pub fn JumpTo(a: edit Asm, reg: view I64) with no_io {
+    W(edit a, 3592355840 + R(reg) * 32);
+}
+
 // Pone en un salto cuánto hay hasta su etiqueta, en bytes.
 pub fn Land(a: edit Asm, at: view I64, n: view I64) with no_io {
     let word = Word(a, at);
+    if word == 0 {
+        // En una tabla, desde donde acaba.
+        Patch(edit a, at, n - 4);
+        return;
+    }
     if word / 67108864 == 5 {
         Patch(edit a, at, word + (n / 4).WrappingU32().BitAnd(67108863).WrappingI64());
         return;

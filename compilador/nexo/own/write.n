@@ -15,6 +15,7 @@ use package.own.asm;
 use package.own.asm.{Asm, Mem, Near, Rm};
 use package.own.hot.{Guide, Hooks, NoHooks};
 use package.own.rest;
+use package.own.table;
 use std.core;
 use std.map;
 use std.math;
@@ -1570,6 +1571,23 @@ extend Gen {
                 }
             }
         }
+        // Las preguntas que van por una tabla, y las que ya no hacen falta.
+        var tables: List<I64> = core.FillList(-1, p.Funcs[f].Code.Len());
+        var choices: List<table.Choice> = [];
+        if self.guide.IsEmpty() and not self.framed {
+            var edges: List<I64> = [];
+            for s in self.spots {
+                edit edges.Push(s.from);
+                edit edges.Push(s.to + 1);
+            }
+            choices = table.Choices(p, p.Funcs[f], live, self.targets, self.reads, edges);
+            for k in 0..<choices.Len() {
+                tables[choices[k].First] = k;
+                for g in choices[k].Gone {
+                    tables[g] = -2;
+                }
+            }
+        }
         var past = 0;
         for i in 0..<p.Funcs[f].Code.Len() {
             if i < past {
@@ -1602,6 +1620,13 @@ extend Gen {
             }
             if live[i] {
                 self.pc = i;
+                if tables[i] != -1 {
+                    if tables[i] >= 0 {
+                        edit self.Tabled(p, choices[tables[i]]);
+                    }
+                    past = i + 2;
+                    continue;
+                }
                 if self.guide.IsEmpty() and not self.framed {
                     past = edit self.Chosen(p, f, live, i);
                     if past > i {
@@ -2797,6 +2822,25 @@ extend Gen {
             edit self.a.JumpIf(how, way);
             edit self.Go(no);
         }
+    }
+    fn Tabled(self: edit, p: view Program, c: view table.Choice) {
+        let r = edit self.Int(p, Opnd.Local(c.What), accumulator);
+        let here = self.pc;
+        self.pc = c.Last;
+        let other = edit self.Way(c.Other);
+        edit self.a.AluK(asm.Cmp, 8, Rm.Reg(r), c.To.Len());
+        edit self.a.JumpIf(asm.NotBelow, other);
+        var ways: List<I64> = [];
+        for v in 0..<c.To.Len() {
+            if c.To[v] < 0 {
+                edit ways.Push(other);
+                continue;
+            }
+            self.pc = c.From[v];
+            edit ways.Push(edit self.Way(c.To[v]));
+        }
+        self.pc = here;
+        edit self.a.Choose(r, ways);
     }
     // `if` que solo elige entre dos números que ya están: sin saltar, porque cuál toca no siempre se puede adivinar. Da por dónde se sigue, o 0.
     fn Chosen(self: edit, p: view Program, f: view I64, live: view List<Bool>, i: view I64) -> I64 {

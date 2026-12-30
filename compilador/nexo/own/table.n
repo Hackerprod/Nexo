@@ -1,0 +1,128 @@
+// Muchas preguntas seguidas por el mismo número: en vez de una comparación por caso, un salto por una tabla.
+use package.ir.{Bin, Func, Inst, Opnd, Program, TyDef, Value};
+use std.core;
+
+// Con menos casos que estos no compensa.
+const few: I64 = comptime 5;
+// Ni con tablas casi vacías, o con números más grandes que este.
+const most: I64 = comptime 1024;
+
+pub struct Choice {
+    pub First: I64;
+    // El local por el que se pregunta.
+    pub What: I64;
+    // De cada número desde el cero, a dónde va y desde qué salto; -1 si es como los demás.
+    pub To: List<I64>;
+    pub From: List<I64>;
+    // Los demás.
+    pub Other: I64;
+    pub Last: I64;
+    // Las preguntas a las que solo se llegaba desde otra de estas.
+    pub Gone: List<I64>;
+}
+
+struct Node {
+    what: I64;
+    value: I64;
+    yes: I64;
+    no: I64;
+}
+
+fn NodeAt(p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, reads: view List<I64>, i: view I64) -> Option<Node> {
+    if i + 1 >= f.Code.Len() or not live[i] or targets[i + 1] > 0 {
+        return None;
+    }
+    return match f.Code[i] {
+        Inst.Bin(c, op, Opnd.Local(t), Opnd.Const(Value.Int(n)), k) => {
+            let whole = match p.Types[k] {
+                TyDef.Int(_) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if (op != Bin.Eq and op != Bin.Ne) or n.Neg or n.Abs >= U64(most) or not whole or f.Locals[t].IsRef or t == c or reads[c] != 1 {
+                return None;
+            }
+            value: match f.Code[i + 1] {
+                Inst.Br(Opnd.Local(b), yes, no) => {
+                    value: if b != c then None else if op == Bin.Eq then Some(Node(t, I64(n.Abs), yes, no)) else Some(Node(t, I64(n.Abs), no, yes));
+                },
+                _ => {
+                    value: None;
+                }
+            };
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// `edges`: dónde empieza y acaba lo que tiene registros propios. Una pregunta de dentro no va con una de fuera.
+pub fn Choices(p: view Program, f: view Func, live: view List<Bool>, targets: view List<I64>, reads: view List<I64>, edges: view List<I64>) -> List<Choice> with no_io {
+    var out: List<Choice> = [];
+    var seen = core.FillList(false, f.Code.Len() + 1);
+    for i in 0..<f.Code.Len() {
+        if seen[i] {
+            continue;
+        }
+        var at = i;
+        var many = 0;
+        var c = Choice(i, -1, [], [], -1, -1, []);
+        while true {
+            match NodeAt(p, f, live, targets, reads, at) {
+                Some(n) => {
+                    if c.What >= 0 and n.what != c.What or seen[at] or not Together(edges, i, at) or not Together(edges, at, at + 1) {
+                        break;
+                    }
+                    seen[at] = true;
+                    c.What = n.what;
+                    while c.To.Len() <= n.value {
+                        edit c.To.Push(-1);
+                        edit c.From.Push(-1);
+                    }
+                    if c.To[n.value] < 0 {
+                        c.To[n.value] = n.yes;
+                        c.From[n.value] = at + 1;
+                        many += 1;
+                    }
+                    if at != i and targets[at] == 1 and (at == 0 or not live[at - 1] or c.Last == at - 1 or Ends(f.Code[at - 1])) {
+                        edit c.Gone.Push(at);
+                    }
+                    c.Other = n.no;
+                    c.Last = at + 1;
+                    at = n.no;
+                },
+                None => {
+                    break;
+                }
+            }
+        }
+        if many >= few and c.To.Len() <= many * 8 + 8 {
+            edit out.Push(move c);
+        }
+    }
+    return out;
+}
+
+fn Together(edges: view List<I64>, a: view I64, b: view I64) -> Bool {
+    for e in edges {
+        if (a < e) != (b < e) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn Ends(x: view Inst) -> Bool {
+    return match x {
+        Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}

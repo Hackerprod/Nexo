@@ -523,6 +523,32 @@ extend Asm {
         edit self.jumps.Push(Jump(self.Code.Len(), label));
         edit self.D(0);
     }
+    // Salta a la etiqueta que toque según `r`, que es menor que `ways.Len()`. La tabla va detrás: de cada una, cuánto hay hasta ella.
+    pub fn Choose(self: edit, r: view I64, ways: view List<I64>) with no_io {
+        let table = edit self.Label();
+        if self.Arm {
+            arm.Here(edit self, Rcx, table);
+        } else {
+            edit self.B(72);
+            edit self.B(141);
+            edit self.B(13);
+            edit self.Jumps(table);
+            edit self.D(0);
+        }
+        edit self.Lea(Rcx, Mem(Rcx, r, 4, 4, -1));
+        edit self.Load(Rax, 4, true, Near(Rcx, -4));
+        edit self.Alu(Add, 8, Rax, Rm.Reg(Rcx));
+        if self.Arm {
+            arm.JumpTo(edit self, Rax);
+        } else {
+            edit self.Do(0, 255, 4, 4, Rm.Reg(Rax));
+        }
+        edit self.Here(table);
+        for w in ways {
+            edit self.Jumps(w);
+            edit self.D(0);
+        }
+    }
     pub fn Call(self: edit, symbol: view I64) with no_io {
         if self.Arm {
             arm.Call(edit self, symbol);
