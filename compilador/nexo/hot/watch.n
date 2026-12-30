@@ -125,7 +125,8 @@ extend Watcher {
                 rest = 10000;
                 continue;
             }
-            // Uno vacío suele estar a medio guardar: primero se vacía y luego se escribe. Si sigue así un segundo, es que lo quieren así.
+            // Uno vacío suele estar a medio guardar: primero se vacía y luego se escribe. Con el disco ocupado,
+            // entre lo uno y lo otro pueden pasar varios segundos. Si sigue así diez, es que lo quieren así.
             var half = false;
             for i in 0..<now.Len() {
                 half = half or (now[i].size == 0 and now[i] != self.seen[i]);
@@ -134,16 +135,19 @@ extend Watcher {
                 if empty < 0 {
                     empty = start;
                 }
-                if start - empty < 1000000000 {
+                if start - empty < 10000000000 {
                     rest = 10000;
                     continue;
                 }
             }
             empty = -1;
             var read: List<ir.Text> = [];
+            // Se compila lo que se acaba de leer, y no lo que haya en el disco cuando toque.
+            var open: Map<String, String> = NewMap();
             for m in now {
                 match fs.ReadText(m.name) {
                     Ok(t) => {
+                        edit open.Set(m.name, t);
                         edit read.Push(ir.Text(m.name, load.Unmarked(t), false));
                     },
                     Err(_) => {}
@@ -157,7 +161,14 @@ extend Watcher {
                 continue;
             }
             self.texts = move read;
-            let new = load.Compile(self.path);
+            let new = match open.Get(self.path) {
+                Some(t) => {
+                    value: load.CompileFrom(self.path, t, open);
+                },
+                None => {
+                    value: load.Compile(self.path);
+                }
+            };
             match new {
                 Ok(p) => {
                     self.texts = Own(p.Files);
@@ -175,6 +186,11 @@ extend Watcher {
                     edit self.Offer(p);
                 },
                 Err(bad) => {
+                    // Si mientras tanto se ha vuelto a guardar, lo que cuenta es lo nuevo.
+                    if Marks(self.seen) != self.seen {
+                        rest = 10000;
+                        continue;
+                    }
                     if not self.json {
                         for e in bad.Errors {
                             console.PrintError(diag.Render(bad.Files, e)).Or(());

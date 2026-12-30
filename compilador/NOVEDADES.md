@@ -19,6 +19,7 @@
 - **Más runtime en Nexo**: los textos, los decimales, las regiones, los bloques de memoria y cómo crece una lista ya no están en C. Siguen en
   el compilador, hasta que tenga su propio generador de código: copiar, soltar, comparar y mostrar un valor de cada tipo, añadir a una lista con sitio,
   `Shared` y las closures.
+- La recarga ya no toma por bueno un archivo a medio guardar cuando el disco va muy lento: uno que se queda vacío espera diez segundos, y no uno.
 - `nexo run` va hasta 1,2 veces más rápido en programas que usan mucho la biblioteca.
 
 ## 0.10
