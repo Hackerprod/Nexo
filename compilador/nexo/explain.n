@@ -1,0 +1,112 @@
+// `nexo explain`: qué significa cada error. El texto es `ERRORES.md`, que va dentro del ejecutable.
+use package.diag.Quote;
+use package.orders;
+use package.runtime;
+use std.console;
+use std.text;
+
+struct Entry {
+    code: String;
+    title: String;
+    // Lo que va antes de los ejemplos, el programa que lo da y el arreglado. Sin ejemplos, vacíos.
+    said: String;
+    wrong: String;
+    right: String;
+}
+
+fn After(s: view String, mark: view String) -> String {
+    let at = s.IndexOf(mark);
+    return match at {
+        Some(i) => {
+            value: (s.SliceBytes(i + mark.ByteLen(), s.ByteLen())).Or("");
+        },
+        None => {
+            value: "";
+        }
+    };
+}
+
+fn Before(s: view String, mark: view String) -> String {
+    return (s.SliceBytes(0, (s.IndexOf(mark)).Or(s.ByteLen()))).Or("");
+}
+
+// Lo de dentro de un bloque de código que empieza con esa línea.
+fn Block(s: view String, open: view String) -> String {
+    return Before(After(After(s, open), "\n"), "\n```");
+}
+
+fn All() -> List<Entry> {
+    var out: List<Entry> = [];
+    let parts = runtime.Errors().Split("\n## ");
+    for i in 1..<parts.Len() {
+        let head = Before(parts[i], "\n");
+        let body = After(parts[i], "\n");
+        edit out.Push(Entry(Before(head, ": "), After(head, ": "), (Before(body, "\n```")).Trim(), Block(body, "```nexo compile_fail"), Block(After(body, "\n```\n"), "```nexo")));
+    }
+    return out;
+}
+
+// `NX-E0105`, `E0105` o `105`, en mayúsculas o no.
+fn Full(s: view String) -> String {
+    let n = ((s.ToUpper()).RemovePrefix("NX-")).RemovePrefix("E");
+    return "NX-E{("0").Repeat(4 - n.ByteLen())}{n}";
+}
+
+fn Json(e: view Entry) -> String {
+    let wrong = if e.wrong.IsEmpty() then "null" else Quote("{e.wrong}\n");
+    let right = if e.right.IsEmpty() then "null" else Quote("{e.right}\n");
+    return "{{\"code\":{Quote(e.code)},\"title\":{Quote(e.title)},\"explanation\":{Quote(e.said)},\"wrong\":{wrong},\"right\":{right}}}";
+}
+
+fn Shown(e: view Entry) -> String {
+    var out = "{e.code}: {e.title}\n\n{e.said}\n";
+    if not e.wrong.IsEmpty() {
+        edit out.Append("\nLo da:\n\n{Indented(e.wrong)}\nArreglado:\n\n{Indented(e.right)}");
+    }
+    return out;
+}
+
+fn Indented(code: view String) -> String {
+    var out = "";
+    for l in code.Lines() {
+        edit out.Append(if l.IsEmpty() then "\n" else "    {l}\n");
+    }
+    return out;
+}
+
+pub fn Explain(args: view List<String>) -> I64 with no_suspend {
+    var json = false;
+    var codes: List<String> = [];
+    for a in args {
+        if a == "--json" {
+            json = true;
+        } else if a.StartsWith("-") {
+            orders.Say("uso: nexo explain [CÓDIGO…] [--json]");
+            return 2;
+        } else {
+            edit codes.Push(Full(a));
+        }
+    }
+    let all = All();
+    var said: List<String> = [];
+    for c in codes {
+        var found = false;
+        for e in all {
+            if e.code == c {
+                edit said.Push(if json then Json(e) else Shown(e));
+                found = true;
+            }
+        }
+        if not found {
+            orders.Say("no hay ningún error {c}: `nexo explain` los enseña todos");
+            return 2;
+        }
+    }
+    if codes.IsEmpty() {
+        for e in all {
+            edit said.Push(if json then Json(e) else "{e.code}  {e.title}\n");
+        }
+    }
+    console.Print(if json then "[{text.Join(said, ",")}]\n" else text.Join(said, if codes.IsEmpty() then "" else "\n")).Or(());
+    return 0;
+}

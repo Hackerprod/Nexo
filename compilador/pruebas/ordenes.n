@@ -292,7 +292,7 @@ fn TestEmpiezaConPocoSitio() {
     test.Check((r.Code == 0 and r.Err.IsEmpty()) or (r.Code == 2 and r.Out.IsEmpty() and r.Err.StartsWith("error: no queda memoria para empezar")), "{r}");
 }
 
-// `TryReserve` con un límite de verdad: da el error, no pierde nada, y el programa sigue (issue 70).
+// `TryReserve` con un límite de verdad: da el error, no pierde nada, y el programa sigue (issues 70 y 84).
 fn TestUnaListaQueNoCabeEsUnError() {
     if not OnLinux() {
         return;
@@ -300,7 +300,7 @@ fn TestUnaListaQueNoCabeEsUnError() {
     let dir = test.TempDir();
     Put(dir, "main.n", Text("sin sitio"));
     Drop(ayuda.Good(dir, ["build", "--no-hot", "main.n", "-o", "x", "--stack", "8"]));
-    AssertEq(Shell(dir, "ulimit -v 49152; ./x"), Ended(0, "Err(-9901) [1, 2, 3] true\nErr(-9901) una pieza con un nombre largo\nOk(()) true\n[1, 2, 3, 4]\n", ""));
+    AssertEq(Shell(dir, "ulimit -v 49152; ./x"), Ended(0, "Err(-9901) [1, 2, 3] true\nErr(-9901) una pieza con un nombre largo\nOk(()) true\n[1, 2, 3, 4]\nErr(-9901) Err(-9901)\n99 325850 Some(9801) false 100 Some(7)\nOk(())\n1000 Some(1)\n", ""));
     test.Check(Nexo(dir, ["run", "main.n"]).Out.StartsWith("Ok(()) [1, 2, 3] false\n"));
 }
 
@@ -348,10 +348,7 @@ fn TestSeConstruyeIgualEnCualquierCarpeta() {
         test.Check(r.Code == 2 and r.Err.Contains("--no-hot"), "{r}");
     }
     test.Check(made[0] == made[1]);
-    // Los enlazadores de Windows y de macOS apuntan la hora o la carpeta por su cuenta.
-    if OnLinux() {
-        test.Check(exes[0] == exes[1]);
-    }
+    test.Check(exes[0] == exes[1]);
 }
 
 fn Holds(all: view Bytes, part: view Bytes) -> Bool {

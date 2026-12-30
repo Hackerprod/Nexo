@@ -179,6 +179,25 @@ fn Main() {
     Print("{edit datos.TryReserve(1048576)} {datos.Capacity() >= 1048579}");
     edit datos.Push(4);
     Print(datos);
+    // En un mapa pueden faltar las entradas o la tabla.
+    var m = NewMap<I64, I64>();
+    var corto = NewMap<U8, U8>();
+    for i in 0..<100 {
+        edit m.Set(i, i * i);
+        edit corto.Set(U8(i), 7);
+    }
+    Drop(edit m.Remove(50));
+    Print("{edit m.TryReserve(4000000)} {edit corto.TryReserve(1500000)}");
+    var suma = 0;
+    for x in m.Entries() {
+        suma += x.Value;
+    }
+    Print("{m.Len()} {suma} {m.Get(99)} {m.Has(50)} {corto.Len()} {corto.Get(99)}");
+    Print(edit m.TryReserve(1000));
+    for i in 0..<1000 {
+        edit m.Set(i, 1);
+    }
+    Print("{m.Len()} {m.Get(50)}");
 }
 === mismo
 -- app/nexo.toml

@@ -25,6 +25,7 @@ Hola, Ana
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
 | `nexo doc std.json` | Enseña cómo se usa algo, como en «Leer la documentación» |
+| `nexo explain NX-E0105` | Qué significa ese error, un programa que lo da y el mismo arreglado. Sin código, la lista de todos; con `--json`, para otro programa. Es lo que hay en `ERRORES.md` |
 | `nexo build hola.n -o hola` | Crea un ejecutable, o con `--python` un módulo para Python. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
 | `nexo build hola.n --debug` | Lo mismo sin optimizar: para probar mientras escribes. En un programa grande solo se vuelve a compilar lo que ha cambiado |
 | `--times`, con `check` o `build` | Añade cuánto ha tardado cada parte y la memoria usada |
@@ -83,7 +84,7 @@ Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, 
 `ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`, `IsEmpty`, `Append`, `Graphemes`,
 `ToBytes`. Están todos en `std/prelude.n`.
 
-**Memoria.** En un ejecutable, un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista:
+**Memoria.** Un trozo de más de 23 bytes comparte la memoria del texto del que sale, y la mantiene entera mientras exista:
 
 | Qué da | Memoria |
 |---|---|
@@ -94,7 +95,7 @@ Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, 
 | Cualquiera de 23 bytes o menos | Dentro del propio valor: no mantiene nada |
 
 Para guardar mucho tiempo un trozo de algo grande, guarda lo que devuelve `Compact()`: `trozo = trozo.Compact();`. Su memoria no pasa nunca del doble de sus
-bytes y 64, así que suelta la del texto grande. En `nexo run` cada trozo se copia: lo que el programa hace es lo mismo, y lo que ocupa, no.
+bytes y 64, así que suelta la del texto grande.
 
 **Letras.** `Graphemes()` da las letras de un texto, cada una como otro texto, y así se comparan con `==` y `<`. No hay
 `'a'`.
@@ -281,6 +282,8 @@ Luis
 - `Sort` y `SortBy` ordenan la lista donde está, y los que empatan quedan como estaban. Para ordenar por dos cosas, la
   clave es una lista, `return [p.edad, p.altura];`, o se ordena dos veces, primero por la que menos manda.
 - `edit xs.EditTwo(i, j, fn(a: edit, b: edit) { … })` cambia dos elementos a la vez, donde están y sin copiarlos.
+- `edit xs.EditParts(0, 3, 6, 9, fn(a: edit, b: edit) { … })` hace lo mismo con dos partes, aquí del 0 al 2 y del 6 al 8: dos filas de una matriz, por
+  ejemplo. Si se pisan o alguna se sale da `false`, sin llamar a la función.
 - En una función escrita dentro de una llamada se puede dejar el tipo, `p: view`, pero no el modo.
 
 ## Funciones
@@ -626,7 +629,7 @@ Some([Ana, Alba])
   `EditOr(clave, inicial, fn(v: edit) { … })` la añade antes si falta. `View` es como `Edit`, para mirar algo grande.
 - Mientras se cambia un valor nadie más usa el mapa: dentro de esa función no se puede leer.
 - `Visit(fn(clave: view, valor: view) { … })` los recorre sin copiar ninguno; `Entries()` hace una lista con una copia de cada uno.
-- `edit m.Reserve(n)` guarda sitio para `n` claves más de una vez. Quitar una clave suelta su memoria en ese momento.
+- `edit m.Reserve(n)` guarda sitio para `n` claves más de una vez, y `edit m.TryReserve(n)?`, igual, pero sin memoria da un error y el mapa sigue entero. Quitar una clave suelta su memoria en ese momento.
 - Aguanta claves que manda alguien de fuera, aunque las elija para que choquen entre sí y hacerlo lento. Menos en dos casos: si el tipo de la clave tiene su
   propio `Hash`, depende de cómo lo escribas; y en `PersistentMap`, que con esas claves sí se hace lento. Con datos de fuera, usa ahí `Map` o limita cuántas
   admites.
@@ -1178,8 +1181,7 @@ c.n: módulo de confianza, con la librería de C `m`
   1: `Raiz` llama a `sqrt`, de C; se cree que cumple `no_io`, `no_alloc`
       la llama `Main`
 
-De la biblioteca, lo que puede llegar a usar:
-  Memoria, 2: `text_byte_at`, `text_byte_len`
+De la biblioteca no usa nada que no sea Nexo.
 ```
 
 - De cada función se dice qué hay detrás, qué se cree de ella y quién la llama. De una de un `unsafe mod` escrita en Nexo, a cuáles llega.
@@ -1908,6 +1910,27 @@ La petición trae `Method`, `Path`, `Body`, `Param(nombre)` y `Header(nombre)`. 
 
 Para pedir: `http.Get("http://127.0.0.1:8080/?nombre=Ana")?` da una respuesta con `Status`, `Body` y `Header(nombre)`. Para
 lo demás, `http.Send(http.Method.Put, url, [], cuerpo)?`.
+
+Cada una de esas abre su conexión y la cierra. Para pedir varias cosas al mismo equipo, un cliente guarda la conexión y la usa para la siguiente:
+
+```nexo no_run
+use std.http;
+
+fn Main() -> Result<(), I64> {
+    let api = http.NewClient();
+    for id in 1..<4 {
+        Print(api.Get("https://ejemplo.org/libros/{id}")?.Body);
+    }
+    return Ok(());
+}
+```
+
+- Tiene `Get`, `Post`, `Send`, las de `async` y, por partes, `Open` y `Upload`. Se puede copiar y usar desde varias tareas a la vez.
+- `http.NewClient(maxKept: 16, keepMs: 60000, trust: …)` dice cuántas conexiones sin usar guarda, cuánto tiempo y en quién confía. Si el servidor avisa de
+  menos tiempo, vale el suyo.
+- Una respuesta a medio leer, o que no se entiende del todo, no deja su conexión a nadie.
+- Si el servidor cierra una conexión guardada justo al ir a usarla, `Get`, `Head`, `Put`, `Delete` y `Options` se repiten solos por una nueva. Un `Post` no se
+  repite nunca: da el error -9505, y tú decides. Para que casi no pase, solo usa una conexión que haya servido hace menos de dos segundos.
 
 - `127.0.0.1` solo atiende a este equipo; `0.0.0.0`, a toda la red.
 - Atiende muchas conexiones a la vez y llama a tu función de una en una, así que esa función puede cambiar lo que capture sin
@@ -2823,8 +2846,7 @@ recarga hecha: Atender
 ```
 
 **Se cambia en marcha** el cuerpo de una función, un método o una closure, y el valor de una constante. También se añaden funciones, tipos,
-constantes y archivos. Con `nexo run`, también lo que lleva dentro un `struct` o un `enum`, con los valores que ya hay: está en «Cambiar un tipo con el
-programa en marcha».
+constantes y archivos. Y lo que lleva dentro un `struct` o un `enum`, con los valores que ya hay: está en «Cambiar un tipo con el programa en marcha».
 
 **Pide reiniciar** (`NX-E1701`), y sigue en marcha el programa de antes:
 
@@ -2936,7 +2958,6 @@ textos y los paréntesis quedan como los escribiste.
 | `nexo fmt carpeta --check` | No escribe nada. Dice cuáles no tienen la forma y termina con código 1 |
 | `nexo fmt a.n --fix-names` | Además cambia los nombres que no siguen la convención, en todo el programa |
 | `nexo fmt a.n --add-contracts` | Además escribe los contratos que faltan, sin prometer nada |
-| `nexo fmt a.n --migrate` | Solo pone al día un programa de antes de la 0.8. No le da forma |
 
 ```
 struct Punto{x:I64,y:I64}
@@ -2988,13 +3009,6 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 - Una función que pasaría a llamarse `Main`, o `Test…` y sería una prueba.
 - Los módulos: cambia tú el nombre del archivo.
 
-### Poner al día un programa
-
-Hasta la 0.7, la lista que crece se llamaba `Array<T>`. Ahora es `List<T>`, y con ella cambian `JoinLists`, `memory.RegionList`,
-`memory.NewList`, `memory.CopyList`, `ToList` y `FromList`. `nexo fmt principal.n --migrate`, o con una carpeta, lo cambia en todo el
-programa. No toca textos, comentarios ni nada tuyo que se llame igual, y no escribe si el programa pasaría a hacer otra cosa.
-Con `--check` solo dice qué archivos faltan.
-
 ### Añadir los contratos
 
 Sin `with` en una función `pub`, o en una función recibida, un programa no compila. `--add-contracts` lo escribe donde falte con
@@ -3004,7 +3018,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 
 | Módulo | Para qué |
 |---|---|
-| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `ReadBytes`, `WriteBytes`, `Flush`, `Ask`, `OutputIsTerminal` |
+| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `ReadBytes`, `WriteBytes`, `Flush`, `Ask`, `InputIsTerminal`, `OutputIsTerminal`, `ErrorIsTerminal` |
 | `std.process` | Otros programas: `New`, `Arg`, `Run`, `Output`, `Start` |
 | `std.env` | `Get`, `Path`, `Paths`, `CurrentDir`, `TempDir`, `Program`, `IsWindows` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
@@ -3025,12 +3039,14 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 | `std.time` | `UnixMillis`, `Ticks`, `CpuTicks`, `FromUnixMillis` |
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
 | `std.log` | Registro con niveles y campos: `Console`, `File`, `Memory`, `Hide` para secretos |
-| `std.json` | `Encode`, `EncodePretty`, `Parse` |
-| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode`; para `async`, `Attend`, `AttendAsync`, `GetAsync`, `PostAsync`, `SendAsync`, y por partes `AttendParts`, `Open` y `Upload` |
+| `std.json` | `Encode`, `EncodePretty`, `Decode`, `Parse` |
+| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode`; `NewClient`, que reutiliza conexiones; para `async`, `Attend`, `AttendAsync`, `GetAsync`, `PostAsync`, `SendAsync`, y por partes `AttendParts`, `Open` y `Upload` |
 | `std.net` | Conexiones TCP: `Listen`, `Connect`; para `async`, `Open` y `Next` |
+| `std.tls` | En quién se confía, `Trust`, y con qué certificado se sirve, `Identity` |
 | `std.task` | Trabajos `async`: `Run`, `Sleep`, `Yield`, `All`, `Timeout`, `NewMutex`, `NewChannel`, `Actor` |
 | `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` y `Fixture` |
 | `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
+| `std.reload` | `Upgrade`: pasar un valor vivo al tipo nuevo, al cambiar un programa en marcha |
 
 `nexo doc std.json` enseña un módulo con sus firmas y explicaciones, y `nexo doc std.prelude`, lo que está siempre.
 
@@ -3064,14 +3080,13 @@ pedirle más; lo que calculan está escrito una vez, en `nucleo.n`:
 | `almacen/` | Un servidor con estado: apartar mientras se espera a otro servidor, devolver lo apartado si se cancela, límites, leer una versión mientras se sigue vendiendo, HTTPS. `carga.n` lo pone a prueba |
 | `tela/` | Una simulación: el mismo bucle sin reservas por filas o por columnas, puntos con identificador que se pueden quitar, y otra tarea que dibuja |
 
-En `sha256.n`, el ejecutable lee unos 70 MB por segundo. En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y también en multiplicar matrices, aunque
+En `sha256.n`, el ejecutable lee unos 200 MB por segundo. En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y también en multiplicar matrices, aunque
 comprueba cada índice y cada cuenta. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,
 y en `ejemplos/python`, un módulo para Python.
 
 ## Lo que todavía no hay
 
-En la biblioteca: archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
-dependencias son carpetas de tu disco. Un mapa entero no se puede imprimir ni comparar: se
-recorre con `Entries()`.
+En la biblioteca: CSV, expresiones regulares, compresión, HTTP/2 y WebSocket. Tampoco un sitio de donde bajar paquetes: las dependencias son carpetas de
+tu disco. Un mapa entero no se puede imprimir ni comparar: se recorre con `Entries()`.
 
-En el lenguaje: dos partes de una lista a la vez para cambiarlas, tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.
+En el lenguaje: tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales (está `math.Fmod`).

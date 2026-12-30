@@ -1,0 +1,8 @@
+// D16 R06: mientras `EditParts` presta dos partes, nadie más usa la lista (issue 85).
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    Drop(edit xs.EditParts(0, 2, 2, 4, fn(a: edit, b: edit) {
+        a[0] = xs[1];
+    }));
+}

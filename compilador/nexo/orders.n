@@ -9,6 +9,7 @@ use package.check.derive;
 use package.check.trust;
 use package.diag;
 use package.docs;
+use package.explain;
 use package.hot;
 use package.ir;
 use package.ir.Program;
@@ -32,7 +33,7 @@ use std.raw;
 use std.shared.Shared;
 use std.text;
 
-const help: List<String> = comptime ["Nexo", "", "  nexo run programa.n [argumentos…]     ejecuta el programa", "                                        si cambias el código mientras corre, lo cambia sin pararlo", "        --json         va delante del programa: dice en JSON, una línea por aviso, qué pasa con cada cambio", "        --no-hot       va delante del programa: no mira si cambia el código", "  nexo check programa.n [--json]        solo busca errores", "        --costs        dice además dónde puede reservar memoria cada función, y qué contratos cumple", "        --trust        dice en qué se confía sin comprobarlo: librerías de C, módulos `unsafe mod`", "                       y lo que usa de la biblioteca que no es Nexo", "        --expand       enseña el código que escribe cada `@derive`", "        --filter TEXTO con --costs, solo las que lleven ese texto en el nombre", "        --times        cuánto tarda cada parte de la comprobación", "  nexo repl                             consola interactiva: escribe código y mira el resultado", "  nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n", "        --check        no escribe: falla si algo no la tiene", "        --fix-names    cambia en todo el programa los nombres fuera de la convención", "        --add-contracts  escribe los contratos que faltan, sin prometer nada", "  nexo test [archivo.n o carpeta…]      ejecuta las funciones `fn Test…()`", "        --doc          ejecuta los ejemplos de los .md y de los comentarios", "        --filter TEXTO solo las que lleven ese texto en el nombre", "        --timeout S, --memory MB, --net, --json", "  nexo build programa.n [-o salida]     crea un ejecutable", "        --debug        sin optimizar y con símbolos", "        --no-hot       un ejecutable que no se puede cambiar en marcha", "        --cc RUTA      compilador de C que se usará", "        --stack MB     pila de cada hilo, en megas o como 512K; sin decirlo, 256", "        --cpu NOMBRE   aprovecha las instrucciones de ese procesador, como x86-64-v3", "                       o native; el ejecutable ya no vale en uno anterior", "        --map-path CARPETA=NOMBRE  con `--no-hot`, `--emit-c` o `--python`: las rutas que empiezan por esa", "                       carpeta salen en el ejecutable con ese nombre, y así sale igual en cualquier equipo", "        -L CARPETA     otra carpeta donde buscar librerías de C", "        --emit-c       escribe el C generado en vez de compilarlo", "        --times        cuánto tarda cada parte, y la memoria que usa", "        --python       crea un módulo que Python importa, con las funciones `pub` del archivo", "        --json         con --python, dice en JSON qué ha creado o qué errores hay", "  nexo doc [qué] [Nombre]               enseña lo que publica un programa, una dependencia o `std`", "        --all          también lo privado", "        --json         para otro programa", "  nexo lock [--check]                   fija las versiones de las dependencias, o mira si han cambiado", "  nexo version                          la versión", "        --verbose      además, de qué revisión del código se compiló, y si llevaba cambios", "        --json         lo mismo, para otro programa", "", "  nexo help build                       la ayuda de una sola orden; también `nexo build --help`", "", "  Con un nexo.toml en la carpeta, `run`, `check`, `build` y `fmt` valen sin decir el archivo: `nexo run -- uno dos`."];
+const help: List<String> = comptime ["Nexo", "", "  nexo run programa.n [argumentos…]     ejecuta el programa", "                                        si cambias el código mientras corre, lo cambia sin pararlo", "        --json         va delante del programa: dice en JSON, una línea por aviso, qué pasa con cada cambio", "        --no-hot       va delante del programa: no mira si cambia el código", "  nexo check programa.n [--json]        solo busca errores", "        --costs        dice además dónde puede reservar memoria cada función, y qué contratos cumple", "        --trust        dice en qué se confía sin comprobarlo: librerías de C, módulos `unsafe mod`", "                       y lo que usa de la biblioteca que no es Nexo", "        --expand       enseña el código que escribe cada `@derive`", "        --filter TEXTO con --costs, solo las que lleven ese texto en el nombre", "        --times        cuánto tarda cada parte de la comprobación", "  nexo repl                             consola interactiva: escribe código y mira el resultado", "  nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n", "        --check        no escribe: falla si algo no la tiene", "        --fix-names    cambia en todo el programa los nombres fuera de la convención", "        --add-contracts  escribe los contratos que faltan, sin prometer nada", "  nexo test [archivo.n o carpeta…]      ejecuta las funciones `fn Test…()`", "        --doc          ejecuta los ejemplos de los .md y de los comentarios", "        --filter TEXTO solo las que lleven ese texto en el nombre", "        --timeout S, --memory MB, --net, --json", "  nexo build programa.n [-o salida]     crea un ejecutable", "        --debug        sin optimizar y con símbolos", "        --no-hot       un ejecutable que no se puede cambiar en marcha", "        --cc RUTA      compilador de C que se usará", "        --stack MB     pila de cada hilo, en megas o como 512K; sin decirlo, 256", "        --cpu NOMBRE   aprovecha las instrucciones de ese procesador, como x86-64-v3", "                       o native; el ejecutable ya no vale en uno anterior", "        --map-path CARPETA=NOMBRE  con `--no-hot`, `--emit-c` o `--python`: las rutas que empiezan por esa", "                       carpeta salen en el ejecutable con ese nombre, y así sale igual en cualquier equipo", "        -L CARPETA     otra carpeta donde buscar librerías de C", "        --emit-c       escribe el C generado en vez de compilarlo", "        --times        cuánto tarda cada parte, y la memoria que usa", "        --python       crea un módulo que Python importa, con las funciones `pub` del archivo", "        --json         con --python, dice en JSON qué ha creado o qué errores hay", "  nexo doc [qué] [Nombre]               enseña lo que publica un programa, una dependencia o `std`", "        --all          también lo privado", "        --json         para otro programa", "  nexo explain [CÓDIGO]                 qué significa un error, como NX-E0105, y un ejemplo arreglado; solo, la lista", "        --json         para otro programa", "  nexo lock [--check]                   fija las versiones de las dependencias, o mira si han cambiado", "  nexo version                          la versión", "        --verbose      además, de qué revisión del código se compiló, y si llevaba cambios", "        --json         lo mismo, para otro programa", "", "  nexo help build                       la ayuda de una sola orden; también `nexo build --help`", "", "  Con un nexo.toml en la carpeta, `run`, `check`, `build` y `fmt` valen sin decir el archivo: `nexo run -- uno dos`."];
 
 fn Help() -> String {
     return "{text.Join(help, "\n")}\n";
@@ -90,6 +91,15 @@ pub fn Report(bad: view Bad, json: view Bool) -> I64 with no_suspend {
         Say(diag.Render(bad.Files, e));
     }
     Say(if bad.Errors.Len() == 1 then "1 error" else "{bad.Errors.Len()} errores");
+    var codes: List<String> = [];
+    for e in bad.Errors {
+        if not codes.Contains(e.Code) {
+            edit codes.Push(e.Code);
+        }
+    }
+    if codes.Len() < 4 {
+        Say("qué significa, con un ejemplo: nexo explain {text.Join(codes, " ")}");
+    }
     return 1;
 }
 
@@ -252,6 +262,9 @@ fn Given(args: view List<String>) -> I64 {
         },
         "doc" => {
             value: docs.Doc(rest);
+        },
+        "explain" => {
+            value: explain.Explain(rest);
         },
         "repl" => {
             value: repl.Start(rest, args.Len());

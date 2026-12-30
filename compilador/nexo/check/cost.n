@@ -211,6 +211,7 @@ struct Model {
     always: List<Bool>;
     most: List<I64>;
     drafts: Map<Node, U64>;
+    given: List<effects.Narrowed>;
 }
 
 // Las instrucciones de un bucle: las que hay entre un salto atrás y su destino.
@@ -357,7 +358,7 @@ fn NewModel(c: edit Checker) -> Model {
         gone[k] = dead;
     }
     let n = steps.Len();
-    var m = Model(move steps, move gone, all, FillList(false, n), FillList(0, n), fx.Drafts);
+    var m = Model(move steps, move gone, all, FillList(false, n), FillList(0, n), fx.Drafts, fx.Given);
     edit m.FindAlways(c);
     edit m.FindMost(c);
     return move m;
@@ -709,16 +710,16 @@ extend Model {
                     }
                 }
             }
-            // Con closures sabidas, de su definición no cuenta lo que haría otra cualquiera.
+            // Sabiendo qué se le da, de su definición no cuenta lo que haría con otra cosa.
             var own = q.who;
             var narrow: Option<effects.Narrowed> = None;
             match q.who {
                 Node.Given(i) => {
                     own = Node.Fn(c.Given[i].Fn);
-                    narrow = effects.Narrow(c, i);
-                    if narrow.IsNone() {
+                    if not self.given[i].Known {
                         continue;
                     }
+                    narrow = Some(self.given[i]);
                 },
                 _ => {}
             }

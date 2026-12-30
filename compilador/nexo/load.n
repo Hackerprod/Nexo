@@ -269,6 +269,6 @@ fn TestLaBibliotecaCumpleSusContratos() {
             None => {}
         }
     }
-    // `unrestricted` en todas partes no diría nada: se queda para lo que ejecuta código de quien llama.
-    test.Check(open < 75, "{open}");
+    // `unrestricted` en todas partes no diría nada: se queda para lo que ejecuta código de quien llama y para lo `async` de la red.
+    test.Check(open < 80, "{open}");
 }

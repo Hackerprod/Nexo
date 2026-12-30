@@ -18,6 +18,8 @@ Está en [`compilador/`](compilador): ejecuta programas (`nexo run`), busca erro
 - [Acuerdos posteriores](docs/F0_ACUERDOS.md), aparte, para no hacer pasar cambios nuevos por contenido de la línea base.
 - [Decisiones de diseño](docs/adr) y [propuestas](docs/proposals), entre ellas [el plan del compilador en Nexo](docs/proposals/autoalojamiento-plan.md) y lo que viene después.
 
+[Cómo contribuir](CONTRIBUTING.md): contar un fallo, cambiar algo y proponer cambios del lenguaje.
+
 Ninguna fase del roadmap está aprobada todavía: eso lo decide el propietario.
 
 ## Lo anterior

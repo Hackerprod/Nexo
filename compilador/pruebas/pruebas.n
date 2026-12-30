@@ -16,6 +16,7 @@ mod en_marcha;
 mod entrada;
 mod errores;
 mod escala;
+mod explicaciones;
 mod formato;
 mod fuzz;
 mod generaciones;

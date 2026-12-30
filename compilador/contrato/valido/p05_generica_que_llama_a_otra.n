@@ -1,0 +1,53 @@
+// P05. Una genérica que llama a otra promete con los tipos y funciones que le da, no con lo que haría cualquiera, también de una en otra.
+//> Ok(1) Err(42)
+//> Ok(1) Err(true)
+//> Ok(1) Err([1, 2])
+//> 7
+//> true false
+fn Cambia<T: Copy and SuspendSafe>(r: move Result<T, I64>) -> Result<T, I64> with no_alloc, no_io, no_block, no_suspend {
+    return move r.OrErr(42);
+}
+
+fn Otro<T: Copy, F>(r: move Result<T, I64>, x: move F) -> Result<T, F> with no_suspend {
+    return move r.OrErr(move x);
+}
+
+fn Marca<T: Copy>(r: move Result<T, I64>) -> Result<T, Bool> with no_alloc, no_io, no_block, no_suspend {
+    return Otro(move r, true);
+}
+
+fn Lista<T: Copy>(r: move Result<T, I64>) -> Result<T, List<I64>> with no_io, no_block, no_suspend {
+    return Otro(move r, [1, 2]);
+}
+
+fn Llama<T, F: Call() -> I64 with {call(unrestricted)}>(x: view T, f: view F) -> I64 {
+    return f();
+}
+
+fn Pasa<T, F: Call() -> I64 with {call(unrestricted)}>(x: view T, f: view F) -> I64 {
+    return Llama(x, f);
+}
+
+fn Siete<T>(x: view T) -> I64 with no_alloc, no_io, no_block, no_suspend {
+    return Pasa(x, fn() -> I64 {
+        return 7;
+    });
+}
+
+fn Igual<T: PartialEq, U>(a: view T, b: view T, x: view U) -> Bool {
+    return a == b;
+}
+
+fn EsTres<U>(n: view I64, x: view U) -> Bool with no_alloc, no_io, no_block, no_suspend {
+    return Igual(n, 3, x);
+}
+
+fn Main() {
+    let bien: Result<I64, I64> = Ok(1);
+    let mal: Result<I64, I64> = Err(2);
+    Print("{Cambia(bien)} {Cambia(mal)}");
+    Print("{Marca(bien)} {Marca(mal)}");
+    Print("{Lista(bien)} {Lista(mal)}");
+    Print(Siete("x"));
+    Print("{EsTres(3, "x")} {EsTres(4, "x")}");
+}

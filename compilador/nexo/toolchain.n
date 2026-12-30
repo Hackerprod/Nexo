@@ -222,7 +222,14 @@ fn Need<T>(x: move Option<T>, why: view String) -> Result<T, String> {
 
 extend Compiler {
     fn Do(self: view, folder: view String, args: view List<String>) -> Result<Ran, String> {
-        return match Ask(self.program, args, folder, self.vars) {
+        var all = args;
+        if self.style == Style.Gnu and args.Contains("-g") {
+            // La carpeta de paso, que cada vez es otra, no se apunta: así el mismo código da el mismo ejecutable.
+            for f in [folder, (project.RealOf(folder)).Or(folder)] {
+                edit all.Push("-ffile-prefix-map={f}=.");
+            }
+        }
+        return match Ask(self.program, all, folder, self.vars) {
             Ok(r) => {
                 value: Ok(r);
             },
@@ -289,7 +296,7 @@ pub fn Whole(p: view Program, quick: view Bool = true) -> String with unrestrict
 // Las opciones de compilar, iguales con un `.c` y con muchos.
 fn Flags(style: view Style, o: view Options) -> List<String> {
     let gnu = style == Style.Gnu;
-    var out = if gnu then ["-std=gnu11", "-w", "-fno-strict-aliasing", "-ffp-contract=off"] else ["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"];
+    var out = if gnu then ["-std=gnu11", "-w", "-fno-strict-aliasing", "-ffp-contract=off"] else ["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT", "/Brepro"];
     edit out.Append(if gnu then (if o.Debug then ["-O0", "-g"] else ["-O3", "-DNDEBUG"]) else if o.Debug then ["/Od", "/Z7"] else ["/O2", "/DNDEBUG"]);
     if o.Stack > 0 {
         edit out.Push("{if gnu then "-D" else "/D"}NX_STACK_BYTES={o.Stack}");
@@ -753,13 +760,11 @@ fn Unite(c: view Compiler, folder: view String, sources: view List<String>, o: v
         }
         edit args.Append(parts);
         edit args.Append(linked.sources);
-        edit args.Push("/Fe{made}");
-        if not linked.files.IsEmpty() or not linked.system.IsEmpty() {
-            edit args.Push("/link");
-            edit args.Append(linked.files);
-            for n in linked.system {
-                edit args.Push("{n}.lib");
-            }
+        // `/Brepro`: sin la hora, y así el mismo código da el mismo ejecutable.
+        edit args.Append(["/Fe{made}", "/link", "/Brepro"]);
+        edit args.Append(linked.files);
+        for n in linked.system {
+            edit args.Push("{n}.lib");
         }
         return c.Do(folder, args);
     }
@@ -792,6 +797,13 @@ fn Unite(c: view Compiler, folder: view String, sources: view List<String>, o: v
     }
     if Windows() {
         edit args.Push("-lws2_32");
+        // Sin la hora ni la carpeta de paso, y así el mismo código da el mismo ejecutable. Cada enlazador lo dice a su manera.
+        let target = c.Do(folder, ["-dumpmachine"])?.text;
+        if target.Contains("msvc") {
+            edit args.Append(["-Wl,/Brepro", "-Wl,/PDBALTPATH:%_PDB%"]);
+        } else if target.Contains("mingw") or target.Contains("windows-gnu") {
+            edit args.Push("-Wl,--no-insert-timestamp");
+        }
         return c.Do(folder, args);
     }
     for f in folders {

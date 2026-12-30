@@ -1,0 +1,11 @@
+// D16 R06: lo que presta `EditParts` acaba con la llamada, y no se puede guardar fuera (issue 85).
+//! NX-E1320 `xs.EditParts(0, 2, 2, 4, move guarda)`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var fuera: Option<Slice<I64>> = None;
+    var guarda = fn [edit fuera](a: edit Slice<I64>, b: edit Slice<I64>) {
+        fuera = Some(a[0..<1]);
+    };
+    Drop(edit xs.EditParts(0, 2, 2, 4, move guarda));
+    Print(fuera);
+}

@@ -1,0 +1,75 @@
+// D16 R06: dos partes separadas de una lista, prestadas a la vez para cambiarlas. Que no se pisen se mira al ejecutar, y nadie más usa la lista mientras (issue 85).
+//> true [4.0, 6.0, 8.0, 2.0, 6.0, 7.0]
+//> false [4.0, 6.0, 8.0, 2.0, 6.0, 7.0]
+//> true [2.0, 6.0, 7.0, 4.0, 6.0, 8.0]
+//> true [d, e, f, a, b, un texto que no cabe dentro del valor]
+//> true [f, e, d, a, b, un texto que no cabe dentro del valor]
+//> true true false
+//> true [[1, 2, 3], [], [4]]
+//> [30, 40, 10, 20]
+fn Resta(p: view Slice<F64>, r: edit Slice<F64>) with no_alloc, no_io, no_block, no_suspend {
+    for j in 0..<Len(r) {
+        r[j] -= 0.5 * p[j];
+    }
+}
+
+// Lo que no reserva ni espera sigue sin hacerlo.
+fn Fila(a: edit Slice<F64>, de: view I64, otra: view I64, n: view I64) -> Bool with no_alloc, no_io, no_block, no_suspend {
+    return edit a.EditParts(de, de + n, otra, otra + n, fn(p: edit, r: edit) {
+        Resta(p, edit r);
+    });
+}
+
+fn Cruza(a: edit Slice<F64>, uno: view I64, otro: view I64, n: view I64) -> Bool with no_alloc, no_io, no_block, no_suspend {
+    return edit a.EditParts(uno, uno + n, otro, otro + n, fn(p: edit, r: edit) {
+        for j in 0..<Len(p) {
+            let v = p[j];
+            p[j] = r[j];
+            r[j] = v;
+        }
+    });
+}
+
+// Con lo que tiene dueño, no se copia ni se pierde nada.
+fn Textos(a: edit List<String>, x: view I64, xx: view I64, y: view I64, yy: view I64) -> Bool with no_alloc, no_io, no_block, no_suspend {
+    return edit a.EditParts(x, xx, y, yy, fn(p: edit, r: edit) {
+        for j in 0..<Len(p) {
+            let de = Replace(edit p[j], "");
+            p[j] = Replace(edit r[j], move de);
+        }
+    });
+}
+
+fn Main() {
+    var a = [4.0, 6.0, 8.0, 2.0, 9.0, 11.0];
+    Print("{Fila(edit a, 1, 4, 2)} {a}");
+    Print("{Fila(edit a, 1, 2, 2)} {a}");
+    Print("{Cruza(edit a, 0, 3, 3)} {a}");
+    var t = ["a", "b", "un texto que no cabe dentro del valor", "d", "e", "f"];
+    Print("{Textos(edit t, 0, 3, 3, 6)} {t}");
+    // La segunda puede ir delante de la primera.
+    Print("{Textos(edit t, 2, 3, 0, 1)} {t}");
+    // Una parte vacía no pisa nada, y las dos iguales sí.
+    Print("{Textos(edit t, 2, 2, 0, 0)} {Textos(edit t, 0, 0, 0, 6)} {Textos(edit t, 0, 6, 0, 6)}");
+    let antes = t;
+    let grande = 9223372036854775807;
+    for m in [[0, 3, 2, 5], [2, 5, 0, 3], [-1, 1, 2, 4], [0, 1, 5, 7], [3, 2, 4, 5], [0, 1, grande, grande], [0, 1, 5, -grande]] {
+        AssertEq(Textos(edit t, m[0], m[1], m[2], m[3]), false);
+    }
+    AssertEq(t, antes);
+    var filas = [[1, 2], [3], [4]];
+    let bien = edit filas.EditParts(0, 1, 1, 2, fn(p: edit, r: edit) {
+        edit p[0].Append(r[0]);
+        edit r[0].Clear();
+    });
+    Print("{bien} {filas}");
+    var fijo: Array<I64, length: 4> = [10, 20, 30, 40];
+    AssertEq(edit fijo.EditParts(0, 2, 2, 4, fn(p: edit, r: edit) {
+        for i in 0..<2 {
+            let v = p[i];
+            p[i] = r[i];
+            r[i] = v;
+        }
+    }), true);
+    Print(fijo);
+}

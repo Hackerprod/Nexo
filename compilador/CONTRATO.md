@@ -19,6 +19,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | P03 | Un préstamo no sobrevive a lo que presta | CUMPLE | `p03_escapa_prestamo` `p03_closure_presta` `p03_guardar_closure_prestada` `p03_closure_mira_lo_que_se_cambia` `p03_closure_mira_otra_cosa` `p03_mirar_un_o` |
 | P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
 | §6.1 y P05 | `no_block` prohíbe todo lo que puede esperar a algo de fuera, también escribir en la consola con `Print` y cerrar un archivo | CUMPLE | `p05_print_puede_esperar` `p05_print_puede_esperar_en_otra` `p05_print_puede_esperar_en_una_closure` `p05_print_puede_esperar_al_soltar` `p05_vaciar_la_consola_puede_esperar` `p05_cerrar_un_archivo_puede_esperar` `p05_escribir_no_reserva` |
+| P05 | Una genérica que llama a otra promete con los tipos y las funciones que le da, también de una en otra, y no con lo que haría cualquiera | CUMPLE | `p05_generica_que_llama_a_otra` `p05_generica_que_cierra_al_llamar` |
 | P05 y D10 | `no_suspend` incluye avanzar un generador | CUMPLE | `p05_generador_suspende` |
 | P05 y T17 | Los contratos de traits, closures y cotas obligan | CUMPLE | `p05_closure_con_contrato` `p05_impl_incumple_trait` `p05_trait_sin_contrato` `p05_operador_que_reserva` `p05_closure_incumple_cota` `p05_closure_incumple_su_contrato` `p05_operador_sin_reserva` `p05_cota_mas_debil` `p05_format_propio_reserva` `p05_cerrar_lo_generico` `p05_recorrer_generador` `p05_igualdad_que_escribe` |
 | P05, D13 y D15 | Lo público dice siempre qué promete, aunque sea nada; lo privado y los métodos de un trait pueden callarlo | CUMPLE | `p05_contratos_publicos` `p05_unrestricted_en_todo` `p05_publica_sin_contrato` `p05_metodo_publico_sin_contrato` `d12_async_publica_sin_contrato` `d12_async_publica_en_corto` |
@@ -84,6 +85,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D16 R06 y P03 | `var s: Slice<T> = edit xs[a..<b];` guarda en una variable una vista que cambia los elementos, sin copiar ni reservar, de una lista, un campo, un `Array`, un bloque u otra vista | CUMPLE | `d16_editable` `d16_editable_async` `d16_editable_fuera` `d16_editable_de_sitios` `d16_editable_con_let` `d16_editable_sin_tipo` `d16_editable_de_let` |
 | D16 R06 y P03 | Mientras existe, lo que mira no se lee ni se cambia por otro lado: ni crece, ni se vacía, ni se entrega, ni se suelta, ni va a una tarea | CUMPLE | `d16_editable_leer_la_lista` `d16_editable_crecer` `d16_editable_vaciar` `d16_editable_quitar` `d16_editable_reasignar` `d16_editable_entregar` `d16_editable_soltar` `d16_editable_despues_de_leer` `d16_editable_de_un_campo` `d16_editable_de_un_elemento` `d16_editable_sacar_de_sitios` `d16_editable_en_closure` `d16_editable_a_una_tarea` |
 | D16 R06 y P03 | Dos vistas de lo mismo no conviven si una cambia, estén o no separadas sus partes | CUMPLE | `d16_editable_solapadas` `d16_editable_dos_partes` `d16_editable_y_otra_que_lee` `d16_editable_otra_dentro` `d16_editable_otra_dentro_y_leer` `d16_editable_y_su_copia` `d16_editable_dos_argumentos` `d16_editable_dos_tareas` |
+| D16 R06 y P03 | La biblioteca sí presta dos a la vez, tras mirar al ejecutar que son sitios distintos: `EditTwo`, dos elementos, y `EditParts`, dos partes. Solo mientras dura la llamada, y sin que nadie más use la lista | CUMPLE | `d16_dos_partes_a_la_vez` `d16_dos_partes_que_salen` `d16_dos_partes_y_la_lista` |
 | D16 R06 y P03 | No se duplica ni se cambia por otra: copiada, entregada, guardada o devuelta, solo lee | CUMPLE | `d16_editable_copiada` `d16_editable_movida` `d16_editable_guardada_solo_lee` `d16_editable_en_struct` `d16_editable_en_option` `d16_editable_en_lista` `d16_editable_devuelta` `d16_editable_devuelta_y_cambiar` `d16_editable_closure_que_copia` `d16_editable_otra_de_leer` `d16_editable_mira_otra_cosa` `d16_editable_cambiada_por_otra` |
 | D16 R06, D13 §6 y D12 §9 | No dura más que lo que mira, ni sigue abierta mientras se espera o se entrega un valor | CUMPLE | `d16_editable_sin_from` `d16_editable_de_lo_que_acaba` `d16_editable_de_un_bloque` `d16_editable_al_esperar` `d16_editable_en_generador` |
 | D16 R06 y D13 §6 | No la guarda lo que puede durar más que ella: `Mutex`, `dyn`, un generador, un trabajo que la hace de algo suyo | CUMPLE | `d16_generador_de_vistas` `d16_vista_en_mutex` `d16_trabajo_que_da_vista_suya` `d16_vista_en_dyn` |
@@ -95,7 +97,7 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 
 | Qué pide el roadmap | Cómo está | Con qué se sabe, o qué falta |
 |---|---|---|
-| Ejecutables, sin optimizar y optimizados | Hecho de otra forma | `nexo build` y `--debug`, por medio de C y no de LLVM (D04). El roadmap y F0 nombran LLVM: falta que el propietario lo dé por bueno |
+| Ejecutables, sin optimizar y optimizados | Hecho de otra forma | `nexo build` y `--debug`, por medio de C y no de LLVM (D04). El propietario lo aceptó el 27 de diciembre de 2026, como paso temporal hasta el generador de código propio: `docs/proposals/autoalojamiento-plan.md` |
 | Intérprete y ejecutable dan lo mismo, con 10.000 programas al azar | Hecho | `pruebas/fuzz.n`: cada programa se interpreta, se compila sin optimizar (la mitad partido en muchos `.c`) y se compila optimizado, y los tres dan lo mismo |
 | `run`, `check`, `build`, `repl`, `test`, `fmt`, `doc` | Hecho | Una batería por orden en `pruebas/`; `fmt` es idempotente y conserva el árbol en todo el repositorio |
 | Errores en JSON | Hecho | `check`, `test`, `doc` y `build --python` con `--json` |
@@ -115,9 +117,10 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Compilación a escala (T26) | Hecho para F2 | `medidas/escala.md`: 10.000 y 100.000 líneas de un corpus sintético variado, con desglose, p95, memoria y ocho clases de cambio. Todas las puertas de §4.3 se pasan y, salvo compilar optimizado 100.000 líneas de golpe, también se llega a las metas. Queda para F6 el proyecto de verdad de ese tamaño |
 | Backend rápido de prueba (D04) | No hace falta hoy | §4.3 lo activa si una puerta no se pasa, y se pasan todas. `nexo run` no genera código |
 | Diagnósticos con causa y arreglo (T25) | Hecho, menos lo que miden personas | `pruebas/errores.n` |
+| Explicación de cada código que se pueda consultar (P09) | Hecho | `nexo explain`, también con `--json`, con el texto de `ERRORES.md`. `pruebas/explicaciones.n` falla si el compilador puede dar un código sin explicar, y comprueba sus ejemplos |
 | Plataformas de §4.2 | Hecho | Las cuatro pasan la batería entera en máquinas de verdad: «Plataformas» |
 
-De F2 falta que el propietario dé por bueno compilar por medio de C (D04), lo que él ha aplazado.
+De F2 falta solo lo que el propietario ha aplazado.
 
 ### Plataformas
 
@@ -310,7 +313,7 @@ guardar trozos sin guardar lo grande, está en la guía («Memoria», en los tex
 - `Compact()` da un texto cuya memoria no pasa del doble de sus bytes y 64. Si ya era así, es la misma.
 - `Replace` acaba con `Compact`, y `Repeat` y un cambio de mayúsculas tienen la suya.
 
-En `nexo run` cada trozo se copia. Cuando `String` esté escrito en Nexo, los dos modos los guardarán igual.
+Desde la 0.10 vale también para `nexo run`, que guarda los textos igual que un ejecutable.
 
 ## F5: concurrencia
 
@@ -352,6 +355,7 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | T24 | HTTP mal formado y tamaños que no cuadran | CUMPLE | `t24_http_mal_escrito` |
 | T24 | Límites de cabecera, cuerpo, conexiones y tiempo; varias peticiones por conexión, enteras o partidas | CUMPLE | `t24_http_tiempos` `t24_http_conexion` |
 | §6.7 y T24 | Cuerpos por partes en los dos lados, con espera a quien va despacio, y respuesta parcial que se nota | CUMPLE | `t24_http_por_partes` `t24_http_partes_mal` |
+| §6.7 y T24 | El cliente usa la misma conexión para lo siguiente, con límites de cuántas guarda y cuánto tiempo; nunca una que traiga algo de otra petición, y solo repite lo que se puede repetir | CUMPLE | `t24_http_cliente` |
 | §6.7 | Rutas con huecos | CUMPLE | `t24_http_rutas` |
 | §6.7 y T24 | HTTPS en los dos lados, con el cifrado del sistema: enteras, por partes y seguidas, con cadena de certificados y claves en cada formato | CUMPLE | `t24_https` |
 | §6.7 y T24 | El certificado y el nombre se comprueban siempre: caducado, de otro equipo, de autoridad desconocida o firmado por él mismo; y se nota si cortan, no cifran o no contestan | CUMPLE | `t24_https_rechazos` |
@@ -395,10 +399,6 @@ sencilla y la del cambio que pide el plan. `pruebas/aplicaciones.n` las corre en
 
 El error de coordinación sembrado se repite veinte de veinte. Tiempos, memoria retenida y latencia de soltar, en
 [medidas/aplicaciones.md](medidas/aplicaciones.md). Los estudios con personas del §7 no se han hecho.
-
-Lo que falta de F5:
-
-- El cliente HTTP abre una conexión por petición; no las reutiliza.
 
 Lo cifrado se ha probado además entre los dos motores y con OpenSSL y curl al otro lado, con TLS 1.2 y 1.3 y con cambio de claves a
 mitad, y con AddressSanitizer. TLS 1.1 se rechaza. §6.7 pide un proveedor mantenido y sin criptografía propia: es el del
@@ -583,7 +583,7 @@ Hay 244 funciones externas distintas, en 267 declaraciones.
 | `text_held` | prelude | Memoria | nada más | Lee cuánta memoria mantiene ocupada un texto |
 | `text_is_utf8` | text | Memoria | nada más | Mira si unos bytes son UTF-8, de 32 en 32 mientras son ASCII |
 | `text_room` | prelude | Memoria | reserva memoria | Amplía el sitio que le sobra a un texto |
-| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. En un ejecutable, uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
+| `text_slice` | prelude | Memoria | reserva memoria | Un trozo del texto. Uno de más de 23 bytes comparte la memoria del texto entero y la mantiene ocupada mientras exista (`Compact` da un texto cuya memoria no pasa del doble de lo suyo y 64 bytes, y puede ser la misma si ya era así); uno más corto se copia dentro de su valor. En `nexo run` se copian todos, aunque se solapen |
 | `text_to_bytes` | prelude | Memoria | reserva memoria | Copia de un texto a una lista |
 | `text_word_at` | prelude | Memoria | nada más | Lee ocho bytes del texto de una vez: con ella se buscan y se leen números y JSON en Nexo |
 | `u64_high` | math, prelude | Memoria | nada más | La mitad alta de un producto de 64 bits por 64: una instrucción del procesador |
@@ -775,7 +775,7 @@ compilador.
 
 - Recarga en caliente (§7): está, con sus tres niveles; lo que se aparta, en «Recarga en caliente». El diseño de H3, cambiar tipos con datos
   vivos, aprobado: `docs/proposals/recarga-h3-datos-vivos.md`.
-- El generador de código propio, sin LLVM ni C (§6).
+- El generador de código propio, sin LLVM ni C (§6). Hasta entonces se compila por medio de C, aceptado por el propietario como paso temporal.
 
 ## Recarga en caliente
 

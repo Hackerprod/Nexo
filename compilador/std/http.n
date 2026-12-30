@@ -800,23 +800,195 @@ pub async fn SendAsync(
     maxBodyBytes: view I64 = 16777216,
     trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Response, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
-    let to = ParseUrl(url)?;
-    if not IsToken(method.Name()) { return Err(Note(method.Name(), -9604)); }
-    var out = WriteHead("{method.Name()} {to.target} HTTP/1.1", headers)?;
-    if Find(headers, "host").IsNone() { edit out.Append("Host: {to.host}\r\n"); }
-    if body != "" or method == Method.Post or method == Method.Put or method == Method.Patch {
-        edit out.Append("Content-Length: {body.ByteLen()}\r\n");
-    }
-    edit out.Append("Connection: close\r\n\r\n");
-    edit out.Append(body);
+    return await Fetch(None, method, url, headers, body, timeoutMs, maxBodyBytes, trust);
+}
 
-    var c = await Reach(url, to, timeoutMs, trust)?;
-    // El servidor puede contestar y cortar sin leer todo lo enviado: la respuesta manda.
-    let sent = await edit c.Write(out);
-    match await ReadResponse(edit c, method, maxBodyBytes) {
-        Ok(x) => { return Ok(x); },
+// Un cliente que guarda abiertas las conexiones y las usa para lo siguiente que se le pida al mismo equipo. Las funciones sueltas, como `http.Get`, abren
+// una cada vez. Se puede copiar y usar desde varias tareas: todas comparten lo guardado, y cada conexión lleva una sola petición a la vez.
+pub struct Client {
+    shelf: task.Mutex<List<Kept>>;
+    most: I64;
+    keepMs: I64;
+    trust: tls.Trust;
+}
+// Una conexión sin usar. `key`: con quién. `since` y `until`: desde cuándo, y hasta cuándo vale.
+struct Kept { key: String; c: net.Stream; since: I64; until: I64; }
+
+// - `maxKept`: cuántas conexiones sin usar guarda, entre todos los equipos. Si no cabe otra, cierra la más antigua. Con 0 no guarda ninguna.
+// - `keepMs`: cuánto tiempo, y menos si el servidor lo dice con `Keep-Alive: timeout=…`. Las caducadas se cierran al pedir otra cosa.
+//
+// Las demás se cierran cuando ya nadie tiene el cliente.
+pub fn NewClient(maxKept: view I64 = 16, keepMs: view I64 = 60000, trust: view tls.Trust = tls.Trust.System()) -> Client with no_block, no_suspend, no_io {
+    return Client(task.NewMutex([]), maxKept, keepMs, trust);
+}
+
+extend Client {
+    // Lo mismo que las funciones sueltas de su nombre. `trust` se dijo al crear el cliente.
+    pub fn Get(self: view, url: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> with no_suspend {
+        return task.Run(self.SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes));
+    }
+    pub fn Post(self: view, url: view String, body: view String, contentType: view String = "application/json", timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> with no_suspend {
+        return task.Run(self.SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes));
+    }
+    pub fn Send(self: view, method: view Method, url: view String, headers: view List<Header>, body: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> with no_suspend {
+        return task.Run(self.SendAsync(method, url, headers, body, timeoutMs, maxBodyBytes));
+    }
+    pub async fn GetAsync(self: view, url: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+        return await self.SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes);
+    }
+    pub async fn PostAsync(self: view, url: view String, body: view String, contentType: view String = "application/json", timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+        return await self.SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes);
+    }
+    pub async fn SendAsync(self: view, method: view Method, url: view String, headers: view List<Header>, body: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+        return await Fetch(Some(self), method, url, headers, body, timeoutMs, maxBodyBytes, self.trust);
+    }
+    // Por partes: la conexión se guarda cuando se ha leído la respuesta entera.
+    pub async fn Open(self: view, url: view String, method: view Method = Method.Get, headers: view List<Header> = [], body: view String = "", idleTimeoutMs: view I64 = 30000) -> Result<Incoming, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+        return await Receive(Some(self), url, method, headers, body, idleTimeoutMs, self.trust);
+    }
+    // Siempre abre una conexión: lo ya enviado no se podría repetir.
+    pub async fn Upload(self: view, url: view String, method: view Method = Method.Post, headers: view List<Header> = [], idleTimeoutMs: view I64 = 30000) -> Result<Outgoing, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+        return await Dial(Some(self), url, method, headers, idleTimeoutMs, self.trust);
+    }
+
+    // Una conexión guardada con ese equipo, o nada. `again`: la petición se puede repetir si sale mal.
+    fn Take(self: view, key: view String, again: view Bool, timeoutMs: view I64) -> Option<net.Stream> {
+        let now = RawClock();
+        with self.shelf.Lock() as shelf {
+            var i = 0;
+            while i < Len(shelf) { if now >= shelf[i].until { Drop(edit shelf.RemoveAt(i)); } else { i += 1; } }
+            // La última usada es la que menos probabilidades tiene de estar cortada.
+            i -= 1;
+            while i >= 0 {
+                if shelf[i].key == key and (again or now - shelf[i].since < freshMs) {
+                    match edit shelf.RemoveAt(i) {
+                        Some(move k) => {
+                            var c = move k.c;
+                            if edit c.Reuse(timeoutMs) { return Some(move c); }
+                        },
+                        None => {}
+                    }
+                }
+                i -= 1;
+            }
+        }
+        return None;
+    }
+    fn Put(self: view, key: view String, c: move net.Stream, forMs: view I64) {
+        let keep = if forMs < self.keepMs then forMs else self.keepMs;
+        if self.most <= 0 or keep <= 0 { return; }
+        let now = RawClock();
+        with self.shelf.Lock() as shelf {
+            while Len(shelf) >= self.most { Drop(edit shelf.RemoveAt(0)); }
+            Push(edit shelf, Kept(key, move c, now, now + keep));
+        }
+    }
+}
+// El servidor puede cerrar una conexión parada justo cuando se le escribe. Una petición que se puede repetir se repite por otra; una que no, solo usa una
+// conexión que acaba de servir.
+const freshMs: I64 = comptime 2000;
+
+// ¿Da igual que llegue dos veces? Es lo que dice la norma (RFC 9110 §9.2.2).
+fn Repeats(method: view Method) -> Bool {
+    match method { Method.Get or Method.Head or Method.Put or Method.Delete or Method.Options => { return true; }, _ => { return false; } }
+}
+
+// Dónde se deja una conexión al acabar con ella.
+struct Berth { client: Client; key: String; forMs: I64; }
+fn Leave(berth: view Option<Berth>, c: move net.Stream) {
+    match berth { Some(b) => { b.client.Put(b.key, move c, b.forMs); }, None => {} }
+}
+
+// Lo que se envía antes del cuerpo.
+fn AskText(url: view Url, method: view Method, headers: view List<Header>, extra: view String, stays: view Bool) -> Result<String, I64> {
+    if not IsToken(method.Name()) { return Err(Note(method.Name(), -9604)); }
+    var out = WriteHead("{method.Name()} {url.target} HTTP/1.1", headers)?;
+    if Find(headers, "host").IsNone() { edit out.Append("Host: {url.host}\r\n"); }
+    edit out.Append(extra);
+    edit out.Append(if stays then "\r\n" else "Connection: close\r\n\r\n");
+    return Ok(out);
+}
+fn Closes(headers: view List<Header>) -> Bool {
+    for h in headers { if IsNamed(h.Key, "connection") and h.Value.ToLower().Contains("close") { return true; } }
+    return false;
+}
+
+// Una petición enviada y el principio de su respuesta.
+struct Asked { c: net.Stream; got: Got; sent: Result<(), I64>; berth: Option<Berth>; }
+
+// `text`: la petición entera. Todo tiene que acabar en `limitMs`, también si hay que repetirla.
+async fn Talk(client: view Option<Client>, url: view String, to: view Url, method: view Method, text: view String, stays: view Bool, limitMs: view I64, trust: view tls.Trust) -> Result<Asked, I64> {
+    let key = KeyOf(to);
+    let end = RawClock() + limitMs;
+    var left = limitMs;
+    var fresh = false;
+    while true {
+        var kept: Option<net.Stream> = None;
+        if not fresh { match client { Some(x) => { kept = x.Take(key, Repeats(method), left); }, None => {} } }
+        let reused = kept.IsSome();
+        var c = match move kept { Some(move x) => { value: move x; }, None => { value: await Reach(url, to, left, trust)?; } };
+        edit c.Limit(left);
+        // El servidor puede contestar y cortar sin leer todo lo enviado: la respuesta manda.
+        let sent = await edit c.Write(text);
+        if reused {
+            let first = await edit c.Ready();
+            if first != Ok(true) and first != Err(-9504) {
+                // La cerró sin contestar nada.
+                if not Repeats(method) { return Err(Note(url, -9505)); }
+                fresh = true;
+                left = if limitMs <= 0 then limitMs else end - RawClock();
+                if limitMs > 0 and left <= 0 { return Err(Note(url, -9504)); }
+                continue;
+            }
+        }
+        match await ReadStatus(edit c) {
+            Ok(move got) => {
+                let keep = stays and sent.IsOk() and got.stays;
+                let berth = match client { Some(x) => { value: if keep then Some(Berth(x, key, StaysFor(got.answer.Headers))) else None; }, None => { value: None; } };
+                return Ok(Asked(move c, move got, sent, move berth));
+            },
+            Err(e) => {
+                sent?;
+                return Err(if e == -9601 then e else Note(url, e));
+            }
+        }
+    }
+}
+fn KeyOf(to: view Url) -> String { return "{if to.secure then "https" else "http"} {to.address.ToLower()}"; }
+
+// Lo que dice el servidor que la tendrá abierta, con un margen. Si no lo dice, sin límite.
+fn StaysFor(headers: view List<Header>) -> I64 {
+    match Find(headers, "keep-alive") {
+        Some(x) => {
+            for part in x.ToLower().Split(",") {
+                let p = part.Trim();
+                if p.StartsWith("timeout=") {
+                    match Digits(Cut(p, 8, p.ByteLen()).Trim(), 10) { Ok(n) => { if n < 1000000 { return n * 1000 - 1000; } }, Err(_) => {} }
+                }
+            }
+        },
+        None => {}
+    }
+    return 9223372036854775807;
+}
+
+async fn Fetch(client: move Option<Client>, method: view Method, url: view String, headers: view List<Header>, body: view String, timeoutMs: view I64, maxBodyBytes: view I64, trust: view tls.Trust) -> Result<Response, I64> {
+    let to = ParseUrl(url)?;
+    let stays = client.IsSome() and not Closes(headers);
+    let sized = body != "" or method == Method.Post or method == Method.Put or method == Method.Patch;
+    var text = AskText(to, method, headers, if sized then "Content-Length: {body.ByteLen()}\r\n" else "", stays)?;
+    edit text.Append(body);
+    var asked = await Talk(client, url, to, method, text, stays, timeoutMs, trust)?;
+    var answer = move asked.got.answer;
+    let whole = await ReadWhole(edit asked.c, method, answer, maxBodyBytes);
+    match whole {
+        Ok(x) => {
+            answer.Body = x;
+            Leave(asked.berth, move asked.c);
+            return Ok(move answer);
+        },
         Err(e) => {
-            sent?;
+            asked.sent?;
             return Err(if e == -9601 then e else Note(url, e));
         }
     }
@@ -832,25 +1004,23 @@ async fn Reach(url: view String, to: view Url, limitMs: view I64, trust: view tl
     return Ok(move c);
 }
 
-async fn ReadResponse(c: edit net.Stream, asked: view Method, maxBodyBytes: view I64) -> Result<Response, I64> {
-    var answer = await ReadStatus(edit c)?;
-    if HasBody(asked, answer.Status) {
-        let size = BodySize(answer.Headers)?;
-        answer.Body = if size == -2 then await edit c.ReadAll(maxBodyBytes)? else await ReadBody(edit c, size, maxBodyBytes)?;
-    }
-    return Ok(move answer);
+async fn ReadWhole(c: edit net.Stream, asked: view Method, answer: view Response, maxBodyBytes: view I64) -> Result<String, I64> {
+    if not HasBody(asked, answer.Status) { return Ok(""); }
+    let size = BodySize(answer.Headers)?;
+    return if size == -2 then await edit c.ReadAll(maxBodyBytes) else await ReadBody(edit c, size, maxBodyBytes);
 }
 fn HasBody(asked: view Method, status: view I64) -> Bool { return asked != Method.Head and status != 204 and status != 304; }
 
-// La respuesta, sin su cuerpo.
-async fn ReadStatus(c: edit net.Stream) -> Result<Response, I64> {
+// La respuesta, sin su cuerpo. `stays`: el servidor admite otra petición por la misma conexión.
+struct Got { answer: Response; stays: Bool; }
+async fn ReadStatus(c: edit net.Stream) -> Result<Got, I64> {
     while true {
         let head = await ReadHead(edit c, 65536)?;
         let words = head.first.Split(" ");
         if Len(words) < 2 or not words[0].StartsWith("HTTP/1.") or words[1].ByteLen() != 3 { return Err(Note(head.first, -9601)); }
         let status = Digits(words[1], 10)?;
         // Los 1xx son avisos: la respuesta de verdad viene después.
-        if status >= 200 { return Ok(Response(status, head.headers, "")); }
+        if status >= 200 { return Ok(Got(Response(status, head.headers, ""), words[0] == "HTTP/1.1" and not Closes(head.headers))); }
     }
 }
 
@@ -1080,13 +1250,32 @@ async fn Close(limits: view Limits, request: view Request, wire: view task.Mutex
 pub struct Incoming {
     pub Status: I64;
     pub Headers: List<Header>;
-    wire: Wire;
+    // Nada, cuando se ha leído entera y la conexión ya se ha dejado para otra petición.
+    wire: Option<Wire>;
+    berth: Option<Berth>;
 }
 extend Incoming {
     pub fn Header(self: view, name: view String) -> Option<String> with no_block, no_suspend, no_io { return Find(self.Headers, name); }
     pub fn IsOk(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return self.Status >= 200 and self.Status < 300; }
     // La siguiente parte del cuerpo, o `None` si ya está todo. Mientras no se lee, el servidor espera.
-    pub async fn Read(self: edit) -> Result<Option<Bytes>, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} { return await NextPart(edit self.wire); }
+    pub async fn Read(self: edit) -> Result<Option<Bytes>, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+        var w = match Replace(edit self.wire, None) { Some(move x) => { value: move x; }, None => { return Ok(None); } };
+        let part = await NextPart(edit w);
+        edit self.Settle(move w);
+        return part;
+    }
+    // Acabada y sin fallos, la conexión sirve para otra.
+    fn Settle(self: edit, w: move Wire) {
+        if w.over and w.failed == 0 and self.berth.IsSome() { Leave(self.berth, move w.c); } else { self.wire = Some(move w); }
+    }
+}
+fn Arrive(asked: move Asked, method: view Method, idle: view I64) -> Result<Incoming, I64> {
+    let answer = asked.got.answer;
+    let size = BodySize(answer.Headers)?;
+    let over = not HasBody(method, answer.Status);
+    var out = Incoming(answer.Status, answer.Headers, None, if over or size != -2 then asked.berth else None);
+    edit out.Settle(NewWire(move asked.c, idle, 9223372036854775807, size, over, Sending.Nothing));
+    return Ok(move out);
 }
 
 // Una petición que se envía por partes: `WriteText` o `WriteBytes`, y al final `Answer`.
@@ -1094,6 +1283,8 @@ pub struct Outgoing {
     url: String;
     method: Method;
     wire: Wire;
+    client: Option<Client>;
+    key: String;
 }
 extend Outgoing {
     pub async fn WriteText(self: edit, text: view String) -> Result<(), I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} { return await PutPart(edit self.wire, text, []); }
@@ -1104,12 +1295,10 @@ extend Outgoing {
         let sent = await EndParts(edit w);
         edit w.c.Limit(w.idle);
         match await ReadStatus(edit w.c) {
-            Ok(answer) => {
-                let size = BodySize(answer.Headers)?;
-                w.over = not HasBody(self.method, answer.Status) or size == 0;
-                w.chunked = size == -1;
-                w.left = if size == -1 then 0 else if size == -2 then -1 else size;
-                return Ok(Incoming(answer.Status, answer.Headers, move w));
+            Ok(move got) => {
+                let keep = sent.IsOk() and got.stays;
+                let berth = match self.client { Some(x) => { value: if keep then Some(Berth(x, self.key, StaysFor(got.answer.Headers))) else None; }, None => { value: None; } };
+                return Arrive(Asked(move w.c, move got, sent, move berth), self.method, w.idle);
             },
             Err(e) => {
                 sent?;
@@ -1128,13 +1317,7 @@ pub async fn Open(
     idleTimeoutMs: view I64 = 30000,
     trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Incoming, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
-    var all = headers;
-    let bare = body == "" and method != Method.Post and method != Method.Put and method != Method.Patch;
-    if not bare { Push(edit all, Entry("Content-Length", "{body.ByteLen()}")); }
-    var out = await Dial(url, method, all, bare, idleTimeoutMs, trust)?;
-    // El servidor puede contestar y cortar sin leerlo todo: la respuesta manda.
-    Drop(await edit out.WriteText(body));
-    return await (move out).Answer();
+    return await Receive(None, url, method, headers, body, idleTimeoutMs, trust);
 }
 // Empieza una petición cuyo cuerpo se envía por partes. Si `headers` trae `Content-Length`, tiene que medir eso.
 pub async fn Upload(
@@ -1144,19 +1327,24 @@ pub async fn Upload(
     idleTimeoutMs: view I64 = 30000,
     trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Outgoing, I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
-    return await Dial(url, method, headers, false, idleTimeoutMs, trust);
+    return await Dial(None, url, method, headers, idleTimeoutMs, trust);
 }
-async fn Dial(url: view String, method: view Method, headers: view List<Header>, bare: view Bool, idle: view I64, trust: view tls.Trust) -> Result<Outgoing, I64> {
+async fn Receive(client: move Option<Client>, url: view String, method: view Method, headers: view List<Header>, body: view String, idle: view I64, trust: view tls.Trust) -> Result<Incoming, I64> {
     let to = ParseUrl(url)?;
-    if not IsToken(method.Name()) { return Err(Note(method.Name(), -9604)); }
+    let stays = client.IsSome() and not Closes(headers);
+    let sized = body != "" or method == Method.Post or method == Method.Put or method == Method.Patch;
+    var text = AskText(to, method, headers, if sized then "Content-Length: {body.ByteLen()}\r\n" else "", stays)?;
+    edit text.Append(body);
+    return Arrive(await Talk(client, url, to, method, text, stays, idle, trust)?, method, idle);
+}
+async fn Dial(client: move Option<Client>, url: view String, method: view Method, headers: view List<Header>, idle: view I64, trust: view tls.Trust) -> Result<Outgoing, I64> {
+    let to = ParseUrl(url)?;
+    let stays = client.IsSome() and not Closes(headers);
     let size = BodySize(headers)?;
-    var head = WriteHead("{method.Name()} {to.target} HTTP/1.1", headers)?;
-    if Find(headers, "host").IsNone() { edit head.Append("Host: {to.host}\r\n"); }
-    if not bare and size == -2 { edit head.Append("Transfer-Encoding: chunked\r\n"); }
-    edit head.Append("Connection: close\r\n\r\n");
+    let head = AskText(to, method, headers, if size == -2 then "Transfer-Encoding: chunked\r\n" else "", stays)?;
     var c = await Reach(url, to, idle, trust)?;
     await edit c.Write(head)?;
-    return Ok(Outgoing(url, method, NewWire(move c, idle, 9223372036854775807, 0, false, if bare then Sending.Hidden else if size >= 0 then Sending.Exact(size) else Sending.Chunks)));
+    return Ok(Outgoing(url, method, NewWire(move c, idle, 9223372036854775807, 0, false, if size >= 0 then Sending.Exact(size) else Sending.Chunks), if stays then move client else None, KeyOf(to)));
 }
 
 // ---- Rutas ----

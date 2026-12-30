@@ -420,7 +420,7 @@ pub struct Checker {
     pub Chosen: Map<Site, Chosen>;
     pub Spoken: Map<Site, I64>;
     pub Needs: List<Instance>;
-    // Lo que se llama desde un cuerpo genérico con closures que ya se conocen.
+    // Lo que se llama desde un cuerpo genérico, con lo que se le da: puede depender de los tipos de ese cuerpo.
     pub Given: List<Instance>;
     pub Operands: Map<Site, List<List<I64>>>;
     goals: List<Goal>;
@@ -833,9 +833,7 @@ extend Checker {
             None => {}
         }
         edit self.Define(move decls)?;
-        if want == Want.Main {
-            edit self.CheckMain()?;
-        }
+        edit self.CheckMain(want == Want.Main)?;
         return finish.Finish(edit self, want);
     }
     // La biblioteca entera, sin programa.
@@ -1010,7 +1008,8 @@ extend Checker {
         }
         return -1;
     }
-    fn CheckMain(self: edit) -> Result<(), Diag> {
+    // Que `Main` sirva para empezar. Solo es obligatoria para ejecutar, pero si está escrita, tiene que valer.
+    fn CheckMain(self: edit, needed: view Bool) -> Result<(), Diag> {
         var r = -1;
         for i in 0..<self.Modules.Len() {
             if self.Modules[i].Name == "package" {
@@ -1033,6 +1032,9 @@ extend Checker {
             }
         };
         if m < 0 {
+            if not needed {
+                return Ok(());
+            }
             return Err(diag.New(self.Modules[r].File, 0, 0, "NX-E0112", "falta la función de entrada `fn Main()`"));
         }
         let d = self.Fns[m].Decl;
@@ -3075,7 +3077,7 @@ fn Renamed(n: view String) -> Option<String> {
             value: "";
         }
     };
-    return if new.IsEmpty() then None else Some("ahora se llama `{new}`; `nexo fmt --migrate programa.n` lo cambia todo de una vez");
+    return if new.IsEmpty() then None else Some("ahora se llama `{new}`");
 }
 
 // ¿Declara este módulo de la biblioteca algo público con ese nombre?

@@ -212,6 +212,8 @@ pub struct Param {
 struct Lent {
     place: Place;
     edit: Bool;
+    // Va solo un trozo, `xs[a..<b]`.
+    part: Bool;
     at: Span;
 }
 
@@ -324,7 +326,7 @@ struct Lower {
     task: I64;
     // Se llama a `std.task`.
     lax: Bool;
-    // Se está bajando `Slice.EditTwo`, que presta dos sitios de la misma lista después de mirar que son distintos.
+    // Se está bajando `Slice.EditTwo` o `Slice.EditParts`, que prestan dos sitios de la misma lista después de mirar que son distintos.
     apart: Bool;
     // Los grupos de tareas de las regiones abiertas, y lo que esas tareas tienen prestado.
     crews: List<Crew>;
@@ -1918,7 +1920,7 @@ pub fn LowerFn(c: edit Checker, f: view I64, given: view List<I64>, id: view I64
     }
     var l = NewLower(c, module, Shared(Generic(names, owner, given, open)));
     l.at = d.Value.Name.Span;
-    l.apart = module == check.Prelude and d.Value.Name.Name == "EditTwo";
+    l.apart = module == check.Prelude and ["EditTwo", "EditParts"].Contains(d.Value.Name.Name);
     var params: List<Param> = [];
     var called: List<String> = [];
     for p in sig.Value.Params {
@@ -3701,6 +3703,10 @@ extend Lower {
         let j = OnlyIndex(q);
         return not self.apart or i < 0 or j < 0 or i == j;
     }
+    // Si dos argumentos no pueden ir en la misma llamada.
+    fn Crossed(self: view, a: view Lent, b: view Lent) -> Bool {
+        return (a.edit or b.edit) and not (self.apart and a.part and b.part) and self.Clash(a.place, b.place);
+    }
     // Lo que tiene prestado una variable de la consola.
     fn Lends(self: view, p: view Place, reads: view Bool) -> Option<Owned> {
         for x in self.owned {
@@ -5396,8 +5402,10 @@ extend Lower {
                     edit late.Push(Later(pt, v, e.Span));
                 }
                 if not x.temp {
-                    edit lent.Push(Lent(x.of, edits, e.Span));
-                    edit self.borrows.Push(Borrow(x.of, false, if edits then "otro argumento lo va a modificar" else "otro argumento lo está leyendo"));
+                    edit lent.Push(Lent(x.of, edits, true, e.Span));
+                    if not self.apart {
+                        edit self.borrows.Push(Borrow(x.of, false, if edits then "otro argumento lo va a modificar" else "otro argumento lo está leyendo"));
+                    }
                 }
                 out[k] = IArg.Val(Opnd.Local(x.at));
                 continue;
@@ -5428,7 +5436,7 @@ extend Lower {
                 let p = self.Lasting(v, x.Span)?;
                 edit self.CanEdit(edit c, p, x.Span)?;
                 edit self.borrows.Push(Borrow(p, false, "otro argumento lo va a modificar"));
-                edit lent.Push(Lent(p, true, x.Span));
+                edit lent.Push(Lent(p, true, false, x.Span));
                 out[k] = if c.IsSlice(v.Type) then edit self.Again(edit c, p, v.Type, true) else edit self.Lend(edit c, p);
                 continue;
             }
@@ -5493,7 +5501,7 @@ extend Lower {
                     let ty = v.Type;
                     let p = edit self.ToPlace(edit c, v);
                     if not temp {
-                        edit lent.Push(Lent(p, false, e.Span));
+                        edit lent.Push(Lent(p, false, false, e.Span));
                         edit self.borrows.Push(Borrow(p, false, "otro argumento lo está leyendo"));
                     }
                     out[k] = IArg.Ref(edit self.LendDyn(edit c, p, ty, known, e.Span));
@@ -5508,7 +5516,7 @@ extend Lower {
             if mode == Mode.View and not v.temp {
                 match v.k {
                     Vk.Place(p) => {
-                        edit lent.Push(Lent(p, false, e.Span));
+                        edit lent.Push(Lent(p, false, false, e.Span));
                     },
                     _ => {}
                 }
@@ -5532,7 +5540,7 @@ extend Lower {
         }
         for i in 0..<lent.Len() {
             for j in i + 1..<lent.Len() {
-                if (lent[i].edit or lent[j].edit) and self.Clash(lent[i].place, lent[j].place) {
+                if self.Crossed(lent[i], lent[j]) {
                     return Err(self.Bad(lent[j].at, "NX-E1105", "`{self.Called(lent[i].place.Base)}` se pasa con `edit` y otra vez en la misma llamada").With("guarda antes una copia: `let copia = …;`"));
                 }
             }
@@ -6182,7 +6190,7 @@ extend Lower {
         let at = edit self.Tmp(edit c, t);
         edit self.Put(Inst.Slice(at, of, from, Opnd.Local(n)));
         edit self.sliced.Push(Sliced(at, of, edits));
-        if edits {
+        if edits and not self.apart {
             edit self.facts.Cuts.Push(at);
         }
         return Ok(Seen(at, of, temp));
@@ -7784,7 +7792,7 @@ extend Lower {
                 }
                 match edit c.CallMask(ct) {
                     Some(m) => {
-                        edit self.draft.By(ct, true, m.BitNot(), e.Span, "llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`");
+                        edit self.draft.By(ct, effects.Act.Call, m.BitNot(), e.Span, "llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`");
                     },
                     None => {}
                 }
@@ -8298,10 +8306,10 @@ extend Lower {
             all = JoinLists(all, NumberMethods(c, t));
         }
         if n.Name == "ToArray" and all.Contains("ToList") {
-            return d.With("ahora se llama `ToList`; `nexo fmt --migrate programa.n` lo cambia todo de una vez");
+            return d.With("ahora se llama `ToList`");
         }
         if n.Name == "FromArray" and all.Contains("FromList") {
-            return d.With("ahora se llama `FromList`; `nexo fmt --migrate programa.n` lo cambia todo de una vez");
+            return d.With("ahora se llama `FromList`");
         }
         match diag.Near(n.Name, all) {
             Some(k) => {
@@ -8504,16 +8512,9 @@ extend Lower {
             if known {
                 edit c.Needs.Push(check.Instance(f, ts));
                 node = Node.Needs(c.Needs.Len() - 1);
-            } else if self.env.Value.open and not isAsync {
-                // Con una closure escrita aquí se sabe lo que hará, aunque falte por saber lo demás.
-                var some = false;
-                for t in ts {
-                    some = some or c.Types.Closure(t) >= 0;
-                }
-                if some {
-                    edit c.Given.Push(check.Instance(f, ts));
-                    node = Node.Given(c.Given.Len() - 1);
-                }
+            } else if self.env.Value.open and not isAsync and not ts.IsEmpty() {
+                edit c.Given.Push(check.Instance(f, ts));
+                node = Node.Given(c.Given.Len() - 1);
             }
             // Preparar el trabajo no lo hace: cuenta donde se espere o se lance.
             if not isAsync {
@@ -8931,21 +8932,21 @@ extend Lower {
                             }
                         }
                     }
-                    edit refs.Push(Lent(q, edits, s));
+                    edit refs.Push(Lent(q, edits, false, s));
                 },
                 _ => {
                     let k = self.SeenAs(args[i]);
                     if k < 0 {
                         continue;
                     }
-                    edit refs.Push(Lent(self.sliced[k].of, edits, s));
+                    edit refs.Push(Lent(self.sliced[k].of, edits, true, s));
                 }
             }
             any = any or edits;
         }
         for i in 0..<refs.Len() {
             for j in i + 1..<refs.Len() {
-                if (refs[i].edit or refs[j].edit) and self.Clash(refs[i].place, refs[j].place) {
+                if self.Crossed(refs[i], refs[j]) {
                     return Err(self.Bad(s, "NX-E1105", "`{self.Called(refs[i].place.Base)}` se pasa con `edit` y otra vez en la misma llamada"));
                 }
             }

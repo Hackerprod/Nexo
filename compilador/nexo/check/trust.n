@@ -746,7 +746,7 @@ pub fn Render(files: view List<ir.Text>, r: view Report) -> String with no_io {
     if order.IsEmpty() {
         edit o.Append("El programa no tiene módulos de confianza ni librerías de C.\n\n");
     }
-    edit o.Append("De la biblioteca, lo que puede llegar a usar:\n");
+    let head = o.ByteLen();
     for c in classes {
         var names: List<String> = [];
         for s in r.Symbols {
@@ -768,7 +768,11 @@ pub fn Render(files: view List<ir.Text>, r: view Report) -> String with no_io {
     if not low.IsEmpty() {
         edit o.Append("  Nexo con bloques de `std.mem`, {low.Len()}: {Ticks(low)}\n");
     }
-    return o;
+    if o.ByteLen() == head {
+        return "{o}De la biblioteca no usa nada que no sea Nexo.\n";
+    }
+    let used = (o.SliceBytes(head, o.ByteLen())).Or("");
+    return "{(o.SliceBytes(0, head)).Or("")}De la biblioteca, lo que puede llegar a usar:\n{used}";
 }
 
 // Las tablas de `CONTRATO.md`, a partir de la biblioteca entera.

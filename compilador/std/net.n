@@ -453,6 +453,12 @@ extend Listener {
 }
 
 extend Stream {
+    // Para volver a usarla, con otro tiempo máximo. `false`: el otro lado ha cortado, o ha dicho algo que nadie le ha pedido.
+    pub(package) fn Reuse(self: edit, timeoutMs: view I64) -> Bool with no_suspend {
+        self.pipe.timeout = timeoutMs;
+        self.pipe.limit = 0;
+        return self.pipe.at == Len(self.pipe.inbox) and edit self.pipe.Fill() == later;
+    }
     pub fn Limit(self: edit, ms: view I64) with no_suspend { self.pipe.limit = Until(ms); }
 
     pub async fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
