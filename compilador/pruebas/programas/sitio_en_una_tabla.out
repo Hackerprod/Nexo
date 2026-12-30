@@ -1,0 +1,14 @@
+filas 1000000000000000 Err(-9901) 10
+filas 9223372036854775807 Err(-9901) 10
+filas 0 Ok(()) 10
+filas -1 Ok(()) 10
+filas -9223372036854775807 Ok(()) 10
+filas Fila(id: 77, marca: 77, precio: 38.5, nombre: fila 77) Fila(id: 3, marca: 3, precio: 1.5, nombre: fila 3) 1199
+Ok(()) [8]
+columnas 1000000000000000 Err(-9901) 10
+columnas 9223372036854775807 Err(-9901) 10
+columnas 0 Ok(()) 10
+columnas -1 Ok(()) 10
+columnas -9223372036854775807 Ok(()) 10
+columnas Fila(id: 77, marca: 77, precio: 38.5, nombre: fila 77) Fila(id: 3, marca: 3, precio: 1.5, nombre: fila 3) 1199
+Ok(()) [8]

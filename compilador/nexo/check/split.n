@@ -3,7 +3,7 @@
 // Donde hace falta un puntero a una fila entera se monta con `Gather`, que no copia ni reserva nada.
 use package.ast.AdtBody;
 use package.ir;
-use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Opnd, Place, Proj, Value};
+use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Opnd, Place, Proj, RawOp, Value};
 use package.types;
 use package.types.Ty;
 use package.check.Checker;
@@ -467,13 +467,29 @@ extend Split {
                 edit self.Do(Inst.MakeRegional(l, q));
             },
             Inst.Room(l, p, o) => {
-                let q = edit self.Place(edit c, p);
-                edit self.Do(Inst.Room(l, q, o));
+                match edit self.Spot(edit c, p) {
+                    Spot.Rows(r) => {
+                        for col in r.cols {
+                            edit self.Do(Inst.Room(l, col, o));
+                        }
+                    },
+                    _ => {
+                        let q = edit self.Place(edit c, p);
+                        edit self.Do(Inst.Room(l, q, o));
+                    }
+                }
             },
             Inst.Raw(l, op, p, v) => {
                 var q: Option<Place> = None;
                 match p {
                     Some(x) => {
+                        match edit self.Spot(edit c, x) {
+                            Spot.Rows(r) => {
+                                edit self.EachColumn(l, op, r, v);
+                                return;
+                            },
+                            _ => {}
+                        }
                         q = Some(edit self.Place(edit c, x));
                     },
                     None => {}
@@ -511,6 +527,23 @@ extend Split {
             _ => {
                 edit self.Do(i);
             }
+        }
+    }
+    // `TryRoom` en cada columna, hasta la primera que diga que no: `l` es si han podido todas. Una con más sitio que las otras no cambia nada.
+    fn EachColumn(self: edit, l: view I64, op: view RawOp, r: view Rows, v: view List<Opnd>) {
+        if op != RawOp.TryRoom {
+            Fail("filas");
+        }
+        var stops: List<I64> = [];
+        for k in 0..<r.cols.Len() {
+            if k > 0 {
+                edit stops.Push(edit self.Emit(Inst.Br(Num(l), self.code.Len() + 1, 0)));
+            }
+            edit self.Do(Inst.Raw(l, op, Some(r.cols[k]), v));
+        }
+        let end = self.code.Len();
+        for k in stops {
+            self.code[k] = Inst.Br(Num(l), k + 1, end);
         }
     }
     // Los índices pueden cambiar luego: la fila es la de ahora.

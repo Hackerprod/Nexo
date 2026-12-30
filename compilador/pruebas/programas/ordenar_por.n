@@ -1,0 +1,144 @@
+// `SortBy` con claves enteras, que van junto a lo que ordenan, y con las demás: el mismo orden, y los iguales como estaban (issue 92).
+use std.core;
+
+@derive(Format, PartialEq)
+struct Ficha {
+    clave: I64;
+    puesto: I64;
+}
+
+struct Llave {
+    clave: I64;
+    puesto: I64;
+}
+
+impl Resource for Llave {
+    fn Close(self: edit) {
+        if self.puesto == 0 {
+            Print("cierra la primera, {self.clave}");
+        }
+    }
+}
+
+struct Azar {
+    x: I64;
+}
+
+extend Azar {
+    fn Otro(self: edit, hasta: view I64) -> I64 {
+        self.x = (self.x * 1103515245 + 12345) % 2147483648;
+        return self.x / 7 % hasta;
+    }
+}
+
+// Los de una lista, por su clave y su puesto: el orden que tiene que salir, buscado de otra manera.
+fn Bien(xs: view List<Ficha>, alReves: view Bool) -> Bool {
+    var vistos = core.FillList(false, Len(xs));
+    for i in 0..<Len(xs) {
+        vistos[xs[i].puesto] = true;
+        if i > 0 {
+            let a = xs[i - 1];
+            let b = xs[i];
+            if a.clave == b.clave and a.puesto > b.puesto or a.clave != b.clave and (a.clave < b.clave) == alReves {
+                return false;
+            }
+        }
+    }
+    return not vistos.Contains(false);
+}
+
+fn Main() {
+    var azar = Azar(7);
+    for n in [0, 1, 2, 7, 8, 9, 16, 17, 31, 64, 65, 100, 257, 1000, 3000] {
+        for clases in [1, 3, 50, 1000000] {
+            for alReves in [false, true] {
+                var fichas: List<Ficha> = [];
+                for i in 0..<n {
+                    edit fichas.Push(Ficha(edit azar.Otro(clases) - clases / 2, i));
+                }
+                let antes = fichas;
+                // Clave I64 y se ordenan structs; clave que no es entera; y clave U64, que no cabe en I64.
+                edit fichas.SortBy(fn(f: view Ficha) -> I64 {
+                    return f.clave;
+                }, alReves);
+                AssertEq(Bien(fichas, alReves), true);
+                var otras = antes;
+                edit otras.SortBy(fn(f: view Ficha) -> Option<I64> {
+                    return Some(f.clave);
+                }, alReves);
+                AssertEq(otras, fichas);
+                otras = antes;
+                edit otras.SortBy(fn(f: view Ficha) -> U64 {
+                    return U64(f.clave + 1000000);
+                }, alReves);
+                AssertEq(otras, fichas);
+                otras = antes;
+                edit otras.SortBy(fn(f: view Ficha) -> I32 {
+                    return I32(f.clave);
+                }, alReves);
+                AssertEq(otras, fichas);
+                // Se ordenan enteros: los puestos.
+                var puestos: List<I64> = [];
+                var cortos: List<U16> = [];
+                for f in antes {
+                    edit puestos.Push(f.puesto);
+                    edit cortos.Push(U16(f.puesto));
+                }
+                edit puestos.SortBy(fn [view antes](i: view I64) -> I64 {
+                    return antes[i].clave;
+                }, alReves);
+                edit cortos.SortBy(fn [view antes](i: view U16) -> I64 {
+                    return antes[I64(i)].clave;
+                }, alReves);
+                for i in 0..<n {
+                    AssertEq(puestos[i], fichas[i].puesto);
+                    AssertEq(I64(cortos[i]), puestos[i]);
+                }
+            }
+        }
+    }
+    // Los de los extremos, y con signo.
+    var lejos = [0, 9223372036854775807, -1, -9223372036854775808, 5, -9223372036854775807, 9223372036854775806, 0, 1];
+    edit lejos.SortBy(fn(x: view I64) -> I64 {
+        return x;
+    });
+    Print(lejos);
+    edit lejos.SortBy(fn(x: view I64) -> I64 {
+        return x;
+    }, descending: true);
+    Print(lejos);
+    var chicos: List<I8> = [3, -128, 127, 0, -1, 3];
+    edit chicos.SortBy(fn(x: view I8) -> I8 {
+        return x;
+    }, descending: true);
+    Print(chicos);
+    var grandes: List<U64> = [18446744073709551615, 0, 9223372036854775808, 7];
+    edit grandes.SortBy(fn(x: view U64) -> U64 {
+        return x;
+    });
+    Print(grandes);
+    var nombres = ["sandía", "uva", "pera", "kiwi", "higo", "melocotón"];
+    edit nombres.SortBy(fn(x: view String) -> I64 {
+        return x.ByteLen();
+    });
+    Print(nombres);
+    edit nombres.SortBy(fn(x: view String) -> String {
+        return x;
+    }, descending: true);
+    Print(nombres);
+    // Solo un trozo.
+    var trozo = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0];
+    edit trozo[2..<8].SortBy(fn(x: view I64) -> I64 {
+        return x;
+    });
+    Print(trozo);
+    // Lo que no se copia se mueve, y se cierra una vez.
+    var llaves: List<Llave> = [];
+    for i in 0..<40 {
+        edit llaves.Push(Llave(i * 7 % 11, i));
+    }
+    edit llaves.SortBy(fn(x: view Llave) -> I64 {
+        return x.clave;
+    });
+    Print("{llaves[0].puesto} {llaves[1].puesto} {llaves[39].puesto}");
+}
