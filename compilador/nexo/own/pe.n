@@ -1,10 +1,10 @@
-// El enlazador de Windows: con lo que escribe `x64.n` y el runtime, que llega como un objeto COFF ya compilado, hace un ejecutable. No llama a nadie.
+// El enlazador de Windows: con lo que escribe `write.n` y el runtime, que llega como un objeto COFF ya compilado, hace un ejecutable. No llama a nadie.
 //
 // Sale en cuatro trozos: el código, lo que solo se lee, los datos y lo que hay que mover si no se carga en su sitio. Cada uno está en el archivo donde va
 // a estar en la memoria, salvo el último. Las funciones del sistema se piden a la biblioteca que las tiene.
 use package.own.link.{Aimed, Asked, Begins, Get, Host, Laid, Linked, NameAt, Pad, Poke, Put, Sites, StampOf, Up, Version};
 use package.own.rest.Hot;
-use package.own.x64.{InBlank, InData, Out};
+use package.own.write.{InBlank, InData, Out};
 use std.text;
 
 // Dónde se busca lo que se pide al sistema.

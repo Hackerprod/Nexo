@@ -1,11 +1,11 @@
-// El enlazador: con lo que escribe `x64.n` y el runtime, que llega como un objeto ELF ya compilado, hace un ejecutable de Linux, para x86-64 o arm64. No llama a nadie.
+// El enlazador: con lo que escribe `write.n` y el runtime, que llega como un objeto ELF ya compilado, hace un ejecutable de Linux, para x86-64 o arm64. No llama a nadie.
 //
 // Sale en tres trozos: lo que solo se lee, el código y los datos. Es independiente de dónde se cargue, y lo que lleva direcciones queda de solo lectura al
 // arrancar, como hacen los enlazadores de siempre. De la biblioteca de C del sistema se importa cada función por su nombre.
 use package.own.arm;
 use package.own.asm.Reloc;
 use package.own.rest.Hot;
-use package.own.x64.{InBlank, InData, Out};
+use package.own.write.{InBlank, InData, Out};
 use std.parse;
 use std.text;
 

@@ -3,7 +3,7 @@ pub mod alloc;
 pub mod arm;
 pub mod asm;
 pub mod hot;
-pub mod x64;
+pub mod write;
 pub mod obj;
 pub mod rest;
 pub mod link;

@@ -260,7 +260,7 @@ pub fn OwnHere(o: view Options) -> Bool with unrestricted {
 fn Alone(p: view Program, o: view Options) -> Bool {
     let said = (env.Get("NEXO_PROPIO")).Or("");
     let asked = said == "1" or o.Debug and said != "0" and o.Cc.IsEmpty() and (env.Get("NEXO_UNIT")).IsNone();
-    return asked and OwnHere(o) and not o.Shared and (o.Hot.IsEmpty() or not carried.Asked(p)) and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.x64.Fits(p);
+    return asked and OwnHere(o) and not o.Shared and (o.Hot.IsEmpty() or not carried.Asked(p)) and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.write.Fits(p);
 }
 
 // Crea el ejecutable de un programa. Sin optimizar y si es grande, por partes: a la vez, y solo las que han cambiado. Optimizado va siempre en un
@@ -268,7 +268,7 @@ fn Alone(p: view Program, o: view Options) -> Bool {
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Write);
     if Alone(p, o) {
-        let made = if o.Hot.IsEmpty() then package.own.x64.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, raw.Host()) else Changing(p, o);
+        let made = if o.Hot.IsEmpty() then package.own.write.Write(package.vm.inline.Inlined(p), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, raw.Host()) else Changing(p, o);
         times.Back(before);
         return OwnBuild(made, o);
     }
@@ -375,7 +375,7 @@ pub fn Build(code: view String, o: view Options) -> Result<(), String> with unre
 }
 
 // Une lo que ha escrito el generador propio con el runtime, sin llamar a nadie más: el compilador de C solo hace falta para el runtime, una vez.
-fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), String> with unrestricted {
+fn OwnBuild(made: view package.own.write.Out, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Link);
     let runtime = Ready(made.Kind, o)?;
     let linked = if Mac() then package.own.macho.Link(made, runtime)? else if Windows() then package.own.pe.Link(made, runtime, System()?)? else package.own.link.Link(made, runtime, Machine()?, o.Debug)?;
@@ -391,10 +391,10 @@ fn OwnBuild(made: view package.own.x64.Out, o: view Options) -> Result<(), Strin
 }
 
 // Lo que escribe el generador propio para un ejecutable que se puede cambiar en marcha.
-fn Changing(p: view Program, o: view Options) -> package.own.x64.Out {
+fn Changing(p: view Program, o: view Options) -> package.own.write.Out {
     var q = p;
     let guide = package.own.hot.Prepared(edit q, cgen.hot.NewPlan(p), NewMap(), o.Hot);
-    return package.own.x64.Write(q, o.Stack, [], Some(guide), raw.Host());
+    return package.own.write.Write(q, o.Stack, [], Some(guide), raw.Host());
 }
 
 // El ejecutable de `nexo`.

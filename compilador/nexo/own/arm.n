@@ -830,6 +830,7 @@ pub fn Stub(b: edit List<U8>, at: view I64, slot: view I64) with no_io {
 
 // Donde empieza un ejecutable de Linux: lo mismo que hace `_start` de la biblioteca de C. `begin`: el salto a `__libc_start_main`.
 pub const StartSize: I64 = comptime 48;
+
 pub fn Start(b: edit List<U8>, at: view I64, main: view I64, begin: view I64) with no_io {
     // mov x29, 0; mov x30, 0; mov x5, x0; ldr x1, [sp]; add x2, sp, 8; mov x6, sp; adrp x0; add x0; mov x3, 0; mov x4, 0; bl; brk
     let all = [3531603968 + 29, 3531603968 + 30, 2852127712 + 5, 4181721088 + 992 + 1, 2432696320 + 8192 + 992 + 2, 2432696320 + 992 + 6, 2415919104, 2432696320, 3531603968 + 3, 3531603968 + 4, 2483027968, 3558866976];

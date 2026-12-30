@@ -1,5 +1,5 @@
 // Un archivo objeto ELF de Linux x86-64, para enlazarlo con lo que todavía sale por C.
-use package.own.x64.{InData, Out};
+use package.own.write.{InData, Out};
 
 fn Put(to: edit List<U8>, n: view I64, size: view I64) {
     let u = n.WrappingU64();

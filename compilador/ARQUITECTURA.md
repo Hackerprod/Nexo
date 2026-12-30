@@ -493,19 +493,21 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `p
 
 ## El generador propio
 
-En Linux y en Windows x86-64, `nexo build --debug` va por `own/` (`toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita y `=1` lo pone también en lo
+En Linux, en Windows x86-64 y en macOS arm64, `nexo build --debug` va por `own/` (`toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita y `=1` lo pone también en lo
 optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
 
 | Módulo | Qué hace |
 |---|---|
-| `x64.n` | De cada función en IR, ya con lo pequeño pegado (`vm.inline`), a código máquina. Cada función se escribe sola, de una pasada |
+| `write.n` | De cada función en IR, ya con lo pequeño pegado (`vm.inline`), a código máquina. Cada función se escribe sola, de una pasada |
 | `alloc.n` | Qué local vive en qué registro: tramos de vida y recorrido lineal. Los que hay que señalar con una dirección van a memoria |
-| `asm.n` | Los bytes de cada instrucción, las etiquetas y lo que queda por enlazar |
+| `asm.n` | Los bytes de cada instrucción de x86-64, las etiquetas y lo que queda por enlazar |
+| `arm.n` | Lo mismo en arm64: cada función de `asm.n` va aquí si `Asm.Arm` |
 | `rest.n` | El runtime en C como un solo archivo con todo a la vista. Se compila una vez por combinación: con hilos, vigilando los textos, y la del propio `nexo` |
 | `link.n` | Une las dos cosas y escribe el ejecutable: solo lo que se usa, `.dynamic`, TLS, RELRO y la versión de cada símbolo del sistema |
 | `pe.n` | Lo mismo que `link.n`, para Windows: lee un objeto COFF y escribe el `.exe`, o la DLL de un cambio |
+| `macho.n` | Lo mismo para macOS arm64: lee un objeto Mach-O y escribe el ejecutable, o la `.dylib` de un cambio, con su firma |
 | `hot.n` | Lo que se mira en cada función de un ejecutable que se puede cambiar, y las copias que siguen a mitad de otra: su IR, con los locales de fuera como referencias |
-| `change.n` | Un cambio en marcha: qué funciones van y las tablas que lee `rt/nx_hot.h`. Lo escribe `link.n`, o `pe.n`, como una biblioteca que no pide nada a nadie |
+| `change.n` | Un cambio en marcha: qué funciones van y las tablas que lee `rt/nx_hot.h`. Lo escribe `link.n`, `pe.n` o `macho.n`, como una biblioteca que no pide nada a nadie |
 | `obj.n` | Lo mismo como un `.o`, para mirarlo con `objdump`: `nexo interno propio PROGRAMA SALIDA` |
 
 - **El runtime ya compilado va dentro de `nexo`** (`runtime/N.o`, `carried.n`), así que no hace falta compilador de C. Con `NEXO_RT` se compila el de esa
@@ -521,6 +523,11 @@ optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
   hilo se busca por `gs:[0x58]`, con el índice 0, que es siempre el del ejecutable; un marco de una página o más se baja tocando cada página; y las
   funciones de la biblioteca de C pasan por una del runtime (`nxo_…`), porque tienen el otro convenio. De qué DLL es cada función se lee de las del
   sistema (`toolchain.System`), y se guarda. Se puede probar desde Linux con Wine: `nexo interno otro windows PROGRAMA RUNTIMES SALIDA SYSTEM32`.
+- **En arm64 se escriben las mismas instrucciones**, y `arm.n` pasa cada una a las suyas: cada registro de los de x86-64 es siempre el mismo de los de allí,
+  y quedan otros de paso para lo que no cabe en una. Cambia lo que el convenio pide: el resultado de una función de C llega en `x0` y `x1`, el que va en
+  memoria se dice en `x8`, y un struct de más de 16 bytes se pasa por su dirección.
+- **En macOS el runtime va entero**, porque sus objetos no vienen partidos por funciones. Lo de cada hilo lo da una función del sistema que se encuentra
+  por la propia variable, y el ejecutable va firmado: la huella de cada 4 KB, que es lo que mira el sistema antes de dejarlo correr.
 - **Las funciones de cada tipo** (`glue.n`) se escriben solo si alguien las pide, y una vez.
 - **Un entero en un registro está siempre extendido** a 64 bits según su signo, y `rax`, `rcx`, `rdx`, `xmm0` y `xmm1` son de paso.
 - **Lo prueban** el contrato entero, los programas al azar y la IR al azar, que comparan `nexo run`, C y propio; y `pruebas/generaciones.n`, que `nexo`

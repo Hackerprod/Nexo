@@ -2,8 +2,8 @@
 
 ## Sin publicar
 
-- **En Linux y en Windows x86-64, `nexo build --debug` ya no necesita un compilador de C**: el código máquina y el ejecutable los escribe Nexo. Un programa pequeño se
-  construye en unas 5 centésimas de segundo. Con `--cc`, `--cpu` o librerías de C sigue yendo por C, y también lo optimizado. En
+- **`nexo build --debug` ya no necesita un compilador de C**, ni en Linux, ni en Windows, ni en macOS: el código máquina y el ejecutable los escribe Nexo. Un programa pequeño se
+  construye en unas 5 centésimas de segundo. Con `--cc`, `--cpu` o librerías de C sigue yendo por C, y también lo optimizado. Los Mac con Intel, igual. En
   Windows, si se construye `nexo` sin clang, no lleva esta parte y todo va por C como antes.
 - **La recarga de esos ejecutables tampoco lo necesita**, ni al cambiar un tipo, y un cambio entra en unas 3 décimas de segundo en vez de 1. Un cambio puede
   usar ya cualquier cosa de la biblioteca, aunque el ejecutable no la usara.

@@ -1,11 +1,11 @@
-// El enlazador de macOS arm64: con lo que escribe `x64.n` y el runtime, que llega como un objeto Mach-O ya compilado, hace un ejecutable firmado. No llama
+// El enlazador de macOS arm64: con lo que escribe `write.n` y el runtime, que llega como un objeto Mach-O ya compilado, hace un ejecutable firmado. No llama
 // a nadie. El runtime va entero: aquí un objeto no viene partido por funciones.
 //
 // Cada cosa está en el archivo donde va a estar en la memoria, contando desde `home`. Las funciones del sistema son todas de `libSystem`.
 use package.own.arm;
 use package.own.link.{Begins, Get, Linked, NameAt, Pad, Poke, Put, Sites, StampOf, Up};
 use package.own.rest.Hot;
-use package.own.x64.{InBlank, InData, Out};
+use package.own.write.{InBlank, InData, Out};
 use package.sha;
 use std.text;
 

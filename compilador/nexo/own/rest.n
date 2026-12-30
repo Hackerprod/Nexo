@@ -1,4 +1,4 @@
-// El runtime en C, entero y en un solo archivo, para compilarlo una vez y no con cada programa. Lo que escribe `x64.n` lo llama por su nombre.
+// El runtime en C, entero y en un solo archivo, para compilarlo una vez y no con cada programa. Lo que escribe `write.n` lo llama por su nombre.
 use package.cgen;
 use package.runtime;
 

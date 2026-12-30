@@ -9,7 +9,7 @@ use package.hot.{Pair, Stop};
 use package.hot.morph;
 use package.hot.morph.How;
 use package.own;
-use package.own.x64.Word;
+use package.own.write.Word;
 use package.ir.{Arg, Cap, Func, Inst, Opnd, Place, Program, Proj, TyDef};
 use extension package.cgen.hot.Gen;
 use extension package.cgen.types.Gen;
@@ -962,7 +962,7 @@ fn Raised(p: view Program, f: view I64) -> I64 {
 pub const Slotted: I64 = comptime 88;
 
 // Las escribe en los datos del cambio, y da dónde. Las funciones que hacen falta quedan pedidas.
-pub fn Lay(p: view Program, g: edit own.x64.Gen, guide: view own.hot.Guide, points: view Points, c: view morph.Plan) -> I64 with no_io {
+pub fn Lay(p: view Program, g: edit own.write.Gen, guide: view own.hot.Guide, points: view Points, c: view morph.Plan) -> I64 with no_io {
     var all = TablesOf(p, points, c);
     var needs: List<I64> = [];
     for x in all.needs {

@@ -123,7 +123,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
             match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
                 Ok(p) => {
                     let start = time.Ticks();
-                    let o = own.x64.Write(vm.inline.Inlined(p), 0, [], None, if rest.Len() == 3 then 10 else 0);
+                    let o = own.write.Write(vm.inline.Inlined(p), 0, [], None, if rest.Len() == 3 then 10 else 0);
                     let bytes = own.obj.Write(o);
                     Print("{o.Starts.Len()} símbolos, {o.Asm.Code.Len()} bytes de código, {o.Data.Len()} de datos, {time.Ticks() - start}");
                     return if (fs.WriteBytes("{rest[1]}.o", bytes)).IsOk() and (fs.WriteText("{rest[1]}.c", own.rest.Source(o.Kind))).IsOk() then 0 else 1;
@@ -147,7 +147,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                     for kind in own.rest.Carried {
                         edit made.Push(carried.Piece("runtime/{kind}.o", (fs.ReadBytes("{rest[2]}/{kind}.o")).Or([])));
                     }
-                    let o = own.x64.Write(vm.inline.Inlined(p), 0, if carried.Asked(p) then carried.Pieces(p, made) else [], None, if windows then 2 else if rest[0] == "mac" then 11 else 10);
+                    let o = own.write.Write(vm.inline.Inlined(p), 0, if carried.Asked(p) then carried.Pieces(p, made) else [], None, if windows then 2 else if rest[0] == "mac" then 11 else 10);
                     let given = (fs.ReadBytes("{rest[2]}/{o.Kind}.o")).Or([]);
                     var host = own.link.Host("/lib/ld-linux-aarch64.so.1", [], NewMap());
                     if windows {
