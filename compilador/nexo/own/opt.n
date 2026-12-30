@@ -285,6 +285,7 @@ extend Work {
             edit self.Look(p);
             did = edit self.Nearby(p) or did;
             did = edit self.Placed(p) or did;
+            did = edit self.Direct() or did;
             edit self.Compact();
             edit self.Look(p);
             edit self.Needs();
@@ -655,6 +656,99 @@ extend Work {
         return did;
     }
     // Lo que se hace en un local solo para llevarlo a otro se hace en el otro. Vale para cualquier tipo.
+    // `for edit b in xs { b = v; }` pasa por la dirección del elemento: si solo se usa ahí mismo, se nombra el elemento.
+    fn Direct(self: edit) -> Bool {
+        var did = false;
+        var named = core.FillList(0, self.locals.Len());
+        var places: List<Use> = [];
+        for i in 0..<self.code.Len() {
+            if self.live[i] and not self.gone[i] {
+                self.code[i].Every(edit places);
+                for u in places {
+                    named[u.At.Base] += 1;
+                }
+            }
+        }
+        for i in 0..<self.code.Len() {
+            if self.gone[i] or not self.live[i] {
+                continue;
+            }
+            let from = match self.code[i] {
+                Inst.Ref(_, q) => {
+                    value: q;
+                },
+                _ => {
+                    value: At(-1);
+                }
+            };
+            let d = self.code[i].Dst();
+            if from.Base < 0 or from.Proj.Len() != 1 or self.writes[d] != 1 or from.Base == d {
+                continue;
+            }
+            let o = match from.Proj[0] {
+                Proj.At(Opnd.Local(l)) => {
+                    value: l;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if o < 0 or not self.plain[o] {
+                continue;
+            }
+            var uses: List<I64> = [];
+            var j = i + 1;
+            while j < self.code.Len() and j < i + 16 and self.targets[j] == 0 and uses.Len() < named[d] {
+                if not self.gone[j] {
+                    let x = self.code[j];
+                    let simple = match x {
+                        Inst.Copy(_, _) or Inst.Store(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Const(_, _) => {
+                            value: true;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                    let writes = match x {
+                        Inst.Store(q, _) => {
+                            value: if q.Proj.IsEmpty() then q.Base else -1;
+                        },
+                        _ => {
+                            value: x.Dst();
+                        }
+                    };
+                    if not simple or writes == o or writes == from.Base {
+                        break;
+                    }
+                    match steps.PlaceIn(x) {
+                        Some(q) => {
+                            if q.Base == d {
+                                edit uses.Push(j);
+                            }
+                        },
+                        None => {}
+                    }
+                }
+                j += 1;
+            }
+            if uses.IsEmpty() or uses.Len() != named[d] {
+                continue;
+            }
+            for k in uses {
+                match steps.PlaceIn(self.code[k]) {
+                    Some(q) => {
+                        var proj = from.Proj;
+                        edit proj.Append(q.Proj);
+                        self.code[k] = steps.With(self.code[k], Place(from.Base, move proj));
+                    },
+                    None => {}
+                }
+            }
+            self.gone[i] = true;
+            did = true;
+        }
+        return did;
+    }
     fn Placed(self: edit, p: view Program) -> Bool {
         let n = self.locals.Len();
         var named = core.FillList(0, n);
@@ -4955,6 +5049,24 @@ extend Work {
             edit self.Needs();
         }
     }
+    // ¿Se llega a ese elemento en cada acceso sin ninguna cuenta aparte ni nada que comprobar?
+    fn Reachable(self: view, p: view Program, g: view Element) -> Bool {
+        let k = g.list.Proj.Len();
+        for i in g.uses {
+            let q = PlaceIn(self.code[i]);
+            if k > 0 or q.Proj.Len() != 1 {
+                return false;
+            }
+            match q.Proj[0] {
+                Proj.At(_) => {},
+                _ => {
+                    return false;
+                }
+            }
+        }
+        let t = TypeAt(p, self.locals, PlaceIn(self.code[g.uses[0]]));
+        return t >= 0 and self.locals[g.list.Base].IsRef and steps.IsEasy(p.Layout(t).Size);
+    }
     fn Elements(self: edit, p: view Program) {
         edit self.Look(p);
         edit self.Needs();
@@ -5032,7 +5144,7 @@ extend Work {
         }
         var extra: List<Extra> = [];
         for g in done {
-            if g.uses.Len() < 2 {
+            if g.uses.Len() < 2 or self.Reachable(p, g) {
                 continue;
             }
             let first = g.uses[0];
