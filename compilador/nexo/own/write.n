@@ -233,6 +233,14 @@ pub struct Gen {
     windows: Bool;
     // Dónde está lo que se compara a continuación, que aún no se ha leído, y qué local es.
     waiting: Option<Wait>;
+    // Cuál se escribe detrás de la de ahora, o -1.
+    next: I64;
+}
+
+// Un trozo de la función que se escribe seguido: hasta `to`, sin él.
+struct Part {
+    from: I64;
+    to: I64;
 }
 
 // Un local que se compara a continuación, y dónde está, que aún no se ha leído.
@@ -528,7 +536,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1711,11 +1719,31 @@ extend Gen {
                 }
             }
         }
+        // Lo que solo hace un camino raro va aparte, detrás de lo demás.
+        let detours = if self.guide.IsEmpty() and not self.framed then chill.Detours(p.Funcs[f].Code, live) else core.FillList(-1, p.Funcs[f].Code.Len());
+        var parts = [Part(0, p.Funcs[f].Code.Len())];
+        var part = 0;
         var past = 0;
-        for i in 0..<p.Funcs[f].Code.Len() {
+        var falls = false;
+        var i = -1;
+        while part < parts.Len() {
+            i += 1;
             if i < past {
                 continue;
             }
+            if i >= parts[part].to {
+                if part > 0 and falls {
+                    edit self.a.Jump(self.labels[parts[part].to]);
+                }
+                part += 1;
+                if part < parts.Len() {
+                    i = parts[part].from - 1;
+                    past = 0;
+                }
+                continue;
+            }
+            self.next = if part > 0 and i + 1 == parts[part].to then -1 else i + 1;
+            falls = not live[i] or not Ends(p.Funcs[f].Code[i], self.next);
             if i < self.turns.Len() and self.turns[i] {
                 if i > 0 and live[i - 1] and not Ends(p.Funcs[f].Code[i - 1], i) {
                     self.pc = i - 1;
@@ -1748,13 +1776,20 @@ extend Gen {
                         edit self.Tabled(p, choices[tables[i]]);
                     }
                     past = i + 2;
+                    falls = true;
                     continue;
                 }
                 if self.guide.IsEmpty() and not self.framed {
                     past = edit self.Chosen(p, f, live, i);
                     if past > i {
+                        falls = true;
                         continue;
                     }
+                }
+                if detours[i] > 0 and self.Straight(i, detours[i]) {
+                    self.next = detours[i];
+                    edit parts.Push(Part(i + 1, detours[i]));
+                    past = detours[i];
                 }
                 if self.guide.IsEmpty() {
                     let over = i < self.asides.Len() and self.asides[i];
@@ -3056,8 +3091,17 @@ extend Gen {
             }
         }
     }
+    // ¿Se puede escribir ese trozo en otro sitio? Sí, si ningún local cambia de lugar entre medias.
+    fn Straight(self: view, at: view I64, to: view I64) -> Bool {
+        for k in at + 1..=to {
+            if k < self.turns.Len() and self.turns[k] {
+                return false;
+            }
+        }
+        return self.labels[at + 1] >= 0 and self.labels[to] >= 0;
+    }
     fn Go(self: edit, to: view I64) {
-        if to != self.pc + 1 {
+        if to != self.next {
             let way = edit self.Way(to);
             edit self.a.Jump(way);
         }
@@ -3097,7 +3141,7 @@ extend Gen {
             edit self.Go(no);
             return;
         }
-        if yes == self.pc + 1 {
+        if yes == self.next {
             let way = edit self.Way(no);
             edit self.a.JumpIf(Not(how), way);
         } else {
