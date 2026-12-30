@@ -201,6 +201,8 @@ pub struct Gen {
     // Dónde se deja lo que da la función, si es más que un par de palabras: el registro que lleva esa dirección, o -1. Los locales que solo están para
     // darse se hacen allí mismo, sin copiarlos al final.
     landing: I64;
+    // El texto corto escrito en el programa que solo lee la comparación que viene: se compara con él sin ponerlo en ningún sitio.
+    quoted: I64;
     // De qué locales hay alguna dirección guardada. Vacía, sin mirar aún.
     pointed: List<Bool>;
     // Lo que se resta es una negación: solo cambia cómo se dice el fallo.
@@ -508,7 +510,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1541,6 +1543,26 @@ fn Pointed(p: view Program, f: view Func, live: view List<Bool>) -> List<Bool> {
     return out;
 }
 
+fn IsWhole(q: view Place, l: view I64) -> Bool {
+    return q.Base == l and q.Proj.IsEmpty();
+}
+
+// Las tres palabras de un texto de hasta 23 bytes.
+fn Packed(s: view String) -> List<I64> {
+    let n = s.ByteLen();
+    var out: List<I64> = [];
+    for k in 0..<3 {
+        var w = U64(0);
+        for i in 0..<8 {
+            let at = k * 8 + i;
+            let b = if at < n then U64(s.ByteAt(at)) else if at == 23 then U64(n).BitOr(128) else 0;
+            w = w.BitOr(b.ShiftLeft(i * 8));
+        }
+        edit out.Push(w.WrappingI64());
+    }
+    return out;
+}
+
 // Dice que ahí está la dirección, y no el valor.
 fn Flagged(m: view Mem) -> Mem {
     return Mem(m.Base, -1, 0, m.Disp, -1);
@@ -1563,6 +1585,7 @@ extend Gen {
         self.tails = [];
         self.hidden = 0;
         self.landing = -1;
+        self.quoted = -1;
         self.pointed = [];
         self.negates = false;
         self.from = 0;
@@ -1950,7 +1973,7 @@ extend Gen {
             Inst.CallExt(_, "math_sqrt", _) => {
                 value: 0;
             },
-            Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
+            Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Cmp(_, _, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
                 value: 1;
             },
             Inst.Hash(_, q) => {
@@ -1999,7 +2022,12 @@ extend Gen {
                 value: 0;
             },
             Inst.Copy(_, q) => {
-                value: if self.shapes.All[TypeOf(p, f, q)].Drop then 1 else 0;
+                let t = TypeOf(p, f, q);
+                value: if self.shapes.All[t].Drop and not IsText(p, t) then 1 else 0;
+            },
+            Inst.Eq(_, a, _) => {
+                let t = TypeOf(p, f, a);
+                value: if IsText(p, t) or IsScalar(p, t) then 0 else 1;
             },
             _ => {
                 value: 0;
@@ -2414,6 +2442,42 @@ extend Gen {
                     _ => {}
                 }
             },
+            // Dos textos que no van los dos dentro de su valor.
+            31 => {
+                match p.Funcs[self.f].Code[t.back] {
+                    Inst.Eq(d, a, b) => {
+                        let held = edit self.Guard(d);
+                        match t.a {
+                            Opnd.Const(Value.Str(_)) => {
+                                let l = p.Funcs[self.f].Code[t.back - 1].Dst();
+                                edit self.Put(p, self.Slot(l), t.a, p.Funcs[self.f].Locals[l].Type);
+                            },
+                            _ => {}
+                        }
+                        let m = edit self.Place(p, a);
+                        let n = edit self.Place(p, b);
+                        edit self.Given(p, [Datum.To(m), Datum.To(n)]);
+                        edit self.Reaches("nx_str_eq");
+                        edit self.Back(held);
+                        edit self.a.AluK(asm.Cmp, 1, Rm.Reg(accumulator), 1);
+                        edit self.a.Jump(t.m.Symbol);
+                    },
+                    _ => {}
+                }
+            },
+            // Copiar un texto que tiene su memoria aparte.
+            32 => {
+                match p.Funcs[self.f].Code[t.back] {
+                    Inst.Copy(d, q) => {
+                        let held = edit self.Guard(d);
+                        let m = edit self.Reach(p, q);
+                        edit self.Returning(p, d, p.Funcs[self.f].Locals[d].Type, m);
+                        edit self.Back(held);
+                        edit self.a.Jump(t.m.Symbol);
+                    },
+                    _ => {}
+                }
+            },
             // Lo que se sustituye por otra función.
             20 => {
                 edit self.a.JumpAt(self.SlotAt(0));
@@ -2515,6 +2579,10 @@ extend Gen {
         match x {
             Inst.Runs(_, _, _) => {},
             Inst.Const(_, v) => {
+                if self.Quotes(p, d, v) {
+                    self.quoted = d;
+                    return;
+                }
                 edit self.Set(p, d, Opnd.Const(v));
             },
             Inst.Copy(_, q) or Inst.Take(_, q) => {
@@ -2538,6 +2606,17 @@ extend Gen {
                 if takes {
                     edit self.Fetch(p, d, t, m);
                     edit self.Clear(p, t, m);
+                    return;
+                }
+                if IsText(p, t) {
+                    let slow = edit self.a.Label();
+                    let join = edit self.a.Label();
+                    edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
+                    edit self.a.Test(8, accumulator, accumulator);
+                    edit self.a.JumpIf(asm.More, slow);
+                    edit self.tails.Push(Tail(slow, 32, Loc(0, 0, 0), Opnd.Const(Value.Unit), Mem(0, -1, 0, 0, join), "", self.pc, [], -1));
+                    edit self.Bytes(self.Slot(d), m, 24);
+                    edit self.a.Here(join);
                     return;
                 }
                 if InMemory(p, t, self.shapes) and (q.Base == d or p.Funcs[f].Locals[q.Base].IsRef and (edit self.Reached(p, d))) {
@@ -2629,8 +2708,15 @@ extend Gen {
                 }
                 var m = edit self.Reach(p, q);
                 let done = edit self.a.Label();
-                let text = IsText(p, e);
-                if text {
+                let some = match p.Types[e] {
+                    TyDef.String or TyDef.List(_) => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                if some {
                     edit self.a.AluK(asm.Cmp, 8, Rm.At(Beyond(m, 16)), 0);
                     edit self.a.JumpIf(asm.NotMore, done);
                 }
@@ -5226,6 +5312,95 @@ extend Gen {
     }
 
     // ---- Comparar, resumir y escribir un lugar ----
+    fn Quotes(self: view, p: view Program, d: view I64, v: view Value) -> Bool {
+        let fits = match v {
+            Value.Str(s) => {
+                value: s.ByteLen() <= 23;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if not fits or not self.guide.IsEmpty() or self.framed or self.reads[d] != 1 or self.pc + 1 >= p.Funcs[self.f].Code.Len() or self.targets[self.pc + 1] > 0 {
+            return false;
+        }
+        return match p.Funcs[self.f].Code[self.pc + 1] {
+            Inst.Eq(_, a, b) => {
+                value: IsWhole(a, d) != IsWhole(b, d);
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    // Dos textos. Casi siempre van los dos dentro de su valor, y basta con comparar sus tres palabras; si no, se pregunta.
+    fn Texts(self: edit, p: view Program, d: view I64, a: view Place, b: view Place) {
+        let join = edit self.a.Label();
+        let slow = edit self.a.Label();
+        var said = Opnd.Const(Value.Unit);
+        if self.quoted >= 0 {
+            match p.Funcs[self.f].Code[self.pc - 1] {
+                Inst.Const(_, Value.Str(s)) => {
+                    said = Opnd.Const(Value.Str(s));
+                    let words = Packed(s);
+                    let x = edit self.Place(p, if a.Base == self.quoted then b else a);
+                    let m = edit self.Again(x, third);
+                    edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
+                    edit self.a.Set(second, words[2]);
+                    edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(second));
+                    if self.a.Arm {
+                        edit self.a.Test(8, accumulator, accumulator);
+                    }
+                    edit self.a.JumpIf(asm.Less, slow);
+                    for k in [1, 0] {
+                        if words[k] == 0 {
+                            edit self.a.Alu(asm.Or, 8, accumulator, Rm.At(Beyond(m, k * 8)));
+                        } else {
+                            edit self.a.Set(second, words[k]);
+                            edit self.a.Alu(asm.Xor, 8, second, Rm.At(Beyond(m, k * 8)));
+                            edit self.a.Alu(asm.Or, 8, accumulator, Rm.Reg(second));
+                        }
+                    }
+                },
+                _ => {
+                    Fail("falta el texto");
+                }
+            }
+            self.quoted = -1;
+        } else {
+            let x = edit self.Place(p, a);
+            let y = edit self.Place(p, b);
+            if x.Scale == 0 and y.Scale == 0 {
+                let held = edit self.Guard(d);
+                edit self.Given(p, [Datum.To(x), Datum.To(y)]);
+                edit self.Reaches("nx_str_eq");
+                edit self.Back(held);
+                edit self.Truth(p, d);
+                return;
+            }
+            let m = edit self.Again(x, third);
+            let n = edit self.Again(y, third);
+            edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
+            edit self.a.Alu(asm.And, 8, accumulator, Rm.At(Beyond(n, 16)));
+            if self.a.Arm {
+                edit self.a.Test(8, accumulator, accumulator);
+            }
+            edit self.a.JumpIf(asm.NotLess, slow);
+            edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
+            edit self.a.Alu(asm.Xor, 8, accumulator, Rm.At(Beyond(n, 16)));
+            for k in [1, 0] {
+                edit self.a.Load(second, 8, false, Beyond(m, k * 8));
+                edit self.a.Alu(asm.Xor, 8, second, Rm.At(Beyond(n, k * 8)));
+                edit self.a.Alu(asm.Or, 8, accumulator, Rm.Reg(second));
+            }
+        }
+        if self.a.Arm {
+            edit self.a.Test(8, accumulator, accumulator);
+        }
+        edit self.a.Here(join);
+        edit self.tails.Push(Tail(slow, 31, Loc(0, 0, 0), said, Mem(0, -1, 0, 0, join), "", self.pc, [], -1));
+        edit self.Verdict(p, d, asm.Same);
+    }
     fn Equal(self: edit, p: view Program, d: view I64, a: view Place, b: view Place) {
         let t = TypeOf(p, p.Funcs[self.f], a);
         if IsFloat(p, t) {
@@ -5251,14 +5426,14 @@ extend Gen {
             edit self.Verdict(p, d, asm.Same);
             return;
         }
+        if IsText(p, t) {
+            edit self.Texts(p, d, a, b);
+            return;
+        }
         let m = edit self.Place(p, a);
         let n = edit self.Place(p, b);
         edit self.Given(p, [Datum.To(m), Datum.To(n)]);
-        if IsText(p, t) {
-            edit self.Reaches("nx_str_eq");
-        } else {
-            edit self.Glued(2, t);
-        }
+        edit self.Glued(2, t);
         edit self.Truth(p, d);
     }
     // Un entero o una palabra de un lugar, en ese registro.
