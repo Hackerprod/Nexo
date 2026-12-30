@@ -821,47 +821,11 @@ typedef struct { void* p; nx_i64 n, c; } nx_block;
 #define NX_ADDR(x) ((nx_i64)(intptr_t)(x))
 #define NX_NOWHERE UINT64_C(0)
 
-/* ---- List<T>: { T* p; nx_i64 n, c; } ---- */
-static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
-  if (*c > INT64_MAX / 2) nx_oom();
-  /* La primera vez, lo que de todas formas da `malloc`. */
-  *c = *c < 4 ? each < 8 ? 32 / (nx_i64)each : 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
-}
-/* Sitio para `extra` más: el justo si la lista es nueva. */
-static void* nx_array_room(void* p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
-  if (n > INT64_MAX / 4 || extra > INT64_MAX / 4) nx_oom();
-  *c = n + extra > *c * 2 ? n + extra : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
-}
-/* Lo mismo antes de un bucle que va a añadir `extra`. Si no se puede, la lista queda como estaba y el bucle la hará crecer poco a poco:
-   puede que falle por otra cosa mucho antes de necesitar tanto. Tampoco se piden de golpe más de NX_AHEAD bytes. */
+/* ---- List<T>: { T* p; nx_i64 n, c; } ----
+   Cómo crece está en rt/lists.n. Desde C se dice así: sitio para uno más en una lista llena. */
+#define NX_GROW(P, N, C, T) do { nx_block q_ = {(P), (N), (C)}; nx_lists_grow(NX_ADDR(&q_), sizeof(T)); (P) = (T*)q_.p; (C) = q_.c; } while (0)
+/* Antes de un bucle no se piden de golpe más de estos bytes. */
 #define NX_AHEAD ((nx_u64)1 << 30)
-static nx_bool nx_array_ahead(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
-  nx_i64 to = n + extra > *c * 2 ? n + extra : *c * 2; void* q;
-  if (n > INT64_MAX / 4 || (nx_u64)to > (nx_u64)PTRDIFF_MAX / each) return 0;
-  q = nx_get_more(*p, (size_t)to * each); if (!q) return 0;
-  NX_COUNT(); *p = q; *c = to; return 1;
-}
-
-/* `List.TryReserve`: con el crecimiento de siempre o, si no lo hay, lo justo. Si no se puede, la lista queda como estaba. Lo que el
-   sistema no da no cuenta como reserva: no ha dado nada. */
-static nx_bool nx_array_try(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
-  void* q;
-  if (extra > INT64_MAX / 4) return 0;
-  if (nx_array_ahead(p, c, n, extra, each)) return 1;
-  if (n > INT64_MAX / 4 || (nx_u64)(n + extra) > (nx_u64)PTRDIFF_MAX / each) return 0;
-  q = nx_get_more(*p, (size_t)(n + extra) * each); if (!q) return 0;
-  NX_COUNT(); *p = q; *c = n + extra; return 1;
-}
-
-/* Añade `extra` elementos con todos los bits a cero. Una lista sin estrenar los pide así: de mucha memoria, el sistema la da ya a cero. */
-static nx_bool nx_array_zeros(void** p, nx_i64* c, nx_i64* n, nx_i64 extra, size_t each) {
-  if (!*c && extra > 0 && (nx_u64)extra <= (nx_u64)PTRDIFF_MAX / each) {
-    void* q = nx_get_zero((size_t)extra * each); if (!q) return 0;
-    NX_COUNT(); *p = q; *c = *n = extra; return 1;
-  }
-  if (extra > *c - *n && !nx_array_ahead(p, c, *n, extra, each)) return 0;
-  memset((char*)*p + (size_t)*n * each, 0, (size_t)extra * each); *n += extra; return 1;
-}
 
 /* ---- Regiones: un bloque de tamaño fijo que se reparte hacia delante ---- */
 typedef struct { nx_u64 cap, used; char data[1]; } nx_region_s;
@@ -910,8 +874,6 @@ typedef struct { nx_str* p; nx_i64 n, c; } nx_strs;
 typedef struct { nx_i64* p; nx_i64 n, c; } nx_i64s;
 typedef struct { uint8_t* p; nx_i64 n, c; } nx_u8s;
 typedef struct { uint8_t* p; nx_i64 n; } nx_part; /* Slice<U8> */
-static void nx_strs_push(nx_strs* a, nx_str s) { if (a->n == a->c) a->p = (nx_str*)nx_array_grow(a->p, &a->c, sizeof s); a->p[a->n++] = s; }
-static void nx_i64s_push(nx_i64s* a, nx_i64 v) { if (a->n == a->c) a->p = (nx_i64*)nx_array_grow(a->p, &a->c, sizeof v); a->p[a->n++] = v; }
 static void nx_strs_drop(nx_strs* a) { while (a->n) nx_str_drop(&a->p[--a->n]); nx_free(a->p); a->p = 0; a->c = 0; }
 static void nx_i64s_drop(nx_i64s* a) { nx_free(a->p); a->p = 0; a->n = a->c = 0; }
 

@@ -11,7 +11,7 @@ use package.parse;
 use std.fs;
 use std.text;
 
-pub const Modules: List<String> = comptime ["blocks"];
+pub const Modules: List<String> = comptime ["lists", "blocks"];
 
 // `OpenAll` es `open_all`.
 fn Snake(name: view String) -> String {
@@ -189,7 +189,8 @@ pub fn Made(name: view String, source: view String) -> Result<String, String> wi
             }
         }
     }
-    var asked: List<String> = [];
+    // El planificador, que está en C, también la usa.
+    var asked = if name == "lists" then ["defined(NX_USE_task_new)", "defined(NX_VM)"] else [];
     for n in public {
         edit asked.Push("defined(NX_USE_{name}_{Snake(n)})");
     }

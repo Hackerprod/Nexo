@@ -341,7 +341,8 @@ extend Gen {
             let g = plan.Grown[0];
             let s = (self.SteadyPlace(p, plan.Lines, edit e, g.List)).text;
             let c = self.Names[g.Item];
-            edit self.O.Append("{e.o}const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({g.Each}*sizeof({c}))||!nx_array_zeros((void**)&{s}.p,&{s}.c,&{s}.n,(nx_i64)zr*{g.Each},sizeof({c})))goto zS{id};{i}={end};}}\nzS{id}:;\n");
+            let zeros = edit self.Machine("lists", "zeros");
+            edit self.O.Append("{e.o}const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({g.Each}*sizeof({c})))goto zS{id};{{nx_block q={{{s}.p,{s}.n,{s}.c}};if(!{zeros}(NX_ADDR(&q),sizeof({c}),(nx_i64)zr*{g.Each}))goto zS{id};{s}.p=({c}*)q.p;{s}.n=q.n;{s}.c=q.c;}}{i}={end};}}\nzS{id}:;\n");
             return;
         }
         // El sitio para añadir. Cuántos hay se apunta al empezar cada tanda y al terminar.
@@ -352,7 +353,7 @@ extend Gen {
             let s = (self.SteadyPlace(p, plan.Lines, edit e, g.List)).text;
             let c = self.Names[g.Item];
             let k = g.Each;
-            edit e.o.Append("{{const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({k}*sizeof({c})))goto zS{id};if((nx_i64)zr*{k}>{s}.c-{s}.n&&!nx_array_ahead((void**)&{s}.p,&{s}.c,{s}.n,(nx_i64)zr*{k},sizeof({c})))goto zS{id};}}");
+            edit e.o.Append("{{const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({k}*sizeof({c})))goto zS{id};if((nx_i64)zr*{k}>{s}.c-{s}.n){{nx_block q={{{s}.p,{s}.n,{s}.c}};if(!{edit self.Machine("lists", "ahead")}(NX_ADDR(&q),sizeof({c}),(nx_i64)zr*{k}))goto zS{id};{s}.p=({c}*)q.p;{s}.c=q.c;}}}}");
             edit grown.Push(Slot(g.At, "zg{n}[({i}-za)*{k}+", g.Item, 0));
             edit count.Append("{s}.n=zn{n}+({i}-za)*{k};");
         }

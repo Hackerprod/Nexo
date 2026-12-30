@@ -143,7 +143,7 @@ pub fn Threads(externs: view List<String>) -> String with no_io {
 }
 
 // De `nx_vm.h`: lo que solo está si alguien lo pide.
-const always: List<String> = comptime ["nx_app_interrupt", "nx_blocks_close", "nx_blocks_loose", "nx_blocks_missing", "nx_blocks_open", "nx_blocks_out", "nx_blocks_put", "nx_blocks_release", "nx_blocks_resize", "nx_blocks_span",  "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
+const always: List<String> = comptime ["nx_app_interrupt", "nx_blocks_close", "nx_blocks_loose", "nx_blocks_missing", "nx_blocks_open", "nx_blocks_out", "nx_blocks_put", "nx_blocks_release", "nx_blocks_resize", "nx_blocks_span",  "nx_lists_ahead", "nx_lists_grow", "nx_lists_room", "nx_lists_try", "nx_lists_zeros", "nx_drop_RawProcess", "nx_drop_RawSocket", "nx_net_identity", "nx_net_secure", "nx_net_watch", "nx_process_own", "nx_task_new", "nx_task_send"];
 
 // Código C completo del programa. `core` y `rest`: el runtime, lo que va delante de los tipos y lo que va detrás.
 pub fn Generate(p: view Program, core: view String, rest: view String, quick: view Bool = true) -> String with no_io {
@@ -293,9 +293,9 @@ fn Pieced(p: view Program, quick: view Bool, plan: view Option<Shared<hot.Plan>>
 }
 
 extend Gen {
-    // Una función de `rt/blocks.n`, que hay que llevar.
-    pub fn Block(self: edit, name: view String) -> String with no_io {
-        let full = "nx_blocks_{name}";
+    // Una función del runtime que está escrito en Nexo (`rt/*.n`), que hay que llevar.
+    pub fn Machine(self: edit, module: view String, name: view String) -> String with no_io {
+        let full = "nx_{module}_{name}";
         edit self.Externs.Set(full, true);
         return full;
     }

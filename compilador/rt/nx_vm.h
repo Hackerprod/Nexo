@@ -143,7 +143,7 @@ static void nx_vm_task_keep(void* to,int64_t* a){(void)to;(void)a;nx_task_keep(a
 static void nx_vm_task_fetch(void* to,int64_t* a){(void)to;(void)a;*(nx_future**)to=nx_task_fetch(a[0]);}
 static void nx_vm_raw_reserve(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_blocks_open(a[0],a[1],a[2],a[3]);}
 static void nx_vm_raw_resize(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=nx_blocks_resize(0,a[0],a[1],a[2]);}
-static void nx_vm_raw_tryroom(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=a[2]<=l->c-l->n||nx_array_try(&l->p,&l->c,l->n,a[2],(size_t)a[1]);}
+static void nx_vm_raw_tryroom(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=a[2]<=l->c-l->n||nx_lists_try(a[0],a[1],a[2]);}
 static void nx_vm_raw_release(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];nx_blocks_release(0,NX_ADDR(l->p),l->n);l->p=0;l->n=l->c=0;}
 static void nx_vm_raw_capacity(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(int64_t*)to=l->c;}
 static void nx_vm_raw_live(void* to,int64_t* a){(void)to;(void)a;nx_vm_list* l=(nx_vm_list*)(void*)(intptr_t)a[0];*(bool*)to=(nx_u64)a[2]<(nx_u64)l->n||nx_blocks_loose(NX_ADDR(l->p),l->c,a[2]);}
@@ -365,7 +365,7 @@ static int64_t nx_spot_reserve(int64_t* size){
 static void nx_spot_unreserve(int64_t at,int64_t n){(void)n;NX_VM_UNMAP((void*)(intptr_t)at,n);}
 /* Lo que el runtime suelta por su cuenta es del intérprete: se le deja apuntado. */
 static NX_LOCAL nx_i64s nx_vm_left;
-static void nx_vm_late(void* f){if(nx_vm_left.n==nx_vm_left.c)nx_vm_left.p=(nx_i64*)nx_array_grow(nx_vm_left.p,&nx_vm_left.c,8);nx_vm_left.p[nx_vm_left.n++]=(int64_t)(intptr_t)f;}
+static void nx_vm_late(void* f){if(nx_vm_left.n==nx_vm_left.c)NX_GROW(nx_vm_left.p,nx_vm_left.n,nx_vm_left.c,nx_i64);nx_vm_left.p[nx_vm_left.n++]=(int64_t)(intptr_t)f;}
 static int64_t nx_spot_late(void){return (int64_t)(intptr_t)nx_vm_late;}
 static void nx_spot_offline(void){nx_vm_offline=1;}
 static int64_t nx_spot_left(void){return nx_vm_left.n?nx_vm_left.p[--nx_vm_left.n]:0;}

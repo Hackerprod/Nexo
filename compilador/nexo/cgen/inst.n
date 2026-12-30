@@ -348,8 +348,8 @@ extend Gen {
         match p.Types[t] {
             TyDef.Raw(e) => {
                 if checked {
-                    let missing = edit self.Block("missing");
-                    let loose = edit self.Block("loose");
+                    let missing = edit self.Machine("blocks", "missing");
+                    let loose = edit self.Machine("blocks", "loose");
                     let fail = self.Failing("{missing}({at},{index},{s}.c);");
                     edit self.O.Append("if(NX_UNLIKELY({self.Sum(o)}((nx_u64)({index})>=(nx_u64){s}.n&&!{loose}(NX_ADDR({s}.p),{s}.c,{index})))){fail}");
                     edit self.Settle(o);
@@ -405,13 +405,12 @@ extend Gen {
         }
         return "{set}{after}";
     }
-    // Expresión: ¿caben `n` elementos más en la lista `s`?
+    // Sentencia: sitio para `n` elementos más, que no caben, en la lista `s` de elementos `c`.
+    fn Wider(self: edit, s: view String, c: view String, n: view String) -> String {
+        return "{{nx_block q={{{s}.p,{s}.n,{s}.c}};{edit self.Machine("lists", "room")}(NX_ADDR(&q),sizeof({c}),{n});{s}.p=({c}*)q.p;{s}.c=q.c;}}";
+    }
+    // Expresión: ¿caben `n` elementos más en la lista `s`, que está en una región?
     fn Room(self: view, p: view Program, t: view I64, s: view String, n: view String) -> String {
-        // Una lista normal siempre encuentra sitio, o se acaba la memoria.
-        if not IsRegional(p, t) {
-            let c = self.Names[Inner(p, t)];
-            return "({n}>{s}.c-{s}.n?({s}.p=({c}*)nx_array_room({s}.p,&{s}.c,{s}.n,{n},sizeof({c})),1):1)";
-        }
         return "nx_region_room({s}.r,(void**)&{s}.f0.p,&{s}.f0.c,{s}.f0.n,{n},sizeof({self.Names[Inner(p, Inner(p, t))]}))";
     }
 
@@ -515,6 +514,11 @@ extend Gen {
             Inst.Room(_, q, n) => {
                 let s = edit self.Place(p, q, at);
                 let more = edit self.Loose(p, n);
+                if not IsRegional(p, s.Type) {
+                    // Siempre encuentra sitio, o se acaba la memoria.
+                    let c = self.Names[Inner(p, s.Type)];
+                    return "if({more}>{s.text}.c-{s.text}.n){edit self.Wider(s.text, c, more)}{d}=1;";
+                }
                 return "{d}={self.Room(p, s.Type, s.text, more)};";
             },
             Inst.Left(_, q) => {
@@ -819,7 +823,7 @@ extend Gen {
                     return "if(NX_UNLIKELY({s.text}.f0.n=={s.text}.f0.c)&&!{self.Room(p, s.Type, s.text, "1")})nx_fail_region({at},{s.text}.r);{s.text}.f0.p[{s.text}.f0.n++]={v.Text};{after}";
                 }
                 let c = self.Names[e];
-                return "if(NX_UNLIKELY({s.text}.n=={s.text}.c)){s.text}.p=({c}*)nx_array_grow({s.text}.p,&{s.text}.c,sizeof({c}));{s.text}.p[{s.text}.n++]={v.Text};{after}";
+                return "if(NX_UNLIKELY({s.text}.n=={s.text}.c)){{nx_block q={{{s.text}.p,{s.text}.n,{s.text}.c}};{edit self.Machine("lists", "grow")}(NX_ADDR(&q),sizeof({c}));{s.text}.p=({c}*)q.p;{s.text}.c=q.c;}}{s.text}.p[{s.text}.n++]={v.Text};{after}";
             },
             Inst.Extend(q, r) => {
                 if self.Lent.Contains(q.Base) {
@@ -833,7 +837,7 @@ extend Gen {
                 let a = if regional then "{s.text}.f0" else s.text;
                 let e = Inner(p, if regional then Inner(p, s.Type) else s.Type);
                 let c = self.Names[e];
-                let room = if regional then "if(!{self.Room(p, s.Type, s.text, "{b}.n")})nx_fail_region({at},{s.text}.r);" else "if({b}.n>{a}.c-{a}.n){a}.p=({c}*)nx_array_room({a}.p,&{a}.c,{a}.n,{b}.n,sizeof({c}));";
+                let room = if regional then "if(!{self.Room(p, s.Type, s.text, "{b}.n")})nx_fail_region({at},{s.text}.r);" else "if({b}.n>{a}.c-{a}.n){edit self.Wider(a, c, "{b}.n")}";
                 if self.Drops[e] {
                     return "{{nx_i64 i;{room}for(i=0;i<{b}.n;i++)({a}.p+{a}.n)[i]={edit self.Copied(p, e, "{b}.p[i]")};{a}.n+={b}.n;}}";
                 }
@@ -1136,7 +1140,7 @@ extend Gen {
                 return "{d}.p=0;{d}.n={d}.c=0;";
             },
             RawOp.Release => {
-                return "{edit self.Block("release")}({at},NX_ADDR({b}.p),{b}.n);{self.Cleared(p, t, b)}{d}=0;";
+                return "{edit self.Machine("blocks", "release")}({at},NX_ADDR({b}.p),{b}.n);{self.Cleared(p, t, b)}{d}=0;";
             },
             RawOp.Capacity => {
                 return "{d}={b}.c;";
@@ -1158,20 +1162,20 @@ extend Gen {
         let i = edit self.Loose(p, v[0]);
         match op {
             RawOp.Resize => {
-                return "{{nx_block q={{{b}.p,{b}.n,{b}.c}};{d}={edit self.Block("resize")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
+                return "{{nx_block q={{{b}.p,{b}.n,{b}.c}};{d}={edit self.Machine("blocks", "resize")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
             },
             RawOp.TryRoom => {
-                return "{{nx_i64 k={i};{d}=k<={b}.c-{b}.n||nx_array_try((void**)&{b}.p,&{b}.c,{b}.n,k,sizeof({c}));}}";
+                return "{{nx_i64 k={i};{d}=k<={b}.c-{b}.n;if(!{d}){{nx_block q={{{b}.p,{b}.n,{b}.c}};{d}={edit self.Machine("lists", "try")}(NX_ADDR(&q),sizeof({c}),k);{b}.p=({c}*)q.p;{b}.c=q.c;}}}}";
             },
             RawOp.IsLive => {
-                return "{d}=(nx_u64)({i})<(nx_u64){b}.n||{edit self.Block("loose")}(NX_ADDR({b}.p),{b}.c,{i});";
+                return "{d}=(nx_u64)({i})<(nx_u64){b}.n||{edit self.Machine("blocks", "loose")}(NX_ADDR({b}.p),{b}.c,{i});";
             },
             RawOp.Init => {
                 let w = edit self.Val(p, v[1], e);
-                return "if(NX_UNLIKELY(({i})!={b}.n||({i})>={b}.c||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Block("put")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n++;{b}.p[{i}]={w.Text};{self.Emptied(p, w)}{d}=0;";
+                return "if(NX_UNLIKELY(({i})!={b}.n||({i})>={b}.c||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Machine("blocks", "put")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n++;{b}.p[{i}]={w.Text};{self.Emptied(p, w)}{d}=0;";
             },
             RawOp.Take => {
-                return "if(NX_UNLIKELY(({i})!={b}.n-1||({i})<0||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Block("out")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n--;{d}={b}.p[{i}];";
+                return "if(NX_UNLIKELY(({i})!={b}.n-1||({i})<0||NX_RAW({b}.p)->loose)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Machine("blocks", "out")}({at},NX_ADDR(&q),sizeof({c}),{i});{b}.n=q.n;}}else {b}.n--;{d}={b}.p[{i}];";
             },
             RawOp.Mark => {
                 return "if({b}.p)NX_RAW({b}.p)->source={i};{d}=0;";
@@ -1187,10 +1191,10 @@ extend Gen {
         let j = edit self.Loose(p, v[1]);
         return match op {
             RawOp.Reserve => {
-                value: "{{nx_block q;{d}={edit self.Block("open")}(NX_ADDR(&q),sizeof({c}),{i},{j});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
+                value: "{{nx_block q;{d}={edit self.Machine("blocks", "open")}(NX_ADDR(&q),sizeof({c}),{i},{j});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
             },
             RawOp.Span => {
-                value: "if(NX_UNLIKELY(({i})<0||({j})<({i})||({j})>{b}.n)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Block("span")}({at},NX_ADDR(&q),{i},{j});}}{d}=0;";
+                value: "if(NX_UNLIKELY(({i})<0||({j})<({i})||({j})>{b}.n)){{nx_block q={{{b}.p,{b}.n,{b}.c}};{edit self.Machine("blocks", "span")}({at},NX_ADDR(&q),{i},{j});}}{d}=0;";
             },
             RawOp.Adopt => {
                 value: "{{void* q=nx_raw_adopt({at},{i},{j},&{b}.n,&{b}.c);{b}.p=({c}*)q;}}{d}=0;";
