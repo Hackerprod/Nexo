@@ -8,7 +8,10 @@ use std.task;
 async fn Work(from: move fs.Path, to: move fs.Path) -> Result<(), I64> {
     let bytes = from.ReadBytes()?;
     for _ in 0..<200 {
+        // Uno nuevo cada vez: encima del que acaba de correr, un Linux reciente no deja escribir hasta que lo suelta del todo.
+        to.Delete()?;
         to.WriteBytes(bytes)?;
+        from.CopyRights(to)?;
         var c = process.FromPath(to);
         edit c.Args(["dice"]);
         edit c.NoInput();
