@@ -22,6 +22,11 @@
   error ve cómo preguntarlo. Todos juntos están en `ERRORES.md`.
 - **Dos equipos distintos sacan el mismo ejecutable**, byte a byte, con `--no-hot` y el mismo compilador de C. Ahora también en Windows y macOS.
 - `nexo check` dice ya si `Main` está escrita y no sirve para empezar, y no solo `nexo run` y `nexo build`.
+- **`fs.OpenNew` crea un archivo solo si no existe**, también con `Path`: si ya hay algo con ese nombre da -9203 y no lo toca, aunque lo intenten varios a la vez.
+- `fs.Rename` no pisa nunca lo que hay: ahora lo impide el sistema al mover. Antes, si el disco daba un error al mirar el destino, podía reemplazarlo.
+- Sacar un valor grande de un resultado y devolverlo en otro, como en `let x = f()?; return Ok(move x);`, ya no lo copia por el camino.
+- Con gcc, cambiar bytes de sitio en grupos de cuatro, como pasar gris y transparencia a color, vuelve a ir unas tres veces más rápido.
+- La recarga ya no toma por bueno un archivo a medio guardar cuando el disco va muy lento: uno que se queda vacío espera diez segundos, y no uno.
 
 ## 0.10
 

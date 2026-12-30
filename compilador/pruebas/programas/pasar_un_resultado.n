@@ -1,0 +1,187 @@
+// Un valor grande que se saca de un resultado y se devuelve en otro no pasa por sitios intermedios, y se suelta una vez (issue 87).
+use std.core;
+
+struct Aviso {
+    name: String;
+}
+
+impl Resource for Aviso {
+    fn Close(self: edit) {
+        Print("cierra {self.name}");
+    }
+}
+
+struct Estado {
+    datos: List<String>;
+    meta: Array<I64, length: 48>;
+}
+
+struct Con {
+    aviso: Aviso;
+    meta: Array<I64, length: 48>;
+}
+
+struct Dos {
+    uno: Estado;
+    otro: Estado;
+}
+
+fn Hacer(n: view I64) -> Result<Estado, I64> {
+    if n < 0 {
+        return Err(n);
+    }
+    return Ok(Estado(["dato número {n}, que no cabe dentro".Repeat(2)], core.FillArray(n)));
+}
+
+fn Pasa(n: view I64) -> Result<Estado, I64> {
+    let e = Hacer(n)?;
+    return Ok(move e);
+}
+
+// Con algo que soltar entre lo uno y lo otro.
+fn PasaConAviso(n: view I64) -> Result<Estado, I64> {
+    let a = Aviso("de {n}");
+    let e = Hacer(n)?;
+    return Ok(move e);
+}
+
+// Se mira antes de devolverlo, y se cambia.
+fn PasaCambiado(n: view I64) -> Result<Estado, I64> {
+    var e = Hacer(n)?;
+    e.meta[0] = -1;
+    edit e.datos.Push("más");
+    return Ok(move e);
+}
+
+// A otro tipo de resultado, y a una opción.
+fn AOtro(n: view I64) -> Result<Estado, String> {
+    match Hacer(n) {
+        Ok(move e) => {
+            let x = move e;
+            return Ok(move x);
+        },
+        Err(x) => {
+            return Err("no: {x}");
+        }
+    }
+}
+
+fn AOpcion(n: view I64) -> Option<Estado> {
+    match Hacer(n) {
+        Ok(move e) => {
+            return Some(move e);
+        },
+        Err(_) => {
+            return None;
+        }
+    }
+}
+
+// De la variante buena a la mala, que lleva lo mismo.
+fn AlReves(n: view I64) -> Result<Estado, Estado> {
+    let r: Result<Estado, Estado> = if n % 2 == 0 then Ok(Hacer(n).Or(Estado([], core.FillArray(0)))) else Err(Hacer(n).Or(Estado([], core.FillArray(0))));
+    match move r {
+        Ok(move e) => {
+            return Err(move e);
+        },
+        Err(move e) => {
+            return Ok(move e);
+        }
+    }
+}
+
+fn Juntos(n: view I64) -> Result<Dos, I64> {
+    let a = Hacer(n)?;
+    let b = Pasa(n + 1)?;
+    let d = Dos(move b, move a);
+    return Ok(move d);
+}
+
+fn Partir(d: move Dos) -> Estado {
+    let e = move d.otro;
+    return move e;
+}
+
+fn Abrir(n: view I64) -> Result<Con, I64> {
+    if n > 2 {
+        return Err(n);
+    }
+    return Ok(Con(Aviso("abierto {n}"), core.FillArray(n)));
+}
+
+fn Reabrir(n: view I64) -> Result<Con, I64> {
+    let c = Abrir(n)?;
+    let d = move c;
+    return Ok(move d);
+}
+
+fn Di(r: view Result<Estado, I64>) {
+    match r {
+        Ok(e) => {
+            Print("{e.datos} {e.meta[0]} {e.meta[47]}");
+        },
+        Err(x) => {
+            Print("error {x}");
+        }
+    }
+}
+
+fn Main() {
+    for n in [3, -3] {
+        Di(Pasa(n));
+        Di(PasaConAviso(n));
+        Di(PasaCambiado(n));
+        match AOtro(n) {
+            Ok(e) => {
+                Print("{e.datos.Len()} {e.meta[47]}");
+            },
+            Err(s) => {
+                Print(s);
+            }
+        }
+        Print((AOpcion(n)).IsSome());
+    }
+    for n in [4, 5] {
+        match AlReves(n) {
+            Ok(e) => {
+                Print("ok {e.meta[1]} {e.datos}");
+            },
+            Err(e) => {
+                Print("err {e.meta[1]} {e.datos}");
+            }
+        }
+    }
+    match Juntos(7) {
+        Ok(move d) => {
+            Print("{d.uno.meta[3]} {d.otro.meta[3]}");
+            let e = Partir(move d);
+            Print("{e.meta[3]} {e.datos}");
+        },
+        Err(x) => {
+            Print(x);
+        }
+    }
+    // En un bucle, cada vuelta suelta lo suyo.
+    for n in 0..<4 {
+        match Reabrir(n) {
+            Ok(c) => {
+                Print("{c.aviso.name} {c.meta[5]}");
+            },
+            Err(x) => {
+                Print("error {x}");
+            }
+        }
+    }
+    var guardados: List<Estado> = [];
+    for n in 0..<3 {
+        match Pasa(n - 1) {
+            Ok(move e) => {
+                edit guardados.Push(move e);
+            },
+            Err(_) => {}
+        }
+    }
+    for g in guardados {
+        Print("{g.meta[9]} {g.datos}");
+    }
+}

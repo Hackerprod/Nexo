@@ -1,4 +1,4 @@
-// Archivos y carpetas. Cada función abre y cierra dentro de la llamada, también si falla. `OpenRead` y `OpenWrite` lo dejan abierto, para ir por partes.
+// Archivos y carpetas. Cada función abre y cierra dentro de la llamada, también si falla. `OpenRead`, `OpenWrite` y `OpenNew` lo dejan abierto, para ir por partes.
 //
 // Una ruta se escribe como un texto. Pero el sistema deja nombres que no son Unicode: para esos está `Path`, que lleva
 // cualquiera, con las mismas funciones como métodos.
@@ -15,7 +15,7 @@
 @extern("fs_rights") fn RawRights(from: view Bytes, to: view Bytes) -> I64;
 // Pone o quita «solo lectura», y dice si ha cambiado.
 @extern("fs_lock") fn RawLock(path: view Bytes, lock: view Bool) -> Bool;
-// `mode`: 0 leer, 1 escribir desde el principio, 2 añadir. Lo abierto se cierra al soltarlo.
+// `mode`: 0 leer, 1 escribir desde el principio, 2 añadir, 3 escribir uno que no existía. Lo abierto se cierra al soltarlo.
 @extern("file_open") fn RawOpen(path: view Bytes, mode: view I64, code: edit I64) -> RawFile;
 // Deja en `out` lo que llegue de una vez, `most` bytes como mucho, y dice cuántos. 0 es el final.
 @extern("file_read") fn RawRead(file: view RawFile, most: view I64, out: edit Bytes) -> I64;
@@ -54,8 +54,10 @@ fn SizeOf(path: view String) -> Result<I64, I64> {
 }
 fn Open(path: view String, mode: view I64) -> Result<RawFile, I64> {
     var code = 0;
-    if Kind(path) == 2 { return Err(Note(path, -9204)); }
+    if mode != 3 and Kind(path) == 2 { return Err(Note(path, -9204)); }
     let file = RawOpen(RawBytes(path), mode, edit code);
+    // Windows dice que no hay permiso si lo que ya está es una carpeta.
+    if mode == 3 and code == -9202 and Kind(path) > 0 { code = -9203; }
     if code != 0 { return Err(Note(path, code)); }
     return Ok(move file);
 }
@@ -160,8 +162,8 @@ fn Remove(path: view String) -> I64 {
 }
 fn RemoveDir(path: view String) -> I64 { return if Kind(path) == 1 then -9205 else RawRemoveDir(RawBytes(path)); }
 fn Move(from: view String, to: view String) -> Result<(), I64> {
-    if Kind(from) > 0 and Kind(to) > 0 { return Err(Note(to, -9203)); }
-    return Done(from, RawMove(RawBytes(from), RawBytes(to)));
+    let code = RawMove(RawBytes(from), RawBytes(to));
+    return Done(if code == -9203 then to else from, code);
 }
 fn RealOf(path: view String) -> Result<Path, I64> {
     var out: Bytes = [];
@@ -224,9 +226,12 @@ extend Reader {
 // Cada parte se le da al sistema entera antes de volver, sin guardar nada. Se cierra solo al dejar de usarse, como un `Reader`:
 // `var file = fs.OpenWrite("copia.bin")?; edit file.Write(part)?; move file.Finish()?;`
 pub struct Writer { file: RawFile; path: String; }
-pub fn OpenWrite(path: view String, append: view Bool = false) -> Result<Writer, I64> with no_suspend { return StartWrite(Checked(path), append); }
-fn StartWrite(path: view String, append: view Bool) -> Result<Writer, I64> {
-    let file = Open(path, if append then 2 else 1)?;
+pub fn OpenWrite(path: view String, append: view Bool = false) -> Result<Writer, I64> with no_suspend { return StartWrite(Checked(path), if append then 2 else 1); }
+// Lo mismo con un archivo que no existe todavía: si ya hay algo con ese nombre, da -9203 y no lo toca. Lo mira el sistema al crearlo, así que de
+// varios que lo intenten a la vez, solo uno lo consigue.
+pub fn OpenNew(path: view String) -> Result<Writer, I64> with no_suspend { return StartWrite(Checked(path), 3); }
+fn StartWrite(path: view String, mode: view I64) -> Result<Writer, I64> {
+    let file = Open(path, mode)?;
     return Ok(Writer(move file, path));
 }
 extend Writer {
@@ -261,7 +266,7 @@ pub fn CreateDir(path: view String) -> Result<(), I64> with no_suspend { return 
 pub fn Delete(path: view String) -> Result<(), I64> with no_suspend { return Done(Checked(path), Remove(Checked(path))); }
 // Solo si está vacía.
 pub fn DeleteDir(path: view String) -> Result<(), I64> with no_suspend { return Done(Checked(path), RemoveDir(Checked(path))); }
-// Cambia el nombre o mueve. Falla si el destino ya existe.
+// Cambia el nombre o mueve. Falla si el destino ya existe, y nunca lo pisa: lo mira el sistema al hacerlo.
 pub fn Rename(from: view String, to: view String) -> Result<(), I64> with no_suspend { return Move(Checked(from), Checked(to)); }
 
 // La ruta entera de algo que existe, sin enlaces ni `..`: la misma para dos rutas que llevan al mismo sitio.
@@ -318,7 +323,8 @@ extend Path {
     pub fn AppendText(self: view, text: view String) -> Result<(), I64> with no_suspend { return SaveText(self.marked, text, 2); }
     pub fn ReadBytes(self: view) -> Result<Bytes, I64> with no_suspend { return LoadBytes(self.marked); }
     pub fn OpenRead(self: view) -> Result<Reader, I64> with no_suspend { return StartRead(self.marked); }
-    pub fn OpenWrite(self: view, append: view Bool = false) -> Result<Writer, I64> with no_suspend { return StartWrite(self.marked, append); }
+    pub fn OpenWrite(self: view, append: view Bool = false) -> Result<Writer, I64> with no_suspend { return StartWrite(self.marked, if append then 2 else 1); }
+    pub fn OpenNew(self: view) -> Result<Writer, I64> with no_suspend { return StartWrite(self.marked, 3); }
     pub fn WriteBytes(self: view, bytes: view Slice<U8>) -> Result<(), I64> with no_suspend { return SaveBytes(self.marked, bytes, 1); }
     pub fn AppendBytes(self: view, bytes: view Slice<U8>) -> Result<(), I64> with no_suspend { return SaveBytes(self.marked, bytes, 2); }
 

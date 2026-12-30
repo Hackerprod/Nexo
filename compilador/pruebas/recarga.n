@@ -47,7 +47,8 @@ fn TestGuardarDespacioEsUnSoloCambio() {
         var p = en_marcha.Start(dir, Program("contador"), engine);
         Drop(edit p.Ask("a"));
         Drop(ayuda.Put(dir, "p.n", ""));
-        task.Run(task.Sleep(400));
+        // Con el disco ocupado se han visto más de tres segundos entre vaciarlo y escribirlo.
+        task.Run(task.Sleep(4000));
         edit p.Applied("\"hola\"", "\"adiós\"");
         test.Check((edit p.Ask("a")).StartsWith("adiós "));
         Drop(edit p.End());

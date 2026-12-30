@@ -1,0 +1,119 @@
+// `fs.OpenNew` y `fs.Rename` nunca pisan lo que hay, tampoco si varios hilos quieren el mismo nombre a la vez (issues 88 y 90).
+use std.fs;
+use std.task;
+
+const veces: I64 = comptime 60;
+
+// Cada hilo escribe lo suyo aparte y quiere ponerlo en el mismo sitio que los demás. Dice cuántas veces lo consigue de cada modo.
+async fn Quiere(base: move String, hilo: move I64) -> I64 {
+    var bien = 0;
+    for n in 0..<veces {
+        let mio = "{base}/{hilo}.parte";
+        fs.WriteText(mio, "{hilo}").Or(());
+        match fs.Rename(mio, "{base}/movido {n}") {
+            Ok(_) => {
+                bien += 1;
+            },
+            Err(e) => {
+                AssertEq(e, -9203);
+                AssertEq(fs.ReadText(mio), Ok("{hilo}"));
+            }
+        }
+        match fs.OpenNew("{base}/nuevo {n}") {
+            Ok(move x) => {
+                var nuevo = move x;
+                AssertEq(edit nuevo.WriteText("{hilo}"), Ok(()));
+                AssertEq(move nuevo.Finish(), Ok(()));
+                bien += 1000;
+            },
+            Err(e) => {
+                AssertEq(e, -9203);
+            }
+        }
+    }
+    return bien;
+}
+
+async fn Todos(base: move String) -> I64 {
+    var total = 0;
+    region r(capacity: 0, executor: migrable) {
+        var partes: List<TaskHandle<I64>> = [];
+        for k in 0..<4 {
+            edit partes.Push(r.Spawn(Quiere(base, k)));
+        }
+        for x in await task.All(move partes) {
+            match x {
+                Completed(n) => {
+                    total += n;
+                },
+                Cancelled => {}
+            }
+        }
+    }
+    return total;
+}
+
+fn Main() -> Result<(), I64> {
+    let base = "carpeta sin pisar ñ";
+    if fs.Exists(base) {
+        for x in fs.ListDir(base)? {
+            fs.Delete("{base}/{x}").Or(());
+            fs.DeleteDir("{base}/{x}").Or(());
+        }
+    }
+    fs.CreateDir("{base}/dentro")?;
+
+    // Uno nuevo se escribe como cualquiera; si ya está, ni se abre ni se vacía.
+    var uno = fs.OpenNew("{base}/a")?;
+    edit uno.Write([80, 82, 73])?;
+    move uno.Finish()?;
+    Print(fs.ReadText("{base}/a")?);
+    match fs.OpenNew("{base}/a") {
+        Ok(_) => {
+            Print("mal");
+        },
+        Err(e) => {
+            Print("{e} {fs.ReadText("{base}/a")?}");
+        }
+    }
+    for malo in ["{base}/dentro", "{base}/no hay/x", ""] {
+        match fs.Path.New(malo) {
+            Ok(p) => {
+                match p.OpenNew() {
+                    Ok(_) => {
+                        Print("mal");
+                    },
+                    Err(e) => {
+                        Print(e);
+                    }
+                }
+            },
+            Err(e) => {
+                Print(e);
+            }
+        }
+    }
+    var dos = fs.Path.New("{base}/b")?.OpenNew()?;
+    edit dos.WriteText("NEW")?;
+    move dos.Finish()?;
+
+    // Mover no pisa ni un archivo ni una carpeta, y deja los dos como estaban.
+    Print("{fs.Rename("{base}/b", "{base}/a")} {fs.Rename("{base}/b", "{base}/dentro")} {fs.Rename("{base}/dentro", "{base}/a")}");
+    Print("{fs.Rename("{base}/no hay", "{base}/c")} {fs.Rename("{base}/b", "{base}/no hay/c")}");
+    Print("{fs.ReadText("{base}/a")?} {fs.ReadText("{base}/b")?} {fs.IsDir("{base}/dentro")}");
+    fs.Rename("{base}/b", "{base}/c")?;
+    fs.Rename("{base}/dentro", "{base}/fuera")?;
+    Print(fs.ListDir(base)?);
+    for x in ["a", "c"] {
+        fs.Delete("{base}/{x}")?;
+    }
+    fs.DeleteDir("{base}/fuera")?;
+
+    // De varios a la vez, uno.
+    Print(task.Run(Todos(base)));
+    for x in fs.ListDir(base)? {
+        AssertEq(fs.Size("{base}/{x}")?, 1);
+        fs.Delete("{base}/{x}")?;
+    }
+    return fs.DeleteDir(base);
+}

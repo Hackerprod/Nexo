@@ -38,6 +38,9 @@ pub struct Live {
     pub Before: String;
     // El último aviso.
     pub Status: String;
+    // Cuándo se empezó a guardar lo último, y cuánto tardó el disco, en ns.
+    saved: I64;
+    spent: I64;
 }
 
 // `more`: otras variables de entorno: nombre, valor, nombre, valor…
@@ -69,7 +72,7 @@ pub fn Command(dir: view String, engine: view String, more: view List<String> = 
 pub fn Open(c: view process.Command, dir: view String, src: view String) -> Live with unrestricted {
     var mine = c;
     edit mine.PipeInput();
-    return Live(test.Value(mine.StartPiped()), [], [], [], [], false, dir, src, src, "");
+    return Live(test.Value(mine.StartPiped()), [], [], [], [], false, dir, src, src, "", 0, 0);
 }
 
 pub fn Start(dir: view String, src: view String, engine: view String) -> Live with unrestricted {
@@ -178,7 +181,9 @@ extend Live {
     pub fn Save(self: edit, new: view String) with unrestricted {
         self.Before = self.Src;
         self.Src = new;
+        self.saved = time.Ticks();
         Drop(ayuda.Put(self.dir, "p.n", new));
+        self.spent = time.Ticks() - self.saved;
     }
 
     // Guarda otro programa y espera a que diga qué pasa.
@@ -195,7 +200,8 @@ extend Live {
     // El cambio entra, sin que el programa tenga que hacer nada. La vuelta del bucle en la que está acaba con lo de antes.
     pub fn Applied(self: edit, old: view String, new: view String) with unrestricted {
         let n = edit self.Edit(old, new);
-        test.Check(n.StartsWith("{{\"reload\":\"applied\""), n);
+        let ms = (time.Ticks() - self.saved) / 1000000;
+        test.Check(n.StartsWith("{{\"reload\":\"applied\""), "{n}\nguardarlo tardó {self.spent / 1000000} ms; el aviso, {ms}");
         Drop(edit self.Ask("nada"));
     }
 
