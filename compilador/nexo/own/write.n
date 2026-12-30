@@ -3021,7 +3021,26 @@ extend Gen {
             },
             _ => {}
         }
-        var x = edit self.Int(p, a, accumulator);
+        // Si hay que traerlo, ya a su sitio.
+        let apart = match b {
+            Opnd.Local(l) => {
+                value: match self.HomeOf(l) {
+                    Home.Gpr(r) => {
+                        value: r != to;
+                    },
+                    Home.Slot(_) => {
+                        value: not p.Funcs[self.f].Locals[l].IsRef;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            _ => {
+                value: true;
+            }
+        };
+        var x = edit self.Int(p, a, if apart then to else accumulator);
         var y = Rm.Reg(second);
         var known = false;
         var k = 0;

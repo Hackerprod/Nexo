@@ -259,10 +259,12 @@ extend Work {
         edit self.Compact();
     }
     fn Tidy(self: edit, p: view Program) {
+        self.splice = Same(self.locals.Len());
         edit self.Plainly(p);
         for _ in 0..<6 {
             let before = self.code.Len();
             edit self.Look(p);
+            edit self.Straight(p);
             edit self.Needs();
             var did = edit self.Forward();
             did = edit self.Copies() or did;
@@ -792,6 +794,35 @@ extend Work {
         return Has(self.After(b), l);
     }
 
+    // Un salto a lo que viene justo detrás no hace falta: sin él, los dos trozos son uno.
+    fn Straight(self: edit, p: view Program) {
+        var any = false;
+        for i in 0..<self.code.Len() {
+            let to = match self.code[i] {
+                Inst.Jump(t) => {
+                    value: if self.live[i] then t else -1;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if to <= i {
+                continue;
+            }
+            var next = i + 1;
+            while next < to and not self.live[next] {
+                next += 1;
+            }
+            if next == to {
+                self.gone[i] = true;
+                any = true;
+            }
+        }
+        if any {
+            edit self.Compact();
+            edit self.Look(p);
+        }
+    }
     // Los saltos de los que ya se sabe a dónde van.
     fn Follow(self: edit) -> Bool {
         match paths.Follow(self.code, self.locs, self.live, self.targets, self.plain, self.most) {
@@ -1831,6 +1862,21 @@ fn Reaches(p: view Program, t: view I64) -> Reach {
     };
 }
 
+fn IsWhole(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Int(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+// ¿Es el de 64 bits sin signo?
+fn IsBig(p: view Program, t: view I64) -> Bool {
+    return p.Types[t] == TyDef.Int(ir.IntKind.U64);
+}
+
 fn ValueOf(n: view Num) -> I64 {
     return if n.Neg then -I64(n.Abs) else I64(n.Abs);
 }
@@ -2700,6 +2746,10 @@ extend Work {
     // ¿Se puede hacer antes, aunque luego el bucle no dé ni una vuelta? Ni falla ni lee lo que puede no estar.
     fn Lifts(self: view, p: view Program, l: view Loop, x: view Inst, roots: view List<I64>, hit: view List<Bool>, all: view Bool) -> Bool {
         return match x {
+            // Como parte de una dirección no cuesta nada.
+            Inst.Bin(d, Bin.WrapAdd, _, Opnd.Const(_), _) or Inst.Bin(d, Bin.WrapSub, _, Opnd.Const(_), _) => {
+                value: self.OnlyPlain(x) and not self.Points(l, d);
+            },
             Inst.Bin(_, _, _, _, _) => {
                 value: Pure(p, x) and self.OnlyPlain(x);
             },
@@ -2720,6 +2770,21 @@ extend Work {
                 value: false;
             }
         };
+    }
+    // ¿Solo se usa para llegar a elementos?
+    fn Points(self: view, l: view Loop, d: view I64) -> Bool {
+        var times = 0;
+        for i in l.head..=l.end {
+            match self.code[i] {
+                Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Ref(_, q) => {
+                    if q.Proj.Contains(Proj.At(Opnd.Local(d))) {
+                        times += 1;
+                    }
+                },
+                _ => {}
+            }
+        }
+        return times == self.reads[d];
     }
     // ¿Nada de lo que hay en el bucle puede cambiar lo que hay en ese lugar?
     fn Untouched(self: view, l: view Loop, q: view Place, roots: view List<I64>) -> Bool {
@@ -3053,8 +3118,9 @@ extend Work {
                         value: x;
                     }
                 };
-                if new != self.code[i] {
-                    self.code[i] = new;
+                let less = self.Less(p, new, made);
+                if less != self.code[i] {
+                    self.code[i] = less;
                     did = true;
                 }
             }
@@ -3098,6 +3164,77 @@ extend Work {
             edit self.Needs();
         }
         return did;
+    }
+    // Cuentas que ya se saben: con dos números, o con uno que no cambia nada; y conversiones que siempre caben.
+    fn Less(self: view, p: view Program, x: view Inst, made: view List<I64>) -> Inst {
+        return match x {
+            Inst.Bin(d, op, Opnd.Const(Value.Int(m)), Opnd.Const(Value.Int(n)), t) => {
+                if IsWhole(p, t) and m.Abs < 1000000000 and n.Abs < 1000000000 {
+                    let a = ValueOf(m);
+                    let b = ValueOf(n);
+                    let sum = match op {
+                        Bin.Add or Bin.WrapAdd => {
+                            value: Some(a + b);
+                        },
+                        Bin.Sub or Bin.WrapSub => {
+                            value: Some(a - b);
+                        },
+                        Bin.Mul or Bin.WrapMul => {
+                            value: Some(a * b);
+                        },
+                        _ => {
+                            value: None;
+                        }
+                    };
+                    match sum {
+                        Some(s) => {
+                            if self.plain[d] and Holds64(p, self.locals[d].Type, ir.Whole(s)) {
+                                return Inst.Const(d, Value.Int(ir.Whole(s)));
+                            }
+                        },
+                        None => {}
+                    }
+                }
+                value: x;
+            },
+            Inst.Bin(d, op, a, Opnd.Const(Value.Int(n)), t) => {
+                if IsWhole(p, t) and self.plain[d] and n.Abs == 0 {
+                    match op {
+                        Bin.Add or Bin.WrapAdd or Bin.Sub or Bin.WrapSub or Bin.Or or Bin.Xor or Bin.Shl or Bin.Shr => {
+                            return Inst.Store(At(d), a);
+                        },
+                        Bin.OverAdd or Bin.OverSub or Bin.OverMul => {
+                            return Inst.Const(d, Value.Bool(false));
+                        },
+                        _ => {}
+                    }
+                }
+                if IsWhole(p, t) and self.plain[d] and n.Abs == 1 and not n.Neg {
+                    match op {
+                        Bin.Mul or Bin.WrapMul or Bin.Div => {
+                            return Inst.Store(At(d), a);
+                        },
+                        _ => {}
+                    }
+                }
+                value: x;
+            },
+            Inst.Cast(d, Opnd.Local(o), from) => {
+                let mine = Reaches(p, self.locals[d].Type);
+                if self.plain[d] and self.plain[o] and self.writes[o] == 1 and IsWhole(p, from) and IsWhole(p, self.locals[d].Type) {
+                    let r = self.Span(p, o, made[o], 4);
+                    let low = if IsBig(p, self.locals[d].Type) then 0 else mine.low;
+                    // De uno de 64 bits sin signo solo se sabe si se ha podido mirar de dónde sale.
+                    if r.low >= low and r.high <= mine.high and (r.low >= 0 or not IsBig(p, from)) {
+                        return Inst.Trunc(d, Opnd.Local(o), from);
+                    }
+                }
+                value: x;
+            },
+            _ => {
+                value: x;
+            }
+        };
     }
     fn Worth(self: view, x: view Inst, fixed: view List<Option<Num>>) -> Inst {
         return match x {
@@ -3179,6 +3316,21 @@ extend Work {
                         return Reach(0, I64(n.Abs));
                     }
                 },
+                Inst.Bin(_, Bin.And, Opnd.Local(a), Opnd.Local(b), _) => {
+                    // No pasa del menor de los dos que se sepa que no es negativo.
+                    var top = -1;
+                    for o in [a, b] {
+                        if self.plain[o] and self.writes[o] == 1 {
+                            let r = self.Span(p, o, self.makers[o], deep - 1);
+                            if r.low >= 0 and (top < 0 or r.high < top) {
+                                top = r.high;
+                            }
+                        }
+                    }
+                    if top >= 0 {
+                        return Reach(0, top);
+                    }
+                },
                 Inst.Cast(_, Opnd.Local(o), from) or Inst.Trunc(_, Opnd.Local(o), from) => {
                     // Si cabe entero, vale lo mismo.
                     let mine = Reaches(p, self.locals[l].Type);
@@ -3195,6 +3347,16 @@ extend Work {
                 },
                 Inst.Len(_, _) => {
                     return Reach(0, 9223372036854775807);
+                },
+                _ => {}
+            }
+            match self.code[at] {
+                Inst.Cast(_, _, from) => {
+                    // Si no cabe se para: lo que sigue está en lo que tienen en común los dos tipos.
+                    if IsWhole(p, from) and IsBig(p, from) != IsBig(p, self.locals[l].Type) {
+                        let mine = Reaches(p, self.locals[l].Type);
+                        return Reach(0, mine.high);
+                    }
                 },
                 _ => {}
             }
