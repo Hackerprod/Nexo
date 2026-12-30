@@ -853,7 +853,7 @@ extend Session {
                     },
                     None => {}
                 }
-                run.Close(st);
+                run.Close(edit st);
             },
             None => {}
         }

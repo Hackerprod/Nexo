@@ -1,0 +1,1554 @@
+// Las funciones de `glue.n`, para `nexo run`: copiar, soltar, comparar, ordenar, resumir y escribir un valor.
+//
+// Se pasan de la IR a instrucciones propias, distintas de las del programa, la primera vez que hacen falta. No son del programa: van en su propia pila,
+// ningún fallo pasa en ellas y ningún cambio en marcha las encuentra a medias. Aquí no se decide qué se hace con cada tipo: eso está solo en `glue.n`.
+use package.eval;
+use package.glue;
+use package.glue.Glue;
+use package.ir;
+use package.ir.{Arg, Bin, Func, Inst, IntKind, LowOp, Opnd, Place, Program, Proj, TyDef, Value};
+use package.vm.shape;
+use std.math;
+use std.raw;
+use extension package.vm.flat.Program;
+
+// Un número suelto es un sitio del trozo de la llamada, siempre de una palabra. El que acaba en I64 es una constante o un tamaño.
+enum Bit {
+    Set(I32, I64),
+    Move(I32, I32),
+    Load(I32, I32, I32),
+    // Dónde, cuánto más allá y qué.
+    Save(I32, I32, I32),
+    // La etiqueta de un enum.
+    Tag1(I32, I32, I32),
+    Tag4(I32, I32, I32),
+    AddK(I32, I32, I64),
+    MulK(I32, I32, I64),
+    Add(I32, I32, I32),
+    // Dónde está un elemento: destino, dónde empiezan, cuál y cuánto ocupa uno.
+    Item(I32, I32, I32, I64),
+    // Copia los bits: a dónde, de dónde y cuántos.
+    Bits(I32, I32, I64),
+    Jump(I32),
+    // Salta si no se cumple: los dos y a dónde.
+    Lt(I32, I32, I32),
+    Gt(I32, I32, I32),
+    Ge(I32, I32, I32),
+    Eq(I32, I32, I32),
+    LtK(I32, I32, I64),
+    GtK(I32, I32, I64),
+    EqK(I32, I32, I64),
+    NeK(I32, I32, I64),
+    True(I32, I32),
+    // Según la etiqueta, a dónde diga la tabla.
+    Cases(I32, I32),
+    // Un bucle hacia arriba: el índice, hasta dónde y dónde empieza la vuelta. Y hacia abajo, al entrar y al volver.
+    Next(I32, I32, I32),
+    NextK(I32, I32, I64),
+    First(I32, I32),
+    Back(I32, I32),
+    New(I32, I32),
+    Twin(I32, I32, I32),
+    Free(I32),
+    Share(I32),
+    Unshare(I32, I32),
+    Unlock(I32),
+    // Si no son los mismos bytes, salta: los dos, cuántos y a dónde.
+    Bytes(I32, I32, I32, I32),
+    HashBytes(I32, I32, I32),
+    Loose(I32, I32, I32, I32),
+    Close(I32),
+    // Lo de una parte. Los dos sitios y cuánto más allá, que es lo mismo en los dos, y su tipo o a dónde salta si no son iguales.
+    OwnText(I32, I32, I32),
+    Own(I32, I32, I32, I32),
+    EndText(I32, I32),
+    End(I32, I32, I32),
+    Same8(I32, I32, I32, I32),
+    Same4(I32, I32, I32, I32),
+    Same1(I32, I32, I32, I32),
+    SameText(I32, I32, I32, I32),
+    SameF8(I32, I32, I32, I32),
+    SameF4(I32, I32, I32, I32),
+    // Con una función: además, dónde deja lo que dé.
+    Same(I32, I32, I32, I32, I32),
+    // Si van en distinto orden, acaba con él.
+    RankText(I32, I32, I32),
+    RankLeaf(I32, I32, I32, I32),
+    Rank(I32, I32, I32, I32, I32),
+    ReturnUnless0(I32),
+    Mix8(I32, I32, I32),
+    MixText(I32, I32, I32),
+    MixLeaf(I32, I32, I32, I32),
+    Mix(I32, I32, I32, I32),
+    MixWord(I32, I32),
+    ShowLeaf(I32, I32, I32),
+    Show(I32, I32, I32),
+    Say(I32),
+    Done,
+    Return(I32),
+    ReturnK(I64)
+}
+
+// Delante de los sitios: por dónde sigue quien llamó, su trozo, dónde quiere lo que dé y cuánto ocupa este.
+const head: I64 = comptime 32;
+// Cuántas operaciones hay: las de `Glue`, y copiar unos cuantos seguidos.
+const kinds: I64 = comptime 7;
+// Su pila, y lo que queda libre siempre encima: más de lo que ocupa cualquiera de estas funciones.
+const most: I64 = comptime 134217728;
+const slack: I64 = comptime 65536;
+
+struct Entry {
+    at: I64;
+    size: I64;
+}
+
+pub struct Values {
+    ops: List<Bit>;
+    says: List<String>;
+    tables: List<List<I64>>;
+    // De cada tipo y operación, cuál de `entries`, o -1.
+    ways: List<I64>;
+    entries: List<Entry>;
+    basics: glue.Basics;
+    // La pila: dónde empieza, desde dónde está libre, hasta dónde se puede usar ya y hasta dónde llegaría.
+    base: I64;
+    free: I64;
+    end: I64;
+    limit: I64;
+}
+
+pub fn NoValues() -> Values with no_io {
+    return Values([], [], [], [], [], glue.Basics(-1, -1, -1, -1), 0, 0, 0, 0);
+}
+
+// Por qué para `Loop`: ha acabado; falta esa función o sitio en la pila; o hay que soltar algo que solo sabe soltar quien lo hizo. Al principio de la
+// pila deja de qué tipo, y cuál o dónde.
+pub const Done: I64 = comptime 0;
+pub const Lack: I64 = comptime 1;
+pub const Other: I64 = comptime 2;
+
+fn Small(n: view I64) -> I32 {
+    return I32(n);
+}
+
+fn Reg(l: view I64) -> I32 {
+    return I32(head + l * 8);
+}
+
+// ¿Lo suelta quien lo hizo?
+pub fn Outer(p: view Program, t: view I64) -> Bool with no_io {
+    return match p.Types[t] {
+        TyDef.Future(_) or TyDef.Resource(_) or TyDef.Handle(_, _) or TyDef.Gen(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Una lista de una región es, por dentro, una lista.
+fn Bare(p: view Program, t: view I64) -> I64 {
+    return match p.Types[t] {
+        TyDef.Regional(e) => {
+            value: e;
+        },
+        _ => {
+            value: t;
+        }
+    };
+}
+
+// ¿Se hace sin llamar a nadie?
+pub fn Leaf(p: view Program, t: view I64) -> Bool with no_io {
+    return match p.Types[t] {
+        TyDef.List(_) or TyDef.Slice(_) or TyDef.Array(_, _) or TyDef.Regional(_) or TyDef.Struct(_, _, _) or TyDef.Enum(_, _, _) or TyDef.Shared(_) => {
+            value: false;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+fn IsText(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.String => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// ---- De la IR a lo de aquí ----
+
+struct There {
+    reg: I32;
+    off: I64;
+    Type: I64;
+}
+
+struct Maker {
+    f: Func;
+    out: List<Bit>;
+    // Los sitios de más, y dónde empieza cada instrucción de la IR.
+    used: I64;
+    starts: List<I64>;
+    // El sitio que lleva la etiqueta, y a dónde se va con cada variante; la última, con las demás.
+    tag: I64;
+    cases: List<I64>;
+    asked: I64;
+    after: I64;
+    // Dónde acaba con `false`; a él se salta con -1.
+    no: Bool;
+}
+
+fn KOf(o: view Opnd) -> Option<I64> {
+    return match o {
+        Opnd.Const(Value.Int(n)) => {
+            value: Some(if n.Neg then n.Abs.BitNot().WrappingAdd(1).WrappingI64() else n.Abs.WrappingI64());
+        },
+        Opnd.Const(Value.Bool(b)) => {
+            value: Some(if b then 1 else 0);
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+extend Maker {
+    fn Put(self: edit, b: move Bit) {
+        edit self.out.Push(move b);
+    }
+    fn Temp(self: edit) -> I32 {
+        self.used += 1;
+        return Reg(self.f.Locals.Len() + self.used - 1);
+    }
+    fn Have(self: edit, o: view Opnd) -> I32 {
+        match o {
+            Opnd.Local(l) => {
+                return Reg(l);
+            },
+            Opnd.Const(_) => {
+                let t = edit self.Temp();
+                edit self.Put(Bit.Set(t, KOf(o).Or(0)));
+                return t;
+            }
+        }
+    }
+    // Un lugar: el sitio con una dirección, y cuánto más allá.
+    fn Reach(self: edit, p: view Program, shapes: view shape.Shapes, x: view Place) -> There {
+        var at = There(Reg(x.Base), 0, self.f.Locals[x.Base].Type);
+        for q in x.Proj {
+            match q {
+                Proj.Field(i) => {
+                    match p.Types[at.Type] {
+                        TyDef.Shared(e) or TyDef.Common(e) => {
+                            let to = edit self.Temp();
+                            edit self.Put(Bit.Load(to, at.reg, Small(at.off)));
+                            at = There(to, match p.Types[at.Type] {
+                                TyDef.Shared(_) => {
+                                    value: 8;
+                                },
+                                _ => {
+                                    value: 16;
+                                }
+                            }, e);
+                        },
+                        TyDef.Regional(e) => {
+                            at.Type = e;
+                        },
+                        TyDef.Struct(_, fields, _) => {
+                            at = There(at.reg, at.off + shapes.All[at.Type].Offs[0][i], fields[i].Type);
+                        },
+                        TyDef.Closure(_, caps) => {
+                            at = There(at.reg, at.off + shapes.All[at.Type].Offs[0][i], caps[i].Type);
+                        },
+                        _ => {
+                            Fail("un campo de lo que no los tiene");
+                        }
+                    }
+                },
+                Proj.Payload(v, i) => {
+                    match p.Types[at.Type] {
+                        TyDef.Enum(_, cases, _) => {
+                            at = There(at.reg, at.off + shapes.All[at.Type].Offs[v][i], cases[v].Parts[i]);
+                        },
+                        _ => {
+                            Fail("un dato de lo que no es un enum");
+                        }
+                    }
+                },
+                Proj.Index(o) or Proj.At(o) => {
+                    match p.Types[at.Type] {
+                        TyDef.Array(e, _) => {
+                            let i = edit self.Have(o);
+                            let from = edit self.Flat(at);
+                            let to = edit self.Temp();
+                            edit self.Put(Bit.Item(to, from, i, shapes.All[e].Size));
+                            at = There(to, 0, e);
+                        },
+                        _ => {
+                            Fail("un elemento de lo que no es un array");
+                        }
+                    }
+                }
+            }
+        }
+        return at;
+    }
+    fn Flat(self: edit, at: view There) -> I32 {
+        if at.off == 0 {
+            return at.reg;
+        }
+        let to = edit self.Temp();
+        edit self.Put(Bit.AddK(to, at.reg, at.off));
+        return to;
+    }
+    // Los dos con lo mismo más allá.
+    fn Both(self: edit, p: view Program, shapes: view shape.Shapes, a: view Place, b: view Place) -> List<There> {
+        let x = edit self.Reach(p, shapes, a);
+        let y = edit self.Reach(p, shapes, b);
+        if x.off == y.off {
+            return [x, y];
+        }
+        return [There(edit self.Flat(x), 0, x.Type), There(edit self.Flat(y), 0, y.Type)];
+    }
+    // ¿Es un `return false`?
+    fn Refuses(self: view, i: view I64) -> Bool {
+        if i >= self.f.Code.Len() {
+            return false;
+        }
+        return match self.f.Code[i] {
+            Inst.Ret(Opnd.Const(Value.Bool(b))) => {
+                value: not b;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    // Una comparación, que siempre va seguida de su salto. Los saltos dicen a qué instrucción de la IR, o -1.
+    fn Test(self: edit, pc: view I64, l: view I64, op: view Bin, a: view Opnd, b: view Opnd) -> I64 {
+        match self.f.Code[pc + 1] {
+            Inst.Br(Opnd.Local(c), yes, no) => {
+                if c != l {
+                    Fail("una comparación sin su salto");
+                }
+                // O sigue, y si no salta; o al revés, con un `return` en medio.
+                let refuse = yes == pc + 3 and self.Refuses(no);
+                let to = if refuse then -1 else no;
+                let x = edit self.Have(a);
+                let word = KOf(b);
+                match word {
+                    Some(k) => {
+                        if op == Bin.Eq and self.IsTag(a) {
+                            if self.asked < 0 {
+                                self.asked = self.out.Len();
+                                self.tag = I64(x);
+                                edit self.Put(Bit.Cases(x, 0));
+                            }
+                            self.cases[k] = pc + 2;
+                            self.after = to;
+                        }
+                        edit self.Put(match op {
+                            Bin.Lt => {
+                                value: Bit.LtK(x, Small(to), k);
+                            },
+                            Bin.Gt => {
+                                value: Bit.GtK(x, Small(to), k);
+                            },
+                            Bin.Eq => {
+                                value: Bit.EqK(x, Small(to), k);
+                            },
+                            Bin.Ne => {
+                                value: Bit.NeK(x, Small(to), k);
+                            },
+                            _ => {
+                                Fail("otra comparación con un número");
+                            }
+                        });
+                    },
+                    None => {
+                        let y = edit self.Have(b);
+                        edit self.Put(match op {
+                            Bin.Lt => {
+                                value: Bit.Lt(x, y, Small(to));
+                            },
+                            Bin.Gt => {
+                                value: Bit.Gt(x, y, Small(to));
+                            },
+                            Bin.Ge => {
+                                value: Bit.Ge(x, y, Small(to));
+                            },
+                            Bin.Eq => {
+                                value: Bit.Eq(x, y, Small(to));
+                            },
+                            _ => {
+                                Fail("otra comparación");
+                            }
+                        });
+                    }
+                }
+                if refuse {
+                    self.no = true;
+                    return 3;
+                }
+                if yes != pc + 2 {
+                    edit self.Put(Bit.Jump(Small(yes)));
+                }
+                return 2;
+            },
+            _ => {
+                Fail("una comparación sin su salto");
+            }
+        }
+    }
+    fn IsTag(self: view, o: view Opnd) -> Bool {
+        match o {
+            Opnd.Local(l) => {
+                for i in self.f.Code {
+                    match i {
+                        Inst.Tag(d, _) => {
+                            return d == l;
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+        return false;
+    }
+    // `i` = `i` más o menos uno, y vuelta a mirar: en una. Dice cuántas instrucciones de la IR ha hecho.
+    fn Turn(self: edit, pc: view I64) -> I64 {
+        let here = self.f.Code[pc];
+        match here {
+            Inst.Bin(i, Bin.WrapAdd, Opnd.Local(j), _, _) => {
+                if i != j or pc + 1 >= self.f.Code.Len() {
+                    return 0;
+                }
+                let then_ = self.f.Code[pc + 1];
+                match then_ {
+                    Inst.Jump(top) => {
+                        let first = self.f.Code[top];
+                        let second = self.f.Code[top + 1];
+                        match first {
+                            Inst.Bin(_, Bin.Lt, Opnd.Local(k), n, _) => {
+                                match second {
+                                    Inst.Br(_, body, out) => {
+                                        if k != i or out != pc + 2 {
+                                            return 0;
+                                        }
+                                        edit self.Put(match n {
+                                            Opnd.Local(l) => {
+                                                value: Bit.Next(Reg(i), Reg(l), Small(body));
+                                            },
+                                            _ => {
+                                                value: Bit.NextK(Reg(i), Small(body), KOf(n).Or(0));
+                                            }
+                                        });
+                                        return 2;
+                                    },
+                                    _ => {}
+                                }
+                            },
+                            _ => {}
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            // El principio de uno hacia abajo: si es más que 0, uno menos.
+            Inst.Bin(_, Bin.Gt, Opnd.Local(i), _, _) => {
+                let out = self.Falls(pc, i);
+                if out >= 0 {
+                    edit self.Put(Bit.First(Reg(i), Small(out)));
+                    return 3;
+                }
+            },
+            Inst.Jump(top) => {
+                if top < pc {
+                    match self.f.Code[top] {
+                        Inst.Bin(_, Bin.Gt, Opnd.Local(i), _, _) => {
+                            let out = self.Falls(top, i);
+                            if out >= 0 {
+                                edit self.Put(Bit.Back(Reg(i), Small(top + 3)));
+                                if out != pc + 1 {
+                                    edit self.Put(Bit.Jump(Small(out)));
+                                }
+                                return 1;
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+        return 0;
+    }
+    // En `top` empieza un bucle hacia abajo con ese índice: por dónde sale, o -1.
+    fn Falls(self: view, top: view I64, i: view I64) -> I64 {
+        if top + 2 >= self.f.Code.Len() {
+            return -1;
+        }
+        match self.f.Code[top + 2] {
+            Inst.Bin(j, Bin.WrapSub, _, _, _) => {
+                if j == i {
+                    match self.f.Code[top + 1] {
+                        Inst.Br(_, _, out) => {
+                            return out;
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            _ => {}
+        }
+        return -1;
+    }
+    fn One(self: edit, p: view Program, shapes: view shape.Shapes, pc: view I64) -> I64 {
+        let had = edit self.Turn(pc);
+        if had > 0 {
+            return had;
+        }
+        let x = self.f.Code[pc];
+        match x {
+            Inst.Const(d, v) => {
+                edit self.Put(Bit.Set(Reg(d), KOf(Opnd.Const(v)).Or(0)));
+            },
+            Inst.Copy(d, a) => {
+                edit self.Put(Bit.Move(Reg(d), Reg(a.Base)));
+            },
+            Inst.Jump(to) => {
+                edit self.Put(Bit.Jump(Small(to)));
+            },
+            Inst.Br(Opnd.Local(l), yes, no) => {
+                edit self.Put(Bit.True(Reg(l), Small(no)));
+                if yes != pc + 1 {
+                    edit self.Put(Bit.Jump(Small(yes)));
+                }
+            },
+            Inst.Ret(o) => {
+                match o {
+                    Opnd.Local(l) => {
+                        // Una copia ya está escrita en su sitio.
+                        edit self.Put(if l == 1 and self.f.Locals[l].Type == self.f.Ret and self.f.Params == 1 then Bit.Done else Bit.Return(Reg(l)));
+                    },
+                    Opnd.Const(Value.Unit) => {
+                        edit self.Put(Bit.Done);
+                    },
+                    _ => {
+                        edit self.Put(Bit.ReturnK(KOf(o).Or(0)));
+                    }
+                }
+            },
+            Inst.Bin(d, op, a, b, _) => {
+                match op {
+                    Bin.WrapAdd => {
+                        let l = edit self.Have(a);
+                        match KOf(b) {
+                            Some(k) => {
+                                edit self.Put(Bit.AddK(Reg(d), l, k));
+                            },
+                            None => {
+                                let r = edit self.Have(b);
+                                edit self.Put(Bit.Add(Reg(d), l, r));
+                            }
+                        }
+                    },
+                    Bin.WrapMul => {
+                        // Si es para llegar a un elemento, en una.
+                        if pc + 2 < self.f.Code.Len() {
+                            let sum = self.f.Code[pc + 1];
+                            let point = self.f.Code[pc + 2];
+                            match point {
+                                Inst.Low(l, LowOp.Point, _, _) => {
+                                    match sum {
+                                        Inst.Bin(_, _, from, _, _) => {
+                                            let y = edit self.Have(from);
+                                            let i = edit self.Have(a);
+                                            edit self.Put(Bit.Item(Reg(l), y, i, KOf(b).Or(0)));
+                                            return 3;
+                                        },
+                                        _ => {}
+                                    }
+                                },
+                                _ => {}
+                            }
+                        }
+                        let l = edit self.Have(a);
+                        edit self.Put(Bit.MulK(Reg(d), l, KOf(b).Or(0)));
+                    },
+                    _ => {
+                        return edit self.Test(pc, d, op, a, b);
+                    }
+                }
+            },
+            Inst.Tag(d, a) => {
+                let at = edit self.Reach(p, shapes, a);
+                let off = Small(at.off + shapes.All[at.Type].Tag);
+                edit self.Put(if shapes.All[at.Type].Wide then Bit.Tag4(Reg(d), at.reg, off) else Bit.Tag1(Reg(d), at.reg, off));
+            },
+            Inst.CallExt(d, name, args) => {
+                var r: List<I32> = [];
+                for a in args {
+                    match a {
+                        Arg.Val(o) => {
+                            edit r.Push(edit self.Have(o));
+                        },
+                        _ => {}
+                    }
+                }
+                if name == "spot_new" {
+                    edit self.Put(Bit.New(Reg(d), r[0]));
+                } else if name == "spot_twin" {
+                    edit self.Put(Bit.Twin(Reg(d), r[0], r[1]));
+                } else if name == "spot_free" {
+                    edit self.Put(Bit.Free(r[0]));
+                } else if name == "spot_share" {
+                    edit self.Put(Bit.Share(r[0]));
+                } else if name == "spot_unshare" {
+                    edit self.Put(Bit.Unshare(Reg(d), r[0]));
+                } else if name == "spot_unlock" {
+                    edit self.Put(Bit.Unlock(r[0]));
+                } else if name == "spot_hash_bytes" {
+                    edit self.Put(Bit.Move(Reg(d), r[0]));
+                    edit self.Put(Bit.HashBytes(Reg(d), r[1], r[2]));
+                } else if name == "spot_get_i64" {
+                    match args[1] {
+                        Arg.Val(o) => {
+                            edit self.Put(Bit.Load(Reg(d), r[0], Small(KOf(o).Or(0))));
+                        },
+                        _ => {}
+                    }
+                } else if name == "blocks_loose" {
+                    edit self.Put(Bit.Loose(Reg(d), r[0], r[1], r[2]));
+                } else if name == "blocks_close" {
+                    edit self.Put(Bit.Close(r[0]));
+                } else if name == "spot_compare" {
+                    // Siempre para ver si son iguales.
+                    if not self.Refuses(pc + 3) {
+                        Fail("comparar bytes para otra cosa");
+                    }
+                    self.no = true;
+                    edit self.Put(Bit.Bytes(r[0], r[1], r[2], -1));
+                    return 4;
+                } else {
+                    Fail("nexo run no sabe hacer {name}");
+                }
+            },
+            Inst.Eq(d, a, b) => {
+                let q = edit self.Both(p, shapes, a, b);
+                let t = Bare(p, q[0].Type);
+                let l = q[0].reg;
+                let r = q[1].reg;
+                let off = Small(q[0].off);
+                let size = shapes.All[t].Size;
+                self.no = true;
+                match p.Types[t] {
+                    TyDef.Unit => {},
+                    TyDef.Bool or TyDef.Int(_) => {
+                        if size == 8 {
+                            edit self.Put(Bit.Same8(l, r, off, -1));
+                        } else if size == 4 {
+                            edit self.Put(Bit.Same4(l, r, off, -1));
+                        } else if size == 1 {
+                            edit self.Put(Bit.Same1(l, r, off, -1));
+                        } else {
+                            edit self.Put(Bit.Same1(l, r, off, -1));
+                            edit self.Put(Bit.Same1(l, r, off + 1, -1));
+                        }
+                    },
+                    TyDef.F64 => {
+                        edit self.Put(Bit.SameF8(l, r, off, -1));
+                    },
+                    TyDef.F32 => {
+                        edit self.Put(Bit.SameF4(l, r, off, -1));
+                    },
+                    TyDef.String => {
+                        edit self.Put(Bit.SameText(l, r, off, -1));
+                    },
+                    _ => {
+                        edit self.Put(Bit.Same(Reg(d), l, r, off, Small(t)));
+                        edit self.Put(Bit.True(Reg(d), -1));
+                    }
+                }
+                return 3;
+            },
+            Inst.Cmp(d, a, b) => {
+                let q = edit self.Both(p, shapes, a, b);
+                let t = Bare(p, q[0].Type);
+                let l = q[0].reg;
+                let r = q[1].reg;
+                let off = Small(q[0].off);
+                if IsText(p, t) {
+                    edit self.Put(Bit.RankText(l, r, off));
+                } else if Leaf(p, t) {
+                    edit self.Put(Bit.RankLeaf(l, r, off, Small(t)));
+                } else {
+                    edit self.Put(Bit.Rank(Reg(d), l, r, off, Small(t)));
+                    edit self.Put(Bit.ReturnUnless0(Reg(d)));
+                }
+                return 4;
+            },
+            Inst.Low(d, op, places, ops) => {
+                edit self.Low(p, shapes, d, op, places, ops);
+            },
+            _ => {
+                Fail("una instrucción que no es de `glue.n`");
+            }
+        }
+        return 1;
+    }
+    fn Low(self: edit, p: view Program, shapes: view shape.Shapes, d: view I64, op: view LowOp, places: view List<Place>, ops: view List<Opnd>) {
+        match op {
+            LowOp.Word(k) => {
+                let at = edit self.Reach(p, shapes, places[0]);
+                edit self.Put(Bit.Load(Reg(d), at.reg, Small(at.off + k * 8)));
+            },
+            LowOp.Words => {
+                for k in 0..<ops.Len() {
+                    let s = edit self.Have(ops[k]);
+                    edit self.Put(Bit.Save(Reg(d), Small(k * 8), s));
+                }
+            },
+            LowOp.Point => {
+                let s = edit self.Have(ops[0]);
+                edit self.Put(Bit.Move(Reg(d), s));
+            },
+            LowOp.Bits => {
+                let at = edit self.Reach(p, shapes, places[0]);
+                let from = edit self.Flat(at);
+                edit self.Put(Bit.Bits(Reg(d), from, shapes.All[at.Type].Size));
+            },
+            LowOp.Own => {
+                let q = edit self.Both(p, shapes, places[0], places[1]);
+                let off = Small(q[0].off);
+                edit self.Put(if IsText(p, q[0].Type) then Bit.OwnText(q[0].reg, q[1].reg, off) else Bit.Own(q[0].reg, q[1].reg, off, Small(q[0].Type)));
+            },
+            LowOp.End => {
+                let at = edit self.Reach(p, shapes, places[0]);
+                edit self.Put(if IsText(p, at.Type) then Bit.EndText(at.reg, Small(at.off)) else Bit.End(at.reg, Small(at.off), Small(at.Type)));
+            },
+            LowOp.Mix => {
+                let at = edit self.Reach(p, shapes, places[0]);
+                let t = Bare(p, at.Type);
+                let off = Small(at.off);
+                // Un número suelto está en su sitio, y no detrás de una dirección.
+                if places[0].Proj.IsEmpty() and not self.f.Locals[places[0].Base].IsRef {
+                    edit self.Put(Bit.MixWord(Reg(d), at.reg));
+                    return;
+                }
+                let whole = match p.Types[t] {
+                    TyDef.Int(k) => {
+                        value: k.Bits() == 64;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                edit self.Put(if whole then Bit.Mix8(Reg(d), at.reg, off) else if IsText(p, t) then Bit.MixText(Reg(d), at.reg, off) else if Leaf(p, t) then Bit.MixLeaf(Reg(d), at.reg, off, Small(t)) else Bit.Mix(Reg(d), at.reg, off, Small(t)));
+            },
+            LowOp.Show => {
+                let at = edit self.Reach(p, shapes, places[0]);
+                let t = Bare(p, at.Type);
+                edit self.Put(if Leaf(p, t) then Bit.ShowLeaf(at.reg, Small(at.off), Small(t)) else Bit.Show(at.reg, Small(at.off), Small(t)));
+            },
+            LowOp.Say(_) => {
+                Fail("se hace aparte");
+            }
+        }
+    }
+}
+
+extend Values {
+    // Qué se hace con un valor de ese tipo: en cuál de `entries`.
+    fn Way(self: edit, p: view Program, shapes: view shape.Shapes, t: view I64, kind: view I64) -> I64 {
+        let i = t * kinds + kind;
+        while self.ways.Len() <= i {
+            edit self.ways.Push(-1);
+        }
+        if self.ways[i] < 0 {
+            edit self.Make(p, shapes, t, kind);
+            self.ways[i] = self.entries.Len() - 1;
+        }
+        return self.ways[i];
+    }
+    fn Make(self: edit, p: view Program, shapes: view shape.Shapes, t: view I64, kind: view I64) {
+        if self.basics.Unit < 0 {
+            self.basics = glue.BasicsOf(p);
+        }
+        if kind == 6 {
+            // De dónde, a dónde y cuántos: cada uno con su copia.
+            let from = self.ops.Len();
+            edit self.entries.Push(Entry(from, head + 6 * 8));
+            let size = shapes.All[t].Size;
+            edit self.ops.Push(Bit.Set(Reg(3), 0));
+            edit self.ops.Push(Bit.Item(Reg(4), Reg(0), Reg(3), size));
+            edit self.ops.Push(Bit.Item(Reg(5), Reg(1), Reg(3), size));
+            edit self.ops.Push(if IsText(p, t) then Bit.OwnText(Reg(5), Reg(4), 0) else Bit.Own(Reg(5), Reg(4), 0, Small(t)));
+            edit self.ops.Push(Bit.Next(Reg(3), Reg(2), Small(from + 1)));
+            edit self.ops.Push(Bit.Done);
+            return;
+        }
+        let op = [Glue.Copy, Glue.Drop, Glue.Eq, Glue.Cmp, Glue.Hash, Glue.Format][kind];
+        let f = glue.Of(p, self.basics, op, t);
+        var m = Maker(f, [], 0, [], -1, [], -1, -1, false);
+        match p.Types[t] {
+            TyDef.Enum(_, cases, _) => {
+                for _ in 0..<cases.Len() {
+                    edit m.cases.Push(-1);
+                }
+            },
+            _ => {}
+        }
+        let first = self.ops.Len();
+        var pc = 0;
+        while pc < f.Code.Len() {
+            let done = match f.Code[pc] {
+                Inst.Low(_, LowOp.Say(s), _, _) => {
+                    edit m.starts.Push(m.out.Len());
+                    edit m.Put(Bit.Say(Small(self.says.Len())));
+                    edit self.says.Push(s);
+                    value: 0;
+                },
+                _ => {
+                    edit m.starts.Push(m.out.Len());
+                    value: edit m.One(p, shapes, pc);
+                }
+            };
+            for _ in 1..<done {
+                edit m.starts.Push(m.out.Len());
+            }
+            pc += if done > 0 then done else 1;
+        }
+        // Un salto al final de todo no hay, pero sí a la instrucción que viene tras la última.
+        edit m.starts.Push(m.out.Len());
+        let no = m.out.Len();
+        if m.no {
+            edit m.Put(Bit.ReturnK(0));
+        }
+        if m.asked >= 0 {
+            let rest = if m.after < 0 then no else m.starts[m.after];
+            var table: List<I64> = [];
+            for c in m.cases {
+                edit table.Push(first + (if c < 0 then rest else m.starts[c]));
+            }
+            m.out[m.asked] = Bit.Cases(Small(m.tag), Small(self.tables.Len()));
+            edit self.tables.Push(move table);
+        }
+        for b in m.out {
+            edit self.ops.Push(Aimed(b, m.starts, first, no));
+        }
+        edit self.entries.Push(Entry(first, head + (f.Locals.Len() + m.used) * 8));
+    }
+}
+
+fn Aim(t: view I32, starts: view List<I64>, first: view I64, no: view I64) -> I32 {
+    return Small(first + (if t < 0 then no else starts[I64(t)]));
+}
+
+fn Aimed(b: view Bit, starts: view List<I64>, first: view I64, no: view I64) -> Bit {
+    return match b {
+        Bit.Jump(t) => {
+            value: Bit.Jump(Aim(t, starts, first, no));
+        },
+        Bit.Lt(x, y, t) => {
+            value: Bit.Lt(x, y, Aim(t, starts, first, no));
+        },
+        Bit.Gt(x, y, t) => {
+            value: Bit.Gt(x, y, Aim(t, starts, first, no));
+        },
+        Bit.Ge(x, y, t) => {
+            value: Bit.Ge(x, y, Aim(t, starts, first, no));
+        },
+        Bit.Eq(x, y, t) => {
+            value: Bit.Eq(x, y, Aim(t, starts, first, no));
+        },
+        Bit.LtK(x, t, k) => {
+            value: Bit.LtK(x, Aim(t, starts, first, no), k);
+        },
+        Bit.GtK(x, t, k) => {
+            value: Bit.GtK(x, Aim(t, starts, first, no), k);
+        },
+        Bit.EqK(x, t, k) => {
+            value: Bit.EqK(x, Aim(t, starts, first, no), k);
+        },
+        Bit.NeK(x, t, k) => {
+            value: Bit.NeK(x, Aim(t, starts, first, no), k);
+        },
+        Bit.True(x, t) => {
+            value: Bit.True(x, Aim(t, starts, first, no));
+        },
+        Bit.Next(i, n, t) => {
+            value: Bit.Next(i, n, Aim(t, starts, first, no));
+        },
+        Bit.NextK(i, t, k) => {
+            value: Bit.NextK(i, Aim(t, starts, first, no), k);
+        },
+        Bit.First(i, t) => {
+            value: Bit.First(i, Aim(t, starts, first, no));
+        },
+        Bit.Back(i, t) => {
+            value: Bit.Back(i, Aim(t, starts, first, no));
+        },
+        Bit.Bytes(x, y, n, t) => {
+            value: Bit.Bytes(x, y, n, Aim(t, starts, first, no));
+        },
+        Bit.Same8(x, y, o, t) => {
+            value: Bit.Same8(x, y, o, Aim(t, starts, first, no));
+        },
+        Bit.Same4(x, y, o, t) => {
+            value: Bit.Same4(x, y, o, Aim(t, starts, first, no));
+        },
+        Bit.Same1(x, y, o, t) => {
+            value: Bit.Same1(x, y, o, Aim(t, starts, first, no));
+        },
+        Bit.SameText(x, y, o, t) => {
+            value: Bit.SameText(x, y, o, Aim(t, starts, first, no));
+        },
+        Bit.SameF8(x, y, o, t) => {
+            value: Bit.SameF8(x, y, o, Aim(t, starts, first, no));
+        },
+        Bit.SameF4(x, y, o, t) => {
+            value: Bit.SameF4(x, y, o, Aim(t, starts, first, no));
+        },
+        x => {
+            value: x;
+        }
+    };
+}
+
+// ---- Ejecutarlas ----
+
+pub fn SameLeaf(p: view Program, t: view I64, a: view I64, b: view I64) -> Bool with no_io {
+    return match p.Types[t] {
+        TyDef.Unit => {
+            value: true;
+        },
+        TyDef.F32 => {
+            value: raw.GetF32(a, 0) == raw.GetF32(b, 0);
+        },
+        TyDef.F64 => {
+            value: raw.GetF64(a, 0) == raw.GetF64(b, 0);
+        },
+        TyDef.String => {
+            value: raw.SameText(a, b);
+        },
+        TyDef.Int(k) => {
+            value: shape.IntAt(k, a) == shape.IntAt(k, b);
+        },
+        _ => {
+            value: raw.GetU8(a, 0) == raw.GetU8(b, 0);
+        }
+    };
+}
+
+// Lo que solo sabe `rt/blocks.n`, que aquí mira el bloque entero. `args`: donde está libre la pila.
+fn Blocks(name: view String, args: view I64, from: view I64, room: view I64, i: view I64) {
+    raw.PutI64(args, 32, from);
+    raw.PutI64(args, 40, 0);
+    raw.PutI64(args, 48, room);
+    raw.PutI64(args, 0, raw.At(args, 32));
+    raw.PutI64(args, 16, i);
+    raw.Call(raw.Find(name), raw.At(args, 24), args);
+}
+
+fn Loose(args: view I64, from: view I64, room: view I64, i: view I64) -> Bool {
+    Blocks("raw_has", args, from, room, i);
+    return raw.GetU8(args, 24) != 0;
+}
+
+fn Texts(a: view I64, b: view I64) -> I64 {
+    let n = raw.TextLen(a);
+    let m = raw.TextLen(b);
+    let r = raw.Compare(raw.TextData(a), raw.TextData(b), if n < m then n else m);
+    return if r != 0 then Sign(r < 0, true) else Sign(n < m, n > m);
+}
+
+fn Sign(less: view Bool, more: view Bool) -> I64 {
+    return if less then -1 else if more then 1 else 0;
+}
+
+pub fn RankLeaf(p: view Program, t: view I64, a: view I64, b: view I64) -> I64 with no_io {
+    match p.Types[t] {
+        TyDef.Unit => {
+            return 0;
+        },
+        TyDef.Bool => {
+            return I64(raw.GetU8(a, 0)) - I64(raw.GetU8(b, 0));
+        },
+        TyDef.Int(IntKind.U64) => {
+            let x = raw.GetU64(a, 0);
+            let y = raw.GetU64(b, 0);
+            return Sign(x < y, x > y);
+        },
+        TyDef.Int(k) => {
+            let x = shape.IntAt(k, a);
+            let y = shape.IntAt(k, b);
+            return Sign(x < y, x > y);
+        },
+        TyDef.F32 => {
+            let x = raw.GetF32(a, 0);
+            let y = raw.GetF32(b, 0);
+            return Sign(x < y, x > y);
+        },
+        TyDef.F64 => {
+            let x = raw.GetF64(a, 0);
+            let y = raw.GetF64(b, 0);
+            return Sign(x < y, x > y);
+        },
+        TyDef.String => {
+            return Texts(a, b);
+        },
+        _ => {
+            Fail("ordenar otra cosa");
+        }
+    }
+}
+
+pub fn MixLeaf(p: view Program, t: view I64, h: view U64, at: view I64) -> U64 with no_io {
+    match p.Types[t] {
+        TyDef.Unit => {
+            return h;
+        },
+        TyDef.Bool => {
+            return eval.Fold(h, U64(raw.GetU8(at, 0)), 0);
+        },
+        TyDef.Int(k) => {
+            return eval.Fold(h, shape.IntAt(k, at).WrappingU64(), 0);
+        },
+        TyDef.F32 => {
+            let x = F64(raw.GetF32(at, 0));
+            return eval.Fold(h, if x == 0.0 then 0 else math.Bits(x), 0);
+        },
+        TyDef.F64 => {
+            let x = raw.GetF64(at, 0);
+            return eval.Fold(h, if x == 0.0 then 0 else math.Bits(x), 0);
+        },
+        TyDef.String => {
+            return Bytes(h, raw.TextData(at), raw.TextLen(at));
+        },
+        _ => {
+            Fail("resumir otra cosa");
+        }
+    }
+}
+
+// Unos bytes seguidos, de 16 en 16; lo que falte del último trozo son ceros.
+fn Bytes(given: view U64, at: view I64, n: view I64) -> U64 {
+    var h = given.BitXor(U64(n).WrappingMul(11400714819323198485));
+    var i = 0;
+    while true {
+        h = eval.Chunk(h, Eight(at, i, n), Eight(at, i + 8, n));
+        i += 16;
+        if i >= n {
+            return h;
+        }
+    }
+    return h;
+}
+
+fn Eight(at: view I64, i: view I64, n: view I64) -> U64 {
+    if i + 8 <= n {
+        return raw.GetU64(at, i);
+    }
+    var out = U64(0);
+    var k = n - i - 1;
+    while k >= 0 {
+        out = out.ShiftLeft(8).BitOr(U64(raw.GetU8(at, i + k)));
+        k -= 1;
+    }
+    return out;
+}
+
+pub fn ShowLeaf(p: view Program, t: view I64, at: view I64, out: edit String) with no_io {
+    match p.Types[t] {
+        TyDef.Unit => {
+            edit out.Append("()");
+        },
+        TyDef.Bool => {
+            edit out.Append(if raw.GetU8(at, 0) != 0 then "true" else "false");
+        },
+        TyDef.Int(IntKind.U64) => {
+            edit out.Append("{raw.GetU64(at, 0)}");
+        },
+        TyDef.Int(k) => {
+            edit out.Append("{shape.IntAt(k, at)}");
+        },
+        TyDef.F32 => {
+            edit out.Append("{raw.GetF32(at, 0)}");
+        },
+        TyDef.F64 => {
+            edit out.Append("{raw.GetF64(at, 0)}");
+        },
+        TyDef.String => {
+            edit out.Append(raw.Text(at));
+        },
+        TyDef.Closure(_, _) => {
+            edit out.Append("<closure>");
+        },
+        TyDef.Gen(_, _) => {
+            edit out.Append("<generador>");
+        },
+        _ => {
+            edit out.Append("<recurso>");
+        }
+    }
+}
+
+extend Values {
+    // Prepara una llamada: sus datos en los primeros sitios. Da su trozo, o 0 si no cabe. Lo que dé queda en su primera palabra.
+    pub fn Open(self: edit, p: view Program, shapes: view shape.Shapes, t: view I64, kind: view I64, x: view I64, y: view I64, z: view I64) -> I64 with no_io {
+        if self.base == 0 {
+            var size = most;
+            self.base = raw.Reserve(edit size);
+            self.free = self.base + 16;
+            self.end = self.base;
+            self.limit = self.base + size;
+        }
+        let e = edit self.Way(p, shapes, Bare(p, t), kind);
+        let b = self.free + 16;
+        let size = self.entries[e].size;
+        if not edit self.Fits(b + size) {
+            return 0;
+        }
+        raw.PutI64(b, 0, -1);
+        raw.PutI64(b, 16, self.free);
+        raw.PutI64(b, 24, size);
+        raw.PutI64(b, head, x);
+        raw.PutI64(b, head + 8, y);
+        raw.PutI64(b, head + 16, z);
+        return b;
+    }
+    pub fn Entry(self: view, p: view Program, t: view I64, kind: view I64) -> I64 with no_io {
+        return self.entries[self.ways[Bare(p, t) * kinds + kind]].at;
+    }
+    // Lo que ha dado la que empezó en `b`.
+    pub fn Result(self: view, b: view I64) -> I64 with no_io {
+        return raw.GetI64(b, -16);
+    }
+    // Lo que dejó dicho `Loop` al parar.
+    pub fn Asked(self: view, k: view I64) -> I64 with no_io {
+        return raw.GetI64(self.base, k * 8);
+    }
+    // Desde dónde está libre la pila mientras se hace otra cosa, y dejarla como estaba.
+    pub fn Keep(self: edit, b: view I64) with no_io {
+        self.free = b + raw.GetI64(b, 24);
+    }
+    pub fn Drop(self: edit, b: view I64) with no_io {
+        self.free = b - 16;
+    }
+    // Para que quepa y esté hecha la que falta. `false`: no cabe.
+    pub fn Fill(self: edit, p: view Program, shapes: view shape.Shapes, t: view I64, kind: view I64, b: view I64) -> Bool with no_io {
+        let e = edit self.Way(p, shapes, t, kind);
+        return edit self.Fits(b + raw.GetI64(b, 24) + self.entries[e].size);
+    }
+    fn Fits(self: edit, to: view I64) -> Bool {
+        // Lo que `Loop` pide que quede.
+        let need = to + slack;
+        if need <= self.end {
+            return true;
+        }
+        if need > self.limit {
+            return false;
+        }
+        let more = if need + slack < self.limit then need + slack else self.limit;
+        if not raw.Commit(self.end, more - self.end) {
+            return false;
+        }
+        self.end = more;
+        return true;
+    }
+    pub fn Close(self: edit) with no_io {
+        if self.base != 0 {
+            raw.Unreserve(self.base, self.limit - self.base);
+            self.base = 0;
+        }
+    }
+    // Lo que venga puede tener otros tipos.
+    pub fn Forget(self: edit) with no_io {
+        self.ops = [];
+        self.says = [];
+        self.tables = [];
+        self.ways = [];
+        self.entries = [];
+        self.basics.Unit = -1;
+    }
+    // Sigue por `at` en el trozo `b` hasta que acabe la primera, o hasta que falte algo.
+    pub fn Loop(self: view, p: view Program, at: edit I64, frame: edit I64, out: edit String) -> I64 with no_io {
+        var pc = at;
+        var b = frame;
+        while true {
+            let now = pc;
+            pc = pc.WrappingAdd(1);
+            // Lo que hay que llamar, dónde deja lo que dé, y sus datos.
+            var way = 0;
+            var to = 0;
+            var x = 0;
+            var y = 0;
+            match self.ops[now] {
+                Bit.Load(d, r, k) => {
+                    raw.PutI64(b, I64(d), raw.GetI64(raw.GetI64(b, I64(r)), I64(k)));
+                    continue;
+                },
+                Bit.Set(d, k) => {
+                    raw.PutI64(b, I64(d), k);
+                    continue;
+                },
+                Bit.Move(d, s) => {
+                    raw.PutI64(b, I64(d), raw.GetI64(b, I64(s)));
+                    continue;
+                },
+                Bit.Save(r, k, s) => {
+                    raw.PutI64(raw.GetI64(b, I64(r)), I64(k), raw.GetI64(b, I64(s)));
+                    continue;
+                },
+                Bit.Tag1(d, r, k) => {
+                    raw.PutI64(b, I64(d), I64(raw.GetU8(raw.GetI64(b, I64(r)), I64(k))));
+                    continue;
+                },
+                Bit.Tag4(d, r, k) => {
+                    raw.PutI64(b, I64(d), I64(raw.GetU32(raw.GetI64(b, I64(r)), I64(k))));
+                    continue;
+                },
+                Bit.AddK(d, a, k) => {
+                    raw.PutI64(b, I64(d), raw.GetI64(b, I64(a)).WrappingAdd(k));
+                    continue;
+                },
+                Bit.MulK(d, a, k) => {
+                    raw.PutI64(b, I64(d), raw.GetI64(b, I64(a)).WrappingMul(k));
+                    continue;
+                },
+                Bit.Add(d, a, c) => {
+                    raw.PutI64(b, I64(d), raw.GetI64(b, I64(a)).WrappingAdd(raw.GetI64(b, I64(c))));
+                    continue;
+                },
+                Bit.Item(d, a, i, k) => {
+                    raw.PutI64(b, I64(d), raw.GetI64(b, I64(a)).WrappingAdd(raw.GetI64(b, I64(i)).WrappingMul(k)));
+                    continue;
+                },
+                Bit.Bits(r, s, n) => {
+                    raw.Copy(raw.GetI64(b, I64(r)), raw.GetI64(b, I64(s)), n);
+                    continue;
+                },
+                Bit.Jump(t) => {
+                    pc = I64(t);
+                    continue;
+                },
+                Bit.Lt(a, c, t) => {
+                    if raw.GetI64(b, I64(a)) >= raw.GetI64(b, I64(c)) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Gt(a, c, t) => {
+                    if raw.GetI64(b, I64(a)) <= raw.GetI64(b, I64(c)) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Ge(a, c, t) => {
+                    if raw.GetI64(b, I64(a)) < raw.GetI64(b, I64(c)) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Eq(a, c, t) => {
+                    if raw.GetI64(b, I64(a)) != raw.GetI64(b, I64(c)) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.LtK(a, t, k) => {
+                    if raw.GetI64(b, I64(a)) >= k {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.GtK(a, t, k) => {
+                    if raw.GetI64(b, I64(a)) <= k {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.EqK(a, t, k) => {
+                    if raw.GetI64(b, I64(a)) != k {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.NeK(a, t, k) => {
+                    if raw.GetI64(b, I64(a)) == k {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.True(a, t) => {
+                    if raw.GetI64(b, I64(a)) == 0 {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Cases(a, t) => {
+                    pc = self.tables[I64(t)][raw.GetI64(b, I64(a))];
+                    continue;
+                },
+                Bit.Next(i, n, t) => {
+                    let k = raw.GetI64(b, I64(i)).WrappingAdd(1);
+                    raw.PutI64(b, I64(i), k);
+                    if k < raw.GetI64(b, I64(n)) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.NextK(i, t, n) => {
+                    let k = raw.GetI64(b, I64(i)).WrappingAdd(1);
+                    raw.PutI64(b, I64(i), k);
+                    if k < n {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.First(i, t) => {
+                    let k = raw.GetI64(b, I64(i));
+                    if k > 0 {
+                        raw.PutI64(b, I64(i), k.WrappingSub(1));
+                    } else {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Back(i, t) => {
+                    let k = raw.GetI64(b, I64(i));
+                    if k > 0 {
+                        raw.PutI64(b, I64(i), k.WrappingSub(1));
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.New(d, n) => {
+                    raw.PutI64(b, I64(d), raw.New(raw.GetI64(b, I64(n))));
+                    continue;
+                },
+                Bit.Twin(d, a, n) => {
+                    let size = raw.GetI64(b, I64(n));
+                    let made = raw.New(size);
+                    raw.Copy(made, raw.GetI64(b, I64(a)), size);
+                    raw.PutI64(b, I64(d), made);
+                    continue;
+                },
+                Bit.Free(a) => {
+                    raw.Free(raw.GetI64(b, I64(a)));
+                    continue;
+                },
+                Bit.Share(a) => {
+                    raw.Share(raw.GetI64(b, I64(a)));
+                    continue;
+                },
+                Bit.Unshare(d, a) => {
+                    raw.PutI64(b, I64(d), if raw.Unshare(raw.GetI64(b, I64(a))) then 1 else 0);
+                    continue;
+                },
+                Bit.OwnText(r, s, k) => {
+                    let there = raw.At(raw.GetI64(b, I64(r)), I64(k));
+                    raw.Copy(there, raw.At(raw.GetI64(b, I64(s)), I64(k)), 24);
+                    raw.HoldText(there);
+                    continue;
+                },
+                Bit.EndText(r, k) => {
+                    raw.DropText(raw.At(raw.GetI64(b, I64(r)), I64(k)));
+                    continue;
+                },
+                Bit.Same8(r, s, k, t) => {
+                    if raw.GetI64(raw.GetI64(b, I64(r)), I64(k)) != raw.GetI64(raw.GetI64(b, I64(s)), I64(k)) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Same4(r, s, k, t) => {
+                    if raw.GetU32(raw.GetI64(b, I64(r)), I64(k)) != raw.GetU32(raw.GetI64(b, I64(s)), I64(k)) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Same1(r, s, k, t) => {
+                    if raw.GetU8(raw.GetI64(b, I64(r)), I64(k)) != raw.GetU8(raw.GetI64(b, I64(s)), I64(k)) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.SameText(r, s, k, t) => {
+                    if not raw.SameText(raw.At(raw.GetI64(b, I64(r)), I64(k)), raw.At(raw.GetI64(b, I64(s)), I64(k))) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.SameF8(r, s, k, t) => {
+                    if not (raw.GetF64(raw.GetI64(b, I64(r)), I64(k)) == raw.GetF64(raw.GetI64(b, I64(s)), I64(k))) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.SameF4(r, s, k, t) => {
+                    if not (raw.GetF32(raw.GetI64(b, I64(r)), I64(k)) == raw.GetF32(raw.GetI64(b, I64(s)), I64(k))) {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Bytes(r, s, n, t) => {
+                    if raw.Compare(raw.GetI64(b, I64(r)), raw.GetI64(b, I64(s)), raw.GetI64(b, I64(n))) != 0 {
+                        pc = I64(t);
+                    }
+                    continue;
+                },
+                Bit.Mix8(h, r, k) => {
+                    raw.PutU64(b, I64(h), eval.Fold(raw.GetU64(b, I64(h)), raw.GetU64(raw.GetI64(b, I64(r)), I64(k)), 0));
+                    continue;
+                },
+                Bit.MixWord(h, r) => {
+                    raw.PutU64(b, I64(h), eval.Fold(raw.GetU64(b, I64(h)), raw.GetU64(b, I64(r)), 0));
+                    continue;
+                },
+                Bit.MixText(h, r, k) => {
+                    let there = raw.At(raw.GetI64(b, I64(r)), I64(k));
+                    raw.PutU64(b, I64(h), Bytes(raw.GetU64(b, I64(h)), raw.TextData(there), raw.TextLen(there)));
+                    continue;
+                },
+                Bit.MixLeaf(h, r, k, t) => {
+                    raw.PutU64(b, I64(h), MixLeaf(p, I64(t), raw.GetU64(b, I64(h)), raw.At(raw.GetI64(b, I64(r)), I64(k))));
+                    continue;
+                },
+                Bit.HashBytes(h, r, n) => {
+                    raw.PutU64(b, I64(h), Bytes(raw.GetU64(b, I64(h)), raw.GetI64(b, I64(r)), raw.GetI64(b, I64(n))));
+                    continue;
+                },
+                Bit.Say(i) => {
+                    edit out.Append(self.says[I64(i)]);
+                    continue;
+                },
+                Bit.ShowLeaf(r, k, t) => {
+                    ShowLeaf(p, I64(t), raw.At(raw.GetI64(b, I64(r)), I64(k)), edit out);
+                    continue;
+                },
+                Bit.Unlock(a) => {
+                    let args = raw.At(b, raw.GetI64(b, 24));
+                    raw.PutI64(args, 0, raw.GetI64(b, I64(a)));
+                    raw.Call(raw.Find("unlock"), args, args);
+                    continue;
+                },
+                Bit.Loose(d, a, c, i) => {
+                    raw.PutI64(b, I64(d), if Loose(raw.At(b, raw.GetI64(b, 24)), raw.GetI64(b, I64(a)), raw.GetI64(b, I64(c)), raw.GetI64(b, I64(i))) then 1 else 0);
+                    continue;
+                },
+                Bit.Close(a) => {
+                    Blocks("raw_close", raw.At(b, raw.GetI64(b, 24)), raw.GetI64(b, I64(a)), 0, 0);
+                    continue;
+                },
+                Bit.Own(r, s, k, t) => {
+                    way = I64(t) * kinds;
+                    x = raw.At(raw.GetI64(b, I64(s)), I64(k));
+                    y = raw.At(raw.GetI64(b, I64(r)), I64(k));
+                },
+                Bit.End(r, k, t) => {
+                    x = raw.At(raw.GetI64(b, I64(r)), I64(k));
+                    way = I64(t) * kinds + 1;
+                    if (way >= self.ways.Len() or self.ways[way] < 0) and Outer(p, I64(t)) {
+                        at = pc;
+                        frame = b;
+                        raw.PutI64(self.base, 0, I64(t));
+                        raw.PutI64(self.base, 8, x);
+                        return Other;
+                    }
+                },
+                Bit.Same(d, r, s, k, t) => {
+                    way = I64(t) * kinds + 2;
+                    to = I64(d);
+                    x = raw.At(raw.GetI64(b, I64(r)), I64(k));
+                    y = raw.At(raw.GetI64(b, I64(s)), I64(k));
+                },
+                Bit.Rank(d, r, s, k, t) => {
+                    way = I64(t) * kinds + 3;
+                    to = I64(d);
+                    x = raw.At(raw.GetI64(b, I64(r)), I64(k));
+                    y = raw.At(raw.GetI64(b, I64(s)), I64(k));
+                },
+                Bit.Mix(h, r, k, t) => {
+                    way = I64(t) * kinds + 4;
+                    to = I64(h);
+                    x = raw.GetI64(b, I64(h));
+                    y = raw.At(raw.GetI64(b, I64(r)), I64(k));
+                },
+                Bit.Show(r, k, t) => {
+                    way = I64(t) * kinds + 5;
+                    y = raw.At(raw.GetI64(b, I64(r)), I64(k));
+                },
+                x => {
+                    // Lo que acaba una llamada, con lo que da.
+                    var given = 0;
+                    match x {
+                        Bit.Done => {},
+                        Bit.ReturnK(k) => {
+                            given = k;
+                        },
+                        Bit.Return(a) => {
+                            given = raw.GetI64(b, I64(a));
+                        },
+                        Bit.ReturnUnless0(a) => {
+                            given = raw.GetI64(b, I64(a));
+                            if given == 0 {
+                                continue;
+                            }
+                        },
+                        Bit.RankText(r, s, k) => {
+                            given = Texts(raw.At(raw.GetI64(b, I64(r)), I64(k)), raw.At(raw.GetI64(b, I64(s)), I64(k)));
+                            if given == 0 {
+                                continue;
+                            }
+                        },
+                        Bit.RankLeaf(r, s, k, t) => {
+                            given = RankLeaf(p, I64(t), raw.At(raw.GetI64(b, I64(r)), I64(k)), raw.At(raw.GetI64(b, I64(s)), I64(k)));
+                            if given == 0 {
+                                continue;
+                            }
+                        },
+                        _ => {
+                            Fail("falta una de las de `value.n`");
+                        }
+                    }
+                    raw.PutI64(raw.GetI64(b, 16), 0, given);
+                    pc = raw.GetI64(b, 0);
+                    if pc < 0 {
+                        return Done;
+                    }
+                    b = raw.GetI64(b, 8);
+                    continue;
+                }
+            }
+            let next = raw.At(b, raw.GetI64(b, 24));
+            if way >= self.ways.Len() or self.ways[way] < 0 or next + slack > self.end {
+                at = now;
+                frame = b;
+                raw.PutI64(self.base, 0, way / kinds);
+                raw.PutI64(self.base, 8, way % kinds);
+                return Lack;
+            }
+            let e = self.ways[way];
+            raw.PutI64(next, 0, pc);
+            raw.PutI64(next, 8, b);
+            // Lo que no da nada lo deja en su propio trozo.
+            raw.PutI64(next, 16, if to == 0 then raw.At(next, head) else raw.At(b, to));
+            raw.PutI64(next, 24, self.entries[e].size);
+            raw.PutI64(next, head, x);
+            raw.PutI64(next, head + 8, y);
+            b = next;
+            pc = self.entries[e].at;
+        }
+        return Done;
+    }
+}

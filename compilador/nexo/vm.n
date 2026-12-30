@@ -1,5 +1,5 @@
 // El intérprete: `nexo run`. Cada función pasa a instrucciones planas (`flat.n`) que trabajan sobre memoria de verdad, con la misma forma que en un
-// ejecutable, y `run.n` las ejecuta. `shape.n` copia, suelta, compara y escribe valores mirando su tipo.
+// ejecutable, y `run.n` las ejecuta. `value.n` copia, suelta, compara y escribe valores con las funciones de `glue.n`.
 pub mod alive;
 pub mod empty;
 pub mod flat;
@@ -8,6 +8,7 @@ pub mod keep;
 pub mod run;
 pub mod shape;
 pub mod turn;
+pub mod value;
 use super.ir;
 use std.shared.Shared;
 use super.ir.{Bin, Loc, Program, TyDef};
@@ -235,6 +236,8 @@ pub struct Code {
     pub Acts: List<Bool>;
     // Cada vuelta de un bucle mira si hay que dejarlo (la consola).
     pub Hears: Bool;
+    // Qué tipo es `String`.
+    pub Text: I64;
 }
 
 // Ejecuta un programa. Con `hot`, sus cambios los trae quien los tenga (`turn.n`).

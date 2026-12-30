@@ -292,7 +292,7 @@ fn Turn(live: view Hot, next: view Next, wait: move Waiting) -> Result<I64, Not>
             }
         }
     }
-    run.Close(st);
+    run.Close(edit st);
     return out;
 }
 
