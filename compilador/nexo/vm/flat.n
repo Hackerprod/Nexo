@@ -234,6 +234,12 @@ extend Maker {
                         end = self.backs[l] + self.sizes[p.Funcs[f].Locals[l].Type];
                     }
                 },
+                // Un sitio de paso por parte.
+                Inst.Concat(_, parts) => {
+                    if spare + parts.Len() > self.spare {
+                        self.spare = spare + parts.Len();
+                    }
+                },
                 _ => {}
             }
         }
