@@ -89,7 +89,7 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
     let blocks = Blocks(f.Code, live);
     var use_: List<List<U64>> = [];
     var def: List<List<U64>> = [];
-    var in_: List<List<U64>> = [];
+    var entering: List<List<U64>> = [];
     var empty: List<U64> = [];
     for _ in 0..<width {
         edit empty.Push(0);
@@ -130,7 +130,7 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
             }
         }
         edit use_.Push(u);
-        edit in_.Push(move u);
+        edit entering.Push(move u);
         edit def.Push(move d);
     }
     var again = true;
@@ -141,11 +141,11 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
             for w in 0..<width {
                 var o = U64(0);
                 for s in blocks[b].next {
-                    o = o.BitOr(in_[s][w]);
+                    o = o.BitOr(entering[s][w]);
                 }
                 let now = use_[b][w].BitOr(o.BitAnd(def[b][w].BitNot()));
-                if now != in_[b][w] {
-                    in_[b][w] = now;
+                if now != entering[b][w] {
+                    entering[b][w] = now;
                     again = true;
                 }
             }
@@ -156,9 +156,9 @@ pub fn Lives(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
         for w in 0..<width {
             var o = U64(0);
             for s in blocks[b].next {
-                o = o.BitOr(in_[s][w]);
+                o = o.BitOr(entering[s][w]);
             }
-            Mark(in_[b][w], w, edit out, blocks[b].from * 2);
+            Mark(entering[b][w], w, edit out, blocks[b].from * 2);
             Mark(o, w, edit out, blocks[b].to * 2 + 2);
         }
     }
