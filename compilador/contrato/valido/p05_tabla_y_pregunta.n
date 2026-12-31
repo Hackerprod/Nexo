@@ -1,0 +1,22 @@
+// Muchas preguntas por el mismo número, con otra por medio: la última elige entre dos números y también se llega a ella desde fuera.
+fn Code(op: view I64, kind: view I64) -> I64 {
+    if op > 1000 {
+        return Code(op - 1000, kind);
+    }
+    if op == 2 and kind == 2 {
+        return -1;
+    }
+    return if op == 0 then kind + 252 else if op == 1 then kind * 3 else if op == 2 then 213 else if op == 4 then 219 else if op == 5 then 235 else 239;
+}
+
+fn Main() {
+    var all: List<I64> = [];
+    for op in 0..<8 {
+        for kind in 1..=2 {
+            edit all.Push(Code(op, kind));
+        }
+    }
+    edit all.Push(Code(1005, 1));
+    edit all.Push(Code(1003, 1));
+    Print("{all}");
+}

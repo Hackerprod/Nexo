@@ -1726,6 +1726,15 @@ extend Gen {
                 for g in choices[k].Gone {
                     tables[g] = -2;
                 }
+                // Una pregunta que se queda lleva a los mismos sitios que la tabla: dos caminos en vez de uno, y lo de detrás no se puede juntar con ella.
+                for v in 0..<choices[k].To.Len() {
+                    if choices[k].To[v] >= 0 and tables[choices[k].From[v] - 1] == -1 {
+                        self.targets[choices[k].To[v]] += 1;
+                    }
+                }
+                if tables[choices[k].Last - 1] == -1 {
+                    self.targets[choices[k].Other] += 1;
+                }
             }
         }
         // Lo que solo hace un camino raro va aparte, detrás de lo demás.

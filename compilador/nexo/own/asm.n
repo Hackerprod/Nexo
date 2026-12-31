@@ -223,6 +223,9 @@ extend Asm {
     pub fn Close(self: edit) with no_io {
         for i in 0..<self.jumps.Len() {
             let j = self.jumps[i];
+            if self.labels[j.label] < 0 {
+                Fail("un salto a un sitio que no se ha escrito");
+            }
             if self.Arm {
                 arm.Land(edit self, j.at, self.labels[j.label] - j.at);
                 continue;
