@@ -489,6 +489,10 @@ extend Asm {
         }
         edit self.Do(0, if size == 1 then 132 else 133, size, b, Rm.Reg(a), 0, size == 1);
     }
+    // Solo el byte de abajo: el resto ya está a cero.
+    pub fn SetByte(self: edit, how: view I64, a: view I64) with no_io {
+        edit self.Do(0, 3984 + how, 1, 0, Rm.Reg(a), 0, true);
+    }
     pub fn SetIf(self: edit, how: view I64, a: view I64) with no_io {
         if self.Arm {
             arm.SetIf(edit self, how, a);

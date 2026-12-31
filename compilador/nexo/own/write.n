@@ -233,6 +233,8 @@ pub struct Gen {
     windows: Bool;
     // Dónde está lo que se compara a continuación, que aún no se ha leído, y qué local es.
     waiting: Option<Wait>;
+    // El registro que ya está a cero para la respuesta de la comparación de ahora, o -1.
+    zeroed: I64;
     // Cuál se escribe detrás de la de ahora, o -1.
     next: I64;
 }
@@ -536,7 +538,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -3290,7 +3292,12 @@ extend Gen {
             edit self.Keep(p, d, accumulator);
             return;
         }
-        edit self.a.SetIf(how, r);
+        if self.zeroed == r {
+            edit self.a.SetByte(how, r);
+        } else {
+            edit self.a.SetIf(how, r);
+        }
+        self.zeroed = -1;
         edit self.Keep(p, d, r);
         // Guardarlo no toca los avisos: el salto que viene no lo vuelve a preguntar.
         if self.pc + 1 < p.Funcs[self.f].Code.Len() and self.targets[self.pc + 1] == 0 {
@@ -3561,6 +3568,49 @@ extend Gen {
         edit self.a.Alu(asm.Cmp, 8, r, Rm.Reg(second));
         edit self.a.JumpIf(asm.NotSame, fail);
     }
+    // La respuesta va a quedarse en un registro: si la comparación no lo mira, se pone a cero antes, y luego basta con escribir un byte.
+    fn Clean(self: edit, p: view Program, d: view I64, a: view Opnd, b: view Opnd, w: view Option<Wait>) {
+        self.zeroed = -1;
+        if self.a.Arm or self.Next(p, d) {
+            return;
+        }
+        let r = match self.HomeOf(d) {
+            Home.Gpr(r) => {
+                value: r;
+            },
+            _ => {
+                return;
+            }
+        };
+        for o in [a, b] {
+            match o {
+                Opnd.Local(l) => {
+                    match self.HomeOf(l) {
+                        Home.Gpr(x) => {
+                            if x == r {
+                                return;
+                            }
+                        },
+                        Home.Slot(_) => {},
+                        _ => {
+                            return;
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        match w {
+            Some(w) => {
+                if w.at.Base == r or w.at.Index == r {
+                    return;
+                }
+            },
+            None => {}
+        }
+        edit self.a.Set0(r);
+        self.zeroed = r;
+    }
     fn Ints(self: edit, p: view Program, d: view I64, op: view Bin, a: view Opnd, b: view Opnd, t: view I64) {
         let size = self.shapes.All[t].Size;
         let signed = IsSigned(p, t);
@@ -3592,6 +3642,7 @@ extend Gen {
         if how >= 0 {
             let waiting = self.waiting;
             self.waiting = None;
+            edit self.Clean(p, d, a, b, waiting);
             match waiting {
                 Some(m) => {
                     let seen = edit self.Against(p, a, b, m, size, if size < 8 and not signed then Unsigned(how) else how);
