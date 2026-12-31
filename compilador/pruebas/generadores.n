@@ -1,6 +1,7 @@
 // Programas al azar. Con la misma semilla sale siempre el mismo.
 pub mod bucles;
 pub mod corpus;
+pub mod cuentas;
 pub mod letras;
 pub mod prestamos;
 pub mod tablas;

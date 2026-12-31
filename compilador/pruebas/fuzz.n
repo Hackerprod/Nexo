@@ -6,7 +6,7 @@
 // intérprete tiene que dar lo mismo.
 use package.ayuda;
 use package.ayuda.Ended;
-use package.generadores.{NewRng, Rng, prestamos, tipos};
+use package.generadores.{NewRng, Rng, cuentas, prestamos, tipos};
 use std.atomic;
 use std.env;
 use std.process;
@@ -271,6 +271,25 @@ fn TestLosProgramasAlAzarCoinciden() {
             Drop(good.FetchAdd(1));
         }
         return if r.why.IsEmpty() then "" else "generado {seed}: {r.why}";
+    });
+    Print("{count} programas, {good.Load()} terminan bien");
+    ayuda.NoneWrong(wrong, count);
+}
+
+// Muchas cuentas, preguntas y bucles, con muchos valores a la vista.
+@test(timeout: 3600, memory: 8000)
+fn TestLasCuentasAlAzarCoinciden() {
+    let count = ayuda.Number("NEXO_FUZZ", 120);
+    let first = First();
+    let tmp = test.TempDir();
+    let good = atomic.New(0);
+    let wrong = ayuda.Wrong(count, fn [copy first, copy tmp, copy good](k: view I64) -> String {
+        let seed = first + k;
+        let r = Both(cuentas.Program(seed), tmp, seed, if ayuda.HasOwn() then [] else ["--no-hot"]);
+        if r.good {
+            Drop(good.FetchAdd(1));
+        }
+        return if r.why.IsEmpty() then "" else "cuentas {seed}: {r.why}";
     });
     Print("{count} programas, {good.Load()} terminan bien");
     ayuda.NoneWrong(wrong, count);

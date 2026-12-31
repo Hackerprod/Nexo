@@ -1,0 +1,480 @@
+// Programas al azar con muchas cuentas, preguntas y bucles, y muchos valores a la vista: lo que más trabajo da a quien reparte registros y ordena
+// instrucciones. Las funciones se llaman a sí mismas en un caso que no se da, para que no todas acaben dentro de quien las llama.
+use package.generadores.{NewRng, Rng};
+
+struct Name {
+    text: String;
+    kind: String;
+    open: Bool;
+}
+
+struct Gen {
+    r: Rng;
+    out: String;
+    tab: I64;
+    n: I64;
+    names: List<Name>;
+    loops: I64;
+    left: I64;
+    fun: I64;
+    // De la última función, cómo es cada parámetro y si lo cambia.
+    given: List<Name>;
+}
+
+const ints: List<String> = comptime ["I64", "I32", "U8", "U32", "U64", "I16"];
+
+// Hasta dónde se deja crecer cada uno.
+fn Room(kind: view String) -> String {
+    return if kind == "I64" then "100003" else if kind == "I32" then "2003" else if kind == "U8" then "13" else if kind == "I16" then "101" else if kind == "U32" then "4001" else "70001";
+}
+
+extend Gen {
+    fn Line(self: edit, s: view String) {
+        self.out = "{self.out}{("    ").Repeat(self.tab)}{s}\n";
+    }
+    fn New(self: edit, stem: view String) -> String {
+        self.n += 1;
+        return "{stem}{self.n}";
+    }
+    fn Seen(self: view, kind: view String, open: view Bool) -> List<String> {
+        var out: List<String> = [];
+        for v in self.names {
+            if v.kind == kind and (v.open or not open) {
+                edit out.Push(v.text);
+            }
+        }
+        return out;
+    }
+    fn Fixed(self: edit, kind: view String) -> String {
+        let few = edit self.r.Pick([0, 1, 2, 3, 4, 5, 7, 8, 10, 16, 63, 100]);
+        if kind == "F64" {
+            return edit self.r.Pick(["0.0", "1.5", "-2.25", "0.1", "3.0", "100.0", "-0.5"]);
+        }
+        if kind == "Bool" {
+            return if edit self.r.Chance(50) then "true" else "false";
+        }
+        if kind.StartsWith("I") and edit self.r.Chance(25) {
+            return "-{few + 1}";
+        }
+        return "{few}";
+    }
+    // Un entero positivo por el que dividir.
+    fn Divisor(self: edit) -> String {
+        return "{edit self.r.Pick([1, 2, 3, 4, 5, 7, 8, 10, 16, 64, 100])}";
+    }
+    fn Expr(self: edit, kind: view String, deep: view I64) -> String {
+        let has = self.Seen(kind, false);
+        if deep <= 0 or edit self.r.Chance(20) {
+            if not has.IsEmpty() and edit self.r.Chance(75) {
+                return edit self.r.Pick(has);
+            }
+            let n = edit self.Fixed(kind);
+            return if kind == "I64" or kind == "F64" or kind == "Bool" then n else "{kind}({n})";
+        }
+        let a = edit self.Expr(kind, deep - 1);
+        if kind == "Bool" {
+            return edit self.Ask(deep);
+        }
+        if kind == "F64" {
+            let what = edit self.r.Below(8);
+            if what == 0 {
+                return "({kind}(k + {edit self.Expr("I64", deep - 1)}) * 0.5)";
+            }
+            if what == 1 {
+                let f = self.Seen("P", false);
+                if not f.IsEmpty() {
+                    return "{edit self.r.Pick(f)}.b";
+                }
+            }
+            let b = edit self.Expr(kind, deep - 1);
+            return "({a} {edit self.r.Pick(["+", "-", "*", "+"])} {b})";
+        }
+        match edit self.r.Below(17) {
+            0 => {
+                return "({a} % {edit self.Divisor()})";
+            },
+            1 => {
+                return "({a} / {edit self.Divisor()})";
+            },
+            2 => {
+                return "(if {edit self.Ask(deep - 1)} then {a} else {edit self.Expr(kind, deep - 1)})";
+            },
+            3 => {
+                if kind != "U64" {
+                    let from = if kind == "I64" then edit self.r.Pick(["I32", "U8", "U32", "I16"]) else "I64";
+                    if kind == "I64" {
+                        return "{kind}({edit self.Expr(from, deep - 1)})";
+                    }
+                }
+            },
+            4 => {
+                if kind.StartsWith("U") {
+                    return "{a}.{edit self.r.Pick(["BitAnd", "BitOr", "BitXor"])}({edit self.Expr(kind, deep - 1)})";
+                }
+            },
+            5 => {
+                let all = self.Seen("List<{kind}>", false);
+                if not all.IsEmpty() {
+                    let l = edit self.r.Pick(all);
+                    return "(if {l}.IsEmpty() then {a} else {l}[{edit self.Place(l)}])";
+                }
+            },
+            6 => {
+                let all = self.Seen("P", false);
+                if not all.IsEmpty() and (kind == "I64" or kind == "I32" or kind == "U8") {
+                    return "{edit self.r.Pick(all)}.{if kind == "I64" then "a" else if kind == "I32" then "c" else "e"}";
+                }
+            },
+            7 => {
+                let all = self.Seen("List<P>", false);
+                if not all.IsEmpty() and kind == "I64" {
+                    let l = edit self.r.Pick(all);
+                    return "(if {l}.IsEmpty() then {a} else {l}[{edit self.Place(l)}].a)";
+                }
+            },
+            8 => {
+                let all = self.Seen("Rm", false);
+                if not all.IsEmpty() and kind == "I64" {
+                    let n = edit self.New("n");
+                    return "(match {edit self.r.Pick(all)} {{ Rm.Reg({n}) => {{ value: {a} + {n} % 8; }}, Rm.At({n}, _) => {{ value: {n} - {a}; }}, Rm.None => {{ value: {a}; }} }})";
+                }
+            },
+            9 => {
+                if kind == "I64" and self.fun > 0 and self.loops == 0 {
+                    return "Small{edit self.r.Below(3)}({a}, {edit self.Expr(kind, deep - 1)})";
+                }
+            },
+            10 => {
+                let all = [edit self.Expr(kind, 0), edit self.Expr(kind, 0), edit self.Expr(kind, 0)];
+                return "[{all[0]}, {all[1]}, {all[2]}][{edit self.Small(3)}]";
+            },
+            _ => {}
+        }
+        let b = edit self.Expr(kind, deep - 1);
+        if kind.StartsWith("U") {
+            return "({a} {edit self.r.Pick(["+", "*", "+"])} {b})";
+        }
+        return "({a} {edit self.r.Pick(["+", "-", "*", "+", "-"])} {b})";
+    }
+    // Un índice que vale para esa lista, que no está vacía; a veces, con lo que el compilador puede saber.
+    fn Place(self: edit, l: view String) -> String {
+        let a = edit self.Expr("I64", 1);
+        return "(({a}) % {l}.Len() + {l}.Len()) % {l}.Len()";
+    }
+    fn Small(self: edit, n: view I64) -> String {
+        return "(({edit self.Expr("I64", 1)}) % {n} + {n}) % {n}";
+    }
+    fn Ask(self: edit, deep: view I64) -> String {
+        let has = self.Seen("Bool", false);
+        let what = edit self.r.Below(10);
+        if what == 0 and not has.IsEmpty() {
+            return edit self.r.Pick(has);
+        }
+        if what < 3 and deep > 0 {
+            return "({edit self.Ask(deep - 1)} {edit self.r.Pick(["and", "or"])} {edit self.Ask(deep - 1)})";
+        }
+        if what == 3 {
+            return "not ({edit self.Ask(0)})";
+        }
+        let kind = if edit self.r.Chance(20) then "F64" else if edit self.r.Chance(60) then "I64" else edit self.r.Pick(ints);
+        let a = edit self.Expr(kind, deep - 1);
+        // Un mismo número mirado muchas veces, y contra cero.
+        let b = if edit self.r.Chance(40) then edit self.Fixed(kind) else edit self.Expr(kind, deep - 1);
+        return "{a} {edit self.r.Pick(["<", "<=", ">", ">=", "==", "!=", "==", "<"])} {b}";
+    }
+    fn Fit(self: edit, kind: view String, e: view String) -> String {
+        if kind == "F64" {
+            return e;
+        }
+        return if edit self.r.Chance(92) then "({e}) % {Room(kind)}" else e;
+    }
+    fn Whole(self: edit, kind: view String) -> String {
+        let e = edit self.Expr(kind, 2);
+        return edit self.Fit(kind, e);
+    }
+    fn Body(self: edit, many: view I64) {
+        let before = self.names.Len();
+        self.tab += 1;
+        for _ in 0..<many {
+            edit self.Do();
+        }
+        self.tab -= 1;
+        while self.names.Len() > before {
+            Drop(edit self.names.Pop());
+        }
+    }
+    fn Do(self: edit) {
+        self.left -= 1;
+        if self.left < 0 {
+            edit self.Set();
+            return;
+        }
+        let some = 1 + edit self.r.Below(4);
+        match edit self.r.Below(20) {
+            0 or 1 => {
+                let kind = edit self.r.Pick(["I64", "I64", "I64", "I32", "U8", "U32", "U64", "I16", "F64", "Bool"]);
+                let e = if kind == "Bool" then edit self.Ask(2) else edit self.Whole(kind);
+                let n = edit self.New("v");
+                let open = edit self.r.Chance(70);
+                edit self.Line("{if open then "var" else "let"} {n}: {kind} = {e};");
+                edit self.names.Push(Name(n, kind, open));
+            },
+            2 or 3 or 4 => {
+                let line1 = "if {edit self.Ask(2)} {{";
+                edit self.Line(line1);
+                edit self.Body(some);
+                if edit self.r.Chance(50) {
+                    edit self.Line("}} else {{");
+                    edit self.Body(some);
+                }
+                edit self.Line("}}");
+            },
+            5 or 6 => {
+                // Muchas preguntas por el mismo.
+                let kind = edit self.r.Pick(["I64", "I64", "I32", "U8"]);
+                let all = self.Seen(kind, false);
+                let x = if all.IsEmpty() then "0" else edit self.r.Pick(all);
+                let to = self.Seen("I64", true);
+                if not to.IsEmpty() and edit self.r.Chance(50) {
+                    let t = edit self.r.Pick(to);
+                    var e = "";
+                    for k in 0..<3 + edit self.r.Below(5) {
+                        e = "{e}if {x} == {k + (if edit self.r.Chance(15) then 1 else 0)} then {edit self.Expr("I64", 1)} else ";
+                    }
+                    let line2 = "{t} = ({e}{edit self.Expr("I64", 1)}) % 1009;";
+                    edit self.Line(line2);
+                    return;
+                }
+                for k in 0..<3 + edit self.r.Below(5) {
+                    let more = if edit self.r.Chance(15) then " and {edit self.Ask(0)}" else "";
+                    edit self.Line("{if k == 0 then "" else "}} else "}if {x} == {k}{more} {{");
+                    edit self.Body(1);
+                }
+                edit self.Line("}} else {{");
+                edit self.Body(1);
+                edit self.Line("}}");
+            },
+            7 or 8 or 9 or 10 => {
+                if self.loops >= 2 {
+                    edit self.Set();
+                    return;
+                }
+                edit self.Loop(some + 1);
+            },
+            11 => {
+                let kind = edit self.r.Pick(["I64", "U8", "I32", "F64"]);
+                let n = edit self.New("l");
+                let line3 = "var {n}: List<{kind}> = [{edit self.Fixed(kind)}, {edit self.Fixed(kind)}, {edit self.Fixed(kind)}, {edit self.Fixed(kind)}, {edit self.Fixed(kind)}];";
+                edit self.Line(line3);
+                edit self.names.Push(Name(n, "List<{kind}>", true));
+            },
+            12 or 13 => {
+                let kind = edit self.r.Pick(["I64", "U8", "I32", "F64"]);
+                let all = self.Seen("List<{kind}>", true);
+                if all.IsEmpty() {
+                    edit self.Set();
+                    return;
+                }
+                let l = edit self.r.Pick(all);
+                let e = edit self.Whole(kind);
+                if edit self.r.Chance(30) {
+                    edit self.Line("if {l}.Len() < 60 {{ edit {l}.Push({e}); }}");
+                } else {
+                    let line4 = "if not {l}.IsEmpty() {{ {l}[{edit self.Place(l)}] {if kind == "F64" and edit self.r.Chance(40) then "+=" else "="} {e}; }}";
+                    edit self.Line(line4);
+                }
+            },
+            14 => {
+                if self.loops > 0 and edit self.r.Chance(70) {
+                    let line5 = "if {edit self.Ask(1)} {{ {edit self.r.Pick(["break;", "continue;"])} }}";
+                    edit self.Line(line5);
+                } else {
+                    let line6 = "if {edit self.Ask(1)} {{ return \"antes {{{edit self.Expr("I64", 1)}}}\"; }}";
+                    edit self.Line(line6);
+                }
+            },
+            15 => {
+                let all = self.Seen("P", true);
+                if all.IsEmpty() {
+                    edit self.Set();
+                    return;
+                }
+                let p = edit self.r.Pick(all);
+                let f = edit self.r.Below(4);
+                let kind = ["I64", "F64", "I32", "U8"][f];
+                let line7 = "{p}.{["a", "b", "c", "e"][f]} = {edit self.Whole(kind)};";
+                edit self.Line(line7);
+            },
+            16 => {
+                let e = edit self.Expr("I64", 1);
+                edit self.Line("text = \"{{text}}{{({e}) % 97}},\";");
+            },
+            _ => {
+                edit self.Set();
+            }
+        }
+    }
+    fn Set(self: edit) {
+        let kind = edit self.r.Pick(["I64", "I64", "I64", "F64", "I32", "U8", "U32", "U64", "Bool", "I16"]);
+        let all = self.Seen(kind, true);
+        if all.IsEmpty() {
+            let line8 = "k = (k * 3 + {edit self.Expr("I64", 1)}) % 1013;";
+            edit self.Line(line8);
+            return;
+        }
+        let v = edit self.r.Pick(all);
+        if kind == "Bool" {
+            let line9 = "{v} = {edit self.Ask(2)};";
+            edit self.Line(line9);
+        } else if edit self.r.Chance(30) and kind != "F64" {
+            let line10 = "{v} = ({v} {if kind.StartsWith("U") then "+" else edit self.r.Pick(["+", "-"])} {edit self.Expr(kind, 1)}) % {Room(kind)};";
+            edit self.Line(line10);
+        } else {
+            let line11 = "{v} = {edit self.Whole(kind)};";
+            edit self.Line(line11);
+        }
+    }
+    fn Loop(self: edit, many: view I64) {
+        let i = edit self.New("i");
+        let kind = edit self.r.Pick(["I64", "U8", "I32", "F64"]);
+        let all = self.Seen("List<{kind}>", false);
+        let what = edit self.r.Below(5);
+        let before = self.names.Len();
+        self.loops += 1;
+        if what == 0 and not all.IsEmpty() {
+            // Uno a uno: dentro no se añade.
+            let l = edit self.r.Pick(all);
+            edit self.Line("for {i} in {l} {{");
+            var kept: List<Name> = [];
+            for v in self.names {
+                edit kept.Push(Name(v.text, v.kind, v.open and v.text != l));
+            }
+            let old = self.names;
+            self.names = move kept;
+            edit self.names.Push(Name(i, kind, false));
+            edit self.Body(many);
+            self.names = old;
+        } else if what == 1 and not all.IsEmpty() {
+            let l = edit self.r.Pick(all);
+            edit self.Line("for {i} in 0..<{l}.Len() {{");
+            edit self.names.Push(Name(i, "I64", false));
+            edit self.Body(many);
+        } else if what == 2 {
+            let line12 = "var {i} = {edit self.r.Below(3)};";
+            edit self.Line(line12);
+            let line13 = "while {i} < {3 + edit self.r.Below(9)} {{";
+            edit self.Line(line13);
+            self.tab += 1;
+            let line14 = "{i} += {1 + edit self.r.Below(2)};";
+            edit self.Line(line14);
+            self.tab -= 1;
+            edit self.names.Push(Name(i, "I64", false));
+            edit self.Body(many);
+        } else {
+            let line15 = "for {i} in {edit self.r.Below(4) - 2}..<{2 + edit self.r.Below(12)} {{";
+            edit self.Line(line15);
+            edit self.names.Push(Name(i, "I64", false));
+            edit self.Body(many);
+        }
+        edit self.Line("}}");
+        self.loops -= 1;
+        while self.names.Len() > before {
+            Drop(edit self.names.Pop());
+        }
+    }
+    fn Fun(self: edit, k: view I64) {
+        self.names = [];
+        self.loops = 0;
+        self.left = 12 + edit self.r.Below(30);
+        self.fun = k + 1;
+        let kinds = ["I64", "I64", "F64", "I32", "U8", "Bool", "P", "Rm", "List<I64>", "List<U8>", "List<P>"];
+        var params = "k0: view I64";
+        var args = "k0 - 1000000";
+        for i in 0..<3 + edit self.r.Below(6) {
+            let t = if i < kinds.Len() and edit self.r.Chance(30) then kinds[i] else edit self.r.Pick(kinds);
+            let changes = (t == "P" or t == "List<I64>") and edit self.r.Chance(40);
+            params = "{params}, p{i}: {if changes then "edit" else "view"} {t}";
+            args = "{args}, {if changes then "edit " else ""}p{i}";
+            edit self.names.Push(Name("p{i}", t, changes));
+        }
+        self.given = self.names;
+        edit self.Line("fn F{k}({params}) -> String {{");
+        self.tab = 1;
+        edit self.Line("if k0 > 1000000 {{ return F{k}({args}); }}");
+        edit self.Line("var k = k0;");
+        edit self.Line("var text = \"\";");
+        edit self.names.Push(Name("k", "I64", true));
+        for i in 0..<2 + edit self.r.Below(9) {
+            let t = edit self.r.Pick(["I64", "I64", "I64", "F64", "I32", "U8", "U32", "U64"]);
+            let line16 = "var w{i}: {t} = {edit self.Fixed(t)};";
+            edit self.Line(line16);
+            edit self.names.Push(Name("w{i}", t, true));
+        }
+        for _ in 0..<5 + edit self.r.Below(9) {
+            edit self.Do();
+        }
+        var all = "";
+        for v in self.names {
+            all = "{all} {{{v.text}}}";
+        }
+        edit self.Line("return \"{{text}}{all}\";");
+        self.tab = 0;
+        edit self.Line("}}");
+    }
+    fn Value(self: edit, kind: view String) -> String {
+        if kind == "P" {
+            return "P({edit self.Fixed("I64")}, {edit self.Fixed("F64")}, {edit self.Fixed("I32")}, {edit self.Fixed("Bool")}, {edit self.Fixed("U8")})";
+        }
+        let all = ["Rm.Reg({edit self.Fixed("I64")})", "Rm.At({edit self.Fixed("I64")}, {edit self.Fixed("F64")})", "Rm.None"];
+        return edit self.r.Pick(all);
+    }
+}
+
+pub fn Program(seed: view I64) -> String with unrestricted {
+    var g = Gen(NewRng(seed, 98122351), "", 0, 0, [], 0, 0, 0, []);
+    edit g.Line("@derive(Format)\nstruct P {{ a: I64; b: F64; c: I32; d: Bool; e: U8; }}");
+    edit g.Line("@derive(Format)\nenum Rm {{ Reg(I64), At(I64, F64), None, }}");
+    for k in 0..<3 {
+        g.names = [Name("a", "I64", false), Name("b", "I64", false)];
+        g.fun = 0;
+        let line17 = "fn Small{k}(a: view I64, b: view I64) -> I64 {{ {if edit g.r.Chance(50) then "if a > 100000000000000 {{ return Small{k}(a - 1, b); }} " else ""}return ({edit g.Expr("I64", 2)}) % 1000003; }}";
+        edit g.Line(line17);
+    }
+    var calls: List<String> = [];
+    for k in 0..<3 {
+        edit g.Fun(k);
+        for turn in 0..<3 {
+            var before = "";
+            var args = "{edit g.Fixed("I64")}";
+            var after = "";
+            let given = g.given;
+            for v in given {
+                let t = v.kind;
+                var e = "";
+                if t.StartsWith("List<") {
+                    let one = t.RemovePrefix("List<").RemoveSuffix(">");
+                    var all: List<String> = [];
+                    let many = edit g.r.Pick([0, 1, 3, 5, 9, 20]);
+                    for _ in 0..<many {
+                        edit all.Push(if one == "P" then edit g.Value(one) else edit g.Fixed(one));
+                    }
+                    e = "{all}".Replace("\"", "");
+                } else {
+                    e = if t == "P" or t == "Rm" then edit g.Value(t) else edit g.Fixed(t);
+                }
+                before = "{before}        var {v.text}: {t} = {e};\n";
+                args = "{args}, {if v.open then "edit " else ""}{v.text}";
+                if v.open {
+                    after = if t == "P" then "{after} {{{v.text}.a}} {{{v.text}.b}} {{{v.text}.c}} {{{v.text}.e}}" else "{after} {{{v.text}}}";
+                }
+            }
+            edit calls.Push("    if true {{\n{before}        Print(F{k}({args}));\n        Print(\"{after}\");\n    }}");
+        }
+    }
+    edit g.Line("fn Main() {{");
+    for c in calls {
+        edit g.Line(c);
+    }
+    edit g.Line("}}");
+    return g.out;
+}
