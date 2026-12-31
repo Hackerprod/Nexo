@@ -256,10 +256,10 @@ pub fn OwnHere(o: view Options) -> Bool with unrestricted {
 }
 
 // ¿Lo escribe entero el generador propio (`own/`), sin compilador de C? Si no se ha pedido nada que sea de ese compilador.
-// `NEXO_PROPIO`: 1, aunque se haya pedido uno; 0, nunca.
+// `NEXO_PROPIO`: 1, aunque se haya pedido uno; 0, nunca; 2, como 1, y optimizando cada función sin meter otras en ella, para probarlas de otra forma.
 fn Alone(p: view Program, o: view Options) -> Bool {
     let said = (env.Get("NEXO_PROPIO")).Or("");
-    let asked = said == "1" or said != "0" and o.Cc.IsEmpty() and (env.Get("NEXO_UNIT")).IsNone();
+    let asked = said == "1" or said == "2" or said != "0" and o.Cc.IsEmpty() and (env.Get("NEXO_UNIT")).IsNone();
     return asked and OwnHere(o) and not o.Shared and (o.Hot.IsEmpty() or not carried.Asked(p)) and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.write.Fits(p);
 }
 
@@ -268,7 +268,7 @@ fn Alone(p: view Program, o: view Options) -> Bool {
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Write);
     if Alone(p, o) {
-        let made = if o.Hot.IsEmpty() then package.own.write.Write((if o.Debug then package.vm.inline.Inlined(p) else package.own.opt.Better(p)), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, raw.Host()) else Changing(p, o);
+        let made = if o.Hot.IsEmpty() then package.own.write.Write((if o.Debug then package.vm.inline.Inlined(p) else package.own.opt.Better(p, [], (env.Get("NEXO_PROPIO")).Or("") == "2")), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, raw.Host()) else Changing(p, o);
         times.Back(before);
         return OwnBuild(made, o);
     }

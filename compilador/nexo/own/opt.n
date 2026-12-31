@@ -13,7 +13,7 @@ use std.core;
 use std.math;
 
 // Las de `fixed` no se tocan: alguien sabe qué hay en cada sitio de ellas.
-pub fn Better(p: move Program, fixed: view List<Bool> = []) -> Program with no_io {
+pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = false) -> Program with no_io {
     var p = p;
     var held = core.FillList(false, p.Funcs.Len());
     for f in 0..<fixed.Len() {
@@ -32,9 +32,11 @@ pub fn Better(p: move Program, fixed: view List<Bool> = []) -> Program with no_i
             None => {}
         }
     }
-    let sole = inline.Sole(p);
-    fronts.Fronts(edit p, sole, held);
-    p = inline.Wide(move p, sole, held);
+    if not single {
+        let sole = inline.Sole(p);
+        fronts.Fronts(edit p, sole, held);
+        p = inline.Wide(move p, sole, held);
+    }
     Unused(edit p, held);
     let bytes = BytesOf(edit p);
     let wide = WordsOf(edit p);

@@ -53,9 +53,9 @@ fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64, alone
     for b in x.name.ToBytes() {
         bytes += I64(b);
     }
-    for way in ["intérprete", "optimizado", "ejecutable", "sin optimizar", "con C", "por partes"] {
+    for way in ["intérprete", "optimizado", "ejecutable", "sin pegar", "sin optimizar", "con C", "por partes"] {
         // Donde hay generador propio, un ejecutable se hace con él, optimizado o no, y además con el compilador de C.
-        if (way == "sin optimizar" or way == "con C") and not alone {
+        if (way == "sin pegar" or way == "sin optimizar" or way == "con C") and not alone {
             continue;
         }
         // Uno de cada doce, además, como un programa grande: sin optimizar y en muchos `.c`. `NEXO_CONTRATO_PARTES=1`, todos.
@@ -63,9 +63,12 @@ fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64, alone
             break;
         }
         if way != "intérprete" and way != "optimizado" {
-            var c = ayuda.Order(if way == "ejecutable" or way == "con C" then ["build", file, "-o", exe] else if way == "sin optimizar" then ["build", "--debug", "--no-hot", file, "-o", exe] else ["build", "--debug", file, "-o", exe]);
+            var c = ayuda.Order(if way == "ejecutable" or way == "con C" then ["build", file, "-o", exe] else if way == "sin pegar" then ["build", "--no-hot", file, "-o", exe] else if way == "sin optimizar" then ["build", "--debug", "--no-hot", file, "-o", exe] else ["build", "--debug", file, "-o", exe]);
             if way == "con C" {
                 edit c.Env("NEXO_PROPIO", "0");
+            }
+            if way == "sin pegar" {
+                edit c.Env("NEXO_PROPIO", "2");
             }
             if way == "por partes" {
                 edit c.Env("NEXO_UNIT", "800");
