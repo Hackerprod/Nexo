@@ -90,6 +90,7 @@ pub fn Better(p: move Program, fixed: view List<Bool> = []) -> Program with no_i
         // Las direcciones que han salido ahora y no cambian en el bucle.
         edit w.Hoist(p, true);
         edit w.Lean(p);
+        edit w.Cuts(p, rows);
         edit w.Joined(p);
         edit w.Abreast(p, wide);
         edit w.Webs(p);
@@ -3402,6 +3403,16 @@ fn Scalar(x: view Inst, locals: view List<Local>, p: view Program) -> Bool {
     };
 }
 
+fn Zero() -> Opnd {
+    return Opnd.Const(Value.Int(ir.Whole(0)));
+}
+
+fn Longer(q: view Place, last: view Proj) -> Place {
+    var out = q;
+    edit out.Proj.Push(last);
+    return out;
+}
+
 fn Number1() -> Opnd {
     return Opnd.Const(Value.Int(ir.Whole(1)));
 }
@@ -4766,6 +4777,149 @@ extend Work {
         }
         self.code = move code;
         self.locs = move locs;
+    }
+    // Un trozo del que solo se mira dónde empieza y cuántos tiene son dos números, cada uno en su registro, y no un valor en la memoria.
+    fn Cuts(self: edit, p: view Program, rows: view List<I64>) {
+        let n = self.locals.Len();
+        edit self.Look(p);
+        // Los que valen: se escriben una vez, de otro sitio, y nadie los usa para nada más.
+        var made = core.FillList(0, n);
+        var fits = core.FillList(false, n);
+        for l in self.params..<n {
+            fits[l] = not self.locals[l].IsRef and IsView(p, self.locals[l].Type);
+        }
+        var uses: List<Use> = [];
+        for i in 0..<self.code.Len() {
+            if not self.live[i] {
+                continue;
+            }
+            let x = self.code[i];
+            match x {
+                Inst.Slice(d, q, _, _) or Inst.Peek(d, q) => {
+                    made[d] += 1;
+                    let t = TypeAt(p, self.locals, q);
+                    fits[d] = fits[d] and made[d] == 1 and q.Base != d and t >= 0 and (match p.Types[t] {
+                        TyDef.List(_) or TyDef.Slice(_) or TyDef.Array(_, _) => {
+                            value: true;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    });
+                },
+                _ => {
+                    if x.Dst() >= 0 {
+                        fits[x.Dst()] = false;
+                    }
+                }
+            }
+            let free = match x {
+                Inst.Ref(_, q) => {
+                    value: if q.Proj == [Proj.At(Zero())] then q.Base else -1;
+                },
+                Inst.Len(_, q) or Inst.Peek(_, q) or Inst.Slice(_, q, _, _) => {
+                    value: if q.Proj.IsEmpty() then q.Base else -1;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            edit uses.Clear();
+            x.Every(edit uses);
+            for u in uses {
+                let l = u.At.Base;
+                if l != free and l != x.Dst() {
+                    fits[l] = false;
+                }
+            }
+            for o in inline.Operands(x) {
+                match o {
+                    Opnd.Local(l) => {
+                        fits[l] = false;
+                    },
+                    _ => {}
+                }
+            }
+        }
+        // Quien se lo queda entero tiene que valer también.
+        var more = true;
+        while more {
+            more = false;
+            for i in 0..<self.code.Len() {
+                match self.code[i] {
+                    Inst.Peek(d, q) or Inst.Slice(d, q, _, _) => {
+                        if self.live[i] and q.Proj.IsEmpty() and fits[q.Base] and not fits[d] {
+                            fits[q.Base] = false;
+                            more = true;
+                        }
+                    },
+                    _ => {}
+                }
+            }
+        }
+        var first = core.FillList(-1, n);
+        var many = core.FillList(-1, n);
+        var any = false;
+        for l in 0..<n {
+            if fits[l] and made[l] == 1 {
+                match p.Types[self.locals[l].Type] {
+                    TyDef.Slice(_) => {
+                        first[l] = self.locals.Len();
+                        edit self.locals.Push(Local(rows[self.locals[l].Type], true, None));
+                        many[l] = self.locals.Len();
+                        edit self.locals.Push(Local(IntOf(p), false, None));
+                        any = true;
+                    },
+                    _ => {}
+                }
+            }
+        }
+        if not any {
+            return;
+        }
+        var extra: List<Extra> = [];
+        for i in 0..<self.code.Len() {
+            if not self.live[i] {
+                continue;
+            }
+            var new: List<Inst> = [];
+            match self.code[i] {
+                Inst.Slice(d, q, a, m) => {
+                    if first[d] >= 0 {
+                        let whole = if q.Proj.IsEmpty() and first[q.Base] >= 0 then At(first[q.Base]) else q;
+                        new = [Inst.Ref(first[d], Longer(whole, Proj.At(a))), Inst.Store(At(many[d]), m)];
+                    }
+                },
+                Inst.Peek(d, q) => {
+                    if first[d] >= 0 and q.Proj.IsEmpty() and first[q.Base] >= 0 {
+                        new = [Inst.Ref(first[d], At(first[q.Base])), Inst.Store(At(many[d]), Opnd.Local(many[q.Base]))];
+                    } else if first[d] >= 0 {
+                        new = [Inst.Ref(first[d], Longer(q, Proj.At(Zero()))), Inst.Len(many[d], q)];
+                    }
+                },
+                Inst.Ref(d, q) => {
+                    if first[q.Base] >= 0 {
+                        new = [Inst.Ref(d, At(first[q.Base]))];
+                    }
+                },
+                Inst.Len(d, q) => {
+                    if first[q.Base] >= 0 {
+                        new = [Inst.Store(At(d), Opnd.Local(many[q.Base]))];
+                    }
+                },
+                _ => {}
+            }
+            if not new.IsEmpty() {
+                self.gone[i] = true;
+                edit extra.Push(Extra(i, new));
+            }
+        }
+        edit self.Insert(move extra, -1);
+        self.splice = Same(self.locals.Len());
+        edit self.Look(p);
+        edit self.Needs();
+        Drop(edit self.Copies());
+        edit self.Compact();
     }
     // `while k < 255 and i + k < n`: como `i` y `n` no cambian en el bucle, `k < n - i` pregunta lo mismo sin sumar en cada vuelta. Y si las dos llevan al mismo
     // sitio, basta una con el menor de los dos límites.
