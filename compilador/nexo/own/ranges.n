@@ -410,6 +410,16 @@ extend Walk {
                     Bin.OverMul => {
                         value: if Counted(Bin.Mul, of, u, v).IsSome() then Inst.Const(d, Value.Bool(false)) else x;
                     },
+                    Bin.Rem or Bin.Div or Bin.And => {
+                        value: match Lighter(op, d, a, u, v, t) {
+                            Some(y) => {
+                                value: if Open(of, u) then x else y;
+                            },
+                            None => {
+                                value: x;
+                            }
+                        };
+                    },
                     _ => {
                         value: match Answer(op, of, u, v) {
                             Some(yes) => {
@@ -553,6 +563,28 @@ extend Walk {
 }
 
 // Lo que contesta siempre.
+// Lo mismo con menos, si `a` no es negativo y el otro es un número que se sabe.
+fn Lighter(op: view Bin, d: view I64, a: view Opnd, u: view Reach, v: view Reach, t: view I64) -> Option<Inst> {
+    if u.low < 0 or v.low != v.high or v.low <= 0 {
+        return None;
+    }
+    let n = v.low;
+    if op == Bin.And {
+        // Una máscara que no quita nada.
+        return if U64(n).BitAnd(U64(n) + 1) == 0 and u.high <= n then Some(Inst.Store(Place(d, []), a)) else None;
+    }
+    if op == Bin.Rem and u.high < n {
+        return Some(Inst.Store(Place(d, []), a));
+    }
+    if U64(n).BitAnd(U64(n) - 1) != 0 {
+        return None;
+    }
+    if op == Bin.Rem {
+        return Some(Inst.Bin(d, Bin.And, a, Opnd.Const(Value.Int(ir.Whole(n - 1))), t));
+    }
+    return Some(Inst.Bin(d, Bin.Shr, a, Opnd.Const(Value.Int(ir.Whole(math.TrailingZeros(U64(n))))), t));
+}
+
 fn Answer(op: view Bin, k: view IntKind, a: view Reach, b: view Reach) -> Option<Bool> {
     let less = if Open(k, a) then false else a.high < b.low;
     let up = if Open(k, a) then false else a.high <= b.low;

@@ -1179,6 +1179,18 @@ fn IsStep(x: view Inst) -> Bool {
     };
 }
 
+// ¿Es una potencia de dos?
+fn Doubles(o: view Opnd) -> Bool {
+    return match o {
+        Opnd.Const(Value.Int(n)) => {
+            value: not n.Neg and n.Abs > 0 and n.Abs.BitAnd(n.Abs - 1) == 0;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
 // Un local que es la copia de otro.
 struct Echo {
     to: I64;
@@ -3261,7 +3273,8 @@ extend Work {
                 Inst.Bin(d, op, a, b, t) => {
                     if IsScalar(p, t) {
                         let a2 = edit self.Number(a, t, edit numbers, edit out);
-                        let b2 = edit self.Number(b, t, edit numbers, edit out);
+                        // Entre un número escrito se divide sin dividir, y por una potencia de dos se multiplica desplazando: ahí tiene que seguir a la vista.
+                        let b2 = if op == Bin.Div or op == Bin.Rem or (op == Bin.Mul or op == Bin.WrapMul) and Doubles(b) then b else edit self.Number(b, t, edit numbers, edit out);
                         if a2 != a or b2 != b {
                             self.code[i] = Inst.Bin(d, op, a2, b2, t);
                         }
