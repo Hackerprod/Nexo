@@ -7,7 +7,7 @@
 //> 610271
 //> 40 4294967295 4294967295
 //x 101
-//~ fallo: desbordamiento al sumar
+//~ fallo: desbordamiento al sumar en p06_llenar_de_varios_en_varios.n:63:36
 fn Bytes(n: view I64) -> List<U8> {
     var out: List<U8> = [];
     for i in 0..<n { edit out.Push(U8((i * 37 + 250) % 256)); }
