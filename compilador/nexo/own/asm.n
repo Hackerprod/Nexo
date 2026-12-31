@@ -94,10 +94,26 @@ pub struct Asm {
     pub MovedFrom: I64;
     pub Product: I64;
     pub ProductEnd: I64;
+    // Una comparación con cero recién escrita: hasta dónde llega, y la instrucción que compara y salta de una vez.
+    pub Zeroed: I64;
+    pub ZeroJump: I64;
+    // Cuánto por debajo de rbp está el otro registro que da el marco, o 0 si no lo hay: lo que queda por encima de él se alcanza en una instrucción.
+    pub Low: I64;
+    // Los números largos de la función, que van detrás de ella: dónde se lee cada uno.
+    pub Pooling: Bool;
+    pub Pool: List<Number>;
+    // De lo que da la función que se llama, o la que acaba, cuántos van en registros que no son de decimales.
+    pub Results: I64;
+    pub Gives: I64;
+}
+
+pub struct Number {
+    pub At: I64;
+    pub Value: I64;
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -188,6 +204,26 @@ extend Asm {
         self.upTo = -1;
         self.Moved = -1;
         self.ProductEnd = -1;
+        self.Zeroed = -1;
+    }
+    // En arm64, el otro registro del marco, `low` por debajo de rbp. Quien lo pide lo ha guardado.
+    pub fn Lower(self: edit, low: view I64) with no_io {
+        self.Low = low;
+        arm.Lower(edit self);
+    }
+    // Lo que va detrás de la función.
+    pub fn Finish(self: edit) with no_io {
+        if self.Arm {
+            arm.Finish(edit self);
+        }
+    }
+    // `to = n - x * k`, en arm64.
+    pub fn Remain(self: edit, to: view I64, n: view I64, x: view I64, k: view I64) with no_io {
+        arm.Remain(edit self, to, n, x, k);
+    }
+    // Lo mismo que `Shift`, tantos como diga cualquier registro: solo en arm64.
+    pub fn ShiftBy(self: edit, kind: view I64, size: view I64, x: view I64, by: view I64) with no_io {
+        arm.ShiftBy(edit self, kind, size, x, by);
     }
     // Nadie mira si el producto que se acaba de hacer cabía.
     pub fn Loose(self: edit) with no_io {

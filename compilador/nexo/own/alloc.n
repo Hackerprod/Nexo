@@ -404,7 +404,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
         groups[a].need.Cost += more.need.Cost;
         groups[b] = Group([], Need([], false, 0), 0);
     }
-    var stays: List<List<Stay>> = core.FillList([], 32);
+    var stays: List<List<Stay>> = core.FillList([], 64);
     var left: List<I64> = [];
     for g in 0..<groups.Len() {
         if not groups[g].all.IsEmpty() {
@@ -604,7 +604,7 @@ fn Serve(waits: edit List<Wait>, worth: view I64, taken: edit List<List<Stay>>, 
                 continue;
             }
         }
-        let base = if kinds[w.local] == 2 then 16 else 0;
+        let base = if kinds[w.local] == 2 then 32 else 0;
         for s in inside {
             let was = Stay(s.From * 2, s.To * 2 + 2);
             Without(edit taken[w.local], was);
@@ -638,7 +638,7 @@ fn Seat(all: view List<I64>, need: view Need, weight: view I64, half: view Bool,
     if kind == 2 and not spare {
         return false;
     }
-    let base = if kind == 2 then 16 else 0;
+    let base = if kind == 2 then 32 else 0;
     var got = -1;
     for list in [if kind == 2 then others else if need.Calls or need.Cost > 0 then kept else free, if kind == 2 or not spare then [] else if need.Cost > 0 then free else kept] {
         for r in list {

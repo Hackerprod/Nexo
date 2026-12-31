@@ -25,9 +25,9 @@ use extension package.vm.flat.Program;
 use package.vm.shape;
 use package.vm.shape.Shapes;
 
-const free: List<I64> = comptime [6, 7, 8, 9, 10, 11];
-const kept: List<I64> = comptime [3, 12, 13, 14, 15];
-const others: List<I64> = comptime [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+const free: List<I64> = comptime [6, 7, 8, 9, 10, 11, 19, 20];
+const kept: List<I64> = comptime [3, 12, 13, 14, 15, 21, 22, 23, 24];
+const others: List<I64> = comptime [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22];
 // Los dos últimos solo están en arm64, y solo para llamar a C.
 const passed: List<I64> = comptime [7, 6, 2, 1, 8, 9, 16, 17];
 
@@ -1672,6 +1672,7 @@ extend Gen {
         self.from = 0;
         self.fused = -1;
         self.framed = p.Funcs[f].Item >= 0;
+        self.a.Gives = if self.framed then 2 else Ints(p, p.Funcs[f].Ret, self.shapes);
         self.resumes = NewMap();
         self.cells = NewMap();
         let live = cgen.flow.Live(p.Funcs[f].Code);
@@ -1692,8 +1693,13 @@ extend Gen {
             edit self.a.JumpIf(asm.NotSame, other);
         }
         // Cuánto baja la pila se sabe al final.
+        self.a.Low = 0;
+        self.a.Pooling = self.a.Arm and not self.a.Far;
         let depth = edit self.a.Enter(self.saved);
         self.frame = self.saved.Len() * 8 + self.frame;
+        if self.saved.Contains(25) {
+            edit self.a.Lower(Up(self.frame, 16));
+        }
         if self.framed {
             edit self.Resume(p, f, live);
         } else {
@@ -1838,6 +1844,8 @@ extend Gen {
             k += 1;
         }
         edit self.a.Entered(depth, Up(self.frame + self.out, 16), self.saved.Len(), self.windows);
+        edit self.a.Finish();
+        self.a.Low = 0;
     }
 
     // Un generador empieza por donde lo dejó. Todo lo suyo está en su marco, que es de rbx.
@@ -1998,7 +2006,7 @@ extend Gen {
                 self.needs[l].Calls = true;
             }
         }
-        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(p, code, live, often), free, kept, others);
+        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(p, code, live, often), Having(self.a.Arm, free), Having(self.a.Arm, kept), Having(self.a.Arm, others));
         self.saved = [];
         if not landed.IsEmpty() {
             self.landing = given.First[n];
@@ -2016,6 +2024,17 @@ extend Gen {
                 edit self.saved.Push(r);
             }
         }
+        // En arm64, con un marco grande, otro registro lo mira desde abajo.
+        var wide = 0;
+        for l in 0..<n {
+            if IsNone(HomeIn(kinds[l], given.First[l], given.Second[l])) and (kinds[l] == 0 or not self.needs[l].Stays.IsEmpty()) {
+                wide += if p.Funcs[f].Locals[l].IsRef then 8 else self.shapes.All[p.Funcs[f].Locals[l].Type].Size;
+            }
+        }
+        let lower = self.a.Arm and self.easy and not self.framed and wide > 256;
+        if lower {
+            edit self.saved.Push(25);
+        }
         // Los sitios del marco van debajo de los registros guardados.
         self.frame = 0;
         let below = self.saved.Len() * 8;
@@ -2027,7 +2046,18 @@ extend Gen {
         for s in given.Spots {
             edit self.spots.Push(Spot(s.Local, s.From, s.To, s.Changes, HomeIn(kinds[s.Local], s.First, s.Second), Home.None, []));
         }
+        // Lo pequeño y lo que más se usa, cerca: así cabe en la instrucción lo lejos que está.
+        var order: List<I64> = [];
+        var worth: List<I64> = [];
         for l in 0..<n {
+            let size = if p.Funcs[f].Locals[l].IsRef then 8 else self.shapes.All[p.Funcs[f].Locals[l].Type].Size;
+            edit order.Push(l);
+            edit worth.Push(if size <= 24 then -weight[l] else size);
+        }
+        edit order.SortBy(fn [view worth](l: view I64) -> I64 {
+            return worth[l];
+        });
+        for l in order {
             if self.landing >= 0 and landed.Contains(l) {
                 self.homes[l] = Home.Slot(Near(self.landing, 0));
                 continue;
@@ -3742,10 +3772,16 @@ extend Gen {
                     },
                     None => {
                         let y = edit self.Int(p, b, second);
-                        edit self.a.Move(second, y);
+                        // En x86-64, cuánto se corre solo lo dice rcx.
+                        let by = if self.a.Arm and y != to then y else second;
+                        edit self.a.Move(by, y);
                         let x = edit self.Int(p, a, accumulator);
                         edit self.a.Move(to, x);
-                        edit self.a.Shift(kind, half, to, -1);
+                        if self.a.Arm {
+                            edit self.a.ShiftBy(kind, half, to, by);
+                        } else {
+                            edit self.a.Shift(kind, half, to, -1);
+                        }
                     }
                 }
                 if op == Bin.Shl and (half == 8 or signed) {
@@ -3960,6 +3996,7 @@ extend Gen {
         let m = if big then Magic(k.WrappingU64()) else SignedMagic(k);
         edit self.a.Set(accumulator, m.by);
         edit self.a.One(if big then 4 else 5, 8, Rm.Reg(n));
+        edit self.a.Loose();
         if big and m.more {
             edit self.a.Move(accumulator, n);
             edit self.a.Alu(asm.Sub, 8, accumulator, Rm.Reg(third));
@@ -3986,6 +4023,11 @@ extend Gen {
             edit self.a.Alu(asm.Add, 8, third, Rm.Reg(accumulator));
         }
         if whole {
+            edit self.Keep(p, d, third);
+            return;
+        }
+        if self.a.Arm {
+            edit self.a.Remain(third, n, third, k);
             edit self.Keep(p, d, third);
             return;
         }
@@ -4440,6 +4482,7 @@ extend Gen {
             if p.Funcs[g].Code.IsEmpty() {
                 Fail("una llamada a una función que no está");
             }
+            self.a.Results = Ints(p, t, self.shapes);
             edit self.a.Call(g);
         } else {
             if hidden {
@@ -4715,6 +4758,7 @@ extend Gen {
     }
     fn Leave(self: edit) {
         edit self.a.Leave(self.saved);
+        self.a.Results = self.a.Gives;
         edit self.a.Ret();
     }
 }
@@ -4878,6 +4922,25 @@ fn Rests(p: view Program, code: view List<Inst>, arm: view Bool) -> List<I64> {
         }
     }
     return out;
+}
+
+// Cuántos registros que no son de decimales lleva lo que da una función.
+fn Ints(p: view Program, t: view I64, shapes: view Shapes) -> I64 {
+    if InMemory(p, t, shapes) {
+        return 1;
+    }
+    var n = 0;
+    for c in Classes(p, t) {
+        n += if c == 0 then 1 else 0;
+    }
+    return n;
+}
+
+// De esos registros, los que tiene la máquina: x86-64, los que van antes del 16.
+fn Having(arm: view Bool, all: view List<I64>) -> List<I64> {
+    return all.Filter(fn [copy arm](r: view I64) -> Bool {
+        return arm or r < 16;
+    });
 }
 
 fn Friends(p: view Program, code: view List<Inst>, live: view List<Bool>, deep: view List<I64>) -> List<alloc.Friend> {
@@ -6126,6 +6189,7 @@ extend Gen {
                         edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(second));
                         edit self.a.Set(second, -7046029254386353131);
                         edit self.a.One(4, 8, Rm.Reg(second));
+                        edit self.a.Loose();
                         edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(third));
                     },
                     _ => {

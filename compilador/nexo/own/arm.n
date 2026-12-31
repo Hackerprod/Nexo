@@ -5,13 +5,15 @@
 use package.own.asm;
 use package.own.asm.{Asm, Mem, Reloc, Rm};
 
-const registers: List<I64> = comptime [8, 3, 2, 19, 31, 29, 1, 0, 4, 5, 10, 11, 20, 21, 22, 23, 6, 7, 13];
+const registers: List<I64> = comptime [8, 3, 2, 19, 31, 29, 1, 0, 4, 5, 10, 11, 20, 21, 22, 23, 6, 7, 13, 14, 15, 24, 25, 26, 27, 28];
 // Los de paso, y el que siempre es cero o la pila, según la instrucción.
 const near: I64 = comptime 16;
 const value: I64 = comptime 17;
 const spare: I64 = comptime 9;
 const other: I64 = comptime 12;
 const zero: I64 = comptime 31;
+// El otro registro del marco: `Asm.Low`.
+const lower: I64 = comptime 28;
 const top: I64 = comptime 31;
 
 // Qué puso los avisos: cada cuenta los deja de una manera.
@@ -61,6 +63,12 @@ fn Constant(a: edit Asm, to: view I64, n: view I64) {
         ones += if part == 65535 then 1 else 0;
     }
     let turned = ones > zeros;
+    if a.Pooling and (if turned then ones else zeros) < 2 {
+        // Con tres instrucciones o más sale mejor leerlo.
+        edit a.Pool.Push(asm.Number(a.Code.Len(), n));
+        W(edit a, 1476395008 + to);
+        return;
+    }
     var first = true;
     for i in 0..<4 {
         let part = I64(u.ShiftRight(i * 16).BitAnd(65535));
@@ -202,6 +210,16 @@ fn Find(a: edit Asm, m: view Mem, size: view I64) -> Spot {
         return Spot(near, 0, -1, 0);
     }
     var base = R(m.Base);
+    if a.Low > 0 and m.Base == asm.Rbp and m.Disp < (if m.Index >= 0 then 0 else -256) {
+        let up = m.Disp + a.Low;
+        if up >= 0 and up % size == 0 and up / size < 4096 or up >= -256 and up < 0 {
+            if m.Index < 0 {
+                return Spot(lower, up, -1, 0);
+            }
+            W(edit a, 2334154752 + R(m.Index) * 65536 + Log(m.Scale) * 1024 + lower * 32 + near);
+            return Spot(near, up, -1, 0);
+        }
+    }
     if m.Index >= 0 {
         let shift = Log(m.Scale);
         if m.Disp == 0 and base != top and (shift == 0 or m.Scale == size) {
@@ -298,8 +316,52 @@ fn Reckon(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64, 
     }
 }
 
+// Un número que cabe en una cuenta de bits: unos seguidos, dando la vuelta, y repetidos de 2, 4, 8, 16, 32 o 64 en 64. Cómo se dice, o -1.
+fn Mask(n: view I64, size: view I64) -> I64 {
+    var u = n.WrappingU64();
+    if size == 4 {
+        u = u.BitAnd(4294967295);
+        u = u.BitOr(u.ShiftLeft(32));
+    }
+    if u == 0 or u == U64(18446744073709551615) {
+        return -1;
+    }
+    var width = 64;
+    while width > 2 {
+        let half = width / 2;
+        let low = U64(1).ShiftLeft(half) - 1;
+        if u.BitAnd(low) != u.ShiftRight(half).BitAnd(low) {
+            break;
+        }
+        width = half;
+    }
+    let all = if width == 64 then U64(18446744073709551615) else U64(1).ShiftLeft(width) - 1;
+    let one = u.BitAnd(all);
+    // Cuántos unos hay, y cuánto hay que girar unos seguidos desde abajo para que queden así.
+    var ones = 0;
+    for i in 0..<width {
+        ones += I64(one.ShiftRight(i).BitAnd(1));
+    }
+    let run = if ones == 64 then all else U64(1).ShiftLeft(ones) - 1;
+    for turn in 0..<width {
+        let was = if turn == 0 then run else run.ShiftRight(turn).BitOr(run.ShiftLeft(width - turn)).BitAnd(all);
+        if was == one {
+            return (if width == 64 then 4096 else 0) + turn * 64 + (if width == 64 then 0 else 64 - width * 2) + ones - 1;
+        }
+    }
+    return -1;
+}
+
 // Lo mismo con un número.
 fn ReckonK(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64, n: view I64) {
+    if size >= 4 and (op == asm.And or op == asm.Or or op == asm.Xor) {
+        let mask = Mask(n, size);
+        if mask >= 0 {
+            W(edit a, (if op == asm.And then 1912602624 else if op == asm.Or then 838860800 else 1375731712) + Wide(size) + mask * 1024 + x * 32 + to);
+            a.Last = if op == asm.And then logic else none;
+            return;
+        }
+    }
     let adds = op == asm.Add;
     if size >= 4 and (adds or op == asm.Sub or op == asm.Cmp) {
         let far = if n < 0 then -n else n;
@@ -309,6 +371,10 @@ fn ReckonK(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64,
             let part = if far >= 4096 then 4194304 + far / 4096 * 1024 else far * 1024;
             W(edit a, 822083584 + (if less then 1073741824 else 0) + Wide(size) + part + x * 32 + (if op == asm.Cmp then zero else to));
             a.Last = if adds then plus else minus;
+            if op == asm.Cmp and n == 0 {
+                a.Zeroed = a.Code.Len();
+                a.ZeroJump = (if size == 8 then 3019898880 else 872415232) + x;
+            }
             return;
         }
     }
@@ -462,6 +528,15 @@ pub fn Loose(a: edit Asm) with no_io {
     if a.ProductEnd != a.Code.Len() {
         return;
     }
+    if a.Product < 0 {
+        // Con la mitad de arriba, que hace falta: solo sobra mirarla.
+        for _ in 0..<4 {
+            Drop(edit a.Code.Pop());
+        }
+        a.ProductEnd = -1;
+        a.Last = none;
+        return;
+    }
     let long = a.ProductEnd - a.Product == 12;
     let word = if long then Word(a, a.Product + 4) else Word(a, a.Product);
     let to = Word(a, a.Product + 4) % 32;
@@ -508,6 +583,8 @@ pub fn One(a: edit Asm, kind: view I64, size: view I64, b: view Rm) with no_io {
         // Si hay algo arriba, no cabía.
         W(edit a, 4043309056 + high * 32 + zero);
         a.Last = product;
+        a.Product = -1;
+        a.ProductEnd = a.Code.Len();
     } else {
         // El cociente, y lo que sobra: en arm64 no lo da la división.
         W(edit a, 448792576 + Wide(size) + (if kind == 7 then 1024 else 0) + x * 65536 + low * 32 + near);
@@ -530,6 +607,46 @@ pub fn Shift(a: edit Asm, kind: view I64, size: view I64, x: view I64, n: view I
         W(edit a, form + (bits - n) % bits * 65536 + (bits - 1 - n) * 1024);
     } else {
         W(edit a, form + n * 65536 + (bits - 1) * 1024);
+    }
+}
+
+pub fn ShiftBy(a: edit Asm, kind: view I64, size: view I64, x: view I64, by: view I64) with no_io {
+    let from = if x == by then R(x) else From(edit a, R(x));
+    W(edit a, 448798720 + Wide(size) + (if kind == 4 then 0 else if kind == 5 then 1024 else 2048) + R(by) * 65536 + from * 32 + R(x));
+}
+
+pub fn Remain(a: edit Asm, to: view I64, n: view I64, x: view I64, k: view I64) with no_io {
+    Constant(edit a, other, k);
+    W(edit a, 2600501248 + other * 65536 + R(n) * 1024 + R(x) * 32 + R(to));
+}
+
+pub fn Lower(a: edit Asm) with no_io {
+    Step(edit a, lower, R(asm.Rbp), -a.Low);
+}
+
+// Los números largos, cada uno una vez, donde los alcanza quien los lee.
+pub fn Finish(a: edit Asm) with no_io {
+    a.Pooling = false;
+    if a.Pool.IsEmpty() {
+        return;
+    }
+    if a.Code.Len() % 8 != 0 {
+        Rest(edit a);
+    }
+    var there: Map<I64, I64> = NewMap();
+    let all = a.Pool;
+    a.Pool = [];
+    for x in all {
+        var at = there.GetOr(x.Value, -1);
+        if at < 0 {
+            at = a.Code.Len();
+            edit there.Set(x.Value, at);
+            let u = x.Value.WrappingU64();
+            for i in 0..<8 {
+                edit a.Code.Push(u.ShiftRight(i * 8).WrappingU8());
+            }
+        }
+        Patch(edit a, x.At, Word(a, x.At) + (at - x.At) / 4 * 32);
     }
 }
 
@@ -613,11 +730,23 @@ pub fn SetIf(a: edit Asm, how: view I64, x: view I64) with no_io {
 }
 
 pub fn MoveIf(a: edit Asm, how: view I64, to: view I64, source: view I64) with no_io {
-    W(edit a, 2592079872 + R(to) * 65536 + How(a, how) * 4096 + R(source) * 32 + R(to));
+    let from = if source == to then R(to) else From(edit a, R(to));
+    W(edit a, 2592079872 + from * 65536 + How(a, how) * 4096 + R(source) * 32 + R(to));
 }
 
 // Los saltos con condición llegan a un mega. En una función enorme, la condición al revés salta por encima de uno que llega a todas partes.
 pub fn JumpIf(a: edit Asm, how: view I64, label: view I64) with no_io {
+    if (how == asm.Same or how == asm.NotSame) and a.Zeroed == a.Code.Len() and not a.Far {
+        // Compara y salta de una vez, y no deja avisos.
+        for _ in 0..<4 {
+            Drop(edit a.Code.Pop());
+        }
+        edit a.Jumps(label);
+        W(edit a, a.ZeroJump + (if how == asm.Same then 0 else 16777216));
+        a.Last = none;
+        a.Zeroed = -1;
+        return;
+    }
     let c = How(a, how);
     if a.Far {
         W(edit a, 1409286144 + 64 + (if c % 2 == 0 then c + 1 else c - 1));
@@ -674,8 +803,13 @@ fn Patch(a: edit Asm, at: view I64, word: view I64) {
 
 // Lo que ha dado, a donde lo buscará quien llama.
 fn Back(a: edit Asm) {
-    Copy(edit a, R(asm.Rax), 0);
-    Copy(edit a, R(asm.Rdx), 1);
+    if a.Results > 0 {
+        Copy(edit a, R(asm.Rax), 0);
+    }
+    if a.Results > 1 {
+        Copy(edit a, R(asm.Rdx), 1);
+    }
+    a.Results = 2;
 }
 
 pub fn Call(a: edit Asm, symbol: view I64) with no_io {
@@ -720,9 +854,7 @@ pub fn Open(a: edit Asm) with no_io {
 pub fn Enter(a: edit Asm, saved: view List<I64>) -> I64 with no_io {
     Open(edit a);
     let at = a.Code.Len();
-    for _ in 0..<3 {
-        Rest(edit a);
-    }
+    Rest(edit a);
     for i in 0..<saved.Len() {
         Access(edit a, 0, 8, false, R(saved[i]), asm.Near(asm.Rbp, -8 * (i + 1)));
     }
@@ -730,13 +862,13 @@ pub fn Enter(a: edit Asm, saved: view List<I64>) -> I64 with no_io {
 }
 
 pub fn Entered(a: edit Asm, at: view I64, size: view I64) with no_io {
-    if size < 4096 {
-        Patch(edit a, at, 3506438144 + size * 1024 + top * 32 + top);
-        return;
+    // Uno grande baja de 4096 en 4096: así va en una instrucción.
+    if size >= 4096 * 4096 - 4096 {
+        Fail("un marco tan grande no cabe en la pila");
     }
-    Patch(edit a, at, 1384120320 + size % 65536 * 32 + near);
-    Patch(edit a, at + 4, 1923088384 + size / 65536 * 32 + near);
-    Patch(edit a, at + 8, 3407896576 + near * 65536 + top * 32 + top);
+    if size > 0 {
+        Patch(edit a, at, 3506438144 + top * 32 + top + (if size < 4096 then size * 1024 else 4194304 + (size + 4095) / 4096 * 1024));
+    }
 }
 
 pub fn Leave(a: edit Asm, saved: view List<I64>) with no_io {
@@ -748,8 +880,13 @@ pub fn Leave(a: edit Asm, saved: view List<I64>) with no_io {
 }
 
 pub fn Ret(a: edit Asm) with no_io {
-    Copy(edit a, 0, R(asm.Rax));
-    Copy(edit a, 1, R(asm.Rdx));
+    if a.Results > 0 {
+        Copy(edit a, 0, R(asm.Rax));
+    }
+    if a.Results > 1 {
+        Copy(edit a, 1, R(asm.Rdx));
+    }
+    a.Results = 2;
     W(edit a, 3596551104);
 }
 
