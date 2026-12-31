@@ -3228,7 +3228,7 @@ extend Gen {
                     edit self.a.AluK(asm.Xor, 4, Rm.Reg(to), 1);
                 }
             } else {
-                edit self.a.SetIf(if same then how else Not(how), to);
+                edit self.SetTo(if same then how else Not(how), to);
             }
             edit self.Keep(p, c.Dst, to);
             return c.End;
@@ -3278,6 +3278,16 @@ extend Gen {
             }
         };
     }
+    // La respuesta de una comparación, a un registro. Gasta el primero.
+    fn SetTo(self: edit, how: view I64, r: view I64) {
+        if self.a.Arm or r == accumulator {
+            edit self.a.SetIf(how, r);
+        } else {
+            // De un registro a otro, ampliar no cuesta nada; sobre sí mismo, sí.
+            edit self.a.SetByte(how, accumulator);
+            edit self.a.Widen(r, 1, false, accumulator);
+        }
+    }
     fn Verdict(self: edit, p: view Program, d: view I64, how: view I64) {
         if self.Next(p, d) {
             self.fused = how;
@@ -3296,12 +3306,8 @@ extend Gen {
         }
         if self.zeroed == r {
             edit self.a.SetByte(how, r);
-        } else if self.a.Arm or r == accumulator {
-            edit self.a.SetIf(how, r);
         } else {
-            // De un registro a otro, ampliar no cuesta nada; sobre sí mismo, sí.
-            edit self.a.SetByte(how, accumulator);
-            edit self.a.Widen(r, 1, false, accumulator);
+            edit self.SetTo(how, r);
         }
         self.zeroed = -1;
         edit self.Keep(p, d, r);
