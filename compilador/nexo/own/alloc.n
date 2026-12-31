@@ -1,5 +1,5 @@
 // En qué registro va cada local: vida de cada uno y reparto por recorrido lineal.
-use package.ir.{Func, Inst, Local, Use};
+use package.ir.{Func, Inst, Local, Place, Proj, RawOp, Use};
 use std.core;
 use std.math;
 
@@ -359,6 +359,8 @@ struct Site {
     at: I64;
     often: I64;
     fills: Bool;
+    // ¿Hace falta entero? A un elemento de una vista que no se comprueba se llega solo con su dirección.
+    whole: Bool;
 }
 
 // Los que van juntos.
@@ -435,7 +437,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
     for g in left {
         let x = groups[g];
         Serve(edit waits, x.weight * 1024 / (x.need.Long() + 8), edit taken, kinds, free, kept, others, edit stays, edit out);
-        if Place(x.all, x.need, x.weight, kinds, free, kept, others, edit stays, edit out) {
+        if Seat(x.all, x.need, x.weight, false, kinds, free, kept, others, edit stays, edit out) {
             continue;
         }
         if x.all.Len() == 1 {
@@ -450,7 +452,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
             return -(weight[l] * 1024 / (needs[l].Long() + 8));
         });
         for l in alone {
-            if not Place([l], needs[l], weight[l], kinds, free, kept, others, edit stays, edit out) and not rings.IsEmpty() {
+            if not Seat([l], needs[l], weight[l], false, kinds, free, kept, others, edit stays, edit out) and not rings.IsEmpty() {
                 Within(l, sites, rings, hard, soft, kinds, edit waits);
             }
         }
@@ -465,6 +467,26 @@ pub struct Given {
     pub Spots: List<Spot>;
 }
 
+// ¿Es de los que llegan a un elemento sin comprobar nada?
+fn Leaps(x: view Inst, q: view Place) -> Bool {
+    let simple = match x {
+        Inst.Copy(_, _) or Inst.Store(_, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+    return simple and not q.Proj.IsEmpty() and (match q.Proj[0] {
+        Proj.At(_) or Proj.Past(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    });
+}
+
 // Dónde se usa cada local que podría ir en un registro.
 fn Sites(f: view Func, often: view List<I64>, kinds: view List<I64>) -> List<List<Site>> {
     var out: List<List<Site>> = core.FillList([], kinds.Len());
@@ -476,12 +498,12 @@ fn Sites(f: view Func, often: view List<I64>, kinds: view List<I64>) -> List<Lis
         f.Code[i].Every(edit places);
         for u in places {
             if kinds[u.At.Base] > 0 {
-                edit out[u.At.Base].Push(Site(i, often[i], Fills(u, f.Locals)));
+                edit out[u.At.Base].Push(Site(i, often[i], Fills(u, f.Locals), kinds[u.At.Base] != 3 or not Leaps(f.Code[i], u.At)));
             }
         }
         let d = f.Code[i].Dst();
         if d >= 0 and kinds[d] > 0 {
-            edit out[d].Push(Site(i, often[i], true));
+            edit out[d].Push(Site(i, often[i], true, true));
         }
     }
     return out;
@@ -492,6 +514,8 @@ struct Wait {
     local: I64;
     ring: Ring;
     fills: Bool;
+    // Le basta con el primero de sus dos registros.
+    half: Bool;
     need: Need;
     gain: I64;
     worth: I64;
@@ -512,20 +536,22 @@ fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, har
         }
         var gain = 0;
         var fills = false;
+        var half = kinds[l] == 3;
         for s in all {
             if s.at >= r.From and s.at <= r.To {
+                half = half and not s.whole;
                 gain += s.often;
                 fills = fills or s.fills;
             }
         }
-        let regs = if kinds[l] == 3 then 2 else 1;
+        let regs = if kinds[l] == 3 and not half then 2 else 1;
         let calls = (soft[r.To + 1] - soft[r.From]) * (if fills then 2 else 1);
         let cost = (calls + r.Enter * (if fills then 2 else 1)) * regs;
         if gain <= cost {
             continue;
         }
         let stay = [Stay(r.From * 2, r.To * 2 + 2)];
-        edit mine.Push(Wait(l, r, fills, Need(stay, hard[r.To + 1] > hard[r.From], calls), gain * 4, (gain - cost) * 1024 / ((r.To - r.From) * 2 + 10)));
+        edit mine.Push(Wait(l, r, fills, half, Need(stay, hard[r.To + 1] > hard[r.From], calls), gain * 4, (gain - cost) * 1024 / ((r.To - r.From) * 2 + 10)));
     }
     // De menos a más, y a igualdad, los de fuera al final: se sirven por ahí.
     var k = mine.Len() - 1;
@@ -588,7 +614,7 @@ fn Serve(waits: edit List<Wait>, worth: view I64, taken: edit List<List<Stay>>, 
             }
         }
         var one = Given(core.FillList(-1, w.local + 1), core.FillList(-1, w.local + 1), []);
-        if Place([w.local], w.need, w.gain, kinds, free, kept, others, edit stays, edit one) {
+        if Seat([w.local], w.need, w.gain, w.half, kinds, free, kept, others, edit stays, edit one) {
             edit out.Spots.Push(Spot(w.fills, w.local, w.ring.From, w.ring.To, one.First[w.local], one.Second[w.local]));
             taken[w.local] = Joined(taken[w.local], w.need.Stays);
             continue;
@@ -605,8 +631,8 @@ fn Serve(waits: edit List<Wait>, worth: view I64, taken: edit List<List<Stay>>, 
     }
 }
 
-fn Place(all: view List<I64>, need: view Need, weight: view I64, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) -> Bool {
-    let kind = kinds[all[0]];
+fn Seat(all: view List<I64>, need: view Need, weight: view I64, half: view Bool, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) -> Bool {
+    let kind = if half then 1 else kinds[all[0]];
     // Apartarlo en cada llamada es guardarlo y volver a leerlo: tiene que salir a cuenta.
     let spare = not need.Calls and weight > need.Cost * (if kind == 3 then 4 else 2);
     if kind == 2 and not spare {

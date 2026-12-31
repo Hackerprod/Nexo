@@ -2171,7 +2171,9 @@ extend Gen {
                 },
                 Home.Pair(a, b) => {
                     edit self.Guards(a, false, edit out);
-                    edit self.Guards(b, false, edit out);
+                    if b >= 0 {
+                        edit self.Guards(b, false, edit out);
+                    }
                 },
                 _ => {}
             }
@@ -2276,7 +2278,7 @@ extend Gen {
             let still = not s.changes;
             s.reads = match s.home {
                 Home.Pair(a, b) => {
-                    value: [Save(a, false, at, 8, false, still), Save(b, false, at + 8, 8, false, still)];
+                    value: if b < 0 then [Save(a, false, at, 8, false, still)] else [Save(a, false, at, 8, false, still), Save(b, false, at + 8, 8, false, still)];
                 },
                 Home.Xmm(r) => {
                     value: [Save(r, true, at, size, false, still)];
