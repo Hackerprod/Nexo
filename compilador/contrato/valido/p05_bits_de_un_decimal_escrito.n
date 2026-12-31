@@ -1,0 +1,18 @@
+// Un decimal escrito en el programa es de cuatro bytes donde se pide de cuatro bytes, también para mirar sus bits.
+use std.math;
+@derive(Format)
+struct P { x: F32; y: F32; }
+@derive(Format)
+enum E { A(F32), B }
+fn G(x: view F32, n: view I64) -> F32 { if n > 5 { return G(x, n - 1); } return x * 2.0; }
+fn H(x: move F32) -> P { return P(x, 0.2); }
+fn Main() {
+    Print("{math.Bits32(0.1)} {G(0.1, 9)} {H(0.3)} {E.A(0.7)}");
+    let l: List<F32> = [0.1, 0.2];
+    let o: Option<F32> = Some(0.4);
+    Print("{l} {o} {math.Bits(0.1)}");
+    var a: Array<F32, length: 3> = [0.1, 0.5, 0.6];
+    a[1] = 0.9;
+    let f = fn(x: view F32) -> F32 { return x + 0.1; };
+    Print("{a} {f(0.7)} {F64(G(0.1, 1))}");
+}

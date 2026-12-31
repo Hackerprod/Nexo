@@ -2989,6 +2989,16 @@ extend Gen {
                 }
             },
             Inst.CallExt(_, name, args) => {
+                if name == "f32_bits" {
+                    // Un decimal escrito en el programa no dice si es de cuatro bytes: aquí sí lo es, y sus bits ya se saben.
+                    match args[0] {
+                        Arg.Val(Opnd.Const(Value.Float(v))) => {
+                            edit self.Inst(p, Inst.Const(d, Value.Int(ir.Whole(I64(math.Bits32(F32(v)))))));
+                            return;
+                        },
+                        _ => {}
+                    }
+                }
                 var types: List<I64> = [];
                 for a in args {
                     edit types.Push(match a {

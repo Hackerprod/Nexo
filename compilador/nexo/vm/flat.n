@@ -2,9 +2,10 @@
 use package.cgen.hot.{Doing, Outside};
 use package.hot;
 use package.ir;
-use package.ir.{Arg, At, Bin, Inst, Lane, IntKind, Loc, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.ir.{Arg, At, Bin, Inst, Lane, IntKind, Loc, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.vm;
 use package.vm.{Code, Door, Look, Made, Op, Sum};
+use package.vm.value.IsText;
 use std.math;
 use std.raw;
 
@@ -51,6 +52,8 @@ struct Maker {
     // Quien suelta el trozo de una de esas: el de qué función, y cuáles son los suyos.
     inside: I64;
     lay: List<Bool>;
+    // Cuántas veces se lee cada local.
+    reads: List<I64>;
 }
 
 fn Up(n: view I64, to: view I64) -> I64 {
@@ -58,7 +61,7 @@ fn Up(n: view I64, to: view I64) -> I64 {
 }
 
 fn NewMaker(p: view Program, out: move Code) -> Maker {
-    var m = Maker(move out, [], 0, 0, 0, 0, Loc(0, 0, 0), [], [], -1, [], [], false, 0, [], 0, [], [], false, -1, []);
+    var m = Maker(move out, [], 0, 0, 0, 0, Loc(0, 0, 0), [], [], -1, [], [], false, 0, [], 0, [], [], false, -1, [], []);
     for t in 0..<p.Types.Len() {
         edit m.sizes.Push(p.Layout(t).Size);
         edit m.drops.Push(p.NeedsDrop(t));
@@ -259,7 +262,16 @@ extend Maker {
         }
         edit landed.Push(false);
         var heads: List<I64> = [0];
+        self.reads = [];
+        for _ in p.Funcs[f].Locals {
+            edit self.reads.Push(0);
+        }
+        var uses: List<Use> = [];
         for k in 0..<p.Funcs[f].Code.Len() {
+            p.Funcs[f].Code[k].Places(edit uses);
+            for u in uses {
+                self.reads[u.At.Base] += 1;
+            }
             match p.Funcs[f].Code[k] {
                 Inst.Jump(t) => {
                     landed[t] = true;
@@ -725,7 +737,8 @@ extend Maker {
             Inst.Bin(d, op, a, b, t) => {
                 match p.Funcs[f].Code[pc + 1] {
                     Inst.Br(Opnd.Local(c), yes, no) => {
-                        if c != d or p.Funcs[f].Locals[d].Name.IsSome() or not IsWord(p, t) {
+                        // Si alguien más mira lo que da la comparación, hay que guardarlo.
+                        if c != d or p.Funcs[f].Locals[d].Name.IsSome() or self.reads[d] > 1 or not IsWord(p, t) {
                             return false;
                         }
                         // Si no se cumple, a otro sitio; si se cumple, se sigue. O al revés.
@@ -1013,6 +1026,18 @@ extend Maker {
             },
             Inst.Peek(d, x) => {
                 let r = edit self.Reach(p, f, x);
+                if IsText(p, r.Type) and not IsText(p, self.TypeOf(p, f, d)) {
+                    // Los bytes de un texto, donde estén.
+                    let s = edit self.Address(r.at, false);
+                    let a = edit self.Temp();
+                    for _ in 0..<2 {
+                        edit self.Temp();
+                    }
+                    edit self.Put(Op.Set8(Small(a), 17));
+                    edit self.Put(Op.Copy8(Small(a + 16), Small(s)));
+                    edit self.Outer("raw_lanes", self.To(d), a);
+                    return;
+                }
                 edit self.Bring(self.To(d), r.at, self.sizes[r.Type]);
                 // Un trozo, visto como una lista entera: sin sitio de más.
                 if self.sizes[p.Funcs[f].Locals[d].Type] > self.sizes[r.Type] {
@@ -1734,6 +1759,10 @@ extend Maker {
                 edit self.Wide(p, f, to, d, op, x, v);
                 return;
             },
+            RawOp.Letter => {
+                edit self.Nth(p, f, to, v);
+                return;
+            },
             _ => {}
         }
         match x {
@@ -1915,9 +1944,40 @@ extend Maker {
                 }
             },
             None => {
-                edit self.Put(Op.Zero(Small(to), self.sizes[self.TypeOf(p, f, d)]));
+                match op {
+                    RawOp.Empty => {
+                        edit self.Put(Op.Zero(Small(to), self.sizes[self.TypeOf(p, f, d)]));
+                    },
+                    RawOp.Fence => {
+                        let a = edit self.Temp();
+                        edit self.Outer("raw_fence", to, a);
+                    },
+                    _ => {
+                        edit self.Lack("{op}");
+                    }
+                }
             }
         }
+    }
+    // El byte `v[1]` de unos seguidos, o -1.
+    fn Nth(self: edit, p: view Program, f: view I64, to: view I64, v: view List<Opnd>) {
+        let a = edit self.Temp();
+        for _ in 0..<3 {
+            edit self.Temp();
+        }
+        let bytes = match v[0] {
+            Opnd.Local(l) => {
+                value: edit self.Whole(l, 16);
+            },
+            Opnd.Const(_) => {
+                value: 0;
+            }
+        };
+        let i = edit self.Word(p, f, v[1]);
+        edit self.Put(Op.Set8(Small(a), 16));
+        edit self.Put(Op.Lea(Small(a + 16), Small(bytes)));
+        edit self.Put(Op.Copy8(Small(a + 24), Small(i)));
+        edit self.Outer("raw_lanes", to, a);
     }
     fn Quick(self: edit, p: view Program, f: view I64, d: view I64, x: view Place) -> Bool {
         match x.Proj[0] {
