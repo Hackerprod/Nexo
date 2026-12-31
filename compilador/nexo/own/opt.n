@@ -45,6 +45,7 @@ pub fn Better(p: move Program) -> Program with no_io {
             }
         }
         edit w.Tidy(p);
+        edit w.Pieces(p);
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
         p.Funcs[f].Locals = w.locals;
@@ -1282,6 +1283,18 @@ fn Written(x: view Inst, d: view I64) -> Inst {
         },
         _ => {
             value: x;
+        }
+    };
+}
+
+// El lugar que se pasa, o uno que no es ninguno.
+fn GivenAt(a: view Arg) -> Place {
+    return match a {
+        Arg.Ref(q) => {
+            value: q;
+        },
+        _ => {
+            value: Place(-1, []);
         }
     };
 }
@@ -4993,6 +5006,119 @@ extend Work {
         };
     }
     // Los que se pasan un valor entero de uno a otro, el mismo.
+    // Añadir a un texto otro que se monta solo para eso es añadirle sus partes, una detrás de otra.
+    fn Pieces(self: edit, p: view Program) {
+        var any = false;
+        for x in self.code {
+            match x {
+                Inst.Concat(_, _) => {
+                    any = true;
+                },
+                _ => {}
+            }
+        }
+        if not any {
+            return;
+        }
+        edit self.Look(p);
+        let roots = self.Roots();
+        var extra: List<Extra> = [];
+        for j in 0..<self.code.Len() {
+            if not self.live[j] or j + 1 >= self.code.Len() {
+                continue;
+            }
+            let call = self.code[j];
+            match call {
+                Inst.CallExt(r, name, args) => {
+                    if name != "text_append" or args.Len() != 2 or self.reads[r] > 0 {
+                        continue;
+                    }
+                    let to = GivenAt(args[0]);
+                    let c = GivenAt(args[1]);
+                    if c.Base < self.params or to.Base < 0 or not c.Proj.IsEmpty() or self.locals[c.Base].IsRef or self.reads[c.Base] != 2 or self.code[j + 1] != Inst.Drop(c) {
+                        continue;
+                    }
+                    var from: List<I64> = [];
+                    var good = true;
+                    for i in 0..<self.code.Len() {
+                        if self.live[i] and self.code[i].Dst() == c.Base {
+                            good = good and self.Leads(i, j, to, roots);
+                            edit from.Push(i);
+                        }
+                    }
+                    if not good or from.IsEmpty() {
+                        continue;
+                    }
+                    for i in from {
+                        let made = self.code[i];
+                        match made {
+                            Inst.Concat(_, parts) => {
+                                var rest: List<Inst> = [];
+                                for q in parts {
+                                    edit rest.Push(Inst.CallExt(r, name, [args[0], Arg.Ref(q)]));
+                                }
+                                // Quien salta no pasa por lo que se pone detrás: la primera va en el sitio de lo que se montaba.
+                                self.code[i] = if rest.IsEmpty() then Inst.Jump(i + 1) else rest[0];
+                                edit extra.Push(Extra(i + 1, if rest.IsEmpty() then [] else rest[1..<rest.Len()].ToList()));
+                            },
+                            _ => {}
+                        }
+                    }
+                    self.code[j] = Inst.Jump(j + 1);
+                    self.code[j + 1] = Inst.Jump(j + 2);
+                },
+                _ => {}
+            }
+        }
+        if not extra.IsEmpty() {
+            edit self.Advance(extra);
+            edit self.Tidy(p);
+        }
+    }
+    // ¿Se monta en `i` y de ahí se va derecho a `j`, sin tocar entre medias ni las partes ni `to`? Las partes no pueden ser el propio texto.
+    fn Leads(self: view, i: view I64, j: view I64, to: view Place, roots: view List<I64>) -> Bool {
+        var parts: List<Place> = [];
+        match self.code[i] {
+            Inst.Concat(_, all) => {
+                parts = all;
+            },
+            _ => {
+                return false;
+            }
+        }
+        for q in parts {
+            let both = self.locals[q.Base].IsRef and self.locals[to.Base].IsRef;
+            let apart = q.Base != to.Base and (both and q.Base < self.params and to.Base < self.params or roots[q.Base] >= 0 and roots[to.Base] >= 0 and roots[q.Base] != roots[to.Base] and (roots[q.Base] >= self.params or roots[to.Base] >= self.params or not both));
+            if not apart {
+                return false;
+            }
+        }
+        var at = i + 1;
+        for _ in 0..<64 {
+            if at == j {
+                return true;
+            }
+            if at >= self.code.Len() {
+                return false;
+            }
+            match self.code[at] {
+                Inst.Jump(t) => {
+                    at = t;
+                },
+                // Soltar lo que se ha usado para montarlo.
+                Inst.Drop(q) => {
+                    if q.Base == to.Base or self.locals[q.Base].IsRef {
+                        return false;
+                    }
+                    at += 1;
+                },
+                _ => {
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
     // Un número que se vuelve a escribir en el mismo trozo es otro desde ahí: lo de antes, con su propio nombre, puede ir en otro registro.
     fn Webs(self: edit, p: view Program) {
         edit self.Look(p);
