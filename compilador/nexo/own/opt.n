@@ -223,6 +223,8 @@ struct Work {
     splice: Renumber;
     // De las funciones a las que llama, cuáles de sus parámetros solo se miran.
     asks: List<reads.Ask>;
+    // Lo que se llevan las closures y lo que se queda a medias: lo pueden cambiar desde donde las llamen.
+    lent: List<Arg>;
 }
 
 struct Block {
@@ -234,7 +236,7 @@ struct Block {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), []);
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), [], []);
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -2006,11 +2008,37 @@ extend Work {
             }
         }
         let roots = self.Roots();
-        let from = self.Alones();
+        var from = self.Alones();
+        let within = self.Within(edit from);
+        self.lent = [];
+        for i in 0..<self.code.Len() {
+            match self.code[i] {
+                Inst.MakeClosure(_, args) or Inst.MakeGen(_, args) or Inst.MakeFuture(_, _, args, _) => {
+                    if self.live[i] {
+                        edit self.lent.Append(args);
+                    }
+                },
+                _ => {}
+            }
+        }
         var known: List<Option<Facts>> = core.FillList(None, self.blocks.Len());
         for b in 0..<self.blocks.Len() {
             // Solo si va antes: así ya se sabe.
             var facts = if from[b] >= 0 and from[b] < b then (known[from[b]]).Or(Facts([], [])) else Facts([], []);
+            // A la entrada de un bucle, lo que ninguna de sus vueltas cambia.
+            match within[b] {
+                Some(l) => {
+                    for i in l.head..=l.end {
+                        if facts.had.IsEmpty() and facts.checked.IsEmpty() {
+                            break;
+                        }
+                        if self.live[i] {
+                            edit self.Forget(edit facts, self.code[i], roots, p);
+                        }
+                    }
+                },
+                None => {}
+            }
             for i in self.blocks[b].from..=self.blocks[b].to {
                 let x = edit self.Loose(self.code[i], facts, p, edit did);
                 self.code[i] = x;
@@ -2137,6 +2165,29 @@ extend Work {
         return from;
     }
 
+    // De los trozos con los que empieza un bucle: el bucle, y en `from`, desde cuál se entra en él, si es uno solo.
+    fn Within(self: view, from: edit List<I64>) -> List<Option<Loop>> {
+        var within: List<Option<Loop>> = core.FillList(None, self.blocks.Len());
+        for l in self.Loops() {
+            let b = self.of[l.head];
+            if from[b] >= 0 or not self.Clean(l) {
+                continue;
+            }
+            var before = -1;
+            for k in 0..<self.blocks.Len() {
+                let last = self.blocks[k].to;
+                if self.live[last] and (last < l.head or last > l.end) and (hot.Nexts(self.code[last], last)).Contains(l.head) {
+                    before = if before == -1 then k else -2;
+                }
+            }
+            if before >= 0 and before < b {
+                from[b] = before;
+                within[b] = Some(l);
+            }
+        }
+        return within;
+    }
+
     // De quién sale cada local que señala a otro: dos que salen de sitios distintos no se tocan. -1, no se sabe.
     fn Roots(self: view) -> List<I64> {
         var out: List<I64> = [];
@@ -2169,6 +2220,17 @@ extend Work {
         return out;
     }
 
+    // ¿Pregunta `had` por dónde está una lista o cuántos tiene, y `x` no lo cambia? Cambiar un elemento, no.
+    fn Rests(self: view, had: view Inst, x: view Inst, roots: view List<I64>) -> Bool {
+        return match had {
+            Inst.Len(_, v) or Inst.Peek(_, v) => {
+                value: Fields(v) and not Grows(x, v, roots, self.asks) and not Lends(self.lent, v, roots);
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
     // Quita de lo sabido lo que `x` puede cambiar.
     fn Forget(self: view, facts: edit Facts, x: view Inst, roots: view List<I64>, p: view Program) {
         let d = x.Dst();
@@ -2197,7 +2259,7 @@ extend Work {
                 var k = 0;
                 while k < facts.had.Len() {
                     let other = Memory(facts.had[k].x);
-                    if other >= 0 and (r < 0 or roots[other] < 0 or roots[other] == r) {
+                    if other >= 0 and (r < 0 or roots[other] < 0 or roots[other] == r) and not self.Rests(facts.had[k].x, x, roots) {
                         Drop(edit facts.had.RemoveAt(k));
                     } else {
                         k += 1;
@@ -2217,7 +2279,7 @@ extend Work {
             Touch.All => {
                 var k = 0;
                 while k < facts.had.Len() {
-                    if Memory(facts.had[k].x) >= 0 {
+                    if Memory(facts.had[k].x) >= 0 and not self.Rests(facts.had[k].x, x, roots) {
                         Drop(edit facts.had.RemoveAt(k));
                     } else {
                         k += 1;
@@ -3520,24 +3582,7 @@ extend Work {
         // Quién vale otro más un número, en el trozo que se recorre. A uno al que solo se llega desde otro de antes le vale lo de ese.
         var from = self.Alones();
         // A la entrada de un bucle le vale además lo que no cambia dentro.
-        var within: List<Option<Loop>> = core.FillList(None, self.blocks.Len());
-        for l in self.Loops() {
-            let b = self.of[l.head];
-            if from[b] >= 0 or not self.Clean(l) {
-                continue;
-            }
-            var before = -1;
-            for k in 0..<self.blocks.Len() {
-                let last = self.blocks[k].to;
-                if self.live[last] and (last < l.head or last > l.end) and (hot.Nexts(self.code[last], last)).Contains(l.head) {
-                    before = if before == -1 then k else -2;
-                }
-            }
-            if before >= 0 and before < b {
-                from[b] = before;
-                within[b] = Some(l);
-            }
-        }
+        let within = self.Within(edit from);
         var ends: List<List<Sum>> = core.FillList([], self.blocks.Len());
         var sums: List<Sum> = [];
         var any = false;
