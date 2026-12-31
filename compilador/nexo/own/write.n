@@ -3492,7 +3492,8 @@ extend Gen {
         }
         return match p.Funcs[f].Code[next] {
             Inst.Bin(to, op, a, b, of) => {
-                if of != t {
+                // Una cuenta con otros se mete a veces entre medias: esa no lo quiere.
+                if of != t or a != Opnd.Local(d) and b != Opnd.Local(d) {
                     return false;
                 }
                 if not IsInt(p, t) {

@@ -1,0 +1,76 @@
+// Lo que se lee de la memoria para la segunda cuenta no se mezcla con la primera.
+enum Rm {
+    Reg(I64),
+    At(I64)
+}
+
+struct P {
+    x: F64;
+    n: I64;
+}
+
+fn Code(reg: view I64, r: view Rm) -> I64 {
+    if reg > 100 {
+        return Code(reg - 100, r);
+    }
+    let g = reg % 8 * 8;
+    return match r {
+        Rm.Reg(n) => {
+            value: 192 + g + n % 8;
+        },
+        Rm.At(n) => {
+            value: g - n;
+        }
+    };
+}
+
+fn Real(a: view F64, b: view F64, p: view P) -> F64 {
+    if a > 100.0 {
+        return Real(a - 100.0, b, p);
+    }
+    let c = a * b;
+    let x = p.x;
+    let d = c + a;
+    return d - x * b;
+}
+
+fn Whole(a: view I64, b: view I64, p: view P) -> I64 {
+    if a > 100 {
+        return Whole(a - 100, b, p);
+    }
+    let n = p.n;
+    let c = (a + b) * 3;
+    return c - n % 5;
+}
+
+fn Put(out: edit List<I64>, reg: view I64, r: view Rm) {
+    if reg > 100 {
+        Put(edit out, reg - 100, r);
+        return;
+    }
+    let g = reg % 8 * 8;
+    match r {
+        Rm.Reg(n) => {
+            edit out.Push(192 + g + n % 8);
+        },
+        Rm.At(n) => {
+            edit out.Push(g - n);
+            edit out.Push(g + 4);
+        }
+    }
+}
+
+fn Main() {
+    var all: List<I64> = [];
+    for i in 0..<10 {
+        Put(edit all, i, Rm.Reg(i + 5));
+        Put(edit all, i + 101, Rm.At(i));
+    }
+    for i in 0..<10 {
+        edit all.Push(Code(i, Rm.Reg(i + 5)));
+        edit all.Push(Code(i, Rm.At(i)));
+        edit all.Push(Whole(i, 2, P(0.5, i * 7)));
+    }
+    Print("{all}");
+    Print("{Real(1.5, 2.0, P(4.0, 3))} {Real(-1.5, 2.25, P(0.125, 3))}");
+}
