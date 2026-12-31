@@ -4026,6 +4026,19 @@ extend Gen {
             edit self.a.Test(8, y, y);
             let zero = edit self.Fails("división por cero");
             edit self.a.JumpIf(asm.Same, zero);
+            // Casi siempre caben los dos en 32 bits, y así se divide en la mitad de tiempo. Ahí tampoco hay negativos.
+            if size == 8 and not self.a.Arm {
+                let long = edit self.a.Label();
+                edit self.a.Move(third, x);
+                edit self.a.Alu(asm.Or, 8, third, Rm.Reg(y));
+                edit self.a.Shift(5, 8, third, 32);
+                edit self.a.JumpIf(asm.NotSame, long);
+                edit self.a.Move(accumulator, x);
+                edit self.a.Set0(third);
+                edit self.a.One(6, 4, Rm.Reg(y));
+                edit self.a.Jump(done);
+                edit self.a.Here(long);
+            }
         }
         if signed and (known.IsNone() or k == -1) {
             let go = edit self.a.Label();
