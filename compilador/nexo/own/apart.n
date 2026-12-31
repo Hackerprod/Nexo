@@ -1,0 +1,641 @@
+// Un ejecutable que se puede cambiar en marcha se mira a sí mismo en las funciones que leen, escriben o esperan, y las tablas de un cambio dicen dónde está
+// cada uno de sus locales en cada uno de esos sitios. Esas funciones no se tocan. Pero sus bucles que solo calculan sí: cada uno pasa a una función aparte,
+// que recibe dónde está lo que comparte con la de antes. Dentro no se mira nada, así que se optimiza como cualquier otra.
+use package.cgen.flow;
+use package.hot;
+use package.ir;
+use package.ir.{Arg, At, Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, Proj, TyDef, Use, Value};
+use package.own.hot.{Guide, Hooks};
+use package.own.opt;
+use package.vm.inline;
+use std.core;
+
+// De `Head` a `End`, seguidas. Se entra solo por la primera.
+struct Stretch {
+    head: I64;
+    end: I64;
+}
+
+// Lo que se comparte con la de fuera: el local, y si dentro se trabaja con una copia.
+struct Share {
+    local: I64;
+    copied: Bool;
+}
+
+// Las que no se tocan: tienen que quedarse como las conocen las tablas.
+pub fn Held(p: view Program, guide: view Guide) -> List<Bool> with no_io {
+    var out = core.FillList(false, p.Funcs.Len());
+    for f in 0..<guide.Hooks.Len() {
+        out[f] = IsHeld(guide.Hooks[f]);
+    }
+    return out;
+}
+
+pub fn IsHeld(h: view Hooks) -> Bool with no_io {
+    return h.Slot >= 0 or h.Enters or h.Copied or not h.Heads.IsEmpty() or not h.Calls.IsEmpty() or not h.Does.IsEmpty() or not h.Stops.IsEmpty() or not h.Into.IsEmpty() or h.Result >= 0;
+}
+
+// Saca los bucles que solo calculan de las que no se tocan, y pone al día dónde queda cada cosa.
+pub fn Outlined(p: edit Program, guide: edit Guide) with no_io {
+    let bits = BoolOf(p);
+    let int = IntOf(p);
+    if bits < 0 or int < 0 {
+        return;
+    }
+    for f in 0..<guide.Hooks.Len() {
+        if not IsHeld(guide.Hooks[f]) or p.Funcs[f].Code.IsEmpty() {
+            continue;
+        }
+        let g = p.Funcs[f];
+        var fixed = core.FillList(false, g.Code.Len() + 1);
+        for x in guide.Hooks[f].Heads.Keys() {
+            fixed[x] = true;
+        }
+        for x in guide.Hooks[f].Calls.Keys() {
+            fixed[x] = true;
+        }
+        for x in guide.Hooks[f].Does.Keys() {
+            fixed[x] = true;
+        }
+        for x in guide.Hooks[f].Stops.Keys() {
+            fixed[x] = true;
+        }
+        for x in guide.Hooks[f].Into.Values() {
+            fixed[x] = true;
+        }
+        var taken: List<Stretch> = [];
+        var shares: List<List<Share>> = [];
+        for s in Stretches(g, fixed) {
+            var free = true;
+            for t in taken {
+                free = free and (s.end < t.head or s.head > t.end);
+            }
+            if free {
+                match SharedBy(p, g, s) {
+                    Some(all) => {
+                        edit taken.Push(s);
+                        edit shares.Push(all);
+                    },
+                    None => {}
+                }
+            }
+        }
+        if taken.IsEmpty() {
+            continue;
+        }
+        let there = Cut(edit p, f, taken, shares, bits, int);
+        Moved(edit guide.Hooks[f], there);
+    }
+}
+
+fn BoolOf(p: view Program) -> I64 {
+    for t in 0..<p.Types.Len() {
+        if p.Types[t] == TyDef.Bool {
+            return t;
+        }
+    }
+    return -1;
+}
+
+fn IntOf(p: view Program) -> I64 {
+    for t in 0..<p.Types.Len() {
+        if p.Types[t] == TyDef.Int(ir.IntKind.I64) {
+            return t;
+        }
+    }
+    return -1;
+}
+
+// Los trozos que son un bucle sin nada que mirar, los más largos primero.
+fn Stretches(g: view Func, fixed: view List<Bool>) -> List<Stretch> {
+    let live = flow.Live(g.Code);
+    let n = g.Code.Len();
+    var ends = core.FillList(-1, n);
+    for i in 0..<n {
+        if not live[i] {
+            continue;
+        }
+        for t in hot.Nexts(g.Code[i], i) {
+            if t <= i and i > ends[t] {
+                ends[t] = i;
+            }
+        }
+    }
+    var out: List<Stretch> = [];
+    for h in 0..<n {
+        if ends[h] < 0 {
+            continue;
+        }
+        let e = ends[h];
+        var good = true;
+        for i in h..=e {
+            good = good and not fixed[i] and not Odd(g.Code[i]);
+        }
+        for i in 0..<n {
+            if good and live[i] and (i < h or i > e) {
+                for t in hot.Nexts(g.Code[i], i) {
+                    good = good and not (t > h and t <= e);
+                }
+            }
+        }
+        if not good {
+            continue;
+        }
+        // En orden, de más larga a más corta.
+        var at = out.Len();
+        edit out.Push(Stretch(h, e));
+        while at > 0 and out[at - 1].end - out[at - 1].head < e - h {
+            out[at] = out[at - 1];
+            at -= 1;
+        }
+        out[at] = Stretch(h, e);
+    }
+    return out;
+}
+
+// Lo que no puede cambiar de función.
+fn Odd(x: view Inst) -> Bool {
+    return match x {
+        Inst.Yield(_) or Inst.Low(_, _, _, _) or Inst.Scatter(_, _) or Inst.Runs(_, _, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Keep(_, _) or Inst.Fetch(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// ¿Deja apuntado en `d` dónde está algo?
+fn Points(x: view Inst) -> Bool {
+    return match x {
+        Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Slice(_, _, _, _) or Inst.MakeClosure(_, _) or Inst.MakeGen(_, _) or Inst.MakeFuture(_, _, _, _) or Inst.Gather(_, _) or Inst.Wrap(_, _, _) or Inst.Scatter(_, _) or Inst.Low(_, _, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// De esas, las que solo apuntan mientras dura una vista.
+fn IsView(x: view Inst) -> Bool {
+    return match x {
+        Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Slice(_, _, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// Lo que un trozo tiene en común con el resto, o nada si no se puede sacar.
+fn SharedBy(p: view Program, g: view Func, s: view Stretch) -> Option<List<Share>> {
+    let n = g.Locals.Len();
+    var inside = core.FillList(false, n);
+    var outside = core.FillList(false, n);
+    var pointed = core.FillList(false, n);
+    // De quién sale cada vista: dos que salen de lo mismo pueden tocar lo mismo.
+    var from = core.FillList(-1, n);
+    var uses: List<Use> = [];
+    for i in 0..<g.Code.Len() {
+        let x = g.Code[i];
+        let within = i >= s.head and i <= s.end;
+        let last = match x {
+            Inst.Ret(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        x.Every(edit uses);
+        for u in uses {
+            let l = u.At.Base;
+            if within {
+                inside[l] = true;
+            }
+            // Lo que da la función se dice fuera.
+            if not within or last {
+                outside[l] = true;
+            }
+            if Points(x) and l != x.Dst() and not (within and IsView(x)) {
+                pointed[l] = true;
+            }
+        }
+        let d = x.Dst();
+        if d >= 0 {
+            if within {
+                inside[d] = true;
+            } else {
+                outside[d] = true;
+            }
+        }
+    }
+    for l in 0..<g.Params {
+        outside[l] = true;
+    }
+    if g.Result >= 0 {
+        outside[g.Result] = true;
+    }
+    var out: List<Share> = [];
+    for l in 0..<n {
+        if inside[l] and outside[l] {
+            let t = g.Locals[l].Type;
+            edit out.Push(Share(l, not g.Locals[l].IsRef and not pointed[l] and not p.NeedsDrop(t) and p.Layout(t).Size <= 64));
+        }
+    }
+    if out.Len() > 24 {
+        return None;
+    }
+    for i in s.head..=s.end {
+        let x = g.Code[i];
+        let d = x.Dst();
+        if d >= 0 and outside[d] and Points(x) {
+            return None;
+        }
+        // Una referencia que fuera sigue haciendo falta no puede cambiar dentro.
+        let writes = match x {
+            Inst.Store(_, _) => {
+                value: false;
+            },
+            _ => {
+                value: d >= 0 and g.Locals[d].IsRef and outside[d];
+            }
+        };
+        if writes {
+            return None;
+        }
+    }
+    // Las vistas de fuera, con aquello de lo que salen.
+    for _ in 0..<4 {
+        for i in 0..<g.Code.Len() {
+            let x = g.Code[i];
+            let d = x.Dst();
+            if d < 0 or i >= s.head and i <= s.end or not (g.Locals[d].IsRef or IsSlice(p, g.Locals[d].Type)) {
+                continue;
+            }
+            match x {
+                Inst.Ref(_, q) or Inst.Peek(_, q) or Inst.Slice(_, q, _, _) or Inst.Copy(_, q) => {
+                    let r = if from[q.Base] >= 0 then from[q.Base] else q.Base;
+                    from[d] = if from[d] == -1 or from[d] == r then r else -2;
+                },
+                Inst.Store(_, _) => {},
+                _ => {
+                    from[d] = -2;
+                }
+            }
+        }
+    }
+    for a in out {
+        for b in out {
+            if a.local < b.local {
+                let x = if from[a.local] == -1 then a.local else from[a.local];
+                let y = if from[b.local] == -1 then b.local else from[b.local];
+                let views = from[a.local] != -1 or from[b.local] != -1;
+                if views and (x == y or x < 0 and HasMemory(p, g, b.local) or y < 0 and HasMemory(p, g, a.local)) {
+                    return None;
+                }
+            }
+        }
+    }
+    return Some(out);
+}
+
+fn IsSlice(p: view Program, t: view I64) -> Bool {
+    return match p.Types[t] {
+        TyDef.Slice(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// ¿Es algo a lo que otro puede apuntar? Un número suelto que nadie señala, no.
+fn HasMemory(p: view Program, g: view Func, l: view I64) -> Bool {
+    if g.Locals[l].IsRef {
+        return true;
+    }
+    return match p.Types[g.Locals[l].Type] {
+        TyDef.Unit or TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 => {
+            value: false;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+fn Whole(n: view I64) -> Opnd {
+    return Opnd.Const(Value.Int(Num(false, U64(n))));
+}
+
+// Las salidas de un trozo: a qué instrucción va cada una, o la que acaba la función.
+fn Exits(g: view Func, s: view Stretch) -> List<I64> {
+    var out: List<I64> = [];
+    for i in s.head..=s.end {
+        let to = match g.Code[i] {
+            // Con un número negativo, la propia instrucción.
+            Inst.Ret(_) => {
+                value: [-i - 1];
+            },
+            _ => {
+                value: hot.Nexts(g.Code[i], i);
+            }
+        };
+        for t in to {
+            if (t < s.head or t > s.end) and not out.Contains(t) {
+                edit out.Push(t);
+            }
+        }
+    }
+    return out;
+}
+
+// La función con lo que hay en un trozo. Da por cuál de sus salidas ha salido.
+fn Body(p: view Program, g: view Func, s: view Stretch, all: view List<Share>, exits: view List<I64>, int: view I64) -> Func {
+    let n = g.Locals.Len();
+    var locals: List<Local> = [];
+    for a in all {
+        edit locals.Push(Local(g.Locals[a.local].Type, true, g.Locals[a.local].Name));
+    }
+    var names = core.FillList(-1, n);
+    var lent = core.FillList(-1, n);
+    for k in 0..<all.Len() {
+        let a = all[k];
+        if a.copied {
+            names[a.local] = locals.Len();
+            edit locals.Push(Local(g.Locals[a.local].Type, false, g.Locals[a.local].Name));
+        } else {
+            names[a.local] = k;
+            if not g.Locals[a.local].IsRef {
+                lent[a.local] = k;
+            }
+        }
+    }
+    var uses: List<Use> = [];
+    for i in s.head..=s.end {
+        g.Code[i].Every(edit uses);
+        var mine: List<I64> = [];
+        for u in uses {
+            edit mine.Push(u.At.Base);
+        }
+        if g.Code[i].Dst() >= 0 {
+            edit mine.Push(g.Code[i].Dst());
+        }
+        for l in mine {
+            if names[l] < 0 {
+                names[l] = locals.Len();
+                edit locals.Push(g.Locals[l]);
+            }
+        }
+    }
+    var code: List<Inst> = [];
+    var locs: List<Loc> = [];
+    let first = g.Locs[s.head];
+    for k in 0..<all.Len() {
+        if all[k].copied {
+            edit code.Push(Inst.Copy(names[all[k].local], At(k)));
+            edit locs.Push(first);
+        }
+    }
+    let none = core.FillList<Option<Place>>(None, n);
+    var there: List<I64> = [];
+    for i in s.head..=s.end {
+        edit there.Push(code.Len());
+        let x = g.Code[i];
+        let loc = g.Locs[i];
+        match x {
+            Inst.Ret(_) => {
+                // Se queda en la de antes: aquí solo se dice que toca.
+                edit code.Push(Inst.Jump(-i - 1));
+                edit locs.Push(loc);
+                continue;
+            },
+            _ => {}
+        }
+        // Lo que se nombra suelto y está en la de antes se saca primero.
+        var values = core.FillList<Option<Opnd>>(None, n);
+        for o in inline.Operands(x) {
+            match o {
+                Opnd.Local(l) => {
+                    if lent[l] >= 0 and values[l].IsNone() {
+                        let t = g.Locals[l].Type;
+                        edit locals.Push(Local(t, false, None));
+                        let v = locals.Len() - 1;
+                        edit code.Push(if p.NeedsDrop(t) then Inst.Take(v, At(lent[l])) else Inst.Copy(v, At(lent[l])));
+                        edit locs.Push(loc);
+                        values[l] = Some(Opnd.Local(v));
+                    }
+                },
+                _ => {}
+            }
+        }
+        var mine = names;
+        var places = none;
+        for l in 0..<n {
+            if lent[l] >= 0 {
+                places[l] = Some(At(lent[l]));
+            }
+        }
+        let d = match x {
+            Inst.Store(_, _) => {
+                value: -1;
+            },
+            _ => {
+                value: x.Dst();
+            }
+        };
+        let aside = d >= 0 and lent[d] >= 0;
+        if aside {
+            mine[d] = locals.Len();
+            edit locals.Push(Local(g.Locals[d].Type, false, None));
+        }
+        var r = hot.NewSplice(mine, places, values);
+        edit code.Push(edit r.Inst(x));
+        edit locs.Push(loc);
+        if aside {
+            edit code.Push(Inst.Store(At(lent[d]), Opnd.Local(mine[d])));
+            edit locs.Push(loc);
+        }
+    }
+    // Si la última no salta, sigue por donde iba.
+    let falls = hot.Nexts(g.Code[s.end], s.end);
+    if falls.Contains(s.end + 1) and not Jumps(g.Code[s.end]) {
+        edit code.Push(Inst.Jump(s.end + 1));
+        edit locs.Push(g.Locs[s.end]);
+    }
+    var ways: List<I64> = [];
+    let body = code.Len();
+    for k in 0..<exits.Len() {
+        edit ways.Push(code.Len());
+        for j in 0..<all.Len() {
+            if all[j].copied {
+                edit code.Push(Inst.Store(At(j), Opnd.Local(names[all[j].local])));
+                edit locs.Push(g.Locs[s.end]);
+            }
+        }
+        edit code.Push(Inst.Ret(Whole(k)));
+        edit locs.Push(g.Locs[s.end]);
+    }
+    for j in 0..<body {
+        let new = match code[j] {
+            Inst.Jump(t) => {
+                value: Inst.Jump(Goes(t, s, there, exits, ways));
+            },
+            Inst.Br(o, a, b) => {
+                value: Inst.Br(o, Goes(a, s, there, exits, ways), Goes(b, s, there, exits, ways));
+            },
+            _ => {
+                value: code[j];
+            }
+        };
+        code[j] = new;
+    }
+    return Func(g.Name, all.Len(), int, move locals, move code, move locs, -1, -1, -1);
+}
+
+fn Jumps(x: view Inst) -> Bool {
+    return match x {
+        Inst.Jump(_) or Inst.Br(_, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Goes(t: view I64, s: view Stretch, there: view List<I64>, exits: view List<I64>, ways: view List<I64>) -> I64 {
+    if t >= s.head and t <= s.end {
+        return there[t - s.head];
+    }
+    for k in 0..<exits.Len() {
+        if exits[k] == t {
+            return ways[k];
+        }
+    }
+    return Fail("un salto que no sale por ningún sitio");
+}
+
+// Cambia los trozos por llamadas. Da dónde queda ahora cada instrucción.
+fn Cut(p: edit Program, f: view I64, taken: view List<Stretch>, shares: view List<List<Share>>, bits: view I64, int: view I64) -> List<I64> {
+    let g = p.Funcs[f];
+    var code: List<Inst> = [];
+    var locs: List<Loc> = [];
+    var locals = g.Locals;
+    var there: List<I64> = [];
+    // Los que ya llevan su sitio de ahora, y no el de antes.
+    var tails: List<Inst> = [];
+    var i = 0;
+    while i < g.Code.Len() {
+        var k = -1;
+        for j in 0..<taken.Len() {
+            k = if taken[j].head == i then j else k;
+        }
+        if k < 0 {
+            edit there.Push(code.Len());
+            edit code.Push(g.Code[i]);
+            edit locs.Push(g.Locs[i]);
+            i += 1;
+            continue;
+        }
+        let s = taken[k];
+        let exits = Exits(g, s);
+        let new = p.Funcs.Len();
+        edit p.Funcs.Push(Body(p, g, s, shares[k], exits, int));
+        for _ in s.head..=s.end {
+            edit there.Push(code.Len());
+        }
+        var args: List<Arg> = [];
+        for a in shares[k] {
+            edit args.Push(Arg.Ref(At(a.local)));
+        }
+        let way = locals.Len();
+        edit locals.Push(Local(int, false, None));
+        edit code.Push(Inst.Call(way, new, args));
+        edit locs.Push(g.Locs[i]);
+        for e in 0..<exits.Len() {
+            let to = exits[e];
+            // El sitio de fuera se pone al final; el que acaba la función, en negativo.
+            if e < exits.Len() - 1 {
+                let is = locals.Len();
+                edit locals.Push(Local(bits, false, None));
+                edit code.Push(Inst.Bin(is, Bin.Eq, Opnd.Local(way), Whole(e), int));
+                edit code.Push(Inst.Br(Opnd.Local(is), if to >= 0 then to else -2 - tails.Len(), -1));
+                edit locs.Push(g.Locs[i]);
+                edit locs.Push(g.Locs[i]);
+            } else {
+                edit code.Push(Inst.Jump(if to >= 0 then to else -2 - tails.Len()));
+                edit locs.Push(g.Locs[i]);
+            }
+            if to < 0 {
+                edit tails.Push(g.Code[-to - 1]);
+            }
+        }
+        if exits.IsEmpty() {
+            // No sale nunca: la llamada no vuelve.
+            edit code.Push(Inst.Fault(Opnd.Const(Value.Str("un bucle sin salida ha acabado"))));
+            edit locs.Push(g.Locs[i]);
+        }
+        i = s.end + 1;
+    }
+    edit there.Push(code.Len());
+    let base = code.Len();
+    for t in tails {
+        edit code.Push(t);
+        edit locs.Push(g.Locs[g.Locs.Len() - 1]);
+    }
+    for j in 0..<base {
+        let new = match code[j] {
+            Inst.Jump(t) => {
+                value: Inst.Jump(Lands(t, j, there, base));
+            },
+            Inst.Br(o, a, b) => {
+                value: Inst.Br(o, Lands(a, j, there, base), Lands(b, j, there, base));
+            },
+            _ => {
+                value: code[j];
+            }
+        };
+        code[j] = new;
+    }
+    p.Funcs[f].Code = move code;
+    p.Funcs[f].Locs = move locs;
+    p.Funcs[f].Locals = move locals;
+    return there;
+}
+
+fn Lands(t: view I64, j: view I64, there: view List<I64>, base: view I64) -> I64 {
+    return if t >= 0 then there[t] else if t == -1 then j + 1 else base - t - 2;
+}
+
+fn Moved(h: edit Hooks, there: view List<I64>) {
+    h.Heads = Renamed(h.Heads, there);
+    h.Calls = Renamed(h.Calls, there);
+    h.Does = Renamed(h.Does, there);
+    h.Stops = Renamed(h.Stops, there);
+    var into: Map<I64, I64> = NewMap();
+    for x in h.Into.Entries() {
+        edit into.Set(x.Key, there[x.Value]);
+    }
+    h.Into = move into;
+}
+
+fn Renamed<T: Copy>(m: view Map<I64, T>, there: view List<I64>) -> Map<I64, T> {
+    var out: Map<I64, T> = NewMap();
+    for x in m.Entries() {
+        edit out.Set(there[x.Key], x.Value);
+    }
+    return out;
+}
+
+// Lo que calcula, optimizado, y lo que se mira, como estaba.
+pub fn Faster(p: move Program, guide: edit Guide) -> Program with no_io {
+    var q = move p;
+    Outlined(edit q, edit guide);
+    let held = Held(q, guide);
+    return opt.Better(move q, held);
+}

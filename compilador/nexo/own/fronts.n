@@ -10,11 +10,12 @@ const most: I64 = comptime 20;
 const near: I64 = comptime 10;
 
 // Las de `sole` se pegan enteras.
-pub fn Fronts(p: edit Program, sole: view List<Bool>) with no_io {
+// Las de `held` se quedan como están.
+pub fn Fronts(p: edit Program, sole: view List<Bool>, held: view List<Bool>) with no_io {
     let n = p.Funcs.Len();
     var to = core.FillList(-1, n);
     for g in 0..<n {
-        if sole[g] {
+        if sole[g] or held[g] {
             continue;
         }
         match Front(p, g) {
@@ -26,6 +27,9 @@ pub fn Fronts(p: edit Program, sole: view List<Bool>) with no_io {
         }
     }
     for f in 0..<n {
+        if held[f] {
+            continue;
+        }
         for i in 0..<p.Funcs[f].Code.Len() {
             let new = match p.Funcs[f].Code[i] {
                 Inst.Call(d, g, args) => {

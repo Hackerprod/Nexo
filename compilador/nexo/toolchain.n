@@ -393,7 +393,10 @@ fn OwnBuild(made: view package.own.write.Out, o: view Options) -> Result<(), Str
 // Lo que escribe el generador propio para un ejecutable que se puede cambiar en marcha.
 fn Changing(p: view Program, o: view Options) -> package.own.write.Out {
     var q = p;
-    let guide = package.own.hot.Prepared(edit q, cgen.hot.NewPlan(p), NewMap(), o.Hot);
+    var guide = package.own.hot.Prepared(edit q, cgen.hot.NewPlan(p), NewMap(), o.Hot);
+    if not o.Debug {
+        q = package.own.apart.Faster(move q, edit guide);
+    }
     return package.own.write.Write(q, o.Stack, [], Some(guide), raw.Host());
 }
 

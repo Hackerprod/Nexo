@@ -47,9 +47,10 @@ pub fn Inlined(p: move Program) -> Program with no_io {
 }
 
 // Para un ejecutable optimizado que no se puede cambiar en marcha.
-pub fn Wide(p: move Program, sole: view List<Bool>) -> Program with no_io {
+// Las de `held` ni se pegan ni se tocan.
+pub fn Wide(p: move Program, sole: view List<Bool>, held: view List<Bool>) -> Program with no_io {
     var p = move p;
-    Drop(Paste1(edit p, [], wide, true, sole));
+    Drop(Paste1(edit p, [], wide, true, sole, held));
     return move p;
 }
 
@@ -76,14 +77,14 @@ pub fn Sole(p: view Program) -> List<Bool> with no_io {
 
 // Lo mismo, sin pegar las de `sealed`, que alguien tiene que poder encontrar. Da dónde ha quedado cada instrucción de cada función.
 pub fn Pasted(p: edit Program, sealed: view List<Bool>) -> List<List<I64>> with no_io {
-    return Paste1(edit p, sealed, most, false, []);
+    return Paste1(edit p, sealed, most, false, [], []);
 }
 
-fn Paste1(p: edit Program, sealed: view List<Bool>, size: view I64, all: view Bool, sole: view List<Bool>) -> List<List<I64>> {
+fn Paste1(p: edit Program, sealed: view List<Bool>, size: view I64, all: view Bool, sole: view List<Bool>, held: view List<Bool>) -> List<List<I64>> {
     var made = Inliner(size, all, sole, [], [], []);
     for f in 0..<p.Funcs.Len() {
-        edit made.known.Push(Known(if f < sealed.Len() and sealed[f] then 2 else 0, [], [], [], false, -1));
-        edit made.done.Push(false);
+        edit made.known.Push(Known(if f < sealed.Len() and sealed[f] or f < held.Len() and held[f] then 2 else 0, [], [], [], false, -1));
+        edit made.done.Push(f < held.Len() and held[f]);
         var same: List<I64> = [];
         if not sealed.IsEmpty() {
             for i in 0..=p.Funcs[f].Code.Len() {

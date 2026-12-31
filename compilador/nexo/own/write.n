@@ -9,6 +9,7 @@ use package.glue;
 use package.hot;
 use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Lane, Local, Loc, LowOp, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.alloc;
+use package.own.apart;
 use package.own.cold as chill;
 use package.own.cold.{Jumps};
 use package.own.asm;
@@ -239,6 +240,8 @@ pub struct Gen {
     next: I64;
     // ¿Hay en esta función registros con varios números a la vez?
     broad: Bool;
+    // ¿No hay nada que mirar en esta función?
+    easy: Bool;
 }
 
 // Un trozo de la función que se escribe seguido: hasta `to`, sin él.
@@ -540,7 +543,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1, false);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1, false, true);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1653,6 +1656,8 @@ extend Gen {
         // Una función así de larga puede pasar de lo que alcanza un salto con condición.
         self.a.Far = p.Funcs[f].Code.Len() > 4000;
         self.hooks = if self.first == 0 and f < self.guide.Len() then self.guide[f] else NoHooks();
+        // Donde no se mira nada, se escribe como en un ejecutable que no se puede cambiar.
+        self.easy = self.guide.IsEmpty() or not apart.IsHeld(self.hooks) and self.first == 0;
         self.did = 0;
         self.frame = 0;
         self.out = 0;
@@ -1699,7 +1704,7 @@ extend Gen {
         edit self.Doors(p.Funcs[f].Code.Len());
         // Dónde empieza cada bucle.
         var heads = core.FillList(false, p.Funcs[f].Code.Len() + 1);
-        if self.guide.IsEmpty() and not self.framed {
+        if self.easy and not self.framed {
             for i in 0..<p.Funcs[f].Code.Len() {
                 for to in Jumps(p.Funcs[f].Code[i]) {
                     heads[to] = heads[to] or to <= i and live[i];
@@ -1709,7 +1714,7 @@ extend Gen {
         // Las preguntas que van por una tabla, y las que ya no hacen falta.
         var tables: List<I64> = core.FillList(-1, p.Funcs[f].Code.Len());
         var choices: List<table.Choice> = [];
-        if self.guide.IsEmpty() and not self.framed {
+        if self.easy and not self.framed {
             var edges: List<I64> = [];
             for s in self.spots {
                 edit edges.Push(s.from);
@@ -1724,7 +1729,7 @@ extend Gen {
             }
         }
         // Lo que solo hace un camino raro va aparte, detrás de lo demás.
-        let detours = if self.guide.IsEmpty() and not self.framed then chill.Detours(p.Funcs[f].Code, live) else core.FillList(-1, p.Funcs[f].Code.Len());
+        let detours = if self.easy and not self.framed then chill.Detours(p.Funcs[f].Code, live) else core.FillList(-1, p.Funcs[f].Code.Len());
         var parts = [Part(0, p.Funcs[f].Code.Len())];
         var part = 0;
         var past = 0;
@@ -1783,7 +1788,7 @@ extend Gen {
                     falls = true;
                     continue;
                 }
-                if self.guide.IsEmpty() and not self.framed {
+                if self.easy and not self.framed {
                     past = edit self.Chosen(p, f, live, i);
                     if past > i {
                         falls = true;
@@ -1795,7 +1800,7 @@ extend Gen {
                     edit parts.Push(Part(i + 1, detours[i]));
                     past = detours[i];
                 }
-                if self.guide.IsEmpty() {
+                if self.easy {
                     let over = i < self.asides.Len() and self.asides[i];
                     let held = if over then edit self.Across(p.Funcs[f].Code[i].Dst()) else [];
                     edit self.Inst(p, p.Funcs[f].Code[i]);
@@ -1927,7 +1932,7 @@ extend Gen {
                 continue;
             }
             calls[i] = self.Leaves(p, p.Funcs[f], code[i]);
-            if calls[i] == 1 and not self.guide.IsEmpty() {
+            if calls[i] == 1 and not self.easy {
                 calls[i] = 2;
             }
             code[i].Every(edit places);
@@ -1961,7 +1966,7 @@ extend Gen {
             edit wanted.Push(kinds[l] > 0);
         }
         self.needs = alloc.Needs(p.Funcs[f], live, wanted, calls, often, Rests(p, code, self.a.Arm));
-        let landed = if self.guide.IsEmpty() then edit self.Landed(p, p.Funcs[f], live, calls, often) else [];
+        let landed = if self.easy then edit self.Landed(p, p.Funcs[f], live, calls, often) else [];
         if not landed.IsEmpty() {
             // Uno más, que no es de la función: la dirección.
             edit kinds.Push(1);
@@ -1971,7 +1976,7 @@ extend Gen {
         for i in 0..<code.Len() {
             edit self.asides.Push(calls[i] == 1 and often[i] > 0);
         }
-        let rings = if self.guide.IsEmpty() then chill.Rings(code, live, often) else [];
+        let rings = if self.easy then chill.Rings(code, live, often) else [];
         self.broad = false;
         for l in 0..<n {
             self.broad = self.broad or kinds[l] == 2 and LanesOf(p, p.Funcs[f].Locals[l].Type) >= 0;
@@ -3476,7 +3481,7 @@ extend Gen {
         let f = self.f;
         let next = self.pc + 1;
         let loose = m.Base == accumulator or m.Base == second or m.Base == third or m.Index == accumulator or m.Index == second or m.Index == third;
-        if self.a.Arm or self.framed or not self.guide.IsEmpty() or loose or m.Symbol >= 0 or next >= p.Funcs[f].Code.Len() or self.targets[next] > 0 or self.reads[d] != 1 {
+        if self.a.Arm or self.framed or not self.easy or loose or m.Symbol >= 0 or next >= p.Funcs[f].Code.Len() or self.targets[next] > 0 or self.reads[d] != 1 {
             return false;
         }
         if next < self.turns.Len() and self.turns[next] {
@@ -5873,7 +5878,7 @@ extend Gen {
                 value: false;
             }
         };
-        if not fits or not self.guide.IsEmpty() or self.framed or self.reads[d] != 1 or self.pc + 1 >= p.Funcs[self.f].Code.Len() or self.targets[self.pc + 1] > 0 {
+        if not fits or not self.easy or self.framed or self.reads[d] != 1 or self.pc + 1 >= p.Funcs[self.f].Code.Len() or self.targets[self.pc + 1] > 0 {
             return false;
         }
         return match p.Funcs[self.f].Code[self.pc + 1] {

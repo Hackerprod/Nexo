@@ -12,9 +12,17 @@ use package.vm.inline;
 use std.core;
 use std.math;
 
-pub fn Better(p: move Program) -> Program with no_io {
+// Las de `fixed` no se tocan: alguien sabe qué hay en cada sitio de ellas.
+pub fn Better(p: move Program, fixed: view List<Bool> = []) -> Program with no_io {
     var p = p;
+    var held = core.FillList(false, p.Funcs.Len());
+    for f in 0..<fixed.Len() {
+        held[f] = fixed[f];
+    }
     for f in 0..<p.Funcs.Len() {
+        if held[f] {
+            continue;
+        }
         let g = Lending(p, p.Funcs[f]);
         match g {
             Some(w) => {
@@ -25,9 +33,9 @@ pub fn Better(p: move Program) -> Program with no_io {
         }
     }
     let sole = inline.Sole(p);
-    fronts.Fronts(edit p, sole);
-    p = inline.Wide(move p, sole);
-    Unused(edit p);
+    fronts.Fronts(edit p, sole, held);
+    p = inline.Wide(move p, sole, held);
+    Unused(edit p, held);
     let bytes = BytesOf(edit p);
     let wide = WordsOf(edit p);
     let slices = SlicesOf(edit p);
@@ -35,7 +43,7 @@ pub fn Better(p: move Program) -> Program with no_io {
     let reals = quick.RealsOf(edit p);
     let looks = reads.Readers(p);
     for f in 0..<p.Funcs.Len() {
-        if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() {
+        if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() or f < held.Len() and held[f] {
             continue;
         }
         var w = NewWork(p.Funcs[f]);
@@ -1546,7 +1554,7 @@ fn RowType(p: view Program, t: view I64) -> I64 {
 }
 
 // Vacía las funciones a las que ya no llama nadie, porque están dentro de quien las llamaba.
-fn Unused(p: edit Program) {
+fn Unused(p: edit Program, held: view List<Bool>) {
     var used = core.FillList(false, p.Funcs.Len());
     var left = [p.Main, p.Report];
     for u in p.Upgrades {
@@ -1561,7 +1569,7 @@ fn Unused(p: edit Program) {
         }
     }
     for f in 0..<p.Funcs.Len() {
-        if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 {
+        if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or f < held.Len() and held[f] {
             edit left.Push(f);
         }
     }

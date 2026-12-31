@@ -207,7 +207,7 @@ extend Running {
     fn Make(self: view, next: view Next, file: view String) -> Result<Option<change.Part>, String> with unrestricted {
         match self.sites {
             Some(sites) => {
-                match self.session.NextOwn(next.Unit.Program.Value, next.Unit.Past, next.Plan, self.json, sites)? {
+                match self.session.NextOwn(next.Unit.Program.Value, next.Unit.Past, next.Plan, self.json, sites, not self.options.Debug)? {
                     Some(x) => {
                         if fs.WriteBytes(file, x.Bytes).IsErr() {
                             return Err("no se puede escribir en {self.dir}");
