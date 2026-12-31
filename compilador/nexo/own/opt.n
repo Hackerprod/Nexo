@@ -2188,7 +2188,8 @@ extend Work {
         return within;
     }
 
-    // De quién sale cada local que señala a otro: dos que salen de sitios distintos no se tocan. -1, no se sabe.
+    // De quién sale cada local que señala a otro: dos que salen de sitios distintos no se tocan. -1, no se sabe. Detrás, por cada uno, 1 si señala a los
+    // elementos de una lista, y no al sitio donde está la lista.
     fn Roots(self: view) -> List<I64> {
         var out: List<I64> = [];
         for l in 0..<self.locals.Len() {
@@ -2216,6 +2217,41 @@ extend Work {
                     }
                 }
             }
+        }
+        var inner = core.FillList(false, self.locals.Len());
+        for _ in 0..<3 {
+            var next = core.FillList(true, self.locals.Len());
+            for x in self.code {
+                let d = x.Dst();
+                if d < 0 {
+                    continue;
+                }
+                let deep = match x {
+                    Inst.Slice(_, _, _, _) or Inst.Peek(_, _) => {
+                        value: true;
+                    },
+                    Inst.Ref(_, q) => {
+                        value: inner[q.Base] or not Fields(q);
+                    },
+                    Inst.Store(q, Opnd.Local(s)) => {
+                        value: not self.locals[d].IsRef and inner[s];
+                    },
+                    // Con esto se escribe en lo que señala, no se cambia a qué.
+                    Inst.Store(_, _) => {
+                        value: self.locals[d].IsRef;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                next[d] = next[d] and deep;
+            }
+            for l in 0..<self.locals.Len() {
+                inner[l] = next[l] and l >= self.params and self.writes[l] > 0;
+            }
+        }
+        for l in 0..<self.locals.Len() {
+            edit out.Push(if inner[l] then 1 else 0);
         }
         return out;
     }
@@ -2666,7 +2702,8 @@ fn Reached(q: view Place, v: view Place, roots: view List<I64>) -> Bool {
         return false;
     }
     if q.Base != v.Base {
-        return true;
+        // Un elemento de una lista no es el sitio donde está esa lista ni ninguna otra de las que cuelgan de lo mismo sin pasar por un elemento.
+        return not (roots[roots.Len() / 2 + q.Base] == 1 and v.Base == r and Fields(v));
     }
     for k in 0..<q.Proj.Len() {
         if k >= v.Proj.Len() {
