@@ -70,6 +70,8 @@ pub fn Choices(p: view Program, f: view Func, live: view List<Bool>, targets: vi
         }
         var at = i;
         var many = 0;
+        // ¿Sobra la de antes? Si a ella se llega también desde otro sitio, la siguiente hace falta.
+        var gone = true;
         var c = Choice(i, -1, [], [], -1, -1, []);
         while true {
             match NodeAt(p, f, live, targets, reads, at) {
@@ -88,7 +90,8 @@ pub fn Choices(p: view Program, f: view Func, live: view List<Bool>, targets: vi
                         c.From[n.value] = at + 1;
                         many += 1;
                     }
-                    if at != i and targets[at] == 1 and (at == 0 or not live[at - 1] or c.Last == at - 1 or Ends(f.Code[at - 1])) {
+                    gone = at == i or gone and targets[at] == 1 and (at == 0 or not live[at - 1] or c.Last == at - 1 or Ends(f.Code[at - 1]));
+                    if gone and at != i {
                         edit c.Gone.Push(at);
                     }
                     c.Other = n.no;
