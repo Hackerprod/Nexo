@@ -46,7 +46,9 @@ fn Main() -> Result<(), I64> {
     var copia = "";
     for i in 0..<20000 {
         edit largo.Append("ñ");
-        if i == 9999 { copia = largo; }
+        if i == 9999 {
+            copia = largo;
+        }
     }
     edit copia.Append("fin");
     AssertEq(largo.ByteLen(), 40000);

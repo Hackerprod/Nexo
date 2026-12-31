@@ -1,2 +1,6 @@
 // expect: NX-E0201
-fn Main() { return; let r = MockOpen(1); let duplicate = r; }
+fn Main() {
+    return;
+    let r = MockOpen(1);
+    let duplicate = r;
+}

@@ -22,6 +22,7 @@ struct Resumen {
     cantidad: I64;
     total: I64;
 }
+
 extend Resumen {
     fn Agregar(self: edit, r: view Registro) {
         self.total += r.centimos;
@@ -63,13 +64,17 @@ fn Main() -> Result<(), I64> {
                 }
                 let lectura = Convertir(numero, texto)?;
                 match move lectura {
-                    Lectura.Vacia => { continue; },
+                    Lectura.Vacia => {
+                        continue;
+                    },
                     Lectura.Dato(move r) => {
                         Push(edit registros, move r);
                     }
                 }
             },
-            None => { break; }
+            None => {
+                break;
+            }
         }
     }
     var resumen = Resumen(0, 0);

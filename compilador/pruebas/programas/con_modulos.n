@@ -5,7 +5,13 @@ use partes.red.http as h;
 use package.partes.red;
 use extension partes.Contador;
 type Numeros = List<I64>;
-extend Contador { fn Doble(self: view) -> I64 { return self.Valor() * 2; } }
+
+extend Contador {
+    fn Doble(self: view) -> I64 {
+        return self.Valor() * 2;
+    }
+}
+
 fn Main() {
     var c = NuevoContador();
     edit c.Subir(partes.PASO);

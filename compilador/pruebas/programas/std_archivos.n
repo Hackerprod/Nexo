@@ -8,7 +8,9 @@ fn Main() -> Result<(), app.Error> {
     let base = "carpeta ñandú";
     if fs.Exists(base) {
         for nombre in fs.ListDir(base)? {
-            if not fs.IsDir("{base}/{nombre}") { fs.Delete("{base}/{nombre}")?; }
+            if not fs.IsDir("{base}/{nombre}") {
+                fs.Delete("{base}/{nombre}")?;
+            }
         }
     }
     fs.CreateDir("{base}/dentro/más")?;

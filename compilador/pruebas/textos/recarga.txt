@@ -667,3 +667,130 @@ fn Clear(all: edit List<String>) { while all.Len() > 1 { Drop(edit all.Pop()); }
 >>> di c
 >>> oye 1 2 de 4
 >>> fin
+=== bucles aparte
+>>> programa
+use std.console;
+struct P { x: I64; y: F64; }
+fn Base(n: view I64) -> I64 { return n % 7; }
+fn Weight(n: view I64) -> I64 { return Base(n) + 1; }
+fn Main() {
+    var all: List<P> = [];
+    var name = "r";
+    var round = 0;
+    while true {
+        // Un bucle que solo calcula, con funciones que se pegan dentro.
+        var sum = 0;
+        for i in 0..<1000 {
+            sum += Weight(i);
+            edit all.Push(P(i, 0.5));
+        }
+        var half = 0.0;
+        for p in all { half += p.y; }
+        // Y otro que lee solo de vez en cuando.
+        var k = 0;
+        while k < 600 {
+            k += 1;
+            sum += Weight(k);
+            if k % 300 == 0 {
+                match console.ReadLine() {
+                    Ok(Some(line)) => {
+                        name = line;
+                        Print("{name} {k} {sum} {half} {all.Len()}");
+                    }
+                    _ => { Print("fin {round}"); return; }
+                }
+            }
+        }
+        round += 1;
+        edit all.Clear();
+    }
+}
+>>> di a
+>>> oye a 300 5200 500.0 1000
+>>> di b
+>>> oye b 600 6397 500.0 1000
+>>> di c
+>>> oye c 300 5200 500.0 1000
+>>> cambia
+n % 7
+>>> por
+n % 2
+>>> aviso applied
+>>> sigue
+>>> di d
+>>> oye d 300 1950 500.0 1000
+>>> di e
+>>> oye e 600 2400 500.0 1000
+>>> cambia
+P(i, 0.5)
+>>> por
+P(i, 0.25)
+>>> cambia
+k % 300
+>>> por
+k % 200
+>>> aviso applied
+>>> sigue
+>>> sigue
+>>> sigue
+>>> sigue
+>>> fin
+>>> oye fin …
+=== bucles aparte y un tipo que cambia
+>>> programa
+use std.console;
+use std.reload;
+struct P { x: I64; y: F64; }
+fn Total(all: view List<P>) -> F64 {
+    var out = 0.0;
+    for p in all { out += p.y * 2.0; }
+    return out;
+}
+fn Main() {
+    var all: List<P> = [];
+    for i in 0..<100 { edit all.Push(P(i, 0.5)); }
+    var turns = 0;
+    while true {
+        var odd = 0;
+        for i in 0..<all.Len() {
+            if all[i].x % 2 == 1 { odd += 1; }
+        }
+        // Lee solo en una de cada cien vueltas, con la lista a medio recorrer.
+        for i in 0..<all.Len() {
+            all[i].x += 2;
+            if i == 50 {
+                match console.ReadLine() {
+                    Ok(Some(line)) => { Print("{line} {odd} {Total(all)} {all[50].x - all[51].x}"); }
+                    _ => { Print("fin"); return; }
+                }
+            }
+        }
+        turns += 1;
+    }
+}
+>>> di a
+>>> oye a 50 100.0 1
+>>> di b
+>>> oye b 50 100.0 1
+>>> cambia
+struct P { x: I64; y: F64; }
+>>> por
+struct NV1 { x: I64; y: F64; }
+struct P { tag: String; y: F64; x: I64; }
+impl reload.Upgrade<NV1> for P { fn Upgrade(old: view NV1) -> Result<P, String> with no_block, no_suspend, no_io { return Ok(P("p{old.x % 2}", old.y * 3.0, old.x)); } }
+>>> cambia
+P(i, 0.5)
+>>> por
+P("", 0.5, i)
+>>> cambia
+{all[50].x - all[51].x}
+>>> por
+{all[50].x - all[51].x} {all[50].tag}{all[51].tag}
+>>> aviso applied | "converted":100
+>>> sigue
+>>> di c
+>>> oye c 50 300.0 1 p0p1
+>>> di d
+>>> oye d 50 300.0 1 p0p1
+>>> fin
+>>> oye fin

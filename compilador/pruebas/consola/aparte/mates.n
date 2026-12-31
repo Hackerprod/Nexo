@@ -1,1 +1,2 @@
-@extern("cos") pub fn Coseno(x: view F64) -> F64 with unrestricted;
+@extern("cos")
+pub fn Coseno(x: view F64) -> F64 with unrestricted;

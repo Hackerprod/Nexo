@@ -1,8 +1,8 @@
 // Lo usa `pruebas/red.n`: pide a la dirección que recibe y muestra lo que llega.
-use std.app
-use std.cli
-use std.console
-use std.http
+use std.app;
+use std.cli;
+use std.console;
+use std.http;
 
 fn Muestra(titulo: view String, r: view Result<http.Response, app.Error>) {
     match r {
@@ -18,8 +18,17 @@ fn Muestra(titulo: view String, r: view Result<http.Response, app.Error>) {
 }
 
 fn Main() -> Result<(), app.Error> {
-    let base = match cli.Get(0) { Some(x) => { value: x; }, None => { value: ""; } };
-    if base == "" { return Ok(()); }
+    let base = match cli.Get(0) {
+        Some(x) => {
+            value: x;
+        },
+        None => {
+            value: "";
+        }
+    };
+    if base == "" {
+        return Ok(());
+    }
     for ruta in ["/largo", "/trozos", "/final", "/aviso", "/nada", "/perdido", "/salta", "/grande", "/cortado", "/roto", "/binario", "/lento", "/dos"] {
         // Solo una tiene que agotar el tiempo. A las demás se les da de sobra: con el equipo ocupado, una respuesta puede tardar.
         Muestra(ruta, http.Get("{base}{ruta}", timeoutMs: if ruta == "/lento" then 700 else 20000, maxBodyBytes: 200000));

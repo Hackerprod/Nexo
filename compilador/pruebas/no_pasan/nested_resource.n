@@ -1,2 +1,4 @@
 // expect: NX-E0006/resource_array
-fn Main() { let invalid = [MockOpen(1)]; }
+fn Main() {
+    let invalid = [MockOpen(1)];
+}

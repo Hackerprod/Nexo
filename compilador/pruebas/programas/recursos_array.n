@@ -2,7 +2,12 @@
 fn Main() {
     var a = [MockOpen(1), MockOpen(2), MockOpen(3)];
     Inspect(a[1]);
-    match move Pop(edit a) { Some(move r) => { Inspect(r); }, None => {} }
+    match move Pop(edit a) {
+        Some(move r) => {
+            Inspect(r);
+        },
+        None => {}
+    }
     a[0] = MockOpen(4);
     let b = move a;
     Print(Len(b));

@@ -1,11 +1,11 @@
 // Los dos lados de una conexión cifrada, sin `async`. Uso: red_cifrado.n servir CERTIFICADOS | red_cifrado.n pedir PUERTO ARCHIVO CERTIFICADOS
 // ARCHIVO: donde se escribirá el segundo puerto.
-use std.cli
-use std.fs
-use std.http
-use std.net
-use std.task
-use std.tls
+use std.cli;
+use std.fs;
+use std.http;
+use std.net;
+use std.task;
+use std.tls;
 
 fn Servir(donde: view String) -> Result<(), I64> {
     var puerto = net.Listen("127.0.0.1:0")?;
@@ -28,6 +28,7 @@ fn Servir(donde: view String) -> Result<(), I64> {
         return Ok(http.Response.Text(200, "{req.Method.Name()} {req.Path} {req.Body}"));
     });
 }
+
 fn Pedir(puerto: view String, archivo: view String, donde: view String) -> Result<(), I64> {
     let trust = tls.Trust.Only(fs.ReadText("{donde}/autoridad.pem")?)?;
     for nombre in ["localhost", "127.0.0.1"] {
@@ -37,15 +38,29 @@ fn Pedir(puerto: view String, archivo: view String, donde: view String) -> Resul
         edit c.Write(" por {nombre}\n")?;
         Print((edit c.ReadLine()?).Or("nada"));
         var n = 0;
-        while true { match edit c.Read()? { Some(b) => { n += Len(b); }, None => { break; } } }
+        while true {
+            match edit c.Read()? {
+                Some(b) => {
+                    n += Len(b);
+                },
+                None => {
+                    break;
+                }
+            }
+        }
         Print("{n} bytes y el final");
     }
-    while not fs.Exists(archivo) or fs.Size(archivo)? == 0 { task.Run(task.Sleep(10)); }
+    while not fs.Exists(archivo) or fs.Size(archivo)? == 0 {
+        task.Run(task.Sleep(10));
+    }
     Print(http.Post("https://localhost:{fs.ReadText(archivo)?}/x", "cuerpo", trust: trust)?.Body);
     return Ok(());
 }
+
 fn Main() -> Result<(), I64> {
     let a = cli.Args();
-    if a[0] == "servir" { return Servir(a[1]); }
+    if a[0] == "servir" {
+        return Servir(a[1]);
+    }
     return Pedir(a[1], a[2], a[3]);
 }

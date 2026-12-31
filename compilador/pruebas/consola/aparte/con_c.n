@@ -1,1 +1,2 @@
-@link("m") unsafe mod mates;
+@link("m")
+unsafe mod mates;

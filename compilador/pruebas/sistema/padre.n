@@ -12,7 +12,17 @@ fn Kid(path: view fs.Path, args: view List<String>) -> process.Command {
     edit c.NoInput();
     return c;
 }
-fn Code(r: move Result<I64, I64>) -> I64 { return match r { Ok(n) => { value: n; }, Err(e) => { value: e; } }; }
+
+fn Code(r: move Result<I64, I64>) -> I64 {
+    return match r {
+        Ok(n) => {
+            value: n;
+        },
+        Err(e) => {
+            value: e;
+        }
+    };
+}
 
 fn Main() -> Result<(), I64> {
     let paths = cli.Paths()?;
@@ -23,7 +33,9 @@ fn Main() -> Result<(), I64> {
     let hard = ["dice", "", " ", "a b", "\"", "a\"b c", "\\", "\\\\", "a\\", "a b\\", "\\\"", "a\\\\\"b", "ñ 🙂", "%PATH%", "$HOME", "*", "a\tb", "'x'"];
     let said = Kid(kid, hard).Output()?;
     var want = "";
-    for a in hard { edit want.Append("<{a}>\n"); }
+    for a in hard {
+        edit want.Append("<{a}>\n");
+    }
     Print("argumentos {said.Out.ToText()? == want} {said.Code} {said.Err.Len()}");
 
     var c = Kid(kid, ["entorno", "NEXO_UNA", "NEXO_OTRA", "NEXO_VACIA", "NEXO_NO"]);
@@ -47,10 +59,18 @@ fn Main() -> Result<(), I64> {
     var errors = 0;
     while true {
         match edit live.Read(-1)? {
-            process.Said.Out(b) => { out += b.Len(); },
-            process.Said.Err(b) => { errors += b.Len(); },
-            process.Said.Quiet => { Print("sin esperar no puede pasar el tiempo"); },
-            process.Said.End => { break; }
+            process.Said.Out(b) => {
+                out += b.Len();
+            },
+            process.Said.Err(b) => {
+                errors += b.Len();
+            },
+            process.Said.Quiet => {
+                Print("sin esperar no puede pasar el tiempo");
+            },
+            process.Said.End => {
+                break;
+            }
         }
     }
     Print("poco a poco {out} {errors} {edit live.Wait()?}");
@@ -82,8 +102,12 @@ fn Main() -> Result<(), I64> {
         var heard: Bytes = [];
         while heard.IsEmpty() or heard[heard.Len() - 1] != 10 {
             match edit talk.Read(-1)? {
-                process.Said.Out(b) => { edit heard.Append(b); },
-                _ => { break; }
+                process.Said.Out(b) => {
+                    edit heard.Append(b);
+                },
+                _ => {
+                    break;
+                }
             }
         }
         Print("contesta {heard.ToText()?.Trim()}");
@@ -104,9 +128,13 @@ fn Main() -> Result<(), I64> {
 
     // Varios a la vez.
     var all: List<process.Process> = [];
-    for i in 0..<8 { edit all.Push(Kid(kid, ["acaba", "x".Repeat(i)]).Start()?); }
+    for i in 0..<8 {
+        edit all.Push(Kid(kid, ["acaba", "x".Repeat(i)]).Start()?);
+    }
     var codes: List<I64> = [];
-    for edit x in all { edit codes.Push(edit x.Wait()?); }
+    for edit x in all {
+        edit codes.Push(edit x.Wait()?);
+    }
     Print("a la vez {codes}");
 
     Print("no existe {Code(process.New("nexo-no-existe").Run())}");
