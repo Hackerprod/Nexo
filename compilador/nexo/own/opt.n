@@ -1962,6 +1962,13 @@ struct Checked {
 struct Facts {
     had: List<Had>;
     checked: List<Checked>;
+    // Las preguntas por las que se ha pasado, con lo que salió.
+    said: List<Said>;
+}
+
+struct Said {
+    at: I64;
+    yes: Bool;
 }
 
 extend Work {
@@ -1978,6 +1985,20 @@ extend Work {
         };
     }
 
+    // ¿Es `l` el número `m` menos algo, y `m` no es negativo?
+    fn Under(self: view, p: view Program, l: view I64, m: view I64, made: view List<I64>) -> Bool {
+        if not self.plain[l] or not self.plain[m] or self.writes[l] != 1 or l < self.params or made[l] < 0 or self.writes[m] != (if m < self.params then 0 else 1) {
+            return false;
+        }
+        return match self.code[made[l]] {
+            Inst.Bin(_, op, a, Opnd.Const(Value.Int(n)), t) => {
+                value: a == Opnd.Local(m) and (op == Bin.WrapSub or op == Bin.Sub) and not n.Neg and n.Abs > 0 and n.Abs < 4611686018427387904 and p.Types[t] == TyDef.Int(ir.IntKind.I64) and (self.Span(p, m, made[m], 4)).low >= 0;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
     // Una vista que es otra: la misma, o de la primera a la última. -1 si no lo es.
     fn Mate(self: view, p: view Program, x: view Inst) -> I64 {
         let d = x.Dst();
@@ -2024,7 +2045,7 @@ extend Work {
         var known: List<Option<Facts>> = core.FillList(None, self.blocks.Len());
         for b in 0..<self.blocks.Len() {
             // Solo si va antes: así ya se sabe.
-            var facts = if from[b] >= 0 and from[b] < b then (known[from[b]]).Or(Facts([], [])) else Facts([], []);
+            var facts = if from[b] >= 0 and from[b] < b then (known[from[b]]).Or(Facts([], [], [])) else Facts([], [], []);
             // A la entrada de un bucle, lo que ninguna de sus vueltas cambia.
             match within[b] {
                 Some(l) => {
@@ -2039,8 +2060,32 @@ extend Work {
                 },
                 None => {}
             }
+            // Si se viene de una pregunta, ya se sabe qué salió.
+            if from[b] >= 0 and from[b] < b {
+                match self.code[self.blocks[from[b]].to] {
+                    Inst.Br(Opnd.Local(c), yes, no) => {
+                        let here = self.blocks[b].from;
+                        if self.plain[c] and yes != no and within[b].IsNone() {
+                            edit facts.said.Push(Said(c, yes == here));
+                        }
+                    },
+                    _ => {}
+                }
+            }
             for i in self.blocks[b].from..=self.blocks[b].to {
-                let x = edit self.Loose(self.code[i], facts, p, edit did);
+                var x = edit self.Loose(self.code[i], facts, p, edit did);
+                match x {
+                    Inst.Br(Opnd.Local(c), yes, no) => {
+                        for s in facts.said {
+                            if s.at == c {
+                                self.code[i] = Inst.Jump(if s.yes then yes else no);
+                                did = true;
+                            }
+                        }
+                        x = self.code[i];
+                    },
+                    _ => {}
+                }
                 self.code[i] = x;
                 let whole = self.Mate(p, x);
                 if whole >= 0 {
@@ -2272,6 +2317,14 @@ extend Work {
         let d = x.Dst();
         if d >= 0 {
             var k = 0;
+            while k < facts.said.Len() {
+                if facts.said[k].at == d {
+                    Drop(edit facts.said.RemoveAt(k));
+                } else {
+                    k += 1;
+                }
+            }
+            k = 0;
             while k < facts.had.Len() {
                 if facts.had[k].at == d or Mentions(facts.had[k].x, d) > 0 {
                     Drop(edit facts.had.RemoveAt(k));
@@ -3771,7 +3824,7 @@ extend Work {
         for i in 0..<self.code.Len() {
             let said = match self.code[i] {
                 Inst.Bin(d, op, Opnd.Local(l), Opnd.Local(m), t) => {
-                    value: if l == m and self.live[i] and self.plain[l] and self.plain[d] and KindOf(p, t).IsSome() then Itself(op) else None;
+                    value: if l == m and self.live[i] and self.plain[l] and self.plain[d] and KindOf(p, t).IsSome() then Itself(op) else if self.live[i] and self.plain[d] and op == Bin.Lt and self.Under(p, l, m, made) then Some(true) else None;
                 },
                 Inst.Bin(d, op, Opnd.Local(l), Opnd.Const(Value.Int(n)), _) => {
                     value: if self.live[i] and self.plain[l] and self.plain[d] and self.writes[l] == 1 and n.Abs < 4611686018427387904 then Always(op, self.Span(p, l, made[l], 4), if n.Neg then -I64(n.Abs) else I64(n.Abs)) else None;
@@ -5527,7 +5580,7 @@ extend Work {
         edit self.Needs();
         let roots = self.Roots();
         var groups: List<Element> = [];
-        var facts = Facts([], []);
+        var facts = Facts([], [], []);
         var done: List<Element> = [];
         for i in 0..=self.code.Len() {
             if i == self.code.Len() or i > 0 and (self.targets[i] > 0 or Ends(self.code[i - 1])) {
