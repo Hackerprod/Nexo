@@ -127,7 +127,7 @@ static NX_COLD void nx_text_gone(nx_i64 at) {
 
 /* ---- Lo que piden los textos ---- */
 NX_INLINE nx_i64 nx_lay_new(nx_i64 n) { return NX_ADDR(nx_alloc((size_t)n)); }
-NX_INLINE nx_i64 nx_lay_grow(nx_i64 at, nx_i64 n) { return NX_ADDR(nx_realloc(NX_LAY(at, 0), (size_t)n)); }
+NX_INLINE nx_i64 nx_lay_grow(nx_i64 at, nx_i64 n) { NX_TEXT_GONE(at); /* quien sigue los textos: el que crece ya no es el de antes, aunque se quede en su sitio */ return NX_ADDR(nx_realloc(NX_LAY(at, 0), (size_t)n)); }
 NX_INLINE void nx_lay_free(nx_i64 at) { NX_TEXT_GONE(at); nx_free(NX_LAY(at, 0)); }
 NX_INLINE void nx_lay_share(nx_i64 at) { NX_HOLD(*(nx_i64*)(void*)NX_LAY(at, 0)); }
 NX_INLINE nx_bool nx_lay_unshare(nx_i64 at) { return NX_LEAVE(*(nx_i64*)(void*)NX_LAY(at, 0)); }

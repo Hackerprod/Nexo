@@ -1,0 +1,88 @@
+// Un texto crece en su sitio solo si nadie más lo tiene: quien se guardó una copia o un trozo sigue viendo lo suyo.
+//> a solas: 200000 ab
+//> con copia: 40 y 80, true
+//> con trozo: 30 y 84, true
+//> el trozo crece: 60 y 64, true
+//> por hilos: 8 de 8
+//> ajeno: true
+use std.task;
+
+fn Piece(k: view I64) -> String {
+    return "{"parte {k} de treinta bytes ----- ".Repeat(2)}".SliceBytes(0, 40).Or("");
+}
+
+// El que se cambia aquí lo tienen también los otros hilos.
+async fn Grown(shared: move String, k: move I64) -> Bool {
+    var s = shared;
+    let kept = shared;
+    for i in 0..<2000 {
+        edit s.Append("{k},{i};");
+        if i % 500 == 0 {
+            await task.Yield();
+        }
+    }
+    return s.StartsWith(kept) and s.EndsWith("{k},1999;") and kept == Piece(0);
+}
+
+async fn Many() -> I64 {
+    let shared = Piece(0);
+    region r(capacity: 0, executor: migrable) {
+        var all: List<TaskHandle<Bool>> = [];
+        for k in 0..<8 {
+            edit all.Push(r.Spawn(Grown(shared, k)));
+        }
+        var good = 0;
+        for done in await task.All(move all) {
+            match done {
+                TaskOutcome.Completed(ok) => {
+                    good += if ok then 1 else 0;
+                },
+                _ => {}
+            }
+        }
+        return good;
+    }
+}
+
+async fn Program() {
+    var alone = "ab".Repeat(20);
+    while alone.ByteLen() < 200000 {
+        edit alone.Append("ab".Repeat(20));
+    }
+    Print("a solas: {alone.ByteLen()} {alone.SliceBytes(199998, 200000).Or("")}");
+
+    var s = "abcd".Repeat(10);
+    let copy = s;
+    edit s.Append("efgh".Repeat(10));
+    Print("con copia: {copy.ByteLen()} y {s.ByteLen()}, {copy == "abcd".Repeat(10) and s.EndsWith("efgh")}");
+
+    var whole = "abcd".Repeat(11);
+    let part = whole.SliceBytes(0, 30).Or("");
+    edit whole.Append("efgh".Repeat(10));
+    Print("con trozo: {part.ByteLen()} y {whole.ByteLen()}, {part == "abcd".Repeat(8).SliceBytes(0, 30).Or("")}");
+
+    // Un trozo que no empieza donde el búfer, y del que ya no queda nadie más.
+    let long = "{"0123456789".Repeat(6)}wxyz";
+    var tail = long.SliceBytes(4, 64).Or("");
+    let from = long;
+    Drop(move long);
+    edit tail.Append("");
+    let before = tail.ByteLen();
+    Print("el trozo crece: {before} y {from.ByteLen()}, {tail.StartsWith("456789")}");
+    Drop(move from);
+    edit tail.Append("mas".Repeat(40));
+    if not tail.StartsWith("4567890123") or not tail.EndsWith("wxyz{"mas".Repeat(40)}") {
+        Fail("el trozo ha perdido algo");
+    }
+
+    Print("por hilos: {await Many()} de 8");
+
+    var text = "un literal del programa, que no es de nadie";
+    let same = text;
+    edit text.Append(" y crece hasta tener su propio sitio");
+    Print("ajeno: {same == "un literal del programa, que no es de nadie" and text.EndsWith("sitio")}");
+}
+
+fn Main() {
+    task.Run(Program());
+}

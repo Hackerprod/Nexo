@@ -235,6 +235,16 @@ pub fn Join(out: view I64, desk: view I64, many: view I64, parts: view I64) with
 // Pasa a tener su propio búfer, con sitio para `size`.
 fn Moved(s: view I64, size: view I64) -> I64 {
     let n = Length(s);
+    let had = GetI64(s, buffer);
+    if had > 0 and GetI64(s, start) == At(had, data) and raw.Read(had) == 1 {
+        // Nadie más lo mira: crece donde está, si se puede. De los grandes el sistema mueve las páginas y no copia nada.
+        let b = raw.Grow(had, if size < 0 or size > most - data then most else size + data);
+        PutI64(b, used, n);
+        PutI64(b, fits, size);
+        PutI64(s, start, At(b, data));
+        PutI64(s, buffer, b);
+        return b;
+    }
     let b = Buffer(size);
     raw.Copy(At(b, data), Data(s), n);
     PutI64(b, used, n);
