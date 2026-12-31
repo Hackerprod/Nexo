@@ -9,6 +9,7 @@ use package.hot;
 use package.ir.{At, Bin, Func, Inst, IntKind, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
 use package.own.lanes;
 use package.own.lanes.{Row, Weave};
+use package.own.opt;
 use std.core;
 use std.math;
 
@@ -90,7 +91,17 @@ fn Whole(n: view I64) -> Opnd {
 }
 
 // ¿Algún bucle suyo tiene copia? Entonces la función cambia.
-pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_io {
+// ¿Queda algo que comprobar en la vuelta? El rápido solo hace falta entonces.
+fn Asks(asks: view List<Bool>, c: view Counted) -> Bool {
+    for k in c.Head..=c.Latch {
+        if asks[k] {
+            return true;
+        }
+    }
+    return false;
+}
+
+pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view List<I64>, looks: view List<U64>) -> Bool with no_io {
     let code = p.Funcs[f].Code;
     let live = flow.Live(code);
     let n = code.Len();
@@ -129,6 +140,27 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
     if not any {
         return false;
     }
+    // Donde lo que ya se sabe contesta todas las comprobaciones, el de siempre es igual de rápido.
+    var clear = core.FillList(false, n);
+    let asks = opt.Asking(p, f, slices, looks);
+    any = false;
+    for k in 0..<n {
+        match counts[k] {
+            Some(c) => {
+                if not bare[k] and not Asks(asks, c) {
+                    clear[k] = true;
+                    if loops.PlanOf(p, p.Funcs[f], c, false).IsNone() {
+                        plans[k] = None;
+                    }
+                }
+                any = any or plans[k].IsSome();
+            },
+            None => {}
+        }
+    }
+    if not any {
+        return false;
+    }
     var w = Writer([], [], p.Funcs[f].Locals, core.FillList(-1, n + 1), p.Funcs[f].Locs[0], -1, -1, -1, [], Whole(0), Whole(0), Whole(0), -1);
     // A dónde van los que llegan a un bucle desde fuera.
     var doors: List<I64> = [];
@@ -158,7 +190,7 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts) -> Bool with no_
                             None => {}
                         }
                         // Sin nada que comprobar, el de siempre ya es el rápido.
-                        if not bare[k] {
+                        if not bare[k] and not clear[k] {
                             edit w.Copy(edit p, f, c, plan, doors, facts);
                         }
                     },

@@ -52,7 +52,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         p.Funcs[f].Code = w.code;
         p.Funcs[f].Locs = w.locs;
         p.Funcs[f].Locals = w.locals;
-        if quick.Quicken(edit p, f, edit w.Facts(p)) {
+        if quick.Quicken(edit p, f, edit w.Facts(p), slices, looks) {
             var again = NewWork(p.Funcs[f]);
             edit again.Tidy(p);
             p.Funcs[f].Code = again.code;
@@ -236,6 +236,54 @@ struct Block {
     to: I64;
     // Los locales sueltos que hacen falta al entrar, a 64 por palabra.
     needs: List<U64>;
+}
+
+// Dónde queda algo que comprobar después de aplicar todo lo que se sabe sin hacer dos copias de ningún bucle.
+pub fn Asking(p: view Program, f: view I64, slices: view List<I64>, looks: view List<U64>) -> List<Bool> with no_io {
+    var out = core.FillList(false, p.Funcs[f].Code.Len());
+    var w = NewWork(p.Funcs[f]);
+    // De dónde viene cada una, aunque se pongan otras por medio.
+    for i in 0..<w.locs.Len() {
+        w.locs[i] = Loc(U32(i), 0, 0);
+    }
+    w.asks = reads.AsksOf(looks, w.code);
+    let same = edit w.Views(p, slices);
+    let fair = edit w.Numbered(p);
+    edit w.Bounds(p, same, fair);
+    for i in 0..<w.code.Len() {
+        let hard = match w.code[i] {
+            Inst.Bin(_, op, _, _, t) => {
+                value: (op == Bin.Add or op == Bin.Sub or op == Bin.Mul or op == Bin.OverAdd or op == Bin.OverSub or op == Bin.OverMul) and IsWhole(p, t);
+            },
+            Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Push(_, _) or Inst.Raw(_, _, _, _) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if hard or Indexed(w.code[i]) {
+            out[I64(w.locs[i].File)] = true;
+        }
+    }
+    return out;
+}
+
+// ¿Mira si un índice cabe?
+fn Indexed(x: view Inst) -> Bool {
+    var uses: List<Use> = [];
+    x.Every(edit uses);
+    for u in uses {
+        for q in u.At.Proj {
+            match q {
+                Proj.Index(_) => {
+                    return true;
+                },
+                _ => {}
+            }
+        }
+    }
+    return false;
 }
 
 fn NewWork(f: view Func) -> Work {
