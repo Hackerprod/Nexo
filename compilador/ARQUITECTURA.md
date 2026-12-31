@@ -493,8 +493,9 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `p
 
 ## El generador propio
 
-En Linux, en Windows x86-64 y en macOS arm64, `nexo build` va por `own/`, optimizado o con `--debug` (`toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita). Lo
-demás, lo que lleva `--cc` o `--cpu` y los programas con librerías de C, van por `cgen`.
+En Linux, en Windows x86-64 y en macOS arm64, `nexo build --debug` va por `own/`. Lo optimizado, solo en Linux x86-64: en los demás va por `cgen` hasta que ahí
+también iguale a C (`medidas/velocidad.md`). `toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita y `NEXO_PROPIO=1` lo pone también donde no es lo normal, que es
+como lo prueban `contrato`, `comparar`, `fuzz` y `recarga` en todos. Lo que lleva `--cc` o `--cpu` y los programas con librerías de C van siempre por `cgen`.
 
 | Módulo | Qué hace |
 |---|---|
@@ -543,7 +544,9 @@ Lo optimizado pasa antes por `opt.Better`, que da IR como la que recibe. Los pas
   funciones de la biblioteca de C pasan por una del runtime (`nxo_…`), porque tienen el otro convenio. De qué DLL es cada función se lee de las del
   sistema (`toolchain.System`), y se guarda. Se puede probar desde Linux con Wine: `nexo interno otro windows PROGRAMA RUNTIMES SALIDA SYSTEM32`.
 - **En arm64 se escriben las mismas instrucciones**, y `arm.n` pasa cada una a las suyas: cada registro de los de x86-64 es siempre el mismo de los de allí,
-  y quedan otros de paso para lo que no cabe en una. Cambia lo que el convenio pide: el resultado de una función de C llega en `x0` y `x1`, el que va en
+  y quedan otros de paso para lo que no cabe en una. Tiene más para los locales (los números 16 en adelante solo existen ahí). Lo que allí va en una y aquí en dos,
+  `arm.n` lo junta al escribir: la copia de un registro y la cuenta que la cambia (`From`), comparar con cero y saltar, y los números largos, que se leen de detrás de la
+  función (`Finish`). Un marco grande tiene otro registro que lo mira desde abajo (`Asm.Low`). Cambia lo que el convenio pide: el resultado de una función de C llega en `x0` y `x1`, el que va en
   memoria se dice en `x8`, y un struct de más de 16 bytes se pasa por su dirección.
 - **En macOS el runtime va entero**, porque sus objetos no vienen partidos por funciones. Lo de cada hilo lo da una función del sistema que se encuentra
   por la propia variable, y el ejecutable va firmado: la huella de cada 4 KB, que es lo que mira el sistema antes de dejarlo correr.
