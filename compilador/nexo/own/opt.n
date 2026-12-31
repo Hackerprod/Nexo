@@ -2527,6 +2527,18 @@ extend Work {
             Inst.Store(q, o) => {
                 value: Inst.Store(Sure(q, facts, edit did), o);
             },
+            Inst.Tag(d, q) => {
+                value: Inst.Tag(d, Sure(q, facts, edit did));
+            },
+            Inst.Len(d, q) => {
+                value: Inst.Len(d, Sure(q, facts, edit did));
+            },
+            Inst.Ref(d, q) => {
+                value: Inst.Ref(d, Sure(q, facts, edit did));
+            },
+            Inst.Peek(d, q) => {
+                value: Inst.Peek(d, Sure(q, facts, edit did));
+            },
             _ => {
                 value: x;
             }
@@ -3240,7 +3252,7 @@ fn Scalar(x: view Inst, locals: view List<Local>, p: view Program) -> Bool {
 
 fn Checks(plain: view List<Bool>, x: view Inst, facts: edit Facts) {
     match x {
-        Inst.Copy(_, q) or Inst.Store(q, _) => {
+        Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Tag(_, q) or Inst.Len(_, q) or Inst.Ref(_, q) or Inst.Peek(_, q) => {
             var at = Place(q.Base, []);
             for k in q.Proj {
                 match k {
