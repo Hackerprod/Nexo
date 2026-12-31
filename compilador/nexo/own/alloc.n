@@ -424,14 +424,22 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
             edit soft.Push(soft[i] + (if calls[i] == 1 then often[i] else 0));
         }
     }
+    // Los que se quedan sin registro para siempre esperan aquí con los bucles donde les vendría bien, y entran cuando les toca: antes que otro que lo
+    // aproveche menos.
+    var waits: List<Wait> = [];
+    var taken: List<List<Stay>> = [];
+    if not rings.IsEmpty() {
+        taken = core.FillList([], n);
+    }
     for g in left {
         let x = groups[g];
+        Serve(edit waits, x.weight * 1024 / (x.need.Long() + 8), edit taken, kinds, free, kept, others, edit stays, edit out);
         if Place(x.all, x.need, x.weight, kinds, free, kept, others, edit stays, edit out) {
             continue;
         }
         if x.all.Len() == 1 {
             if not rings.IsEmpty() {
-                Within(x.all[0], sites, rings, hard, soft, kinds, free, kept, others, edit stays, edit out);
+                Within(x.all[0], sites, rings, hard, soft, kinds, edit waits);
             }
             continue;
         }
@@ -442,10 +450,11 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
         });
         for l in alone {
             if not Place([l], needs[l], weight[l], kinds, free, kept, others, edit stays, edit out) and not rings.IsEmpty() {
-                Within(l, sites, rings, hard, soft, kinds, free, kept, others, edit stays, edit out);
+                Within(l, sites, rings, hard, soft, kinds, edit waits);
             }
         }
     }
+    Serve(edit waits, 0, edit taken, kinds, free, kept, others, edit stays, edit out);
     return out;
 }
 
@@ -477,18 +486,27 @@ fn Sites(f: view Func, often: view List<I64>, kinds: view List<I64>) -> List<Lis
     return out;
 }
 
-// Un registro para `l` en los bucles donde salga a cuenta.
-fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, hard: view List<I64>, soft: view List<I64>, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) {
+// Un bucle donde a un local le vendría bien un registro, y cuánto lo aprovecharía por sitio que ocupa.
+struct Wait {
+    local: I64;
+    ring: Ring;
+    fills: Bool;
+    need: Need;
+    gain: I64;
+    worth: I64;
+}
+
+// Apunta en qué bucles sale a cuenta un registro para `l`.
+fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, hard: view List<I64>, soft: view List<I64>, kinds: view List<I64>, waits: edit List<Wait>) {
     let all = sites[l];
     if all.IsEmpty() {
         return;
     }
     let first = all[0].at;
     let last = all[all.Len() - 1].at;
-    var done = -1;
+    var mine: List<Wait> = [];
     for r in rings {
-        // Los de dentro de uno que ya lo tiene, no.
-        if r.To < first or r.From > last or r.From <= done {
+        if r.To < first or r.From > last {
             continue;
         }
         var gain = 0;
@@ -501,15 +519,87 @@ fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, har
         }
         let regs = if kinds[l] == 3 then 2 else 1;
         let calls = (soft[r.To + 1] - soft[r.From]) * (if fills then 2 else 1);
-        if gain <= (calls + r.Enter * (if fills then 2 else 1)) * regs {
+        let cost = (calls + r.Enter * (if fills then 2 else 1)) * regs;
+        if gain <= cost {
             continue;
         }
         let stay = [Stay(r.From * 2, r.To * 2 + 2)];
-        let need = Need(stay, hard[r.To + 1] > hard[r.From], calls);
-        var one = Given(core.FillList(-1, l + 1), core.FillList(-1, l + 1), []);
-        if Place([l], need, gain * 4, kinds, free, kept, others, edit stays, edit one) {
-            edit out.Spots.Push(Spot(fills, l, r.From, r.To, one.First[l], one.Second[l]));
-            done = r.To;
+        edit mine.Push(Wait(l, r, fills, Need(stay, hard[r.To + 1] > hard[r.From], calls), gain * 4, (gain - cost) * 1024 / ((r.To - r.From) * 2 + 10)));
+    }
+    // De menos a más, y a igualdad, los de fuera al final: se sirven por ahí.
+    var k = mine.Len() - 1;
+    while k >= 0 {
+        var low = 0;
+        var high = waits.Len();
+        while low < high {
+            let mid = (low + high) / 2;
+            if waits[mid].worth <= mine[k].worth {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        let _ = edit waits.Insert(low, mine[k]);
+        k -= 1;
+    }
+}
+
+fn Without(all: edit List<Stay>, one: view Stay) {
+    for k in 0..<all.Len() {
+        if all[k].From == one.From and all[k].To == one.To {
+            Drop(edit all.RemoveAt(k));
+            return;
+        }
+    }
+}
+
+// Da registro a los que esperan y lo aprovechan al menos `worth`.
+fn Serve(waits: edit List<Wait>, worth: view I64, taken: edit List<List<Stay>>, kinds: view List<I64>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) {
+    while not waits.IsEmpty() and waits[waits.Len() - 1].worth >= worth {
+        let w = waits[waits.Len() - 1];
+        Drop(edit waits.Pop());
+        var inside: List<Spot> = [];
+        if Meet(taken[w.local], w.need.Stays) {
+            // Los de dentro de uno que ya lo tiene, no. Y si lo tienen algunos de los suyos, se cambian por este si cabe: no se entra y se sale cada vez.
+            var k = 0;
+            while k < out.Spots.Len() {
+                let s = out.Spots[k];
+                if s.Local != w.local or s.To < w.ring.From or s.From > w.ring.To {
+                    k += 1;
+                } else if s.From <= w.ring.From and s.To >= w.ring.To {
+                    break;
+                } else {
+                    edit inside.Push(s);
+                    Drop(edit out.Spots.RemoveAt(k));
+                }
+            }
+            if inside.IsEmpty() {
+                continue;
+            }
+        }
+        let base = if kinds[w.local] == 2 then 16 else 0;
+        for s in inside {
+            let was = Stay(s.From * 2, s.To * 2 + 2);
+            Without(edit taken[w.local], was);
+            Without(edit stays[base + s.First], was);
+            if s.Second >= 0 {
+                Without(edit stays[base + s.Second], was);
+            }
+        }
+        var one = Given(core.FillList(-1, w.local + 1), core.FillList(-1, w.local + 1), []);
+        if Place([w.local], w.need, w.gain, kinds, free, kept, others, edit stays, edit one) {
+            edit out.Spots.Push(Spot(w.fills, w.local, w.ring.From, w.ring.To, one.First[w.local], one.Second[w.local]));
+            taken[w.local] = Joined(taken[w.local], w.need.Stays);
+            continue;
+        }
+        for s in inside {
+            let was = [Stay(s.From * 2, s.To * 2 + 2)];
+            taken[w.local] = Joined(taken[w.local], was);
+            stays[base + s.First] = Joined(stays[base + s.First], was);
+            if s.Second >= 0 {
+                stays[base + s.Second] = Joined(stays[base + s.Second], was);
+            }
+            edit out.Spots.Push(s);
         }
     }
 }
