@@ -149,7 +149,8 @@ pub struct Stay {
 
 // `wanted`: de qué locales interesa. `calls`: dónde hay llamadas: 1, después de leer lo suyo; 2, antes de acabar de leerlo. `often`: cuántas
 // veces se pasa por cada sitio, más o menos; lo que está apartado para fallar (`cold.n`), 0: no cuenta, porque ahí nadie más que la entrada mira un registro.
-pub fn Needs(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>, often: view List<I64>) -> List<Need> with no_io {
+// `beyond`: el local que en cada sitio no conviene que comparta registro con el resultado, aunque ahí se lea por última vez, o -1.
+pub fn Needs(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls: view List<I64>, often: view List<I64>, beyond: view List<I64>) -> List<Need> with no_io {
     let n = f.Code.Len();
     let count = f.Locals.Len();
     let blocks = Blocks(f.Code, live);
@@ -197,7 +198,7 @@ pub fn Needs(f: view Func, live: view List<Bool>, wanted: view List<Bool>, calls
                 for x in places {
                     let l = x.At.Base;
                     if wanted[l] and not Fills(x, f.Locals) and till[l] < 0 {
-                        till[l] = if calls[i] == 2 then i * 2 + 2 else i * 2;
+                        till[l] = if calls[i] == 2 then i * 2 + 2 else if beyond[i] == l then i * 2 + 1 else i * 2;
                         edit open.Push(l);
                     }
                 }

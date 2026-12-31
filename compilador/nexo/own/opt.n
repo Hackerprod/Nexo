@@ -79,6 +79,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Lean(p);
         edit w.Joined(p);
         edit w.Abreast(p, wide);
+        edit w.Webs(p);
         edit w.Echoes(p);
         edit w.Merge(p);
         edit w.Chill(p);
@@ -1225,6 +1226,62 @@ fn IsStep(x: view Inst) -> Bool {
         },
         _ => {
             value: false;
+        }
+    };
+}
+
+// Lo que se hace a través de `d`, a través del primero de la fila `r`.
+fn Rowed(x: view Inst, d: view I64, r: view I64) -> Inst {
+    return match x {
+        Inst.Copy(t, q) => {
+            value: Inst.Copy(t, RowedAt(q, d, r));
+        },
+        Inst.Store(q, o) => {
+            value: Inst.Store(RowedAt(q, d, r), o);
+        },
+        Inst.Ref(t, q) => {
+            value: Inst.Ref(t, RowedAt(q, d, r));
+        },
+        _ => {
+            value: x;
+        }
+    };
+}
+
+fn RowedAt(q: view Place, d: view I64, r: view I64) -> Place {
+    if q.Base != d {
+        return q;
+    }
+    var proj = [Proj.Past(Opnd.Const(Value.Int(ir.Whole(0))), 0)];
+    edit proj.Append(q.Proj);
+    return Place(r, proj);
+}
+
+fn Rewrites(x: view Inst) -> Bool {
+    return match x {
+        Inst.Copy(_, _) or Inst.Store(_, _) or Inst.Bin(_, _, _, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// La misma, que deja el resultado en otro local.
+fn Written(x: view Inst, d: view I64) -> Inst {
+    return match x {
+        Inst.Copy(_, q) => {
+            value: Inst.Copy(d, q);
+        },
+        Inst.Store(_, o) => {
+            value: Inst.Store(Place(d, []), o);
+        },
+        Inst.Bin(_, op, a, b, t) => {
+            value: Inst.Bin(d, op, a, b, t);
+        },
+        _ => {
+            value: x;
         }
     };
 }
@@ -4932,6 +4989,37 @@ extend Work {
         };
     }
     // Los que se pasan un valor entero de uno a otro, el mismo.
+    // Un número que se vuelve a escribir en el mismo trozo es otro desde ahí: lo de antes, con su propio nombre, puede ir en otro registro.
+    fn Webs(self: edit, p: view Program) {
+        edit self.Look(p);
+        edit self.Needs();
+        var last = core.FillList(-1, self.locals.Len());
+        for b in 0..<self.blocks.Len() {
+            let from = self.blocks[b].from;
+            let to = self.blocks[b].to;
+            for j in from..=to {
+                let l = self.code[j].Dst();
+                if not self.live[j] or l < self.params or l >= last.Len() or not self.plain[l] {
+                    continue;
+                }
+                let i = last[l];
+                last[l] = j;
+                if i < from or not Rewrites(self.code[i]) or not Rewrites(self.code[j]) {
+                    continue;
+                }
+                // Lo que se escribe en `i` solo lo lee lo que va hasta `j`.
+                edit self.locals.Push(self.locals[l]);
+                let new = self.locals.Len() - 1;
+                var first = Same(new + 1);
+                edit first.Rename(l, new);
+                self.code[i] = Written(self.code[i], new);
+                for k in i + 1..<j {
+                    self.code[k] = edit first.Inst(self.code[k]);
+                }
+                self.code[j] = Written(edit first.Inst(self.code[j]), l);
+            }
+        }
+    }
     // La copia de un número que cambia sobra si nadie la mira después de que cambie.
     fn Echoes(self: edit, p: view Program) {
         for _ in 0..<4 {
@@ -4943,6 +5031,17 @@ extend Work {
             for i in 0..<self.code.Len() {
                 let e = self.EchoAt(i);
                 if e.to < 0 or used[e.to] or used[e.from] or not self.Stands(i, e) {
+                    continue;
+                }
+                if self.locals[e.to].Type != self.locals[e.from].Type {
+                    // El primero de una fila: su dirección es la de la fila.
+                    for k in 0..<self.code.Len() {
+                        self.code[k] = Rowed(self.code[k], e.to, e.from);
+                    }
+                    used[e.to] = true;
+                    used[e.from] = true;
+                    self.gone[i] = true;
+                    any = true;
                     continue;
                 }
                 used[e.to] = true;
@@ -4959,6 +5058,39 @@ extend Work {
             }
             edit self.Compact();
         }
+    }
+    // ¿Ya se ha calculado esa dirección en el mismo trozo?
+    fn AlreadyAt(self: view, i: view I64, d: view I64, q: view Place) -> Echo {
+        if d < self.params or self.writes[d] != 1 or not self.locals[q.Base].IsRef or not self.locals[d].IsRef {
+            return Echo(-1, -1);
+        }
+        let reads = ReadsOf(self.code[i]);
+        var k = i - 1;
+        while k >= self.blocks[self.of[i]].from {
+            let e = self.code[k].Dst();
+            match self.code[k] {
+                Inst.Ref(_, r) => {
+                    if not self.gone[k] and r == q and self.writes[e] == 1 and e >= self.params and self.locals[e].Type == self.locals[d].Type and self.locals[e].IsRef and e != q.Base {
+                        return Echo(d, e);
+                    }
+                },
+                _ => {}
+            }
+            if e >= 0 and reads.Contains(e) {
+                break;
+            }
+            k -= 1;
+        }
+        return Echo(-1, -1);
+    }
+    // ¿Todos los que usan esa dirección leen o escriben ahí mismo?
+    fn Rows(self: view, d: view I64) -> Bool {
+        for x in self.code {
+            if Mentions(x, d) > 0 and x.Dst() != d and Mentions(Rowed(x, d, d - 1), d) > 0 {
+                return false;
+            }
+        }
+        return true;
     }
     // ¿Es solo una cuenta con la dirección de una fila, sin leer nada ni mirar si cabe?
     fn Locates(self: view, p: view Program, x: view Inst) -> Bool {
@@ -4998,7 +5130,7 @@ extend Work {
             },
             // La misma dirección.
             Inst.Ref(d, q) => {
-                return if d >= self.params and d != q.Base and q.Proj.Len() == 1 and q.Proj[0] == Proj.Past(Opnd.Const(Value.Int(ir.Whole(0))), 0) and self.writes[d] == 1 and self.locals[d].IsRef and self.locals[q.Base].IsRef and self.locals[d].Type == self.locals[q.Base].Type then Echo(d, q.Base) else Echo(-1, -1);
+                return if d >= self.params and d != q.Base and q.Proj.Len() == 1 and q.Proj[0] == Proj.Past(Opnd.Const(Value.Int(ir.Whole(0))), 0) and self.writes[d] == 1 and self.locals[d].IsRef and self.locals[q.Base].IsRef and (self.locals[d].Type == self.locals[q.Base].Type or self.Rows(d)) then Echo(d, q.Base) else self.AlreadyAt(i, d, q);
             },
             _ => {
                 value: Echo(-1, -1);

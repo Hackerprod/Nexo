@@ -1958,7 +1958,7 @@ extend Gen {
         for l in 0..<n {
             edit wanted.Push(kinds[l] > 0);
         }
-        self.needs = alloc.Needs(p.Funcs[f], live, wanted, calls, often);
+        self.needs = alloc.Needs(p.Funcs[f], live, wanted, calls, often, Rests(p, code, self.a.Arm));
         let landed = if self.guide.IsEmpty() then edit self.Landed(p, p.Funcs[f], live, calls, often) else [];
         if not landed.IsEmpty() {
             // Uno más, que no es de la función: la dirección.
@@ -2041,7 +2041,7 @@ extend Gen {
             return out;
         }
         self.pointed = Pointed(p, f, live);
-        let needs = alloc.Needs(f, live, wanted, calls, often);
+        let needs = alloc.Needs(f, live, wanted, calls, often, core.FillList(-1, f.Code.Len()));
         var kept: List<I64> = [];
         for l in out {
             var apart = not self.pointed[l];
@@ -4781,6 +4781,25 @@ pub fn Kinds(p: view Program, code: view List<Inst>, locals: view List<Local>, l
 }
 
 // De quién le conviene a cada local el mismo registro: del que se copia, o del primer dato de la cuenta que lo hace.
+// Restar y dividir con decimales dejan el resultado donde estaba el primero: si el segundo está ahí, hay que dar un rodeo.
+fn Rests(p: view Program, code: view List<Inst>, arm: view Bool) -> List<I64> {
+    var out = core.FillList(-1, code.Len());
+    if arm {
+        return out;
+    }
+    for i in 0..<code.Len() {
+        match code[i] {
+            Inst.Bin(_, op, a, Opnd.Local(b), t) => {
+                if (op == Bin.Sub or op == Bin.Div) and IsFloat(p, t) and a != Opnd.Local(b) {
+                    out[i] = b;
+                }
+            },
+            _ => {}
+        }
+    }
+    return out;
+}
+
 fn Friends(p: view Program, code: view List<Inst>, live: view List<Bool>, deep: view List<I64>) -> List<alloc.Friend> {
     var out: List<alloc.Friend> = [];
     // Dónde está cada pareja en `out`: lo que se gana en varios sitios se suma.
