@@ -210,7 +210,7 @@ extend Gen {
             return;
         }
         let some = 1 + edit self.r.Below(4);
-        match edit self.r.Below(20) {
+        match edit self.r.Below(23) {
             0 or 1 => {
                 let kind = edit self.r.Pick(["I64", "I64", "I64", "I32", "U8", "U32", "U64", "I16", "F64", "Bool"]);
                 let e = if kind == "Bool" then edit self.Ask(2) else edit self.Whole(kind);
@@ -309,9 +309,49 @@ extend Gen {
                 let e = edit self.Expr("I64", 1);
                 edit self.Line("text = \"{{text}}{{({e}) % 97}},\";");
             },
+            17 or 18 or 19 => {
+                edit self.Entire();
+            },
             _ => {
                 edit self.Set();
             }
+        }
+    }
+    // Con una lista o un struct enteros: copiarlos, compararlos y ponerlos en otro.
+    fn Entire(self: edit) {
+        let kind = edit self.r.Pick(["List<I64>", "List<U8>", "List<P>", "P", "List<F64>"]);
+        let all = self.Seen(kind, false);
+        if all.IsEmpty() {
+            edit self.Set();
+            return;
+        }
+        let a = edit self.r.Pick(all);
+        let b = edit self.r.Pick(all);
+        let open = self.Seen(kind, true);
+        let what = edit self.r.Below(6);
+        if what == 0 and not open.IsEmpty() {
+            let to = edit self.r.Pick(open);
+            edit self.Line("{to} = {a};");
+        } else if what < 3 and kind != "P" {
+            edit self.Line("if {a} == {b} {{");
+            edit self.Body(1);
+            edit self.Line("}}");
+        } else if what == 3 and kind != "P" {
+            let open = self.Seen(kind, true);
+            if not open.IsEmpty() {
+                let to = edit self.r.Pick(open);
+                edit self.Line("if {to}.Len() > 2 {{ Drop(edit {to}.Pop()); }}");
+            }
+        } else if what == 4 and kind == "List<P>" {
+            let n = edit self.New("p");
+            let at = edit self.Place(a);
+            edit self.Line("let {n}: P = if {a}.IsEmpty() then P(1, 2.0, 3, false, 4) else {a}[{at}];");
+            edit self.names.Push(Name(n, "P", false));
+        } else {
+            let n = edit self.New("c");
+            let open = edit self.r.Chance(60);
+            edit self.Line("{if open then "var" else "let"} {n} = {a};");
+            edit self.names.Push(Name(n, kind, open));
         }
     }
     fn Set(self: edit) {
@@ -432,8 +472,8 @@ extend Gen {
 
 pub fn Program(seed: view I64) -> String with unrestricted {
     var g = Gen(NewRng(seed, 98122351), "", 0, 0, [], 0, 0, 0, []);
-    edit g.Line("@derive(Format)\nstruct P {{ a: I64; b: F64; c: I32; d: Bool; e: U8; }}");
-    edit g.Line("@derive(Format)\nenum Rm {{ Reg(I64), At(I64, F64), None, }}");
+    edit g.Line("@derive(PartialEq, Format)\nstruct P {{ a: I64; b: F64; c: I32; d: Bool; e: U8; }}");
+    edit g.Line("@derive(PartialEq, Format)\nenum Rm {{ Reg(I64), At(I64, F64), None, }}");
     for k in 0..<3 {
         g.names = [Name("a", "I64", false), Name("b", "I64", false)];
         g.fun = 0;

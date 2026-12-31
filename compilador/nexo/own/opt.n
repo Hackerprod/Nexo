@@ -214,7 +214,7 @@ fn Lending(p: view Program, f: view Func) -> Option<Work> {
         edit w.gone.Push(out);
         w.code[i] = new;
     }
-    edit w.Compact();
+    Drop(edit w.Compact());
     return Some(w);
 }
 
@@ -369,7 +369,7 @@ extend Work {
                 _ => {}
             }
         }
-        edit self.Compact();
+        Drop(edit self.Compact());
     }
     fn Tidy(self: edit, p: view Program) {
         self.splice = Same(self.locals.Len());
@@ -379,33 +379,44 @@ extend Work {
             edit self.Look(p);
             edit self.Straight(p);
             edit self.Needs();
-            var did = edit self.Forward();
-            did = edit self.Copies() or did;
-            edit self.Compact();
-            edit self.Look(p);
-            did = edit self.Nearby(p) or did;
-            did = edit self.Placed(p) or did;
-            did = edit self.Direct() or did;
-            edit self.Compact();
-            edit self.Look(p);
+            let some = edit self.Forward();
+            var did = edit self.Copies() or some;
+            // Lo que se sabe de cada local solo se vuelve a mirar si algo ha cambiado.
+            if edit self.Compact() or did {
+                edit self.Look(p);
+            }
+            let near = edit self.Nearby(p);
+            let put = edit self.Placed(p);
+            var now = edit self.Direct() or near or put;
+            did = did or now;
+            if edit self.Compact() or now {
+                edit self.Look(p);
+            }
             edit self.Needs();
-            did = edit self.Known(p) or did;
-            did = edit self.Follow(p) or did;
-            edit self.Look(p);
+            now = edit self.Known(p);
+            now = edit self.Follow(p) or now;
+            did = did or now;
+            if now {
+                edit self.Look(p);
+            }
             for i in (paths.Empties(p, self.code, self.locals, self.params, self.live, self.targets)).Drops {
                 self.gone[i] = true;
-                did = true;
+                now = true;
             }
-            edit self.Compact();
-            edit self.Look(p);
-            edit self.Needs();
+            did = did or now;
+            if edit self.Compact() or now {
+                edit self.Look(p);
+                edit self.Needs();
+            }
             self.hollow = (paths.Empties(p, self.code, self.locals, self.params, self.live, self.targets)).Moves;
-            did = edit self.Dead(p) or did;
-            edit self.Compact();
-            edit self.Look(p);
-            edit self.Needs();
+            now = edit self.Dead(p);
+            did = did or now;
+            if edit self.Compact() or now {
+                edit self.Look(p);
+                edit self.Needs();
+            }
             did = edit self.Again(p) or did;
-            edit self.Compact();
+            Drop(edit self.Compact());
             if not did and self.code.Len() == before {
                 return;
             }
@@ -511,7 +522,25 @@ extend Work {
         }
     }
 
-    fn Compact(self: edit) {
+    // Quita lo que sobra y da si ha cambiado algo.
+    fn Compact(self: edit) -> Bool {
+        var some = false;
+        for i in 0..<self.code.Len() {
+            some = some or self.gone[i] or (match self.code[i] {
+                Inst.Br(_, a, b) => {
+                    value: a == b;
+                },
+                _ => {
+                    value: false;
+                }
+            });
+            if some {
+                break;
+            }
+        }
+        if not some {
+            return false;
+        }
         var to: List<I64> = [];
         var n = 0;
         for i in 0..<self.code.Len() {
@@ -543,6 +572,7 @@ extend Work {
         self.code = move code;
         self.locs = move locs;
         self.gone = core.FillList(false, self.code.Len());
+        return true;
     }
 
     // `t = …; x = t;`, y nadie más lee `t`: es `x = …`.
@@ -989,24 +1019,38 @@ extend Work {
             self.blocks[b].to = i;
             edit self.of.Push(b);
         }
+        // De cada bloque, lo que lee antes de escribirlo y lo que escribe, una sola vez.
+        let words = (self.locals.Len() + 63) / 64;
+        var asks: List<List<U64>> = [];
+        var keeps: List<List<U64>> = [];
+        for b in self.blocks {
+            var ask: List<U64> = core.FillList(0, words);
+            var keep: List<U64> = core.FillList(18446744073709551615, words);
+            var i = b.to;
+            while i >= b.from {
+                let d = self.code[i].Dst();
+                if d >= 0 and self.held[d] {
+                    Clear(edit ask, d);
+                    Clear(edit keep, d);
+                }
+                for l in ReadsOf(self.code[i]) {
+                    if self.held[l] {
+                        Set(edit ask, l);
+                    }
+                }
+                i -= 1;
+            }
+            edit asks.Push(move ask);
+            edit keeps.Push(move keep);
+        }
         var more = true;
         while more {
             more = false;
             for k in 0..<self.blocks.Len() {
                 let b = self.blocks.Len() - 1 - k;
                 var now = self.After(b);
-                var i = self.blocks[b].to;
-                while i >= self.blocks[b].from {
-                    let d = self.code[i].Dst();
-                    if d >= 0 and self.held[d] {
-                        Clear(edit now, d);
-                    }
-                    for l in ReadsOf(self.code[i]) {
-                        if self.held[l] {
-                            Set(edit now, l);
-                        }
-                    }
-                    i -= 1;
+                for w in 0..<words {
+                    now[w] = now[w].BitAnd(keeps[b][w]).BitOr(asks[b][w]);
                 }
                 if now != self.blocks[b].needs {
                     self.blocks[b].needs = move now;
@@ -1084,7 +1128,7 @@ extend Work {
             }
         }
         if any {
-            edit self.Compact();
+            Drop(edit self.Compact());
             edit self.Look(p);
         }
     }
@@ -2346,11 +2390,11 @@ extend Work {
         edit self.Look(p);
         edit self.Needs();
         Drop(edit self.Again(p));
-        edit self.Compact();
+        Drop(edit self.Compact());
         edit self.Look(p);
         edit self.Needs();
         Drop(edit self.Copies());
-        edit self.Compact();
+        Drop(edit self.Compact());
         edit self.Look(p);
         var from = core.FillList(-1, self.locals.Len());
         for i in 0..<self.code.Len() {
@@ -2376,7 +2420,7 @@ extend Work {
         edit self.Look(p);
         edit self.Needs();
         Drop(edit self.Dead(p));
-        edit self.Compact();
+        Drop(edit self.Compact());
     }
 
     // De cada bloque, desde cuál se llega, si es uno solo.
@@ -2426,6 +2470,7 @@ extend Work {
             edit out.Push(l);
         }
         for _ in 0..<4 {
+            let was = out;
             for x in self.code {
                 match x {
                     Inst.Ref(d, q) or Inst.Peek(d, q) or Inst.Slice(d, q, _, _) => {
@@ -2446,6 +2491,9 @@ extend Work {
                         }
                     }
                 }
+            }
+            if out == was {
+                break;
             }
         }
         var inner = core.FillList(false, self.locals.Len());
@@ -3113,16 +3161,16 @@ fn Reached(q: view Place, v: view Place, roots: view List<I64>) -> Bool {
 fn Seen(x: view Inst, all: view List<Place>, first: view I64) -> Inst {
     return match x {
         Inst.Copy(d, q) => {
-            value: Inst.Copy(d, SeenAt(q, all, first));
+            value: Inst.Copy(d, SeenAt(q, all, first, false));
         },
         Inst.Ref(d, q) => {
-            value: Inst.Ref(d, SeenAt(q, all, first));
+            value: Inst.Ref(d, SeenAt(q, all, first, false));
         },
         Inst.Store(q, o) => {
-            value: Inst.Store(SeenAt(q, all, first), o);
+            value: Inst.Store(SeenAt(q, all, first, false), o);
         },
         Inst.Len(d, q) => {
-            value: if all.Contains(q) then Inst.Len(d, SeenAt(q, all, first)) else x;
+            value: if all.Contains(q) then Inst.Len(d, SeenAt(q, all, first, true)) else x;
         },
         _ => {
             value: x;
@@ -3130,10 +3178,11 @@ fn Seen(x: view Inst, all: view List<Place>, first: view I64) -> Inst {
     };
 }
 
-fn SeenAt(q: view Place, all: view List<Place>, first: view I64) -> Place {
+// `length`: solo se pregunta cuántos tiene. Si no, la lista entera sigue siendo ella: una vista no es una copia suya.
+fn SeenAt(q: view Place, all: view List<Place>, first: view I64, length: view Bool) -> Place {
     for k in 0..<all.Len() {
         let v = all[k];
-        let whole = q == v;
+        let whole = length and q == v;
         let inside = match HeadOf(q) {
             Some(h) => {
                 value: h == v;
@@ -3610,14 +3659,14 @@ extend Work {
                 continue;
             }
             let y = self.code[i];
-            if not self.Lifts(p, l, y, roots, hit, all) or not self.Constant(l, i) {
+            if not self.Lifts(p, l, y, roots, hit, all) {
                 continue;
             }
             var still = true;
             for r in ReadsOf(y) {
                 still = still and r < set.Len() and not set[r];
             }
-            if still {
+            if still and self.Constant(l, i) {
                 edit out.Push(y);
                 self.gone[i] = true;
                 set[d] = false;
@@ -4119,7 +4168,7 @@ extend Work {
             edit self.Look(p);
             edit self.Needs();
             Drop(edit self.Dead(p));
-            edit self.Compact();
+            Drop(edit self.Compact());
         }
     }
     // Las comparaciones que salen siempre igual, por el tipo de lo que se compara.
@@ -4217,7 +4266,7 @@ extend Work {
         }
         if did {
             edit self.Look(p);
-            edit self.Compact();
+            Drop(edit self.Compact());
             edit self.Look(p);
             edit self.Needs();
         }
@@ -4921,7 +4970,7 @@ extend Work {
         edit self.Look(p);
         edit self.Needs();
         Drop(edit self.Copies());
-        edit self.Compact();
+        Drop(edit self.Compact());
     }
     // `while k < 255 and i + k < n`: como `i` y `n` no cambian en el bucle, `k < n - i` pregunta lo mismo sin sumar en cada vuelta. Y si las dos llevan al mismo
     // sitio, basta una con el menor de los dos límites.
@@ -5146,7 +5195,7 @@ extend Work {
     fn Viewed(self: view, p: view Program, l: view Loop, roots: view List<I64>, slices: view List<I64>) -> List<Place> {
         var out: List<Place> = [];
         for i in l.head..=l.end {
-            if not self.live[i] or not self.Constant(l, i) {
+            if not self.live[i] {
                 continue;
             }
             let q = match self.code[i] {
@@ -5161,7 +5210,7 @@ extend Work {
                 Some(v) => {
                     let t = TypeAt(p, self.locals, v);
                     let bare = v.Proj.IsEmpty() and not self.locals[v.Base].IsRef;
-                    if t >= 0 and t < slices.Len() and slices[t] >= 0 and not (bare and IsView(p, t)) and out.Len() < 8 and not out.Contains(v) {
+                    if t >= 0 and t < slices.Len() and slices[t] >= 0 and not (bare and IsView(p, t)) and out.Len() < 8 and not out.Contains(v) and self.Constant(l, i) {
                         edit out.Push(v);
                     }
                 },
@@ -5702,7 +5751,7 @@ extend Work {
             for i in 0..<self.code.Len() {
                 self.code[i] = edit splice.Inst(self.code[i]);
             }
-            edit self.Compact();
+            Drop(edit self.Compact());
         }
     }
     // ¿Ya se ha calculado esa dirección en el mismo trozo?
@@ -5843,7 +5892,7 @@ extend Work {
                     self.gone[i] = self.gone[i] or m.Gone[i];
                     self.code[i] = edit splice.Inst(self.code[i]);
                 }
-                edit self.Compact();
+                Drop(edit self.Compact());
             },
             None => {}
         }
@@ -6116,7 +6165,7 @@ extend Work {
             edit self.Look(p);
             edit self.Needs();
             Drop(edit self.Dead(p));
-            edit self.Compact();
+            Drop(edit self.Compact());
         }
     }
     fn StepsOne(self: edit, p: view Program, rows: view List<I64>) -> Bool {
@@ -6517,7 +6566,7 @@ extend Work {
         edit self.Look(p);
         edit self.Needs();
         while edit self.Dead(p) {
-            edit self.Compact();
+            Drop(edit self.Compact());
             edit self.Look(p);
             edit self.Needs();
         }
@@ -6568,7 +6617,7 @@ extend Work {
                 self.gone[i] = i >= at;
             }
         }
-        edit self.Compact();
+        Drop(edit self.Compact());
     }
     // ¿Se llega a ese elemento en cada acceso sin ninguna cuenta aparte ni nada que comprobar?
     fn Reachable(self: view, p: view Program, g: view Element) -> Bool {

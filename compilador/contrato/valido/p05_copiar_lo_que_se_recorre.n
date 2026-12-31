@@ -1,0 +1,42 @@
+// En un bucle que mira y cambia los elementos de una lista, copiarla entera da otra lista.
+use std.core;
+struct W { code: List<I64>; locals: List<Bool>; }
+extend W {
+    fn Roots(self: view) -> List<I64> {
+        var out: List<I64> = [];
+        for l in 0..<self.locals.Len() {
+            edit out.Push(l);
+        }
+        for _ in 0..<4 {
+            let was = out;
+            for x in self.code {
+                let d = x % 10;
+                let q = x / 10;
+                out[d] = if out[d] == d or out[d] == out[q] then out[q] else -1;
+            }
+            if out == was {
+                break;
+            }
+        }
+        var inner = core.FillList(false, self.locals.Len());
+        for _ in 0..<3 {
+            var next = core.FillList(true, self.locals.Len());
+            for x in self.code {
+                let d = x % 10;
+                next[d] = next[d] and x % 3 == 0;
+            }
+            for l in 0..<self.locals.Len() {
+                inner[l] = next[l] and self.locals[l];
+            }
+        }
+        for l in 0..<self.locals.Len() {
+            edit out.Push(if inner[l] then 1 else 0);
+        }
+        return out;
+    }
+}
+fn Main() {
+    let w = W([12, 35, 46, 7, 81, 93, 50], [true, false, true, true, true, false, true, true, true, true]);
+    Print("{w.Roots()}");
+    Print("{W([], [true, true]).Roots()}");
+}
