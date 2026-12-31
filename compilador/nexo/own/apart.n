@@ -1,6 +1,9 @@
 // Un ejecutable que se puede cambiar en marcha se mira a sí mismo en las funciones que leen, escriben o esperan, y las tablas de un cambio dicen dónde está
 // cada uno de sus locales en cada uno de esos sitios. Esas funciones no se tocan. Pero sus bucles que solo calculan sí: cada uno pasa a una función aparte,
 // que recibe dónde está lo que comparte con la de antes. Dentro no se mira nada, así que se optimiza como cualquier otra.
+//
+// Un bucle que solo escribe de vez en cuando tiene las dos cosas: aparte van las vueltas que no llegan a escribir, y al llegar se vuelve al de siempre, que está
+// entero, justo donde toca. Al empezar la vuelta siguiente, otra vez aparte.
 use package.cgen.flow;
 use package.hot;
 use package.ir;
@@ -10,10 +13,18 @@ use package.own.opt;
 use package.vm.inline;
 use std.core;
 
-// De `Head` a `End`, seguidas. Se entra solo por la primera.
+// De `Head` a `End`. Se entra solo por la primera. `some`: solo las que dice `has`, contando desde `Head`, y el resto sigue donde estaba.
 struct Stretch {
     head: I64;
     end: I64;
+    some: Bool;
+    has: List<Bool>;
+}
+
+extend Stretch {
+    fn Holds(self: view, i: view I64) -> Bool {
+        return i >= self.head and i <= self.end and self.has[i - self.head];
+    }
 }
 
 // Lo que se comparte con la de fuera: el local, y si dentro se trabaja con una copia.
@@ -51,11 +62,18 @@ pub fn Outlined(p: edit Program, guide: edit Guide) with no_io {
         for x in guide.Hooks[f].Heads.Keys() {
             fixed[x] = true;
         }
+        // Donde se lee, se escribe o se espera de verdad.
+        var stops = fixed;
+        for x in guide.Hooks[f].Heads.Keys() {
+            stops[x] = false;
+        }
         for x in guide.Hooks[f].Calls.Keys() {
             fixed[x] = true;
+            stops[x] = true;
         }
         for x in guide.Hooks[f].Does.Keys() {
             fixed[x] = true;
+            stops[x] = true;
         }
         for x in guide.Hooks[f].Stops.Keys() {
             fixed[x] = true;
@@ -65,10 +83,10 @@ pub fn Outlined(p: edit Program, guide: edit Guide) with no_io {
         }
         var taken: List<Stretch> = [];
         var shares: List<List<Share>> = [];
-        for s in Stretches(g, fixed) {
+        for s in Stretches(g, fixed, stops) {
             var free = true;
             for t in taken {
-                free = free and (s.end < t.head or s.head > t.end);
+                free = free and (s.end < t.head or s.head > t.end or t.some and s.head != t.head);
             }
             if free {
                 match SharedBy(p, g, s) {
@@ -107,7 +125,7 @@ fn IntOf(p: view Program) -> I64 {
 }
 
 // Los trozos que son un bucle sin nada que mirar, los más largos primero.
-fn Stretches(g: view Func, fixed: view List<Bool>) -> List<Stretch> {
+fn Stretches(g: view Func, fixed: view List<Bool>, stops: view List<Bool>) -> List<Stretch> {
     let live = flow.Live(g.Code);
     let n = g.Code.Len();
     var ends = core.FillList(-1, n);
@@ -138,19 +156,128 @@ fn Stretches(g: view Func, fixed: view List<Bool>) -> List<Stretch> {
                 }
             }
         }
+        var new = Stretch(h, e, false, core.FillList(true, e - h + 1));
         if not good {
-            continue;
+            match Between(g, h, e, stops) {
+                Some(has) => {
+                    new = Stretch(h, e, true, has);
+                },
+                None => {
+                    continue;
+                }
+            }
         }
         // En orden, de más larga a más corta.
         var at = out.Len();
-        edit out.Push(Stretch(h, e));
+        edit out.Push(new);
         while at > 0 and out[at - 1].end - out[at - 1].head < e - h {
             out[at] = out[at - 1];
             at -= 1;
         }
-        out[at] = Stretch(h, e);
+        out[at] = new;
     }
     return out;
+}
+
+// Hasta dónde se llega desde el principio de un bucle sin leer, escribir ni esperar, si así se puede dar alguna vuelta entera.
+fn Between(g: view Func, h: view I64, e: view I64, stops: view List<Bool>) -> Option<List<Bool>> {
+    if stops[h] or Odd(g.Code[h]) {
+        return None;
+    }
+    var has = core.FillList(false, e - h + 1);
+    has[0] = true;
+    var left = [h];
+    var round = false;
+    while not left.IsEmpty() {
+        let i = (edit left.Pop()).Or(h);
+        for t in hot.Nexts(g.Code[i], i) {
+            if t == h {
+                round = true;
+            } else if t > h and t <= e and not has[t - h] and not stops[t] and not Odd(g.Code[t]) {
+                has[t - h] = true;
+                edit left.Push(t);
+            }
+        }
+    }
+    return if round then Some(has) else None;
+}
+
+// Qué locales harán falta en cada una de esas instrucciones, en palabras de 64.
+fn NeededAt(g: view Func, points: view List<I64>) -> List<List<U64>> {
+    let words = (g.Locals.Len() + 63) / 64;
+    let n = g.Code.Len();
+    let live = flow.Live(g.Code);
+    let targets = flow.Targets(g.Code, live);
+    // Solo se guarda donde se llega saltando; lo demás sale de recorrer hacia atrás.
+    var known: List<List<U64>> = [];
+    for i in 0..=n {
+        edit known.Push(if i < n and targets[i] > 0 then core.FillList(0, words) else []);
+    }
+    var out: List<List<U64>> = core.FillList([], points.Len());
+    var more = true;
+    while more {
+        more = false;
+        var now: List<U64> = core.FillList(0, words);
+        var i = n - 1;
+        while i >= 0 {
+            let x = g.Code[i];
+            if Jumps(x) or Leaves(x) {
+                now = core.FillList(0, words);
+                for t in hot.Nexts(x, i) {
+                    for w in 0..<known[t].Len() {
+                        now[w] = now[w].BitOr(known[t][w]);
+                    }
+                }
+            }
+            let d = x.Dst();
+            if d >= 0 and not g.Locals[d].IsRef or d >= 0 and not Through(x) {
+                now[d / 64] = now[d / 64].BitAnd(U64(1).ShiftLeft(d % 64).BitNot());
+            }
+            for l in opt.ReadsOf(x) {
+                now[l / 64] = now[l / 64].BitOr(U64(1).ShiftLeft(l % 64));
+            }
+            if Through(x) and d >= 0 and g.Locals[d].IsRef {
+                now[d / 64] = now[d / 64].BitOr(U64(1).ShiftLeft(d % 64));
+            }
+            if known[i].Len() > 0 {
+                for w in 0..<words {
+                    let all = known[i][w].BitOr(now[w]);
+                    more = more or all != known[i][w];
+                    known[i][w] = all;
+                }
+            }
+            for k in 0..<points.Len() {
+                if points[k] == i {
+                    out[k] = now;
+                }
+            }
+            i -= 1;
+        }
+    }
+    return out;
+}
+
+fn Leaves(x: view Inst) -> Bool {
+    return match x {
+        Inst.Ret(_) or Inst.Fault(_) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// ¿Escribe donde señala, y no en el propio local?
+fn Through(x: view Inst) -> Bool {
+    return match x {
+        Inst.Store(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }
 
 // Lo que no puede cambiar de función.
@@ -200,7 +327,7 @@ fn SharedBy(p: view Program, g: view Func, s: view Stretch) -> Option<List<Share
     var uses: List<Use> = [];
     for i in 0..<g.Code.Len() {
         let x = g.Code[i];
-        let within = i >= s.head and i <= s.end;
+        let within = s.Holds(i);
         let last = match x {
             Inst.Ret(_) => {
                 value: true;
@@ -216,19 +343,34 @@ fn SharedBy(p: view Program, g: view Func, s: view Stretch) -> Option<List<Share
                 inside[l] = true;
             }
             // Lo que da la función se dice fuera.
-            if not within or last {
+            if not within and not s.some or last {
                 outside[l] = true;
             }
             if Points(x) and l != x.Dst() and not (within and IsView(x)) {
                 pointed[l] = true;
+                outside[l] = true;
             }
         }
         let d = x.Dst();
         if d >= 0 {
             if within {
                 inside[d] = true;
-            } else {
+            } else if not s.some {
                 outside[d] = true;
+            }
+        }
+    }
+    if s.some {
+        // El de siempre sigue entero, así que todo se nombra también fuera: lo que cuenta es si allí hará falta lo que vale.
+        var points = [s.head];
+        for t in Exits(g, s) {
+            if t >= 0 {
+                edit points.Push(t);
+            }
+        }
+        for all in NeededAt(g, points) {
+            for l in 0..<n {
+                outside[l] = outside[l] or opt.Has(all, l);
             }
         }
     }
@@ -245,10 +387,13 @@ fn SharedBy(p: view Program, g: view Func, s: view Stretch) -> Option<List<Share
             edit out.Push(Share(l, not g.Locals[l].IsRef and not pointed[l] and not p.NeedsDrop(t) and p.Layout(t).Size <= 64));
         }
     }
-    if out.Len() > 24 {
+    if out.Len() > (if s.some then 48 else 24) {
         return None;
     }
     for i in s.head..=s.end {
+        if not s.Holds(i) {
+            continue;
+        }
         let x = g.Code[i];
         let d = x.Dst();
         if d >= 0 and outside[d] and Points(x) {
@@ -272,7 +417,7 @@ fn SharedBy(p: view Program, g: view Func, s: view Stretch) -> Option<List<Share
         for i in 0..<g.Code.Len() {
             let x = g.Code[i];
             let d = x.Dst();
-            if d < 0 or i >= s.head and i <= s.end or not (g.Locals[d].IsRef or IsSlice(p, g.Locals[d].Type)) {
+            if d < 0 or s.Holds(i) and not s.some or not (g.Locals[d].IsRef or IsSlice(p, g.Locals[d].Type)) {
                 continue;
             }
             match x {
@@ -336,6 +481,9 @@ fn Whole(n: view I64) -> Opnd {
 fn Exits(g: view Func, s: view Stretch) -> List<I64> {
     var out: List<I64> = [];
     for i in s.head..=s.end {
+        if not s.Holds(i) {
+            continue;
+        }
         let to = match g.Code[i] {
             // Con un número negativo, la propia instrucción.
             Inst.Ret(_) => {
@@ -346,7 +494,7 @@ fn Exits(g: view Func, s: view Stretch) -> List<I64> {
             }
         };
         for t in to {
-            if (t < s.head or t > s.end) and not out.Contains(t) {
+            if not s.Holds(t) and not out.Contains(t) {
                 edit out.Push(t);
             }
         }
@@ -377,6 +525,9 @@ fn Body(p: view Program, g: view Func, s: view Stretch, all: view List<Share>, e
     }
     var uses: List<Use> = [];
     for i in s.head..=s.end {
+        if not s.Holds(i) {
+            continue;
+        }
         g.Code[i].Every(edit uses);
         var mine: List<I64> = [];
         for u in uses {
@@ -405,6 +556,9 @@ fn Body(p: view Program, g: view Func, s: view Stretch, all: view List<Share>, e
     var there: List<I64> = [];
     for i in s.head..=s.end {
         edit there.Push(code.Len());
+        if not s.Holds(i) {
+            continue;
+        }
         let x = g.Code[i];
         let loc = g.Locs[i];
         match x {
@@ -460,12 +614,11 @@ fn Body(p: view Program, g: view Func, s: view Stretch, all: view List<Share>, e
             edit code.Push(Inst.Store(At(lent[d]), Opnd.Local(mine[d])));
             edit locs.Push(loc);
         }
-    }
-    // Si la última no salta, sigue por donde iba.
-    let falls = hot.Nexts(g.Code[s.end], s.end);
-    if falls.Contains(s.end + 1) and not Jumps(g.Code[s.end]) {
-        edit code.Push(Inst.Jump(s.end + 1));
-        edit locs.Push(g.Locs[s.end]);
+        // Si no salta y la siguiente no está aquí, sigue por donde iba.
+        if not Jumps(x) and not Leaves(x) and not s.Holds(i + 1) {
+            edit code.Push(Inst.Jump(i + 1));
+            edit locs.Push(loc);
+        }
     }
     var ways: List<I64> = [];
     let body = code.Len();
@@ -509,7 +662,7 @@ fn Jumps(x: view Inst) -> Bool {
 }
 
 fn Goes(t: view I64, s: view Stretch, there: view List<I64>, exits: view List<I64>, ways: view List<I64>) -> I64 {
-    if t >= s.head and t <= s.end {
+    if s.Holds(t) {
         return there[t - s.head];
     }
     for k in 0..<exits.Len() {
@@ -546,7 +699,7 @@ fn Cut(p: edit Program, f: view I64, taken: view List<Stretch>, shares: view Lis
         let exits = Exits(g, s);
         let new = p.Funcs.Len();
         edit p.Funcs.Push(Body(p, g, s, shares[k], exits, int));
-        for _ in s.head..=s.end {
+        for _ in s.head..=(if s.some then s.head else s.end) {
             edit there.Push(code.Len());
         }
         var args: List<Arg> = [];
@@ -580,7 +733,13 @@ fn Cut(p: edit Program, f: view I64, taken: view List<Stretch>, shares: view Lis
             edit code.Push(Inst.Fault(Opnd.Const(Value.Str("un bucle sin salida ha acabado"))));
             edit locs.Push(g.Locs[i]);
         }
-        i = s.end + 1;
+        if s.some {
+            edit code.Push(g.Code[i]);
+            edit locs.Push(g.Locs[i]);
+            i += 1;
+        } else {
+            i = s.end + 1;
+        }
     }
     edit there.Push(code.Len());
     let base = code.Len();
