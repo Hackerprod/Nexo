@@ -255,11 +255,11 @@ pub fn OwnHere(o: view Options) -> Bool with unrestricted {
     return raw.Host() % 10 == 0 or raw.Host() == 11 or raw.Host() == 2 and (HasReady() or Clang(o).IsSome());
 }
 
-// ¿Lo escribe entero el generador propio (`own/`), sin compilador de C? Sin optimizar, si no se ha pedido nada que sea de ese compilador.
-// `NEXO_PROPIO`: 1, también para lo optimizado; 0, nunca.
+// ¿Lo escribe entero el generador propio (`own/`), sin compilador de C? Si no se ha pedido nada que sea de ese compilador.
+// `NEXO_PROPIO`: 1, aunque se haya pedido uno; 0, nunca.
 fn Alone(p: view Program, o: view Options) -> Bool {
     let said = (env.Get("NEXO_PROPIO")).Or("");
-    let asked = said == "1" or o.Debug and said != "0" and o.Cc.IsEmpty() and (env.Get("NEXO_UNIT")).IsNone();
+    let asked = said == "1" or said != "0" and o.Cc.IsEmpty() and (env.Get("NEXO_UNIT")).IsNone();
     return asked and OwnHere(o) and not o.Shared and (o.Hot.IsEmpty() or not carried.Asked(p)) and o.Links.IsEmpty() and o.Cpu.IsEmpty() and package.own.write.Fits(p);
 }
 

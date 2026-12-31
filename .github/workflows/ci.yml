@@ -169,7 +169,10 @@ jobs:
       - run: tar xzf nexo.tar.gz
       # Rust solo hace falta aquí, para los programas con los que se compara.
       - run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+      - name: Sin compilador de C y con él
+        run: cd pruebas && ../hecho/nexo run medir.n generador
       - name: Construir y comprobar programas grandes
+        if: always()
         run: cd pruebas && ../hecho/nexo run medir.n escala
       - name: Frente a Rust y C++
         if: always()

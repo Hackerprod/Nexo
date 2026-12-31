@@ -45,13 +45,15 @@ fn TestSinCompiladorDeC() {
     if not ayuda.HasOwn() {
         return;
     }
-    let dir = test.TempDir();
-    var p = en_marcha.StartWith("{dir}/p", Program("contador"), "propio", ["PATH", "{dir}/nada", "NEXO_RT", ""]);
-    AssertEq(edit p.Ask("a"), "hola 1 1 1");
-    edit p.Applied("\"hola\"", "\"adiós\"");
-    Drop(edit p.Ask("a"));
-    test.Check((edit p.Ask("a")).StartsWith("adiós "));
-    Drop(edit p.End());
+    for engine in ["propio", "exe"] {
+        let dir = test.TempDir();
+        var p = en_marcha.StartWith("{dir}/{engine}", Program("contador"), engine, ["PATH", "{dir}/nada", "NEXO_RT", ""]);
+        AssertEq(edit p.Ask("a"), "hola 1 1 1");
+        edit p.Applied("\"hola\"", "\"adiós\"");
+        Drop(edit p.Ask("a"));
+        test.Check((edit p.Ask("a")).StartsWith("adiós "));
+        Drop(edit p.End());
+    }
 }
 
 // Quien guarda vacía el archivo y luego lo escribe. Si tarda entre lo uno y lo otro, no es un programa con errores.
@@ -107,7 +109,7 @@ fn TestUnCerrojoDisputadoTomaElCambio() {
     for engine in en_marcha.Engines() {
         var p = en_marcha.Start("{test.TempDir()}/{engine}", Program("disputa"), engine);
         Drop(edit p.Ask("x"));
-        for n in 0..<(if engine == "exe" then 5 else 60) {
+        for n in 0..<(if engine == "C" then 5 else 60) {
             edit p.Applied("return {n};", "return {n + 1};");
             let end = time.Ticks() + 30000000000;
             while (edit p.Ask("x")) != "[{n + 1}, {n + 1}, {n + 1}, {n + 1}]" {

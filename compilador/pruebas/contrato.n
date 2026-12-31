@@ -2,7 +2,7 @@
 // medido.
 //
 // Un programa válido lleva lo que debe escribir: `//> ` en la salida, `//~ ` en la de errores y `//x N` como código. Corre con `nexo run` y como
-// ejecutable. Uno inválido lleva `//! CÓDIGO ` y, entre comillas invertidas, el trozo que señala su único error. Un caso con varios archivos es una
+// ejecutable; y en el intérprete también lo que el generador propio optimiza, para que un fallo de un paso no salga igual en los dos lados. Uno inválido lleva `//! CÓDIGO ` y, entre comillas invertidas, el trozo que señala su único error. Un caso con varios archivos es una
 // carpeta, y empieza en `raiz.n`.
 //
 // `NEXO_CONTRATO=escribir` vuelve a escribir los estados, y el inventario de lo que no es Nexo.
@@ -34,6 +34,13 @@ fn From(c: view process.Command, path: view String) -> Ended {
     return ayuda.Ran(mine);
 }
 
+// En el intérprete, después de los pasos que optimizan un ejecutable.
+fn Optimized(what: view String) -> process.Command {
+    var c = ayuda.Order(["interno", "corre", what]);
+    edit c.Env("NEXO_INTERNO", "1");
+    return c;
+}
+
 // Lo que no sale bien de un programa válido, o nada. `mac`: allí ningún nombre de archivo deja de ser UTF-8.
 fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64, alone: view Bool) -> String {
     let src = ayuda.Read(x.path);
@@ -46,17 +53,20 @@ fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64, alone
     for b in x.name.ToBytes() {
         bytes += I64(b);
     }
-    for way in ["intérprete", "ejecutable", "propio", "por partes"] {
-        // Con el generador propio, sin compilador de C.
-        if way == "propio" and not alone {
+    for way in ["intérprete", "optimizado", "ejecutable", "sin optimizar", "con C", "por partes"] {
+        // Donde hay generador propio, un ejecutable se hace con él, optimizado o no, y además con el compilador de C.
+        if (way == "sin optimizar" or way == "con C") and not alone {
             continue;
         }
         // Uno de cada doce, además, como un programa grande: sin optimizar y en muchos `.c`. `NEXO_CONTRATO_PARTES=1`, todos.
         if way == "por partes" and bytes % every != 0 {
             break;
         }
-        if way != "intérprete" {
-            var c = ayuda.Order(if way == "ejecutable" then ["build", file, "-o", exe] else if way == "propio" then ["build", "--debug", "--no-hot", file, "-o", exe] else ["build", "--debug", file, "-o", exe]);
+        if way != "intérprete" and way != "optimizado" {
+            var c = ayuda.Order(if way == "ejecutable" or way == "con C" then ["build", file, "-o", exe] else if way == "sin optimizar" then ["build", "--debug", "--no-hot", file, "-o", exe] else ["build", "--debug", file, "-o", exe]);
+            if way == "con C" {
+                edit c.Env("NEXO_PROPIO", "0");
+            }
             if way == "por partes" {
                 edit c.Env("NEXO_UNIT", "800");
                 edit c.Env("NEXO_CACHE", "no");
@@ -66,7 +76,10 @@ fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64, alone
                 return "{way}: no se construye: {ayuda.Short(made.Err, 1500)}";
             }
         }
-        let got = From(if way == "intérprete" then ayuda.Order(["run", file]) else ayuda.Program(exe, []), x.path);
+        let got = From(if way == "intérprete" then ayuda.Order(["run", file]) else if way == "optimizado" then Optimized(file) else ayuda.Program(exe, []), x.path);
+        if way == "optimizado" and got == Ended(3, "usa una librería de C\n", "") {
+            continue;
+        }
         if own {
             ayuda.Remove("{ayuda.FolderOf(x.path)}/ruta-de-prueba");
         }

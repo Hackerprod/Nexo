@@ -1,4 +1,4 @@
-// Las funciones pequeñas de la biblioteca, dentro de quien las llama. Un ejecutable no lo necesita, porque lo hace el compilador de C.
+// Las funciones pequeñas de la biblioteca, dentro de quien las llama; y en un ejecutable optimizado, también las del programa que compensa pegar (`Wide`).
 //
 // Solo las de `std/`: no cambian mientras el programa corre, así que un cambio en marcha compara lo mismo que sin esto. Lo que falla dentro se dice donde
 // siempre, que es donde se llamó. Los locales de la copia van detrás de los que ya había.

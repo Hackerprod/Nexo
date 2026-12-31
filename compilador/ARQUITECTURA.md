@@ -493,8 +493,8 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `p
 
 ## El generador propio
 
-En Linux, en Windows x86-64 y en macOS arm64, `nexo build --debug` va por `own/` (`toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita y `=1` lo pone también en lo
-optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
+En Linux, en Windows x86-64 y en macOS arm64, `nexo build` va por `own/`, optimizado o con `--debug` (`toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita). Lo
+demás, lo que lleva `--cc` o `--cpu` y los programas con librerías de C, van por `cgen`.
 
 | Módulo | Qué hace |
 |---|---|
@@ -510,6 +510,25 @@ optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
 | `change.n` | Un cambio en marcha: qué funciones van y las tablas que lee `rt/nx_hot.h`. Lo escribe `link.n`, `pe.n` o `macho.n`, como una biblioteca que no pide nada a nadie |
 | `obj.n` | Lo mismo como un `.o`, para mirarlo con `objdump`: `nexo interno propio PROGRAMA SALIDA` |
 
+Lo optimizado pasa antes por `opt.Better`, que da IR como la que recibe. Los pasos que ocupan más van aparte:
+
+| Módulo | Qué hace |
+|---|---|
+| `opt.n` | El orden de los pasos, y los que miran locales sueltos: campos por su cuenta, lo repetido una vez, lo que no cambia fuera del bucle, elegir sin saltar |
+| `../vm/inline.n`, `fronts.n` | Funciones pegadas en quien las llama: enteras, o solo su principio cuando casi siempre acaban ahí |
+| `ranges.n` | Entre qué dos números está cada local en cada sitio: de ahí sale qué comprobación sobra |
+| `reads.n`, `merge.n` | Qué préstamos solo se miran, y qué valores grandes no hace falta copiar |
+| `quick.n`, `lanes.n`, `twos.n`, `words.n` | Bucles sin comprobar en cada vuelta, de 16 en 16 bytes, campos seguidos a la vez y bytes seguidos de una vez |
+| `steps.n`, `table.n`, `cold.n` | Al escribir: direcciones que avanzan, preguntas seguidas por tabla y lo que solo sirve para fallar, al final |
+| `apart.n` | En un ejecutable que se puede cambiar en marcha, los bucles que solo calculan, en una función suya |
+
+- **Una comprobación solo se quita si está demostrado que se cumple**, por `ranges.n` o porque se ha preguntado antes. Las copias rápidas de un bucle lo preguntan una vez
+  al entrar y, si no se cumple, se hace el bucle de siempre, que falla en su sitio.
+- **Un paso equivocado no puede salir igual en los dos lados**: `nexo interno corre PROGRAMA` ejecuta en el intérprete la IR ya optimizada, y el contrato y la IR al azar
+  comparan eso con lo de sin optimizar.
+- **Una función que se mira para la recarga no se toca** (`apart.Held`): las tablas de un cambio dicen dónde está cada uno de sus locales. Se saca aparte lo que
+  da vueltas sin leer, escribir ni esperar; si un bucle escribe solo a veces, el de siempre se queda entero detrás y se vuelve a él justo donde toca. Las funciones que
+  solo calculan no se miran, y se optimizan y se pegan como en cualquier ejecutable.
 - **El runtime ya compilado va dentro de `nexo`** (`runtime/N.o`, `carried.n`), así que no hace falta compilador de C. Con `NEXO_RT` se compila el de esa
   carpeta y se guarda en la caché. El de `nexo` mismo no va dentro: construirlo aún lo pide.
 - **Qué bibliotecas y qué versión de cada símbolo** se leen del propio `nexo` y de las del sistema que tiene cargadas (`toolchain.Machine`), y se guardan.
@@ -530,12 +549,12 @@ optimizado). Lo demás, y los programas con librerías de C, van por `cgen`.
   por la propia variable, y el ejecutable va firmado: la huella de cada 4 KB, que es lo que mira el sistema antes de dejarlo correr.
 - **Las funciones de cada tipo** (`glue.n`) se escriben solo si alguien las pide, y una vez.
 - **Un entero en un registro está siempre extendido** a 64 bits según su signo, y `rax`, `rcx`, `rdx`, `xmm0` y `xmm1` son de paso.
-- **Lo prueban** el contrato entero, los programas al azar y la IR al azar, que comparan `nexo run`, C y propio; y `pruebas/generaciones.n`, que `nexo`
+- **Lo prueban** el contrato entero, los programas al azar y la IR al azar, que comparan `nexo run`, con y sin optimizar, C y propio; y `pruebas/generaciones.n`, que `nexo`
   construido así escriba otra vez el mismo ejecutable.
 
 ## Programas grandes
 
-`nexo build` optimizado escribe un solo `.c`, para que el compilador de C pueda meter unas funciones en otras. Con `--debug`, si
+Por C, `nexo build` optimizado escribe un solo `.c`, para que el compilador de C pueda meter unas funciones en otras. Con `--debug`, si
 el C del programa pasa de 400 KB (`NEXO_UNIT` lo cambia), `cgen/units.n` lo reparte en varios. Cada uno declara solo los tipos
 y las funciones que nombra, y nada en él depende del resto del programa: las funciones se llaman por un resumen de su nombre
 y su firma, y lo demás se numera dentro de la parte. Así, el texto de una parte solo cambia si cambia algo suyo.

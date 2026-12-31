@@ -149,6 +149,7 @@ fn Skipped() -> Outcome {
 
 // Con el generador propio, sin compilador de C.
 const own: String = comptime "propio";
+const best: String = comptime "propio optimizado";
 
 // El mismo programa con `nexo run` y como ejecutable, de cada una de esas formas.
 fn Both(src: view String, tmp: view String, seed: view I64, modes: view List<String>) -> Outcome {
@@ -187,14 +188,15 @@ fn Both(src: view String, tmp: view String, seed: view I64, modes: view List<Str
     var ways = modes;
     if ayuda.HasOwn() {
         edit ways.Push(own);
+        edit ways.Push(best);
     }
     for how in ways {
         // Sin optimizar, la mitad en varias partes, como un programa grande; en la otra mitad, el ejecutable comprueba además lo que
         // `nexo check --costs` dice de cada instrucción.
         let audited = how == "--debug" and seed % 2 == 0;
-        var c = if audited then ayuda.Order(["interno", "auditado", file, exe]) else if how == own then ayuda.Order(["build", file, "-o", exe, "--debug", "--no-hot"]) else ayuda.Order(["build", file, "-o", exe, how]);
+        var c = if audited then ayuda.Order(["interno", "auditado", file, exe]) else if how == own then ayuda.Order(["build", file, "-o", exe, "--debug", "--no-hot"]) else if how == best then ayuda.Order(if seed % 2 == 0 then ["build", file, "-o", exe] else ["build", file, "-o", exe, "--no-hot"]) else ayuda.Order(["build", file, "-o", exe, how]);
         edit c.Env("NEXO_INTERNO", "1");
-        if how != own {
+        if how != own and how != best {
             edit c.Env("NEXO_UNIT", "2000");
             edit c.Env("NEXO_CACHE", "no");
         }
@@ -285,6 +287,13 @@ fn TestLaIrAlAzarCoincide() {
         let a = ayuda.Ran(run);
         if a.Code != 0 {
             Drop(faults.FetchAdd(1));
+        }
+        // Otra vez en el intérprete, ya optimizado.
+        var quick = ayuda.Order(["interno", "corre", "{seed}"]);
+        edit quick.Env("NEXO_INTERNO", "1");
+        let q = ayuda.Ran(quick);
+        if a.Out != q.Out or a.Err != q.Err {
+            return "ir {seed}: intérprete {Shown(a)}\noptimizado {Shown(q)}\n{Different(a, q)}";
         }
         // Por C, y con el generador propio donde lo hay.
         for way in if ayuda.HasOwn() then ["0", "1"] else ["0"] {

@@ -5,6 +5,7 @@
 //                                                 o de 1,3 veces su memoria
 //   nexo run medir.n velocidad [TEXTO]            los programas de `medidas/velocidad`, en Nexo, Rust y C++; con `NEXO_ANTES`, también con ese `nexo`. Con un
 //                                                 texto, solo los que lo llevan en el nombre
+//   nexo run medir.n generador [TEXTO]            los mismos, hechos por el generador propio y por el compilador de C
 mod ayuda;
 mod generadores;
 mod pares;
@@ -465,6 +466,40 @@ fn Speed(tmp: view String, only: view String) {
     }
 }
 
+// La barra de lo optimizado: la mediana no peor que por C, ninguno más de un 10 % por detrás y nada más de memoria.
+fn Ways(tmp: view String, only: view String) {
+    let whom = ["nexo", "porc"];
+    let dir = "{tmp}/generador";
+    ayuda.MakeDir(dir);
+    pares.Shipments("{dir}/envios.csv", 1000000);
+    let meter = pares.Meter(dir);
+    var ratios: List<F64> = [];
+    Print("| Programa | Propio, mediana | Propio, p95 | Por C, mediana | Por C, p95 | Memoria | C / propio |\n|---|---|---|---|---|---|---|");
+    for p in pares.All().Filter(fn [view only](p: view pares.Pair) -> Bool {
+        return p.Name.Contains(only);
+    }) {
+        pares.Make(p, dir, whom);
+        var costs: List<List<Cost>> = [[], []];
+        for k in 0..<12 {
+            pares.Round(p, dir, meter, whom, edit costs, true);
+            // La primera vuelta no cuenta.
+            if k == 0 {
+                edit costs[0].Clear();
+                edit costs[1].Clear();
+            }
+        }
+        var cells = "";
+        for c in costs {
+            edit cells.Append(" {Short(Middle(c).Seconds * 1000.0, 1)} ms | {Short(Quantile(c.Map(fn(x: view) { return x.Seconds; }), 0.95) * 1000.0, 1)} ms |");
+        }
+        let ratio = Middle(costs[1]).Seconds / Middle(costs[0]).Seconds;
+        edit ratios.Push(ratio);
+        Print("| {p.Name} |{cells} {Short(Middle(costs[0]).Megas, 1)} y {Short(Middle(costs[1]).Megas, 1)} MB | {Short(ratio, 3)} |");
+    }
+    edit ratios.Sort();
+    Print("\nMediana {Short(Quantile(ratios, 0.5), 3)}, el peor {Short(ratios[0], 3)}");
+}
+
 fn Main() {
     let args = cli.Args();
     let full = args.Contains("completa");
@@ -479,11 +514,14 @@ fn Main() {
                 Fail("se pasa del límite");
             }
         },
+        "generador" => {
+            Ways(tmp, (args.Get(1)).Or(""));
+        },
         "velocidad" => {
             Speed(tmp, (args.Get(1)).Or(""));
         },
         _ => {
-            Print("uso: nexo run medir.n escala [completa] | contra OTRO [completa] | velocidad [TEXTO]");
+            Print("uso: nexo run medir.n escala [completa] | contra OTRO [completa] | velocidad [TEXTO] | generador [TEXTO]");
         }
     }
     ayuda.Remove(tmp);

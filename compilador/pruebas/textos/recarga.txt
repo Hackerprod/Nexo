@@ -459,7 +459,7 @@ Say("{line}-{x}")
 >>> oye fuera a
 >>> fin
 === funciones
->>> solo exe
+>>> solo C
 >>> programa
 use std.console;
 use std.fs;

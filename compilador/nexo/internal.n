@@ -264,6 +264,43 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                 }
             }
         },
+        // Un programa, o uno al azar por su número, en el intérprete y ya optimizado: tiene que dar lo mismo que sin optimizar.
+        "corre" => {
+            let made = match numbers.I64(rest[0]) {
+                Ok(n) => {
+                    value: Some(azar.Random(n));
+                },
+                Err(_) => {
+                    value: match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
+                        Ok(p) => {
+                            value: Some(p);
+                        },
+                        Err(_) => {
+                            value: None;
+                        }
+                    };
+                }
+            };
+            return match made {
+                Some(p) => {
+                    if not p.Foreign.IsEmpty() {
+                        Print("usa una librería de C");
+                        return 3;
+                    }
+                    raw.Args(3);
+                    match vm.Start(vm.turn.NewWhole(Shared(Value: own.opt.Better(p))), None) {
+                        Ok(_) => {},
+                        Err(e) => {
+                            Print(e);
+                        }
+                    }
+                    value: 0;
+                },
+                None => {
+                    value: 2;
+                }
+            };
+        },
         "consola" => {
             return repl.AsPerson();
         },

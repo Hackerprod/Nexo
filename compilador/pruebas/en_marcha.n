@@ -3,7 +3,7 @@
 // Un guion (`textos/recarga.txt`, `textos/tipos.txt`) es un programa y lo que se hace con él. Cada paso empieza en `>>> `:
 //
 //   programa | archivo RUTA   lo que sigue, hasta el paso siguiente, es el programa u otro archivo de su carpeta
-//   solo MOTOR                `run`, `exe` o `propio`: con los demás no va
+//   solo MOTOR                `run`, `C` o `propio`, que vale también por `exe`: con los demás no va
 //   di LÍNEA                  se le manda
 //   oye LÍNEA                 lo siguiente que escribe; `…` vale por lo que sea
 //   sigue                     se le manda una línea y contesta cualquier cosa: la vuelta del bucle en que estaba acaba con lo de antes
@@ -22,9 +22,9 @@ use std.task;
 use std.test;
 use std.time;
 
-// `exe` se hace con el compilador de C, y `propio`, donde lo hay, sin él.
+// `exe` es el de siempre, optimizado, y `propio`, sin optimizar: los dos sin compilador de C, donde hay generador propio. `C` es optimizado y con él.
 pub fn Engines() -> List<String> with unrestricted {
-    return if ayuda.HasOwn() then ["run", "exe", "propio"] else ["run", "exe"];
+    return if ayuda.HasOwn() then ["run", "exe", "propio", "C"] else ["run", "C"];
 }
 
 pub struct Live {
@@ -64,6 +64,9 @@ pub fn Command(dir: view String, engine: view String, more: view List<String> = 
     }
     var o = ayuda.Order(if engine == "propio" or env.Get("NEXO_UNIT").IsSome() then ["build", "p.n", "-o", "p.exe", "--debug"] else ["build", "p.n", "-o", "p.exe"]);
     Set(edit o, dir, more);
+    if engine == "C" {
+        edit o.Env("NEXO_PROPIO", "0");
+    }
     let r = ayuda.Ran(o);
     test.Check(r.Code == 0, "{r}");
     var c = ayuda.Program("{dir}/p.exe", []);
@@ -300,7 +303,7 @@ pub fn Played(name: view String, script: view String, engine: view String, tmp: 
     // Los archivos que van antes de arrancar.
     var k = 0;
     while steps[k].what == "programa" or steps[k].what == "archivo" or steps[k].what == "solo" {
-        if steps[k].what == "solo" and steps[k].rest != engine {
+        if steps[k].what == "solo" and steps[k].rest != engine and not (steps[k].rest == "propio" and engine == "exe") {
             return "";
         }
         if steps[k].what == "programa" {
