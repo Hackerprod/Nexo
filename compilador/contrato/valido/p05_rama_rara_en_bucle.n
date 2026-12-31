@@ -1,8 +1,8 @@
 // En un bucle de una función con muchos valores a la vista, lo que casi nunca se hace también ve y cambia lo del bucle.
 struct Crew {
-    Region: I64;
-    Far: Bool;
-    Depth: I64;
+    zone: I64;
+    far: Bool;
+    depth: I64;
 }
 
 struct Low {
@@ -32,7 +32,7 @@ extend Low {
         var odd = 0;
         var sum = 0;
         for i in 0..<self.crews.Len() {
-            if k < 0 and self.crews[i].Region == id {
+            if k < 0 and self.crews[i].zone == id {
                 k = i;
             }
         }
@@ -54,7 +54,7 @@ extend Low {
         }
         let third = Name(odd + Turns(sum * sum + k));
         let crew = self.crews[k];
-        if crew.Far {
+        if crew.far {
             return Ok("{first} {second} {third} {k + 100} {low} {high} {odd} {sum} {c} {d}");
         }
         return Ok("{first} {second} {third} {k} {low} {high} {odd} {sum} {a} {b} {c} {d} {e}");
