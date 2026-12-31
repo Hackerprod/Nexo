@@ -1,0 +1,171 @@
+// Las cuentas iguales con campos seguidos se pueden hacer a la vez, y se ve lo mismo que haciéndolas una a una: también cuando lo que se escribe es lo que se va
+// a leer, y cuando los dos sitios son el mismo.
+//> 0.0 0.09375 1.0 -0.375
+//> 1.0374999999999999 0.59375 -0.375 0.8125
+//> 2.0749999999999997 1.09375 -1.75 3.8750000000000004
+//> 3.1125000000000003 1.59375 -3.125 8.90625
+//> 4.1499999999999995 2.09375 -4.5 15.924999999999999
+//> 0.0 0.09375 2.8035438357403413 0.4941777521640199
+//> 1.0374999999999999 0.59375 0.47947210554438335 1.2242937858045222
+//> 2.0749999999999997 1.09375 -1.75 3.8750000000000004
+//> 3.1125000000000003 1.59375 -3.9794721055443834 8.494456214195477
+//> 4.1499999999999995 2.09375 -6.303543835740341 15.055822247835977
+//> 0.0 0.0 -0.16666666666666666 4.0
+//> 0.13617187500000003 0.31125 -1.3338541666666666 18.006249999999998
+//> 0.27234375000000005 0.6225 -2.501041666666666 32.012499999999996
+//> 0.4085156250000001 0.9337500000000001 -3.668229166666667 46.018750000000004
+//> 0.5446875000000001 1.245 -4.835416666666666 60.02499999999999
+//> 2.0 0.375 0.0 4.75
+//> 2.75 0.875 1.75 4.75
+//> 3.5 1.375 3.5 4.75
+//> 4.25 1.875 5.25 4.75
+//> 0.0 0.0 -0.16666666666666666 4.0
+//> NaN 0.31125 -1.3338541666666666 18.006249999999998
+//> 0.27234375000000005 inf -2.501041666666666 32.012499999999996
+//> 0.4085156250000001 0.9337500000000001 -0.0 46.018750000000004
+//> 0.5446875000000001 1.245 -4.835416666666666 60.02499999999999
+//> NaN 239.57969074189657
+//> 0.0 0.0 5.0 4.0
+//> NaN 0.31125 -1.3338541666666666 18.006249999999998
+//> 0.27234375000000005 inf -2.501041666666666 32.012499999999996
+//> 0.4085156250000001 0.9337500000000001 -0.0 46.018750000000004
+//> 0.5446875000000001 1.245 -4.835416666666666 60.02499999999999
+use std.math;
+
+struct Dot {
+    x: F64;
+    y: F64;
+    z: F64;
+    w: F64;
+}
+
+struct Small {
+    a: F32;
+    b: F32;
+    c: F32;
+    d: F32;
+}
+
+fn Move(ps: edit List<Dot>, vs: view List<Dot>, t: view F64) {
+    for i in 0..<ps.Len() {
+        ps[i].x += vs[i].x * t;
+        ps[i].y += vs[i].y * t;
+        ps[i].z += vs[i].z * t;
+        ps[i].w -= vs[i].w * t;
+    }
+}
+
+// Los dos pueden ser el mismo elemento.
+fn Pull(ps: edit List<Dot>, i: view I64, k: view I64, f: view F64) {
+    let dx = ps[i].x - ps[k].x;
+    let dy = ps[i].y - ps[k].y;
+    let far = dx * dx + dy * dy + 1.0;
+    ps[i].z -= dx * f / far;
+    ps[i].w -= dy * f / far;
+    ps[k].z += dx * f / far;
+    ps[k].w += dy * f / far;
+}
+
+// Lo primero que se escribe es lo segundo que se lee.
+fn Chain(p: edit Dot, f: view F64) {
+    p.y = p.x * f;
+    p.z = p.y * f;
+    p.w = p.z * f;
+}
+
+fn Cross(p: edit Dot, f: view F64) {
+    p.x = p.y * f;
+    p.y = p.x * f;
+    p.z = p.w + f;
+    p.w = p.z + f;
+}
+
+fn Turn(p: edit Dot, q: view Dot) {
+    let x = p.x * q.x - p.y * q.y;
+    let y = p.x * q.y + p.y * q.x;
+    p.x = x;
+    p.y = y;
+    p.z = p.z / q.z;
+    p.w = p.w / q.w;
+}
+
+fn Blend(a: edit List<Small>, b: view List<Small>, t: view F32) {
+    for i in 0..<a.Len() {
+        a[i].a = a[i].a * (1.0 - t) + b[i].a * t;
+        a[i].b = a[i].b * (1.0 - t) + b[i].b * t;
+        a[i].c = a[i].c * (1.0 - t) + b[i].c * t;
+        a[i].d = a[i].d * (1.0 - t) + b[i].d * t;
+    }
+}
+
+// Entre dos cuentas iguales hay algo que puede parar el programa: lo de antes ya está escrito.
+fn Fails(ps: edit List<Dot>, ns: view List<I64>, k: view I64) {
+    ps[0].x = ps[0].x * 2.0;
+    let n = ns[k];
+    ps[0].y = ps[0].y * 2.0;
+    ps[0].z = F64(n);
+}
+
+fn Sums(ps: view List<Dot>, t: view F64) -> F64 {
+    var all = Dot(0.0, 0.0, 0.0, 0.0);
+    for p in ps {
+        // Lo que se repite pasa por una llamada.
+        let r = math.Sin(p.x);
+        all.x += p.x * t;
+        all.y += p.y * t;
+        all.z += r * t;
+        all.w += p.w * p.w + p.z * p.z;
+    }
+    return all.x + all.y * 3.0 + all.z * 5.0 + all.w * 7.0;
+}
+
+fn Show(ps: view List<Dot>) {
+    for p in ps {
+        Print("{p.x} {p.y} {p.z} {p.w}");
+    }
+}
+
+fn Main() {
+    var ps: List<Dot> = [];
+    var vs: List<Dot> = [];
+    for i in 0..<5 {
+        let k = F64(i);
+        edit ps.Push(Dot(k, k * 0.5, 1.0 - k, k * k));
+        edit vs.Push(Dot(0.1 * k, 0.25, -k, 1.0 / (k + 1.0)));
+    }
+    for _ in 0..<3 {
+        Move(edit ps, vs, 0.125);
+    }
+    Show(ps);
+    for i in 0..<5 {
+        for k in 0..<5 {
+            Pull(edit ps, i, k, 0.75);
+        }
+    }
+    Show(ps);
+    for edit p in ps {
+        Chain(edit p, 1.5);
+        Cross(edit p, 0.5);
+        Turn(edit p, vs[3]);
+    }
+    Show(ps);
+    var a: List<Small> = [];
+    var b: List<Small> = [];
+    for i in 0..<4 {
+        let k = F32(i);
+        edit a.Push(Small(k, k + 0.5, k * 2.0, 1.0));
+        edit b.Push(Small(8.0, 0.0 - k, k, 16.0));
+    }
+    Blend(edit a, b, 0.25);
+    for s in a {
+        Print("{s.a} {s.b} {s.c} {s.d}");
+    }
+    ps[1].x = 0.0 / 0.0;
+    ps[2].y = 1.0 / 0.0;
+    ps[3].z = -0.0;
+    Move(edit ps, vs, 0.0);
+    Show(ps);
+    Print("{Sums(ps, 2.0)} {Sums(vs, 2.0)}");
+    Fails(edit ps, [4, 5], 1);
+    Show(ps);
+}

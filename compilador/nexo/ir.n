@@ -225,7 +225,9 @@ pub enum Lane {
     Left(I64),
     Right(I64),
     // Bool: ninguno tiene bits en común con el suyo del otro.
-    Clear
+    Clear,
+    // F64: el primero de dos más el segundo.
+    Fold
 }
 
 @derive(Format)

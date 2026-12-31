@@ -279,6 +279,7 @@ pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>
     }
     return out;
 }
+
 fn Sum(a: view I64, b: view I64) -> I64 {
     let most = 17179869184;
     return if a + b > most then most else a + b;

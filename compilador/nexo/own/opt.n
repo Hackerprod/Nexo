@@ -7,7 +7,7 @@ use package.hot;
 use package.hot.{Renumber, Share};
 use package.ir;
 use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
-use package.own.{cold, fronts, merge, paths, quick, ranges, reads, steps, words, write};
+use package.own.{cold, fronts, merge, paths, quick, ranges, reads, steps, twos, words, write};
 use package.vm.inline;
 use std.core;
 use std.math;
@@ -32,6 +32,7 @@ pub fn Better(p: move Program) -> Program with no_io {
     let wide = WordsOf(edit p);
     let slices = SlicesOf(edit p);
     let rows = steps.RowsOf(edit p);
+    let reals = quick.RealsOf(edit p);
     let looks = reads.Readers(p);
     for f in 0..<p.Funcs.Len() {
         if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() {
@@ -81,6 +82,10 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Joined(p);
         edit w.Abreast(p, wide);
         edit w.Webs(p);
+        if edit w.Twos(p, reals) {
+            // Los números que se repiten y no cambian, fuera del bucle.
+            edit w.Hoist(p, true);
+        }
         edit w.Echoes(p);
         edit w.Merge(p);
         edit w.Chill(p);
@@ -1362,7 +1367,7 @@ fn Ends(x: view Inst) -> Bool {
 }
 
 // Los locales que lee, sueltos o no.
-fn ReadsOf(x: view Inst) -> List<I64> {
+pub fn ReadsOf(x: view Inst) -> List<I64> with no_io {
     var uses: List<Use> = [];
     x.Every(edit uses);
     var out: List<I64> = [];
@@ -1383,7 +1388,7 @@ fn Clear(s: edit List<U64>, l: view I64) {
     s[l / 64] = s[l / 64].BitAnd(U64(1).ShiftLeft(l % 64).BitNot());
 }
 
-fn Has(s: view List<U64>, l: view I64) -> Bool {
+pub fn Has(s: view List<U64>, l: view I64) -> Bool with no_io {
     return s[l / 64].ShiftRight(l % 64).BitAnd(1) == 1;
 }
 
@@ -1496,7 +1501,7 @@ fn Small(x: view Inst) -> Option<Value> {
 }
 
 // ¿Se puede quitar, si nadie lee lo que da? No falla, y no cambia nada más.
-fn Pure(p: view Program, x: view Inst) -> Bool {
+pub fn Pure(p: view Program, x: view Inst) -> Bool with no_io {
     return match x {
         Inst.Const(_, _) or Inst.Trunc(_, _, _) or Inst.Un(_, false, _, _) => {
             value: true;
@@ -2574,6 +2579,7 @@ fn IsWhole(p: view Program, t: view I64) -> Bool {
         }
     };
 }
+
 // ¿Es el de 64 bits sin signo?
 fn IsBig(p: view Program, t: view I64) -> Bool {
     return p.Types[t] == TyDef.Int(ir.IntKind.U64);
@@ -2955,6 +2961,7 @@ fn Seen(x: view Inst, all: view List<Place>, first: view I64) -> Inst {
         }
     };
 }
+
 fn SeenAt(q: view Place, all: view List<Place>, first: view I64) -> Place {
     for k in 0..<all.Len() {
         let v = all[k];
@@ -3578,7 +3585,7 @@ extend Work {
                     }
                 };
             },
-            Inst.Ref(_, _) => {
+            Inst.Ref(_, _) or Inst.Raw(_, _, _, _) => {
                 value: self.Locates(p, x);
             },
             // Lo que ya salió de un bucle de dentro.
@@ -5254,6 +5261,10 @@ extend Work {
                     }
                 });
             },
+            // Repetir un número en todos los sitios de un registro.
+            Inst.Raw(_, RawOp.Lanes(Lane.Spread), None, _) => {
+                value: true;
+            },
             _ => {
                 value: false;
             }
@@ -5764,13 +5775,19 @@ extend Work {
     }
     // Pone cada una detrás de la que ya hay en `at - 1`, dentro del mismo trozo: quien salte a `at` no pasa por ella.
     fn Advance(self: edit, extra: view List<Extra>) {
+        edit self.Renew(extra, core.FillList(false, self.code.Len()));
+    }
+    // Lo mismo, sin las que sobran: quien salta a una llega a lo que se añade detrás de ella.
+    fn Renew(self: edit, extra: view List<Extra>, drop: view List<Bool>) {
         var code: List<Inst> = [];
         var locs: List<Loc> = [];
         var starts: List<I64> = [];
         for i in 0..<self.code.Len() {
             edit starts.Push(code.Len());
-            edit code.Push(self.code[i]);
-            edit locs.Push(self.locs[i]);
+            if not drop[i] {
+                edit code.Push(self.code[i]);
+                edit locs.Push(self.locs[i]);
+            }
             for x in extra {
                 if x.at == i + 1 {
                     for y in x.code {
@@ -5797,6 +5814,41 @@ extend Work {
         }
         self.code = move code;
         self.locs = move locs;
+    }
+    // Las cuentas con decimales que van seguidos en la memoria, varias a la vez (`twos.n`).
+    fn Twos(self: edit, p: view Program, reals: view twos.Reals) -> Bool {
+        if reals.Double < 0 and reals.Single < 0 {
+            return false;
+        }
+        edit self.Look(p);
+        edit self.Needs();
+        var extra: List<Extra> = [];
+        var drop = core.FillList(false, self.code.Len());
+        var after: List<List<U64>> = [];
+        for b in 0..<self.blocks.Len() {
+            edit after.Push(self.After(b));
+        }
+        for b in 0..<self.blocks.Len() {
+            if not self.live[self.blocks[b].from] {
+                continue;
+            }
+            match twos.Together(p, self.code, self.locals, self.blocks[b].from, self.blocks[b].to, after[b], reals) {
+                Some(j) => {
+                    for x in j.Extra {
+                        edit extra.Push(Extra(x.At + 1, [x.Code]));
+                    }
+                    for i in j.Gone {
+                        drop[i] = true;
+                    }
+                    edit self.locals.Append(j.Locals);
+                },
+                None => {}
+            }
+        }
+        if not extra.IsEmpty() {
+            edit self.Renew(extra, drop);
+        }
+        return not extra.IsEmpty();
     }
     // Lo que vale `o` en `at`, si es un contador más algo que no cambia.
     fn LineOf(self: view, o: view Opnd, by: view I64, at: view I64, l: view Loop, counts: view List<steps.Count>, set: view List<I64>, deep: view I64) -> Option<steps.Line> {

@@ -555,6 +555,7 @@ pub fn Here(a: edit Asm, reg: view I64, label: view I64) with no_io {
     edit a.Jumps(label);
     W(edit a, 268435456 + R(reg));
 }
+
 pub fn JumpTo(a: edit Asm, reg: view I64) with no_io {
     W(edit a, 3592355840 + R(reg) * 32);
 }
@@ -760,6 +761,11 @@ pub fn SpreadV(a: edit Asm, kind: view I64, to: view I64, source: view I64) with
     } else {
         W(edit a, 1308623872 + (kind - 3) * 4 * 65536 + V(source) * 32 + V(to));
     }
+}
+
+// La suma de los dos de 64 bits.
+pub fn FoldV(a: edit Asm, to: view I64, x: view I64) with no_io {
+    W(edit a, 2121324544 + V(x) * 32 + V(to));
 }
 
 // El mayor de los cuatro de 32 bits, en el primero.

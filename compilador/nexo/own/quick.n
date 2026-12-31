@@ -10,6 +10,7 @@ use package.ir.{At, Bin, Func, Inst, IntKind, Lane, Loc, Local, Num, Opnd, Place
 use package.own.lanes;
 use package.own.lanes.{Row, Weave};
 use package.own.opt;
+use package.own.twos;
 use std.core;
 use std.math;
 
@@ -423,6 +424,29 @@ fn LanesOf(p: edit Program, item: view I64) -> I64 {
     }
     edit p.Types.Push(TyDef.Lanes(item));
     return p.Types.Len() - 1;
+}
+
+// Los tipos de los decimales que usa el programa, y los de varios juntos.
+pub fn RealsOf(p: edit Program) -> twos.Reals with no_io {
+    var out = twos.Reals(-1, -1, -1, -1);
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.F32 => {
+                out.Single = t;
+            },
+            TyDef.F64 => {
+                out.Double = t;
+            },
+            _ => {}
+        }
+    }
+    if out.Single >= 0 {
+        out.Singles = LanesOf(edit p, out.Single);
+    }
+    if out.Double >= 0 {
+        out.Doubles = LanesOf(edit p, out.Double);
+    }
+    return out;
 }
 
 fn SliceOf(p: edit Program, item: view I64) -> I64 {

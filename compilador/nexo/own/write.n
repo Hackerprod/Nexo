@@ -237,6 +237,8 @@ pub struct Gen {
     zeroed: I64;
     // Cuál se escribe detrás de la de ahora, o -1.
     next: I64;
+    // ¿Hay en esta función registros con varios números a la vez?
+    broad: Bool;
 }
 
 // Un trozo de la función que se escribe seguido: hasta `to`, sin él.
@@ -538,7 +540,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1, false);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1970,7 +1972,9 @@ extend Gen {
             edit self.asides.Push(calls[i] == 1 and often[i] > 0);
         }
         let rings = if self.guide.IsEmpty() then chill.Rings(code, live, often) else [];
+        self.broad = false;
         for l in 0..<n {
+            self.broad = self.broad or kinds[l] == 2 and LanesOf(p, p.Funcs[f].Locals[l].Type) >= 0;
             // Los que llevan varios a la vez no se apartan.
             if kinds[l] == 2 and self.needs[l].Cost > 0 and LanesOf(p, p.Funcs[f].Locals[l].Type) >= 0 {
                 self.needs[l].Calls = true;
@@ -2186,7 +2190,9 @@ extend Gen {
         return out;
     }
     fn Keeps(self: edit, s: view Save) {
-        if s.float {
+        if s.float and s.size == 16 {
+            edit self.a.StoreV(Near(asm.Rbp, s.at), s.reg);
+        } else if s.float {
             edit self.a.StoreF(s.size == 8, Near(asm.Rbp, s.at), s.reg);
         } else {
             edit self.a.Store(s.size, Near(asm.Rbp, s.at), s.reg);
@@ -2217,13 +2223,17 @@ extend Gen {
                 return;
             }
         }
-        let s = Save(r, float, edit self.Room(8), 8, false, false);
+        // Si la función lleva varios en un registro, se guarda entero.
+        let size = if float and self.broad then 16 else 8;
+        let s = Save(r, float, edit self.Room(size), size, false, false);
         edit self.keeps.Push(s);
         edit out.Push(s);
     }
     fn Back(self: edit, saved: view List<Save>) {
         for s in saved {
-            if s.float {
+            if s.float and s.size == 16 {
+                edit self.a.LoadV(s.reg, Near(asm.Rbp, s.at));
+            } else if s.float {
                 edit self.a.LoadF(s.reg, s.size == 8, Near(asm.Rbp, s.at));
             } else {
                 edit self.a.Load(s.reg, s.size, s.signed, Near(asm.Rbp, s.at));
@@ -6489,6 +6499,12 @@ extend Gen {
                 };
                 let s = if kind >= 4 then edit self.Float(p, v[0], e, 0) else edit self.Int(p, v[0], accumulator);
                 edit self.a.SpreadV(kind, r, s);
+            },
+            Lane.Fold => {
+                let x = edit self.Many(v[0], 0);
+                edit self.a.FoldV(r, x);
+                edit self.KeepF(p, d, r);
+                return;
             },
             Lane.Clear => {
                 let x = edit self.Many(v[0], 0);

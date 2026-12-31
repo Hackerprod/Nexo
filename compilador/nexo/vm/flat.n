@@ -1691,6 +1691,9 @@ extend Maker {
                     },
                     Lane.Clear => {
                         value: 12;
+                    },
+                    Lane.Fold => {
+                        value: 15;
                     }
                 };
             },

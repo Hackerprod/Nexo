@@ -959,6 +959,18 @@ extend Asm {
             edit self.Mix(to, to, 0);
         }
     }
+    // La suma de los dos de ocho bytes que hay en `x`. Usa el registro 0.
+    pub fn FoldV(self: edit, to: view I64, x: view I64) with no_io {
+        if self.Arm {
+            arm.FoldV(edit self, to, x);
+            return;
+        }
+        let high = if to == 0 then 1 else 0;
+        edit self.MoveF(high, x);
+        edit self.Do(102, 3861, 4, high, Rm.Reg(high));
+        edit self.MoveF(to, x);
+        edit self.AluF(88, true, to, Rm.Reg(high));
+    }
     // ¿No tienen ningún bit en común? Queda en los avisos, como igual. Usa los registros 0 y 1 y el primero de los otros.
     pub fn ClearV(self: edit, a: view I64, b: view I64) with no_io {
         edit self.MoveF(0, a);

@@ -1,0 +1,679 @@
+// Las cuentas iguales con decimales que están seguidos en la memoria se hacen a la vez: `p.x += v.x * t; p.y += v.y * t;`. Se empieza por lo que se escribe y se
+// sube por las cuentas de las que sale, mientras todas hagan lo mismo. Lo que se lee y se escribe cambia de sitio, así que se comprueba que ningún acceso
+// se adelante a otro que toca lo mismo.
+use package.ir;
+use package.ir.{Arg, Bin, Inst, Lane, Local, Opnd, Place, Program, Proj, RawOp, TyDef, Value};
+use package.own.opt;
+use std.core;
+
+// Los tipos de los decimales y los de varios de ellos juntos; -1, el programa no los tiene.
+pub struct Reals {
+    pub Single: I64;
+    pub Singles: I64;
+    pub Double: I64;
+    pub Doubles: I64;
+}
+
+// Un sitio de la memoria: el valor que lo tiene y a cuántos bytes de su principio está.
+struct Spot {
+    whole: Place;
+    by: I64;
+}
+
+// Varios valores que se hacen juntos en `At`: lo que hace cada uno, y el local que los tiene.
+struct Pack {
+    items: List<Opnd>;
+    at: I64;
+    to: I64;
+    how: Inst;
+    // Lo que se lee, si es una lectura.
+    reads: List<I64>;
+    // Repetir uno que viene de fuera vale en cualquier sitio.
+    loose: Bool;
+    cost: I64;
+}
+
+// Lo que hay que añadir detrás de `At`, y las instrucciones que sobran.
+pub struct Extra {
+    pub At: I64;
+    pub Code: Inst;
+}
+
+pub struct Joint {
+    pub Extra: List<Extra>;
+    pub Gone: List<I64>;
+    pub Locals: List<Local>;
+}
+
+struct Twos {
+    code: List<Inst>;
+    from: I64;
+    to: I64;
+    locals: List<Local>;
+    // Quién escribe cada local dentro del trozo: -1, nadie, y -2, más de uno.
+    makers: List<I64>;
+    packs: List<Pack>;
+    // Adónde va cada acceso a la memoria que se mueve.
+    moved: List<I64>;
+    fresh: List<Local>;
+}
+
+fn ItemAt(p: view Program, locals: view List<Local>, q: view Place) -> Option<Spot> {
+    if q.Proj.IsEmpty() {
+        return None;
+    }
+    for x in q.Proj {
+        match x {
+            Proj.Field(_) or Proj.At(_) or Proj.Past(_, _) => {},
+            _ => {
+                return None;
+            }
+        }
+    }
+    let k = q.Proj.Len() - 1;
+    var whole = Place(q.Base, q.Proj[0..<k].ToList());
+    let t = opt.TypeAt(p, locals, whole);
+    let e = opt.TypeAt(p, locals, q);
+    if t < 0 or e < 0 {
+        return None;
+    }
+    let size = p.Layout(e).Size;
+    match q.Proj[k] {
+        Proj.Field(i) => {
+            return Some(Spot(whole, p.Offset(t, i)));
+        },
+        Proj.At(Opnd.Const(Value.Int(n))) => {
+            if n.Neg or n.Abs > 100000 {
+                return None;
+            }
+            edit whole.Proj.Push(Proj.At(Opnd.Const(Value.Int(ir.Num(false, 0)))));
+            return Some(Spot(whole, I64(n.Abs) * size));
+        },
+        Proj.Past(o, by) => {
+            edit whole.Proj.Push(Proj.Past(o, 0));
+            return Some(Spot(whole, by * size));
+        },
+        _ => {}
+    }
+    return None;
+}
+
+// Los locales que hacen falta para llegar a ese lugar.
+fn Needs(q: view Place) -> List<I64> {
+    var out = [q.Base];
+    for x in q.Proj {
+        match x {
+            Proj.At(Opnd.Local(l)) or Proj.Past(Opnd.Local(l), _) => {
+                edit out.Push(l);
+            },
+            _ => {}
+        }
+    }
+    return out;
+}
+
+// ¿Pueden ser el mismo sitio de la memoria?
+fn Meet(p: view Program, locals: view List<Local>, a: view Place, b: view Place) -> Bool {
+    let x = ItemAt(p, locals, a);
+    let y = ItemAt(p, locals, b);
+    match x {
+        Some(s) => {
+            match y {
+                Some(o) => {
+                    if s.whole == o.whole {
+                        let m = p.Layout(opt.TypeAt(p, locals, a)).Size;
+                        let n = p.Layout(opt.TypeAt(p, locals, b)).Size;
+                        return s.by < o.by + n and o.by < s.by + m;
+                    }
+                    // Dos campos distintos de dos valores del mismo tipo: o es el mismo valor o no se tocan.
+                    match a.Proj[a.Proj.Len() - 1] {
+                        Proj.Field(i) => {
+                            match b.Proj[b.Proj.Len() - 1] {
+                                Proj.Field(k) => {
+                                    return not (i != k and opt.TypeAt(p, locals, s.whole) == opt.TypeAt(p, locals, o.whole));
+                                },
+                                _ => {}
+                            }
+                        },
+                        _ => {}
+                    }
+                },
+                None => {}
+            }
+        },
+        None => {}
+    }
+    return true;
+}
+
+fn IsLoose(o: view Opnd, makers: view List<I64>) -> Bool {
+    return match o {
+        Opnd.Local(l) => {
+            value: makers[l] == -1;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+pub fn Together(p: view Program, code: view List<Inst>, locals: view List<Local>, from: view I64, to: view I64, after: view List<U64>, reals: view Reals) -> Option<Joint> with no_io {
+    var stores: List<I64> = [];
+    for i in from..=to {
+        match code[i] {
+            Inst.Store(q, _) => {
+                if not q.Proj.IsEmpty() {
+                    let t = opt.TypeAt(p, locals, q);
+                    if t >= 0 and (t == reals.Double or t == reals.Single) {
+                        edit stores.Push(i);
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    if stores.Len() < 2 or to - from > 400 {
+        return None;
+    }
+    var w = Twos(code, from, to, locals, core.FillList(-1, locals.Len()), [], core.FillList(-1, code.Len()), []);
+    for i in from..=to {
+        let d = code[i].Dst();
+        if d >= 0 {
+            w.makers[d] = if w.makers[d] == -1 then i else -2;
+        }
+    }
+    var roots: List<I64> = [];
+    var used = core.FillList(false, code.Len());
+    for i in stores {
+        if used[i] {
+            continue;
+        }
+        let row = w.Row(p, i, stores, used, reals);
+        if row.IsEmpty() {
+            continue;
+        }
+        let packs = w.packs.Len();
+        let fresh = w.fresh.Len();
+        let moved = w.moved;
+        if edit w.Root(p, row, reals) {
+            for k in row {
+                used[k] = true;
+                edit roots.Push(k);
+            }
+        } else {
+            while w.packs.Len() > packs {
+                Drop(edit w.packs.Pop());
+            }
+            while w.fresh.Len() > fresh {
+                Drop(edit w.fresh.Pop());
+            }
+            w.moved = moved;
+        }
+    }
+    if roots.IsEmpty() {
+        return None;
+    }
+    var gone = roots;
+    edit w.Folds(p, edit gone, reals);
+    return w.Worth(p, move gone, roots.Len(), after);
+}
+
+extend Twos {
+    // Los que se escriben seguidos a partir de uno: tantos como caben en un registro, o ninguno.
+    fn Row(self: view, p: view Program, i: view I64, stores: view List<I64>, used: view List<Bool>, reals: view Reals) -> List<I64> {
+        let q = PlaceOf(self.code[i]);
+        let t = opt.TypeAt(p, self.locals, q);
+        let size = p.Layout(t).Size;
+        match ItemAt(p, self.locals, q) {
+            Some(s) => {
+                var out = [i];
+                for n in 1..<16 / size {
+                    var hit = -1;
+                    for k in stores {
+                        let r = PlaceOf(self.code[k]);
+                        if not used[k] and k != i and opt.TypeAt(p, self.locals, r) == t {
+                            match ItemAt(p, self.locals, r) {
+                                Some(o) => {
+                                    if o.whole == s.whole and o.by == s.by + n * size {
+                                        // Escrito dos veces no se sabe cuál es.
+                                        hit = if hit == -1 then k else -2;
+                                    }
+                                },
+                                None => {}
+                            }
+                        }
+                    }
+                    if hit < 0 {
+                        return [];
+                    }
+                    edit out.Push(hit);
+                }
+                return out;
+            },
+            None => {}
+        }
+        return [];
+    }
+
+    fn Root(self: edit, p: view Program, row: view List<I64>, reals: view Reals) -> Bool {
+        var items: List<Opnd> = [];
+        var last = 0;
+        for k in row {
+            match self.code[k] {
+                Inst.Store(_, o) => {
+                    edit items.Push(o);
+                },
+                _ => {}
+            }
+            last = if k > last then k else last;
+        }
+        let t = opt.TypeAt(p, self.locals, PlaceOf(self.code[row[0]]));
+        let packs = self.packs.Len();
+        for late in [false, true] {
+            let v = edit self.Made(p, items, t, last, late, 0, reals);
+            if v >= 0 {
+                for k in row {
+                    self.moved[k] = last;
+                }
+                if self.Holds(p) {
+                    let nothing = self.locals.Len() + self.fresh.Len();
+                    edit self.fresh.Push(Local(if t == reals.Double then reals.Doubles else reals.Singles, false, None));
+                    edit self.packs.Push(Pack([], last, nothing, Inst.Raw(nothing, RawOp.Lanes(Lane.Save), Some(PlaceOf(self.code[row[0]])), [Opnd.Local(self.packs[v].to)]), [], false, 2));
+                    return true;
+                }
+            }
+            // Las lecturas, donde estaba la última en vez de donde estaba la primera.
+            while self.packs.Len() > packs {
+                match edit self.packs.Pop() {
+                    Some(x) => {
+                        for k in x.reads {
+                            self.moved[k] = -1;
+                        }
+                    },
+                    None => {}
+                }
+            }
+            for k in row {
+                self.moved[k] = -1;
+            }
+            self.fresh = self.fresh[0..<self.packs.Len()].ToList();
+        }
+        return false;
+    }
+
+    // Quien hace varios valores a la vez, que hacen falta en `user`; -1, no se puede.
+    fn Made(self: edit, p: view Program, items: view List<Opnd>, t: view I64, user: view I64, late: view Bool, deep: view I64, reals: view Reals) -> I64 {
+        var same = true;
+        for o in items {
+            same = same and o == items[0];
+        }
+        for k in 0..<self.packs.Len() {
+            if self.packs[k].items == items {
+                if self.packs[k].loose and user < self.packs[k].at {
+                    self.packs[k].at = user;
+                }
+                return if self.packs[k].at <= user then k else -1;
+            }
+        }
+        let wide = if t == reals.Double then reals.Doubles else reals.Singles;
+        if same {
+            var at = user;
+            var loose = true;
+            match items[0] {
+                Opnd.Local(l) => {
+                    if self.makers[l] != -1 {
+                        if self.makers[l] < 0 or self.makers[l] >= user {
+                            return -1;
+                        }
+                        at = self.makers[l];
+                        loose = false;
+                    }
+                },
+                _ => {}
+            }
+            return edit self.Put(items, at, wide, RawOp.Lanes(Lane.Spread), None, [items[0]], [], loose, if loose then 1 else 3);
+        }
+        var makers: List<I64> = [];
+        for o in items {
+            match o {
+                Opnd.Local(l) => {
+                    let m = self.makers[l];
+                    if m < 0 or m >= user or makers.Contains(m) or self.locals[l].Type != t {
+                        return -1;
+                    }
+                    edit makers.Push(m);
+                },
+                _ => {
+                    return -1;
+                }
+            }
+        }
+        let one = self.code[makers[0]];
+        match one {
+            Inst.Copy(_, q) => {
+                return edit self.Read(p, items, makers, q, wide, late);
+            },
+            Inst.Bin(_, op, _, _, _) => {
+                let lane = match op {
+                    Bin.Add => {
+                        value: Lane.Add;
+                    },
+                    Bin.Sub => {
+                        value: Lane.Sub;
+                    },
+                    Bin.Mul => {
+                        value: Lane.Mul;
+                    },
+                    Bin.Div => {
+                        value: Lane.Div;
+                    },
+                    _ => {
+                        value: Lane.Clear;
+                    }
+                };
+                if lane == Lane.Clear or deep > 12 {
+                    return -1;
+                }
+                var left: List<Opnd> = [];
+                var right: List<Opnd> = [];
+                var first = makers[0];
+                var last = makers[0];
+                for m in makers {
+                    match self.code[m] {
+                        Inst.Bin(_, o, a, b, _) => {
+                            if o != op {
+                                return -1;
+                            }
+                            edit left.Push(a);
+                            edit right.Push(b);
+                        },
+                        _ => {
+                            return -1;
+                        }
+                    }
+                    first = if m < first then m else first;
+                    last = if m > last then m else last;
+                }
+                // Lo que lee cada uno tiene que estar hecho antes que él.
+                for k in 0..<makers.Len() {
+                    if not self.Before(left[k], makers[k]) or not self.Before(right[k], makers[k]) {
+                        return -1;
+                    }
+                }
+                let a = edit self.Made(p, left, t, last, late, deep + 1, reals);
+                if a < 0 {
+                    return -1;
+                }
+                let b = edit self.Made(p, right, t, last, late, deep + 1, reals);
+                if b < 0 {
+                    return -1;
+                }
+                let args = [Opnd.Local(self.packs[a].to), Opnd.Local(self.packs[b].to)];
+                return edit self.Put(items, last, wide, RawOp.Lanes(lane), None, args, [], false, 2);
+            },
+            _ => {}
+        }
+        return -1;
+    }
+
+    fn Before(self: view, o: view Opnd, at: view I64) -> Bool {
+        return match o {
+            Opnd.Local(l) => {
+                value: self.makers[l] == -1 or self.makers[l] >= 0 and self.makers[l] < at;
+            },
+            _ => {
+                value: true;
+            }
+        };
+    }
+
+    fn Read(self: edit, p: view Program, items: view List<Opnd>, makers: view List<I64>, q: view Place, wide: view I64, late: view Bool) -> I64 {
+        match ItemAt(p, self.locals, q) {
+            Some(s) => {
+                let size = p.Layout(opt.TypeAt(p, self.locals, q)).Size;
+                var at = makers[0];
+                for k in 1..<makers.Len() {
+                    match self.code[makers[k]] {
+                        Inst.Copy(_, r) => {
+                            match ItemAt(p, self.locals, r) {
+                                Some(o) => {
+                                    if o.whole != s.whole or o.by != s.by + k * size {
+                                        return -1;
+                                    }
+                                },
+                                None => {
+                                    return -1;
+                                }
+                            }
+                        },
+                        _ => {
+                            return -1;
+                        }
+                    }
+                    at = if (makers[k] > at) == late then makers[k] else at;
+                }
+                for m in makers {
+                    // Ya se lee con otros.
+                    if self.moved[m] >= 0 {
+                        return -1;
+                    }
+                }
+                for m in makers {
+                    self.moved[m] = at;
+                }
+                return edit self.Put(items, at, wide, RawOp.Lanes(Lane.Load), Some(q), [], makers, false, 2);
+            },
+            None => {}
+        }
+        return -1;
+    }
+
+    fn Put(self: edit, items: view List<Opnd>, at: view I64, t: view I64, op: view RawOp, q: view Option<Place>, args: view List<Opnd>, reads: view List<I64>, loose: view Bool, cost: view I64) -> I64 {
+        let d = self.locals.Len() + self.fresh.Len();
+        edit self.fresh.Push(Local(t, false, None));
+        edit self.packs.Push(Pack(items, at, d, Inst.Raw(d, op, q, args), reads, loose, cost));
+        return self.packs.Len() - 1;
+    }
+
+    // ¿Sigue cada acceso que se mueve en el mismo orden con los que tocan lo mismo?
+    fn Holds(self: view, p: view Program) -> Bool {
+        for i in self.from..=self.to {
+            if self.moved[i] < 0 {
+                continue;
+            }
+            let q = PlaceOf(self.code[i]);
+            let writes = IsStore(self.code[i]);
+            let needs = Needs(q);
+            let low = if self.moved[i] < i then self.moved[i] else i;
+            let high = if self.moved[i] < i then i else self.moved[i];
+            for k in self.from..=self.to {
+                if k == i {
+                    continue;
+                }
+                let x = self.code[k];
+                let between = k >= low and k <= high;
+                if between and x.Dst() >= 0 and needs.Contains(x.Dst()) {
+                    return false;
+                }
+                let now = if self.moved[k] >= 0 then self.moved[k] else k;
+                let turned = (k < i) != (now < self.moved[i] or now == self.moved[i] and k < i);
+                match x {
+                    Inst.Copy(_, r) => {
+                        if turned and writes and not self.Mine(r) and Meet(p, self.locals, q, r) {
+                            return false;
+                        }
+                        // Si el otro puede fallar, lo escrito antes tiene que estar escrito.
+                        if between and writes and not Quiet(r) {
+                            return false;
+                        }
+                    },
+                    Inst.Store(r, _) => {
+                        if turned and not self.Mine(r) and Meet(p, self.locals, q, r) {
+                            return false;
+                        }
+                        if between and not Quiet(r) {
+                            return false;
+                        }
+                    },
+                    _ => {
+                        if between and not Harmless(p, x) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+    // ¿Es un número suelto, que no está en la memoria?
+    fn Mine(self: view, q: view Place) -> Bool {
+        return q.Proj.IsEmpty() and not self.locals[q.Base].IsRef;
+    }
+
+    // Una suma de dos que ya se hacen juntos: `x * x + y * y`.
+    fn Folds(self: edit, p: view Program, gone: edit List<I64>, reals: view Reals) {
+        if reals.Double < 0 {
+            return;
+        }
+        for i in self.from..=self.to {
+            let one = self.code[i];
+            match one {
+                Inst.Bin(d, Bin.Add, a, b, t) => {
+                    if t != reals.Double or a == b {
+                        continue;
+                    }
+                    let packs = self.packs.Len();
+                    let fresh = self.fresh.Len();
+                    let moved = self.moved;
+                    let v = edit self.Made(p, [a, b], t, i, false, 0, reals);
+                    if v >= 0 and self.packs.Len() <= packs + 1 and self.moved == moved {
+                        edit self.packs.Push(Pack([], i, d, Inst.Raw(d, RawOp.Lanes(Lane.Fold), None, [Opnd.Local(self.packs[v].to)]), [], false, 4));
+                        edit gone.Push(i);
+                    } else {
+                        while self.packs.Len() > packs {
+                            Drop(edit self.packs.Pop());
+                        }
+                        self.fresh = self.fresh[0..<fresh].ToList();
+                        self.moved = moved;
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+
+    // Se hace si lo que sobra cuesta más que lo que se añade.
+    fn Worth(self: view, p: view Program, given: view List<I64>, stores: view I64, after: view List<U64>) -> Option<Joint> {
+        var left = core.FillList(0, self.locals.Len());
+        for i in self.from..=self.to {
+            for l in opt.ReadsOf(self.code[i]) {
+                left[l] += 1;
+            }
+        }
+        for x in self.packs {
+            for l in opt.ReadsOf(x.how) {
+                if l < left.Len() {
+                    left[l] += 1;
+                }
+            }
+        }
+        var gone = given;
+        var gain = 0;
+        var k = 0;
+        while k < gone.Len() {
+            let x = self.code[gone[k]];
+            gain += match x {
+                Inst.Copy(_, _) => {
+                    value: 1;
+                },
+                _ => {
+                    value: 2;
+                }
+            };
+            for l in opt.ReadsOf(x) {
+                left[l] -= 1;
+                let m = self.makers[l];
+                if left[l] == 0 and m >= 0 and not gone.Contains(m) and not opt.Has(after, l) and not self.locals[l].IsRef and opt.Pure(p, self.code[m]) {
+                    // Lo primero de una resta o una división no se puede leer a la vez que se cuenta.
+                    gain += match x {
+                        Inst.Bin(_, op, a, _, _) => {
+                            value: if (op == Bin.Sub or op == Bin.Div) and a == Opnd.Local(l) then 1 else 0;
+                        },
+                        _ => {
+                            value: 0;
+                        }
+                    };
+                    edit gone.Push(m);
+                }
+            }
+            k += 1;
+        }
+        for x in self.packs {
+            gain -= x.cost;
+        }
+        if gain < 3 {
+            return None;
+        }
+        var extra: List<Extra> = [];
+        for x in self.packs {
+            edit extra.Push(Extra(x.at, x.how));
+        }
+        return Some(Joint(move extra, move gone, self.fresh));
+    }
+}
+
+fn PlaceOf(x: view Inst) -> Place {
+    return match x {
+        Inst.Copy(_, q) or Inst.Store(q, _) => {
+            value: q;
+        },
+        _ => {
+            value: Place(0, []);
+        }
+    };
+}
+
+fn IsStore(x: view Inst) -> Bool {
+    return match x {
+        Inst.Store(_, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// ¿Se llega sin comprobar nada?
+fn Quiet(q: view Place) -> Bool {
+    for x in q.Proj {
+        match x {
+            Proj.Index(_) => {
+                return false;
+            },
+            _ => {}
+        }
+    }
+    return true;
+}
+
+// Ni puede fallar, ni mira ni cambia la memoria.
+fn Harmless(p: view Program, x: view Inst) -> Bool {
+    return match x {
+        Inst.Ref(_, q) => {
+            value: Quiet(q);
+        },
+        Inst.CallExt(_, name, args) => {
+            value: name == "math_sqrt" and args.Len() == 1;
+        },
+        Inst.Copy(_, _) or Inst.Tag(_, _) or Inst.Len(_, _) => {
+            value: false;
+        },
+        Inst.Raw(_, RawOp.Lanes(op), None, _) => {
+            value: true;
+        },
+        _ => {
+            value: opt.Pure(p, x);
+        }
+    };
+}
