@@ -107,6 +107,17 @@ pub struct Asm {
     pub Gives: I64;
     // Lo que ha dado la función a la que se acaba de llamar sigue en los registros por donde sale.
     pub Fresh: Bool;
+    // En arm64, las direcciones que ya están hechas en los dos registros de eso, y hasta dónde del código se ha mirado que lo siguen estando.
+    pub Spots: List<Reckoned>;
+    pub Seen: I64;
+}
+
+// `In` = `Base` + `Index` desplazado.
+pub struct Reckoned {
+    pub In: I64;
+    pub Base: I64;
+    pub Index: I64;
+    pub Shift: I64;
 }
 
 pub struct Number {
@@ -115,7 +126,7 @@ pub struct Number {
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -207,6 +218,7 @@ extend Asm {
         self.Moved = -1;
         self.ProductEnd = -1;
         self.Zeroed = -1;
+        edit self.Spots.Clear();
     }
     // En arm64, el otro registro del marco, `low` por debajo de rbp. Quien lo pide lo ha guardado.
     pub fn Lower(self: edit, low: view I64) with no_io {
@@ -1008,6 +1020,16 @@ extend Asm {
         edit self.Do(243, 3967, 4, source, Rm.At(m));
     }
     // `a` con `b`. Un producto de 32 bits usa también los registros 1 y 15, y `b` puede ser el 1.
+    // Solo en arm64.
+    pub fn ThreeV(self: edit, op: view I64, kind: view I64, to: view I64, x: view I64, y: view I64) with no_io {
+        arm.ThreeV(edit self, op, kind, to, x, y);
+    }
+    pub fn ScaleV(self: edit, kind: view I64, to: view I64, x: view I64, one: view I64) with no_io {
+        arm.ScaleV(edit self, kind, to, x, one);
+    }
+    pub fn ThreeF(self: edit, op: view I64, wide: view Bool, to: view I64, x: view I64, y: view I64) with no_io {
+        arm.ThreeF(edit self, op, wide, to, x, y);
+    }
     pub fn AluV(self: edit, op: view I64, kind: view I64, a: view I64, b: view I64) with no_io {
         if self.Arm {
             arm.AluV(edit self, op, kind, a, b);

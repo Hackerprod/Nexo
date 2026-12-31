@@ -1,0 +1,98 @@
+// Dividir entre un número escrito lo que se sabe que no es negativo: los bordes de 63 bits, con divisores de todos los tamaños.
+// Las sumas las ha hecho aparte un programa con enteros sin límite.
+//> 0
+//> 9683529650573672993
+//> 920315227437794370
+//> 4290591520192069409
+//> 3830433906473171976
+//> 2208536900135816609
+//> 8115444102823782479
+//> 2199396316118575566
+//> 726501922516923873
+//> 8645512191100345319
+//> 7570938127552876644
+//> 3830433906473171976
+//> 2208536900135816609
+//> 2208536900135816609
+//> 3264876103389328450
+//> 3830433906473171976
+//> 3830433906473171976
+//> 2208536900135816609
+//> 4290591520192069409
+//> 3830433906473171976
+//> 10798509519102292016
+//> 10338351905383394799
+//> 16477922112813302728
+fn Sum(x: view I64) -> U64 {
+    if x < 0 {
+        return 0;
+    }
+    var h = U64(0);
+    h = h.WrappingMul(31).WrappingAdd((x / 3).WrappingU64().WrappingMul(7)).WrappingAdd((x % 3).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 5).WrappingU64().WrappingMul(7)).WrappingAdd((x % 5).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 6).WrappingU64().WrappingMul(7)).WrappingAdd((x % 6).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 7).WrappingU64().WrappingMul(7)).WrappingAdd((x % 7).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 9).WrappingU64().WrappingMul(7)).WrappingAdd((x % 9).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 10).WrappingU64().WrappingMul(7)).WrappingAdd((x % 10).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 11).WrappingU64().WrappingMul(7)).WrappingAdd((x % 11).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 13).WrappingU64().WrappingMul(7)).WrappingAdd((x % 13).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 25).WrappingU64().WrappingMul(7)).WrappingAdd((x % 25).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 60).WrappingU64().WrappingMul(7)).WrappingAdd((x % 60).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 97).WrappingU64().WrappingMul(7)).WrappingAdd((x % 97).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 100).WrappingU64().WrappingMul(7)).WrappingAdd((x % 100).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 125).WrappingU64().WrappingMul(7)).WrappingAdd((x % 125).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 641).WrappingU64().WrappingMul(7)).WrappingAdd((x % 641).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 1000).WrappingU64().WrappingMul(7)).WrappingAdd((x % 1000).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 1009).WrappingU64().WrappingMul(7)).WrappingAdd((x % 1009).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 3600).WrappingU64().WrappingMul(7)).WrappingAdd((x % 3600).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 65537).WrappingU64().WrappingMul(7)).WrappingAdd((x % 65537).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 100000007).WrappingU64().WrappingMul(7)).WrappingAdd((x % 100000007).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 999999937).WrappingU64().WrappingMul(7)).WrappingAdd((x % 999999937).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 4294967295).WrappingU64().WrappingMul(7)).WrappingAdd((x % 4294967295).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 4294967296).WrappingU64().WrappingMul(7)).WrappingAdd((x % 4294967296).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 4294967297).WrappingU64().WrappingMul(7)).WrappingAdd((x % 4294967297).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 6700417).WrappingU64().WrappingMul(7)).WrappingAdd((x % 6700417).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 1000000007).WrappingU64().WrappingMul(7)).WrappingAdd((x % 1000000007).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 4611686018427387903).WrappingU64().WrappingMul(7)).WrappingAdd((x % 4611686018427387903).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 4611686018427387904).WrappingU64().WrappingMul(7)).WrappingAdd((x % 4611686018427387904).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 4611686018427387905).WrappingU64().WrappingMul(7)).WrappingAdd((x % 4611686018427387905).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 9223372036854775806).WrappingU64().WrappingMul(7)).WrappingAdd((x % 9223372036854775806).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 9223372036854775807).WrappingU64().WrappingMul(7)).WrappingAdd((x % 9223372036854775807).WrappingU64());
+    h = h.WrappingMul(31).WrappingAdd((x / 9223372036854775783).WrappingU64().WrappingMul(7)).WrappingAdd((x % 9223372036854775783).WrappingU64());
+    return h;
+}
+
+fn Main() {
+    Print(Sum(0));
+    Print(Sum(1));
+    Print(Sum(2));
+    Print(Sum(9223372036854775807));
+    Print(Sum(9223372036854775806));
+    Print(Sum(9223372036854775805));
+    Print(Sum(4611686018427387904));
+    Print(Sum(4611686018427387903));
+    Print(Sum(4294967296));
+    Print(Sum(4294967295));
+    Print(Sum(1000000000000000000));
+    Print(Sum(9223372036854775806));
+    Print(Sum(9223372036854775805));
+    Print(Sum(9223372036854775805));
+    Print(Sum(9223372036854775804));
+    Print(Sum(9223372036854775806));
+    Print(Sum(9223372036854775806));
+    Print(Sum(9223372036854775805));
+    Print(Sum(9223372036854775807));
+    Print(Sum(9223372036854775806));
+    Print(Sum(9223372036854775783));
+    Print(Sum(9223372036854775782));
+    // Con números al azar de todos los tamaños.
+    var x = U64(88172645463325252);
+    var all = U64(0);
+    for i in 0..<20000 {
+        x = x.BitXor(x.ShiftLeft(13));
+        x = x.BitXor(x.ShiftRight(7));
+        x = x.BitXor(x.ShiftLeft(17));
+        all = all.WrappingMul(3).WrappingAdd(Sum(x.ShiftRight(1 + i % 60).WrappingI64()));
+    }
+    Print(all);
+}

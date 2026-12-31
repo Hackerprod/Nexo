@@ -12,6 +12,7 @@ use package.own.hot.{Guide, Hooks};
 use package.own.opt;
 use package.vm.inline;
 use std.core;
+use std.raw;
 
 // De `Head` a `End`. Se entra solo por la primera. `some`: solo las que dice `has`, contando desde `Head`, y el resto sigue donde estaba.
 struct Stretch {
@@ -805,5 +806,5 @@ pub fn Faster(p: move Program, guide: edit Guide) -> Program with unrestricted {
     var q = move p;
     Outlined(edit q, edit guide);
     let held = Held(q, guide);
-    return opt.Better(move q, held);
+    return opt.Better(move q, held, false, raw.Host() >= 10);
 }

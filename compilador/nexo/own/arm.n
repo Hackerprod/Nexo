@@ -11,6 +11,7 @@ const near: I64 = comptime 16;
 const value: I64 = comptime 17;
 const spare: I64 = comptime 9;
 const other: I64 = comptime 12;
+const second: I64 = comptime 13;
 const zero: I64 = comptime 31;
 // El otro registro del marco: `Asm.Low`.
 const lower: I64 = comptime 28;
@@ -88,6 +89,16 @@ fn Copy(a: edit Asm, to: view I64, source: view I64) {
     W(edit a, 2852127712 + source * 65536 + to);
 }
 
+// Quita la última.
+fn Unsaid(a: edit Asm) {
+    for _ in 0..<4 {
+        Drop(edit a.Code.Pop());
+    }
+    if a.Seen > a.Code.Len() {
+        a.Seen = a.Code.Len();
+    }
+}
+
 // La copia de un registro en otro. Con una cuenta detrás sobre el segundo, no hace falta: `From`.
 fn Noted(a: edit Asm, to: view I64, source: view I64) {
     a.Moved = a.Code.Len();
@@ -101,9 +112,7 @@ fn From(a: edit Asm, to: view I64) -> I64 {
         return to;
     }
     a.Moved = -1;
-    for _ in 0..<4 {
-        Drop(edit a.Code.Pop());
-    }
+    Unsaid(edit a);
     return a.MovedFrom;
 }
 
@@ -147,6 +156,111 @@ fn Step(a: edit Asm, to: view I64, from: view I64, n: view I64) {
     }
     Constant(edit a, value, n);
     W(edit a, 2334154752 + value * 65536 + from * 32 + to);
+}
+
+// Qué registros cambia una instrucción, uno por bit; todos si no se sabe o si no sigue por la de detrás.
+fn Changes(w: view U32) -> U32 {
+    let all = U32(4294967295);
+    let one = U32(1).ShiftLeft(I64(w.BitAnd(31)));
+    let from = U32(1).ShiftLeft(I64(w.ShiftRight(5).BitAnd(31)));
+    let kind = w.ShiftRight(25).BitAnd(15);
+    if kind == 8 or kind == 9 or kind == 5 or kind == 13 {
+        return one;
+    }
+    if kind == 7 or kind == 15 {
+        // De las de decimales, las que dejan un entero: las conversiones, y sacar uno de un registro con varios.
+        let form = w.BitAnd(3219192832);
+        return if w.BitAnd(2132868096) == 505413632 or form == 234896384 or form == 234892288 then one else 0;
+    }
+    if kind == 10 or kind == 11 {
+        // Los saltos con condición, y la que no hace nada.
+        let high = w.ShiftRight(25).BitAnd(63);
+        return if w.ShiftRight(25) == 42 or high == 26 or high == 27 or w == 3573751839 then 0 else all;
+    }
+    if kind.BitAnd(5) != 4 {
+        return all;
+    }
+    let real = w.ShiftRight(26).BitAnd(1) == 1;
+    let what = w.ShiftRight(22).BitAnd(3);
+    match w.ShiftRight(28).BitAnd(3) {
+        1 => {
+            return if real then 0 else one;
+        },
+        2 => {
+            let two = if real or w.ShiftRight(22).BitAnd(1) == 0 then U32(0) else one.BitOr(U32(1).ShiftLeft(I64(w.ShiftRight(10).BitAnd(31))));
+            return if w.ShiftRight(23).BitAnd(1) == 1 then two.BitOr(from) else two;
+        },
+        3 => {
+            let read = if real or what == 0 then U32(0) else one;
+            if w.ShiftRight(24).BitAnd(1) == 1 {
+                return read;
+            }
+            let form = w.ShiftRight(10).BitAnd(3);
+            if w.ShiftRight(21).BitAnd(1) == 1 {
+                return if form == 2 then read else all;
+            }
+            return if form == 1 or form == 3 then read.BitOr(from) else read;
+        },
+        _ => {}
+    }
+    return all;
+}
+
+// Las direcciones hechas que siguen siéndolo después de lo escrito hasta aquí.
+fn Kept(a: edit Asm) {
+    while a.Seen < a.Code.Len() and not a.Spots.IsEmpty() {
+        var w = U32(0);
+        for i in 0..<4 {
+            w = w.BitOr(U32(a.Code[a.Seen + i]).ShiftLeft(i * 8));
+        }
+        a.Seen += 4;
+        let gone = Changes(w);
+        var k = 0;
+        while k < a.Spots.Len() {
+            let s = a.Spots[k];
+            let mine = U32(1).ShiftLeft(s.In).BitOr(U32(1).ShiftLeft(s.Base)).BitOr(U32(1).ShiftLeft(s.Index));
+            if gone.BitAnd(mine) != 0 {
+                Drop(edit a.Spots.RemoveAt(k));
+            } else {
+                k += 1;
+            }
+        }
+    }
+    a.Seen = a.Code.Len();
+}
+
+fn Made(a: edit Asm, base: view I64, index: view I64, shift: view I64) -> I64 {
+    for k in 0..<a.Spots.Len() {
+        let s = a.Spots[k];
+        if s.Base == base and s.Index == index and s.Shift == shift {
+            // La última que se ha usado, detrás.
+            Drop(edit a.Spots.RemoveAt(k));
+            edit a.Spots.Push(s);
+            return s.In;
+        }
+    }
+    return -1;
+}
+
+// Un registro con esa dirección: el que ya la tiene, o uno de los dos de eso.
+fn Reached(a: edit Asm, base: view I64, index: view I64, shift: view I64) -> I64 {
+    Kept(edit a);
+    let had = Made(edit a, base, index, shift);
+    if had >= 0 {
+        return had;
+    }
+    // El que no se usa, o el que hace más que no se usa.
+    var to = near;
+    if a.Spots.Len() == 1 and a.Spots[0].In == near {
+        to = second;
+    } else if a.Spots.Len() == 2 {
+        to = a.Spots[0].In;
+        Drop(edit a.Spots.RemoveAt(0));
+    }
+    W(edit a, 2334154752 + index * 65536 + shift * 1024 + base * 32 + to);
+    a.Seen = a.Code.Len();
+    edit a.Spots.Push(asm.Reckoned(to, base, index, shift));
+    return to;
 }
 
 struct Spot {
@@ -216,17 +330,17 @@ fn Find(a: edit Asm, m: view Mem, size: view I64) -> Spot {
             if m.Index < 0 {
                 return Spot(lower, up, -1, 0);
             }
-            W(edit a, 2334154752 + R(m.Index) * 65536 + Log(m.Scale) * 1024 + lower * 32 + near);
-            return Spot(near, up, -1, 0);
+            return Spot(Reached(edit a, lower, R(m.Index), Log(m.Scale)), up, -1, 0);
         }
     }
     if m.Index >= 0 {
         let shift = Log(m.Scale);
         if m.Disp == 0 and base != top and (shift == 0 or m.Scale == size) {
-            return Spot(base, 0, R(m.Index), shift);
+            Kept(edit a);
+            let had = Made(edit a, base, R(m.Index), shift);
+            return if had >= 0 then Spot(had, 0, -1, 0) else Spot(base, 0, R(m.Index), shift);
         }
-        W(edit a, 2334154752 + R(m.Index) * 65536 + shift * 1024 + base * 32 + near);
-        base = near;
+        base = Reached(edit a, base, R(m.Index), shift);
     }
     if m.Disp >= -256 and m.Disp < 256 or m.Disp >= 0 and m.Disp % size == 0 and m.Disp / size < 4096 {
         return Spot(base, m.Disp, -1, 0);
@@ -530,9 +644,7 @@ pub fn Loose(a: edit Asm) with no_io {
     }
     if a.Product < 0 {
         // Con la mitad de arriba, que hace falta: solo sobra mirarla.
-        for _ in 0..<4 {
-            Drop(edit a.Code.Pop());
-        }
+        Unsaid(edit a);
         a.ProductEnd = -1;
         a.Last = none;
         return;
@@ -541,7 +653,7 @@ pub fn Loose(a: edit Asm) with no_io {
     let word = if long then Word(a, a.Product + 4) else Word(a, a.Product);
     let to = Word(a, a.Product + 4) % 32;
     while a.Code.Len() > a.Product {
-        Drop(edit a.Code.Pop());
+        Unsaid(edit a);
     }
     // De 32 bits, el de `smull` con los mismos dos: `mul w`.
     W(edit a, if long then word else 452984832 + 31744 + word / 65536 % 32 * 65536 + word / 32 % 32 * 32 + to);
@@ -627,6 +739,7 @@ pub fn Lower(a: edit Asm) with no_io {
 // Los números largos, cada uno una vez, donde los alcanza quien los lee.
 pub fn Finish(a: edit Asm) with no_io {
     a.Pooling = false;
+    edit a.Spots.Clear();
     if a.Pool.IsEmpty() {
         return;
     }
@@ -738,9 +851,7 @@ pub fn MoveIf(a: edit Asm, how: view I64, to: view I64, source: view I64) with n
 pub fn JumpIf(a: edit Asm, how: view I64, label: view I64) with no_io {
     if (how == asm.Same or how == asm.NotSame) and a.Zeroed == a.Code.Len() and not a.Far {
         // Compara y salta de una vez, y no deja avisos.
-        for _ in 0..<4 {
-            Drop(edit a.Code.Pop());
-        }
+        Unsaid(edit a);
         edit a.Jumps(label);
         W(edit a, a.ZeroJump + (if how == asm.Same then 0 else 16777216));
         a.Last = none;
@@ -975,6 +1086,22 @@ pub fn AluV(a: edit Asm, op: view I64, kind: view I64, x: view I64, y: view I64)
     let form = if op < 4 and kind >= 4 then [1310774272, 1319162880, 1847647232, 1847655424][op] + (kind - 4) * 4194304 else if op < 3 then [1310753792, 1847624704, 1310759936][op] + kind * 4194304 else [1310727168, 1319115776, 1847598080][op - 4];
     let from = FromV(edit a, x);
     W(edit a, form + (if x == y then from else V(y)) * 65536 + from * 32 + V(x));
+}
+
+// `to` = `x` op `y`, los que sean.
+pub fn ThreeV(a: edit Asm, op: view I64, kind: view I64, to: view I64, x: view I64, y: view I64) with no_io {
+    let form = if op < 4 and kind >= 4 then [1310774272, 1319162880, 1847647232, 1847655424][op] + (kind - 4) * 4194304 else if op < 3 then [1310753792, 1847624704, 1310759936][op] + kind * 4194304 else [1310727168, 1319115776, 1847598080][op - 4];
+    W(edit a, form + V(y) * 65536 + V(x) * 32 + V(to));
+}
+
+// Cada uno de `x` por el mismo número, que está en `one`.
+pub fn ScaleV(a: edit Asm, kind: view I64, to: view I64, x: view I64, one: view I64) with no_io {
+    W(edit a, (if kind == 5 then 1338019840 else 1333825536) + V(one) * 65536 + V(x) * 32 + V(to));
+}
+
+pub fn ThreeF(a: edit Asm, op: view I64, wide: view Bool, to: view I64, x: view I64, y: view I64) with no_io {
+    let form = if op == 88 then 505423872 else if op == 89 then 505415680 else if op == 92 then 505427968 else 505419776;
+    W(edit a, form + Type(wide) + V(y) * 65536 + V(x) * 32 + V(to));
 }
 
 pub fn ShiftV(a: edit Asm, left: view Bool, kind: view I64, x: view I64, n: view I64) with no_io {

@@ -49,6 +49,105 @@ pub fn Fronts(p: edit Program, sole: view List<Bool>, held: view List<Bool>) wit
     }
 }
 
+// Una función que solo llama a otra con lo que le dan, como la que lleva dentro una función que se da como valor: quien la llama llama ya a la otra.
+pub fn Through(p: edit Program, held: view List<Bool>) with no_io {
+    var to: List<Option<Inst>> = [];
+    for g in 0..<p.Funcs.Len() {
+        edit to.Push(if held[g] then None else Only(p.Funcs[g]));
+    }
+    for f in 0..<p.Funcs.Len() {
+        if held[f] {
+            continue;
+        }
+        for i in 0..<p.Funcs[f].Code.Len() {
+            let new = match p.Funcs[f].Code[i] {
+                Inst.Call(d, g, args) => {
+                    value: match to[g] {
+                        Some(Inst.Call(_, h, given)) => {
+                            value: Some(Inst.Call(d, h, Handed(given, args)));
+                        },
+                        _ => {
+                            value: None;
+                        }
+                    };
+                },
+                _ => {
+                    value: None;
+                }
+            };
+            match new {
+                Some(x) => {
+                    p.Funcs[f].Code[i] = x;
+                },
+                None => {}
+            }
+        }
+    }
+}
+
+// Esa llamada, si no hay nada más y no se le da lo mismo dos veces.
+fn Only(f: view Func) -> Option<Inst> {
+    if f.Code.Len() != 2 or f.Item >= 0 or f.Result >= 0 or f.Closer >= 0 {
+        return None;
+    }
+    return match f.Code[0] {
+        Inst.Call(d, h, args) => {
+            value: match f.Code[1] {
+                Inst.Ret(Opnd.Local(r)) => {
+                    value: if r == d and d >= f.Params and AllGiven(f, args) then Some(Inst.Call(d, h, args)) else None;
+                },
+                _ => {
+                    value: None;
+                }
+            };
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+fn AllGiven(f: view Func, args: view List<Arg>) -> Bool {
+    var seen: List<I64> = [];
+    for a in args {
+        let l = GivenBy(a);
+        if l < 0 or l >= f.Params or seen.Contains(l) or f.Locals[l].IsRef != (match a {
+            Arg.Ref(_) => {
+                value: true;
+            },
+            _ => {
+                value: false;
+            }
+        }) {
+            return false;
+        }
+        edit seen.Push(l);
+    }
+    return true;
+}
+
+fn GivenBy(a: view Arg) -> I64 {
+    return match a {
+        Arg.Val(Opnd.Local(l)) => {
+            value: l;
+        },
+        Arg.Ref(q) => {
+            value: if q.Proj.IsEmpty() then q.Base else -1;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+fn Handed(given: view List<Arg>, args: view List<Arg>) -> List<Arg> {
+    var out: List<Arg> = [];
+    for a in given {
+        edit out.Push(args[GivenBy(a)]);
+    }
+    return out;
+}
+
 fn IsPlain(p: view Program, t: view I64) -> Bool {
     return match p.Types[t] {
         TyDef.Bool or TyDef.Int(_) or TyDef.F32 or TyDef.F64 or TyDef.Unit => {

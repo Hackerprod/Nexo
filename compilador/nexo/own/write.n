@@ -3536,6 +3536,16 @@ extend Gen {
         };
         let r = if held.IsNone() and self.InF(two) == to then 0 else to;
         let x = edit self.Float(p, one, t, r);
+        if self.a.Arm {
+            match y {
+                Rm.Reg(z) => {
+                    edit self.a.ThreeF(code, wide, to, x, z);
+                    edit self.KeepF(p, d, to);
+                    return;
+                },
+                _ => {}
+            }
+        }
         edit self.a.MoveF(r, x);
         edit self.a.AluF(code, wide, r, y);
         edit self.KeepF(p, d, r);
@@ -4044,17 +4054,21 @@ extend Gen {
         edit self.Keep(p, d, r);
     }
     // Entre un número fijo: se multiplica por su inverso y se queda la mitad de arriba (Granlund y Montgomery). `big`: es un U64.
-    fn Fixed(self: edit, p: view Program, d: view I64, whole: view Bool, x: view I64, k: view I64, big: view Bool) {
+    fn Fixed(self: edit, p: view Program, d: view I64, whole: view Bool, x: view I64, k: view I64, big: view Bool, half: view Bool) {
         var n = x;
         if n == accumulator {
             edit self.a.Move(second, accumulator);
             n = second;
         }
-        let m = if big then Magic(k.WrappingU64()) else SignedMagic(k);
+        let m = if half then HalfMagic(k) else if big then Magic(k.WrappingU64()) else SignedMagic(k);
         edit self.a.Set(accumulator, m.by);
-        edit self.a.One(if big then 4 else 5, 8, Rm.Reg(n));
+        edit self.a.One(if big or half then 4 else 5, 8, Rm.Reg(n));
         edit self.a.Loose();
-        if big and m.more {
+        if half {
+            if m.shift > 0 {
+                edit self.a.Shift(5, 8, third, m.shift);
+            }
+        } else if big and m.more {
             edit self.a.Move(accumulator, n);
             edit self.a.Alu(asm.Sub, 8, accumulator, Rm.Reg(third));
             edit self.a.Shift(5, 8, accumulator, 1);
@@ -4083,9 +4097,12 @@ extend Gen {
             edit self.Keep(p, d, third);
             return;
         }
+        // Ya donde va, si no es de donde sale.
+        let home = self.To(d);
+        let to = if home == n or home == accumulator then third else home;
         if self.a.Arm {
-            edit self.a.Remain(third, n, third, k);
-            edit self.Keep(p, d, third);
+            edit self.a.Remain(to, n, third, k);
+            edit self.Keep(p, d, to);
             return;
         }
         if asm.Fits32(k) {
@@ -4096,9 +4113,9 @@ extend Gen {
             edit self.a.Mul(8, accumulator, Rm.Reg(third));
             edit self.a.Loose();
         }
-        edit self.a.Move(third, n);
-        edit self.a.Alu(asm.Sub, 8, third, Rm.Reg(accumulator));
-        edit self.Keep(p, d, third);
+        edit self.a.Move(to, n);
+        edit self.a.Alu(asm.Sub, 8, to, Rm.Reg(accumulator));
+        edit self.Keep(p, d, to);
     }
     fn Divide(self: edit, p: view Program, d: view I64, whole: view Bool, a: view Opnd, b: view Opnd, size: view I64, signed: view Bool) {
         let known = Whole(b);
@@ -4153,7 +4170,16 @@ extend Gen {
             }
         }
         if known.IsSome() and (if signed or size < 8 then k > 2 or k < -1 else k > 2 or k < 0) {
-            edit self.Fixed(p, d, whole, x, k, size == 8 and not signed);
+            // Lo que tiene signo y se divide como si no lo tuviera es que no es negativo.
+            let half = not signed and k > 0 and (size < 8 or (match a {
+                Opnd.Local(l) => {
+                    value: IsSigned(p, p.Funcs[self.f].Locals[l].Type);
+                },
+                _ => {
+                    value: false;
+                }
+            }));
+            edit self.Fixed(p, d, whole, x, k, size == 8 and not signed, half);
             return;
         }
         let y = edit self.Int(p, b, second);
@@ -5142,6 +5168,27 @@ fn SignedMagic(d: view I64) -> Inverse {
     }
     let by = b.WrappingAdd(1).WrappingI64();
     return Inverse(if d < 0 then 0.WrappingSub(by) else by, p - 64, false);
+}
+
+// Para dividir lo que cabe en 63 bits basta multiplicar y desplazar. Con 2^(s) < d <= 2^(s+1), el redondeo hacia arriba de 2^(64+s)/d cabe en 64 bits y se
+// pasa en menos de d, así que en 63 bits nunca llega al siguiente.
+fn HalfMagic(d: view I64) -> Inverse {
+    var s = 0;
+    while s < 62 and I64(1).WrappingU64().ShiftLeft(s + 1) < U64(d) {
+        s += 1;
+    }
+    // 2^(64+s) entre d, cifra a cifra.
+    var by = U64(0);
+    var left = U64(1).ShiftLeft(s);
+    for _ in 0..<64 {
+        by = by.WrappingMul(2);
+        left = left * 2;
+        if left >= U64(d) {
+            left -= U64(d);
+            by = by.WrappingAdd(1);
+        }
+    }
+    return Inverse((if left > 0 then by.WrappingAdd(1) else by).WrappingI64(), s, false);
 }
 
 fn Magic(d: view U64) -> Inverse {
@@ -6638,6 +6685,16 @@ extend Gen {
     }
 
     // Un operando con varios valores, en un registro: el suyo, o `scratch` si está en la memoria.
+    fn TypeOf(self: view, p: view Program, o: view Opnd) -> I64 {
+        return match o {
+            Opnd.Local(l) => {
+                value: p.Funcs[self.f].Locals[l].Type;
+            },
+            _ => {
+                value: Fail("varios sin nombre");
+            }
+        };
+    }
     fn Many(self: edit, o: view Opnd, scratch: view I64) -> I64 {
         match o {
             Opnd.Local(l) => {
@@ -6745,6 +6802,18 @@ extend Gen {
                     }
                 };
                 var x = edit self.Many(v[0], 0);
+                if self.a.Arm {
+                    let u = self.TypeOf(p, v[1]);
+                    if IsFloat(p, u) {
+                        let s = edit self.Float(p, v[1], u, 1);
+                        edit self.a.ScaleV(kind, r, x, s);
+                    } else {
+                        let y = edit self.Many(v[1], 1);
+                        edit self.a.ThreeV(code, kind, r, x, y);
+                    }
+                    edit self.KeepV(d, r);
+                    return;
+                }
                 var y = edit self.Many(v[1], 1);
                 if y == r and x != r {
                     if code == asm.Minus or code == asm.Shared {

@@ -696,7 +696,7 @@ fn Halfway(r: view Reach) -> Bool {
     return r.low >= 0 and r.high <= 4611686018427387904;
 }
 
-pub fn Ranges(p: view Program, code: view List<Inst>, locals: view List<Local>, params: view I64, facts: view Facts) -> Option<Ranged> with no_io {
+pub fn Ranges(p: view Program, code: view List<Inst>, locals: view List<Local>, params: view I64, facts: view Facts, big: view I64) -> Option<Ranged> with no_io {
     let n = locals.Len();
     var kinds: List<Option<IntKind>> = [];
     for l in 0..<n {
@@ -813,6 +813,26 @@ pub fn Ranges(p: view Program, code: view List<Inst>, locals: view List<Local>, 
                 }
             };
             out.Code[i] = walk.Said(p, code[i]);
+            // Dividir dos que no son negativos es más corto como si no tuvieran signo.
+            let split = match out.Code[i] {
+                Inst.Bin(d, Bin.Div, x, y, t) or Inst.Bin(d, Bin.Rem, x, y, t) => {
+                    value: if p.Types[t] == TyDef.Int(IntKind.I64) and walk.Of(x, IntKind.I64).low >= 0 and walk.Of(y, IntKind.I64).low >= 0 then d else -1;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if split >= 0 and big >= 0 {
+                let new = match out.Code[i] {
+                    Inst.Bin(d, op, x, y, _) => {
+                        value: Inst.Bin(d, op, x, y, big);
+                    },
+                    x => {
+                        value: x;
+                    }
+                };
+                out.Code[i] = new;
+            }
             edit walk.Do(p, code[i]);
         }
         // Una pregunta contestada, y justo detrás su salto.

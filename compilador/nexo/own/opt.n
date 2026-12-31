@@ -15,7 +15,7 @@ use std.task;
 use std.math;
 
 // Las de `fixed` no se tocan: alguien sabe qué hay en cada sitio de ellas.
-pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = false) -> Program with unrestricted {
+pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = false, arm: view Bool = false) -> Program with unrestricted {
     var p = p;
     var held = core.FillList(false, p.Funcs.Len());
     for f in 0..<fixed.Len() {
@@ -35,6 +35,7 @@ pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = 
         }
     }
     if not single {
+        fronts.Through(edit p, held);
         let sole = inline.Sole(p);
         fronts.Fronts(edit p, sole, held);
         p = inline.Wide(move p, sole, held);
@@ -69,7 +70,7 @@ pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = 
         }
     }
     edit turns.Push(move turn);
-    let job = Shared(Value: Job(move p, bytes, wide, slices, rows, reals, looks, turns));
+    let job = Shared(Value: Job(move p, bytes, wide, slices, rows, reals, looks, turns, arm));
     var made: List<List<Func>> = [];
     if turns.Len() < 3 {
         for i in 0..<turns.Len() {
@@ -96,6 +97,7 @@ struct Job {
     reals: twos.Reals;
     looks: List<U64>;
     turns: List<List<I64>>;
+    arm: Bool;
 }
 
 fn Several(j: view Job, turn: view I64) -> List<Func> {
@@ -167,7 +169,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     let same = edit w.Views(p, j.slices);
     // Cada respuesta que solo mira el salto de detrás, en un local suyo.
     edit w.Verdicts(p);
-    let fair = edit w.Numbered(p);
+    let fair = edit w.Numbered(p, j.wide[2]);
     edit w.Bounds(p, same, fair);
     edit w.Limits(p);
     edit w.Hoist(p, false);
@@ -188,10 +190,15 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
         // Los números que se repiten y no cambian, fuera del bucle.
         edit w.Hoist(p, true);
     }
+    edit w.Settle(p);
     edit w.Echoes(p);
     edit w.Merge(p);
     edit w.Chill(p);
     edit w.Early(p);
+    edit w.Named(p);
+    if j.arm {
+        edit w.Scales(p);
+    }
     g.Code = w.code;
     g.Locs = w.locs;
     g.Locals = w.locals;
@@ -358,7 +365,7 @@ pub fn Asking(p: view Program, g: view Func, slices: view List<I64>, looks: view
     }
     w.asks = reads.AsksOf(looks, w.code);
     let same = edit w.Views(p, slices);
-    let fair = edit w.Numbered(p);
+    let fair = edit w.Numbered(p, -1);
     edit w.Bounds(p, same, fair);
     for i in 0..<w.code.Len() {
         let hard = match w.code[i] {
@@ -1394,6 +1401,9 @@ fn Rowed(x: view Inst, d: view I64, r: view I64) -> Inst {
         },
         Inst.Ref(t, q) => {
             value: Inst.Ref(t, RowedAt(q, d, r));
+        },
+        Inst.Raw(t, RawOp.Lanes(op), Some(q), v) => {
+            value: Inst.Raw(t, RawOp.Lanes(op), Some(RowedAt(q, d, r)), v);
         },
         _ => {
             value: x;
@@ -3520,10 +3530,81 @@ fn Touches(plain: view List<Bool>, x: view Inst) -> Touch {
         Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) or Inst.Raw(_, RawOp.Letter, _, _) => {
             value: Touch.Nothing;
         },
+        // Las cuentas con decimales dan un número y nada más, y otras solo miran.
+        Inst.CallExt(_, name, _) => {
+            value: if name.StartsWith("math_") or reads.Looks(name) then Touch.Nothing else Touch.All;
+        },
         _ => {
             value: Touch.All;
         }
     };
+}
+
+fn NamedIn(o: view Opnd) -> I64 {
+    return match o {
+        Opnd.Local(l) => {
+            value: l;
+        },
+        _ => {
+            value: Fail("se guarda un registro sin nombre");
+        }
+    };
+}
+
+// Donde está el struct de ese campo.
+fn Head(q: view Place) -> Place {
+    return Place(q.Base, q.Proj[0..<q.Proj.Len() - 1].ToList());
+}
+
+// A cuántos bytes del principio de un struct está el campo con el que acaba ese lugar, o -1.
+fn FieldAt(p: view Program, t: view I64, q: view Place) -> I64 {
+    if t < 0 {
+        return -1;
+    }
+    match p.Types[t] {
+        TyDef.Struct(_, _, _) => {},
+        _ => {
+            return -1;
+        }
+    }
+    return match q.Proj[q.Proj.Len() - 1] {
+        Proj.Field(k) => {
+            value: p.Offset(t, k);
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// ¿Puede acabar aquí, o mira si se puede leer lo de después?
+fn CanFault(x: view Inst) -> Bool {
+    return match x {
+        Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Ref(_, q) or Inst.Raw(_, RawOp.Lanes(_), Some(q), _) => {
+            value: not Still(q);
+        },
+        Inst.Bin(_, _, _, _, _) or Inst.Const(_, _) or Inst.Trunc(_, _, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Un(_, _, _, _) or Inst.CallExt(_, "math_sqrt", _) => {
+            value: false;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
+fn LocalOf(o: view Opnd) -> I64 {
+    return match o {
+        Opnd.Local(l) => {
+            value: l;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+fn IsReal(p: view Program, t: view I64) -> Bool {
+    return p.Types[t] == TyDef.F64 or p.Types[t] == TyDef.F32;
 }
 
 // ¿Escribe un número en un sitio que ya estaba?
@@ -3763,6 +3844,93 @@ extend Work {
             return false;
         }
         edit self.Insert([Extra(l.head, move out)], l.end);
+        return true;
+    }
+    // Un campo que se lee en todas las vueltas de donde ya se sabe antes de entrar, si en el bucle solo se escriben otros campos de los de su clase.
+    fn Settle(self: edit, p: view Program) {
+        for round in 0..<8 {
+            edit self.Look(p);
+            var did = false;
+            for l in self.Loops() {
+                if not self.Clean(l) {
+                    continue;
+                }
+                var out: List<Inst> = [];
+                for i in l.head..=l.end {
+                    if not self.live[i] {
+                        continue;
+                    }
+                    if hot.Nexts(self.code[i], i).Len() != 1 or i > l.head and self.targets[i] > 0 or CanFault(self.code[i]) {
+                        // Hasta aquí se llega siempre y sin haber comprobado nada.
+                        break;
+                    }
+                    let q = match self.code[i] {
+                        Inst.Copy(_, q) or Inst.Raw(_, RawOp.Lanes(Lane.Load), Some(q), _) => {
+                            value: q;
+                        },
+                        _ => {
+                            continue;
+                        }
+                    };
+                    let d = self.code[i].Dst();
+                    if d < self.params or self.writes[d] != 1 or self.locals[d].IsRef or not self.locals[q.Base].IsRef or self.locals[d].Type < 0 or not Fields(q) or q.Proj.IsEmpty() or not self.Set(q.Base, l.head) or not self.Kept(p, l, q, p.Layout(self.locals[d].Type).Size) {
+                        continue;
+                    }
+                    edit out.Push(self.code[i]);
+                    self.gone[i] = true;
+                }
+                if not out.IsEmpty() {
+                    edit self.Insert([Extra(l.head, move out)], l.end);
+                    did = true;
+                    break;
+                }
+            }
+            if not did {
+                return;
+            }
+        }
+    }
+    // ¿Todo lo que se escribe en el bucle son otros campos de structs del mismo tipo que ese? Dos structs iguales son el mismo o no se pisan.
+    fn Kept(self: view, p: view Program, l: view Loop, q: view Place, size: view I64) -> Bool {
+        let whole = TypeAt(p, self.locals, Head(q));
+        let from = FieldAt(p, whole, q);
+        if whole < 0 or from < 0 {
+            return false;
+        }
+        for i in l.head..=l.end {
+            if not self.live[i] {
+                continue;
+            }
+            if self.code[i].Dst() == q.Base {
+                return false;
+            }
+            match Touches(self.plain, self.code[i]) {
+                Touch.Nothing => {},
+                Touch.Place(o) => {
+                    if o.Proj.IsEmpty() or TypeAt(p, self.locals, Head(o)) != whole {
+                        return false;
+                    }
+                    let to = FieldAt(p, whole, o);
+                    let n = match self.code[i] {
+                        Inst.Store(_, _) => {
+                            value: p.Layout(TypeAt(p, self.locals, o)).Size;
+                        },
+                        Inst.Raw(_, RawOp.Lanes(Lane.Save), _, v) => {
+                            value: p.Layout(self.locals[NamedIn(v[0])].Type).Size;
+                        },
+                        _ => {
+                            return false;
+                        }
+                    };
+                    if to < 0 or to < from + size and from < to + n {
+                        return false;
+                    }
+                },
+                Touch.All => {
+                    return false;
+                }
+            }
+        }
         return true;
     }
     // ¿Sale el bucle al llegar un contador a su tope? Los demás suelen dar pocas vueltas.
@@ -5337,10 +5505,10 @@ extend Work {
     // Los índices que se sabe que están dentro no se miran: vienen de comparar con lo que mide la lista, y no son negativos.
     // Lo que se sabe de cada número por el camino que lleva a él: qué cuentas no se pueden salir y qué preguntas ya están contestadas. Devuelve
     // qué instrucciones miran un elemento con un índice que no es negativo.
-    fn Numbered(self: edit, p: view Program) -> List<Bool> {
+    fn Numbered(self: edit, p: view Program, big: view I64) -> List<Bool> {
         self.small = [];
         let facts = edit self.Facts(p);
-        return match ranges.Ranges(p, self.code, self.locals, self.params, facts) {
+        return match ranges.Ranges(p, self.code, self.locals, self.params, facts, big) {
             Some(r) => {
                 self.code = r.Code;
                 self.small = core.FillList(false, self.locals.Len());
@@ -5834,6 +6002,130 @@ extend Work {
             }
             Drop(edit self.Compact());
         }
+    }
+    // Dónde está el elemento que se da a otra función, en un local suyo: así puede ir ya donde esa función lo busca.
+    fn Named(self: edit, p: view Program) {
+        var extra: List<Extra> = [];
+        for i in 0..<self.code.Len() {
+            var code: List<Inst> = [];
+            let now = self.code[i];
+            let new = match now {
+                Inst.Cmp(d, a, b) => {
+                    let x = edit self.NameOf(p, a, edit code);
+                    let y = edit self.NameOf(p, b, edit code);
+                    value: Inst.Cmp(d, x, y);
+                },
+                Inst.Eq(d, a, b) => {
+                    let x = edit self.NameOf(p, a, edit code);
+                    let y = edit self.NameOf(p, b, edit code);
+                    value: Inst.Eq(d, x, y);
+                },
+                Inst.Call(d, g, args) => {
+                    var out: List<Arg> = [];
+                    for a in args {
+                        edit out.Push(match a {
+                            Arg.Ref(q) => {
+                                value: Arg.Ref(edit self.NameOf(p, q, edit code));
+                            },
+                            _ => {
+                                value: a;
+                            }
+                        });
+                    }
+                    value: Inst.Call(d, g, move out);
+                },
+                x => {
+                    value: x;
+                }
+            };
+            if not code.IsEmpty() {
+                self.code[i] = new;
+                edit extra.Push(Extra(i, move code));
+            }
+        }
+        if not extra.IsEmpty() {
+            edit self.Look(p);
+            edit self.Insert(extra, -1);
+        }
+    }
+    fn NameOf(self: edit, p: view Program, q: view Place, code: edit List<Inst>) -> Place {
+        var element = false;
+        for x in q.Proj {
+            element = element or (match x {
+                Proj.Index(_) or Proj.At(_) or Proj.Past(_, _) => {
+                    value: true;
+                },
+                _ => {
+                    value: false;
+                }
+            });
+        }
+        let t = TypeAt(p, self.locals, q);
+        if not element or t < 0 or IsScalar(p, t) {
+            return q;
+        }
+        edit self.locals.Push(Local(t, true, None));
+        edit code.Push(Inst.Ref(self.locals.Len() - 1, q));
+        return Place(self.locals.Len() - 1, []);
+    }
+    // En arm64 se multiplican varios por uno sin repetirlo antes en todos los sitios de un registro.
+    fn Scales(self: edit, p: view Program) {
+        edit self.Look(p);
+        for i in 0..<self.code.Len() {
+            let e = self.ScaleAt(p, i);
+            if e.to < 0 {
+                continue;
+            }
+            for k in 0..<self.code.Len() {
+                if self.gone[k] or k == i or Mentions(self.code[k], e.to) == 0 {
+                    continue;
+                }
+                let new = match self.code[k] {
+                    Inst.Raw(t, op, q, v) => {
+                        value: Inst.Raw(t, op, q, [if v[0] == Opnd.Local(e.to) then v[1] else v[0], Opnd.Local(e.from)]);
+                    },
+                    x => {
+                        value: x;
+                    }
+                };
+                self.code[k] = new;
+            }
+            self.gone[i] = true;
+        }
+        Drop(edit self.Compact());
+    }
+    // El registro lleno de un mismo número y ese número, si solo hace falta para multiplicar.
+    fn ScaleAt(self: view, p: view Program, i: view I64) -> Echo {
+        let none = Echo(-1, -1);
+        let e = match self.code[i] {
+            Inst.Raw(d, RawOp.Lanes(Lane.Spread), None, from) => {
+                value: Echo(d, LocalOf(from[0]));
+            },
+            _ => {
+                value: none;
+            }
+        };
+        if self.gone[i] or e.from < self.params or e.to < self.params or self.writes[e.to] != 1 or not self.plain[e.from] or self.writes[e.from] != 1 or not IsReal(p, self.locals[e.from].Type) {
+            return none;
+        }
+        for k in 0..<self.code.Len() {
+            if self.gone[k] or k == i or Mentions(self.code[k], e.to) == 0 {
+                continue;
+            }
+            let good = match self.code[k] {
+                Inst.Raw(_, RawOp.Lanes(Lane.Mul), _, v) => {
+                    // Uno de los dos, y el otro sí con varios.
+                    value: v[0] != v[1] and not IsReal(p, self.locals[LocalOf(v[1])].Type);
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if not good {
+                return none;
+            }
+        }
+        return e;
     }
     // La copia de un número que cambia sobra si nadie la mira después de que cambie.
     fn Echoes(self: edit, p: view Program) {

@@ -269,7 +269,7 @@ fn Alone(p: view Program, o: view Options) -> Bool {
 pub fn BuildProgram(p: view Program, o: view Options) -> Result<(), String> with unrestricted {
     let before = times.In(times.Write);
     if Alone(p, o) {
-        let made = if o.Hot.IsEmpty() then package.own.write.Write((if o.Debug then package.vm.inline.Inlined(p) else package.own.opt.Better(p, [], (env.Get("NEXO_PROPIO")).Or("") == "2")), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, raw.Host()) else Changing(p, o);
+        let made = if o.Hot.IsEmpty() then package.own.write.Write((if o.Debug then package.vm.inline.Inlined(p) else package.own.opt.Better(p, [], (env.Get("NEXO_PROPIO")).Or("") == "2", raw.Host() >= 10)), o.Stack, if carried.Asked(p) then carried.Pieces(p, Compiled(o)?) else [], None, raw.Host()) else Changing(p, o);
         times.Back(before);
         return OwnBuild(made, o);
     }
