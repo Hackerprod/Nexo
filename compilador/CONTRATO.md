@@ -206,7 +206,7 @@ argumentos.
 | T24 | `std.cli`: cada argumento que no vale se explica, con cómo se usa, y termina con código 2 | CUMPLE | `t24_cli_errores` `t24_cli_uso_que_no_vale` `t24_cli_rutas` |
 | T24 | `std.cli`: la ayuda sale sola de lo declarado y termina con código 0; `cli.Exit` da el código que se pida, sin saltarse la limpieza | CUMPLE | `t24_cli_ayuda` `t24_cli_ayuda_sale` `t24_cli_codigo_de_salida` |
 | T21 y T24 | `std.cli` con acentos, eñes y otros alfabetos en nombres, letras y valores | CUMPLE | `t24_cli_unicode` |
-| T21 | Una prueba ve qué memoria retiene un texto, y cuándo la suelta el último que la tenía | CUMPLE | `t21_donde_esta_un_texto`; crecer en su sitio no cambia lo que ven los demás: `t21_un_texto_que_crece` |
+| T21 | Una prueba ve qué memoria retiene un texto, y cuándo la suelta el último que la tenía | CUMPLE | `t21_donde_esta_un_texto` `t21_un_texto_que_crece` |
 | T24 | `std.cli`: declarar o pedir mal es un fallo del programa, señalado donde se escribió | CUMPLE | `t24_cli_mal_declarado` `t24_cli_valor_sin_declarar` |
 | T24 | `std.log`: niveles, campos con su tipo y una línea por registro, en texto o en JSON | CUMPLE | `t24_log_niveles` `t24_log_campos` `t24_log_json` `t24_log_consola` |
 | T24 y §6.7 | `std.log`: los secretos marcados y los campos de `hide` no se escriben, tampoco con una derivación general | CUMPLE | `t24_log_secretos` `t24_log_secreto_a_json` |

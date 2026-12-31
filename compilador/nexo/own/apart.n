@@ -77,9 +77,18 @@ pub fn Outlined(p: edit Program, guide: edit Guide) with no_io {
         }
         for x in guide.Hooks[f].Stops.Keys() {
             fixed[x] = true;
+            stops[x] = true;
         }
         for x in guide.Hooks[f].Into.Values() {
             fixed[x] = true;
+        }
+        // Dónde están los de otra lo pone quien entra, y no se nombra en ningún otro sitio.
+        var given = core.FillList(false, g.Locals.Len());
+        for l in guide.Hooks[f].Lent.Keys() {
+            given[l] = true;
+        }
+        for l in guide.Hooks[f].Spots {
+            given[l.At] = true;
         }
         var taken: List<Stretch> = [];
         var shares: List<List<Share>> = [];
@@ -89,7 +98,7 @@ pub fn Outlined(p: edit Program, guide: edit Guide) with no_io {
                 free = free and (s.end < t.head or s.head > t.end or t.some and s.head != t.head);
             }
             if free {
-                match SharedBy(p, g, s) {
+                match SharedBy(p, g, s, given) {
                     Some(all) => {
                         edit taken.Push(s);
                         edit shares.Push(all);
@@ -317,10 +326,10 @@ fn IsView(x: view Inst) -> Bool {
 }
 
 // Lo que un trozo tiene en común con el resto, o nada si no se puede sacar.
-fn SharedBy(p: view Program, g: view Func, s: view Stretch) -> Option<List<Share>> {
+fn SharedBy(p: view Program, g: view Func, s: view Stretch, given: view List<Bool>) -> Option<List<Share>> {
     let n = g.Locals.Len();
     var inside = core.FillList(false, n);
-    var outside = core.FillList(false, n);
+    var outside = given;
     var pointed = core.FillList(false, n);
     // De quién sale cada vista: dos que salen de lo mismo pueden tocar lo mismo.
     var from = core.FillList(-1, n);
