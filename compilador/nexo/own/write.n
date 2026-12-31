@@ -1748,6 +1748,8 @@ extend Gen {
                 if part < parts.Len() {
                     i = parts[part].from - 1;
                     past = 0;
+                    // Lo que está aparte es de donde se quitó: ahí cada local estaba en su registro.
+                    edit self.Stand(i + 1);
                 }
                 continue;
             }

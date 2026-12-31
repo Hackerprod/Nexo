@@ -1,0 +1,73 @@
+// En un bucle de una función con muchos valores a la vista, lo que casi nunca se hace también ve y cambia lo del bucle.
+struct Crew {
+    Region: I64;
+    Far: Bool;
+    Depth: I64;
+}
+
+struct Low {
+    crews: List<Crew>;
+    marks: List<I64>;
+    seen: I64;
+}
+
+fn Name(n: view I64) -> String {
+    return if n % 2 == 0 then "p{n}" else "i{n}";
+}
+
+fn Turns(n: view I64) -> I64 {
+    return if n < 2 then 0 else 1 + Turns(n / 2);
+}
+
+extend Low {
+    fn Find(self: edit, id: view I64, name: view String, more: view I64) -> Result<String, String> {
+        let a = Turns(more * 1000);
+        let b = Turns(more * 300 + a);
+        let c = Turns(b * 77) + a;
+        let d = Turns(c * 5000) + b;
+        let e = Turns(d * 900) + c;
+        var k = -1;
+        var low = 0;
+        var high = 0;
+        var odd = 0;
+        var sum = 0;
+        for i in 0..<self.crews.Len() {
+            if k < 0 and self.crews[i].Region == id {
+                k = i;
+            }
+        }
+        for i in 0..<self.marks.Len() {
+            let x = self.marks[i];
+            if x < 0 {
+                low = low + x * a;
+                high = high - x * b;
+                odd = odd + x / 3;
+                self.seen += 1;
+                sum = sum + low % 10 + high % 10;
+            }
+            sum += x * d;
+        }
+        let first = Name(low);
+        let second = Name(high + Turns(sum * sum));
+        if k < 0 {
+            return Err("`{name}` no: {first} {second} {odd} {sum} {a} {b} {c} {d} {e}");
+        }
+        let third = Name(odd + Turns(sum * sum + k));
+        let crew = self.crews[k];
+        if crew.Far {
+            return Ok("{first} {second} {third} {k + 100} {low} {high} {odd} {sum} {c} {d}");
+        }
+        return Ok("{first} {second} {third} {k} {low} {high} {odd} {sum} {a} {b} {c} {d} {e}");
+    }
+}
+
+fn Main() {
+    var l = Low([Crew(5, false, 1)], [1, 2, -3, 10, -11], 0);
+    Print("{edit l.Find(5, "a", 1)}");
+    edit l.crews.Push(Crew(7, true, 1));
+    edit l.crews.Push(Crew(5, true, 1));
+    edit l.marks.Push(-17);
+    Print("{edit l.Find(5, "a", 2)}");
+    Print("{edit l.Find(7, "b", 3)}");
+    Print("{edit l.Find(8, "c", 4)} {l.seen}");
+}
