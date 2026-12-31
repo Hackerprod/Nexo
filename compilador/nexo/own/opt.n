@@ -10,10 +10,12 @@ use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Pr
 use package.own.{cold, fronts, merge, paths, quick, ranges, reads, steps, twos, words, write};
 use package.vm.inline;
 use std.core;
+use std.shared.Shared;
+use std.task;
 use std.math;
 
 // Las de `fixed` no se tocan: alguien sabe qué hay en cada sitio de ellas.
-pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = false) -> Program with no_io {
+pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = false) -> Program with unrestricted {
     var p = p;
     var held = core.FillList(false, p.Funcs.Len());
     for f in 0..<fixed.Len() {
@@ -43,72 +45,156 @@ pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = 
     let slices = SlicesOf(edit p);
     let rows = steps.RowsOf(edit p);
     let reals = quick.RealsOf(edit p);
+    quick.Types(edit p);
     let looks = reads.Readers(p);
+    // Cada función se mejora sin mirar más que lo que dicen las otras de sí mismas: van a la vez, en tandas del mismo trabajo más o menos.
+    var some: List<I64> = [];
+    var total = 0;
     for f in 0..<p.Funcs.Len() {
-        if p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() or f < held.Len() and held[f] {
-            continue;
+        if not (p.Funcs[f].Item >= 0 or p.Funcs[f].Result >= 0 or p.Funcs[f].Code.IsEmpty() or f < held.Len() and held[f]) {
+            edit some.Push(f);
+            total += p.Funcs[f].Code.Len();
         }
-        var w = NewWork(p.Funcs[f]);
-        edit w.Letters(bytes);
-        for _ in 0..<6 {
-            if not (edit w.Split(p)) {
-                break;
+    }
+    var turns: List<List<I64>> = [];
+    var turn: List<I64> = [];
+    var size = 0;
+    for f in some {
+        edit turn.Push(f);
+        size += p.Funcs[f].Code.Len();
+        if size > 1500 and size > total / 256 {
+            edit turns.Push(move turn);
+            turn = [];
+            size = 0;
+        }
+    }
+    edit turns.Push(move turn);
+    let job = Shared(Value: Job(move p, bytes, wide, slices, rows, reals, looks, turns));
+    var made: List<List<Func>> = [];
+    if turns.Len() < 3 {
+        for i in 0..<turns.Len() {
+            edit made.Push(Several(job.Value, i));
+        }
+    } else {
+        made = task.Run(Works(job));
+    }
+    var out = job.Value.p;
+    for i in 0..<turns.Len() {
+        for k in 0..<turns[i].Len() {
+            out.Funcs[turns[i][k]] = made[i][k];
+        }
+    }
+    return move out;
+}
+
+struct Job {
+    p: Program;
+    bytes: I64;
+    wide: List<I64>;
+    slices: List<I64>;
+    rows: List<I64>;
+    reals: twos.Reals;
+    looks: List<U64>;
+    turns: List<List<I64>>;
+}
+
+fn Several(j: view Job, turn: view I64) -> List<Func> {
+    var out: List<Func> = [];
+    for f in j.turns[turn] {
+        edit out.Push(One(j.p, j, f));
+    }
+    return out;
+}
+
+async fn Turn(j: move Shared<Job>, turn: view I64) -> List<Func> {
+    return Several(j.Value, turn);
+}
+
+// Todas, tantas a la vez como procesadores.
+async fn Works(j: move Shared<Job>) -> List<List<Func>> {
+    var out: List<List<Func>> = [];
+    region r(capacity: 0, executor: migrable) {
+        var handles: List<TaskHandle<List<Func>>> = [];
+        for i in 0..<j.Value.turns.Len() {
+            edit handles.Push(r.Spawn(Turn(j, i)));
+        }
+        for h in await task.All(move handles) {
+            match h {
+                Completed(x) => {
+                    edit out.Push(x);
+                },
+                Cancelled => {
+                    Fail("una tanda cancelada");
+                }
             }
         }
-        edit w.Tidy(p);
-        edit w.Pieces(p);
-        p.Funcs[f].Code = w.code;
-        p.Funcs[f].Locs = w.locs;
-        p.Funcs[f].Locals = w.locals;
-        edit w.Idioms(p);
-        p.Funcs[f].Code = w.code;
-        p.Funcs[f].Locs = w.locs;
-        p.Funcs[f].Locals = w.locals;
-        if quick.Quicken(edit p, f, edit w.Facts(p), slices, looks) {
-            var again = NewWork(p.Funcs[f]);
-            edit again.Tidy(p);
-            p.Funcs[f].Code = again.code;
-            p.Funcs[f].Locs = again.locs;
-            p.Funcs[f].Locals = again.locals;
-            w = move again;
-        }
-        if edit w.Unroll(p) {
-            edit w.Tidy(p);
-        }
-        w.asks = reads.AsksOf(looks, w.code);
-        let same = edit w.Views(p, slices);
-        // Cada respuesta que solo mira el salto de detrás, en un local suyo.
-        edit w.Verdicts(p);
-        let fair = edit w.Numbered(p);
-        edit w.Bounds(p, same, fair);
-        edit w.Limits(p);
-        edit w.Hoist(p, false);
-        edit w.Once(p);
-        edit w.Turn(p);
-        edit w.Verdicts(p);
-        edit w.Elements(p);
-        edit w.Steps(p, rows);
-        edit w.Thin(p, rows);
-        // Las direcciones que han salido ahora y no cambian en el bucle.
-        edit w.Hoist(p, true);
-        edit w.Lean(p);
-        edit w.Cuts(p, rows);
-        edit w.Joined(p);
-        edit w.Abreast(p, wide);
-        edit w.Webs(p);
-        if edit w.Twos(p, reals) {
-            // Los números que se repiten y no cambian, fuera del bucle.
-            edit w.Hoist(p, true);
-        }
-        edit w.Echoes(p);
-        edit w.Merge(p);
-        edit w.Chill(p);
-        edit w.Early(p);
-        p.Funcs[f].Code = w.code;
-        p.Funcs[f].Locs = w.locs;
-        p.Funcs[f].Locals = w.locals;
     }
-    return move p;
+    return move out;
+}
+
+// Una función, mejorada.
+fn One(p: view Program, j: view Job, f: view I64) -> Func {
+    var g = p.Funcs[f];
+    var w = NewWork(g);
+    edit w.Letters(j.bytes);
+    for _ in 0..<6 {
+        if not (edit w.Split(p)) {
+            break;
+        }
+    }
+    edit w.Tidy(p);
+    edit w.Pieces(p);
+    g.Code = w.code;
+    g.Locs = w.locs;
+    g.Locals = w.locals;
+    edit w.Idioms(p);
+    g.Code = w.code;
+    g.Locs = w.locs;
+    g.Locals = w.locals;
+    if quick.Quicken(p, edit g, edit w.Facts(p), j.slices, j.looks) {
+        var again = NewWork(g);
+        edit again.Tidy(p);
+        g.Code = again.code;
+        g.Locs = again.locs;
+        g.Locals = again.locals;
+        w = move again;
+    }
+    if edit w.Unroll(p) {
+        edit w.Tidy(p);
+    }
+    w.asks = reads.AsksOf(j.looks, w.code);
+    let same = edit w.Views(p, j.slices);
+    // Cada respuesta que solo mira el salto de detrás, en un local suyo.
+    edit w.Verdicts(p);
+    let fair = edit w.Numbered(p);
+    edit w.Bounds(p, same, fair);
+    edit w.Limits(p);
+    edit w.Hoist(p, false);
+    edit w.Once(p);
+    edit w.Turn(p);
+    edit w.Verdicts(p);
+    edit w.Elements(p);
+    edit w.Steps(p, j.rows);
+    edit w.Thin(p, j.rows);
+    // Las direcciones que han salido ahora y no cambian en el bucle.
+    edit w.Hoist(p, true);
+    edit w.Lean(p);
+    edit w.Cuts(p, j.rows);
+    edit w.Joined(p);
+    edit w.Abreast(p, j.wide);
+    edit w.Webs(p);
+    if edit w.Twos(p, j.reals) {
+        // Los números que se repiten y no cambian, fuera del bucle.
+        edit w.Hoist(p, true);
+    }
+    edit w.Echoes(p);
+    edit w.Merge(p);
+    edit w.Chill(p);
+    edit w.Early(p);
+    g.Code = w.code;
+    g.Locs = w.locs;
+    g.Locals = w.locals;
+    return move g;
 }
 
 // Los tipos de los enteros sin signo de dos, cuatro y ocho bytes.
@@ -262,9 +348,9 @@ struct Block {
 }
 
 // Dónde queda algo que comprobar después de aplicar todo lo que se sabe sin hacer dos copias de ningún bucle.
-pub fn Asking(p: view Program, f: view I64, slices: view List<I64>, looks: view List<U64>) -> List<Bool> with no_io {
-    var out = core.FillList(false, p.Funcs[f].Code.Len());
-    var w = NewWork(p.Funcs[f]);
+pub fn Asking(p: view Program, g: view Func, slices: view List<I64>, looks: view List<U64>) -> List<Bool> with no_io {
+    var out = core.FillList(false, g.Code.Len());
+    var w = NewWork(g);
     // De dónde viene cada una, aunque se pongan otras por medio.
     for i in 0..<w.locs.Len() {
         w.locs[i] = Loc(U32(i), 0, 0);

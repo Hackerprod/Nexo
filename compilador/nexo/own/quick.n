@@ -102,8 +102,8 @@ fn Asks(asks: view List<Bool>, c: view Counted) -> Bool {
     return false;
 }
 
-pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view List<I64>, looks: view List<U64>) -> Bool with no_io {
-    let code = p.Funcs[f].Code;
+pub fn Quicken(p: view Program, g: edit Func, facts: view Facts, slices: view List<I64>, looks: view List<U64>) -> Bool with no_io {
+    let code = g.Code;
     let live = flow.Live(code);
     let n = code.Len();
     var plans: List<Option<Plan>> = [];
@@ -117,12 +117,12 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view Lis
         if not live[k] {
             continue;
         }
-        match loops.CountedAt(p, p.Funcs[f], live, k) {
+        match loops.CountedAt(p, g, live, k) {
             Some(c) => {
                 // El que solo rellena no tiene nada que comprobar, y puede ir de varios en varios.
-                let some = loops.Checked(p, p.Funcs[f], c);
+                let some = loops.Checked(p, g, c);
                 let only = some.IsNone() and Saves(code, k, c.Latch);
-                let plan = if only then loops.Checked(p, p.Funcs[f], c, true) else some;
+                let plan = if only then loops.Checked(p, g, c, true) else some;
                 match plan {
                     Some(x) => {
                         if only or not x.Needs.IsEmpty() or not x.Lists.IsEmpty() or not x.Grown.IsEmpty() {
@@ -143,14 +143,14 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view Lis
     }
     // Donde lo que ya se sabe contesta todas las comprobaciones, el de siempre es igual de rápido.
     var clear = core.FillList(false, n);
-    let asks = opt.Asking(p, f, slices, looks);
+    let asks = opt.Asking(p, g, slices, looks);
     any = false;
     for k in 0..<n {
         match counts[k] {
             Some(c) => {
                 if not bare[k] and not Asks(asks, c) {
                     clear[k] = true;
-                    if loops.PlanOf(p, p.Funcs[f], c, false).IsNone() {
+                    if loops.PlanOf(p, g, c, false).IsNone() {
                         plans[k] = None;
                     }
                 }
@@ -162,7 +162,7 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view Lis
     if not any {
         return false;
     }
-    var w = Writer([], [], p.Funcs[f].Locals, core.FillList(-1, n + 1), p.Funcs[f].Locs[0], -1, -1, -1, [], Whole(0), Whole(0), Whole(0), -1);
+    var w = Writer([], [], g.Locals, core.FillList(-1, n + 1), g.Locs[0], -1, -1, -1, [], Whole(0), Whole(0), Whole(0), -1);
     // A dónde van los que llegan a un bucle desde fuera.
     var doors: List<I64> = [];
     for k in 0..<n {
@@ -183,16 +183,16 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view Lis
                 match counts[k] {
                     Some(c) => {
                         edit w.Here(doors[k]);
-                        w.at = p.Funcs[f].Locs[k];
-                        match loops.PlanOf(p, p.Funcs[f], c, bare[k]) {
+                        w.at = g.Locs[k];
+                        match loops.PlanOf(p, g, c, bare[k]) {
                             Some(x) => {
-                                edit w.Weave(edit p, f, c, x, facts);
+                                edit w.Weave(p, g, c, x, facts);
                             },
                             None => {}
                         }
                         // Sin nada que comprobar, el de siempre ya es el rápido.
                         if not bare[k] and not clear[k] {
-                            edit w.Copy(edit p, f, c, plan, doors, facts);
+                            edit w.Copy(p, g, c, plan, doors, facts);
                         }
                     },
                     None => {}
@@ -201,7 +201,7 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view Lis
             None => {}
         }
         edit w.Here(k);
-        w.at = p.Funcs[f].Locs[k];
+        w.at = g.Locs[k];
         edit w.Add(match code[k] {
             Inst.Jump(t) => {
                 value: Inst.Jump(if t <= k and plans[t].IsSome() and IsLatch(counts[t], k) then t else doors[t]);
@@ -229,9 +229,9 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view Lis
         };
         w.code[k] = new;
     }
-    p.Funcs[f].Code = w.code;
-    p.Funcs[f].Locs = w.locs;
-    p.Funcs[f].Locals = w.locals;
+    g.Code = w.code;
+    g.Locs = w.locs;
+    g.Locals = w.locals;
     return true;
 }
 
@@ -464,6 +464,39 @@ fn SliceOf(p: edit Program, item: view I64) -> I64 {
     return p.Types.Len() - 1;
 }
 
+// Los tipos que pueden hacer falta al mejorar una función, ya puestos: las funciones se mejoran a la vez, y ninguna puede añadir otro.
+pub fn Types(p: edit Program) with no_io {
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.List(e) or TyDef.Array(e, _) => {
+                Drop(SliceOf(edit p, e));
+            },
+            TyDef.Int(_) or TyDef.F32 or TyDef.F64 => {
+                Drop(LanesOf(edit p, t));
+            },
+            _ => {}
+        }
+    }
+}
+
+fn LanesAt(p: view Program, item: view I64) -> I64 {
+    for t in 0..<p.Types.Len() {
+        if p.Types[t] == TyDef.Lanes(item) {
+            return t;
+        }
+    }
+    Fail("falta el tipo de varios juntos");
+}
+
+fn SliceAt(p: view Program, item: view I64) -> I64 {
+    for t in 0..<p.Types.Len() {
+        if p.Types[t] == TyDef.Slice(item) {
+            return t;
+        }
+    }
+    Fail("falta el tipo de una vista");
+}
+
 extend Writer {
     fn Label(self: edit) -> I64 {
         edit self.labels.Push(-1);
@@ -624,10 +657,10 @@ extend Writer {
     }
 
     // Lo que se mira antes de entrar, y las listas, a mano.
-    fn Open(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan) -> List<Near> {
-        match p.Funcs[f].Code[c.Head] {
+    fn Open(self: edit, p: view Program, own: view Func, c: view Counted, plan: view Plan) -> List<Near> {
+        match own.Code[c.Head] {
             Inst.Bin(d, _, _, _, t) => {
-                self.truth = p.Funcs[f].Locals[d].Type;
+                self.truth = own.Locals[d].Type;
                 self.whole = t;
             },
             _ => {
@@ -649,7 +682,7 @@ extend Writer {
         var near: List<Near> = [];
         for list in plan.Lists {
             let at = edit self.PlaceOf(p, plan, list);
-            let t = loops.PlaceType(p, p.Funcs[f], at);
+            let t = loops.PlaceType(p, own, at);
             let item = match p.Types[t] {
                 TyDef.List(e) => {
                     value: e;
@@ -665,7 +698,7 @@ extend Writer {
                 continue;
             }
             let many = edit self.Many(p, plan, list);
-            let s = SliceOf(edit p, item);
+            let s = SliceAt(p, item);
             let d = edit self.New(s);
             edit self.Add(Inst.Slice(d, at, Whole(0), many));
             edit near.Push(Near(at.Base, at.Proj, d));
@@ -673,7 +706,7 @@ extend Writer {
         return near;
     }
     // Sitio de una vez para todo lo que se va a añadir a una lista.
-    fn Room(self: edit, p: edit Program, plan: view Plan, g: view loops.Grown) -> Room {
+    fn Room(self: edit, p: view Program, plan: view Plan, g: view loops.Grown) -> Room {
         let turns = self.turns;
         let at = edit self.PlaceOf(p, plan, g.List);
         let size = (p.Layout(g.Item)).Size;
@@ -686,12 +719,12 @@ extend Writer {
         edit self.Add(Inst.Br(Opnd.Local(ok), next, self.slow));
         edit self.Here(next);
         let start = edit self.LenOf(p, plan, g.List);
-        let s = edit self.New(SliceOf(edit p, g.Item));
+        let s = edit self.New(SliceAt(p, g.Item));
         edit self.Add(Inst.Slice(s, at, Whole(0), start));
         return Room(at, s, start);
     }
     // De varios en varios, si se puede: las vueltas que falten las hace lo que viene detrás.
-    fn Weave(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan, facts: view Facts) {
+    fn Weave(self: edit, p: view Program, own: view Func, c: view Counted, plan: view Plan, facts: view Facts) {
         // Una lista a la que se añade una vez por vuelta se escribe como las demás, desde donde acaba.
         for g in plan.Grown {
             if g.Each != 1 {
@@ -705,11 +738,11 @@ extend Writer {
         let count = self.locals.Len();
         let rest = edit self.Label();
         self.slow = rest;
-        let near = edit self.Open(edit p, f, c, plan);
+        let near = edit self.Open(p, own, c, plan);
         let settle = edit self.Label();
         var tails: List<Tail> = [];
         for g in plan.Grown {
-            let room = edit self.Room(edit p, plan, g);
+            let room = edit self.Room(p, plan, g);
             let ahead = edit self.Made(Bin.WrapSub, room.start, Opnd.Local(c.I));
             let at = edit self.New(self.whole);
             edit tails.Push(Tail(g.At, room, ahead, at));
@@ -771,7 +804,7 @@ extend Writer {
         match lanes.Find(p, self.locals, c.I, plan, code, ats, views, kept) {
             Some(w) => {
                 self.slow = settle;
-                edit self.Turns(edit p, c, w, fresh);
+                edit self.Turns(p, c, w, fresh);
                 edit self.Here(settle);
                 // Se apuntan los que haya escritos, se haya salido por donde se haya salido.
                 for t in tails {
@@ -866,11 +899,11 @@ extend Writer {
         edit self.Add(Inst.Jump(self.slow));
         return true;
     }
-    fn Turns(self: edit, p: edit Program, c: view Counted, w: view Weave, fresh: view List<I64>) {
+    fn Turns(self: edit, p: view Program, c: view Counted, w: view Weave, fresh: view List<I64>) {
         if edit self.Fills(p, c, w) {
             return;
         }
-        let t = LanesOf(edit p, w.Item);
+        let t = LanesAt(p, w.Item);
         let turns = self.turns;
         edit self.Unless(Bin.Ge, turns, Whole(w.Count * 2), true);
         for a in 0..<w.Written.Len() {
@@ -1149,9 +1182,9 @@ extend Writer {
         }
     }
 
-    fn Copy(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan, doors: view List<I64>, facts: view Facts) {
+    fn Copy(self: edit, p: view Program, own: view Func, c: view Counted, plan: view Plan, doors: view List<I64>, facts: view Facts) {
         self.slow = c.Head;
-        let near = edit self.Open(edit p, f, c, plan);
+        let near = edit self.Open(p, own, c, plan);
         let turns = self.turns;
         let i = Opnd.Local(c.I);
         // Añadir ceros y nada más: se piden ya a cero, que de mucha memoria es no tocarla.
@@ -1173,14 +1206,14 @@ extend Writer {
         // Las listas a las que se añade: se pide de una vez el sitio de todo, y dentro solo se escribe. Si algo falla, nadie las vuelve a mirar.
         var grown: List<Grow> = [];
         for g in plan.Grown {
-            let room = edit self.Room(edit p, plan, g);
+            let room = edit self.Room(p, plan, g);
             let count = edit self.New(self.whole);
             edit self.Add(Inst.Store(Place(count, []), room.start));
             edit grown.Push(Grow(g.At, room.list, room.seen, count, g.Each, 0));
         }
         let end = c.Latch - 1;
         // Las etiquetas de la copia.
-        var kept = core.FillList(-1, p.Funcs[f].Code.Len() + 1);
+        var kept = core.FillList(-1, own.Code.Len() + 1);
         for x in plan.Code {
             kept[x.At] = 0;
         }
@@ -1217,7 +1250,7 @@ extend Writer {
                 j = if j + 1 < plan.Code.Len() then j + 1 else 0;
             }
             edit self.Here(kept[k]);
-            self.at = p.Funcs[f].Locs[k];
+            self.at = own.Locs[k];
             match plan.Code[j].Inst {
                 Inst.Push(q, o) => {
                     var done = false;
@@ -1265,14 +1298,14 @@ extend Writer {
             edit self.Add(new);
         }
         edit self.Here(kept[end]);
-        self.at = p.Funcs[f].Locs[end];
+        self.at = own.Locs[end];
         for g in grown {
             edit self.Add(Inst.Bin(g.count, Bin.WrapAdd, Opnd.Local(g.count), Whole(g.each), self.whole));
         }
-        edit self.Add(p.Funcs[f].Code[end]);
+        edit self.Add(own.Code[end]);
         let more = edit self.New(self.truth);
         edit self.Add(Inst.Bin(more, Bin.Lt, i, c.End, self.whole));
-        let no = match p.Funcs[f].Code[c.Head + 1] {
+        let no = match own.Code[c.Head + 1] {
             Inst.Br(_, _, b) => {
                 value: b;
             },

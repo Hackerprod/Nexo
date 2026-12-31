@@ -801,7 +801,7 @@ fn Renamed<T: Copy>(m: view Map<I64, T>, there: view List<I64>) -> Map<I64, T> {
 }
 
 // Lo que calcula, optimizado, y lo que se mira, como estaba.
-pub fn Faster(p: move Program, guide: edit Guide) -> Program with no_io {
+pub fn Faster(p: move Program, guide: edit Guide) -> Program with unrestricted {
     var q = move p;
     Outlined(edit q, edit guide);
     let held = Held(q, guide);

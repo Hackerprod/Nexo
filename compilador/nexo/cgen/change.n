@@ -600,7 +600,7 @@ extend Session {
         return Ok(Some(Change(w.Out, part)));
     }
     // Lo mismo sin compilador de C, para un ejecutable del generador propio. `sites`: dónde está lo que lleva.
-    pub fn NextOwn(self: view, new: view Program, past: view List<I64>, types: view Option<morph.Plan>, json: view Bool, sites: view own.link.Sites, quick: view Bool) -> Result<Option<Own>, String> with no_io {
+    pub fn NextOwn(self: view, new: view Program, past: view List<I64>, types: view Option<morph.Plan>, json: view Bool, sites: view own.link.Sites, quick: view Bool) -> Result<Option<Own>, String> with unrestricted {
         if not own.write.Fits(new) {
             return Err("ahora usa una librería de C, y el ejecutable se hizo sin ella");
         }

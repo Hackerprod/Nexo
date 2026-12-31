@@ -343,7 +343,7 @@ extend Gen {
                 edit self.Line("if {to}.Len() > 2 {{ Drop(edit {to}.Pop()); }}");
             }
         } else if what == 4 and kind == "List<P>" {
-            let n = edit self.New("p");
+            let n = edit self.New("q");
             let at = edit self.Place(a);
             edit self.Line("let {n}: P = if {a}.IsEmpty() then P(1, 2.0, 3, false, 4) else {a}[{at}];");
             edit self.names.Push(Name(n, "P", false));
