@@ -1,0 +1,69 @@
+// P05. Un bucle con dos límites, uno de ellos sobre una suma, da las mismas vueltas con cualquier principio, también junto al mayor entero o cuando no da ninguna.
+//> 4 3 2 1 0
+//> 3 3 2 1 0
+//> 0 0
+//> 5 0
+//> 3
+//> [10, 9, 8]
+//> 0 1 2 2 2 0
+//> false
+//> 1
+fn Same(a: view Slice<U8>, i: view I64, most: view I64) -> I64 {
+    let v = a[i];
+    var k = 1;
+    while k < most and i + k < a.Len() and a[i + k] == v {
+        k += 1;
+    }
+    return k;
+}
+
+// Aquí la suma da la vuelta a propósito.
+fn Round(i: view I64, n: view I64, most: view I64) -> I64 {
+    var k = 0;
+    while k < most and i.WrappingAdd(k) < n {
+        k += 1;
+    }
+    return k;
+}
+
+fn Shared(a: view List<U8>, b: view List<U8>, i: view I64, j: view I64) -> I64 {
+    var k = 0;
+    while i + k < a.Len() and j + k < b.Len() and a[i + k] == b[j + k] {
+        k += 1;
+    }
+    return k;
+}
+
+fn Up(i: view I64, n: view I64) -> I64 {
+    var k = 0;
+    while k < 5 and i + k < n {
+        k += 1;
+    }
+    return k;
+}
+
+fn Main() {
+    let xs: List<U8> = [7, 7, 7, 7, 0];
+    var line: List<String> = [];
+    for i in 0..<5 {
+        edit line.Push("{Same(xs[0..<5], i, 255) - (if i == 4 then 1 else 0)}");
+    }
+    Print("{line[0]} {line[1]} {line[2]} {line[3]} {line[4]}");
+    edit line.Clear();
+    for i in 0..<5 {
+        edit line.Push("{Same(xs[0..<5], i, 3) - (if i == 4 then 1 else 0)}");
+    }
+    Print("{line[0]} {line[1]} {line[2]} {line[3]} {line[4]}");
+    Print("{Round(5, 5, 9)} {Round(6, 5, 9)}");
+    Print("{Round(-3, 5, 5)} {Round(3, -5, 5)}");
+    Print(Round(9223372036854775806, 0, 3) + Round(-3, 0, 9));
+    var left = [10, 9, 8, 7];
+    while left.Len() > 3 {
+        Drop(edit left.Pop());
+    }
+    Print(left);
+    let ys: List<U8> = [1, 7, 7, 0];
+    Print("{Shared(xs, ys, 0, 0)} {Shared(xs, ys, 3, 1)} {Shared(ys, xs, 2, 3)} {Shared(xs, ys, 0, 1)} {Shared(ys, xs, 1, 1)} {Shared(ys, xs, 4, 5)}");
+    Print(Up(4, 4) == 1);
+    Print(Up(9223372036854775806, 9223372036854775807));
+}

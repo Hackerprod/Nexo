@@ -25,6 +25,8 @@ struct Reach {
 pub struct Ranged {
     pub Code: List<Inst>;
     pub Fair: List<Bool>;
+    // Las cuentas de dos números que no son negativos ni pasan de la mitad de lo que cabe: ni sumarlos ni restarlos se sale.
+    pub Small: List<Bool>;
 }
 
 struct Block {
@@ -690,6 +692,10 @@ fn Asked(code: view List<Inst>, b: view Block) -> Option<Inst> {
     return None;
 }
 
+fn Halfway(r: view Reach) -> Bool {
+    return r.low >= 0 and r.high <= 4611686018427387904;
+}
+
 pub fn Ranges(p: view Program, code: view List<Inst>, locals: view List<Local>, params: view I64, facts: view Facts) -> Option<Ranged> with no_io {
     let n = locals.Len();
     var kinds: List<Option<IntKind>> = [];
@@ -790,7 +796,7 @@ pub fn Ranges(p: view Program, code: view List<Inst>, locals: view List<Local>, 
             }
         }
     }
-    var out = Ranged(code, core.FillList(false, code.Len()));
+    var out = Ranged(code, core.FillList(false, code.Len()), core.FillList(false, code.Len()));
     for b in 0..<blocks.Len() {
         if blocks[b].seen == 0 {
             continue;
@@ -798,6 +804,14 @@ pub fn Ranges(p: view Program, code: view List<Inst>, locals: view List<Local>, 
         edit walk.Enter(blocks[b]);
         for i in blocks[b].from..=blocks[b].to {
             out.Fair[i] = walk.Fair(code[i]);
+            out.Small[i] = match code[i] {
+                Inst.Bin(_, _, x, y, t) => {
+                    value: p.Types[t] == TyDef.Int(IntKind.I64) and Halfway(walk.Of(x, IntKind.I64)) and Halfway(walk.Of(y, IntKind.I64));
+                },
+                _ => {
+                    value: false;
+                }
+            };
             out.Code[i] = walk.Said(p, code[i]);
             edit walk.Do(p, code[i]);
         }

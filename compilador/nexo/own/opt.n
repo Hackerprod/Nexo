@@ -75,8 +75,11 @@ pub fn Better(p: move Program, fixed: view List<Bool> = []) -> Program with no_i
         }
         w.asks = reads.AsksOf(looks, w.code);
         let same = edit w.Views(p, slices);
+        // Cada respuesta que solo mira el salto de detrás, en un local suyo.
+        edit w.Verdicts(p);
         let fair = edit w.Numbered(p);
         edit w.Bounds(p, same, fair);
+        edit w.Limits(p);
         edit w.Hoist(p, false);
         edit w.Once(p);
         edit w.Turn(p);
@@ -243,6 +246,8 @@ struct Work {
     asks: List<reads.Ask>;
     // Lo que se llevan las closures y lo que se queda a medias: lo pueden cambiar desde donde las llamen.
     lent: List<Arg>;
+    // De los que se escriben una vez con una cuenta, si es de dos números pequeños y no negativos (`Ranged.Small`).
+    small: List<Bool>;
 }
 
 struct Block {
@@ -302,7 +307,7 @@ fn Indexed(x: view Inst) -> Bool {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), [], []);
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), [], [], []);
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -3866,8 +3871,17 @@ extend Work {
         for i in 0..<n {
             edit doors.Push(code.Len());
             while e < extra.Len() and extra[e].at == i {
+                let base = code.Len();
                 for x in extra[e].code {
-                    edit code.Push(x);
+                    // Un salto de lo nuevo a lo nuevo: `-1` es su primera instrucción, `-2` la segunda…
+                    edit code.Push(match x {
+                        Inst.Br(o, a, b) => {
+                            value: Inst.Br(o, if a < 0 then base - 1 - a else a, if b < 0 then base - 1 - b else b);
+                        },
+                        _ => {
+                            value: x;
+                        }
+                    });
                     edit locs.Push(self.locs[i]);
                     edit origin.Push(-1);
                 }
@@ -4753,6 +4767,150 @@ extend Work {
         self.code = move code;
         self.locs = move locs;
     }
+    // `while k < 255 and i + k < n`: como `i` y `n` no cambian en el bucle, `k < n - i` pregunta lo mismo sin sumar en cada vuelta. Y si las dos llevan al mismo
+    // sitio, basta una con el menor de los dos límites.
+    fn Limits(self: edit, p: view Program) {
+        if self.small.IsEmpty() {
+            return;
+        }
+        for round in 0..<8 {
+            edit self.Look(p);
+            self.makers = core.FillList(-1, self.locals.Len());
+            for i in 0..<self.code.Len() {
+                let d = self.code[i].Dst();
+                if d >= 0 {
+                    self.makers[d] = i;
+                }
+            }
+            var did = false;
+            for l in self.Loops() {
+                if self.Clean(l) and edit self.Limit(p, l) {
+                    did = true;
+                    break;
+                }
+            }
+            if not did {
+                return;
+            }
+        }
+    }
+    fn Limit(self: edit, p: view Program, l: view Loop) -> Bool {
+        var changes = core.FillList(false, self.locals.Len());
+        for i in l.head..=l.end {
+            let d = self.code[i].Dst();
+            if self.live[i] and d >= 0 {
+                changes[d] = true;
+            }
+        }
+        for i in l.head..<l.end {
+            let asked = self.code[i];
+            match asked {
+                Inst.Bin(c, Bin.Lt, Opnd.Local(s), n, t) => {
+                    if not self.live[i] or not self.Tiny(c) or not self.Tiny(s) or not changes[s] or not self.Stays(n, changes) {
+                        continue;
+                    }
+                    let j = self.makers[s];
+                    if j < l.head or j >= i {
+                        continue;
+                    }
+                    let sum = self.code[j];
+                    match sum {
+                        Inst.Bin(_, Bin.WrapAdd, Opnd.Local(a), Opnd.Local(b), u) => {
+                            let x = if changes[a] then b else a;
+                            let k = if changes[a] then a else b;
+                            if t != u or not self.Stays(Opnd.Local(x), changes) or not changes[k] or not self.plain[k] {
+                                continue;
+                            }
+                            // Entre la suma y la pregunta, `k` sigue igual.
+                            var still = true;
+                            for m in j + 1..=i {
+                                still = still and self.targets[m] == 0 and self.code[m].Dst() != k;
+                            }
+                            if not still {
+                                continue;
+                            }
+                            let limit = self.locals.Len();
+                            edit self.locals.Push(Local(t, false, None));
+                            var code = [Inst.Bin(limit, Bin.WrapSub, n, Opnd.Local(x), t)];
+                            self.code[i] = Inst.Bin(c, Bin.Lt, Opnd.Local(k), Opnd.Local(limit), t);
+                            edit self.OneAsk(i, j, k, limit, changes, edit code);
+                            edit self.Insert([Extra(l.head, move code)], l.end);
+                            while self.small.Len() < self.locals.Len() {
+                                edit self.small.Push(false);
+                            }
+                            return true;
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
+        return false;
+    }
+    // La pregunta `k < limit` de `i` va justo detrás de otra que mira si `k` es menor que algo que tampoco cambia, y las dos salen por el mismo sitio.
+    fn OneAsk(self: edit, i: view I64, j: view I64, k: view I64, limit: view I64, changes: view List<Bool>, code: edit List<Inst>) {
+        let b = self.of[i];
+        if self.blocks[b].from != j or self.blocks[b].to != i + 1 or j < 2 or self.targets[j] != 1 {
+            return;
+        }
+        let out = match self.code[i + 1] {
+            Inst.Br(Opnd.Local(c), yes, no) => {
+                value: if c == self.code[i].Dst() and self.reads[c] == 1 and yes != no then no else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        let before = self.code[j - 1];
+        let first = self.code[j - 2];
+        match before {
+            Inst.Br(Opnd.Local(c), yes, no) => {
+                if out < 0 or yes != j or no != out or not self.plain[c] or self.reads[c] != 1 or self.writes[c] != 1 or self.targets[j - 1] != 0 {
+                    return;
+                }
+                match first {
+                    Inst.Bin(d, Bin.Lt, Opnd.Local(m), n, t) => {
+                        if d == c and m == k and self.Stays(n, changes) and t == self.locals[limit].Type {
+                            let less = self.locals.Len();
+                            edit self.locals.Push(Local(self.locals[c].Type, false, None));
+                            let short = self.locals.Len();
+                            edit self.locals.Push(Local(t, false, None));
+                            // El menor de los dos.
+                            edit code.Append([Inst.Store(At(short), Opnd.Local(limit)), Inst.Bin(less, Bin.Lt, n, Opnd.Local(limit), t), Inst.Br(Opnd.Local(less), -5, -6), Inst.Store(At(short), n)]);
+                            self.code[j - 2] = Inst.Bin(d, Bin.Lt, Opnd.Local(k), Opnd.Local(short), t);
+                            self.code[i] = Inst.Const(self.code[i].Dst(), Value.Bool(true));
+                            let on = match self.code[i + 1] {
+                                Inst.Br(_, yes, _) => {
+                                    value: yes;
+                                },
+                                _ => {
+                                    value: i + 2;
+                                }
+                            };
+                            self.code[i + 1] = Inst.Jump(on);
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+    }
+    fn Tiny(self: view, l: view I64) -> Bool {
+        return l < self.small.Len() and self.small[l] and self.plain[l] and self.writes[l] == 1;
+    }
+    // ¿Vale lo mismo en todas las vueltas?
+    fn Stays(self: view, o: view Opnd, changes: view List<Bool>) -> Bool {
+        return match o {
+            Opnd.Local(l) => {
+                value: self.plain[l] and not changes[l];
+            },
+            Opnd.Const(_) => {
+                value: true;
+            }
+        };
+    }
     // Los sitios de listas que se miran por índice en un bucle que no las alarga ni las cambia por otras: se ve una vez dónde empiezan y cuántos tienen.
     // Da los locales que ya valían eso mismo.
     fn Views(self: edit, p: view Program, slices: view List<I64>) -> List<Equal> {
@@ -4888,10 +5046,18 @@ extend Work {
     // Lo que se sabe de cada número por el camino que lleva a él: qué cuentas no se pueden salir y qué preguntas ya están contestadas. Devuelve
     // qué instrucciones miran un elemento con un índice que no es negativo.
     fn Numbered(self: edit, p: view Program) -> List<Bool> {
+        self.small = [];
         let facts = edit self.Facts(p);
         return match ranges.Ranges(p, self.code, self.locals, self.params, facts) {
             Some(r) => {
                 self.code = r.Code;
+                self.small = core.FillList(false, self.locals.Len());
+                for i in 0..<r.Small.Len() {
+                    let d = self.code[i].Dst();
+                    if d >= 0 and self.plain[d] and self.writes[d] == 1 {
+                        self.small[d] = r.Small[i];
+                    }
+                }
                 value: r.Fair;
             },
             None => {
