@@ -3296,8 +3296,12 @@ extend Gen {
         }
         if self.zeroed == r {
             edit self.a.SetByte(how, r);
-        } else {
+        } else if self.a.Arm or r == accumulator {
             edit self.a.SetIf(how, r);
+        } else {
+            // De un registro a otro, ampliar no cuesta nada; sobre sí mismo, sí.
+            edit self.a.SetByte(how, accumulator);
+            edit self.a.Widen(r, 1, false, accumulator);
         }
         self.zeroed = -1;
         edit self.Keep(p, d, r);
