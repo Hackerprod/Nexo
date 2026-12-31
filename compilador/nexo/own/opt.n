@@ -77,6 +77,7 @@ pub fn Better(p: move Program) -> Program with no_io {
         edit w.Lean(p);
         edit w.Joined(p);
         edit w.Abreast(p, wide);
+        edit w.Echoes(p);
         edit w.Merge(p);
         edit w.Chill(p);
         edit w.Early(p);
@@ -1176,6 +1177,12 @@ fn IsStep(x: view Inst) -> Bool {
             value: false;
         }
     };
+}
+
+// Un local que es la copia de otro.
+struct Echo {
+    to: I64;
+    from: I64;
 }
 
 fn Mentions(x: view Inst, l: view I64) -> I64 {
@@ -4859,6 +4866,94 @@ extend Work {
         };
     }
     // Los que se pasan un valor entero de uno a otro, el mismo.
+    // La copia de un número que cambia sobra si nadie la mira después de que cambie.
+    fn Echoes(self: edit, p: view Program) {
+        for _ in 0..<4 {
+            edit self.Look(p);
+            edit self.Needs();
+            var used = core.FillList(false, self.locals.Len());
+            var splice = Same(self.locals.Len());
+            var any = false;
+            for i in 0..<self.code.Len() {
+                let e = self.EchoAt(i);
+                if e.to < 0 or used[e.to] or used[e.from] or not self.Stands(i, e) {
+                    continue;
+                }
+                used[e.to] = true;
+                used[e.from] = true;
+                edit splice.Rename(e.to, e.from);
+                self.gone[i] = true;
+                any = true;
+            }
+            if not any {
+                return;
+            }
+            for i in 0..<self.code.Len() {
+                self.code[i] = edit splice.Inst(self.code[i]);
+            }
+            edit self.Compact();
+        }
+    }
+    fn EchoAt(self: view, i: view I64) -> Echo {
+        if self.gone[i] or not self.live[i] {
+            return Echo(-1, -1);
+        }
+        let e = match self.code[i] {
+            Inst.Store(q, Opnd.Local(s)) => {
+                value: Echo(if q.Proj.IsEmpty() then q.Base else -1, s);
+            },
+            Inst.Copy(d, q) => {
+                value: Echo(if q.Proj.IsEmpty() then d else -1, q.Base);
+            },
+            _ => {
+                value: Echo(-1, -1);
+            }
+        };
+        if e.to < self.params or e.to == e.from or not self.plain[e.to] or not self.plain[e.from] or self.writes[e.to] != 1 or self.locals[e.to].Type != self.locals[e.from].Type {
+            return Echo(-1, -1);
+        }
+        return e;
+    }
+    // ¿Nadie lee la copia hecha en `i` después de que cambie lo copiado?
+    fn Stands(self: view, i: view I64, e: view Echo) -> Bool {
+        // Por dónde se ha pasado ya: 1, sin que cambie; 2, después.
+        var seen = core.FillList(0, self.blocks.Len());
+        var open: List<Echo> = [Echo(i + 1, 1)];
+        var steps = 0;
+        while not open.IsEmpty() {
+            let o = open[open.Len() - 1];
+            Drop(edit open.Pop());
+            var at = o.to;
+            var state = o.from;
+            let end = self.blocks[self.of[at]].to;
+            while at <= end and at != i {
+                steps += 1;
+                if steps > 2000 {
+                    return false;
+                }
+                let x = self.code[at];
+                if state == 2 and Mentions(x, e.to) > 0 {
+                    return false;
+                }
+                if x.Dst() == e.from {
+                    state = 2;
+                }
+                at += 1;
+            }
+            if at == i {
+                continue;
+            }
+            for to in hot.Nexts(self.code[end], end) {
+                let b = self.of[to];
+                if I64(seen[b]).WrappingU64().BitAnd(state.WrappingU64()) != 0 or not self.NeededAt(to, e.to) {
+                    continue;
+                }
+                seen[b] += state;
+                edit open.Push(Echo(to, state));
+            }
+        }
+        return true;
+    }
     fn Merge(self: edit, p: view Program) {
         edit self.Look(p);
         match merge.Merge(p, self.code, self.locals, self.params, self.live) {

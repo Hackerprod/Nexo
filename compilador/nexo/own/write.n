@@ -3292,6 +3292,17 @@ extend Gen {
         }
         edit self.a.SetIf(how, r);
         edit self.Keep(p, d, r);
+        // Guardarlo no toca los avisos: el salto que viene no lo vuelve a preguntar.
+        if self.pc + 1 < p.Funcs[self.f].Code.Len() and self.targets[self.pc + 1] == 0 {
+            match p.Funcs[self.f].Code[self.pc + 1] {
+                Inst.Br(Opnd.Local(l), _, _) => {
+                    if l == d {
+                        self.fused = how;
+                    }
+                },
+                _ => {}
+            }
+        }
     }
     fn Reals(self: edit, p: view Program, d: view I64, op: view Bin, a: view Opnd, b: view Opnd, t: view I64) {
         let wide = IsWide(p, t);
