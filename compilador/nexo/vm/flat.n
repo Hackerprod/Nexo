@@ -1663,6 +1663,20 @@ extend Maker {
                 _ => {}
             }
         }
+        if v.Len() == 2 {
+            // El de buscar: lo primero es cuántos.
+            match v[1] {
+                Opnd.Local(l) => {
+                    match op {
+                        RawOp.Lanes(Lane.Seek(_)) => {
+                            t = p.Funcs[f].Locals[l].Type;
+                        },
+                        _ => {}
+                    }
+                },
+                _ => {}
+            }
+        }
         let e = match p.Types[t] {
             TyDef.Lanes(e) or TyDef.Slice(e) => {
                 value: e;
@@ -1719,6 +1733,9 @@ extend Maker {
                     },
                     Lane.Fold => {
                         value: 15;
+                    },
+                    Lane.Seek(same) => {
+                        value: 18 + (if same then 256 else 0);
                     }
                 };
             },

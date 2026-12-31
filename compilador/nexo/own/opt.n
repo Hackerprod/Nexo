@@ -47,6 +47,17 @@ pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = 
     let rows = steps.RowsOf(edit p);
     let reals = quick.RealsOf(edit p);
     quick.Types(edit p);
+    var lanes = -1;
+    for t in 0..<p.Types.Len() {
+        match p.Types[t] {
+            TyDef.Lanes(e) => {
+                if p.Types[e] == TyDef.Int(ir.IntKind.U8) {
+                    lanes = t;
+                }
+            },
+            _ => {}
+        }
+    }
     let looks = reads.Readers(p);
     // Cada función se mejora sin mirar más que lo que dicen las otras de sí mismas: van a la vez, en tandas del mismo trabajo más o menos.
     var some: List<I64> = [];
@@ -70,7 +81,7 @@ pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = 
         }
     }
     edit turns.Push(move turn);
-    let job = Shared(Value: Job(move p, bytes, wide, slices, rows, reals, looks, turns, arm));
+    let job = Shared(Value: Job(move p, bytes, wide, slices, rows, reals, looks, turns, arm, lanes));
     var made: List<List<Func>> = [];
     if turns.Len() < 3 {
         for i in 0..<turns.Len() {
@@ -88,6 +99,57 @@ pub fn Better(p: move Program, fixed: view List<Bool> = [], single: view Bool = 
     return move out;
 }
 
+// Para el intérprete, que lee cada dato con el ancho que espera la cuenta: los que son más estrechos (`Blends`) se ensanchan antes.
+pub fn Evened(p: move Program) -> Program with no_io {
+    var p = p;
+    var whole = -1;
+    for t in 0..<p.Types.Len() {
+        if whole < 0 and p.Types[t] == TyDef.Int(ir.IntKind.I64) {
+            whole = t;
+        }
+    }
+    for f in 0..<p.Funcs.Len() {
+        var w = NewWork(p.Funcs[f]);
+        var extra: List<Extra> = [];
+        for i in 0..<w.code.Len() {
+            var code: List<Inst> = [];
+            let now = w.code[i];
+            let new = match now {
+                Inst.Bin(d, op, a, b, t) => {
+                    let x = edit w.Even(p, a, t, edit code);
+                    let y = edit w.Even(p, b, t, edit code);
+                    value: Inst.Bin(d, op, x, y, t);
+                },
+                Inst.Copy(d, q) => {
+                    value: Inst.Copy(d, edit w.EvenAt(p, q, whole, edit code));
+                },
+                Inst.Ref(d, q) => {
+                    value: Inst.Ref(d, edit w.EvenAt(p, q, whole, edit code));
+                },
+                Inst.Store(q, o) => {
+                    value: Inst.Store(edit w.EvenAt(p, q, whole, edit code), o);
+                },
+                x => {
+                    value: x;
+                }
+            };
+            if not code.IsEmpty() {
+                w.code[i] = new;
+                edit extra.Push(Extra(i, move code));
+            }
+        }
+        if extra.IsEmpty() {
+            continue;
+        }
+        edit w.Look(p);
+        edit w.Insert(extra, -1);
+        p.Funcs[f].Code = w.code;
+        p.Funcs[f].Locs = w.locs;
+        p.Funcs[f].Locals = w.locals;
+    }
+    return move p;
+}
+
 struct Job {
     p: Program;
     bytes: I64;
@@ -98,6 +160,8 @@ struct Job {
     looks: List<U64>;
     turns: List<List<I64>>;
     arm: Bool;
+    // El tipo de 16 bytes en un registro.
+    lanes: I64;
 }
 
 fn Several(j: view Job, turn: view I64) -> List<Func> {
@@ -185,6 +249,9 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Cuts(p, j.rows);
     edit w.Joined(p);
     edit w.Abreast(p, j.wide);
+    if edit w.Seeks(p, j.lanes) {
+        edit w.Hoist(p, true);
+    }
     edit w.Webs(p);
     if edit w.Twos(p, j.reals) {
         // Los números que se repiten y no cambian, fuera del bucle.
@@ -192,6 +259,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     }
     edit w.Settle(p);
     edit w.Echoes(p);
+    edit w.Bury(p);
     edit w.Merge(p);
     edit w.Chill(p);
     edit w.Early(p);
@@ -3592,6 +3660,46 @@ fn CanFault(x: view Inst) -> Bool {
     };
 }
 
+// Un bucle que busca un byte: dónde empieza, el contador, dónde se suma, si busca el que es igual, cuál, hasta dónde, los tipos y desde dónde.
+struct Sought {
+    head: I64;
+    step: I64;
+    next: I64;
+    same: Bool;
+    what: Opnd;
+    top: Opnd;
+    int: I64;
+    byte: I64;
+    from: Place;
+}
+
+// Con los saltos a donde está ahora cada una.
+fn Went(x: view Inst, there: view List<I64>) -> Inst {
+    return match x {
+        Inst.Jump(a) => {
+            value: Inst.Jump(there[a]);
+        },
+        Inst.Br(o, a, b) => {
+            value: Inst.Br(o, there[a], there[b]);
+        },
+        _ => {
+            value: x;
+        }
+    };
+}
+
+// El salto que iba a un sitio, a otro.
+fn Turns(x: view Inst, from: view I64, to: view I64) -> Inst {
+    return match x {
+        Inst.Br(o, a, b) => {
+            value: Inst.Br(o, if a == from then to else a, if b == from then to else b);
+        },
+        _ => {
+            value: x;
+        }
+    };
+}
+
 fn LocalOf(o: view Opnd) -> I64 {
     return match o {
         Opnd.Local(l) => {
@@ -6003,6 +6111,204 @@ extend Work {
             Drop(edit self.Compact());
         }
     }
+    // Lo que ya no lee nadie.
+    fn Bury(self: edit, p: view Program) {
+        edit self.Look(p);
+        edit self.Needs();
+        while edit self.Dead(p) {
+            Drop(edit self.Compact());
+            edit self.Look(p);
+            edit self.Needs();
+        }
+    }
+    // Buscar un byte, o el primero que no lo es: después de mirar uno, los demás de 16 en 16.
+    fn Seeks(self: edit, p: view Program, lanes: view I64) -> Bool {
+        edit self.Look(p);
+        var any = false;
+        var h = 0;
+        while h + 5 < self.code.Len() {
+            match self.SeekAt(p, h) {
+                Some(s) => {
+                    edit self.Sought(s, lanes);
+                    edit self.Look(p);
+                    any = true;
+                    h += 18;
+                },
+                None => {
+                    h += 1;
+                }
+            }
+        }
+        if any {
+            Drop(edit self.Compact());
+        }
+        return any;
+    }
+    fn SeekAt(self: view, p: view Program, h: view I64) -> Option<Sought> {
+        if self.gone[h] or self.targets[h] == 0 {
+            return None;
+        }
+        var s = Sought(h, -1, -1, true, Zero(), Zero(), -1, -1, Place(0, []));
+        var x = -1;
+        match self.code[h] {
+            Inst.Copy(d, q) => {
+                if q.Proj.Len() != 1 or p.Types[self.locals[d].Type] != TyDef.Int(ir.IntKind.U8) or not IsView(p, self.locals[q.Base].Type) and not self.locals[q.Base].IsRef or TypeAt(p, self.locals, q) != self.locals[d].Type {
+                    return None;
+                }
+                match q.Proj[0] {
+                    Proj.At(Opnd.Local(i)) or Proj.Past(Opnd.Local(i), _) => {
+                        s.step = i;
+                    },
+                    _ => {
+                        return None;
+                    }
+                }
+                x = d;
+                s.from = q;
+                s.byte = self.locals[d].Type;
+            },
+            _ => {
+                return None;
+            }
+        }
+        var c = -1;
+        var equal = true;
+        match self.code[h + 1] {
+            Inst.Bin(d, op, a, b, t) => {
+                if op != Bin.Eq and op != Bin.Ne or t != s.byte or a != Opnd.Local(x) and b != Opnd.Local(x) {
+                    return None;
+                }
+                s.what = if a == Opnd.Local(x) then b else a;
+                equal = op == Bin.Eq;
+                c = d;
+            },
+            _ => {
+                return None;
+            }
+        }
+        var next = -1;
+        match self.code[h + 2] {
+            Inst.Br(Opnd.Local(k), yes, no) => {
+                if k != c or yes == no or yes == h or no == h {
+                    return None;
+                }
+                // Por donde se sigue buscando es la suma: con «igual», si está en el no, se busca el primero que lo es.
+                if self.IsNext(yes, s.step, h) {
+                    next = yes;
+                    s.same = not equal;
+                } else if self.IsNext(no, s.step, h) {
+                    next = no;
+                    s.same = equal;
+                } else {
+                    return None;
+                }
+            },
+            _ => {
+                return None;
+            }
+        }
+        s.next = next;
+        match self.code[next + 1] {
+            Inst.Bin(d, _, _, n, t) => {
+                s.top = n;
+                s.int = t;
+                for o in [n, s.what] {
+                    if o == Opnd.Local(x) or o == Opnd.Local(c) or o == Opnd.Local(d) or o == Opnd.Local(s.step) {
+                        return None;
+                    }
+                }
+                if d == s.step or d == x or x == s.step or c == s.step {
+                    return None;
+                }
+            },
+            _ => {}
+        }
+        for l in [s.step, x, c, LocalOf(s.top), LocalOf(s.what)] {
+            if l >= 0 and not self.plain[l] {
+                return None;
+            }
+        }
+        return Some(s);
+    }
+    // ¿Suma uno al contador y vuelve si aún es menor que otro?
+    fn IsNext(self: view, at: view I64, i: view I64, h: view I64) -> Bool {
+        if at + 2 >= self.code.Len() or self.gone[at] or self.targets[at + 1] > 0 or self.targets[at + 2] > 0 {
+            return false;
+        }
+        let adds = match self.code[at] {
+            Inst.Bin(d, op, a, b, _) => {
+                value: d == i and a == Opnd.Local(i) and b == Number1() and (op == Bin.Add or op == Bin.WrapAdd);
+            },
+            _ => {
+                value: false;
+            }
+        };
+        let asks = match self.code[at + 1] {
+            Inst.Bin(d, op, a, _, _) => {
+                value: if op == Bin.Lt and a == Opnd.Local(i) then d else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        return adds and asks >= 0 and (match self.code[at + 2] {
+            Inst.Br(Opnd.Local(d), yes, no) => {
+                value: d == asks and yes == h and no != h;
+            },
+            _ => {
+                value: false;
+            }
+        });
+    }
+    // Detrás del salto de la primera vez: la suma, lo que se salta, y otra vez lo mismo para lo que quede.
+    fn Sought(self: edit, s: view Sought, lanes: view I64) {
+        let h = s.head;
+        let n = 15;
+        var there: List<I64> = [];
+        for i in 0..=self.code.Len() {
+            edit there.Push(if i <= h + 2 then i else i + n);
+        }
+        var code: List<Inst> = [];
+        var locs: List<Loc> = [];
+        for i in 0..<self.code.Len() {
+            edit code.Push(Went(self.code[i], there));
+            edit locs.Push(self.locs[i]);
+            if i != h + 2 {
+                continue;
+            }
+            let a = h + 3;
+            let seek = a + 3;
+            let again = seek + 6;
+            let last = again + 3;
+            for k in 0..<n {
+                edit locs.Push(self.locs[h]);
+            }
+            let first = self.locals.Len();
+            // Cuántos quedan sin contar el último, que se mira siempre de uno en uno; el registro, y cuántos se saltan.
+            edit self.locals.Push(Local(s.int, false, None));
+            edit self.locals.Push(Local(s.int, false, None));
+            edit self.locals.Push(Local(lanes, false, None));
+            edit self.locals.Push(Local(s.int, false, None));
+            code[h + 2] = Turns(code[h + 2], there[s.next], a);
+            edit code.Push(self.code[s.next]);
+            edit code.Push(self.code[s.next + 1]);
+            edit code.Push(Turns(Went(self.code[s.next + 2], there), h, seek));
+            edit code.Push(Inst.Raw(first + 2, RawOp.Lanes(Lane.Spread), None, [s.what]));
+            edit code.Push(Inst.Bin(first, Bin.WrapSub, s.top, Opnd.Local(s.step), s.int));
+            edit code.Push(Inst.Bin(first + 1, Bin.WrapSub, Opnd.Local(first), Number1(), s.int));
+            edit code.Push(Inst.Raw(first + 3, RawOp.Lanes(Lane.Seek(s.same)), Some(s.from), [Opnd.Local(first + 1), Opnd.Local(first + 2)]));
+            edit code.Push(Inst.Bin(s.step, Bin.WrapAdd, Opnd.Local(s.step), Opnd.Local(first + 3), s.int));
+            edit code.Push(Inst.Jump(again));
+            edit code.Push(self.code[h]);
+            edit code.Push(self.code[h + 1]);
+            edit code.Push(Turns(Went(self.code[h + 2], there), there[s.next], last));
+            edit code.Push(self.code[s.next]);
+            edit code.Push(self.code[s.next + 1]);
+            edit code.Push(Turns(Went(self.code[s.next + 2], there), h, again));
+        }
+        self.code = move code;
+        self.locs = move locs;
+    }
     // Dónde está el elemento que se da a otra función, en un local suyo: así puede ir ya donde esa función lo busca.
     fn Named(self: edit, p: view Program) {
         var extra: List<Extra> = [];
@@ -6136,11 +6442,11 @@ extend Work {
             var splice = Same(self.locals.Len());
             var any = false;
             for i in 0..<self.code.Len() {
-                let e = self.EchoAt(i);
+                let e = self.EchoAt(p, i);
                 if e.to < 0 or used[e.to] or used[e.from] or not self.Stands(i, e) {
                     continue;
                 }
-                if self.locals[e.to].Type != self.locals[e.from].Type {
+                if self.locals[e.to].Type != self.locals[e.from].Type and self.locals[e.to].IsRef {
                     // El primero de una fila: su dirección es la de la fila.
                     for k in 0..<self.code.Len() {
                         self.code[k] = Rowed(self.code[k], e.to, e.from);
@@ -6228,7 +6534,62 @@ extend Work {
             }
         };
     }
-    fn EchoAt(self: view, i: view I64) -> Echo {
+    fn Even(self: edit, p: view Program, o: view Opnd, t: view I64, code: edit List<Inst>) -> Opnd {
+        let l = LocalOf(o);
+        if l < 0 or self.locals[l].Type == t or self.locals[l].IsRef or not Widens(p, self.locals[l].Type, t) or p.Layout(self.locals[l].Type).Size == p.Layout(t).Size {
+            return o;
+        }
+        edit self.locals.Push(Local(t, false, None));
+        edit code.Push(Inst.Cast(self.locals.Len() - 1, o, self.locals[l].Type));
+        return Opnd.Local(self.locals.Len() - 1);
+    }
+    fn EvenAt(self: edit, p: view Program, q: view Place, t: view I64, code: edit List<Inst>) -> Place {
+        var proj: List<Proj> = [];
+        for x in q.Proj {
+            edit proj.Push(match x {
+                Proj.Index(o) => {
+                    value: Proj.Index(edit self.Even(p, o, t, edit code));
+                },
+                Proj.At(o) => {
+                    value: Proj.At(edit self.Even(p, o, t, edit code));
+                },
+                Proj.Past(o, k) => {
+                    value: Proj.Past(edit self.Even(p, o, t, edit code), k);
+                },
+                _ => {
+                    value: x;
+                }
+            });
+        }
+        return Place(q.Base, move proj);
+    }
+    // ¿Solo se hacen cuentas con él, o dice qué elemento? Ahí se lee como lo que es, no como lo que se espera.
+    fn Blends(self: view, d: view I64) -> Bool {
+        for i in 0..<self.code.Len() {
+            if self.gone[i] or not self.live[i] or Mentions(self.code[i], d) == 0 or self.code[i].Dst() == d {
+                continue;
+            }
+            let good = match self.code[i] {
+                Inst.Bin(_, _, _, _, _) => {
+                    value: true;
+                },
+                Inst.Copy(_, q) or Inst.Ref(_, q) => {
+                    value: q.Base != d;
+                },
+                Inst.Store(q, o) => {
+                    value: q.Base != d and o != Opnd.Local(d);
+                },
+                _ => {
+                    value: false;
+                }
+            };
+            if not good {
+                return false;
+            }
+        }
+        return true;
+    }
+    fn EchoAt(self: view, p: view Program, i: view I64) -> Echo {
         if self.gone[i] or not self.live[i] {
             return Echo(-1, -1);
         }
@@ -6241,7 +6602,11 @@ extend Work {
             },
             // La misma dirección.
             Inst.Ref(d, q) => {
-                return if d >= self.params and d != q.Base and q.Proj.Len() == 1 and q.Proj[0] == Proj.Past(Opnd.Const(Value.Int(ir.Whole(0))), 0) and self.writes[d] == 1 and self.locals[d].IsRef and self.locals[q.Base].IsRef and (self.locals[d].Type == self.locals[q.Base].Type or self.Rows(d)) then Echo(d, q.Base) else self.AlreadyAt(i, d, q);
+                return if d >= self.params and d != q.Base and (q.Proj.IsEmpty() or q.Proj.Len() == 1 and q.Proj[0] == Proj.Past(Opnd.Const(Value.Int(ir.Whole(0))), 0)) and self.writes[d] == 1 and self.locals[d].IsRef and self.locals[q.Base].IsRef and (self.locals[d].Type == self.locals[q.Base].Type or self.Rows(d)) then Echo(d, q.Base) else self.AlreadyAt(i, d, q);
+            },
+            // El mismo número en un tipo más ancho: en un registro es igual.
+            Inst.Trunc(d, Opnd.Local(s), t) or Inst.Cast(d, Opnd.Local(s), t) => {
+                return if d >= self.params and d != s and self.plain[d] and self.plain[s] and self.writes[d] == 1 and self.locals[s].Type == t and Widens(p, t, self.locals[d].Type) and self.Blends(d) then Echo(d, s) else Echo(-1, -1);
             },
             _ => {
                 value: Echo(-1, -1);

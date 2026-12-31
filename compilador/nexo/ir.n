@@ -227,7 +227,10 @@ pub enum Lane {
     // Bool: ninguno tiene bits en común con el suyo del otro.
     Clear,
     // F64: el primero de dos más el segundo.
-    Fold
+    Fold,
+    // I64: cuántos bytes se pueden pasar desde un lugar, de tantos como mucho, sin llegar al primero que es igual (o distinto) a los del registro. Puede
+    // quedarse antes: quien lo pide sigue de uno en uno.
+    Seek(Bool)
 }
 
 @derive(Format)

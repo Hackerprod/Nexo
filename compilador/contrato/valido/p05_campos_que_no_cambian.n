@@ -1,0 +1,58 @@
+// Un campo que se lee en todas las vueltas y no se escribe se lee una vez; si se escribe por otro camino, el mismo elemento u otro, se vuelve a leer.
+// Los resultados salen de un programa aparte.
+//> -5.34375
+//> -45.80817268951732
+struct Body {
+    x: F64;
+    y: F64;
+    z: F64;
+    n: I64;
+}
+
+// Nadie escribe `x` ni `z`.
+fn Still(cs: edit List<Body>) {
+    for i in 0..<cs.Len() {
+        for j in 0..<cs.Len() {
+            let dx = cs[i].x - cs[j].x;
+            cs[j].y += dx * cs[i].z;
+            cs[i].n += j;
+        }
+    }
+}
+
+// Cuando `i` y `j` son el mismo, `x` cambia a mitad.
+fn Moving(cs: edit List<Body>) {
+    for i in 0..<cs.Len() {
+        for j in 0..<cs.Len() {
+            let dx = cs[i].x - cs[j].z;
+            cs[j].x += dx * 0.25;
+            cs[j].n += i;
+        }
+    }
+}
+
+fn Total(cs: view List<Body>) -> F64 {
+    var t = 0.0;
+    for c in cs {
+        t = t * 0.5 + (c.x * 3.0 + c.y * 5.0 + c.z * 7.0 + F64(c.n));
+    }
+    return t;
+}
+
+fn New() -> List<Body> {
+    var cs: List<Body> = [];
+    for i in 0..<6 {
+        edit cs.Push(Body(F64(i), F64(i) * 0.5, 1.0 + F64(i), i));
+    }
+    return cs;
+}
+
+fn Main() {
+    var a = New();
+    Still(edit a);
+    Print(Total(a));
+    var b = New();
+    Moving(edit b);
+    Moving(edit b);
+    Print(Total(b));
+}

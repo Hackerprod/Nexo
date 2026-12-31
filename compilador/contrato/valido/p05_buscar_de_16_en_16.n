@@ -1,0 +1,58 @@
+// Buscar un byte, o el primero que no lo es, da lo mismo al mirarlos de 16 en 16: con cualquier principio y final, al acabar una página de memoria y cuando no está.
+// Los resultados salen de un programa aparte.
+//> 5494612951630868980
+//> 13502
+//> 20000
+//> 0
+//> [3, 3, 0, 39, 1, 40, 0]
+fn Find(xs: view Slice<U8>, from: view I64, to: view I64, b: view U8) -> I64 {
+    var i = from;
+    while i < to and xs[i] != b {
+        i += 1;
+    }
+    return i;
+}
+
+fn Skip(xs: view Slice<U8>, from: view I64, to: view I64, b: view U8) -> I64 {
+    var i = from;
+    while i < to and xs[i] == b {
+        i += 1;
+    }
+    return i;
+}
+
+fn Fields(line: view String) -> List<I64> {
+    let b = line.ToBytes();
+    var out: List<I64> = [];
+    var s = 0;
+    for i in 0..<Len(b) {
+        if b[i] == 44 {
+            edit out.Push(i - s);
+            s = i + 1;
+        }
+    }
+    edit out.Push(Len(b) - s);
+    return out;
+}
+
+fn Main() {
+    var xs: List<U8> = [];
+    var h = U64(7);
+    for i in 0..<20000 {
+        h = h.WrappingMul(6364136223846793005).WrappingAdd(1442695040888963407);
+        edit xs.Push(if h.ShiftRight(40) % 37 == 0 then 10 else if h.ShiftRight(50) % 5 == 0 then 32 else 65);
+    }
+    for i in 9000..<13500 {
+        xs[i] = 65;
+    }
+    var all = U64(1);
+    for a in 0..<20000 {
+        let to = if a % 3 == 0 then 20000 else if a + a % 41 < 20000 then a + a % 41 else 20000;
+        all = all.WrappingMul(31).WrappingAdd(U64(Find(xs, a, to, 10))).WrappingMul(31).WrappingAdd(U64(Skip(xs, a, to, 65))).WrappingMul(31).WrappingAdd(U64(Find(xs, a, to, 32)));
+    }
+    Print(all);
+    Print(Skip(xs, 9000, 20000, 65));
+    Print(Find(xs, 9000, 20000, 200));
+    Print(Find(xs, 0, 0, 65));
+    Print(Fields("uno,dos,,tres mil cuatrocientos cincuenta y seis,x,yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy,"));
+}

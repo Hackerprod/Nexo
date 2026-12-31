@@ -4062,8 +4062,11 @@ extend Gen {
         }
         let m = if half then HalfMagic(k) else if big then Magic(k.WrappingU64()) else SignedMagic(k);
         edit self.a.Set(accumulator, m.by);
-        edit self.a.One(if big or half then 4 else 5, 8, Rm.Reg(n));
-        edit self.a.Loose();
+        if self.a.Arm {
+            edit self.a.High(not (big or half), third, n, accumulator);
+        } else {
+            edit self.a.One(if big or half then 4 else 5, 8, Rm.Reg(n));
+        }
         if half {
             if m.shift > 0 {
                 edit self.a.Shift(5, 8, third, m.shift);
@@ -4089,9 +4092,13 @@ extend Gen {
             if m.shift > 0 {
                 edit self.a.Shift(7, 8, third, m.shift);
             }
-            edit self.a.Move(accumulator, third);
-            edit self.a.Shift(5, 8, accumulator, 63);
-            edit self.a.Alu(asm.Add, 8, third, Rm.Reg(accumulator));
+            if self.a.Arm {
+                edit self.a.AluShift(asm.Add, third, third, 63);
+            } else {
+                edit self.a.Move(accumulator, third);
+                edit self.a.Shift(5, 8, accumulator, 63);
+                edit self.a.Alu(asm.Add, 8, third, Rm.Reg(accumulator));
+            }
         }
         if whole {
             edit self.Keep(p, d, third);
@@ -5015,6 +5022,11 @@ fn Rests(p: view Program, code: view List<Inst>, arm: view Bool) -> List<I64> {
                     out[i] = b;
                 }
             },
+            Inst.Raw(_, RawOp.Lanes(op), _, v) => {
+                if (op == Lane.Sub or op == Lane.Div) and v[0] != v[1] {
+                    out[i] = LocalOf(v[1]);
+                }
+            },
             _ => {}
         }
     }
@@ -5063,6 +5075,18 @@ fn Friends(p: view Program, code: view List<Inst>, live: view List<Bool>, deep: 
             },
             Inst.Store(_, Opnd.Local(l)) or Inst.Cast(_, Opnd.Local(l), _) or Inst.Trunc(_, Opnd.Local(l), _) => {
                 first = l;
+            },
+            Inst.Raw(_, RawOp.Lanes(op), None, v) => {
+                match op {
+                    Lane.Add or Lane.Mul or Lane.And or Lane.Or or Lane.Xor => {
+                        first = LocalOf(v[0]);
+                        other = LocalOf(v[1]);
+                    },
+                    Lane.Sub or Lane.Div or Lane.Left(_) or Lane.Right(_) => {
+                        first = LocalOf(v[0]);
+                    },
+                    _ => {}
+                }
             },
             Inst.Bin(_, op, a, b, t) => {
                 if not IsCompare(op) {
@@ -6303,11 +6327,23 @@ extend Gen {
                 return;
             },
             TyDef.Bool or TyDef.Int(_) => {
+                // La copia, junto a la cuenta.
+                let first = self.Bare(p, q);
+                match h {
+                    Datum.Num(n) => {
+                        if first {
+                            edit self.a.Set(second, n);
+                        }
+                    },
+                    _ => {}
+                }
                 edit self.Whole(p, q, t, accumulator);
                 match h {
                     Datum.Num(n) => {
                         // Lo mismo que `HashWord` en `rt/texts.n`.
-                        edit self.a.Set(second, n);
+                        if not first {
+                            edit self.a.Set(second, n);
+                        }
                         edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(second));
                         edit self.a.Set(second, -7046029254386353131);
                         edit self.a.One(4, 8, Rm.Reg(second));
@@ -6339,9 +6375,13 @@ extend Gen {
         }
     }
     fn Mixed(self: edit, p: view Program, d: view I64) {
-        edit self.a.Move(second, accumulator);
-        edit self.a.Shift(5, 8, second, 32);
-        edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(second));
+        if self.a.Arm {
+            edit self.a.AluShift(asm.Xor, accumulator, accumulator, 32);
+        } else {
+            edit self.a.Move(second, accumulator);
+            edit self.a.Shift(5, 8, second, 32);
+            edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(second));
+        }
         edit self.Keep(p, d, accumulator);
     }
     // Escribe lo que hay en `q` en el texto que se está haciendo en `b`.
@@ -6713,6 +6753,37 @@ extend Gen {
         }
         Fail("varios sin sitio");
     }
+    // De 16 en 16. En una página que se puede leer se lee aunque lo que se busca acabe antes: lo que sobra no se cuenta.
+    fn Seek(self: edit, p: view Program, d: view I64, same: view Bool, q: view Place, count: view Opnd, one: view Opnd) {
+        let what = edit self.Many(one, 1);
+        let m = edit self.Reach(p, q);
+        edit self.a.Lea(accumulator, m);
+        let n = edit self.Int(p, count, second);
+        edit self.a.Move(second, n);
+        let again = edit self.a.Label();
+        let go = edit self.a.Label();
+        let done = edit self.a.Label();
+        edit self.a.Here(again);
+        edit self.a.Move(third, accumulator);
+        edit self.a.AluK(asm.And, 8, Rm.Reg(third), 4095);
+        edit self.a.AluK(asm.Cmp, 8, Rm.Reg(third), 4080);
+        edit self.a.JumpIf(asm.NotAbove, go);
+        edit self.a.AluK(asm.Cmp, 8, Rm.Reg(second), 16);
+        edit self.a.JumpIf(asm.Less, done);
+        edit self.a.Here(go);
+        edit self.a.SeekV(same, third, accumulator, what);
+        edit self.a.Alu(asm.Cmp, 8, third, Rm.Reg(second));
+        edit self.a.MoveIf(asm.More, third, second);
+        edit self.a.Alu(asm.Add, 8, accumulator, Rm.Reg(third));
+        edit self.a.Alu(asm.Sub, 8, second, Rm.Reg(third));
+        edit self.a.AluK(asm.Cmp, 8, Rm.Reg(third), 16);
+        edit self.a.JumpIf(asm.Same, again);
+        edit self.a.Here(done);
+        let from = edit self.Reach(p, q);
+        edit self.a.Lea(second, from);
+        edit self.a.Alu(asm.Sub, 8, accumulator, Rm.Reg(second));
+        edit self.Keep(p, d, accumulator);
+    }
     fn Lanes(self: edit, p: view Program, d: view I64, op: view Lane, q: view Option<Place>, v: view List<Opnd>) {
         let t = p.Funcs[self.f].Locals[d].Type;
         let kind = LanesOf(p, t);
@@ -6758,6 +6829,15 @@ extend Gen {
                 };
                 let s = if kind >= 4 then edit self.Float(p, v[0], e, 0) else edit self.Int(p, v[0], accumulator);
                 edit self.a.SpreadV(kind, r, s);
+            },
+            Lane.Seek(same) => {
+                match q {
+                    Some(x) => {
+                        edit self.Seek(p, d, same, x, v[0], v[1]);
+                    },
+                    None => {}
+                }
+                return;
             },
             Lane.Fold => {
                 let x = edit self.Many(v[0], 0);

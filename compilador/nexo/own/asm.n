@@ -110,6 +110,9 @@ pub struct Asm {
     // En arm64, las direcciones que ya están hechas en los dos registros de eso, y hasta dónde del código se ha mirado que lo siguen estando.
     pub Spots: List<Reckoned>;
     pub Seen: I64;
+    // La cuenta de 64 bits recién escrita que dejó avisos: hasta dónde llega y en qué registro la dejó.
+    pub Flagged: I64;
+    pub FlagsOf: I64;
 }
 
 // `In` = `Base` + `Index` desplazado.
@@ -126,7 +129,7 @@ pub struct Number {
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -218,6 +221,7 @@ extend Asm {
         self.Moved = -1;
         self.ProductEnd = -1;
         self.Zeroed = -1;
+        self.Flagged = -1;
         edit self.Spots.Clear();
     }
     // En arm64, el otro registro del marco, `low` por debajo de rbp. Quien lo pide lo ha guardado.
@@ -238,6 +242,14 @@ extend Asm {
     // Lo mismo que `Shift`, tantos como diga cualquier registro: solo en arm64.
     pub fn ShiftBy(self: edit, kind: view I64, size: view I64, x: view I64, by: view I64) with no_io {
         arm.ShiftBy(edit self, kind, size, x, by);
+    }
+    // La mitad de arriba de un producto de 64 bits: solo en arm64.
+    pub fn High(self: edit, signed: view Bool, to: view I64, x: view I64, y: view I64) with no_io {
+        arm.High(edit self, signed, to, x, y);
+    }
+    // `x` op `y`, con `y` desplazado a la derecha: solo en arm64. `op`, `Add` o `Xor`.
+    pub fn AluShift(self: edit, op: view I64, x: view I64, y: view I64, n: view I64) with no_io {
+        arm.AluShift(edit self, op, x, y, n);
     }
     // Nadie mira si el producto que se acaba de hacer cabía.
     pub fn Loose(self: edit) with no_io {
@@ -266,6 +278,9 @@ extend Asm {
             if how == NotLess {
                 return NotMinus1;
             }
+        }
+        if self.Arm and (how == Less or how == NotLess) and arm.IsFlagged(self, r) {
+            return if how == Less then Minus1 else NotMinus1;
         }
         edit self.Test(8, r, r);
         return how;
@@ -1103,6 +1118,21 @@ extend Asm {
         edit self.AluF(88, true, to, Rm.Reg(high));
     }
     // ¿No tienen ningún bit en común? Queda en los avisos, como igual. Usa los registros 0 y 1 y el primero de los otros.
+    // `to`: cuántos de los 16 bytes que hay en `at` van antes del primero igual a los de `one`, o distinto. Cambia el registro 0 de decimales.
+    pub fn SeekV(self: edit, same: view Bool, to: view I64, at: view I64, one: view I64) with no_io {
+        if self.Arm {
+            arm.SeekV(edit self, same, to, at, one);
+            return;
+        }
+        edit self.LoadV(0, Near(at, 0));
+        edit self.Do(102, 3956, 4, 0, Rm.Reg(one));
+        edit self.Do(102, 4055, 4, to, Rm.Reg(0));
+        if not same {
+            edit self.AluK(Xor, 4, Rm.Reg(to), 65535);
+        }
+        edit self.AluK(Or, 4, Rm.Reg(to), 65536);
+        edit self.Do(0, 4028, 4, to, Rm.Reg(to));
+    }
     pub fn ClearV(self: edit, a: view I64, b: view I64) with no_io {
         edit self.MoveF(0, a);
         edit self.AluV(Meet, 2, 0, b);

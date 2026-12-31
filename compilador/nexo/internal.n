@@ -288,7 +288,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
                         return 3;
                     }
                     raw.Args(3);
-                    match vm.Start(vm.turn.NewWhole(Shared(Value: own.opt.Better(p))), None) {
+                    match vm.Start(vm.turn.NewWhole(Shared(Value: own.opt.Evened(own.opt.Better(p)))), None) {
                         Ok(_) => {},
                         Err(e) => {
                             Print(e);

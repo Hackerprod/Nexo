@@ -387,6 +387,28 @@ fn TakenF(a: edit Asm, wide: view Bool, b: view Rm) -> I64 {
     };
 }
 
+// El signo de lo que queda en `to` está en los avisos.
+fn Flags(a: edit Asm, size: view I64, to: view I64) {
+    if size == 8 {
+        a.Flagged = a.Code.Len();
+        a.FlagsOf = to;
+    }
+}
+
+pub fn IsFlagged(a: view Asm, r: view I64) -> Bool with no_io {
+    return a.Flagged == a.Code.Len() and a.FlagsOf == R(r);
+}
+
+pub fn High(a: edit Asm, signed: view Bool, to: view I64, x: view I64, y: view I64) with no_io {
+    W(edit a, (if signed then 2604694528 else 2613083136) + R(y) * 65536 + R(x) * 32 + R(to));
+}
+
+pub fn AluShift(a: edit Asm, op: view I64, x: view I64, y: view I64, n: view I64) with no_io {
+    let from = From(edit a, R(x));
+    W(edit a, (if op == asm.Add then 2336227328 else 3393191936) + (if x == y then from else R(y)) * 65536 + n * 1024 + from * 32 + R(x));
+    a.Last = none;
+}
+
 // `to = x op y`, con todo en registros. Las sumas, las restas y las comparaciones dejan avisos.
 fn Reckon(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64, y: view I64) {
     if size < 4 {
@@ -406,10 +428,12 @@ fn Reckon(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64, 
         0 => {
             W(edit a, 721420288 + w + to);
             a.Last = plus;
+            Flags(edit a, size, to);
         },
         5 => {
             W(edit a, 1795162112 + w + to);
             a.Last = minus;
+            Flags(edit a, size, to);
         },
         7 => {
             W(edit a, 1795162112 + w + zero);
@@ -422,6 +446,7 @@ fn Reckon(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64, 
         4 => {
             W(edit a, 1778384896 + w + to);
             a.Last = logic;
+            Flags(edit a, size, to);
         },
         _ => {
             W(edit a, 1241513984 + w + to);
@@ -473,6 +498,9 @@ fn ReckonK(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64,
         if mask >= 0 {
             W(edit a, (if op == asm.And then 1912602624 else if op == asm.Or then 838860800 else 1375731712) + Wide(size) + mask * 1024 + x * 32 + to);
             a.Last = if op == asm.And then logic else none;
+            if op == asm.And {
+                Flags(edit a, size, to);
+            }
             return;
         }
     }
@@ -485,6 +513,9 @@ fn ReckonK(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64,
             let part = if far >= 4096 then 4194304 + far / 4096 * 1024 else far * 1024;
             W(edit a, 822083584 + (if less then 1073741824 else 0) + Wide(size) + part + x * 32 + (if op == asm.Cmp then zero else to));
             a.Last = if adds then plus else minus;
+            if op != asm.Cmp {
+                Flags(edit a, size, to);
+            }
             if op == asm.Cmp and n == 0 {
                 a.Zeroed = a.Code.Len();
                 a.ZeroJump = (if size == 8 then 3019898880 else 872415232) + x;
@@ -689,9 +720,14 @@ pub fn One(a: edit Asm, kind: view I64, size: view I64, b: view Rm) with no_io {
         // La mitad de arriba, con signo. La de abajo no la mira nadie.
         W(edit a, 2604694528 + x * 65536 + low * 32 + high);
     } else if kind == 4 {
-        W(edit a, 2613083136 + x * 65536 + low * 32 + near);
-        W(edit a, 2600500224 + x * 65536 + low * 32 + low);
-        Copy(edit a, high, near);
+        if x == high {
+            W(edit a, 2613083136 + x * 65536 + low * 32 + near);
+            W(edit a, 2600500224 + x * 65536 + low * 32 + low);
+            Copy(edit a, high, near);
+        } else {
+            W(edit a, 2613083136 + x * 65536 + low * 32 + high);
+            W(edit a, 2600500224 + x * 65536 + low * 32 + low);
+        }
         // Si hay algo arriba, no cabía.
         W(edit a, 4043309056 + high * 32 + zero);
         a.Last = product;
@@ -1116,6 +1152,21 @@ pub fn SpreadV(a: edit Asm, kind: view I64, to: view I64, source: view I64) with
     } else {
         W(edit a, 1308623872 + (kind - 3) * 4 * 65536 + V(source) * 32 + V(to));
     }
+}
+
+pub fn SeekV(a: edit Asm, same: view Bool, to: view I64, at: view I64, one: view I64) with no_io {
+    LoadV(edit a, 0, asm.Near(at, 0));
+    W(edit a, 1847626752 + V(one) * 65536);
+    if not same {
+        W(edit a, 1847613440);
+    }
+    // Cuatro bits de cada uno, y cuántos hay antes del primero.
+    W(edit a, 252478464);
+    let x = R(to);
+    W(edit a, 2657484800 + x);
+    W(edit a, 3670016000 + x * 32 + x);
+    W(edit a, 3670020096 + x * 32 + x);
+    W(edit a, 3544382464 + x * 32 + x);
 }
 
 // La suma de los dos de 64 bits.
