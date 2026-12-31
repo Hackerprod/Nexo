@@ -1,5 +1,2 @@
 // expect: NX-E0201
-fn Main() {
-    let r = MockOpen(1);
-    let copy = r;
-}
+fn Main() { let r = MockOpen(1); let copy = r; }

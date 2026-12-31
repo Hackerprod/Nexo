@@ -72,12 +72,8 @@ fn Main() {
     var gente = [Persona("Ana", 30), Persona("Íñigo", 25)];
     gente[1].edad += 1;
     match gente.Get(1) {
-        Some(p) => {
-            Print("{p.nombre} {p.edad}");
-        },
-        None => {
-            Fail();
-        }
+        Some(p) => { Print("{p.nombre} {p.edad}"); },
+        None => { Fail(); }
     }
     Print("listas bien");
 }

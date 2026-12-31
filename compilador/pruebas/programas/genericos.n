@@ -1,152 +1,76 @@
 // Genéricos, traits, cotas de función y closures como argumento.
 trait Forma {
     fn Area(self: view) -> F64;
-    fn Nombre(self: view) -> String {
-        return "forma de área {self.Area()}";
-    }
+    fn Nombre(self: view) -> String { return "forma de área {self.Area()}"; }
 }
-
 @derive(Format, PartialEq)
-struct Circulo {
-    radio: F64;
-}
-
+struct Circulo { radio: F64 }
 @derive(Format)
-struct Rect {
-    ancho: F64;
-    alto: F64;
-}
-
-impl Forma for Circulo {
-    fn Area(self: view) -> F64 {
-        return 3.0 * self.radio * self.radio;
-    }
-}
-
+struct Rect { ancho: F64; alto: F64 }
+impl Forma for Circulo { fn Area(self: view) -> F64 { return 3.0 * self.radio * self.radio; } }
 impl Forma for Rect {
-    fn Area(self: view) -> F64 {
-        return self.ancho * self.alto;
-    }
-    fn Nombre(self: view) -> String {
-        return "rectángulo";
-    }
+    fn Area(self: view) -> F64 { return self.ancho * self.alto; }
+    fn Nombre(self: view) -> String { return "rectángulo"; }
 }
-
 fn Total<T: Forma>(xs: view List<T>) -> F64 {
     var t = 0.0;
-    for x in xs {
-        t += x.Area();
-    }
+    for x in xs { t += x.Area(); }
     return t;
 }
-
 fn Mapear<T, U, F: Call(view T) -> U with {call(unrestricted)}>(xs: view List<T>, f: view F) -> List<U> {
     var out: List<U> = [];
-    for x in xs {
-        Push(edit out, f(x));
-    }
+    for x in xs { Push(edit out, f(x)); }
     return out;
 }
-
 fn Filtrar<T: Copy, F: Call(view T) -> Bool with {call(unrestricted)}>(xs: view List<T>, f: view F) -> List<T> {
     var out: List<T> = [];
-    for x in xs {
-        if f(x) {
-            Push(edit out, x);
-        }
-    }
+    for x in xs { if f(x) { Push(edit out, x); } }
     return out;
 }
-
 fn Plegar<T, A, F: Call(move A, view T) -> A with {call(unrestricted)}>(xs: view List<T>, inicio: move A, f: view F) -> A {
     var a = move inicio;
-    for x in xs {
-        a = f(move a, x);
-    }
+    for x in xs { a = f(move a, x); }
     return a;
 }
-
-fn CadaUno<F: CallMut(view I64) with {call(unrestricted)}>(n: view I64, f: edit F) {
-    for i in 0..<n {
-        edit f(i);
-    }
-}
-
-fn Doble(x: view I64) -> I64 {
-    return x * 2;
-}
-
-fn Max<T: Order and Copy>(a: view T, b: view T) -> T {
-    if a < b {
-        return b;
-    }
-    return a;
-}
+fn CadaUno<F: CallMut(view I64) with {call(unrestricted)}>(n: view I64, f: edit F) { for i in 0..<n { edit f(i); } }
+fn Doble(x: view I64) -> I64 { return x * 2; }
+fn Max<T: Order and Copy>(a: view T, b: view T) -> T { if a < b { return b; } return a; }
 
 @derive(Format, PartialEq)
-struct Par<A, B> {
-    a: A;
-    b: B;
-}
-
+struct Par<A, B> { a: A; b: B }
 extend Par<A, B> {
-    fn Girar(self: move) -> Par<B, A> {
-        return Par(move self.b, move self.a);
-    }
-    fn Con<C>(self: view, c: move C) -> Par<A, C> where A: Copy {
-        return Par(self.a, move c);
-    }
+    fn Girar(self: move) -> Par<B, A> { return Par(move self.b, move self.a); }
+    fn Con<C>(self: view, c: move C) -> Par<A, C> where A: Copy { return Par(self.a, move c); }
 }
-
 @derive(Format)
-enum Arbol<T> {
-    Hoja,
-    Nodo(T, List<Arbol<T>>)
-}
-
+enum Arbol<T> { Hoja, Nodo(T, List<Arbol<T>>) }
 extend Arbol<T> {
     fn Suma(self: view) -> I64 {
         match self {
-            Arbol.Hoja => {
-                return 0;
-            },
+            Arbol.Hoja => { return 0; },
             Arbol.Nodo(_, hijos) => {
                 var n = 1;
-                for h in hijos {
-                    n += h.Suma();
-                }
+                for h in hijos { n += h.Suma(); }
                 return n;
             }
         }
     }
 }
-
 type Tabla = Map<String, List<I64>>;
-
 fn Main() {
     Print(Total([Circulo(1.0), Circulo(2.0)]));
     Print(Rect(2.0, 3.0).Nombre());
     Print(Circulo(1.0).Nombre());
     let k = 10;
-    let ys = Mapear([1, 2, 3], fn(x: view) {
-        return x * k;
-    });
+    let ys = Mapear([1, 2, 3], fn(x: view) { return x * k; });
     Print(ys);
-    Print(Mapear(ys, fn(x: view) {
-        return "<{x}>";
-    }));
+    Print(Mapear(ys, fn(x: view) { return "<{x}>"; }));
     Print(Mapear([1, 2], Doble));
-    Print(Filtrar([1, 2, 3, 4], fn(x: view) {
-        return x % 2 == 0;
-    }));
-    Print(Plegar(["a", "b"], "", fn(a: move, x: view) {
-        return "{a}{x}";
-    }));
+    Print(Filtrar([1, 2, 3, 4], fn(x: view) { return x % 2 == 0; }));
+    Print(Plegar(["a", "b"], "", fn(a: move, x: view) { return "{a}{x}"; }));
     var suma = 0;
     {
-        var f = fn [edit suma](x: view I64) {
-            suma += x;
-        };
+        var f = fn [edit suma](x: view I64) { suma += x; };
         CadaUno(5, edit f);
     }
     Print(suma);
@@ -163,9 +87,7 @@ fn Main() {
     edit t.Set("uno", [1]);
     edit t.Set("dos", [2, 2]);
     edit t.Set("uno", [1, 1]);
-    for e in t.Entries() {
-        Print("{e.Key} {e.Value}");
-    }
+    for e in t.Entries() { Print("{e.Key} {e.Value}"); }
     Print(t.Get("tres"));
     var orden = [3, 1, 2];
     edit orden.Sort();

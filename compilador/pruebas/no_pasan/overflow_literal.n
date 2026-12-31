@@ -1,4 +1,2 @@
 // expect: NX-E0107
-fn Main() {
-    let value = 9223372036854775808;
-}
+fn Main() { let value = 9223372036854775808; }

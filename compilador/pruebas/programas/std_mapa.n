@@ -18,9 +18,7 @@ fn Main() {
     AssertEq(m.Len(), 2);
     edit m.Set("uno", 5);
     AssertEq(m.Keys(), ["dos", "tres", "uno"]);
-    for e in m.Entries() {
-        Print("{e.Key}={e.Value}");
-    }
+    for e in m.Entries() { Print("{e.Key}={e.Value}"); }
 
     // Copia independiente.
     var copia = m;
@@ -34,9 +32,7 @@ fn Main() {
 
     // Muchas altas y bajas contra un array que hace de modelo.
     var modelo: List<I64> = [];
-    for i in 0..<200 {
-        Push(edit modelo, -1);
-    }
+    for i in 0..<200 { Push(edit modelo, -1); }
     var numeros = map.New<I64, I64>();
     var x = 7;
     for paso in 0..<5000 {
@@ -44,11 +40,7 @@ fn Main() {
         let clave = x / 8 % 200;
         if x / 4096 % 3 == 0 {
             let quitado = edit numeros.Remove(clave - 100);
-            if modelo[clave] < 0 {
-                AssertEq(quitado, None);
-            } else {
-                AssertEq(quitado, Some(modelo[clave]));
-            }
+            if modelo[clave] < 0 { AssertEq(quitado, None); } else { AssertEq(quitado, Some(modelo[clave])); }
             modelo[clave] = -1;
         } else {
             edit numeros.Set(clave - 100, paso);
@@ -58,9 +50,7 @@ fn Main() {
     var vivos = 0;
     for i in 0..<200 {
         AssertEq(numeros.GetOr(i - 100, -1), modelo[i]);
-        if modelo[i] >= 0 {
-            vivos += 1;
-        }
+        if modelo[i] >= 0 { vivos += 1; }
     }
     AssertEq(numeros.Len(), vivos);
     AssertEq(numeros.Keys().Len(), vivos);

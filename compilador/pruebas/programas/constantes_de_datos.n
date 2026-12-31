@@ -1,98 +1,34 @@
 // Una constante de datos se lee donde está: listas de structs, mapas, enums y lo que llevan dentro. Nadie la vuelve a crear, y cambiar una copia no la toca.
 @derive(Format)
-enum Forma {
-    Punto,
-    Caja(I64, String),
-    Otras(List<Forma>)
-}
-
+enum Forma { Punto, Caja(I64, String), Otras(List<Forma>) }
 @derive(Format)
-struct Fila {
-    nombre: String;
-    nivel: U32;
-    color: Option<U8>;
-    medidas: Array<F64, length: 2>;
-    formas: List<Forma>;
-}
-
+struct Fila { nombre: String; nivel: U32; color: Option<U8>; medidas: Array<F64, length: 2>; formas: List<Forma>; }
 fn Filas() -> List<Fila> {
     var out: List<Fila> = [];
-    for i in 1..=119 {
-        edit out.Push(Fila("Color número {i} con un nombre largo", U32(i), if i % 2 == 0 then Some(U8(i)) else None, [F64(i), 0.5], if i == 3 then [Forma.Punto, Forma.Otras([Forma.Caja(i, "x{i}")])] else []));
-    }
+    for i in 1..=119 { edit out.Push(Fila("Color número {i} con un nombre largo", U32(i), if i % 2 == 0 then Some(U8(i)) else None, [F64(i), 0.5], if i == 3 then [Forma.Punto, Forma.Otras([Forma.Caja(i, "x{i}")])] else [])); }
     return move out;
 }
-
 const filas: List<Fila> = comptime Filas();
 const fija: Array<Fila, length: 2> = comptime [Fila("a", 1, None, [1.0, 2.0], []), Fila("b", 2, Some(3), [1.0, 2.0], [Forma.Punto])];
-
-fn Claves() -> Map<String, I64> {
-    var m: Map<String, I64> = NewMap();
-    for i in 0..<50 {
-        edit m.Set("clave{i}", i * i);
-    }
-    return m;
-}
-
+fn Claves() -> Map<String, I64> { var m: Map<String, I64> = NewMap(); for i in 0..<50 { edit m.Set("clave{i}", i * i); } return m; }
 const claves: Map<String, I64> = comptime Claves();
 const una: Fila = comptime Fila("sola", 9, None, [0.0, 0.0], [Forma.Caja(1, "dentro de una sola fila, larga")]);
-
-fn Nivel(i: view I64) -> U32 with no_alloc, no_io {
-    return filas[i].nivel;
-}
-
-fn Nombre(i: view I64) -> String {
-    return filas[i].nombre;
-}
-
-fn Formas(i: view I64) -> I64 with no_alloc, no_io {
-    return filas[i].formas.Len() + fija[1].formas.Len() + una.formas.Len();
-}
-
-fn Busca(k: view String) -> I64 with no_alloc {
-    return claves.GetOr(k, -1);
-}
-
-fn Primeras() {
-    for f in filas[0..<3] {
-        Print("{f.nombre} {f.color}");
-    }
-}
-
+fn Nivel(i: view I64) -> U32 with no_alloc, no_io { return filas[i].nivel; }
+fn Nombre(i: view I64) -> String { return filas[i].nombre; }
+fn Formas(i: view I64) -> I64 with no_alloc, no_io { return filas[i].formas.Len() + fija[1].formas.Len() + una.formas.Len(); }
+fn Busca(k: view String) -> I64 with no_alloc { return claves.GetOr(k, -1); }
+fn Primeras() { for f in filas[0..<3] { Print("{f.nombre} {f.color}"); } }
 fn Main() {
     var suma = 0;
-    for i in 0..<1000 {
-        suma += I64(Nivel(i % 119));
-    }
+    for i in 0..<1000 { suma += I64(Nivel(i % 119)); }
     Print(suma);
-    Print(Nombre(4));
-    Print(Formas(2));
-    Print(filas[2]);
-    Print(fija);
-    Print(una);
+    Print(Nombre(4)); Print(Formas(2)); Print(filas[2]); Print(fija); Print(una);
     Print("{Busca("clave7")} {Busca("nada")} {claves.Len()}");
-    var copia = filas;
-    copia[0].nombre = "otra";
-    edit copia[1].formas.Push(Forma.Punto);
+    var copia = filas; copia[0].nombre = "otra"; edit copia[1].formas.Push(Forma.Punto);
     Print("{copia[0].nombre} {filas[0].nombre} {copia[1].formas.Len()} {filas[1].formas.Len()}");
-    match filas[2].formas[1] {
-        Forma.Otras(xs) => {
-            Print(xs);
-        },
-        _ => {}
-    }
+    match filas[2].formas[1] { Forma.Otras(xs) => { Print(xs); }, _ => {} }
     Primeras();
-    let g = filas[5];
-    Print(g.medidas);
-    var m = claves;
-    edit m.Set("x", 1);
-    Print("{m.Len()} {claves.Len()} {m.GetOr("clave9", 0)}");
-    match una.color {
-        Some(c) => {
-            Print(c);
-        },
-        None => {
-            Print("sin color");
-        }
-    }
+    let g = filas[5]; Print(g.medidas);
+    var m = claves; edit m.Set("x", 1); Print("{m.Len()} {claves.Len()} {m.GetOr("clave9", 0)}");
+    match una.color { Some(c) => { Print(c); }, None => { Print("sin color"); } }
 }

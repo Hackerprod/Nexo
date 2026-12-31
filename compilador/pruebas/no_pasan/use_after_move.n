@@ -1,6 +1,2 @@
 // expect: NX-E0202/definitely_consumed
-fn Main() {
-    let r = MockOpen(1);
-    let owner = move r;
-    Inspect(r);
-}
+fn Main() { let r = MockOpen(1); let owner = move r; Inspect(r); }

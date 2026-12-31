@@ -55,9 +55,7 @@ fn Main() -> Result<(), I64> {
         AssertEq(cara, edit otro.Between(1, 6));
         caras[cara - 1] += 1;
     }
-    for veces in caras {
-        AssertEq(veces > 850 and veces < 1150, true);
-    }
+    for veces in caras { AssertEq(veces > 850 and veces < 1150, true); }
     Print("números bien");
     return Ok(());
 }

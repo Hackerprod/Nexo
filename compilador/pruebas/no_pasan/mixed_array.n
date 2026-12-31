@@ -1,4 +1,2 @@
 // expect: NX-E0102/type_mismatch
-fn Main() {
-    let invalid = [1, true];
-}
+fn Main() { let invalid = [1, true]; }

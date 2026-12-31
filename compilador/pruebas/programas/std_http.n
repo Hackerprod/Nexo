@@ -1,20 +1,16 @@
 // El servidor, hablado a mano desde el mismo programa. El cliente se prueba en pruebas/red.n.
-use std.app;
-use std.http;
-use std.net;
+use std.app
+use std.http
+use std.net
 
 fn Atender(req: view http.Request) -> Result<http.Response, app.Error> {
-    if req.Path == "/falla" {
-        return Err(app.Fail("roto por dentro"));
-    }
+    if req.Path == "/falla" { return Err(app.Fail("roto por dentro")); }
     if req.Path == "/mal" {
         var r = http.Response.Text(200, "x");
         edit r.AddHeader("X-Malo", "a\r\nSet-Cookie: colado");
         return Ok(move r);
     }
-    if req.Path == "/vacío" {
-        return Ok(http.Response(204, [], ""));
-    }
+    if req.Path == "/vacío" { return Ok(http.Response(204, [], "")); }
     var r = http.Response.Text(200, "{req.Method} {req.Path} q={req.Param("q")} n={req.Param("n")} x={req.Header("x-uno")} [{req.Body}]");
     edit r.AddHeader("X-Dos", "2");
     return Ok(move r);

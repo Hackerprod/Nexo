@@ -1,7 +1,2 @@
 // expect: NX-E0101
-fn Main() {
-    {
-        let r = MockOpen(1);
-    }
-    Inspect(r);
-}
+fn Main() { { let r = MockOpen(1); } Inspect(r); }

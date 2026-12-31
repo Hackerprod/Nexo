@@ -1,7 +1,6 @@
 // Enteros de todos los tamaños, decimales y conversiones.
 const kilo: U32 = comptime 1024;
 const limite: U64 = comptime 18446744073709551615;
-
 fn Main() {
     let a: U8 = 250;
     let b = a + 5;
@@ -31,13 +30,9 @@ fn Main() {
     let ys: List<U8> = [1, 2, 255];
     Print(ys);
     var s: U64 = 0;
-    for y in ys {
-        s += U64(y);
-    }
+    for y in ys { s += U64(y); }
     Print(s);
-    for i in a..=255 {
-        Print(i);
-    }
+    for i in a..=255 { Print(i); }
     AssertEq(1 + 1 == 2, true);
     Print(1 < U8(3));
     let grande = 9223372036854775807;
