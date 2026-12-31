@@ -36,7 +36,7 @@ pub fn Whole(n: view I64) -> Opnd with no_io {
 // El lugar que mira o cambia, si es de los que se saben cambiar.
 pub fn PlaceIn(x: view Inst) -> Option<Place> with no_io {
     return match x {
-        Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Ref(_, q) or Inst.Tag(_, q) or Inst.Raw(_, RawOp.Lanes(_), Some(q), _) => {
+        Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Ref(_, q) or Inst.Tag(_, q) or Inst.Raw(_, RawOp.Lanes(_), Some(q), _) or Inst.Raw(_, RawOp.Fill, Some(q), _) => {
             value: Some(q);
         },
         _ => {

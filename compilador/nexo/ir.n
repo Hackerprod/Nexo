@@ -385,6 +385,8 @@ pub enum RawOp {
     Cut,
     // De una lista: le añade tantos valores con todos los bits a cero. Bool: había sitio o se ha podido pedir.
     Zeros,
+    // Desde ese elemento, tantos bytes seguidos iguales a uno: el primero es cuál, y el segundo, cuántos.
+    Fill,
     // ¿Tiene valor el sitio? Falso si no existe.
     IsLive,
     // Cuántos con valor hay seguidos desde el primero.

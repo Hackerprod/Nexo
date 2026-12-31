@@ -1262,6 +1262,9 @@ extend Gen {
             RawOp.Cut => {
                 return "{b}.n={i};{d}=0;";
             },
+            RawOp.Fill => {
+                Fail("solo lo hace el generador propio");
+            },
             RawOp.Zeros => {
                 return "{{nx_block q={{{b}.p,{b}.n,{b}.c}};{d}={edit self.Machine("lists", "zeros")}(NX_ADDR(&q),sizeof({c}),{i});{b}.p=({c}*)q.p;{b}.n=q.n;{b}.c=q.c;}}";
             },

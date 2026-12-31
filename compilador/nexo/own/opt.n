@@ -3198,7 +3198,7 @@ fn Touches(plain: view List<Bool>, x: view Inst) -> Touch {
         Inst.Store(q, _) => {
             value: if q.Proj.IsEmpty() and plain[q.Base] then Touch.Nothing else Touch.Place(q);
         },
-        Inst.Push(q, _) or Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(q), _) => {
+        Inst.Push(q, _) or Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(q), _) or Inst.Raw(_, RawOp.Fill, Some(q), _) => {
             value: Touch.Place(q);
         },
         Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Apart, _, _) or Inst.Raw(_, RawOp.Letter, _, _) => {
@@ -3609,7 +3609,7 @@ extend Work {
                 return false;
             }
             match x {
-                Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(o), _) => {
+                Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(o), _) or Inst.Raw(_, RawOp.Fill, Some(o), _) => {
                     if roots[o.Base] < 0 or roots[o.Base] == roots[q.Base] {
                         return false;
                     }

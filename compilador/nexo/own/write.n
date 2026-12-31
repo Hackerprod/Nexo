@@ -6686,6 +6686,9 @@ extend Gen {
                 edit self.Machine(p, "lists", "zeros", [list, Datum.Num(size), Datum.Of(v[0])]);
                 edit self.Answer(p, d, 1, false);
             },
+            RawOp.Fill => {
+                edit self.Run(p, "memset", [list, Datum.Of(v[0]), Datum.Of(v[1])]);
+            },
             RawOp.Mark => {
                 edit self.Run(p, "nxo_mark", [list, Datum.Of(v[0])]);
             },

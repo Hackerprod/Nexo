@@ -780,7 +780,72 @@ extend Writer {
         edit self.Add(Inst.Raw(d, RawOp.Lanes(op), None, v));
         return d;
     }
+    // Poner el mismo byte en todos es una sola cosa, y el sistema la hace mejor que nadie.
+    fn Fills(self: edit, p: view Program, c: view Counted, w: view Weave) -> Bool {
+        var to: Option<Place> = None;
+        var what = Whole(0);
+        for r in w.Rows {
+            match r {
+                Row.Plain(_) => {},
+                Row.Save(q, o) => {
+                    if to.IsSome() {
+                        return false;
+                    }
+                    to = Some(q);
+                    what = o;
+                },
+                _ => {
+                    return false;
+                }
+            }
+        }
+        let size = 16 / w.Count;
+        let zero = match what {
+            Opnd.Const(Value.Int(n)) => {
+                value: n.Abs == 0;
+            },
+            Opnd.Const(Value.Float(x)) => {
+                value: math.Bits(x) == 0;
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if not zero and size != 1 or not w.Seen.IsEmpty() {
+            return false;
+        }
+        var names: List<I64> = [];
+        for l in 0..<self.locals.Len() {
+            edit names.Push(l);
+        }
+        for r in w.Rows {
+            match r {
+                Row.Plain(x) => {
+                    let d = x.Dst();
+                    let new = edit self.New(self.locals[d].Type);
+                    edit self.Add(Named(x, new, names));
+                    names[d] = new;
+                },
+                _ => {}
+            }
+        }
+        match to {
+            Some(q) => {
+                let turns = self.turns;
+                let bytes = if size == 1 then turns else edit self.Made(Bin.WrapMul, turns, Whole(size));
+                let nothing = edit self.New(self.truth);
+                edit self.Add(Inst.Raw(nothing, RawOp.Fill, Some(Placed(q, names)), [if zero then Whole(0) else Loose(what, names), bytes]));
+            },
+            None => {}
+        }
+        edit self.Add(Inst.Store(At(c.I), c.End));
+        edit self.Add(Inst.Jump(self.slow));
+        return true;
+    }
     fn Turns(self: edit, p: edit Program, c: view Counted, w: view Weave, fresh: view List<I64>) {
+        if edit self.Fills(p, c, w) {
+            return;
+        }
         let t = LanesOf(edit p, w.Item);
         let turns = self.turns;
         edit self.Unless(Bin.Ge, turns, Whole(w.Count * 2), true);

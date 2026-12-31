@@ -1813,7 +1813,7 @@ extend Maker {
                     if op == RawOp.Init and i == 1 {
                         let s = edit self.Have(p, v[i], e);
                         edit self.Put(Op.Lea(put, Small(s)));
-                    } else if e >= 0 {
+                    } else if e >= 0 or op == RawOp.Fill {
                         let s = edit self.Word(p, f, v[i]);
                         edit self.Put(Op.Copy8(put, Small(s)));
                     } else {
@@ -1841,6 +1841,9 @@ extend Maker {
                     },
                     RawOp.Zeros => {
                         value: "zeros";
+                    },
+                    RawOp.Fill => {
+                        value: "fill";
                     },
                     RawOp.Release => {
                         value: "release";
