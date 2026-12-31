@@ -67,13 +67,15 @@ pub fn Better(p: move Program) -> Program with no_io {
         let same = edit w.Views(p, slices);
         let fair = edit w.Numbered(p);
         edit w.Bounds(p, same, fair);
-        edit w.Hoist(p);
+        edit w.Hoist(p, false);
         edit w.Once(p);
         edit w.Turn(p);
         edit w.Verdicts(p);
         edit w.Elements(p);
         edit w.Steps(p, rows);
         edit w.Thin(p, rows);
+        // Las direcciones que han salido ahora y no cambian en el bucle.
+        edit w.Hoist(p, true);
         edit w.Lean(p);
         edit w.Joined(p);
         edit w.Abreast(p, wide);
@@ -3217,12 +3219,12 @@ extend Work {
     }
 
     // Lo que da lo mismo en todas las vueltas se hace una vez, antes de entrar.
-    fn Hoist(self: edit, p: view Program) {
+    fn Hoist(self: edit, p: view Program, spots: view Bool) {
         for round in 0..<12 {
             edit self.Look(p);
             var did = false;
             for l in self.Loops() {
-                if self.Clean(l) and edit self.Lift(p, l) {
+                if self.Clean(l) and edit self.Lift(p, l, spots) {
                     did = true;
                     break;
                 }
@@ -3232,7 +3234,7 @@ extend Work {
             }
         }
     }
-    fn Lift(self: edit, p: view Program, l: view Loop) -> Bool {
+    fn Lift(self: edit, p: view Program, l: view Loop, spots: view Bool) -> Bool {
         let n = self.locals.Len();
         // Quién cambia dentro, y qué partes de la memoria.
         var set = core.FillList(false, n);
@@ -3271,7 +3273,7 @@ extend Work {
             // Los números grandes o con decimales que se escriben en el programa.
             match x {
                 Inst.Bin(d, op, a, b, t) => {
-                    if IsScalar(p, t) {
+                    if IsScalar(p, t) and not spots {
                         let a2 = edit self.Number(a, t, edit numbers, edit out);
                         // Entre un número escrito se divide sin dividir, y por una potencia de dos se multiplica desplazando: ahí tiene que seguir a la vista.
                         let b2 = if op == Bin.Div or op == Bin.Rem or (op == Bin.Mul or op == Bin.WrapMul) and Doubles(b) then b else edit self.Number(b, t, edit numbers, edit out);
@@ -3283,7 +3285,7 @@ extend Work {
                 _ => {}
             }
             let d = x.Dst();
-            if d < self.params or not (self.plain[d] or self.Sees(p, x)) or self.writes[d] != 1 {
+            if d < self.params or not (if spots then self.Locates(p, x) else self.plain[d] or self.Sees(p, x)) or self.writes[d] != 1 {
                 continue;
             }
             let y = self.code[i];
@@ -3445,6 +3447,9 @@ extend Work {
                         value: false;
                     }
                 };
+            },
+            Inst.Ref(_, _) => {
+                value: self.Locates(p, x);
             },
             Inst.Copy(_, q) or Inst.Len(_, q) or Inst.Peek(_, q) => {
                 value: not (q.Proj.IsEmpty() and self.plain[q.Base]) and Fields(q) and roots[q.Base] >= 0 and (not all and not hit[roots[q.Base]] or self.Untouched(l, q, roots)) and TypeAt(p, self.locals, q) >= 0 and (not self.locals[q.Base].IsRef or self.Set(q.Base, l.head));
@@ -4907,6 +4912,31 @@ extend Work {
             edit self.Compact();
         }
     }
+    // ¿Es solo una cuenta con la dirección de una fila, sin leer nada ni mirar si cabe?
+    fn Locates(self: view, p: view Program, x: view Inst) -> Bool {
+        return match x {
+            Inst.Ref(d, q) => {
+                value: self.locals[d].IsRef and self.locals[q.Base].IsRef and q.Proj.Len() == 1 and (match q.Proj[0] {
+                    Proj.At(_) => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                }) and (match p.Types[self.locals[q.Base].Type] {
+                    TyDef.Array(_, _) => {
+                        value: true;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                });
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
     fn EchoAt(self: view, i: view I64) -> Echo {
         if self.gone[i] or not self.live[i] {
             return Echo(-1, -1);
@@ -4917,6 +4947,10 @@ extend Work {
             },
             Inst.Copy(d, q) => {
                 value: Echo(if q.Proj.IsEmpty() then d else -1, q.Base);
+            },
+            // La misma dirección.
+            Inst.Ref(d, q) => {
+                return if d >= self.params and d != q.Base and q.Proj.Len() == 1 and q.Proj[0] == Proj.Past(Opnd.Const(Value.Int(ir.Whole(0))), 0) and self.writes[d] == 1 and self.locals[d].IsRef and self.locals[q.Base].IsRef and self.locals[d].Type == self.locals[q.Base].Type then Echo(d, q.Base) else Echo(-1, -1);
             },
             _ => {
                 value: Echo(-1, -1);
@@ -4958,7 +4992,7 @@ extend Work {
             }
             for to in hot.Nexts(self.code[end], end) {
                 let b = self.of[to];
-                if I64(seen[b]).WrappingU64().BitAnd(state.WrappingU64()) != 0 or not self.NeededAt(to, e.to) {
+                if I64(seen[b]).WrappingU64().BitAnd(state.WrappingU64()) != 0 or self.held[e.to] and not self.NeededAt(to, e.to) {
                     continue;
                 }
                 seen[b] += state;
