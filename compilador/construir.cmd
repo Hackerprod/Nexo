@@ -1,6 +1,6 @@
 @echo off
 rem Construye nexo en Windows. Solo hacen falta las Build Tools de Visual Studio. Queda en hecho\nexo.exe.
-rem   construir.cmd             tarda un par de minutos: el compilador de C lo optimiza entero
+rem   construir.cmd             tarda un par de minutos: el compilador se optimiza a sí mismo
 rem   construir.cmd --rapido    sin optimizar, en segundos: para probar un cambio
 rem La semilla es este mismo compilador, de la ultima version, ya pasado a C. Hace el de este codigo, y ese se hace a si mismo.
 setlocal

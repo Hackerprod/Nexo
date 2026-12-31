@@ -1,7 +1,7 @@
 #!/bin/sh
 # Construye `nexo` en Linux y macOS. Solo hace falta un compilador de C. Queda en `hecho/nexo`.
 #
-#   sh construir.sh             tarda un par de minutos: el compilador de C lo optimiza entero
+#   sh construir.sh             tarda un par de minutos: el compilador se optimiza a sí mismo
 #   sh construir.sh --rapido    sin optimizar, en segundos: para probar un cambio
 #   sh construir.sh --semilla   además, guarda el resultado como semilla
 #
