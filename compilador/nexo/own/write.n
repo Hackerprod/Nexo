@@ -2006,7 +2006,7 @@ extend Gen {
                 self.needs[l].Calls = true;
             }
         }
-        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(p, code, live, often), Having(self.a.Arm, free), Having(self.a.Arm, kept), Having(self.a.Arm, others));
+        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(p, code, live, often), self.Hints(p, p.Funcs[f], live, often), Having(self.a.Arm, free), Having(self.a.Arm, kept), Having(self.a.Arm, others));
         self.saved = [];
         if not landed.IsEmpty() {
             self.landing = given.First[n];
@@ -2070,6 +2070,63 @@ extend Gen {
                 self.homes[l] = Home.Slot(Near(asm.Rbp, (edit self.Room(size)) - below));
             }
         }
+    }
+    // De cada local, los registros donde llega a la función o donde lo pide quien más lo usa, si es de los que se dan así: dos por local, o -1.
+    fn Hints(self: view, p: view Program, f: view Func, live: view List<Bool>, often: view List<I64>) -> List<I64> {
+        var out = core.FillList(-1, f.Locals.Len() * 2 + 2);
+        var ints = if InMemory(p, f.Ret, self.shapes) then 1 else 0;
+        for l in 0..<f.Params {
+            let t = f.Locals[l].Type;
+            if not f.Locals[l].IsRef and InMemory(p, t, self.shapes) {
+                continue;
+            }
+            for c in if f.Locals[l].IsRef then [0] else Classes(p, t) {
+                if c == 0 and ints < 6 {
+                    out[l * 2 + (if out[l * 2] >= 0 then 1 else 0)] = passed[ints];
+                    ints += 1;
+                }
+            }
+        }
+        var worth = core.FillList(0, f.Locals.Len());
+        for i in 0..<f.Code.Len() {
+            if not live[i] {
+                continue;
+            }
+            match f.Code[i] {
+                Inst.Call(d, _, args) => {
+                    var at = if d >= 0 and InMemory(p, f.Locals[d].Type, self.shapes) then 1 else 0;
+                    for a in args {
+                        let l = match a {
+                            Arg.Val(Opnd.Local(x)) => {
+                                value: x;
+                            },
+                            Arg.Ref(q) => {
+                                value: if q.Proj.IsEmpty() and f.Locals[q.Base].IsRef then q.Base else -1;
+                            },
+                            _ => {
+                                value: -1;
+                            }
+                        };
+                        if l < 0 {
+                            at += 1;
+                            continue;
+                        }
+                        if not f.Locals[l].IsRef and InMemory(p, f.Locals[l].Type, self.shapes) {
+                            continue;
+                        }
+                        let n = if f.Locals[l].IsRef then 1 else Ints(p, f.Locals[l].Type, self.shapes);
+                        if at + n <= 6 and n > 0 and l >= f.Params and worth[l] < often[i] {
+                            worth[l] = often[i];
+                            out[l * 2] = passed[at];
+                            out[l * 2 + 1] = if n > 1 then passed[at + 1] else -1;
+                        }
+                        at += n;
+                    }
+                },
+                _ => {}
+            }
+        }
+        return out;
     }
     // Los que se pueden hacer donde se deja lo que da la función: se dan, y no coinciden dos a la vez.
     fn Landed(self: edit, p: view Program, f: view Func, live: view List<Bool>, calls: view List<I64>, often: view List<I64>) -> List<I64> {
@@ -4482,7 +4539,10 @@ extend Gen {
             if p.Funcs[g].Code.IsEmpty() {
                 Fail("una llamada a una función que no está");
             }
-            self.a.Results = Ints(p, t, self.shapes);
+            self.a.Fresh = self.a.Arm;
+            if self.a.Arm {
+                self.a.Results = 0;
+            }
             edit self.a.Call(g);
         } else {
             if hidden {
@@ -4491,6 +4551,7 @@ extend Gen {
             edit self.Reaches(name);
         }
         if hidden {
+            self.a.Fresh = false;
             if not direct {
                 edit self.Bytes(self.Slot(d), at, self.shapes.All[t].Size);
             }
@@ -4501,16 +4562,19 @@ extend Gen {
     // Lo que ha dado una llamada, a su sitio.
     fn Got(self: edit, p: view Program, d: view I64, t: view I64) {
         let size = self.shapes.All[t].Size;
+        // En arm64, lo que da una función queda donde se le dio lo primero: de ahí va a su sitio, si no se ha llevado ya a los de paso.
+        let low = if self.a.Fresh then passed[0] else accumulator;
+        let high = if self.a.Fresh then passed[1] else third;
+        self.a.Fresh = false;
         match self.HomeOf(d) {
             Home.Gpr(r) => {
-                edit self.a.Widen(r, size, IsSigned(p, t), accumulator);
+                edit self.a.Widen(r, size, IsSigned(p, t), low);
             },
             Home.Xmm(r) => {
                 edit self.a.MoveF(r, 0);
             },
             Home.Pair(a, b) => {
-                edit self.a.Move(b, third);
-                edit self.a.Move(a, accumulator);
+                edit self.Moves([Move(b, From.Reg(high)), Move(a, From.Reg(low))], false);
             },
             Home.Slot(at) => {
                 let classes = Classes(p, t);
@@ -4519,7 +4583,7 @@ extend Gen {
                 for k in 0..<classes.Len() {
                     let part = if size - k * 8 >= 8 then 8 else size - k * 8;
                     if classes[k] == 0 {
-                        edit self.Partly(Beyond(at, k * 8), if ints == 0 then accumulator else third, part);
+                        edit self.Partly(Beyond(at, k * 8), if ints == 0 then low else high, part);
                         ints += 1;
                     } else {
                         edit self.a.StoreF(part == 8, Beyond(at, k * 8), reals);
@@ -4692,6 +4756,9 @@ extend Gen {
             edit self.Leave();
             return;
         }
+        // En arm64 se deja ya donde lo busca quien llama.
+        let low = if self.a.Arm then passed[0] else accumulator;
+        let high = if self.a.Arm then passed[1] else third;
         if self.landing >= 0 {
             let there = match o {
                 Opnd.Local(l) => {
@@ -4711,24 +4778,23 @@ extend Gen {
             if not there {
                 edit self.Put(p, Near(self.landing, 0), o, t);
             }
-            edit self.a.Move(accumulator, self.landing);
+            edit self.a.Move(low, self.landing);
         } else if self.hidden != 0 {
             edit self.a.Load(second, 8, false, Near(asm.Rbp, self.hidden));
             edit self.Put(p, Near(second, 0), o, t);
-            edit self.a.Move(accumulator, second);
+            edit self.a.Move(low, second);
         } else if IsFloat(p, t) {
             let r = edit self.Float(p, o, t, 0);
             edit self.a.MoveF(0, r);
         } else if (KindOf(p, t)).IsSome() {
             let r = edit self.Int(p, o, accumulator);
-            edit self.a.Move(accumulator, r);
+            edit self.a.Move(low, r);
         } else {
             match o {
                 Opnd.Local(l) => {
                     match self.HomeOf(l) {
                         Home.Pair(a, b) => {
-                            edit self.a.Move(accumulator, a);
-                            edit self.a.Move(third, b);
+                            edit self.Moves([Move(low, From.Reg(a)), Move(high, From.Reg(b))], false);
                         },
                         Home.Slot(at) => {
                             let classes = Classes(p, t);
@@ -4736,7 +4802,7 @@ extend Gen {
                             var reals = 0;
                             for k in 0..<classes.Len() {
                                 if classes[k] == 0 {
-                                    edit self.a.Load(if ints == 0 then accumulator else third, 8, false, Beyond(at, k * 8));
+                                    edit self.a.Load(if ints == 0 then low else high, 8, false, Beyond(at, k * 8));
                                     ints += 1;
                                 } else {
                                     edit self.a.LoadF(reals, true, Beyond(at, k * 8));
@@ -4750,7 +4816,12 @@ extend Gen {
                 _ => {}
             }
         }
+        let gives = self.a.Gives;
+        if self.a.Arm {
+            self.a.Gives = 0;
+        }
         edit self.Leave();
+        self.a.Gives = gives;
     }
     // Una copia, para poder escribir código mientras se mira.
     fn HomeOf(self: view, l: view I64) -> Home {
@@ -5493,11 +5564,15 @@ extend Gen {
             }
         }
         // Escribir un número no cambia los avisos.
-        edit self.a.SetK(accumulator, -1);
+        var r = self.To(d);
+        if r == i or r == data {
+            r = accumulator;
+        }
+        edit self.a.SetK(r, -1);
         edit self.a.JumpIf(asm.NotBelow, end);
-        edit self.a.Load(accumulator, 1, false, Mem(data, i, 1, 0, -1));
+        edit self.a.Load(r, 1, false, Mem(data, i, 1, 0, -1));
         edit self.a.Here(end);
-        edit self.Keep(p, d, accumulator);
+        edit self.Keep(p, d, r);
     }
     // Las que casi nunca están en un bucle que pese, y las de `glue.n`.
     fn More(self: edit, p: view Program, x: view Inst, d: view I64, t: view I64) {

@@ -105,6 +105,8 @@ pub struct Asm {
     // De lo que da la función que se llama, o la que acaba, cuántos van en registros que no son de decimales.
     pub Results: I64;
     pub Gives: I64;
+    // Lo que ha dado la función a la que se acaba de llamar sigue en los registros por donde sale.
+    pub Fresh: Bool;
 }
 
 pub struct Number {
@@ -113,7 +115,7 @@ pub struct Number {
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {

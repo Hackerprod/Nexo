@@ -159,6 +159,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
         g.Locals = again.locals;
         w = move again;
     }
+    edit w.Twins(p);
     if edit w.Unroll(p) {
         edit w.Tidy(p);
     }
@@ -5799,6 +5800,39 @@ extend Work {
                 }
                 self.code[j] = Written(edit first.Inst(self.code[j]), l);
             }
+        }
+    }
+    // Una vista que es otra, y ninguna de las dos cambia: basta una.
+    fn Twins(self: edit, p: view Program) {
+        edit self.Look(p);
+        var busy = core.FillList(false, self.locals.Len());
+        var splice = Same(self.locals.Len());
+        var any = false;
+        for i in 0..<self.code.Len() {
+            if self.gone[i] {
+                continue;
+            }
+            match CopyAt(self.code[i]) {
+                Some(c) => {
+                    if c.to == c.from or c.to < self.params or busy[c.to] or busy[c.from] or not self.held[c.to] or not self.held[c.from] or self.locals[c.to].Type != self.locals[c.from].Type or not IsView(p, self.locals[c.to].Type) {
+                        continue;
+                    }
+                    if self.writes[c.to] == 1 and self.writes[c.from] == (if c.from < self.params then 0 else 1) {
+                        busy[c.to] = true;
+                        busy[c.from] = true;
+                        edit splice.Rename(c.to, c.from);
+                        self.gone[i] = true;
+                        any = true;
+                    }
+                },
+                None => {}
+            }
+        }
+        if any {
+            for i in 0..<self.code.Len() {
+                self.code[i] = edit splice.Inst(self.code[i]);
+            }
+            Drop(edit self.Compact());
         }
     }
     // La copia de un número que cambia sobra si nadie la mira después de que cambie.
