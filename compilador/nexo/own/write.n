@@ -4842,6 +4842,17 @@ fn Friends(p: view Program, code: view List<Inst>, live: view List<Bool>, deep: 
             if l < 0 or l == d {
                 continue;
             }
+            // Lo que se lee justo antes y se puede sumar sin traerlo no necesita registro.
+            if l == first and other >= 0 and other != d and i > 0 and live[i - 1] and (match code[i - 1] {
+                Inst.Copy(k, q) => {
+                    value: k == l and not q.Proj.IsEmpty();
+                },
+                _ => {
+                    value: false;
+                }
+            }) {
+                continue;
+            }
             let key = if l < d then l * 1048576 + d else d * 1048576 + l;
             let k = at.GetOr(key, -1);
             if k >= 0 {

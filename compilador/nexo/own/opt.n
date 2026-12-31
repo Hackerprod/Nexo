@@ -3556,6 +3556,10 @@ extend Work {
             Inst.Ref(_, _) => {
                 value: self.Locates(p, x);
             },
+            // Lo que ya salió de un bucle de dentro.
+            Inst.Const(_, _) => {
+                value: true;
+            },
             Inst.Copy(_, q) or Inst.Len(_, q) or Inst.Peek(_, q) => {
                 value: not (q.Proj.IsEmpty() and self.plain[q.Base]) and Fields(q) and roots[q.Base] >= 0 and (not all and not hit[roots[q.Base]] or self.Untouched(l, q, roots)) and TypeAt(p, self.locals, q) >= 0 and (not self.locals[q.Base].IsRef or self.Set(q.Base, l.head));
             },
