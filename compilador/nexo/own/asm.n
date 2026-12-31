@@ -508,9 +508,21 @@ extend Asm {
         }
         edit self.Do(0, 3904 + how, 8, to, Rm.Reg(source));
     }
+    // Lo que lleva un salto corto hacia atrás hasta esa etiqueta, en un byte, o 0 si no llega o aún no se sabe dónde está.
+    fn Back(self: view, label: view I64) -> I64 {
+        let to = self.labels[label];
+        let far = self.Code.Len() + 2 - to;
+        return if to >= 0 and far <= 128 then 256 - far else 0;
+    }
     pub fn JumpIf(self: edit, how: view I64, label: view I64) with no_io {
         if self.Arm {
             arm.JumpIf(edit self, how, label);
+            return;
+        }
+        let back = self.Back(label);
+        if back != 0 {
+            edit self.B(112 + how);
+            edit self.B(back);
             return;
         }
         edit self.B(15);
@@ -521,6 +533,12 @@ extend Asm {
     pub fn Jump(self: edit, label: view I64) with no_io {
         if self.Arm {
             arm.Jump(edit self, label);
+            return;
+        }
+        let back = self.Back(label);
+        if back != 0 {
+            edit self.B(235);
+            edit self.B(back);
             return;
         }
         edit self.B(233);
