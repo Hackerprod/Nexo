@@ -1,4 +1,7 @@
 // Un decimal escrito en el programa es de cuatro bytes donde se pide de cuatro bytes, también para mirar sus bits.
+//> 1036831949 0.2 P(x: 0.3, y: 0.2) E.A(0.7)
+//> [0.1, 0.2] Some(0.4) 4591870180066957722
+//> [0.1, 0.9, 0.6] 0.8 0.20000000298023224
 use std.math;
 @derive(Format)
 struct P { x: F32; y: F32; }

@@ -80,6 +80,48 @@ fn Copy(a: edit Asm, to: view I64, source: view I64) {
     W(edit a, 2852127712 + source * 65536 + to);
 }
 
+// La copia de un registro en otro. Con una cuenta detrás sobre el segundo, no hace falta: `From`.
+fn Noted(a: edit Asm, to: view I64, source: view I64) {
+    a.Moved = a.Code.Len();
+    a.MovedTo = to;
+    a.MovedFrom = source;
+}
+
+// De dónde coge lo suyo una cuenta que se hace y se deja en `to`: si se acaba de copiar ahí, del de origen, y la copia se quita.
+fn From(a: edit Asm, to: view I64) -> I64 {
+    if a.Moved != a.Code.Len() or a.MovedTo != to {
+        return to;
+    }
+    a.Moved = -1;
+    for _ in 0..<4 {
+        Drop(edit a.Code.Pop());
+    }
+    return a.MovedFrom;
+}
+
+fn Is(b: view Rm, r: view I64) -> Bool {
+    return match b {
+        Rm.Reg(x) => {
+            value: x == r;
+        },
+        Rm.At(_) => {
+            value: false;
+        }
+    };
+}
+
+// ¿Usa ese registro para saber dónde está?
+fn Through(b: view Rm, r: view I64) -> Bool {
+    return match b {
+        Rm.Reg(_) => {
+            value: false;
+        },
+        Rm.At(m) => {
+            value: m.Base == r or m.Index == r;
+        }
+    };
+}
+
 // `to = from ± n`, con la pila si es 31, y sin tocar los avisos.
 fn Step(a: edit Asm, to: view I64, from: view I64, n: view I64) {
     let far = if n < 0 then -n else n;
@@ -285,6 +327,7 @@ pub fn Move(a: edit Asm, to: view I64, source: view I64) with no_io {
         W(edit a, 2432696320 + R(source) * 32 + R(to));
     } else {
         Copy(edit a, R(to), R(source));
+        Noted(edit a, R(to), R(source));
     }
 }
 
@@ -327,7 +370,11 @@ pub fn Lea(a: edit Asm, to: view I64, m: view Mem) with no_io {
         return;
     }
     if m.Index < 0 {
-        Step(edit a, d, R(m.Base), m.Disp);
+        if m.Disp == 0 {
+            Move(edit a, to, m.Base);
+        } else {
+            Step(edit a, d, R(m.Base), m.Disp);
+        }
         return;
     }
     W(edit a, 2334154752 + R(m.Index) * 65536 + Log(m.Scale) * 1024 + R(m.Base) * 32 + d);
@@ -337,6 +384,15 @@ pub fn Lea(a: edit Asm, to: view I64, m: view Mem) with no_io {
 }
 
 pub fn Alu(a: edit Asm, op: view I64, size: view I64, x: view I64, b: view Rm) with no_io {
+    if x != asm.Rsp and op != asm.Cmp and size >= 4 and not Through(b, x) {
+        let from = From(edit a, R(x));
+        var y = Taken(edit a, size, b);
+        if Is(b, x) {
+            y = from;
+        }
+        Reckon(edit a, op, size, R(x), from, y);
+        return;
+    }
     let y = Taken(edit a, size, b);
     if x == asm.Rsp {
         // Solo se compara: cuánta pila queda.
@@ -360,7 +416,8 @@ pub fn AluK(a: edit Asm, op: view I64, size: view I64, b: view Rm, n: view I64) 
                 }
                 return;
             }
-            ReckonK(edit a, op, size, R(r), R(r), n);
+            let from = if op == asm.Cmp or size < 4 then R(r) else From(edit a, R(r));
+            ReckonK(edit a, op, size, R(r), from, n);
         },
         Rm.At(there) => {
             let m = Settled(edit a, there);
@@ -383,6 +440,7 @@ pub fn AddTo(a: edit Asm, there: view Mem, x: view I64) with no_io {
 
 // `to = x * y`, y si no cabe con su signo, el aviso.
 fn Times(a: edit Asm, size: view I64, to: view I64, x: view I64, y: view I64) {
+    a.Product = a.Code.Len();
     if size == 8 {
         W(edit a, 2604694528 + y * 65536 + x * 32 + near);
         W(edit a, 2600500224 + y * 65536 + x * 32 + to);
@@ -395,12 +453,36 @@ fn Times(a: edit Asm, size: view I64, to: view I64, x: view I64, y: view I64) {
         W(edit a, 3944742912 + 49152 + to * 65536 + near * 32 + zero);
         W(edit a, 704643072 + to * 65536 + zero * 32 + to);
     }
+    a.ProductEnd = a.Code.Len();
     a.Last = product;
 }
 
+// Solo el producto: sin la mitad de arriba ni mirar si cabe.
+pub fn Loose(a: edit Asm) with no_io {
+    if a.ProductEnd != a.Code.Len() {
+        return;
+    }
+    let long = a.ProductEnd - a.Product == 12;
+    let word = if long then Word(a, a.Product + 4) else Word(a, a.Product);
+    let to = Word(a, a.Product + 4) % 32;
+    while a.Code.Len() > a.Product {
+        Drop(edit a.Code.Pop());
+    }
+    // De 32 bits, el de `smull` con los mismos dos: `mul w`.
+    W(edit a, if long then word else 452984832 + 31744 + word / 65536 % 32 * 65536 + word / 32 % 32 * 32 + to);
+    a.ProductEnd = -1;
+    a.Last = none;
+}
+
 pub fn Mul(a: edit Asm, size: view I64, x: view I64, b: view Rm) with no_io {
+    if Through(b, x) {
+        let y = Taken(edit a, size, b);
+        Times(edit a, size, R(x), R(x), y);
+        return;
+    }
+    let from = From(edit a, R(x));
     let y = Taken(edit a, size, b);
-    Times(edit a, size, R(x), R(x), y);
+    Times(edit a, size, R(x), from, if Is(b, x) then from else y);
 }
 
 pub fn MulK(a: edit Asm, size: view I64, x: view I64, b: view Rm, n: view I64) with no_io {
@@ -437,12 +519,13 @@ pub fn One(a: edit Asm, kind: view I64, size: view I64, b: view Rm) with no_io {
 pub fn Shift(a: edit Asm, kind: view I64, size: view I64, x: view I64, n: view I64) with no_io {
     let r = R(x);
     let big = Wide(size);
+    let from = if x == asm.Rcx and n < 0 then r else From(edit a, r);
     if n < 0 {
-        W(edit a, 448798720 + big + (if kind == 4 then 0 else if kind == 5 then 1024 else 2048) + R(asm.Rcx) * 65536 + r * 32 + r);
+        W(edit a, 448798720 + big + (if kind == 4 then 0 else if kind == 5 then 1024 else 2048) + R(asm.Rcx) * 65536 + from * 32 + r);
         return;
     }
     let bits = size * 8;
-    let form = (if kind == 7 then 318767104 else 1392508928) + big + (if size == 8 then 4194304 else 0) + r * 32 + r;
+    let form = (if kind == 7 then 318767104 else 1392508928) + big + (if size == 8 then 4194304 else 0) + from * 32 + r;
     if kind == 4 {
         W(edit a, form + (bits - n) % bits * 65536 + (bits - 1 - n) * 1024);
     } else {
@@ -728,6 +811,12 @@ pub fn StoreF(a: edit Asm, wide: view Bool, m: view Mem, source: view I64) with 
 
 pub fn MoveF(a: edit Asm, to: view I64, source: view I64) with no_io {
     W(edit a, 1319115776 + V(source) * 65536 + V(source) * 32 + V(to));
+    Noted(edit a, V(to) + 64, V(source) + 64);
+}
+
+// Lo mismo que `From`, con los de decimales.
+fn FromV(a: edit Asm, x: view I64) -> I64 {
+    return From(edit a, V(x) + 64) - 64;
 }
 
 pub fn LoadV(a: edit Asm, to: view I64, m: view Mem) with no_io {
@@ -747,12 +836,14 @@ pub fn StoreV(a: edit Asm, m: view Mem, source: view I64) with no_io {
 
 pub fn AluV(a: edit Asm, op: view I64, kind: view I64, x: view I64, y: view I64) with no_io {
     let form = if op < 4 and kind >= 4 then [1310774272, 1319162880, 1847647232, 1847655424][op] + (kind - 4) * 4194304 else if op < 3 then [1310753792, 1847624704, 1310759936][op] + kind * 4194304 else [1310727168, 1319115776, 1847598080][op - 4];
-    W(edit a, form + V(y) * 65536 + V(x) * 32 + V(x));
+    let from = FromV(edit a, x);
+    W(edit a, form + (if x == y then from else V(y)) * 65536 + from * 32 + V(x));
 }
 
 pub fn ShiftV(a: edit Asm, left: view Bool, kind: view I64, x: view I64, n: view I64) with no_io {
     let bits = I64(8).WrappingU64().ShiftLeft(kind).WrappingI64();
-    W(edit a, (if left then 1325421568 + (bits + n) * 65536 else 1862272000 + (bits * 2 - n) * 65536) + V(x) * 32 + V(x));
+    let from = FromV(edit a, x);
+    W(edit a, (if left then 1325421568 + (bits + n) * 65536 else 1862272000 + (bits * 2 - n) * 65536) + from * 32 + V(x));
 }
 
 pub fn SpreadV(a: edit Asm, kind: view I64, to: view I64, source: view I64) with no_io {
@@ -778,13 +869,19 @@ fn Type(wide: view Bool) -> I64 {
 }
 
 pub fn AluF(a: edit Asm, op: view I64, wide: view Bool, x: view I64, b: view Rm) with no_io {
-    let y = TakenF(edit a, wide, b);
-    if op == 81 {
-        W(edit a, 505528320 + Type(wide) + y * 32 + V(x));
+    if op != 81 {
+        let from = FromV(edit a, x);
+        var y = TakenF(edit a, wide, b);
+        if Is(b, x) {
+            y = from;
+        }
+        let form = if op == 88 then 505423872 else if op == 89 then 505415680 else if op == 92 then 505427968 else 505419776;
+        W(edit a, form + Type(wide) + y * 65536 + from * 32 + V(x));
         return;
     }
-    let form = if op == 88 then 505423872 else if op == 89 then 505415680 else if op == 92 then 505427968 else 505419776;
-    W(edit a, form + Type(wide) + y * 65536 + V(x) * 32 + V(x));
+    // La raíz, que solo mira lo otro.
+    let y = TakenF(edit a, wide, b);
+    W(edit a, 505528320 + Type(wide) + y * 32 + V(x));
 }
 
 pub fn CmpF(a: edit Asm, wide: view Bool, x: view I64, b: view Rm) with no_io {

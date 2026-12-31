@@ -1,4 +1,5 @@
 // Lo que tiene registro solo en un trozo seguido se guarda al salir de él, también si por medio se elige entre dos valores sin saltar.
+//>  0 Rm.Reg(-3) 4 8 63 0 124 0 100 63 -1 1.5 11 63 0
 @derive(Format)
 enum Rm {
     Reg(I64),

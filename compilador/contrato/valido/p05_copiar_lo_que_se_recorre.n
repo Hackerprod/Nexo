@@ -1,4 +1,6 @@
 // En un bucle que mira y cambia los elementos de una lista, copiarla entera da otra lista.
+//> [-1, 8, -1, 9, 4, -1, 4, -1, 8, 9, 0, 0, 1, 1, 1, 0, 0, 0, 1, 1]
+//> [0, 1, 1, 1]
 use std.core;
 struct W { code: List<I64>; locals: List<Bool>; }
 extend W {

@@ -1,4 +1,8 @@
 // En un bucle de una función con muchos valores a la vista, lo que casi nunca se hace también ve y cambia lo del bucle.
+//> Ok(p-126 i121 i5 0 -126 112 -4 -31 9 8 18 24 32)
+//> Ok(p-310 p296 p8 0 -310 279 -9 -428 10 9 19 25 33)
+//> Ok(i-341 p296 p8 101 -341 279 -9 -436 20 25)
+//> Err(`c` no: i-341 i327 -9 -476 11 10 20 26 34) 11
 struct Crew {
     zone: I64;
     far: Bool;

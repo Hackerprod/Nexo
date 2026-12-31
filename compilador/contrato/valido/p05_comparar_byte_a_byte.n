@@ -4,7 +4,7 @@
 //> 4 2 1 0 0
 //> false
 //x 101
-//~ fallo: índice 40 fuera de rango (longitud 40)
+//~ fallo: índice 40 fuera de rango (longitud 40) en p05_comparar_byte_a_byte.n:46:12
 fn Same2(a: view Slice<U8>, i: view I64, j: view I64) -> Bool {
     for k in 0..<2 {
         if a[i + k] != a[j + k] {

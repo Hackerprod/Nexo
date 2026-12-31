@@ -57,7 +57,10 @@ fn Compare(source: view String, tmp: view String) -> String {
     });
     let name = if ayuda.StemOf(source) == "main" then ayuda.NameOf(ayuda.FolderOf(source)) else ayuda.StemOf(source);
     let exe = "{tmp}/{name}.exe";
-    let build = ayuda.Ran(ayuda.Order(["build", source, "-o", exe]));
+    var order = ayuda.Order(["build", source, "-o", exe]);
+    // Con el generador propio si se puede, aunque en este sistema lo normal sea por C.
+    edit order.Env("NEXO_PROPIO", (env.Get("NEXO_PROPIO")).Or("1"));
+    let build = ayuda.Ran(order);
     if build.Code != 0 {
         return ayuda.Short(build.Err, 2000);
     }

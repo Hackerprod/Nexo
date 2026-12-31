@@ -81,9 +81,9 @@ pub fn Make(p: view Pair, dir: view String, whom: view List<String>) with unrest
             },
             _ => {
                 var c = ayuda.Program(if who == "antes" then env.Get("NEXO_ANTES").Or("") else ayuda.Nexo(), ["build", ayuda.Here(p.Source), "-o", to]);
-                // El mismo programa y el mismo `nexo`, pero con el compilador de C.
-                if who == "porc" {
-                    edit c.Env("NEXO_PROPIO", "0");
+                // El mismo programa y el mismo `nexo`, con el generador propio o con el compilador de C.
+                if who == "propio" or who == "porc" {
+                    edit c.Env("NEXO_PROPIO", if who == "porc" then "0" else "1");
                 }
                 Done(c);
             }
@@ -127,7 +127,7 @@ pub fn Round(p: view Pair, dir: view String, meter: view String, whom: view List
         let exe = ExeOf(p, dir, whom[i]);
         let out = "{exe}.txt";
         var args = if alone then ["una-cpu", out, exe] else [out, exe];
-        edit args.Append(Arguments(p, dir, ["nexo", "antes", "porc"].Contains(whom[i])));
+        edit args.Append(Arguments(p, dir, ["nexo", "antes", "propio", "porc"].Contains(whom[i])));
         let r = ayuda.Ran(ayuda.Program(meter, args));
         let said = r.Out.Words();
         if r.Code != 0 or said.Len() != 3 or said[0] != "0" {

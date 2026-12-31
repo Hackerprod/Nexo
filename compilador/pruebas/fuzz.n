@@ -200,7 +200,9 @@ fn Both(src: view String, tmp: view String, seed: view I64, modes: view List<Str
         edit c.Env("NEXO_INTERNO", "1");
         if how == single {
             edit c.Env("NEXO_PROPIO", "2");
-        } else if how != own and how != best {
+        } else if how == best {
+            edit c.Env("NEXO_PROPIO", "1");
+        } else if how != own {
             edit c.Env("NEXO_UNIT", "2000");
             edit c.Env("NEXO_CACHE", "no");
         }

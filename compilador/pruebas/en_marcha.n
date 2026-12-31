@@ -66,6 +66,9 @@ pub fn Command(dir: view String, engine: view String, more: view List<String> = 
     Set(edit o, dir, more);
     if engine == "C" {
         edit o.Env("NEXO_PROPIO", "0");
+    } else if env.Get("NEXO_UNIT").IsNone() {
+        // Optimizado también, aunque en este sistema lo normal sea por C.
+        edit o.Env("NEXO_PROPIO", "1");
     }
     let r = ayuda.Ran(o);
     test.Check(r.Code == 0, "{r}");

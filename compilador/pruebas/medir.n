@@ -468,7 +468,7 @@ fn Speed(tmp: view String, only: view String) {
 
 // La barra de lo optimizado: la mediana no peor que por C, ninguno más de un 10 % por detrás y nada más de memoria.
 fn Ways(tmp: view String, only: view String) {
-    let whom = ["nexo", "porc"];
+    let whom = ["propio", "porc"];
     let dir = "{tmp}/generador";
     ayuda.MakeDir(dir);
     pares.Shipments("{dir}/envios.csv", 1000000);

@@ -87,10 +87,17 @@ pub struct Asm {
     result: I64;
     twin: I64;
     bits: Bool;
+    // En arm64, lo último escrito: si es una copia de un registro en otro, hasta dónde llega, a cuál y desde cuál, con los de decimales desde 64. La cuenta que
+    // viene detrás la hace entonces de una vez, desde el de origen. Y si es un producto con su aviso, dónde empieza y dónde acaba.
+    pub Moved: I64;
+    pub MovedTo: I64;
+    pub MovedFrom: I64;
+    pub Product: I64;
+    pub ProductEnd: I64;
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -179,6 +186,14 @@ extend Asm {
     pub fn Here(self: edit, l: view I64) with no_io {
         self.labels[l] = self.Code.Len();
         self.upTo = -1;
+        self.Moved = -1;
+        self.ProductEnd = -1;
+    }
+    // Nadie mira si el producto que se acaba de hacer cabía.
+    pub fn Loose(self: edit) with no_io {
+        if self.Arm {
+            arm.Loose(edit self);
+        }
     }
     fn Told(self: edit, r: view I64, size: view I64, bits: view Bool) {
         if size == 8 {

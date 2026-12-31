@@ -1043,6 +1043,7 @@ extend Gen {
                 }
             }
             edit self.a.MulK(8, third, Rm.Reg(i), size);
+            edit self.a.Loose();
         }
         return Mem(b.Base, third, 1, b.Disp, -1);
     }
@@ -1058,6 +1059,7 @@ extend Gen {
             edit self.a.Lea(r, Mem(x, x, k - 1, 0, -1));
         } else {
             edit self.a.MulK(8, r, Rm.Reg(x), k);
+            edit self.a.Loose();
         }
     }
     fn Later(self: edit, kind: view I64, a: view Opnd, m: view Mem, text: view String) -> I64 {
@@ -2826,6 +2828,7 @@ extend Gen {
                             edit self.a.Lea(accumulator, Mem(b.Base, i, size, b.Disp, -1));
                         } else {
                             edit self.a.MulK(8, third, Rm.Reg(i), size);
+                            edit self.a.Loose();
                             edit self.a.Lea(accumulator, Mem(b.Base, third, 1, b.Disp, -1));
                         }
                     }
@@ -3910,6 +3913,9 @@ extend Gen {
             edit self.a.Move(r, x);
             edit self.a.Mul(wide, r, y);
         }
+        if not checked and not over {
+            edit self.a.Loose();
+        }
         if checked {
             let fail = edit self.Fails(match op {
                 Bin.Add => {
@@ -3985,9 +3991,11 @@ extend Gen {
         }
         if asm.Fits32(k) {
             edit self.a.MulK(8, accumulator, Rm.Reg(third), k);
+            edit self.a.Loose();
         } else {
             edit self.a.Set(accumulator, k);
             edit self.a.Mul(8, accumulator, Rm.Reg(third));
+            edit self.a.Loose();
         }
         edit self.a.Move(third, n);
         edit self.a.Alu(asm.Sub, 8, third, Rm.Reg(accumulator));
@@ -4255,6 +4263,7 @@ extend Gen {
             edit self.a.Lea(third, Mem(third, accumulator, size, 0, -1));
         } else {
             edit self.a.MulK(8, accumulator, Rm.Reg(accumulator), size);
+            edit self.a.Loose();
             edit self.a.Alu(asm.Add, 8, third, Rm.Reg(accumulator));
         }
         edit self.a.AluK(asm.Add, 8, Rm.At(Near(second, 8)), 1);
@@ -5554,6 +5563,7 @@ extend Gen {
                 edit self.a.AluK(asm.Sub, 8, Rm.Reg(accumulator), 1);
                 edit self.a.Store(8, Near(second, 8), accumulator);
                 edit self.a.MulK(8, third, Rm.Reg(accumulator), size);
+                edit self.a.Loose();
                 edit self.a.Alu(asm.Add, 8, third, Rm.At(Near(second, 0)));
                 let to = self.Slot(d);
                 edit self.Bytes(Beyond(to, self.shapes.All[t].Offs[1][0]), Near(third, 0), size);
@@ -6336,6 +6346,7 @@ extend Gen {
             edit self.a.Lea(third, Mem(third, accumulator, size, 0, -1));
         } else {
             edit self.a.MulK(8, accumulator, Rm.Reg(accumulator), size);
+            edit self.a.Loose();
             edit self.a.Alu(asm.Add, 8, third, Rm.Reg(accumulator));
         }
         edit self.a.AluK(asm.Add, 8, Rm.At(Beyond(there, 8)), 1);
@@ -6450,12 +6461,14 @@ extend Gen {
         // Dónde empieza lo nuevo.
         let to = edit self.Again(m, second);
         edit self.a.MulK(8, third, Rm.At(Beyond(to, 8)), size);
+        edit self.a.Loose();
         edit self.a.Alu(asm.Add, 8, third, Rm.At(to));
         if self.shapes.All[e].Drop {
             edit self.Given(p, [Datum.Reg(third), Datum.Word(n), Datum.Word(Beyond(n, 8))]);
             edit self.Glued(7, e);
         } else {
             edit self.a.MulK(8, accumulator, Rm.At(Beyond(n, 8)), size);
+            edit self.a.Loose();
             edit self.a.Store(8, n, accumulator);
             if bare {
                 edit self.Pairs(r.Base, Beyond(n, 0));
@@ -6466,6 +6479,7 @@ extend Gen {
                 edit self.a.Load(second, 8, false, there);
             }
             edit self.a.MulK(8, accumulator, Rm.At(Beyond(n, 8)), size);
+            edit self.a.Loose();
             edit self.Run(p, "memcpy", [Datum.Reg(third), Datum.Reg(second), Datum.Reg(accumulator)]);
         }
         let end = edit self.Again(m, second);
@@ -6651,6 +6665,7 @@ extend Gen {
         let m = edit self.Reach(p, Place(l, []));
         edit self.a.Load(accumulator, 8, false, Beyond(m, 8));
         edit self.a.MulK(8, accumulator, Rm.Reg(accumulator), size);
+        edit self.a.Loose();
         let n = edit self.Reach(p, Place(l, []));
         edit self.a.Alu(asm.Add, 8, accumulator, Rm.At(n));
     }

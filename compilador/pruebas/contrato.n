@@ -67,6 +67,9 @@ fn Valid(x: view Asked, tmp: view String, mac: view Bool, every: view I64, alone
             if way == "con C" {
                 edit c.Env("NEXO_PROPIO", "0");
             }
+            if way == "ejecutable" and alone {
+                edit c.Env("NEXO_PROPIO", "1");
+            }
             if way == "sin pegar" {
                 edit c.Env("NEXO_PROPIO", "2");
             }
