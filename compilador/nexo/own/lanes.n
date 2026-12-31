@@ -12,6 +12,8 @@ pub enum Row {
     Plain(Inst),
     // De cada local, varios: los de esas vueltas.
     Load(I64, Place),
+    // De unos más pequeños, de tantos bytes.
+    Widen(I64, Place, I64),
     Save(Place, Opnd),
     Make(I64, Lane, Opnd, Opnd),
     Same(I64, Opnd)
@@ -34,7 +36,27 @@ pub struct Weave {
     pub Named: List<I64>;
 }
 
-// De un local en una vuelta: 0, no cambia de una a la siguiente; 1, sube uno; 2, va de varios en varios; -1, lo de otra vuelta.
+// ¿Sin signo, y la mitad o la cuarta parte de `size`? De cuántos bytes es, o 0.
+fn Narrow(p: view Program, t: view I64, size: view I64) -> I64 {
+    let n = match p.Types[t] {
+        TyDef.Int(i) => {
+            value: if i.Signed() then 0 else p.Layout(t).Size;
+        },
+        _ => {
+            value: 0;
+        }
+    };
+    return if n > 0 and (n * 2 == size or n * 4 == size) then n else 0;
+}
+
+// Leído de uno más pequeño, y aún sin ampliar.
+struct Raw {
+    local: I64;
+    from: Place;
+    size: I64;
+}
+
+// De un local en una vuelta: 3, leído de varios en varios de una lista de números más pequeños; 0, no cambia de una a la siguiente; 1, sube uno; 2, va de varios en varios; -1, lo de otra vuelta.
 struct Loom {
     ways: List<I64>;
     item: I64;
@@ -96,7 +118,7 @@ extend Loom {
     fn Way(self: view, o: view Opnd) -> I64 {
         return match o {
             Opnd.Local(l) => {
-                value: self.ways[l];
+                value: if self.ways[l] == 3 then -1 else self.ways[l];
             },
             _ => {
                 value: 0;
@@ -183,7 +205,7 @@ fn LaneOf(p: view Program, op: view Bin, b: view Opnd, t: view I64) -> Option<La
 }
 
 // `code`: las instrucciones de la copia, con los elementos de las listas en `views`. `kept`: los locales que hacen falta al empezar una vuelta.
-pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view Plan, code: view List<Inst>, views: view List<I64>, kept: view List<Bool>) -> Option<Weave> with no_io {
+pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view Plan, code: view List<Inst>, ats: view List<I64>, views: view List<I64>, kept: view List<Bool>) -> Option<Weave> with no_io {
     var seen: List<Seen> = [];
     match plan.Late {
         Some(l) => {
@@ -193,7 +215,7 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
         },
         None => {}
     }
-    if not plan.Grown.IsEmpty() or not plan.Fours.IsEmpty() {
+    if not plan.Fours.IsEmpty() {
         return None;
     }
     var w = Loom(core.FillList(0, locals.Len()), -1, 0);
@@ -207,6 +229,18 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
         }
     }
     w.ways[i] = 1;
+    // El tamaño lo dice lo primero que se escribe.
+    for x in code {
+        match x {
+            Inst.Store(q, _) => {
+                if not q.Proj.IsEmpty() and w.size == 0 {
+                    let _ = edit w.Fits(p, ItemOf(p, locals, q.Base));
+                }
+            },
+            _ => {}
+        }
+    }
+    var raws: List<Raw> = [];
     var rows: List<Row> = [];
     var written: List<I64> = [];
     var steps: List<Opnd> = [];
@@ -216,7 +250,7 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
         match x {
             Inst.Jump(t) => {
                 // Sin saltos: solo a lo que viene detrás.
-                if k + 1 < code.Len() and plan.Code[k + 1].At != t {
+                if k + 1 < code.Len() and ats[k + 1] != t {
                     return None;
                 }
                 continue;
@@ -261,7 +295,7 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
             },
             Inst.Copy(d, q) or Inst.Take(d, q) => {
                 if q.Proj.IsEmpty() {
-                    let u = w.ways[q.Base];
+                    let u = w.Way(Opnd.Local(q.Base));
                     if u < 0 or locals[q.Base].IsRef {
                         return None;
                     }
@@ -284,6 +318,12 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
                 if u == 0 {
                     edit rows.Push(Row.Plain(x));
                 } else {
+                    let small = Narrow(p, locals[d].Type, w.size);
+                    if small > 0 and not IsReal(p, w.item) {
+                        edit raws.Push(Raw(d, q, small));
+                        w.ways[d] = 3;
+                        continue;
+                    }
                     if not edit w.Fits(p, locals[d].Type) {
                         return None;
                     }
@@ -316,6 +356,26 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
                 edit rows.Push(Row.Save(q, o));
             },
             Inst.Cast(d, o, t) or Inst.Trunc(d, o, t) => {
+                let wide = match o {
+                    Opnd.Local(l) => {
+                        value: if w.ways[l] == 3 then l else -1;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                if wide >= 0 {
+                    if IsReal(p, locals[d].Type) or not edit w.Fits(p, locals[d].Type) {
+                        return None;
+                    }
+                    for r in raws {
+                        if r.local == wide {
+                            edit rows.Push(Row.Widen(d, r.from, r.size));
+                        }
+                    }
+                    w.ways[d] = 2;
+                    continue;
+                }
                 let u = w.Way(o);
                 if u < 0 or u == 1 {
                     return None;
@@ -337,7 +397,7 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
         match plan.Late {
             Some(l) => {
                 for s in l.After {
-                    if s.At == plan.Code[k].At {
+                    if s.At == ats[k] {
                         edit seen.Push(Seen(rows.Len() - 1, s.What));
                     }
                 }
@@ -363,7 +423,7 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
         }
         for r in rows {
             match r {
-                Row.Load(_, x) or Row.Plain(Inst.Copy(_, x)) or Row.Plain(Inst.Take(_, x)) => {
+                Row.Load(_, x) or Row.Widen(_, x, _) or Row.Plain(Inst.Copy(_, x)) or Row.Plain(Inst.Take(_, x)) => {
                     if x.Base == q and StepOf(x, views) != at {
                         return None;
                     }
@@ -377,7 +437,7 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
             return None;
         }
         match rows[s.Row] {
-            Row.Load(_, _) or Row.Make(_, _, _, _) or Row.Same(_, _) => {},
+            Row.Load(_, _) or Row.Widen(_, _, _) or Row.Make(_, _, _, _) or Row.Same(_, _) => {},
             _ => {
                 return None;
             }

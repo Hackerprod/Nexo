@@ -856,6 +856,23 @@ extend Asm {
         }
         edit self.Do(243, 3951, 4, to, Rm.At(m));
     }
+    // Unos de `n` bytes sin signo, completados con ceros hasta los de `kind`. Usa el registro 15.
+    pub fn WidenV(self: edit, to: view I64, m: view Mem, n: view I64, kind: view I64) with no_io {
+        let steps = kind - (if n == 1 then 0 else if n == 2 then 1 else 2);
+        if self.Arm {
+            arm.WidenV(edit self, to, m, n, steps);
+            return;
+        }
+        if steps == 1 {
+            edit self.Do(243, 3966, 4, to, Rm.At(m));
+        } else {
+            edit self.Do(102, 3950, 4, to, Rm.At(m));
+        }
+        edit self.Do(102, 4079, 4, 15, Rm.Reg(15));
+        for k in kind - steps..<kind {
+            edit self.Do(102, 3936 + k, 4, to, Rm.Reg(15));
+        }
+    }
     pub fn StoreV(self: edit, m: view Mem, source: view I64) with no_io {
         if self.Arm {
             arm.StoreV(edit self, m, source);

@@ -210,6 +210,8 @@ pub enum TyDef {
 pub enum Lane {
     // Lee los que hay seguidos desde un lugar, y los escribe.
     Load,
+    // Lo mismo desde unos más pequeños sin signo, de tantos bytes cada uno: se completan con ceros.
+    Widen(I64),
     Save,
     // El mismo en todos.
     Spread,

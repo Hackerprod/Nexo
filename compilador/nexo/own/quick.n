@@ -234,6 +234,21 @@ pub fn Quicken(p: edit Program, f: view I64, facts: view Facts, slices: view Lis
     return true;
 }
 
+// El sitio pedido en una lista: la lista, lo que tiene como vista, y desde dónde se escribe.
+struct Room {
+    list: Place;
+    seen: I64;
+    start: Opnd;
+}
+
+// Una lista a la que se añade de varios en varios: en qué lugar lo dice el programa, cuánto va por delante del contador, y el índice de cada vuelta.
+struct Tail {
+    at: Place;
+    room: Room;
+    ahead: Opnd;
+    index: I64;
+}
+
 // Lo que comparten todas las vueltas de un bucle de vectores.
 struct Loom {
     lanes: I64;
@@ -265,7 +280,7 @@ fn Rounds(w: view Weave, fixed: view I64) -> I64 {
 fn Again(w: view Weave) -> Bool {
     for r in w.Rows {
         match r {
-            Row.Load(_, q) => {
+            Row.Load(_, q) or Row.Widen(_, q, _) => {
                 if w.Written.Contains(q.Base) {
                     return false;
                 }
@@ -633,18 +648,74 @@ extend Writer {
         }
         return near;
     }
+    // Sitio de una vez para todo lo que se va a añadir a una lista.
+    fn Room(self: edit, p: edit Program, plan: view Plan, g: view loops.Grown) -> Room {
+        let turns = self.turns;
+        let at = edit self.PlaceOf(p, plan, g.List);
+        let size = (p.Layout(g.Item)).Size;
+        let most = ahead / (g.Each * (if size > 0 then size else 1));
+        edit self.Unless(Bin.Le, turns, Whole(most), true);
+        let extra = if g.Each == 1 then turns else edit self.Made(Bin.WrapMul, turns, Whole(g.Each));
+        let ok = edit self.New(self.truth);
+        edit self.Add(Inst.Raw(ok, RawOp.TryRoom, Some(at), [extra]));
+        let next = edit self.Label();
+        edit self.Add(Inst.Br(Opnd.Local(ok), next, self.slow));
+        edit self.Here(next);
+        let start = edit self.LenOf(p, plan, g.List);
+        let s = edit self.New(SliceOf(edit p, g.Item));
+        edit self.Add(Inst.Slice(s, at, Whole(0), start));
+        return Room(at, s, start);
+    }
     // De varios en varios, si se puede: las vueltas que falten las hace lo que viene detrás.
     fn Weave(self: edit, p: edit Program, f: view I64, c: view Counted, plan: view Plan, facts: view Facts) {
+        // Una lista a la que se añade una vez por vuelta se escribe como las demás, desde donde acaba.
+        for g in plan.Grown {
+            if g.Each != 1 {
+                return;
+            }
+        }
+        if not plan.Grown.IsEmpty() and OnlyZeros(plan) {
+            return;
+        }
         let lines = self.code.Len();
         let count = self.locals.Len();
         let rest = edit self.Label();
         self.slow = rest;
         let near = edit self.Open(edit p, f, c, plan);
+        let settle = edit self.Label();
+        var tails: List<Tail> = [];
+        for g in plan.Grown {
+            let room = edit self.Room(edit p, plan, g);
+            let ahead = edit self.Made(Bin.WrapSub, room.start, Opnd.Local(c.I));
+            let at = edit self.New(self.whole);
+            edit tails.Push(Tail(g.At, room, ahead, at));
+        }
         var code: List<Inst> = [];
+        var ats: List<I64> = [];
         for x in plan.Code {
-            edit code.Push(x.Inst.WithPlaces(near));
+            match x.Inst {
+                Inst.Push(q, o) => {
+                    for t in tails {
+                        if t.at == q {
+                            edit code.Push(Inst.Bin(t.index, Bin.WrapAdd, Opnd.Local(c.I), t.ahead, self.whole));
+                            edit ats.Push(x.At);
+                            edit code.Push(Inst.Store(Place(t.room.seen, [Proj.At(Opnd.Local(t.index))]), o));
+                            edit ats.Push(-1);
+                        }
+                    }
+                },
+                _ => {
+                    edit code.Push(x.Inst.WithPlaces(near));
+                    edit ats.Push(x.At);
+                }
+            }
         }
         var views: List<I64> = [];
+        var fresh: List<I64> = [];
+        for t in tails {
+            edit views.Push(t.room.seen);
+            edit fresh.Push(t.room.seen);
+        }
         for n in near {
             edit views.Push(n.seen);
         }
@@ -670,9 +741,20 @@ extend Writer {
         for l in 0..<count {
             edit kept.Push(l >= facts.Plain.Len() or not facts.Plain[l] or Needed(facts, c.Head, l));
         }
-        match lanes.Find(p, self.locals, c.I, plan, code, views, kept) {
+        for _ in count..<self.locals.Len() {
+            edit kept.Push(false);
+        }
+        match lanes.Find(p, self.locals, c.I, plan, code, ats, views, kept) {
             Some(w) => {
-                edit self.Turns(edit p, c, w);
+                self.slow = settle;
+                edit self.Turns(edit p, c, w, fresh);
+                edit self.Here(settle);
+                // Se apuntan los que haya escritos, se haya salido por donde se haya salido.
+                for t in tails {
+                    let n = edit self.Made(Bin.WrapAdd, Opnd.Local(c.I), t.ahead);
+                    let nothing = edit self.New(self.truth);
+                    edit self.Add(Inst.Raw(nothing, RawOp.Cut, Some(t.room.list), [n]));
+                }
             },
             None => {
                 while self.code.Len() > lines {
@@ -698,13 +780,13 @@ extend Writer {
         edit self.Add(Inst.Raw(d, RawOp.Lanes(op), None, v));
         return d;
     }
-    fn Turns(self: edit, p: edit Program, c: view Counted, w: view Weave) {
+    fn Turns(self: edit, p: edit Program, c: view Counted, w: view Weave, fresh: view List<I64>) {
         let t = LanesOf(edit p, w.Item);
         let turns = self.turns;
         edit self.Unless(Bin.Ge, turns, Whole(w.Count * 2), true);
         for a in 0..<w.Written.Len() {
             for b in w.Named {
-                if w.Written[a] != b and not w.Written[0..<a].Contains(b) {
+                if w.Written[a] != b and not w.Written[0..<a].Contains(b) and not fresh.Contains(b) and not fresh.Contains(w.Written[a]) {
                     edit self.Sees(RawOp.Apart, [Opnd.Local(w.Written[a]), Opnd.Local(b)]);
                 }
             }
@@ -716,7 +798,7 @@ extend Writer {
                 Row.Plain(x) => {
                     edit inside.Push(x.Dst());
                 },
-                Row.Load(d, _) or Row.Make(d, _, _, _) or Row.Same(d, _) => {
+                Row.Load(d, _) or Row.Widen(d, _, _) or Row.Make(d, _, _, _) or Row.Same(d, _) => {
                     edit inside.Push(d);
                 },
                 _ => {}
@@ -897,6 +979,11 @@ extend Writer {
                     edit self.Add(Inst.Raw(got, RawOp.Lanes(Lane.Load), Some(Placed(q, names)), []));
                     wide[d] = got;
                 },
+                Row.Widen(d, q, n) => {
+                    got = edit self.New(t);
+                    edit self.Add(Inst.Raw(got, RawOp.Lanes(Lane.Widen(n)), Some(Placed(q, names)), []));
+                    wide[d] = got;
+                },
                 Row.Make(d, op, a, b) => {
                     var v = [Opnd.Local(edit self.Every(t, a, wide, names, steady))];
                     match op {
@@ -997,22 +1084,10 @@ extend Writer {
         // Las listas a las que se añade: se pide de una vez el sitio de todo, y dentro solo se escribe. Si algo falla, nadie las vuelve a mirar.
         var grown: List<Grow> = [];
         for g in plan.Grown {
-            let at = edit self.PlaceOf(p, plan, g.List);
-            let size = (p.Layout(g.Item)).Size;
-            let most = ahead / (g.Each * (if size > 0 then size else 1));
-            edit self.Unless(Bin.Le, turns, Whole(most), true);
-            let extra = if g.Each == 1 then turns else edit self.Made(Bin.WrapMul, turns, Whole(g.Each));
-            let ok = edit self.New(self.truth);
-            edit self.Add(Inst.Raw(ok, RawOp.TryRoom, Some(at), [extra]));
-            let next = edit self.Label();
-            edit self.Add(Inst.Br(Opnd.Local(ok), next, self.slow));
-            edit self.Here(next);
-            let start = edit self.LenOf(p, plan, g.List);
+            let room = edit self.Room(edit p, plan, g);
             let count = edit self.New(self.whole);
-            edit self.Add(Inst.Store(Place(count, []), start));
-            let s = edit self.New(SliceOf(edit p, g.Item));
-            edit self.Add(Inst.Slice(s, at, Whole(0), start));
-            edit grown.Push(Grow(g.At, at, s, count, g.Each, 0));
+            edit self.Add(Inst.Store(Place(count, []), room.start));
+            edit grown.Push(Grow(g.At, room.list, room.seen, count, g.Each, 0));
         }
         let end = c.Latch - 1;
         // Las etiquetas de la copia.

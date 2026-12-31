@@ -6448,6 +6448,15 @@ extend Gen {
                     None => {}
                 }
             },
+            Lane.Widen(n) => {
+                match q {
+                    Some(x) => {
+                        let m = edit self.Reach(p, x);
+                        edit self.a.WidenV(r, m, n, kind);
+                    },
+                    None => {}
+                }
+            },
             Lane.Save => {
                 match q {
                     Some(x) => {

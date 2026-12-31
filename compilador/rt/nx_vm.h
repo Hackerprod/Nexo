@@ -151,6 +151,7 @@ static void nx_vm_raw_lanes(void* to,int64_t* a){
  if(op==13){const nx_block*s=(const nx_block*)p,*t=(const nx_block*)q;*(bool*)to=(char*)s->p+s->n*k<=(char*)t->p||(char*)t->p+t->n*k<=(char*)s->p;return;}
  if(op==0){memcpy(to,p,16);return;}
  if(op==1){memcpy((void*)(intptr_t)a[2],q,16);return;}
+ if(op==14){memset(r,0,16);for(i=0;i<16/k;i++)memcpy(r+i*k,p+i*n,(size_t)n);memcpy(to,r,16);return;}
  if(op==2){for(i=0;i<16;i+=k)memcpy(r+i,p,(size_t)k);memcpy(to,r,16);return;}
  memcpy(x,p,16);if(op!=10&&op!=11)memcpy(y,q,16);
  if(op==12){for(i=0;i<16&&!(x[i]&y[i]);i++){}*(bool*)to=i==16;return;}

@@ -1653,6 +1653,9 @@ extend Maker {
                     Lane.Load => {
                         value: 0;
                     },
+                    Lane.Widen(n) => {
+                        value: 14 + n * 256;
+                    },
                     Lane.Save => {
                         value: 1;
                     },

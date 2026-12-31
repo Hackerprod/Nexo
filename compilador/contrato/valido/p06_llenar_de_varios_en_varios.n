@@ -1,0 +1,65 @@
+// P06. Llenar listas en un bucle da lo mismo tengan el tamaño que tengan: se escriben de varios en varios si se puede, y cuántos hay se apunta siempre.
+//> 0: 1 1 2 1 0 1 0 0 597754
+//> 11: 12 34 46 12 11 12 11 11 3556138
+//> 22: 23 67 90 23 22 23 22 22 2009455
+//> 33: 34 100 134 34 33 34 33 23 3871380
+//> 44: 45 133 178 45 44 45 44 23 3683722
+//> 610271
+//> 40 4294967295 4294967295
+//x 101
+//~ fallo: desbordamiento al sumar
+fn Bytes(n: view I64) -> List<U8> {
+    var out: List<U8> = [];
+    for i in 0..<n { edit out.Push(U8((i * 37 + 250) % 256)); }
+    return out;
+}
+fn Suma<T, F: Call(view T) -> I64 with {call(unrestricted)}>(xs: view List<T>, f: view F) -> I64 {
+    var s = 7;
+    for x in xs { s = (s * 31 + f(x)) % 1000003; }
+    return s;
+}
+fn Main() {
+    var total = 0;
+    for n in 0..<45 {
+        let raw = Bytes(n);
+        for ya in 0..<3 {
+            var a: List<U16> = [];
+            var b: List<U32> = [];
+            var c: List<U64> = [];
+            var d: List<U8> = [];
+            var e: List<F64> = [];
+            for i in 0..<ya { edit a.Push(9); edit b.Push(8); edit d.Push(1); }
+            for x in raw { edit a.Push(U16(x)); edit b.Push(0); }
+            for x in raw { edit b.Push(U32(x) + 1); edit b.Push(3); }
+            for x in raw { edit d.Push(x); edit e.Push(1.5); }
+            for x in a { edit c.Push(U64(x)); }
+            for x in b { edit c.Push(U64(x) * 3); }
+            var g: List<U32> = [];
+            for x in a { edit g.Push(U32(x) * 65536); }
+            var h: List<I32> = [];
+            for x in raw { edit h.Push(I32(x) - 300); }
+            var t: List<U32> = [];
+            for x in raw { if x == 77 { break; } edit t.Push(U32(x)); }
+            var s = 0;
+            s += Suma(a, fn(x: view U16) -> I64 { return I64(x); });
+            s += Suma(b, fn(x: view U32) -> I64 { return I64(x); });
+            s += Suma(c, fn(x: view U64) -> I64 { return I64(x); });
+            s += Suma(d, fn(x: view U8) -> I64 { return I64(x); });
+            s += Suma(g, fn(x: view U32) -> I64 { return I64(x); });
+            s += Suma(h, fn(x: view I32) -> I64 { return I64(x); });
+            s += Suma(t, fn(x: view U32) -> I64 { return I64(x); });
+            total = (total * 17 + s + e.Len()) % 1000003;
+            if ya == 1 and n % 11 == 0 { Print("{n}: {a.Len()} {b.Len()} {c.Len()} {d.Len()} {e.Len()} {g.Len()} {h.Len()} {t.Len()} {s}"); }
+        }
+    }
+    Print(total);
+    // La que pasa del tope al sumar se para en su sitio, con lo de antes ya puesto.
+    var altos: List<U32> = [];
+    for i in 0..<40 { edit altos.Push(4294967290 - U32(i % 3)); }
+    var mas: List<U32> = [];
+    for x in altos { edit mas.Push(x + 5); }
+    Print("{mas.Len()} {mas[0]} {mas[39]}");
+    altos[37] = 4294967295;
+    for x in altos { edit mas.Push(x + 5); }
+    Print("no llega");
+}

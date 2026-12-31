@@ -733,6 +733,13 @@ pub fn LoadV(a: edit Asm, to: view I64, m: view Mem) with no_io {
     Access(edit a, 1, 16, true, V(to), m);
 }
 
+pub fn WidenV(a: edit Asm, to: view I64, m: view Mem, n: view I64, steps: view I64) with no_io {
+    Access(edit a, 1, if steps == 1 then 8 else 4, true, V(to), m);
+    for k in 0..<steps {
+        W(edit a, 788571136 + I64(8 * n).WrappingU64().ShiftLeft(16 + k).WrappingI64() + V(to) * 32 + V(to));
+    }
+}
+
 pub fn StoreV(a: edit Asm, m: view Mem, source: view I64) with no_io {
     Access(edit a, 0, 16, true, V(source), m);
 }
