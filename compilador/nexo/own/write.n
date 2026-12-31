@@ -3458,23 +3458,24 @@ extend Gen {
         }
         return Rm.Reg(edit self.Float(p, o, t, scratch));
     }
-    fn Compare(self: edit, p: view Program, a: view Opnd, b: view Opnd) {
+    // Da cómo hay que mirarlo.
+    fn Compare(self: edit, p: view Program, a: view Opnd, b: view Opnd, how: view I64) -> I64 {
         let x = edit self.Int(p, a, accumulator);
         match Whole(b) {
             Some(n) => {
                 if n == 0 {
-                    edit self.a.Test(8, x, x);
-                    return;
+                    return edit self.a.Zero(x, how);
                 }
                 if asm.Fits32(n) {
                     edit self.a.AluK(asm.Cmp, 8, Rm.Reg(x), n);
-                    return;
+                    return how;
                 }
             },
             None => {}
         }
         let y = edit self.Int(p, b, second);
         edit self.a.Alu(asm.Cmp, 8, x, Rm.Reg(y));
+        return how;
     }
     // ¿Solo quiere `d`, que se lee de ahí, la comparación que viene? Entonces se compara con la memoria, si la otra parte está a mano.
     fn Waits(self: view, p: view Program, d: view I64, t: view I64, m: view Mem) -> Bool {
@@ -3676,8 +3677,8 @@ extend Gen {
                     edit self.Verdict(p, d, seen);
                 },
                 None => {
-                    edit self.Compare(p, a, b);
-                    edit self.Verdict(p, d, how);
+                    let seen = edit self.Compare(p, a, b, how);
+                    edit self.Verdict(p, d, seen);
                 }
             }
             return;
@@ -4194,7 +4195,9 @@ extend Gen {
     }
     fn Bound(self: edit, r: view I64, n: view I64, how: view I64, fail: view I64) {
         if n == 0 {
-            edit self.a.Test(8, r, r);
+            let seen = edit self.a.Zero(r, how);
+            edit self.a.JumpIf(seen, fail);
+            return;
         } else if asm.Fits32(n) {
             edit self.a.AluK(asm.Cmp, 8, Rm.Reg(r), n);
         } else {

@@ -53,6 +53,8 @@ pub const Same: I64 = comptime 4;
 pub const NotSame: I64 = comptime 5;
 pub const NotAbove: I64 = comptime 6;
 pub const Above: I64 = comptime 7;
+const Minus1: I64 = comptime 8;
+const NotMinus1: I64 = comptime 9;
 pub const Odd: I64 = comptime 10;
 pub const Even: I64 = comptime 11;
 pub const Less: I64 = comptime 12;
@@ -79,10 +81,16 @@ pub struct Asm {
     pub Last: I64;
     // En macOS, dónde está lo de cada hilo lo dice una función.
     pub Mac: Bool;
+    // En x86-64, qué cuenta acaba de poner los avisos: hasta qué byte del código vale, en qué registro la dejó y a cuál se ha copiado, y si es de bits,
+    // que los deja como si se comparara el resultado con cero.
+    upTo: I64;
+    result: I64;
+    twin: I64;
+    bits: Bool;
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -170,6 +178,32 @@ extend Asm {
     }
     pub fn Here(self: edit, l: view I64) with no_io {
         self.labels[l] = self.Code.Len();
+        self.upTo = -1;
+    }
+    fn Told(self: edit, r: view I64, size: view I64, bits: view Bool) {
+        if size == 8 {
+            self.upTo = self.Code.Len();
+            self.result = r;
+            self.twin = r;
+            self.bits = bits;
+        }
+    }
+    // Compara `r` con cero para mirar `how`, y da qué hay que mirar. Si la cuenta que lo acaba de dejar ahí ya lo dice, no hace falta comparar: después de una suma, de
+    // si es menor habla su signo, porque el desborde dice otra cosa.
+    pub fn Zero(self: edit, r: view I64, how: view I64) -> I64 with no_io {
+        if self.upTo == self.Code.Len() and (r == self.result or r == self.twin) {
+            if self.bits or how == Same or how == NotSame {
+                return how;
+            }
+            if how == Less {
+                return Minus1;
+            }
+            if how == NotLess {
+                return NotMinus1;
+            }
+        }
+        edit self.Test(8, r, r);
+        return how;
     }
     // En Windows, dónde empiezan las variables de este hilo. El programa es siempre el primero de los que tienen.
     pub fn Locals(self: edit, reg: view I64) with no_io {
@@ -303,7 +337,12 @@ extend Asm {
         if self.Arm {
             arm.Move(edit self, to, source);
         } else {
+            let told = self.upTo == self.Code.Len() and source == self.result and to != source;
             edit self.Do(0, 137, 8, source, Rm.Reg(to));
+            if told {
+                self.upTo = self.Code.Len();
+                self.twin = to;
+            }
         }
     }
     pub fn Set(self: edit, to: view I64, n: view I64) with no_io {
@@ -413,6 +452,9 @@ extend Asm {
             return;
         }
         edit self.Do(0, op * 8 + (if size == 1 then 2 else 3), size, a, b, 0, size == 1);
+        if op != Cmp {
+            edit self.Told(a, size, op == And or op == Or or op == Xor);
+        }
     }
     pub fn AluK(self: edit, op: view I64, size: view I64, a: view Rm, n: view I64) with no_io {
         if self.Arm {
@@ -428,6 +470,14 @@ extend Asm {
         } else {
             edit self.Do(0, 129, size, op, a, if size == 2 then 2 else 4);
             edit self.Tail(size, n);
+        }
+        match a {
+            Rm.Reg(r) => {
+                if op != Cmp {
+                    edit self.Told(r, size, op == And or op == Or or op == Xor);
+                }
+            },
+            _ => {}
         }
     }
     pub fn Mul(self: edit, size: view I64, a: view I64, b: view Rm) with no_io {
@@ -469,6 +519,9 @@ extend Asm {
         } else {
             edit self.Do(0, 193, size, kind, Rm.Reg(a), 1);
             edit self.B(n);
+            if n > 0 {
+                edit self.Told(a, size, false);
+            }
         }
     }
     // Extiende el signo de rax a rdx.

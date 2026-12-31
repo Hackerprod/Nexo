@@ -2265,6 +2265,7 @@ extend Work {
                 if Repeats(self, p, x) and Mentions(x, d) == 1 {
                     edit facts.had.Push(Had(x, d));
                 }
+                edit self.Implied(p, edit facts, x);
                 Checks(self.plain, x, edit facts);
             }
             if facts.had.Len() > 64 {
@@ -2305,6 +2306,51 @@ extend Work {
             did = true;
         }
         return did;
+    }
+
+    // Lo que se sabe de paso: `(a + b) - a` es `b`, y un trozo tiene los que se han pedido.
+    fn Implied(self: edit, p: view Program, facts: edit Facts, x: view Inst) {
+        match x {
+            Inst.Bin(d, op, a, b, t) => {
+                if (op == Bin.Add or op == Bin.WrapAdd) and IsWhole(p, t) and self.plain[d] and a != b and Mentions(x, d) == 1 {
+                    for two in [[a, b], [b, a]] {
+                        match two[1] {
+                            Opnd.Local(l) => {
+                                if self.plain[l] {
+                                    edit facts.had.Push(Had(Inst.Bin(l, Bin.WrapSub, Opnd.Local(d), two[0], t), l));
+                                    if op == Bin.Add {
+                                        edit facts.had.Push(Had(Inst.Bin(l, Bin.Sub, Opnd.Local(d), two[0], t), l));
+                                    }
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                }
+            },
+            Inst.Slice(d, _, _, Opnd.Local(n)) => {
+                if self.plain[n] and not self.locals[d].IsRef {
+                    edit facts.had.Push(Had(Inst.Len(n, At(d)), n));
+                }
+            },
+            Inst.Peek(d, q) => {
+                if q.Proj.IsEmpty() and not self.locals[d].IsRef and not self.locals[q.Base].IsRef and q.Base != d {
+                    var new: List<Had> = [];
+                    for h in facts.had {
+                        match h.x {
+                            Inst.Len(_, r) => {
+                                if r == q {
+                                    edit new.Push(Had(Inst.Len(h.at, At(d)), h.at));
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                    edit facts.had.Append(new);
+                }
+            },
+            _ => {}
+        }
     }
 
     // Lo que ha salido de los bucles puede haber quedado repetido, y convertir un entero de ocho bytes en otro no hace nada.
@@ -2531,26 +2577,153 @@ extend Work {
         }
     }
 
+    fn Sure(self: view, p: view Program, q: view Place, facts: view Facts, did: edit Bool) -> Place {
+        var out = Place(q.Base, []);
+        for x in q.Proj {
+            match x {
+                Proj.Index(o) => {
+                    var seen = self.Masked(p, o, out, facts);
+                    for c in facts.checked {
+                        seen = seen or c.index == o and c.list == out;
+                    }
+                    did = did or seen;
+                    edit out.Proj.Push(if seen then Proj.At(o) else x);
+                },
+                _ => {
+                    edit out.Proj.Push(x);
+                }
+            }
+        }
+        return out;
+    }
+    // ¿Es ese índice `x & (n - 1)`, donde `n` es lo que mide esa lista ahora y no es cero? Entonces cae siempre dentro.
+    fn Masked(self: view, p: view Program, o: view Opnd, list: view Place, facts: view Facts) -> Bool {
+        for n in facts.had {
+            match n.x {
+                Inst.Len(_, q) => {
+                    if q == list {
+                        for less in facts.had {
+                            if less.x == Inst.Bin(less.at, Bin.WrapSub, Opnd.Local(n.at), Number1(), self.IntType(less.x)) {
+                                for mask in facts.had {
+                                    if self.IsMask(p, mask.x, less.at) {
+                                        for bits in facts.had {
+                                            if IsAnd(bits.x, mask.at) {
+                                                for at in facts.had {
+                                                    if Opnd.Local(at.at) == o and IsTrunc(at.x, bits.at) {
+                                                        return true;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        return false;
+    }
+    // El tipo con que cuenta.
+    fn IntType(self: view, x: view Inst) -> I64 {
+        return match x {
+            Inst.Bin(_, _, _, _, t) => {
+                value: t;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+    // ¿Pasa `x` ese entero a uno sin signo? Si comprueba que cabe, o ya se sabe, es que no era negativo.
+    fn IsMask(self: view, p: view Program, x: view Inst, less: view I64) -> Bool {
+        return match x {
+            Inst.Cast(d, Opnd.Local(l), _) => {
+                value: l == less and (IsBig(p, self.locals[d].Type) or Reaches(p, self.locals[d].Type).low >= 0);
+            },
+            Inst.Trunc(_, Opnd.Local(l), _) => {
+                value: l == less and self.writes[l] == 1 and self.Span(p, l, self.makers[l], 4).low >= 0;
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    // Si lo que hace `i` es dejar `x & (n - 1)`, cuál es `n`, que es lo que mide una lista; si no, -1.
+    fn MaskAt(self: view, p: view Program, i: view I64) -> I64 {
+        let bits = match self.code[i] {
+            Inst.Trunc(d, Opnd.Local(s), _) => {
+                value: if self.plain[d] then self.Maker(s) else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        if bits < 0 {
+            return -1;
+        }
+        for o in inline.Operands(self.code[bits]) {
+            match o {
+                Opnd.Local(m) => {
+                    let mask = self.Maker(m);
+                    if mask >= 0 and IsAnd(self.code[bits], m) {
+                        for k in inline.Operands(self.code[mask]) {
+                            match k {
+                                Opnd.Local(l) => {
+                                    let less = self.Maker(l);
+                                    if less >= 0 and self.IsMask(p, self.code[mask], l) {
+                                        match self.code[less] {
+                                            Inst.Bin(_, Bin.WrapSub, Opnd.Local(n), one, _) => {
+                                                let size = self.Maker(n);
+                                                if one == Number1() and size >= 0 and size < less and less < mask and self.of[size] == self.of[mask] and self.of[less] == self.of[mask] {
+                                                    match self.code[size] {
+                                                        Inst.Len(_, _) => {
+                                                            return n;
+                                                        },
+                                                        _ => {}
+                                                    }
+                                                }
+                                            },
+                                            _ => {}
+                                        }
+                                    }
+                                },
+                                _ => {}
+                            }
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        return -1;
+    }
+    // Quién lo escribe, si es uno solo.
+    fn Maker(self: view, l: view I64) -> I64 {
+        return if self.plain[l] and self.writes[l] == 1 then self.makers[l] else -1;
+    }
     // Los índices de `x` que ya se han mirado no se vuelven a mirar.
     fn Loose(self: view, x: view Inst, facts: view Facts, p: view Program, did: edit Bool) -> Inst {
         return match x {
             Inst.Copy(d, q) => {
-                value: Inst.Copy(d, Sure(q, facts, edit did));
+                value: Inst.Copy(d, self.Sure(p, q, facts, edit did));
             },
             Inst.Store(q, o) => {
-                value: Inst.Store(Sure(q, facts, edit did), o);
+                value: Inst.Store(self.Sure(p, q, facts, edit did), o);
             },
             Inst.Tag(d, q) => {
-                value: Inst.Tag(d, Sure(q, facts, edit did));
+                value: Inst.Tag(d, self.Sure(p, q, facts, edit did));
             },
             Inst.Len(d, q) => {
-                value: Inst.Len(d, Sure(q, facts, edit did));
+                value: Inst.Len(d, self.Sure(p, q, facts, edit did));
             },
             Inst.Ref(d, q) => {
-                value: Inst.Ref(d, Sure(q, facts, edit did));
+                value: Inst.Ref(d, self.Sure(p, q, facts, edit did));
             },
             Inst.Peek(d, q) => {
-                value: Inst.Peek(d, Sure(q, facts, edit did));
+                value: Inst.Peek(d, self.Sure(p, q, facts, edit did));
             },
             _ => {
                 value: x;
@@ -3058,26 +3231,6 @@ fn SumOf(sums: view List<Sum>, l: view I64) -> Option<Sum> {
     return None;
 }
 
-fn Sure(q: view Place, facts: view Facts, did: edit Bool) -> Place {
-    var out = Place(q.Base, []);
-    for x in q.Proj {
-        match x {
-            Proj.Index(o) => {
-                var seen = false;
-                for c in facts.checked {
-                    seen = seen or c.index == o and c.list == out;
-                }
-                did = did or seen;
-                edit out.Proj.Push(if seen then Proj.At(o) else x);
-            },
-            _ => {
-                edit out.Proj.Push(x);
-            }
-        }
-    }
-    return out;
-}
-
 // Lo que se puede guardar: un número que sale de otros, o de un sitio de la memoria.
 fn Repeats(w: view Work, p: view Program, x: view Inst) -> Bool {
     let d = x.Dst();
@@ -3258,6 +3411,32 @@ fn Scalar(x: view Inst, locals: view List<Local>, p: view Program) -> Bool {
         },
         Inst.Store(q, Opnd.Local(l)) => {
             value: not q.Proj.IsEmpty() and IsScalar(p, locals[l].Type);
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Number1() -> Opnd {
+    return Opnd.Const(Value.Int(ir.Whole(1)));
+}
+
+fn IsAnd(x: view Inst, other: view I64) -> Bool {
+    return match x {
+        Inst.Bin(_, Bin.And, a, b, _) => {
+            value: a == Opnd.Local(other) or b == Opnd.Local(other);
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn IsTrunc(x: view Inst, of: view I64) -> Bool {
+    return match x {
+        Inst.Trunc(_, Opnd.Local(l), _) => {
+            value: l == of;
         },
         _ => {
             value: false;
@@ -4796,6 +4975,12 @@ extend Work {
             }
             edit gains.Push(one);
         }
+        // Lo que se sabe después de hacer la propia cuenta.
+        var given: List<U64> = [];
+        for i in 0..<self.code.Len() {
+            let of = if self.live[i] then self.MaskAt(p, i) else -1;
+            edit given.Push(if of >= 0 then FactOf(edit facts, Below(self.code[i].Dst(), Bound.Local(of))) else 0);
+        }
         if facts.IsEmpty() {
             return;
         }
@@ -4820,7 +5005,7 @@ extend Work {
                 for i in self.blocks[b].from..=self.blocks[b].to {
                     let d = self.code[i].Dst();
                     if d >= 0 {
-                        now = now.BitAnd(lost[d].BitNot());
+                        now = now.BitAnd(lost[d].BitNot()).BitOr(given[i]);
                     }
                 }
                 let last = self.blocks[b].to;
@@ -4847,7 +5032,7 @@ extend Work {
                 edit here.Push(now);
                 let d = self.code[i].Dst();
                 if d >= 0 {
-                    now = now.BitAnd(lost[d].BitNot());
+                    now = now.BitAnd(lost[d].BitNot()).BitOr(given[i]);
                 }
             }
         }
@@ -5011,6 +5196,9 @@ extend Work {
                 },
                 Inst.Cast(_, Opnd.Local(_), from) => {
                     value: Reaches(p, from).low >= 0;
+                },
+                Inst.Trunc(_, _, _) => {
+                    value: self.MaskAt(p, i) >= 0;
                 },
                 _ => {
                     value: false;
