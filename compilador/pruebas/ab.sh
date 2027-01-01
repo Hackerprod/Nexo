@@ -3,6 +3,7 @@ grep -m1 "model name" /proc/cpuinfo || lscpu | grep "Model name"
 R=$PWD; D=/tmp/datos; mkdir -p $D; i=0; V=porc
 for s in $(echo $2 | tr , ' '); do i=$((i+1)); git worktree add -f /tmp/w$i $s > /dev/null 2>&1; (cd /tmp/w$i && sh compilador/construir.sh > /tmp/w$i.log 2>&1 || tail -5 /tmp/w$i.log) & V=$V,v$i; done; wait
 cat > /tmp/w1/compilador/pruebas/datos.n <<'N'
+mod ayuda;
 mod pares;
 use std.cli;
 fn Main() { pares.Shipments((cli.Args())[0], 1000000); }
