@@ -270,7 +270,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Joined(p);
     edit w.Abreast(p, j.wide);
     edit w.Ends(p);
-    if edit w.Seeks(p, j.lanes) {
+    if edit w.Seeks(p, j.lanes, if j.arm then 16 else 0) {
         edit w.Hoist(p, true);
     }
     edit w.Webs(p);
@@ -6313,7 +6313,9 @@ extend Work {
             }
         }
     }
-    fn Seeks(self: edit, p: view Program, lanes: view I64) -> Bool {
+    // `near`: cuántos se miran antes de uno en uno. Cada búsqueda de 16 en 16 espera a la de antes para saber dónde empieza, y en arm64 tarda en dar el
+    // número; de uno en uno, el procesador adivina el final y no espera.
+    fn Seeks(self: edit, p: view Program, lanes: view I64, near: view I64) -> Bool {
         edit self.Look(p);
         var any = false;
         var h = 0;
@@ -6321,9 +6323,12 @@ extend Work {
             match self.SeekAt(p, h) {
                 Some(s) => {
                     edit self.Sought(s, lanes);
+                    if near > 0 {
+                        edit self.Near(s, near);
+                    }
                     edit self.Look(p);
                     any = true;
-                    h += 18;
+                    h += if near > 0 then 25 else 18;
                 },
                 None => {
                     h += 1;
@@ -6496,6 +6501,68 @@ extend Work {
             edit code.Push(self.code[s.next]);
             edit code.Push(self.code[s.next + 1]);
             edit code.Push(Turns(Went(self.code[s.next + 2], there), h, again));
+        }
+        self.code = move code;
+        self.locs = move locs;
+    }
+    // Delante de lo de arriba, hasta dónde se mira de uno en uno: lo que va en `h` da la vuelta hasta ahí, y luego se sigue como si fuera la primera vez.
+    fn Near(self: edit, s: view Sought, near: view I64) {
+        let h = s.head;
+        let n = 5;
+        let seek = h + 6;
+        var there: List<I64> = [];
+        // Lo que se pone: cinco delante, y dos detrás de la pregunta.
+        for i in 0..=self.code.Len() {
+            edit there.Push(if i <= h then i else if i < seek then i + n else i + n + 2);
+        }
+        let more = match self.code[h + 5] {
+            Inst.Br(Opnd.Local(c), _, _) => {
+                value: c;
+            },
+            _ => {
+                return;
+            }
+        };
+        let out = match self.code[h + 5] {
+            Inst.Br(_, _, no) => {
+                value: there[no];
+            },
+            _ => {
+                value: 0;
+            }
+        };
+        let stop = self.locals.Len();
+        edit self.locals.Push(Local(s.int, false, None));
+        edit self.locals.Push(Local(s.int, false, None));
+        let fits = self.locals.Len();
+        edit self.locals.Push(Local(self.locals[more].Type, false, None));
+        edit self.locals.Push(Local(self.locals[more].Type, false, None));
+        var code: List<Inst> = [];
+        var locs: List<Loc> = [];
+        for i in 0..<self.code.Len() {
+            if i == h {
+                edit code.Push(Inst.Bin(stop + 1, Bin.WrapAdd, Opnd.Local(s.step), Opnd.Const(Value.Int(Num(false, U64(near)))), s.int));
+                edit code.Push(Inst.Bin(fits, Bin.Lt, Opnd.Local(stop + 1), s.top, s.int));
+                edit code.Push(Inst.Store(At(stop), s.top));
+                edit code.Push(Inst.Br(Opnd.Local(fits), h + 4, h + 5));
+                edit code.Push(Inst.Store(At(stop), Opnd.Local(stop + 1)));
+                for _ in 0..<n {
+                    edit locs.Push(self.locs[h]);
+                }
+            }
+            edit locs.Push(self.locs[i]);
+            if i == h + 4 {
+                // Menos que hasta donde se mira así.
+                edit code.Push(Inst.Bin(fits + 1, Bin.Lt, Opnd.Local(s.step), Opnd.Local(stop), s.int));
+            } else if i == h + 5 {
+                edit code.Push(Inst.Br(Opnd.Local(fits + 1), h + n, h + n + 6));
+                edit code.Push(self.code[h + 4]);
+                edit code.Push(Inst.Br(Opnd.Local(more), h + n + 8, out));
+                edit locs.Push(self.locs[i]);
+                edit locs.Push(self.locs[i]);
+            } else {
+                edit code.Push(Went(self.code[i], there));
+            }
         }
         self.code = move code;
         self.locs = move locs;
