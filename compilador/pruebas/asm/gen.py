@@ -50,6 +50,25 @@ V['otro_orden']=V['propio'].replace("""  cmp x0,x10
   csel x5,x0,x10,lt
 """)
 V['cuenta_atras']=V['propio'].replace('  mov x11,#1\n','  mov x11,#1\n  sub x12,x19,#1\n').replace('  adds x11,x11,#1\n  cmp x11,x19\n  b.lt 1b','  add x11,x11,#1\n  subs x12,x12,#1\n  b.ne 1b')
+B=V['csel32']
+V['cmp32']=V['propio'].replace('cmp x0,x10\n  csel x5,x0,x10,lt\n  cmp x4,x5\n  csel x5,x4,x5,lt','cmp w0,w10\n  csel x5,x0,x10,lo\n  cmp w4,w5\n  csel x5,x4,x5,lo')
+V['csel32_solo']=V['propio'].replace('csel x5,x0,x10,lt','csel w5,w0,w10,lt').replace('csel x5,x4,x5,lt','csel w5,w4,w5,lt')
+V['c32_seq32']=B.replace('cmp x23,x1','cmp w23,w1')
+V['c32_cinc']=B.replace("""  cset w1,ne
+  adds w4,w4,w1
+  b.cs 9f
+""","""  cinc w4,w4,ne
+  cbz w4,9f
+""")
+V['c32_atras']=V['cuenta_atras'].replace('cmp x0,x10\n  csel x5,x0,x10,lt\n  cmp x4,x5\n  csel x5,x4,x5,lt','cmp w0,w10\n  csel w5,w0,w10,lo\n  cmp w4,w5\n  csel w5,w4,w5,lo')
+V['c32_todo']=V['c32_atras'].replace('cmp x23,x1','cmp w23,w1').replace("""  cset w1,ne
+  adds w4,w4,w1
+  b.cs 9f
+""","""  cinc w4,w4,ne
+  cbz w4,9f
+""")
+V['c32_add']=B.replace('adds x11,x11,#1','add x11,x11,#1')
+for k in ['sin_avisos','otro_orden','add_cont']: del V[k]
 V['punteros']="""  mov x15,x1
   add x15,x15,#4
   add x16,x0,#4

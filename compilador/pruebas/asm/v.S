@@ -39,43 +39,6 @@ propio:
   ret
 9: mov w0,#-1
   b 8b
-.global sin_avisos
-.p2align 6
-sin_avisos:
-  stp x19,x20,[sp,#-48]!
-  stp x21,x22,[sp,#16]
-  str x23,[sp,#32]
-  mov x14,x0
-  mov x20,x1
-  add x16,x0,#-4
-  sub x13,x2,#1
-  mov x19,x3
-  mov x11,#1
-  uxtb w23,w4
-  .p2align 5
-1: ldr w0,[x14,x11,lsl #2]
-  add w0,w0,#1
-  add w10,w5,#1
-  ldr w4,[x16,x11,lsl #2]
-  ldrb w1,[x13,x11]
-  cmp x23,x1
-  cset w1,ne
-  add w4,w4,w1
-  cmp x0,x10
-  csel x5,x0,x10,lt
-  cmp x4,x5
-  csel x5,x4,x5,lt
-  str w5,[x20,x11,lsl #2]
-  adds x11,x11,#1
-  cmp x11,x19
-  b.lt 1b
-  mov w0,w5
-8: ldp x21,x22,[sp,#16]
-  ldr x23,[sp,#32]
-  ldp x19,x20,[sp],#48
-  ret
-9: mov w0,#-1
-  b 8b
 .global cinc
 .p2align 6
 cinc:
@@ -106,46 +69,6 @@ cinc:
   csel x5,x4,x5,lt
   str w5,[x20,x11,lsl #2]
   adds x11,x11,#1
-  cmp x11,x19
-  b.lt 1b
-  mov w0,w5
-8: ldp x21,x22,[sp,#16]
-  ldr x23,[sp,#32]
-  ldp x19,x20,[sp],#48
-  ret
-9: mov w0,#-1
-  b 8b
-.global add_cont
-.p2align 6
-add_cont:
-  stp x19,x20,[sp,#-48]!
-  stp x21,x22,[sp,#16]
-  str x23,[sp,#32]
-  mov x14,x0
-  mov x20,x1
-  add x16,x0,#-4
-  sub x13,x2,#1
-  mov x19,x3
-  mov x11,#1
-  uxtb w23,w4
-  .p2align 5
-1: ldr w0,[x14,x11,lsl #2]
-  adds w0,w0,#1
-  b.cs 9f
-  adds w10,w5,#1
-  b.cs 9f
-  ldr w4,[x16,x11,lsl #2]
-  ldrb w1,[x13,x11]
-  cmp x23,x1
-  cset w1,ne
-  adds w4,w4,w1
-  b.cs 9f
-  cmp x0,x10
-  csel x5,x0,x10,lt
-  cmp x4,x5
-  csel x5,x4,x5,lt
-  str w5,[x20,x11,lsl #2]
-  add x11,x11,#1
   cmp x11,x19
   b.lt 1b
   mov w0,w5
@@ -195,46 +118,6 @@ csel32:
   ret
 9: mov w0,#-1
   b 8b
-.global otro_orden
-.p2align 6
-otro_orden:
-  stp x19,x20,[sp,#-48]!
-  stp x21,x22,[sp,#16]
-  str x23,[sp,#32]
-  mov x14,x0
-  mov x20,x1
-  add x16,x0,#-4
-  sub x13,x2,#1
-  mov x19,x3
-  mov x11,#1
-  uxtb w23,w4
-  .p2align 5
-1: ldr w0,[x14,x11,lsl #2]
-  adds w0,w0,#1
-  b.cs 9f
-  adds w10,w5,#1
-  b.cs 9f
-  ldr w4,[x16,x11,lsl #2]
-  ldrb w1,[x13,x11]
-  cmp x23,x1
-  cset w1,ne
-  adds w4,w4,w1
-  b.cs 9f
-  cmp x4,x0
-  csel x0,x4,x0,lt
-  cmp x0,x10
-  csel x5,x0,x10,lt
-  str w5,[x20,x11,lsl #2]
-  adds x11,x11,#1
-  cmp x11,x19
-  b.lt 1b
-  mov w0,w5
-8: ldp x21,x22,[sp,#16]
-  ldr x23,[sp,#32]
-  ldp x19,x20,[sp],#48
-  ret
-9: mov w0,#-1
-  b 8b
 .global cuenta_atras
 .p2align 6
 cuenta_atras:
@@ -269,6 +152,286 @@ cuenta_atras:
   add x11,x11,#1
   subs x12,x12,#1
   b.ne 1b
+  mov w0,w5
+8: ldp x21,x22,[sp,#16]
+  ldr x23,[sp,#32]
+  ldp x19,x20,[sp],#48
+  ret
+9: mov w0,#-1
+  b 8b
+.global cmp32
+.p2align 6
+cmp32:
+  stp x19,x20,[sp,#-48]!
+  stp x21,x22,[sp,#16]
+  str x23,[sp,#32]
+  mov x14,x0
+  mov x20,x1
+  add x16,x0,#-4
+  sub x13,x2,#1
+  mov x19,x3
+  mov x11,#1
+  uxtb w23,w4
+  .p2align 5
+1: ldr w0,[x14,x11,lsl #2]
+  adds w0,w0,#1
+  b.cs 9f
+  adds w10,w5,#1
+  b.cs 9f
+  ldr w4,[x16,x11,lsl #2]
+  ldrb w1,[x13,x11]
+  cmp x23,x1
+  cset w1,ne
+  adds w4,w4,w1
+  b.cs 9f
+  cmp w0,w10
+  csel x5,x0,x10,lo
+  cmp w4,w5
+  csel x5,x4,x5,lo
+  str w5,[x20,x11,lsl #2]
+  adds x11,x11,#1
+  cmp x11,x19
+  b.lt 1b
+  mov w0,w5
+8: ldp x21,x22,[sp,#16]
+  ldr x23,[sp,#32]
+  ldp x19,x20,[sp],#48
+  ret
+9: mov w0,#-1
+  b 8b
+.global csel32_solo
+.p2align 6
+csel32_solo:
+  stp x19,x20,[sp,#-48]!
+  stp x21,x22,[sp,#16]
+  str x23,[sp,#32]
+  mov x14,x0
+  mov x20,x1
+  add x16,x0,#-4
+  sub x13,x2,#1
+  mov x19,x3
+  mov x11,#1
+  uxtb w23,w4
+  .p2align 5
+1: ldr w0,[x14,x11,lsl #2]
+  adds w0,w0,#1
+  b.cs 9f
+  adds w10,w5,#1
+  b.cs 9f
+  ldr w4,[x16,x11,lsl #2]
+  ldrb w1,[x13,x11]
+  cmp x23,x1
+  cset w1,ne
+  adds w4,w4,w1
+  b.cs 9f
+  cmp x0,x10
+  csel w5,w0,w10,lt
+  cmp x4,x5
+  csel w5,w4,w5,lt
+  str w5,[x20,x11,lsl #2]
+  adds x11,x11,#1
+  cmp x11,x19
+  b.lt 1b
+  mov w0,w5
+8: ldp x21,x22,[sp,#16]
+  ldr x23,[sp,#32]
+  ldp x19,x20,[sp],#48
+  ret
+9: mov w0,#-1
+  b 8b
+.global c32_seq32
+.p2align 6
+c32_seq32:
+  stp x19,x20,[sp,#-48]!
+  stp x21,x22,[sp,#16]
+  str x23,[sp,#32]
+  mov x14,x0
+  mov x20,x1
+  add x16,x0,#-4
+  sub x13,x2,#1
+  mov x19,x3
+  mov x11,#1
+  uxtb w23,w4
+  .p2align 5
+1: ldr w0,[x14,x11,lsl #2]
+  adds w0,w0,#1
+  b.cs 9f
+  adds w10,w5,#1
+  b.cs 9f
+  ldr w4,[x16,x11,lsl #2]
+  ldrb w1,[x13,x11]
+  cmp w23,w1
+  cset w1,ne
+  adds w4,w4,w1
+  b.cs 9f
+  cmp w0,w10
+  csel w5,w0,w10,lo
+  cmp w4,w5
+  csel w5,w4,w5,lo
+  str w5,[x20,x11,lsl #2]
+  adds x11,x11,#1
+  cmp x11,x19
+  b.lt 1b
+  mov w0,w5
+8: ldp x21,x22,[sp,#16]
+  ldr x23,[sp,#32]
+  ldp x19,x20,[sp],#48
+  ret
+9: mov w0,#-1
+  b 8b
+.global c32_cinc
+.p2align 6
+c32_cinc:
+  stp x19,x20,[sp,#-48]!
+  stp x21,x22,[sp,#16]
+  str x23,[sp,#32]
+  mov x14,x0
+  mov x20,x1
+  add x16,x0,#-4
+  sub x13,x2,#1
+  mov x19,x3
+  mov x11,#1
+  uxtb w23,w4
+  .p2align 5
+1: ldr w0,[x14,x11,lsl #2]
+  adds w0,w0,#1
+  b.cs 9f
+  adds w10,w5,#1
+  b.cs 9f
+  ldr w4,[x16,x11,lsl #2]
+  ldrb w1,[x13,x11]
+  cmp x23,x1
+  cinc w4,w4,ne
+  cbz w4,9f
+  cmp w0,w10
+  csel w5,w0,w10,lo
+  cmp w4,w5
+  csel w5,w4,w5,lo
+  str w5,[x20,x11,lsl #2]
+  adds x11,x11,#1
+  cmp x11,x19
+  b.lt 1b
+  mov w0,w5
+8: ldp x21,x22,[sp,#16]
+  ldr x23,[sp,#32]
+  ldp x19,x20,[sp],#48
+  ret
+9: mov w0,#-1
+  b 8b
+.global c32_atras
+.p2align 6
+c32_atras:
+  stp x19,x20,[sp,#-48]!
+  stp x21,x22,[sp,#16]
+  str x23,[sp,#32]
+  mov x14,x0
+  mov x20,x1
+  add x16,x0,#-4
+  sub x13,x2,#1
+  mov x19,x3
+  mov x11,#1
+  sub x12,x19,#1
+  uxtb w23,w4
+  .p2align 5
+1: ldr w0,[x14,x11,lsl #2]
+  adds w0,w0,#1
+  b.cs 9f
+  adds w10,w5,#1
+  b.cs 9f
+  ldr w4,[x16,x11,lsl #2]
+  ldrb w1,[x13,x11]
+  cmp x23,x1
+  cset w1,ne
+  adds w4,w4,w1
+  b.cs 9f
+  cmp w0,w10
+  csel w5,w0,w10,lo
+  cmp w4,w5
+  csel w5,w4,w5,lo
+  str w5,[x20,x11,lsl #2]
+  add x11,x11,#1
+  subs x12,x12,#1
+  b.ne 1b
+  mov w0,w5
+8: ldp x21,x22,[sp,#16]
+  ldr x23,[sp,#32]
+  ldp x19,x20,[sp],#48
+  ret
+9: mov w0,#-1
+  b 8b
+.global c32_todo
+.p2align 6
+c32_todo:
+  stp x19,x20,[sp,#-48]!
+  stp x21,x22,[sp,#16]
+  str x23,[sp,#32]
+  mov x14,x0
+  mov x20,x1
+  add x16,x0,#-4
+  sub x13,x2,#1
+  mov x19,x3
+  mov x11,#1
+  sub x12,x19,#1
+  uxtb w23,w4
+  .p2align 5
+1: ldr w0,[x14,x11,lsl #2]
+  adds w0,w0,#1
+  b.cs 9f
+  adds w10,w5,#1
+  b.cs 9f
+  ldr w4,[x16,x11,lsl #2]
+  ldrb w1,[x13,x11]
+  cmp w23,w1
+  cinc w4,w4,ne
+  cbz w4,9f
+  cmp w0,w10
+  csel w5,w0,w10,lo
+  cmp w4,w5
+  csel w5,w4,w5,lo
+  str w5,[x20,x11,lsl #2]
+  add x11,x11,#1
+  subs x12,x12,#1
+  b.ne 1b
+  mov w0,w5
+8: ldp x21,x22,[sp,#16]
+  ldr x23,[sp,#32]
+  ldp x19,x20,[sp],#48
+  ret
+9: mov w0,#-1
+  b 8b
+.global c32_add
+.p2align 6
+c32_add:
+  stp x19,x20,[sp,#-48]!
+  stp x21,x22,[sp,#16]
+  str x23,[sp,#32]
+  mov x14,x0
+  mov x20,x1
+  add x16,x0,#-4
+  sub x13,x2,#1
+  mov x19,x3
+  mov x11,#1
+  uxtb w23,w4
+  .p2align 5
+1: ldr w0,[x14,x11,lsl #2]
+  adds w0,w0,#1
+  b.cs 9f
+  adds w10,w5,#1
+  b.cs 9f
+  ldr w4,[x16,x11,lsl #2]
+  ldrb w1,[x13,x11]
+  cmp x23,x1
+  cset w1,ne
+  adds w4,w4,w1
+  b.cs 9f
+  cmp w0,w10
+  csel w5,w0,w10,lo
+  cmp w4,w5
+  csel w5,w4,w5,lo
+  str w5,[x20,x11,lsl #2]
+  add x11,x11,#1
+  cmp x11,x19
+  b.lt 1b
   mov w0,w5
 8: ldp x21,x22,[sp,#16]
   ldr x23,[sp,#32]
