@@ -8127,7 +8127,8 @@ extend Work {
                     value: -1;
                 }
             };
-            if last < 0 or k > l.end or k == l.head {
+            // El final de otro al que se le acaba de dar la vuelta es ahora su pregunta: con ese, la próxima vez.
+            if last < 0 or last >= self.plain.Len() or k > l.end or k == l.head {
                 continue;
             }
             // La comparación, con otro nombre: así va pegada a su salto en los dos sitios.

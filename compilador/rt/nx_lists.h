@@ -10,19 +10,17 @@ static inline nx_bool nx_lists_ahead(nx_i64 l0,nx_i64 l1,nx_i64 l2);
 static inline nx_bool nx_lists_try(nx_i64 l0,nx_i64 l1,nx_i64 l2);
 static inline nx_bool nx_lists_zeros(nx_i64 l0,nx_i64 l1,nx_i64 l2);
 static inline nx_i64 nx_lists_bytes(nx_i64 l0,nx_i64 l1){
- nx_i64 l2; nx_bool l3; nx_i64 l4; nx_i64 l5;
- if(NX_UNLIKELY(l1==0))nx_fail(NX_NO_SITE,"división por cero");if(NX_UNLIKELY(l1==-1&&INT64_C(9223372036854775807)==INT64_MIN))nx_fail(NX_NO_SITE,"desbordamiento al dividir");l2=INT64_C(9223372036854775807)/l1;
- l3=l0>l2;
- if(!l3)goto B5;
+ nx_i64 l2; nx_bool l3; nx_bool l4; nx_bool l5;
+ l2=(nx_i64)((nx_u64)(l0)*(nx_u64)(l1));
+ {nx_i64 r;l3=nx_mul_I64(l0,l1,&r);}
+ if(!l3)goto B10;
 B3:;
- l4=INT64_C(9223372036854775807);
- goto B8;
-B5:;
- if(NX_UNLIKELY(nx_mul_I64(l0,l1,&l5)))nx_fail(NX_NO_SITE,"desbordamiento al multiplicar");
- l4=l5;
- 
-B8:;
- return l4;
+ l4=l0<INT64_C(0);
+ l5=l1<INT64_C(0);
+ l3=l4!=l5;
+ l2=NX_EITHER(l3)?INT64_MIN:INT64_C(9223372036854775807);
+B10:;
+ return l2;
  NX_UNREACHABLE();
 }
 static inline nx_i64 nx_lists_wide(nx_i64 l0,nx_i64 l1){

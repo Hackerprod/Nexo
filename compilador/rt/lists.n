@@ -7,11 +7,9 @@ const p: I64 = comptime 0;
 const n: I64 = comptime 8;
 const c: I64 = comptime 16;
 
-const most: I64 = comptime 9223372036854775807;
-
 // Los bytes de `count` elementos. Si no caben en un número, más de lo que hay.
 fn Bytes(count: view I64, each: view I64) -> I64 {
-    return if count > most / each then most else count * each;
+    return count.SaturatingMul(each);
 }
 
 // `n` y `extra` juntos, o el doble del sitio que hay si es más.

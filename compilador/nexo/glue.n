@@ -27,10 +27,12 @@ pub struct Basics {
     pub Bool: I64;
     pub Int: I64;
     pub Word: I64;
+    // ¿Se recorre una lista con la dirección de cada elemento? Si no, con su número, que es como lo hace antes `nexo run`.
+    pub Walks: Bool;
 }
 
 pub fn BasicsOf(p: view Program) -> Basics with no_io {
-    var b = Basics(-1, -1, -1, -1);
+    var b = Basics(-1, -1, -1, -1, false);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Unit => {
@@ -61,6 +63,9 @@ struct Turn {
     i: I64;
     top: I64;
     out: I64;
+    // Los que van de un elemento a otro, y de cuánto en cuánto.
+    at: List<I64>;
+    size: I64;
 }
 
 fn Num(l: view I64) -> Opnd {
@@ -145,10 +150,15 @@ extend Build {
         edit self.Do(Inst.Const(i, Value.Int(ir.Whole(0))));
         let top = self.f.Code.Len();
         let go = edit self.Bin(Bin.Lt, Num(i), n, self.b.Bool);
-        return Turn(i, top, edit self.Unless(go));
+        return Turn(i, top, edit self.Unless(go), [], 0);
     }
     fn Again(self: edit, t: view Turn) {
-        edit self.Do(Inst.Bin(t.i, Bin.WrapAdd, Num(t.i), Int(1), self.b.Int));
+        if t.i >= 0 {
+            edit self.Do(Inst.Bin(t.i, Bin.WrapAdd, Num(t.i), Int(1), self.b.Int));
+        }
+        for x in t.at {
+            edit self.Do(Inst.Bin(x, Bin.WrapAdd, Num(x), Int(t.size), self.b.Int));
+        }
         edit self.Do(Inst.Jump(t.top));
         edit self.Land(t.out);
     }
@@ -161,7 +171,51 @@ extend Build {
         let go = edit self.Bin(Bin.Gt, Num(i), Int(0), self.b.Bool);
         let out = edit self.Unless(go);
         edit self.Do(Inst.Bin(i, Bin.WrapSub, Num(i), Int(1), self.b.Int));
-        return Turn(i, top, out);
+        return Turn(i, top, out, [], 0);
+    }
+    // Lo mismo por los elementos que hay seguidos desde cada una de esas direcciones, que van con el bucle: no hay que multiplicar para llegar a cada uno.
+    fn UpOver(self: edit, p: view Program, from: view List<I64>, n: view I64, t: view I64) -> Turn {
+        let size = (p.Layout(t)).Size;
+        if size == 0 or not self.b.Walks {
+            return edit self.Up(Num(n));
+        }
+        let end = edit self.Far(from[0], n, size);
+        var at: List<I64> = [];
+        for x in from {
+            let l = edit self.New(self.b.Int);
+            edit self.Do(Inst.Copy(l, At(x)));
+            edit at.Push(l);
+        }
+        let top = self.f.Code.Len();
+        let go = edit self.Bin(Bin.Lt, Num(at[0]), Num(end), self.b.Bool);
+        return Turn(-1, top, edit self.Unless(go), at, size);
+    }
+    fn DownOver(self: edit, p: view Program, from: view I64, n: view I64, t: view I64) -> Turn {
+        let size = (p.Layout(t)).Size;
+        if size == 0 or not self.b.Walks {
+            return edit self.Down(Num(n));
+        }
+        let at = edit self.New(self.b.Int);
+        let end = edit self.Far(from, n, size);
+        edit self.Do(Inst.Copy(at, At(end)));
+        let top = self.f.Code.Len();
+        let go = edit self.Bin(Bin.Gt, Num(at), Num(from), self.b.Bool);
+        let out = edit self.Unless(go);
+        edit self.Do(Inst.Bin(at, Bin.WrapSub, Num(at), Int(size), self.b.Int));
+        return Turn(-1, top, out, [at], size);
+    }
+    fn Far(self: edit, from: view I64, i: view I64, size: view I64) -> I64 {
+        let far = edit self.Bin(Bin.WrapMul, Num(i), Int(size), self.b.Int);
+        return edit self.Bin(Bin.WrapAdd, Num(from), Num(far), self.b.Int);
+    }
+    // El de esta vuelta, del que se empezó a recorrer desde `from`, que era el `k`.
+    fn Here(self: edit, p: view Program, turn: view Turn, from: view I64, k: view I64, t: view I64) -> I64 {
+        if turn.i >= 0 {
+            return edit self.Item(p, from, turn.i, t);
+        }
+        let l = edit self.New(t, true);
+        edit self.Low(l, LowOp.Point, [], [Num(turn.at[k])]);
+        return l;
     }
     fn Back(self: edit, t: view Turn) {
         edit self.Do(Inst.Jump(t.top));
@@ -181,8 +235,7 @@ extend Build {
     }
     // El valor de tipo `t` que hace `i` desde esa dirección.
     fn Item(self: edit, p: view Program, from: view I64, i: view I64, t: view I64) -> I64 {
-        let far = edit self.Bin(Bin.WrapMul, Num(i), Int((p.Layout(t)).Size), self.b.Int);
-        let at = edit self.Bin(Bin.WrapAdd, Num(from), Num(far), self.b.Int);
+        let at = edit self.Far(from, i, (p.Layout(t)).Size);
         let l = edit self.New(t, true);
         edit self.Low(l, LowOp.Point, [], [Num(at)]);
         return l;
@@ -404,9 +457,9 @@ fn CopyOf(w: edit Build, p: view Program, t: view I64) {
             // Lo que no tiene nada que soltar se copia de una vez.
             let to = if p.NeedsDrop(e) then edit w.Ask("spot_new", [Num(size)], w.b.Int) else edit w.Ask("spot_twin", [Num(from), Num(size)], w.b.Int);
             if p.NeedsDrop(e) {
-                let turn = edit w.Up(Num(n));
-                let x = edit w.Item(p, from, turn.i, e);
-                let y = edit w.Item(p, to, turn.i, e);
+                let turn = edit w.UpOver(p, [from, to], n, e);
+                let x = edit w.Here(p, turn, from, 0, e);
+                let y = edit w.Here(p, turn, to, 1, e);
                 edit w.Low(-1, LowOp.Own, [At(y), At(x)], []);
                 edit w.Again(turn);
             }
@@ -515,8 +568,8 @@ fn DropOf(w: edit Build, p: view Program, t: view I64) {
             let from = edit w.Word(a, 0);
             if p.NeedsDrop(e) {
                 let n = edit w.Word(a, 1);
-                let turn = edit w.Down(Num(n));
-                let x = edit w.Item(p, from, turn.i, e);
+                let turn = edit w.DownOver(p, from, n, e);
+                let x = edit w.Here(p, turn, from, 0, e);
                 edit w.Low(-1, LowOp.End, [At(x)], []);
                 edit w.Back(turn);
             }
@@ -529,8 +582,8 @@ fn DropOf(w: edit Build, p: view Program, t: view I64) {
             if p.NeedsDrop(e) {
                 let from = edit w.Word(list, 0);
                 let n = edit w.Word(list, 1);
-                let turn = edit w.Down(Num(n));
-                let x = edit w.Item(p, from, turn.i, e);
+                let turn = edit w.DownOver(p, from, n, e);
+                let x = edit w.Here(p, turn, from, 0, e);
                 edit w.Low(-1, LowOp.End, [At(x)], []);
                 edit w.Back(turn);
             }
@@ -608,8 +661,8 @@ fn DropOf(w: edit Build, p: view Program, t: view I64) {
                 edit w.Back(far);
                 edit w.Land(past);
                 edit w.Land(loose);
-                let turn = edit w.Down(Num(n));
-                let x = edit w.Item(p, from, turn.i, e);
+                let turn = edit w.DownOver(p, from, n, e);
+                let x = edit w.Here(p, turn, from, 0, e);
                 edit w.Low(-1, LowOp.End, [At(x)], []);
                 edit w.Back(turn);
             }
@@ -644,9 +697,9 @@ fn EqOf(w: edit Build, p: view Program, t: view I64) {
                 edit w.Must(Bin.Eq, Num(far), Int(0));
                 edit w.Land(some);
             } else {
-                let turn = edit w.Up(Num(n));
-                let v = edit w.Item(p, x, turn.i, e);
-                let u = edit w.Item(p, y, turn.i, e);
+                let turn = edit w.UpOver(p, [x, y], n, e);
+                let v = edit w.Here(p, turn, x, 0, e);
+                let u = edit w.Here(p, turn, y, 1, e);
                 edit w.Alike(At(v), At(u));
                 edit w.Again(turn);
             }
@@ -775,8 +828,8 @@ fn ResumeOf(w: edit Build, p: view Program, t: view I64) {
                 return;
             }
             edit w.Folded(h, Num(n));
-            let turn = edit w.Up(Num(n));
-            let one = edit w.Item(p, x, turn.i, e);
+            let turn = edit w.UpOver(p, [x], n, e);
+            let one = edit w.Here(p, turn, x, 0, e);
             edit w.Mixed(h, At(one));
             edit w.Again(turn);
         },

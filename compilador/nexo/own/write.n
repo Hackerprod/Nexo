@@ -713,7 +713,8 @@ extend Gen {
         if self.pending.IsEmpty() {
             return;
         }
-        let basics = glue.BasicsOf(p);
+        var basics = glue.BasicsOf(p);
+        basics.Walks = true;
         let kinds = [glue.Glue.Copy, glue.Glue.Drop, glue.Glue.Eq, glue.Glue.Cmp, glue.Glue.Hash, glue.Glue.Format, glue.Glue.Split, glue.Glue.Fill];
         var q = Program([], p.Types, [], 0, 0, [], [], [], []);
         while true {
