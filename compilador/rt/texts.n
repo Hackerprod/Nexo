@@ -174,9 +174,28 @@ pub fn Same(a: view I64, b: view I64) -> Bool with unrestricted {
 pub fn Order(a: view I64, b: view I64) -> I64 with unrestricted {
     let x = Length(a);
     let y = Length(b);
-    let side = raw.Compare(Data(a), Data(b), if x < y then x else y);
-    if side != 0 {
-        return side;
+    let few = if x < y then x else y;
+    let p = Data(a);
+    let q = Data(b);
+    // Los ocho primeros de una vez: casi siempre basta. Los que van dentro del valor llevan ceros en lo que sobra, así que no hace falta que sean ocho.
+    if few >= 8 or (Inside(a) and Inside(b)) {
+        let m = GetU64(p, 0);
+        let n = GetU64(q, 0);
+        if m != n {
+            let off = math.TrailingZeros(m.BitXor(n)).WrappingU64().BitAnd(56).WrappingI64();
+            return raw.Down(m, off).BitAnd(255).WrappingI64().WrappingSub(raw.Down(n, off).BitAnd(255).WrappingI64());
+        }
+        if few > 8 {
+            let side = raw.Compare(p.WrappingAdd(8), q.WrappingAdd(8), few.WrappingSub(8));
+            if side != 0 {
+                return side;
+            }
+        }
+    } else {
+        let side = raw.Compare(p, q, few);
+        if side != 0 {
+            return side;
+        }
     }
     return if x < y then -1 else if x > y then 1 else 0;
 }

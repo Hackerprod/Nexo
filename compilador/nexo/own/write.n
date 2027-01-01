@@ -25,7 +25,7 @@ use extension package.vm.flat.Program;
 use package.vm.shape;
 use package.vm.shape.Shapes;
 
-const free: List<I64> = comptime [6, 7, 8, 9, 10, 11, 19, 20];
+const free: List<I64> = comptime [6, 7, 8, 9, 10, 11, 19, 20, 16, 17];
 const kept: List<I64> = comptime [3, 12, 13, 14, 15, 21, 22, 23, 24];
 const others: List<I64> = comptime [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22];
 // Los dos últimos solo están en arm64, y solo para llamar a C.
@@ -2181,7 +2181,7 @@ extend Gen {
             Inst.CallExt(_, "math_sqrt", _) => {
                 value: 0;
             },
-            Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Cmp(_, _, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
+            Inst.Call(_, _, _) or Inst.CallExt(_, _, _) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Print(_) or Inst.OpenRegion(_, _) or Inst.Left(_, _) or Inst.Lock(_, _) or Inst.Last(_, _) or Inst.Unique(_) or Inst.Keep(_, _) or Inst.Fetch(_, _) or Inst.Poll(_, _) or Inst.Finish(_, _) or Inst.Next(_, _) => {
                 value: 1;
             },
             Inst.Hash(_, q) => {
@@ -2233,7 +2233,7 @@ extend Gen {
                 let t = TypeOf(p, f, q);
                 value: if self.shapes.All[t].Drop and not IsBrief(p, t) then 1 else 0;
             },
-            Inst.Eq(_, a, _) => {
+            Inst.Eq(_, a, _) or Inst.Cmp(_, a, _) => {
                 let t = TypeOf(p, f, a);
                 value: if IsText(p, t) or IsScalar(p, t) then 0 else 1;
             },
@@ -2686,6 +2686,22 @@ extend Gen {
                         edit self.Reaches("nx_str_eq");
                         edit self.Back(held);
                         edit self.a.AluK(asm.Cmp, 1, Rm.Reg(accumulator), 1);
+                        edit self.a.Jump(t.m.Symbol);
+                    },
+                    _ => {}
+                }
+            },
+            // Cuál de dos textos va antes, cuando no lo dicen sus ocho primeros bytes.
+            44 => {
+                match p.Funcs[self.f].Code[t.back] {
+                    Inst.Cmp(d, a, b) => {
+                        let held = edit self.Guard(d);
+                        let m = edit self.Place(p, a);
+                        let n = edit self.Place(p, b);
+                        edit self.Given(p, [Datum.To(m), Datum.To(n)]);
+                        edit self.Reaches("nx_str_cmp");
+                        edit self.Back(held);
+                        edit self.a.Widen(accumulator, 4, true, accumulator);
                         edit self.a.Jump(t.m.Symbol);
                     },
                     _ => {}
@@ -6307,16 +6323,38 @@ extend Gen {
             edit self.Keep(p, d, accumulator);
             return;
         }
-        let m = edit self.Place(p, a);
-        let n = edit self.Place(p, b);
-        edit self.Given(p, [Datum.To(m), Datum.To(n)]);
+        let x = edit self.Place(p, a);
+        let y = edit self.Place(p, b);
         if IsText(p, t) {
-            edit self.Reaches("nx_str_cmp");
-            edit self.Answer(p, d, 4, true);
-        } else {
-            edit self.Glued(3, t);
-            edit self.Answer(p, d, 8, true);
+            // Si los dos van dentro de su valor, con ceros en lo que sobra, casi siempre lo dicen los ocho primeros bytes.
+            let join = edit self.a.Label();
+            let slow = edit self.a.Label();
+            let m = edit self.Again(x, third);
+            edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
+            edit self.a.Load(second, 8, false, m);
+            let n = edit self.Again(y, third);
+            edit self.a.Alu(asm.And, 8, accumulator, Rm.At(Beyond(n, 16)));
+            if self.a.Arm {
+                edit self.a.Test(8, accumulator, accumulator);
+            }
+            edit self.a.JumpIf(asm.NotLess, slow);
+            edit self.a.Load(third, 8, false, n);
+            edit self.a.Alu(asm.Cmp, 8, second, Rm.Reg(third));
+            edit self.a.JumpIf(asm.Same, slow);
+            edit self.a.Flip(second);
+            edit self.a.Flip(third);
+            edit self.a.Alu(asm.Cmp, 8, second, Rm.Reg(third));
+            edit self.a.SetIf(asm.Above, accumulator);
+            edit self.a.SetIf(asm.Below, second);
+            edit self.a.Alu(asm.Sub, 8, accumulator, Rm.Reg(second));
+            edit self.a.Here(join);
+            edit self.tails.Push(Tail(slow, 44, Loc(0, 0, 0), Opnd.Const(Value.Unit), Mem(0, -1, 0, 0, join), "", self.pc, [], -1));
+            edit self.Keep(p, d, accumulator);
+            return;
         }
+        edit self.Given(p, [Datum.To(x), Datum.To(y)]);
+        edit self.Glued(3, t);
+        edit self.Answer(p, d, 8, true);
     }
     // rax: el hash `h`, seguido de lo que hay en `q`.
     fn Mix(self: edit, p: view Program, t: view I64, q: view Place, h: view Datum) {

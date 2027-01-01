@@ -489,8 +489,10 @@ NX_INLINE nx_u64 nx_lay_up(nx_u64 x, nx_i64 n) { return x << (n & 63); }
 NX_INLINE nx_u64 nx_lay_down(nx_u64 x, nx_i64 n) { return x >> (n & 63); }
 #if defined(_MSC_VER) && !defined(__clang__)
 NX_INLINE nx_u64 nx_lay_high(nx_u64 a, nx_u64 b) { return __umulh(a, b); }
+NX_INLINE nx_i64 nx_lay_trailing(nx_u64 x) { unsigned long i; return _BitScanForward64(&i, x) ? (nx_i64)i : 64; }
 #else
 NX_INLINE nx_u64 nx_lay_high(nx_u64 a, nx_u64 b) { return (nx_u64)((unsigned __int128)a * b >> 64); }
+NX_INLINE nx_i64 nx_lay_trailing(nx_u64 x) { return x ? __builtin_ctzll(x) : 64; }
 #endif
 NX_INLINE void nx_lay_copy(nx_i64 to, nx_i64 from, nx_i64 n) { memmove(NX_LAY(to, 0), NX_LAY(from, 0), (size_t)n); }
 NX_INLINE nx_i64 nx_lay_compare(nx_i64 a, nx_i64 b, nx_i64 n) { return memcmp(NX_LAY(a, 0), NX_LAY(b, 0), (size_t)n); }

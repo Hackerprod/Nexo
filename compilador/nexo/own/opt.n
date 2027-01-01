@@ -265,6 +265,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Early(p);
     edit w.Named(p);
     if j.arm {
+        edit w.Nearer(p, j.rows);
         edit w.Scales(p);
     }
     g.Code = w.code;
@@ -6375,6 +6376,96 @@ extend Work {
         return Place(self.locals.Len() - 1, []);
     }
     // En arm64 se multiplican varios por uno sin repetirlo antes en todos los sitios de un registro.
+    // En arm64 no hay lectura que sume una dirección, un índice y además un número. En un bucle, `a[i - 1]` se lee con `i` desde una posición antes.
+    fn Nearer(self: edit, p: view Program, rows: view List<I64>) {
+        edit self.Look(p);
+        let all = self.Loops();
+        var inside: List<Loop> = [];
+        for l in all {
+            var inner = self.Clean(l);
+            for m in all {
+                inner = inner and (m.head < l.head or m.end > l.end or m.head == l.head and m.end == l.end);
+            }
+            if inner {
+                edit inside.Push(l);
+            }
+        }
+        // Del último al primero: lo que se pone delante de uno no mueve los anteriores.
+        edit inside.SortBy(fn(l: view) {
+            return l.head;
+        }, descending: true);
+        for l in inside {
+            var found: List<steps.Row> = [];
+            var code: List<Inst> = [];
+            for i in l.head..=l.end {
+                if not self.live[i] {
+                    continue;
+                }
+                let q = match self.code[i] {
+                    Inst.Copy(_, q) or Inst.Store(q, _) => {
+                        value: q;
+                    },
+                    _ => {
+                        continue;
+                    }
+                };
+                if q.Proj.Len() != 1 {
+                    continue;
+                }
+                let u = match q.Proj[0] {
+                    Proj.Past(Opnd.Local(c), k) => {
+                        value: steps.Use(c, k);
+                    },
+                    _ => {
+                        continue;
+                    }
+                };
+                if u.By == 0 or not self.Set(q.Base, l.head) {
+                    continue;
+                }
+                let t = self.locals[q.Base].Type;
+                let row = if self.locals[q.Base].IsRef then t else rows[t];
+                let easy = row >= 0 and (match p.Types[row] {
+                    TyDef.Array(e, _) => {
+                        value: IsScalar(p, e);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                });
+                if not easy {
+                    continue;
+                }
+                var at = -1;
+                var same = 0;
+                for r in found {
+                    if r.View == q.Base {
+                        same += 1;
+                        if r.Uses[0].By == u.By {
+                            at = r.Count;
+                        }
+                    }
+                }
+                if at < 0 {
+                    if same == 2 or found.Len() == 6 {
+                        continue;
+                    }
+                    edit self.locals.Push(Local(row, true, None));
+                    at = self.locals.Len() - 1;
+                    edit code.Push(Inst.Ref(at, Place(q.Base, [Proj.Past(steps.Whole(0), u.By)])));
+                    edit found.Push(steps.Row(q.Base, at, [], [u]));
+                }
+                self.code[i] = steps.With(self.code[i], Place(at, [Proj.At(Opnd.Local(u.At))]));
+            }
+            if not code.IsEmpty() {
+                edit self.gone.Clear();
+                for _ in 0..<self.code.Len() {
+                    edit self.gone.Push(false);
+                }
+                edit self.Insert([Extra(l.head, move code)], l.end);
+            }
+        }
+    }
     fn Scales(self: edit, p: view Program) {
         edit self.Look(p);
         for i in 0..<self.code.Len() {

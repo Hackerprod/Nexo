@@ -873,6 +873,10 @@ fn How(a: view Asm, how: view I64) -> I64 {
     return said;
 }
 
+pub fn Flip(a: edit Asm, x: view I64) with no_io {
+    W(edit a, 3670019072 + R(x) * 32 + R(x));
+}
+
 pub fn SetIf(a: edit Asm, how: view I64, x: view I64) with no_io {
     let c = How(a, how);
     W(edit a, 446629856 + (if c % 2 == 0 then c + 1 else c - 1) * 4096 + R(x));

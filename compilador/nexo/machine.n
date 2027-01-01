@@ -76,9 +76,9 @@ fn Renamed(code: view String, names: view Map<String, String>, base: view Bool) 
                 from = i;
             },
             None => {
-                if base and ((word.StartsWith("nx_spot_") and not word.StartsWith("nx_spot_heap_")) or word == "nx_u64_high") {
+                if base and ((word.StartsWith("nx_spot_") and not word.StartsWith("nx_spot_heap_")) or word == "nx_u64_high" or word == "nx_u64_trailing") {
                     edit out.Append((code.SliceBytes(from, start)).Or(""));
-                    edit out.Append("nx_lay_{word.SliceBytes(if word == "nx_u64_high" then 7 else 8, word.ByteLen()).Or("")}");
+                    edit out.Append("nx_lay_{word.SliceBytes(if word.StartsWith("nx_u64_") then 7 else 8, word.ByteLen()).Or("")}");
                     from = i;
                     continue;
                 }

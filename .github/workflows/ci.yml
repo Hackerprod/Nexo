@@ -169,6 +169,8 @@ jobs:
       - run: tar xzf nexo.tar.gz
       # Rust solo hace falta aquí, para los programas con los que se compara.
       - run: rustup toolchain install 1.99.1 --profile minimal && rustup default 1.99.1
+      - name: Qué procesador ha tocado
+        run: grep -m1 "model name" /proc/cpuinfo || sysctl -n machdep.cpu.brand_string || lscpu || true
       - name: Sin compilador de C y con él
         run: cd pruebas && ../hecho/nexo run medir.n generador
       - name: Construir y comprobar programas grandes
