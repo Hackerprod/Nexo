@@ -286,6 +286,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     // Los bucles de los que se han hecho dos tienen ahora dos veces la misma pregunta.
     edit w.Verdicts(p);
     edit w.Echoes(p);
+    edit w.Nudges(p);
     edit w.Bury(p);
     edit w.Merge(p);
     edit w.Chill(p);
@@ -6632,6 +6633,111 @@ extend Work {
         edit code.Push(Inst.Ref(self.locals.Len() - 1, q));
         return Place(self.locals.Len() - 1, []);
     }
+    // `x += if c then 1 else 0`: en vez de hacer el uno o el cero y sumarlo, se elige entre `x` y `x + 1`, que ya está hecho cuando se sabe `c`. Y se vuelve a
+    // preguntar, que es gratis y no espera a que `c` sea un número.
+    fn Nudges(self: edit, p: view Program) {
+        edit self.Look(p);
+        let f = Func("", self.params, 0, self.locals, self.code, self.locs, -1, -1, -1);
+        var extra: List<Extra> = [];
+        var i = 0;
+        while i + 5 < self.code.Len() {
+            let at = i;
+            i += 1;
+            if not self.live[at] or self.targets[at + 4] != 1 {
+                continue;
+            }
+            let c = match flow.ChoiceAt(p, f, self.live, self.targets, at) {
+                Some(c) => {
+                    value: c;
+                },
+                None => {
+                    continue;
+                }
+            };
+            let ask = self.AskOf(LocalOf(c.If));
+            if c.End != at + 4 or ask < 0 or not self.plain[c.Dst] or self.reads[c.Dst] != 1 or self.writes[c.Dst] != 2 or IsNothing(c.Yes) == IsNothing(c.No) {
+                continue;
+            }
+            let more = if IsNothing(c.Yes) then c.No else c.Yes;
+            match more {
+                Opnd.Const(Value.Int(_)) => {},
+                _ => {
+                    continue;
+                }
+            }
+            let adds = self.code[at + 4];
+            let asks = self.code[ask];
+            match adds {
+                Inst.Bin(d, Bin.WrapAdd, a, b, t) => {
+                    let x = if b == Opnd.Local(c.Dst) then a else if a == Opnd.Local(c.Dst) then b else more;
+                    if LocalOf(x) < 0 or x == Opnd.Local(c.Dst) or not self.plain[LocalOf(x)] or not self.plain[d] or p.Types[t] != TyDef.Int(ir.IntKind.I64) {
+                        continue;
+                    }
+                    let sum = self.locals.Len();
+                    edit self.locals.Push(Local(t, false, None));
+                    edit self.locals.Push(Local(self.locals[LocalOf(c.If)].Type, false, None));
+                    edit extra.Push(Extra(at, [Inst.Bin(sum, Bin.WrapAdd, x, more, t)]));
+                    self.code[at] = match asks {
+                        Inst.Bin(_, op, m, n, u) => {
+                            value: Inst.Bin(sum + 1, op, m, n, u);
+                        },
+                        y => {
+                            value: y;
+                        }
+                    };
+                    self.code[at + 1] = Inst.Br(Opnd.Local(sum + 1), at + 2, at + 4);
+                    self.code[at + 2] = Inst.Store(At(d), if IsNothing(c.Yes) then x else Opnd.Local(sum));
+                    self.code[at + 3] = Inst.Jump(at + 5);
+                    self.code[at + 4] = Inst.Store(At(d), if IsNothing(c.Yes) then Opnd.Local(sum) else x);
+                    i = at + 5;
+                },
+                _ => {}
+            }
+        }
+        if extra.IsEmpty() {
+            return;
+        }
+        self.gone = core.FillList(false, self.code.Len());
+        edit self.Insert(move extra, -1);
+        edit self.Look(p);
+        edit self.Needs();
+        while edit self.Dead(p) {
+            Drop(edit self.Compact());
+            edit self.Look(p);
+            edit self.Needs();
+        }
+    }
+    // Dónde se hace esa pregunta entre enteros, si en todas partes contestaría lo mismo, o -1.
+    fn AskOf(self: view, c: view I64) -> I64 {
+        if c < self.params or not self.plain[c] or self.writes[c] != 1 {
+            return -1;
+        }
+        for i in 0..<self.code.Len() {
+            if not self.live[i] or self.code[i].Dst() != c {
+                continue;
+            }
+            return match self.code[i] {
+                Inst.Bin(_, op, a, b, t) => {
+                    value: if [Bin.Lt, Bin.Le, Bin.Gt, Bin.Ge, Bin.Eq, Bin.Ne].Contains(op) and self.Still(a) and self.Still(b) then i else -1;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+        }
+        return -1;
+    }
+    // ¿Se escribe una sola vez, o nunca?
+    fn Still(self: view, o: view Opnd) -> Bool {
+        return match o {
+            Opnd.Local(l) => {
+                value: self.plain[l] and self.writes[l] == (if l < self.params then 0 else 1);
+            },
+            _ => {
+                value: true;
+            }
+        };
+    }
     // Lo que se va juntando en el mismo registro, `a = a | x; …; a = a | y;`, espera cada vez a lo anterior: juntando antes `x` con `y`, la mitad.
     fn Evenly(self: edit, p: view Program) {
         edit self.Look(p);
@@ -6849,7 +6955,7 @@ extend Work {
         var done = core.FillList(false, n);
         var extra: List<Extra> = [];
         for i in 0..<n {
-            if not self.live[i] or done[i] or extra.Len() == 8 {
+            if not self.live[i] or done[i] or extra.Len() == 64 {
                 continue;
             }
             let u = match self.NearBy(i) {
@@ -6860,10 +6966,10 @@ extend Work {
                     continue;
                 }
             };
-            let b = (PlaceIn(self.code[i])).Base;
+            let b = (Reads(self.code[i])).Base;
             var uses: List<I64> = [];
             for k in i..<n {
-                if self.live[k] and not done[k] and (PlaceIn(self.code[k])).Base == b {
+                if self.live[k] and not done[k] and (Reads(self.code[k])).Base == b {
                     match self.NearBy(k) {
                         Some(v) => {
                             if v.At == u.At {
@@ -6884,7 +6990,7 @@ extend Work {
                     value: false;
                 }
             });
-            if uses.Len() < 3 or not easy or not self.plain[u.At] or not self.locals[b].IsRef and not self.held[b] {
+            if uses.Len() < 3 or not easy or not self.plain[u.At] or not self.locals[b].IsRef and not self.held[b] and self.Lent(b) {
                 continue;
             }
             // Solo los que vienen siempre de aquí, sin que cambie nada por el camino.
@@ -6912,6 +7018,35 @@ extend Work {
             self.gone = core.FillList(false, n);
             edit self.Insert(move extra, -1);
         }
+    }
+    // ¿Señala alguien a ese local entero? Entonces puede cambiarlo.
+    fn Lent(self: view, l: view I64) -> Bool {
+        for i in 0..<self.code.Len() {
+            if not self.live[i] {
+                continue;
+            }
+            match self.code[i] {
+                Inst.Ref(_, q) => {
+                    if q.Base == l and q.Proj.IsEmpty() {
+                        return true;
+                    }
+                },
+                Inst.Call(_, _, args) or Inst.CallExt(_, _, args) or Inst.MakeClosure(_, args) or Inst.MakeGen(_, args) or Inst.MakeFuture(_, _, args, _) => {
+                    for a in args {
+                        match a {
+                            Arg.Ref(q) => {
+                                if q.Base == l and q.Proj.IsEmpty() {
+                                    return true;
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        return false;
     }
     // A dónde se llega sin pasar por `at` desde el principio o desde donde se cambia uno de esos.
     fn Past(self: view, at: view I64, of: view List<I64>) -> List<Bool> {
@@ -6943,7 +7078,7 @@ extend Work {
     }
     // Alrededor de qué índice mira un elemento esa instrucción, y a cuántos de él.
     fn NearBy(self: view, i: view I64) -> Option<steps.Use> {
-        let q = PlaceIn(self.code[i]);
+        let q = Reads(self.code[i]);
         if q.Proj.Len() != 1 {
             return None;
         }
@@ -8269,6 +8404,29 @@ fn PlaceIn(x: view Inst) -> Place {
         },
         _ => {
             value: At(0);
+        }
+    };
+}
+
+// El lugar de uno o de varios seguidos que esa instrucción lee o escribe.
+fn Reads(x: view Inst) -> Place {
+    return match x {
+        Inst.Raw(_, RawOp.Lanes(Lane.Load), Some(q), _) or Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(q), _) => {
+            value: q;
+        },
+        _ => {
+            value: PlaceIn(x);
+        }
+    };
+}
+
+fn IsNothing(o: view Opnd) -> Bool {
+    return match o {
+        Opnd.Const(Value.Int(n)) => {
+            value: n.Abs == 0;
+        },
+        _ => {
+            value: false;
         }
     };
 }

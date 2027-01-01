@@ -122,6 +122,8 @@ pub struct Asm {
     pub LoneKind: I64;
     pub LoneReg: I64;
     pub LoneDisp: I64;
+    // Dónde estaba el último sitio al que se puede saltar.
+    pub Edge: I64;
 }
 
 // `In` = `Base` + `Index` desplazado. Con `Symbol`, a `Disp` de ese símbolo.
@@ -140,7 +142,7 @@ pub struct Number {
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0, -1, 0, 0, 0);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0, -1, 0, 0, 0, 0);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -235,6 +237,7 @@ extend Asm {
         self.Flagged = -1;
         self.Loud = -1;
         self.Lone = -1;
+        self.Edge = self.Code.Len();
         edit self.Spots.Clear();
     }
     // En arm64, el otro registro del marco, `low` por debajo de rbp. Quien lo pide lo ha guardado.
@@ -1127,6 +1130,11 @@ extend Asm {
     pub fn ShiftV(self: edit, left: view Bool, kind: view I64, a: view I64, n: view I64) with no_io {
         if self.Arm {
             arm.ShiftV(edit self, left, kind, a, n);
+            return;
+        }
+        if left and n == 1 {
+            // El doble, que se hace en más sitios del procesador.
+            edit self.Do(102, 3840 + [252, 253, 254, 212][kind], 4, a, Rm.Reg(a));
             return;
         }
         edit self.Do(102, 3952 + kind, 4, if left then 6 else 2, Rm.Reg(a), 1);

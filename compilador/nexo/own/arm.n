@@ -375,6 +375,13 @@ fn Find(a: edit Asm, m: view Mem, size: view I64) -> Spot {
     return Spot(near, 0, -1, 0);
 }
 
+// Con cuántos bits bajos se queda esa cuenta, si es un `and` de eso, o 0. Con avisos o sin ellos: quien los mire lo hace justo detrás.
+fn Low(word: view I64) -> I64 {
+    let form = word / 65536;
+    let bits = word / 1024 % 64 + 1;
+    return if bits < 32 and [37440, 4608, 62016, 29184].Contains(form) then bits else 0;
+}
+
 // `op`: 0 escribe, 1 lee sin signo, 2 lee con signo. Los de decimales van con `floats`, y `size` puede ser 16.
 fn Access(a: edit Asm, op: view I64, size: view I64, floats: view Bool, reg: view I64, m: view Mem) {
     let s = Find(edit a, m, size);
@@ -397,9 +404,23 @@ fn Access(a: edit Asm, op: view I64, size: view I64, floats: view Bool, reg: vie
         a.LoneReg = reg;
         a.LoneDisp = s.disp;
     }
+    var scaled = s.shift > 0;
+    // `tabla[x y 255]`: quedarse con los bits bajos y ponerlos ya en su sitio es una sola cuenta, y leer sin correr el índice tarda menos. Solo si lo leído
+    // pisa el índice, que entonces nadie más lo mira.
+    let at = a.Code.Len() - 4;
+    if scaled and op > 0 and not floats and s.index == reg and s.base != reg and at >= a.Edge {
+        let was = Word(a, at);
+        let bits = Low(was);
+        if bits > 0 and was % 32 == reg {
+            a.Loud = if a.Loud == at then -1 else a.Loud;
+            Patch(edit a, at, 3544186880 + (64 - s.shift) * 65536 + (bits - 1) * 1024 + was % 1024);
+            a.Seen = if a.Seen < at then a.Seen else at;
+            scaled = false;
+        }
+    }
     let kind = (if size == 16 then 0 else Log(size)) * 1073741824 + (if floats then 67108864 else 0) + (if size == 16 then op + 2 else op) * 4194304 + s.base * 32 + reg;
     if s.index >= 0 {
-        W(edit a, 941647872 + (if s.shift > 0 then 4096 else 0) + s.index * 65536 + kind);
+        W(edit a, 941647872 + (if scaled then 4096 else 0) + s.index * 65536 + kind);
     } else if s.disp >= 0 and s.disp % size == 0 and s.disp / size < 4096 {
         W(edit a, 956301312 + s.disp / size * 1024 + kind);
     } else {

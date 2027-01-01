@@ -991,7 +991,15 @@ extend Writer {
                 most = k;
             }
         }
+        // Si caben, las vueltas pares y las impares lo juntan cada una por su lado: así no se esperan unas a otras.
+        var others: List<I64> = [];
+        if late and steady.Len() + alls.Len() * 2 < 8 {
+            for _ in alls {
+                edit others.Push(edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(Num(false, 0)))]));
+            }
+        }
         let loom = Loom(t, steady, kinds, bias, masks, most, alls);
+        let odd = Loom(t, steady, kinds, bias, masks, most, if others.IsEmpty() then alls else others);
         let i = Opnd.Local(c.I);
         let from = edit self.New(self.whole);
         let end = edit self.Label();
@@ -1028,7 +1036,7 @@ extend Writer {
                     edit self.Add(Inst.Bin(at, Bin.WrapAdd, i, Whole(w.Count * k), self.whole));
                 }
                 let before = saves.Len();
-                let bits = edit self.Round(c, w, loom, at, edit saves);
+                let bits = edit self.Round(c, w, if k % 2 == 0 then loom else odd, at, edit saves);
                 if late {
                     while saves.Len() > before {
                         edit self.Add((edit saves.RemoveAt(before)).Or(Inst.Jump(0)));
@@ -1057,6 +1065,9 @@ extend Writer {
             for k in 0..<alls.Len() {
                 let mask = edit self.All(t, Lane.Spread, [Opnd.Const(Value.Int(highs[k]))]);
                 var sum = alls[k];
+                if not others.IsEmpty() {
+                    sum = edit self.All(t, Lane.Or, [Opnd.Local(sum), Opnd.Local(others[k])]);
+                }
                 if k == most {
                     last = mask;
                 } else {
