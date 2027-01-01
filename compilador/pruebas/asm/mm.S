@@ -49,9 +49,11 @@ x2: fmov d4,xzr
 .p2align 6
 v2: fmov d4,xzr
  mov x3,#0
+ mov x4,x0
+ mov x5,x1
  .p2align 5
-1: ldr q2,[x0,x3,lsl #3]
- ldr q3,[x1,x3,lsl #3]
+1: ldr q2,[x4],#16
+ ldr q3,[x5],#16
  fmul v2.2d,v2.2d,v3.2d
  fadd d4,d4,d2
  mov d2,v2.d[1]
