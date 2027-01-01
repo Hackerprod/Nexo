@@ -138,7 +138,7 @@ pub fn Order(args: view List<String>) -> I64 with unrestricted {
         "ir" => {
             match load.CompileFor(rest[0], (fs.ReadText(rest[0])).Or(""), package.check.Want.Main) {
                 Ok(p) => {
-                    let q = if rest.Contains("opt") then own.opt.Better(p, arm: rest.Contains("arm")) else p;
+                    let q = if rest.Contains("opt") then own.opt.Better(p, arm: rest.Contains("arm"), single: rest.Contains("sola")) else p;
                     for f in q.Funcs {
                         if f.Name.Contains(rest[1]) {
                             Print("== {f.Name}, {f.Params} parámetros");

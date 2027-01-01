@@ -4225,7 +4225,8 @@ extend Gen {
                 edit self.a.Here(long);
             }
         }
-        if signed and (known.IsNone() or k == -1) {
+        let split = signed and (known.IsNone() or k == -1);
+        if split and (whole or not self.a.Arm) {
             let go = edit self.a.Label();
             edit self.a.AluK(asm.Cmp, 8, Rm.Reg(y), -1);
             edit self.a.JumpIf(asm.NotSame, go);
@@ -4248,6 +4249,16 @@ extend Gen {
             edit self.a.Here(go);
         }
         let wide = if size == 8 then 8 else 4;
+        if self.a.Arm {
+            let to = if split and whole then accumulator else self.To(d);
+            edit self.a.Split(whole, signed, wide, to, x, y);
+            if wide == 4 {
+                edit self.a.Widen(to, 4, signed, to);
+            }
+            edit self.a.Here(done);
+            edit self.Keep(p, d, to);
+            return;
+        }
         edit self.a.Move(accumulator, x);
         if signed {
             edit self.a.Spread(wide);

@@ -970,14 +970,14 @@ fn Run(p: view Program, ops: view List<Op>, code: view Code, shapes: view shape.
                 raw.PutI64(fp, I64(a), x / y);
             },
             Op.Rem(a, b, c) => {
-                let x = raw.GetI64(fp, I64(b));
                 let y = raw.GetI64(fp, I64(c));
-                if y == 0 or (y == -1 and x == -9223372036854775808) {
+                if y == 0 {
                     where_ = pc;
                     frame = fp;
-                    return Err(if y == 0 then "división por cero" else "desbordamiento al dividir");
+                    return Err("división por cero");
                 }
-                raw.PutI64(fp, I64(a), x % y);
+                // Entre -1 no sobra nada, aunque el cociente no quepa.
+                raw.PutI64(fp, I64(a), if y == -1 then 0 else raw.GetI64(fp, I64(b)) % y);
             },
             Op.RemK(a, b, k) => {
                 raw.PutI64(fp, I64(a), raw.GetI64(fp, I64(b)) % k);

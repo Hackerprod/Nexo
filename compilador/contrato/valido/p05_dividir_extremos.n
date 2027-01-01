@@ -1,0 +1,172 @@
+// Dividir y el resto en todos los tamaños, con los extremos y entre -1.
+// Los resultados salen de un programa aparte.
+//> 12207325182261480899
+//> 11459571622825838999
+//> 7937506105703985611
+//> 366002869221718811
+//> 17267350451429979438
+//> 2704095487103850114
+//> 2971654024627754158
+//> 7272362245027044730
+fn QI8(a: view I8, b: view I8) -> I8 {
+    return a / b;
+}
+
+fn RI8(a: view I8, b: view I8) -> I8 {
+    return a % b;
+}
+
+fn QI16(a: view I16, b: view I16) -> I16 {
+    return a / b;
+}
+
+fn RI16(a: view I16, b: view I16) -> I16 {
+    return a % b;
+}
+
+fn QI32(a: view I32, b: view I32) -> I32 {
+    return a / b;
+}
+
+fn RI32(a: view I32, b: view I32) -> I32 {
+    return a % b;
+}
+
+fn QI64(a: view I64, b: view I64) -> I64 {
+    return a / b;
+}
+
+fn RI64(a: view I64, b: view I64) -> I64 {
+    return a % b;
+}
+
+fn QU8(a: view U8, b: view U8) -> U8 {
+    return a / b;
+}
+
+fn RU8(a: view U8, b: view U8) -> U8 {
+    return a % b;
+}
+
+fn QU16(a: view U16, b: view U16) -> U16 {
+    return a / b;
+}
+
+fn RU16(a: view U16, b: view U16) -> U16 {
+    return a % b;
+}
+
+fn QU32(a: view U32, b: view U32) -> U32 {
+    return a / b;
+}
+
+fn RU32(a: view U32, b: view U32) -> U32 {
+    return a % b;
+}
+
+fn QU64(a: view U64, b: view U64) -> U64 {
+    return a / b;
+}
+
+fn RU64(a: view U64, b: view U64) -> U64 {
+    return a % b;
+}
+
+fn Main() {
+    var hI8 = U64(0);
+    let vI8: List<I8> = [-128, -127, -121, 0, 1, 2, 7, 10, 100, 126, 127, -1, -2, -7, -10, -100];
+    for a in vI8 {
+        for b in vI8 {
+            if b != 0 {
+                hI8 = hI8.WrappingMul(31).BitXor(RI8(a, b).WrappingU64());
+                if b != -1 {
+                    hI8 = hI8.WrappingMul(31).BitXor(QI8(a, b).WrappingU64());
+                }
+            }
+        }
+    }
+    Print(hI8);
+    var hI16 = U64(0);
+    let vI16: List<I16> = [-32768, -32767, -32761, 0, 1, 2, 7, 10, 100, 32766, 32767, -1, -2, -7, -10, -100];
+    for a in vI16 {
+        for b in vI16 {
+            if b != 0 {
+                hI16 = hI16.WrappingMul(31).BitXor(RI16(a, b).WrappingU64());
+                if b != -1 {
+                    hI16 = hI16.WrappingMul(31).BitXor(QI16(a, b).WrappingU64());
+                }
+            }
+        }
+    }
+    Print(hI16);
+    var hI32 = U64(0);
+    let vI32: List<I32> = [-2147483648, -2147483647, -2147483641, 0, 1, 2, 7, 10, 100, 2147483646, 2147483647, -1, -2, -7, -10, -100];
+    for a in vI32 {
+        for b in vI32 {
+            if b != 0 {
+                hI32 = hI32.WrappingMul(31).BitXor(RI32(a, b).WrappingU64());
+                if b != -1 {
+                    hI32 = hI32.WrappingMul(31).BitXor(QI32(a, b).WrappingU64());
+                }
+            }
+        }
+    }
+    Print(hI32);
+    var hI64 = U64(0);
+    let vI64: List<I64> = [-9223372036854775808, -9223372036854775807, -9223372036854775801, 0, 1, 2, 7, 10, 100, 9223372036854775806, 9223372036854775807, -1, -2, -7, -10, -100];
+    for a in vI64 {
+        for b in vI64 {
+            if b != 0 {
+                hI64 = hI64.WrappingMul(31).BitXor(RI64(a, b).WrappingU64());
+                if b != -1 {
+                    hI64 = hI64.WrappingMul(31).BitXor(QI64(a, b).WrappingU64());
+                }
+            }
+        }
+    }
+    Print(hI64);
+    var hU8 = U64(0);
+    let vU8: List<U8> = [0, 1, 7, 2, 10, 100, 254, 255];
+    for a in vU8 {
+        for b in vU8 {
+            if b != 0 {
+                hU8 = hU8.WrappingMul(31).BitXor(RU8(a, b).WrappingU64());
+                hU8 = hU8.WrappingMul(31).BitXor(QU8(a, b).WrappingU64());
+            }
+        }
+    }
+    Print(hU8);
+    var hU16 = U64(0);
+    let vU16: List<U16> = [0, 1, 7, 2, 10, 100, 65534, 65535];
+    for a in vU16 {
+        for b in vU16 {
+            if b != 0 {
+                hU16 = hU16.WrappingMul(31).BitXor(RU16(a, b).WrappingU64());
+                hU16 = hU16.WrappingMul(31).BitXor(QU16(a, b).WrappingU64());
+            }
+        }
+    }
+    Print(hU16);
+    var hU32 = U64(0);
+    let vU32: List<U32> = [0, 1, 7, 2, 10, 100, 4294967294, 4294967295];
+    for a in vU32 {
+        for b in vU32 {
+            if b != 0 {
+                hU32 = hU32.WrappingMul(31).BitXor(RU32(a, b).WrappingU64());
+                hU32 = hU32.WrappingMul(31).BitXor(QU32(a, b).WrappingU64());
+            }
+        }
+    }
+    Print(hU32);
+    var hU64 = U64(0);
+    let vU64: List<U64> = [0, 1, 7, 2, 10, 100, 18446744073709551614, 18446744073709551615];
+    for a in vU64 {
+        for b in vU64 {
+            if b != 0 {
+                hU64 = hU64.WrappingMul(31).BitXor(RU64(a, b).WrappingU64());
+                hU64 = hU64.WrappingMul(31).BitXor(QU64(a, b).WrappingU64());
+            }
+        }
+    }
+    Print(hU64);
+}
