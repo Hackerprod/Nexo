@@ -37,6 +37,7 @@ concurrency:
 jobs:
   perfil:
     name: perfil (${{ inputs.equipos }})
+    if: ${{ inputs.pruebas != 'asm' }}
     runs-on: ${{ inputs.equipos == 'linux-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     defaults:
@@ -54,3 +55,14 @@ jobs:
       - name: Dónde se va el tiempo
         if: always()
         run: sh pruebas/perfil.sh
+
+  asm:
+    if: ${{ inputs.pruebas == 'asm' }}
+    strategy:
+      matrix:
+        n: [1, 2, 3]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: lscpu | grep "Model name"; cd compilador/pruebas/asm; gcc -O2 m.c v.S -o m && ./m; gcc -O2 mm.c mm.S -o mm && ./mm
