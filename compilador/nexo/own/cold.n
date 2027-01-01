@@ -195,7 +195,7 @@ pub fn Rings(code: view List<Inst>, live: view List<Bool>, often: view List<I64>
 
 // Cuántas veces se pasa por cada instrucción, más o menos: 1024, las de siempre; en un bucle, ocho veces más; en un camino de dos, la mitad. Lo
 // apartado para fallar, 0.
-pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>) -> List<I64> with no_io {
+pub fn Often(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>, cold: view List<Bool>) -> List<I64> with no_io {
     let n = code.Len();
     // Hasta dónde llega el bucle más pequeño que empieza antes y pasa por aquí, y dónde empieza.
     var ends = core.FillList(-1, n + 1);
@@ -272,7 +272,7 @@ pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>
                 } else {
                     // Si nada más lo dice: dos números suelen ser distintos, y no negativos.
                     // Y un bucle del que se han hecho dos, el rápido y el de siempre, va por el rápido, que es el que está primero.
-                    let spare = if left != right then 0 else if Spare(loops, asks, i, b) then 2 else if Spare(loops, asks, i, a) then 1 else 0;
+                    let spare = if left != right then 0 else if Spare(loops, asks, i, b) or Twin(code, locs, far, i, b) then 2 else if Spare(loops, asks, i, a) then 1 else 0;
                     let odd = if left != right then 0 else if spare > 0 then spare else Odd(code, i);
                     let part = if spare > 0 then 64 else 8;
                     for k in 0..<2 {
@@ -302,6 +302,49 @@ pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>
 fn Spare(loops: view List<I64>, asks: view List<I64>, i: view I64, to: view I64) -> Bool {
     let near = if to + 4 < loops.Len() then to + 4 else loops.Len() - 1;
     return to > i + 1 and asks[to] > 1 and loops[to] > loops[i + 1] and loops[near] > loops[to];
+}
+
+// ¿Hay en `to` un bucle hecho de los mismos sitios del programa que lo que va antes, ya sin dar vueltas? Es el de siempre, para cuando no se puede el rápido.
+fn Twin(code: view List<Inst>, locs: view List<Loc>, far: view List<I64>, i: view I64, to: view I64) -> Bool {
+    if to <= i + 1 {
+        return false;
+    }
+    var h = to;
+    while h < code.Len() and h < to + 4 and far[h] < 0 {
+        h += 1;
+    }
+    if h >= code.Len() or far[h] < 0 {
+        return false;
+    }
+    // Lo que lee y escribe una vuelta.
+    var some = 0;
+    for k in h..=far[h] {
+        let touches = match code[k] {
+            Inst.Copy(_, q) or Inst.Store(q, _) => {
+                value: not q.Proj.IsEmpty();
+            },
+            _ => {
+                value: false;
+            }
+        };
+        if not touches {
+            continue;
+        }
+        some += 1;
+        var times = 0;
+        for j in i + 1..<to {
+            if far[j] >= 0 {
+                return false;
+            }
+            if locs[j] == locs[k] {
+                times += 1;
+            }
+        }
+        if times < 2 {
+            return false;
+        }
+    }
+    return some > 0;
 }
 
 fn Sum(a: view I64, b: view I64) -> I64 {

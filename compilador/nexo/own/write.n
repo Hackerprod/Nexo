@@ -1985,7 +1985,7 @@ extend Gen {
         if not chill.Ready(code, live, cold, kinds) {
             cold = core.FillList(false, code.Len() + 1);
         }
-        let often = chill.Often(code, live, cold);
+        let often = chill.Often(code, p.Funcs[f].Locs, live, cold);
         // Los que solo están ahí, en la memoria.
         for l in chill.Inside(code, live, cold, n) {
             kinds[l] = 0;
