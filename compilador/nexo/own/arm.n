@@ -1257,6 +1257,11 @@ pub fn ThreeF(a: edit Asm, op: view I64, wide: view Bool, to: view I64, x: view 
 pub fn ShiftV(a: edit Asm, left: view Bool, kind: view I64, x: view I64, n: view I64) with no_io {
     let bits = I64(8).WrappingU64().ShiftLeft(kind).WrappingI64();
     let from = FromV(edit a, x);
+    if left and n == 1 {
+        // Sumarlo consigo mismo: eso lo hacen todas las unidades, y correr los bits, una.
+        W(edit a, 1310753792 + kind * 4194304 + from * 65536 + from * 32 + V(x));
+        return;
+    }
     W(edit a, (if left then 1325421568 + (bits + n) * 65536 else 1862272000 + (bits * 2 - n) * 65536) + from * 32 + V(x));
 }
 

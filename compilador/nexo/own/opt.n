@@ -10,6 +10,7 @@ use package.ir.{Arg, At, Bin, Func, Inst, Lane, Loc, Local, Num, Opnd, Place, Pr
 use package.own.{cold, fronts, merge, paths, quick, ranges, reads, steps, twos, words, write};
 use package.vm.inline;
 use std.core;
+use std.map;
 use std.shared.Shared;
 use std.task;
 use std.math;
@@ -276,6 +277,9 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     if edit w.Twos(p, j.reals) {
         // Los números que se repiten y no cambian, fuera del bucle.
         edit w.Hoist(p, true);
+    }
+    if j.arm {
+        edit w.Evenly(p);
     }
     edit w.Settle(p);
     edit w.Spans(p, j.wide);
@@ -6559,6 +6563,111 @@ extend Work {
         edit self.locals.Push(Local(t, true, None));
         edit code.Push(Inst.Ref(self.locals.Len() - 1, q));
         return Place(self.locals.Len() - 1, []);
+    }
+    // Lo que se va juntando en el mismo registro, `a = a | x; …; a = a | y;`, espera cada vez a lo anterior: juntando antes `x` con `y`, la mitad.
+    fn Evenly(self: edit, p: view Program) {
+        edit self.Look(p);
+        edit self.Needs();
+        var extra: List<Extra> = [];
+        for b in 0..<self.blocks.Len() {
+            let from = self.blocks[b].from;
+            if not self.live[from] {
+                continue;
+            }
+            // De cada uno que se junta, las veces seguidas en que no se usa para otra cosa.
+            var chains: Map<I64, List<I64>> = map.New();
+            for i in from..=self.blocks[b].to {
+                let a = self.Gathers(i);
+                for u in ReadsOf(self.code[i]) {
+                    if u != a {
+                        Drop(edit chains.Remove(u));
+                    }
+                }
+                let d = self.code[i].Dst();
+                if d >= 0 and d != a {
+                    Drop(edit chains.Remove(d));
+                }
+                if a < 0 {
+                    continue;
+                }
+                var mine = (edit chains.Remove(a)).Or([]);
+                if not mine.IsEmpty() and not self.SameOp(mine[0], i) {
+                    mine = [];
+                }
+                edit mine.Push(i);
+                if mine.Len() == 2 {
+                    let x = self.Second(mine[0]);
+                    let y = self.Second(i);
+                    var still = LocalOf(x) >= 0;
+                    for k in mine[0]..<i {
+                        still = still and self.code[k].Dst() != LocalOf(x);
+                    }
+                    if still {
+                        edit self.locals.Push(Local(self.locals[a].Type, false, None));
+                        let t = self.locals.Len() - 1;
+                        let op = self.code[i];
+                        match op {
+                            Inst.Raw(_, how, _, _) => {
+                                edit extra.Push(Extra(i, [Inst.Raw(t, how, None, [x, y])]));
+                                self.code[i] = Inst.Raw(a, how, None, [Opnd.Local(a), Opnd.Local(t)]);
+                                self.gone[mine[0]] = true;
+                            },
+                            _ => {}
+                        }
+                        mine = [];
+                    } else {
+                        mine = [i];
+                    }
+                }
+                edit chains.Set(a, move mine);
+            }
+        }
+        if extra.IsEmpty() {
+            return;
+        }
+        edit extra.SortBy(fn(x: view) {
+            return x.at;
+        });
+        self.splice = Same(self.locals.Len());
+        edit self.Insert(move extra, -1);
+    }
+    // El local al que esa instrucción le junta otro, los dos de varios enteros, o -1.
+    fn Gathers(self: view, i: view I64) -> I64 {
+        return match self.code[i] {
+            Inst.Raw(d, RawOp.Lanes(Lane.Or), None, v) or Inst.Raw(d, RawOp.Lanes(Lane.And), None, v) or Inst.Raw(d, RawOp.Lanes(Lane.Xor), None, v) => {
+                value: if v[0] == Opnd.Local(d) and v[1] != v[0] then d else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+    }
+    fn SameOp(self: view, i: view I64, k: view I64) -> Bool {
+        return match self.code[i] {
+            Inst.Raw(_, a, _, _) => {
+                value: match self.code[k] {
+                    Inst.Raw(_, b, _, _) => {
+                        value: a == b;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+    fn Second(self: view, i: view I64) -> Opnd {
+        return match self.code[i] {
+            Inst.Raw(_, _, _, v) => {
+                value: v[1];
+            },
+            _ => {
+                value: Zero();
+            }
+        };
     }
     // En arm64 se multiplican varios por uno sin repetirlo antes en todos los sitios de un registro.
     // En arm64 no hay lectura que sume una dirección, un índice y además un número. En un bucle, `a[i - 1]` se lee con `i` desde una posición antes.
