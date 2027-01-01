@@ -412,7 +412,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
         }
     }
     edit left.SortBy(fn(g: view I64) -> I64 {
-        return -(groups[g].weight * 1024 / (groups[g].need.Long() + 8));
+        return -Worth(groups[g].weight, groups[g].need, kinds[groups[g].all[0]]);
     });
     var sites: List<List<Site>> = [];
     if not rings.IsEmpty() {
@@ -436,7 +436,12 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
     }
     for g in left {
         let x = groups[g];
-        Serve(edit waits, x.weight * 1024 / (x.need.Long() + 8), edit taken, kinds, hints, wants, free, kept, others, edit stays, edit out);
+        Serve(edit waits, Worth(x.weight, x.need, kinds[x.all[0]]), edit taken, kinds, hints, wants, free, kept, others, edit stays, edit out);
+        // Con muchos registros no hace falta ahorrar.
+        if x.all.Len() == 1 and kinds[x.all[0]] == 3 and not rings.IsEmpty() and free.Len() + kept.Len() < 16 and Halved(x.all[0], sites, rings) {
+            Within(x.all[0], sites, rings, hard, soft, kinds, edit waits);
+            continue;
+        }
         if Seat(x.all, x.need, x.weight, false, kinds, hints, wants, free, kept, others, edit stays, edit out) {
             continue;
         }
@@ -449,7 +454,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
         // Juntos no caben: cada uno por su cuenta.
         var alone = x.all;
         edit alone.SortBy(fn(l: view I64) -> I64 {
-            return -(weight[l] * 1024 / (needs[l].Long() + 8));
+            return -Worth(weight[l], needs[l], kinds[l]);
         });
         for l in alone {
             if not Seat([l], needs[l], weight[l], false, kinds, hints, wants, free, kept, others, edit stays, edit out) and not rings.IsEmpty() {
@@ -459,6 +464,11 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
     }
     Serve(edit waits, 0, edit taken, kinds, hints, wants, free, kept, others, edit stays, edit out);
     return out;
+}
+
+// Cuánto se aprovecha un registro por cada sitio que ocupa.
+fn Worth(weight: view I64, need: view Need, kind: view I64) -> I64 {
+    return weight * 1024 / (need.Long() + 8) / (if kind == 3 then 2 else 1);
 }
 
 pub struct Given {
@@ -521,6 +531,28 @@ struct Wait {
     worth: I64;
 }
 
+// ¿La mayor parte de lo que se usa es en un bucle donde le basta con el primero de sus dos registros? Entonces no se le dan dos para toda la función.
+fn Halved(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>) -> Bool {
+    var total = 0;
+    for s in sites[l] {
+        total += s.often;
+    }
+    for r in rings {
+        var gain = 0;
+        var half = r.Enter * 4 < total;
+        for s in sites[l] {
+            if s.at >= r.From and s.at <= r.To {
+                half = half and not s.whole;
+                gain += s.often;
+            }
+        }
+        if half and gain * 8 >= total * 5 {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Apunta en qué bucles sale a cuenta un registro para `l`.
 fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, hard: view List<I64>, soft: view List<I64>, kinds: view List<I64>, waits: edit List<Wait>) {
     let all = sites[l];
@@ -551,7 +583,7 @@ fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, har
             continue;
         }
         let stay = [Stay(r.From * 2, r.To * 2 + 2)];
-        edit mine.Push(Wait(l, r, fills, half, Need(stay, hard[r.To + 1] > hard[r.From], calls), gain * 4, (gain - cost) * 1024 / ((r.To - r.From) * 2 + 10)));
+        edit mine.Push(Wait(l, r, fills, half, Need(stay, hard[r.To + 1] > hard[r.From], calls), gain * 4, (gain - cost) * 1024 / regs / ((r.To - r.From) * 2 + 10)));
     }
     // De menos a más, y a igualdad, los de fuera al final: se sirven por ahí.
     var k = mine.Len() - 1;

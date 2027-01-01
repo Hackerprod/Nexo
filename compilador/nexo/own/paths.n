@@ -723,7 +723,8 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
                         value: -1;
                     }
                 };
-                if l >= 0 and a != b {
+                // Por dentro de lo que se elige sin saltar no se sabe más: con eso se separarían los dos caminos.
+                if l >= 0 and a != b and not picks[i] {
                     for t in [a, b] {
                         if Alone(code, targets, i, t) {
                             var e = env;

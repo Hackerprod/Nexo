@@ -224,6 +224,21 @@ pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>
             ends[i] = far[heads[i]];
         }
     }
+    // Cuántos bucles han empezado antes de cada sitio, y cuántos saltos de dos caminos llegan.
+    var loops = core.FillList(0, n + 1);
+    var asks = core.FillList(0, n + 1);
+    for i in 0..<n {
+        loops[i + 1] = loops[i] + (if far[i] >= 0 then 1 else 0);
+        match code[i] {
+            Inst.Br(_, a, b) => {
+                if live[i] and not cold[i] and a != b {
+                    asks[a] += 1;
+                    asks[b] += 1;
+                }
+            },
+            _ => {}
+        }
+    }
     var out = core.FillList(0, n + 1);
     out[0] = 1024;
     for i in 0..<n {
@@ -256,12 +271,15 @@ pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>
                     }
                 } else {
                     // Si nada más lo dice: dos números suelen ser distintos, y no negativos.
-                    let odd = if left == right then Odd(code, i) else 0;
+                    // Y un bucle del que se han hecho dos, el rápido y el de siempre, va por el rápido, que es el que está primero.
+                    let spare = if left != right then 0 else if Spare(loops, asks, i, b) then 2 else if Spare(loops, asks, i, a) then 1 else 0;
+                    let odd = if left != right then 0 else if spare > 0 then spare else Odd(code, i);
+                    let part = if spare > 0 then 64 else 8;
                     for k in 0..<2 {
                         let to = if k == 0 then a else b;
                         let away = if k == 0 then left else right;
                         if to > i {
-                            out[to] = Sum(out[to], if away then now / 8 + 1 else if left != right then now else if odd == 0 then now / 2 + 1 else if (odd == 1) == (k == 0) then now / 8 + 1 else now - now / 8);
+                            out[to] = Sum(out[to], if away then now / 8 + 1 else if left != right then now else if odd == 0 then now / 2 + 1 else if (odd == 1) == (k == 0) then now / part + 1 else now - now / part);
                         }
                     }
                 }
@@ -278,6 +296,12 @@ pub fn Often(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>
         }
     }
     return out;
+}
+
+// ¿Es `to` adonde van varias preguntas cuando alguna falla, con un bucle justo allí y otro antes?
+fn Spare(loops: view List<I64>, asks: view List<I64>, i: view I64, to: view I64) -> Bool {
+    let near = if to + 4 < loops.Len() then to + 4 else loops.Len() - 1;
+    return to > i + 1 and asks[to] > 1 and loops[to] > loops[i + 1] and loops[near] > loops[to];
 }
 
 fn Sum(a: view I64, b: view I64) -> I64 {
