@@ -22,6 +22,13 @@ E="$D/envios.csv --formato json --max-rechazos 20000 --registro error"
 for p in $(echo $3 | tr , ' '); do
   case $p in envios) F=/tmp/w1/compilador/ejemplos/validacion/envios/main.n; A=$E;; envios_vistas) F=$B/$p.n; A=$E;; MATMUL) F=$B/bateria/g1/$p/main.n; A="$D/MATMUL.bin 512";; STENCIL) F=$B/bateria/g1/$p/main.n; A="$D/STENCIL.bin 2048 2048";; LEV) F=$B/bateria/g1/$p/main.n; A="$D/LEV.bin 10000 10000";; bfs) F=$B/bateria/g2/$p/main.n; A=$D/BFS.bin;; radix) F=$B/bateria/g2/$p/main.n; A=$D/RADIX.bin;; CRC32|RLE) F=$B/bateria/g3/$p/main.n; A=$D/r.bin;; *) F=$B/$p.n; A=;; esac
   for k in $(echo $V | tr , ' '); do w=${k#v}; m=1; [ $k = porc ] && { w=1; m=0; }; NEXO_PROPIO=$m /tmp/w$w/compilador/hecho/nexo build $F -o $D/$p.$k > /dev/null 2>&1 || echo "no construye $p $k"; done
+  if [ "$4" = perf ]; then
+    which perf > /dev/null && perf --version > /dev/null 2>&1 || sudo apt-get install -y -q linux-tools-$(uname -r) linux-tools-common > /dev/null 2>&1; sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 > /dev/null
+    for k in $(echo $V | tr , ' '); do w=${k#v}; m=1; [ $k = porc ] && { w=1; m=0; }; NEXO_PROPIO=$m /tmp/w$w/compilador/hecho/nexo build --no-hot $F -o $D/$p.$k.s > /dev/null 2>&1
+      perf record -q -F 15000 -e cycles:u -o $D/p.data $D/$p.$k.s $A > /dev/null 2>&1; echo "PF === $p $k"; perf report -i $D/p.data --stdio --sort symbol 2>/dev/null | grep "%" | head -22 | sed 's/^/PF /'
+      perf annotate -i $D/p.data --stdio -l 2>/dev/null > /dev/null; perf script -i $D/p.data -F ip,sym 2>/dev/null | awk '{c[$1" "$2]++; n++} END{for(k in c) if(c[k]>n*0.003) printf "PF  %.2f %s\n",100*c[k]/n,k}' | sort -k3,3 -k2,2 ; objdump -d --no-show-raw-insn $D/$p.$k.s | sed 's/^/OD '$p.$k' /' | gzip -9 | base64 -w 200 | sed 's/^/Z'$k' /'
+    done; continue
+  fi
   python3 - $D $p $V $A <<'P'
 import os,sys
 d,p,V=sys.argv[1:4]; a=sys.argv[4:]; V=V.split(','); R={k:[] for k in V}
