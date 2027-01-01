@@ -1734,6 +1734,9 @@ extend Maker {
                     Lane.Fold => {
                         value: 15;
                     },
+                    Lane.Sum => {
+                        value: 19;
+                    },
                     Lane.Seek(same) => {
                         value: 18 + (if same then 256 else 0);
                     }

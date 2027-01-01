@@ -7046,6 +7046,16 @@ extend Gen {
                 }
                 return;
             },
+            Lane.Sum => {
+                let x = edit self.Many(v[0], 1);
+                let from = edit self.Float(p, v[1], t, 0);
+                // Si donde queda es donde están, primero en otro.
+                let to = if r == x then 0 else r;
+                edit self.a.MoveF(to, from);
+                edit self.a.SumV(IsWide(p, t), to, x);
+                edit self.KeepF(p, d, to);
+                return;
+            },
             Lane.Fold => {
                 let x = edit self.Many(v[0], 0);
                 edit self.a.FoldV(r, x);

@@ -1167,6 +1167,24 @@ extend Asm {
         edit self.MoveF(to, x);
         edit self.AluF(88, true, to, Rm.Reg(high));
     }
+    // Le suma a `to` cada uno de los de `x`, en orden. Usa el registro 0, o el 1 si `to` es el 0; entonces, `x` puede ser el 1.
+    pub fn SumV(self: edit, wide: view Bool, to: view I64, x: view I64) with no_io {
+        let next = if to == 0 then 1 else 0;
+        edit self.AluF(88, wide, to, Rm.Reg(x));
+        for k in 1..<(if wide then 2 else 4) {
+            if self.Arm {
+                // El de ese sitio, solo. Si `x` es el mismo, los de detrás ya no están: se corre todo.
+                if next == x {
+                    arm.TurnV(edit self, wide, x);
+                } else {
+                    arm.PickV(edit self, wide, next, x, k);
+                }
+            } else {
+                edit self.Mix(next, if k == 1 then x else next, if wide then 78 else 57);
+            }
+            edit self.AluF(88, wide, to, Rm.Reg(next));
+        }
+    }
     // ¿No tienen ningún bit en común? Queda en los avisos, como igual. Usa los registros 0 y 1 y el primero de los otros.
     // `to`: cuántos de los 16 bytes que hay en `at` van antes del primero igual a los de `one`, o distinto. Cambia el registro 0 de decimales.
     pub fn SeekV(self: edit, same: view Bool, to: view I64, at: view I64, one: view I64) with no_io {

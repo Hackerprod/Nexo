@@ -16,6 +16,8 @@ pub enum Row {
     Widen(I64, Place, I64),
     Save(Place, Opnd),
     Make(I64, Lane, Opnd, Opnd),
+    // A ese decimal se le suman todos, en orden.
+    Sum(I64, Opnd),
     Same(I64, Opnd)
 }
 
@@ -34,6 +36,46 @@ pub struct Weave {
     // Las vistas que se escriben, y todas las que se nombran.
     pub Written: List<I64>;
     pub Named: List<I64>;
+}
+
+fn Held(holds: view List<I64>, o: view Opnd) -> I64 {
+    return match o {
+        Opnd.Local(l) => {
+            value: holds[l];
+        },
+        _ => {
+            value: -1;
+        }
+    };
+}
+
+// ¿Escribe encima de una suma algo que no es ninguna?
+fn Spoils(x: view Inst, holds: view List<I64>) -> Bool {
+    let d = match x {
+        Inst.Store(q, o) => {
+            value: if q.Proj.IsEmpty() and Held(holds, o) < 0 then q.Base else -1;
+        },
+        Inst.Bin(d, _, a, _, _) => {
+            value: if Held(holds, a) < 0 then d else -1;
+        },
+        Inst.Copy(d, q) or Inst.Take(d, q) => {
+            value: if q.Proj.IsEmpty() and holds[q.Base] >= 0 then -1 else d;
+        },
+        _ => {
+            value: x.Dst();
+        }
+    };
+    return d >= 0 and holds[d] >= 0;
+}
+
+// Ahora lo que va sumado en `sum` está en `to`, y en ningún otro.
+fn Pass(holds: edit List<I64>, sum: view I64, to: view I64) {
+    for l in 0..<holds.Len() {
+        if holds[l] == sum {
+            holds[l] = -1;
+        }
+    }
+    holds[to] = sum;
 }
 
 // ¿Sin signo, y la mitad o la cuarta parte de `size`? De cuántos bytes es, o 0.
@@ -219,11 +261,25 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
         return None;
     }
     var w = Loom(core.FillList(0, locals.Len()), -1, 0);
+    // Lo que llega de la vuelta anterior y solo se le va sumando: de cada local, a cuál de esos le toca lo que tiene ahora, o -1.
+    var sums: List<I64> = [];
+    var holds = core.FillList(-1, locals.Len());
     for x in code {
-        let d = x.Dst();
+        let d = match x {
+            Inst.Store(q, _) => {
+                value: if q.Proj.IsEmpty() then q.Base else -1;
+            },
+            _ => {
+                value: x.Dst();
+            }
+        };
         if d >= 0 {
-            if d == i or kept[d] {
+            if d == i or kept[d] and (locals[d].IsRef or not IsReal(p, locals[d].Type)) {
                 return None;
+            }
+            if kept[d] and holds[d] < 0 {
+                holds[d] = d;
+                edit sums.Push(d);
             }
             w.ways[d] = -1;
         }
@@ -247,6 +303,10 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
     var named: List<I64> = [];
     for k in 0..<code.Len() {
         let x = code[k];
+        // Lo que lleva una suma no se pierde por el camino.
+        if Spoils(x, holds) {
+            return None;
+        }
         match x {
             Inst.Jump(t) => {
                 // Sin saltos: solo a lo que viene detrás.
@@ -260,6 +320,16 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
                 w.ways[d] = 0;
             },
             Inst.Bin(d, op, a, b, t) => {
+                let sum = Held(holds, a);
+                if sum >= 0 {
+                    if op != Bin.Add or w.Way(b) != 2 or not edit w.Fits(p, t) {
+                        return None;
+                    }
+                    edit rows.Push(Row.Sum(sum, b));
+                    Pass(edit holds, sum, d);
+                    w.ways[d] = -1;
+                    continue;
+                }
                 let u = w.Way(a);
                 let v = w.Way(b);
                 if u < 0 or v < 0 {
@@ -295,6 +365,12 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
             },
             Inst.Copy(d, q) or Inst.Take(d, q) => {
                 if q.Proj.IsEmpty() {
+                    let sum = holds[q.Base];
+                    if sum >= 0 {
+                        Pass(edit holds, sum, d);
+                        w.ways[d] = -1;
+                        continue;
+                    }
                     let u = w.Way(Opnd.Local(q.Base));
                     if u < 0 or locals[q.Base].IsRef {
                         return None;
@@ -333,6 +409,15 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
                 w.ways[d] = if u == 0 then 0 else 2;
             },
             Inst.Store(q, o) => {
+                let sum = Held(holds, o);
+                if sum >= 0 {
+                    if not q.Proj.IsEmpty() {
+                        return None;
+                    }
+                    Pass(edit holds, sum, q.Base);
+                    w.ways[q.Base] = -1;
+                    continue;
+                }
                 let v = w.Way(o);
                 if v < 0 {
                     return None;
@@ -405,8 +490,14 @@ pub fn Find(p: view Program, locals: view List<Local>, i: view I64, plan: view P
             None => {}
         }
     }
-    if written.IsEmpty() or w.size == 0 {
+    if written.IsEmpty() and sums.IsEmpty() or w.size == 0 {
         return None;
+    }
+    // Al acabar la vuelta, cada suma está donde la espera la siguiente. Y una vuelta que se repite la sumaría dos veces.
+    for s in sums {
+        if holds[s] != s or not seen.IsEmpty() {
+            return None;
+        }
     }
     // De una que se escribe solo se lee, si acaso, el mismo elemento.
     for q in written {

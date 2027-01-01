@@ -1293,6 +1293,16 @@ pub fn FoldV(a: edit Asm, to: view I64, x: view I64) with no_io {
     W(edit a, 2121324544 + V(x) * 32 + V(to));
 }
 
+// El número `k` de `x`, solo.
+pub fn PickV(a: edit Asm, wide: view Bool, to: view I64, x: view I64, k: view I64) with no_io {
+    W(edit a, 1577059328 + (if wide then k * 16 + 8 else k * 8 + 4) * 65536 + V(x) * 32 + V(to));
+}
+
+// Los de `x`, corridos uno: el segundo pasa a ser el primero, y el primero, el último.
+pub fn TurnV(a: edit Asm, wide: view Bool, x: view I64) with no_io {
+    W(edit a, 1845493760 + V(x) * 65536 + (if wide then 8 else 4) * 2048 + V(x) * 32 + V(x));
+}
+
 // El mayor de los cuatro de 32 bits, en el primero.
 pub fn MostV(a: edit Asm, x: view I64) with no_io {
     W(edit a, 1857071104 + V(x) * 32 + V(x));

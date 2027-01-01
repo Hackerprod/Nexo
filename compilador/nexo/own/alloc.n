@@ -434,9 +434,36 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
     if not rings.IsEmpty() {
         taken = core.FillList([], n);
     }
+    // A quien se usa sobre todo en un bucle corto le va mejor un registro ahí que uno para siempre, y se le busca antes de repartir los demás.
+    var short = core.FillList(false, n);
+    if not rings.IsEmpty() {
+        for g in left {
+            let l = groups[g].all[0];
+            if groups[g].all.Len() > 1 {
+                continue;
+            }
+            let count = waits.Len();
+            Within(l, sites, rings, hard, soft, kinds, edit waits);
+            var best = 0;
+            for w in waits {
+                if w.local == l and w.worth > best {
+                    best = w.worth;
+                }
+            }
+            short[l] = waits.Len() > count and best >= Worth(groups[g].weight, groups[g].need, kinds[l]) * 4;
+            if not short[l] {
+                waits = waits.Filter(fn [copy l](w: view Wait) -> Bool {
+                    return w.local != l;
+                });
+            }
+        }
+    }
     for g in left {
         let x = groups[g];
         Serve(edit waits, Worth(x.weight, x.need, kinds[x.all[0]]), edit taken, kinds, hints, wants, free, kept, others, edit stays, edit out);
+        if short[x.all[0]] and not taken[x.all[0]].IsEmpty() {
+            continue;
+        }
         // Con muchos registros no hace falta ahorrar.
         if x.all.Len() == 1 and kinds[x.all[0]] == 3 and not rings.IsEmpty() and free.Len() + kept.Len() < 16 and Halved(x.all[0], sites, rings) {
             Within(x.all[0], sites, rings, hard, soft, kinds, edit waits);
@@ -446,7 +473,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
             continue;
         }
         if x.all.Len() == 1 {
-            if not rings.IsEmpty() {
+            if not rings.IsEmpty() and not short[x.all[0]] {
                 Within(x.all[0], sites, rings, hard, soft, kinds, edit waits);
             }
             continue;

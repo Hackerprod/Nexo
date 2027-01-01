@@ -1122,6 +1122,10 @@ extend Writer {
                     got = edit self.Every(t, o, wide, names, steady);
                     wide[d] = got;
                 },
+                Row.Sum(d, o) => {
+                    let v = edit self.Every(t, o, wide, names, steady);
+                    edit self.Add(Inst.Raw(d, RawOp.Lanes(Lane.Sum), None, [Opnd.Local(v), Opnd.Local(d)]));
+                },
                 Row.Save(q, o) => {
                     let v = edit self.Every(t, o, wide, names, steady);
                     let nothing = edit self.New(self.truth);
