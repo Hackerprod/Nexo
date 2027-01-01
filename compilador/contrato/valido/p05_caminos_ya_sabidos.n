@@ -1,47 +1,47 @@
 // Preguntas que ya están contestadas por el camino: en los bordes de cada tipo, con negativos, y cuando el número cambia entre una y otra.
-//> -600 -256 -2 0 128 292 367 182 254 -383 -386 -764 9
+//> -600 -256 -2 0 128 292 367 182 254 -383 -386 -764 9 .
 //> 1143
 //> 1146
 //> 1110
 //> 1101
 //> 1
 //> 1
-//> 0 -128 abC
-//> 0 -100 abC
-//> 0 -99 abCdef
-//> 0 -1 abCdEf
-//> 0 0 abCdE
-//> 0 127 abCdE
-//> 1 -128 abc
-//> 1 -100 abc
-//> 1 -99 abcdef
-//> 1 -1 abcdEf
-//> 1 0 abcdE
-//> 1 127 abcdE
-//> 198 -128 abc
-//> 198 -100 abc
-//> 198 -99 abcdef
-//> 198 -1 abcdEf
-//> 198 0 abcdE
-//> 198 127 abcdE
-//> 199 -128 aBc
-//> 199 -100 aBc
-//> 199 -99 aBcdef
-//> 199 -1 aBcdEf
-//> 199 0 aBcdE
-//> 199 127 aBcdE
-//> 200 -128
-//> 200 -100
-//> 200 -99 def
-//> 200 -1 dEf
-//> 200 0 dE
-//> 200 127 dE
-//> 255 -128
-//> 255 -100
-//> 255 -99 def
-//> 255 -1 dEf
-//> 255 0 dE
-//> 255 127 dE
+//> 0 -128 abC.
+//> 0 -100 abC.
+//> 0 -99 abCdef.
+//> 0 -1 abCdEf.
+//> 0 0 abCdE.
+//> 0 127 abCdE.
+//> 1 -128 abc.
+//> 1 -100 abc.
+//> 1 -99 abcdef.
+//> 1 -1 abcdEf.
+//> 1 0 abcdE.
+//> 1 127 abcdE.
+//> 198 -128 abc.
+//> 198 -100 abc.
+//> 198 -99 abcdef.
+//> 198 -1 abcdEf.
+//> 198 0 abcdE.
+//> 198 127 abcdE.
+//> 199 -128 aBc.
+//> 199 -100 aBc.
+//> 199 -99 aBcdef.
+//> 199 -1 aBcdEf.
+//> 199 0 aBcdE.
+//> 199 127 aBcdE.
+//> 200 -128 .
+//> 200 -100 .
+//> 200 -99 def.
+//> 200 -1 dEf.
+//> 200 0 dE.
+//> 200 127 dE.
+//> 255 -128 .
+//> 255 -100 .
+//> 255 -99 def.
+//> 255 -1 dEf.
+//> 255 0 dE.
+//> 255 127 dE.
 //> truefalsetruefalse falsetruefalsefalse
 //> 1
 //> 1
@@ -150,13 +150,13 @@ fn Main() {
     for b in [-300, -128, -1, 0, 64, 65, 90, 91, 127, 128, 129, 255, 4611686018427387904] {
         edit t.Append("{Fold(b)} ");
     }
-    Print(t);
+    Print("{t}.");
     for n in [-3, 0, 8, 9, 10, 11] {
         Print(Steps(n));
     }
     for a in [0, 1, 198, 199, 200, 255] {
         for b in [-128, -100, -99, -1, 0, 127] {
-            Print("{a} {b} {Small(U8(a), I8(b))}");
+            Print("{a} {b} {Small(U8(a), I8(b))}.");
         }
     }
     let nul = 0.0;
