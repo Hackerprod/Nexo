@@ -14,6 +14,7 @@ use package.own.cold as chill;
 use package.own.cold.{Jumps};
 use package.own.asm;
 use package.own.asm.{Asm, Mem, Near, Rm};
+use package.own.blank as empty;
 use package.own.hot.{Guide, Hooks, NoHooks};
 use package.own.rest;
 use package.own.table;
@@ -63,6 +64,13 @@ struct Tail {
 
 // Un trozo del marco que hay que vaciar.
 struct Blank {
+    from: I64;
+    to: I64;
+}
+
+// Un trozo del marco que se vacía al llegar a una instrucción.
+struct Late {
+    at: I64;
     from: I64;
     to: I64;
 }
@@ -244,6 +252,8 @@ pub struct Gen {
     broad: Bool;
     // ¿No hay nada que mirar en esta función?
     easy: Bool;
+    // Lo que no se vacía al entrar, sino donde empieza a hacer falta.
+    late: List<Late>;
 }
 
 // Un trozo de la función que se escribe seguido: hasta `to`, sin él.
@@ -545,7 +555,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1, false, true);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1, false, true, []);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1844,6 +1854,9 @@ extend Gen {
             }
             if live[i] {
                 self.pc = i;
+                if not self.late.IsEmpty() {
+                    edit self.Blanks(i);
+                }
                 if tables[i] != -1 {
                     if tables[i] >= 0 {
                         edit self.Tabled(p, choices[tables[i]]);
@@ -1873,6 +1886,9 @@ extend Gen {
                     edit self.Watched(p, p.Funcs[f].Code[i]);
                 }
             }
+        }
+        if not self.late.IsEmpty() {
+            Fail("sin sitio donde vaciar un local de {p.Funcs[f].Name}");
         }
         let exits = self.exits;
         for x in exits {
@@ -2712,12 +2728,26 @@ extend Gen {
                 _ => {}
             }
         }
+        var wanted = core.FillList(false, g.Locals.Len());
         for l in g.Params..<g.Locals.Len() {
-            if unset[l] and dropped[l] and not g.Locals[l].IsRef and self.shapes.All[g.Locals[l].Type].Drop {
+            wanted[l] = unset[l] and dropped[l] and not g.Locals[l].IsRef and self.shapes.All[g.Locals[l].Type].Drop;
+        }
+        // Optimizando, cada uno donde haga falta; y si se puede entrar por el medio, todos al principio.
+        self.late = [];
+        let late = if self.easy and not self.framed and self.hooks.Heads.IsEmpty() and self.hooks.Calls.IsEmpty() and wanted.Contains(true) then empty.Places(g, live, wanted) else [];
+        for l in g.Params..<g.Locals.Len() {
+            if wanted[l] {
                 match self.HomeOf(l) {
                     Home.Slot(at) => {
+                        if not late.IsEmpty() and late[l] < 0 {
+                            continue;
+                        }
                         if at.Base != asm.Rbp {
                             lands = true;
+                            continue;
+                        }
+                        if not late.IsEmpty() and late[l] > 0 {
+                            edit self.late.Push(Late(late[l], at.Disp, at.Disp + Up(self.shapes.All[g.Locals[l].Type].Size, 8)));
                             continue;
                         }
                         edit blank.Push(Blank(at.Disp, at.Disp + Up(self.shapes.All[g.Locals[l].Type].Size, 8)));
@@ -2729,7 +2759,18 @@ extend Gen {
         if lands {
             edit self.Zeros(Near(self.landing, 0), self.shapes.All[g.Ret].Size);
         }
-        // Los que van seguidos, de una vez.
+        edit self.Empty(move blank);
+        if calls {
+            let m = edit self.Own("nx_stack_limit", accumulator);
+            edit self.a.Alu(asm.Cmp, 8, asm.Rsp, Rm.At(m));
+            self.pc = 0;
+            let full = edit self.Fails("se agotó la pila de llamadas");
+            edit self.a.JumpIf(asm.Below, full);
+        }
+    }
+    // Los que van seguidos, de una vez.
+    fn Empty(self: edit, all: move List<Blank>) {
+        var blank = move all;
         edit blank.SortBy(fn(x: view Blank) -> I64 {
             return x.from;
         });
@@ -2741,12 +2782,20 @@ extend Gen {
             edit self.Zeros(Near(asm.Rbp, blank[last].from), blank[i].to - blank[last].from);
             last = i + 1;
         }
-        if calls {
-            let m = edit self.Own("nx_stack_limit", accumulator);
-            edit self.a.Alu(asm.Cmp, 8, asm.Rsp, Rm.At(m));
-            self.pc = 0;
-            let full = edit self.Fails("se agotó la pila de llamadas");
-            edit self.a.JumpIf(asm.Below, full);
+    }
+    // Los que se vacían aquí.
+    fn Blanks(self: edit, at: view I64) {
+        var here: List<Blank> = [];
+        for x in self.late {
+            if x.at == at {
+                edit here.Push(Blank(x.from, x.to));
+            }
+        }
+        if not here.IsEmpty() {
+            edit self.Empty(move here);
+            self.late = self.late.Filter(fn [copy at](x: view Late) -> Bool {
+                return x.at != at;
+            });
         }
     }
     // Guarda los `n` primeros bytes de un registro.

@@ -1,0 +1,169 @@
+// Dónde dejar vacío lo que se puede soltar sin haber recibido nada.
+use package.hot;
+use package.ir.{Func, Inst};
+use package.own.alloc;
+use std.core;
+
+fn Has(s: view List<U64>, at: view I64) -> Bool {
+    return s[at / 64].ShiftRight(at % 64).BitAnd(1) == 1;
+}
+
+// De cada local de `wanted`, antes de qué instrucción hay que vaciarlo, o -1 si siempre recibe algo antes de que nadie lo mire. Ese sitio está en todos los
+// caminos que lo nombran y no se repite: cuanto más tarde, menos veces se vacía para nada.
+pub fn Places(f: view Func, live: view List<Bool>, wanted: view List<Bool>) -> List<I64> with no_io {
+    var out = core.FillList(-1, f.Locals.Len());
+    let first = (alloc.Entering(f.Code, f.Locals, live, wanted))[0];
+    var some = false;
+    for l in 0..<f.Locals.Len() {
+        if wanted[l] and Has(first, l) {
+            out[l] = 0;
+            some = true;
+        }
+    }
+    if not some {
+        return out;
+    }
+    let blocks = alloc.Blocks(f.Code, live);
+    let n = blocks.Len();
+    // En qué trozos se nombra cada uno.
+    var named: List<List<I64>> = core.FillList([], f.Locals.Len());
+    for b in 0..<n {
+        for i in blocks[b].From..=blocks[b].To {
+            if not live[i] {
+                continue;
+            }
+            for l in hot.Named(f.Code[i]) {
+                if out[l] == 0 and (named[l].IsEmpty() or named[l][named[l].Len() - 1] != b) {
+                    edit named[l].Push(b);
+                }
+            }
+        }
+    }
+    let above = Rises(blocks);
+    var turns = core.FillList(-1, n);
+    for l in 0..<f.Locals.Len() {
+        if out[l] < 0 or named[l].IsEmpty() {
+            continue;
+        }
+        var at = named[l][0];
+        for b in named[l] {
+            at = Common(above, at, b);
+        }
+        while at > 0 and (Turns(blocks, at, edit turns) or blocks[at].To < blocks[at].From + 3 and not named[l].Contains(at)) {
+            at = above.up[at];
+        }
+        out[l] = if at <= 0 then 0 else blocks[at].From;
+    }
+    return out;
+}
+
+// Por qué trozo se pasa siempre justo antes de llegar a cada uno, y cuántos hay hasta el principio.
+struct Above {
+    up: List<I64>;
+    order: List<I64>;
+}
+
+fn Rises(blocks: view List<alloc.Block>) -> Above {
+    let n = blocks.Len();
+    // Los trozos en el orden en que se acaba con ellos.
+    var order = core.FillList(-1, n);
+    var last: List<I64> = [];
+    var seen = core.FillList(false, n);
+    var stack = [0];
+    var next = core.FillList(0, n);
+    seen[0] = true;
+    while not stack.IsEmpty() {
+        let b = stack[stack.Len() - 1];
+        if next[b] < blocks[b].Next.Len() {
+            let t = blocks[b].Next[next[b]];
+            next[b] += 1;
+            if not seen[t] {
+                seen[t] = true;
+                edit stack.Push(t);
+            }
+        } else {
+            order[b] = last.Len();
+            edit last.Push(b);
+            Drop(edit stack.Pop());
+        }
+    }
+    var from: List<List<I64>> = core.FillList([], n);
+    for b in 0..<n {
+        if seen[b] {
+            for t in blocks[b].Next {
+                edit from[t].Push(b);
+            }
+        }
+    }
+    var above = Above(core.FillList(-1, n), order);
+    above.up[0] = 0;
+    var more = true;
+    while more {
+        more = false;
+        var k = last.Len() - 1;
+        while k >= 0 {
+            let b = last[k];
+            k -= 1;
+            if b == 0 {
+                continue;
+            }
+            var to = -1;
+            for x in from[b] {
+                if above.up[x] >= 0 {
+                    to = if to < 0 then x else Common(above, to, x);
+                }
+            }
+            if to != above.up[b] {
+                above.up[b] = to;
+                more = true;
+            }
+        }
+    }
+    return above;
+}
+
+fn Common(above: view Above, a: view I64, b: view I64) -> I64 {
+    var x = a;
+    var y = b;
+    while x != y {
+        while above.order[x] < above.order[y] {
+            x = above.up[x];
+        }
+        while above.order[y] < above.order[x] {
+            y = above.up[y];
+        }
+    }
+    return x;
+}
+
+// ¿Se puede volver a pasar por ese trozo?
+fn Turns(blocks: view List<alloc.Block>, b: view I64, known: edit List<I64>) -> Bool {
+    if known[b] >= 0 {
+        return known[b] == 1;
+    }
+    var seen = core.FillList(false, blocks.Len());
+    var wait = blocks[b].Next;
+    while not wait.IsEmpty() {
+        let x = match edit wait.Pop() {
+            Some(x) => {
+                value: x;
+            },
+            None => {
+                break;
+            }
+        };
+        if x == b {
+            known[b] = 1;
+            return true;
+        }
+        if seen[x] {
+            continue;
+        }
+        seen[x] = true;
+        for t in blocks[x].Next {
+            edit wait.Push(t);
+        }
+    }
+    known[b] = 0;
+    return false;
+}

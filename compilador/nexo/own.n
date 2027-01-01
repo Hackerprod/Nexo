@@ -3,6 +3,7 @@ pub mod alloc;
 pub mod apart;
 pub mod arm;
 pub mod asm;
+pub mod blank;
 pub mod hot;
 pub mod write;
 pub mod obj;
