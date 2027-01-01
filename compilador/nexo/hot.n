@@ -776,6 +776,9 @@ extend Renumber {
     pub fn Rename(self: edit, l: view I64, to: view I64) with no_io {
         self.locals[l] = to;
     }
+    pub fn Now(self: view, l: view I64) -> I64 with no_io {
+        return self.locals[l];
+    }
     pub fn Shares(self: edit, all: view List<Option<Share>>) with no_io {
         self.shares = all;
     }

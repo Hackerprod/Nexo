@@ -259,6 +259,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Limits(p);
     edit w.Hoist(p, false);
     edit w.Once(p);
+    edit w.Forks(p);
     edit w.Turn(p);
     edit w.Verdicts(p);
     edit w.Elements(p);
@@ -3963,6 +3964,25 @@ extend Away {
     fn More(self: view, n: view I64) -> Away {
         return if self.Of == -2 then Away(-2, 0) else Away(self.Of, self.By + n);
     }
+}
+
+// Con sus saltos a otro sitio: a `head`, `first` más allá; de ahí a `end`, lo mismo si es una copia de ese trozo; y lo de detrás, `size`.
+fn Landing(x: view Inst, head: view I64, end: view I64, first: view I64, size: view I64) -> Inst {
+    return match x {
+        Inst.Jump(t) => {
+            value: Inst.Jump(Lands(t, head, end, first, size));
+        },
+        Inst.Br(c, a, b) => {
+            value: Inst.Br(c, Lands(a, head, end, first, size), Lands(b, head, end, first, size));
+        },
+        _ => {
+            value: x;
+        }
+    };
+}
+
+fn Lands(t: view I64, head: view I64, end: view I64, first: view I64, size: view I64) -> I64 {
+    return if t < head then t else if t == head or t <= end and first > size then t + first else t + size;
 }
 
 struct Extra {
@@ -8132,6 +8152,177 @@ extend Work {
             return x.at;
         });
         edit self.Insert(all, -1);
+        return true;
+    }
+
+    // Un bucle pequeño que en cada vuelta pregunta algo que siempre contesta lo mismo: se pregunta una vez antes de entrar, y hay un bucle para cada respuesta.
+    fn Forks(self: edit, p: view Program) {
+        for _ in 0..<4 {
+            if self.code.Len() > 6000 {
+                return;
+            }
+            edit self.Look(p);
+            edit self.Needs();
+            let loops = self.Loops();
+            var did = false;
+            for l in loops {
+                if l.end - l.head >= 64 {
+                    break;
+                }
+                var inner = self.Clean(l);
+                for m in loops {
+                    inner = inner and (m.head < l.head or m.end > l.end or m.head == l.head and m.end == l.end);
+                }
+                if inner and edit self.Fork(p, l) {
+                    did = true;
+                    break;
+                }
+            }
+            if not did {
+                return;
+            }
+        }
+    }
+    fn Fork(self: edit, p: view Program, l: view Loop) -> Bool {
+        // Dónde se cambia cada uno dentro; -2, en más de un sitio.
+        var set = core.FillList(-1, self.locals.Len());
+        for i in l.head..=l.end {
+            let d = self.code[i].Dst();
+            if self.live[i] and d >= 0 {
+                set[d] = if set[d] == -1 then i else -2;
+            }
+        }
+        var at = -1;
+        var chain: List<I64> = [];
+        var often: List<I64> = [];
+        for i in l.head..=l.end {
+            match self.code[i] {
+                Inst.Br(Opnd.Local(c), yes, no) => {
+                    chain = [];
+                    if self.live[i] and yes != no and self.plain[c] and self.Steady(p, c, set, 4, edit chain) {
+                        if often.IsEmpty() {
+                            often = cold.Often(self.code, self.locs, self.live, core.FillList(false, self.code.Len() + 1));
+                        }
+                        // Lo que solo se pregunta en algunas vueltas no merece dos bucles.
+                        if often[i] * 4 >= often[l.head] * 3 {
+                            at = i;
+                            break;
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        if at < 0 {
+            return false;
+        }
+        let cond = match self.code[at] {
+            Inst.Br(Opnd.Local(c), _, _) => {
+                value: c;
+            },
+            _ => {
+                return false;
+            }
+        };
+        let to = hot.Nexts(self.code[at], at);
+        // El bucle que se queda en su sitio es el de la respuesta que no lleva a fallar.
+        let good = not self.OnlyFails(to[0]);
+        let n = self.code.Len();
+        let count = self.locals.Len();
+        // Los que solo se nombran dentro son otros en la copia.
+        var outside = core.FillList(false, count);
+        for i in 0..<n {
+            if self.live[i] and (i < l.head or i > l.end) {
+                for v in hot.Named(self.code[i]) {
+                    outside[v] = true;
+                }
+            }
+        }
+        var splice = Same(count);
+        for i in l.head..=l.end {
+            for v in hot.Named(self.code[i]) {
+                if v >= self.params and not outside[v] and splice.Now(v) == v {
+                    edit splice.Rename(v, self.locals.Len());
+                    edit self.locals.Push(self.locals[v]);
+                }
+            }
+        }
+        var asks = Same(count);
+        var pre: List<Inst> = [];
+        for i in chain {
+            let d = self.code[i].Dst();
+            edit asks.Rename(d, self.locals.Len());
+            edit self.locals.Push(self.locals[d]);
+            edit pre.Push(edit asks.Inst(self.code[i]));
+        }
+        let size = pre.Len() + 1;
+        let copy = n + size;
+        edit pre.Push(if good then Inst.Br(Opnd.Local(asks.Now(cond)), l.head + size, copy) else Inst.Br(Opnd.Local(asks.Now(cond)), copy, l.head + size));
+        var code: List<Inst> = [];
+        var locs: List<Loc> = [];
+        for i in 0..<n {
+            if i == l.head {
+                for x in pre {
+                    edit code.Push(x);
+                    edit locs.Push(self.locs[i]);
+                }
+            }
+            // Quien llega de fuera pasa por la pregunta.
+            let x = if i == at then Inst.Jump(if good then to[0] else to[1]) else self.code[i];
+            edit code.Push(Landing(x, l.head, n, if i >= l.head and i <= l.end then size else 0, size));
+            edit locs.Push(self.locs[i]);
+        }
+        for i in l.head..=l.end {
+            let x = if i == at then Inst.Jump(if good then to[1] else to[0]) else edit splice.Inst(self.code[i]);
+            edit code.Push(Landing(x, l.head, l.end, copy - l.head, size));
+            edit locs.Push(self.locs[i]);
+        }
+        self.code = move code;
+        self.locs = move locs;
+        return true;
+    }
+    // ¿Desde ahí solo se va a fallar?
+    fn OnlyFails(self: view, from: view I64) -> Bool {
+        var at = from;
+        for _ in 0..<16 {
+            match self.code[at] {
+                Inst.Fault(_) => {
+                    return true;
+                },
+                Inst.Jump(t) => {
+                    at = t;
+                },
+                Inst.Br(_, _, _) or Inst.Ret(_) => {
+                    return false;
+                },
+                _ => {
+                    at += 1;
+                }
+            }
+        }
+        return false;
+    }
+    // ¿Vale `l` lo mismo en todas las vueltas, por lo que no cambia o por una cuenta corta que solo mira eso? Apunta las de la cuenta, en orden.
+    fn Steady(self: view, p: view Program, l: view I64, set: view List<I64>, depth: view I64, chain: edit List<I64>) -> Bool {
+        if set[l] == -1 {
+            return true;
+        }
+        // Escrito una sola vez, y siempre antes de leerlo (`Needs`): si no, la primera vuelta vería otra cosa.
+        if set[l] < 0 or self.writes[l] != 1 or depth == 0 or chain.Len() >= 4 or not self.plain[l] {
+            return false;
+        }
+        let x = self.code[set[l]];
+        if not Pure(p, x) or not self.OnlyPlain(x) {
+            return false;
+        }
+        for r in ReadsOf(x) {
+            if not self.Steady(p, r, set, depth - 1, edit chain) {
+                return false;
+            }
+        }
+        if not chain.Contains(set[l]) {
+            edit chain.Push(set[l]);
+        }
         return true;
     }
 

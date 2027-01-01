@@ -1,0 +1,103 @@
+// Una pregunta que en todas las vueltas contesta lo mismo: da igual que se haga una vez o en cada una, y si lleva a fallar, falla en la misma vuelta.
+//x 101
+//> 69 37 60 28 0
+//> 0 49 252 0
+//> UNO.DOS.TRES.CUATRO.CINCO.SEIS. uno..dos.tres.cuatro.
+//> 1 -4 3 1 5
+//> [<4, 5, 6 [<7 .
+//> -1
+//~ fallo: no se puede desplazar 64 posiciones un U64: de 0 a 63 en p05_la_misma_pregunta.n:35:12
+fn Sum(xs: view List<I64>, twice: view Bool, limit: view I64) -> I64 {
+    var sum = 0;
+    for x in xs {
+        if twice {
+            sum += x;
+        }
+        if limit < 10 {
+            sum += x % 3;
+        } else {
+            sum -= 1;
+        }
+        sum += x;
+    }
+    return sum;
+}
+
+fn Find(table: view List<U64>, hash: view U64, width: view U8) -> I64 {
+    var at = I64(hash % U64(table.Len()));
+    var steps = 0;
+    while true {
+        let x = table[at];
+        if x == 0 {
+            return -1 - steps;
+        }
+        // Con más de 63 no se puede: solo falla si se llega aquí.
+        if x.BitXor(hash).ShiftLeft(I64(width)) == 0 {
+            return at;
+        }
+        at = (at + 1) % table.Len();
+        steps += 1;
+    }
+    return 0;
+}
+
+fn Names(xs: view List<String>, loud: view Bool) -> String {
+    var out = "";
+    for x in xs {
+        let one = if loud then x.ToUpper() else x;
+        if loud and x.IsEmpty() {
+            continue;
+        }
+        if not loud and out.ByteLen() > 20 {
+            break;
+        }
+        edit out.Append("{one}.");
+    }
+    return out;
+}
+
+fn Grid(n: view I64, step: view I64) -> I64 {
+    var total = 0;
+    for i in 0..<n {
+        var k = 0;
+        while k < n {
+            if step > 1 {
+                total += i * k;
+            } else if step == 1 {
+                total += 1;
+            }
+            k += if step > 0 then step else 1;
+        }
+    }
+    return total;
+}
+
+// La primera vuelta ve lo de antes del bucle, y las demás, siempre lo mismo.
+fn First(xs: view List<I64>) -> String {
+    var out = "";
+    var seen = false;
+    var kind = 3;
+    for x in xs {
+        edit out.Append(if seen then ", " else "[");
+        if kind == 3 {
+            edit out.Append("<");
+        }
+        edit out.Append("{x}");
+        seen = true;
+        kind = 4;
+    }
+    return out;
+}
+
+fn Main() {
+    let xs = [5, 7, 9, 11];
+    Print("{Sum(xs, true, 3)} {Sum(xs, false, 3)} {Sum(xs, true, 30)} {Sum(xs, false, 30)} {Sum([], true, 3)}");
+    Print("{Grid(7, 0)} {Grid(7, 1)} {Grid(7, 2)} {Grid(0, 2)}");
+    let names = ["uno", "", "dos", "tres", "cuatro", "cinco", "seis"];
+    Print("{Names(names, true)} {Names(names, false)}");
+    let table: List<U64> = [0, 9, 17, 33, 0, 21, 0, 0];
+    Print("{Find(table, 9, 0)} {Find(table, 25, 0)} {Find(table, 33, 3)} {Find(table, 41, 60)} {Find(table, 21, 63)}");
+    Print("{First([4, 5, 6])} {First([7])} {First([])}.");
+    Print(Find(table, 8, 70));
+    Print(Find(table, 1, 64));
+}
