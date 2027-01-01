@@ -48,7 +48,7 @@ jobs:
       - run: grep -m1 "model name" /proc/cpuinfo || lscpu
       - run: sh construir.sh
       - name: perf
-        run: sudo apt-get install -y -q linux-tools-$(uname -r) linux-tools-common > /dev/null 2>&1 || true; sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; perf --version; perf stat -e cycles,instructions true 2>&1 | tail -8
+        run: sudo apt-get install -y -q linux-tools-$(uname -r) linux-tools-common > /dev/null 2>&1 || true; sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; perf --version; perf stat -e cycles,instructions true 2>&1 | tail -8 || true
       - name: Medir
         run: sed -i 's/^    ayuda.Remove(tmp);$//' pruebas/medir.n; cd pruebas && ../hecho/nexo run medir.n generador "${{ inputs.pruebas }}"
       - name: Dónde se va el tiempo
