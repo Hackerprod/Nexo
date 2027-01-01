@@ -127,7 +127,7 @@ pub fn Detours(code: view List<Inst>, live: view List<Bool>) -> List<I64> with n
                 value: -1;
             }
         };
-        if to < i + 5 or to > ends[i] {
+        if to < i + 9 or to > ends[i] {
             continue;
         }
         var alone = last[i + 1] == i and first[i + 1] == i;
