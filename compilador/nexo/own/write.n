@@ -7,7 +7,7 @@ use package.cgen.hot.{After, Given, Role};
 use package.ir;
 use package.glue;
 use package.hot;
-use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Lane, Local, Loc, LowOp, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
+use package.ir.{Arg, At, Bin, Func, Inst, IntKind, Lane, Local, Loc, LowOp, Num, Opnd, Place, Program, Proj, RawOp, TyDef, Use, Value};
 use package.own.alloc;
 use package.own.apart;
 use package.own.cold as chill;
@@ -223,6 +223,8 @@ pub struct Gen {
     threads: Bool;
     // La comparación que espera al salto que viene: 0 a 15, o -1; 16 y 17, iguales y distintos en decimales.
     fused: I64;
+    // Si lo que se acaba de escribir dice cuál de dos textos va antes en los avisos, el local que lo llevaría: la que sigue lo compara con cero.
+    sorted: I64;
     // Si se puede cambiar en marcha: lo que se mira en cada función, los sitios y lo de la función de ahora.
     guide: List<Hooks>;
     hooks: Hooks;
@@ -543,7 +545,7 @@ fn Fresh(p: view Program, hot: view Bool, host: view I64) -> Gen {
             site.Inner[f] = site.Inner[f] or cgen.InLibrary(p, l);
         }
     }
-    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1, false, true);
+    var g = Gen(asm.New(host / 10 == 1, host % 10 == 1), site.Funcs, [], p.Funcs.Len(), [], [], NewMap(), NewMap(), NewMap(), NewMap(), shape.Of(p), site, 0, 0, [], [], 0, 0, [], [], [], [], [], [], [], [], [], [], [], [], 0, 0, -1, -1, [], false, 0, [], [], 0, false, NewMap(), 0, NewMap(), NewMap(), hot or Threads(p), -1, -1, [], NoHooks(), -1, 0, 0, host % 10 == 2, None, -1, -1, false, true);
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
             TyDef.Int(IntKind.I64) => {
@@ -1252,8 +1254,13 @@ extend Gen {
         }
         var at = 0;
         // Lo pequeño, de ocho en ocho: suele estar recién escrito así, y leer de una vez lo que se ha escrito en dos hace esperar a la máquina.
-        while size - at >= 16 and size > 48 {
+        let fixed = from.Symbol >= 0 and from.Base >= 0;
+        while size - at >= 16 and (size > 48 or fixed and not self.a.Arm) {
             edit self.a.Both(Beyond(to, at), Beyond(from, at));
+            at += 16;
+        }
+        while self.a.Arm and size - at >= 16 and (from.Symbol < 0 or fixed) and to.Symbol < 0 {
+            edit self.a.Two(Beyond(to, at), Beyond(from, at));
             at += 16;
         }
         for n in [8, 4, 2, 1] {
@@ -1647,6 +1654,43 @@ fn Flagged(m: view Mem) -> Mem {
     return Mem(m.Base, -1, 0, m.Disp, -1);
 }
 
+// Un marco grande tiene dos registros, uno en cada punta (`Asm.Low`), y una pareja solo se lee de una vez a menos de 512 bytes de uno: lo que más se
+// usa, hasta ahí, junto al primero; lo que sigue, al final, junto al otro.
+fn Tipped(order: view List<I64>, p: view Program, f: view I64, g: view Gen) -> List<I64> {
+    var first: List<I64> = [];
+    var middle: List<I64> = [];
+    var last: List<I64> = [];
+    var used = 0;
+    for l in order {
+        if not IsNone(g.homes[l]) {
+            continue;
+        }
+        let size = if p.Funcs[f].Locals[l].IsRef then 8 else g.shapes.All[p.Funcs[f].Locals[l].Type].Size;
+        if size <= 24 and used < 384 {
+            edit first.Push(l);
+        } else if size <= 24 and used < 880 {
+            edit last.Push(l);
+        } else {
+            edit middle.Push(l);
+            continue;
+        }
+        if g.needs[l].Stays.IsEmpty() {
+            continue;
+        }
+        used += if size < 8 then 8 else Up(size, 8);
+    }
+    edit first.Append(middle);
+    while not last.IsEmpty() {
+        match edit last.Pop() {
+            Some(l) => {
+                edit first.Push(l);
+            },
+            None => {}
+        }
+    }
+    return first;
+}
+
 // Cómo se dice al revés una condición.
 fn Not(how: view I64) -> I64 {
     return if how % 2 == 0 then how + 1 else how - 1;
@@ -1671,6 +1715,7 @@ extend Gen {
         self.negates = false;
         self.from = 0;
         self.fused = -1;
+        self.sorted = -1;
         self.framed = p.Funcs[f].Item >= 0;
         self.a.Gives = if self.framed then 2 else Ints(p, p.Funcs[f].Ret, self.shapes);
         self.resumes = NewMap();
@@ -2006,7 +2051,7 @@ extend Gen {
                 self.needs[l].Calls = true;
             }
         }
-        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(p, code, live, often), self.Hints(p, p.Funcs[f], live, often), Having(self.a.Arm, free), Having(self.a.Arm, kept), Having(self.a.Arm, others));
+        let given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, Friends(p, code, live, often), self.Hints(p, p.Funcs[f], live, often), Wants(code, live, kinds), Having(self.a.Arm, free), Having(self.a.Arm, kept), Having(self.a.Arm, others));
         self.saved = [];
         if not landed.IsEmpty() {
             self.landing = given.First[n];
@@ -2057,6 +2102,9 @@ extend Gen {
         edit order.SortBy(fn [view worth](l: view I64) -> I64 {
             return worth[l];
         });
+        if self.a.Arm {
+            order = Tipped(order, p, f, self);
+        }
         for l in order {
             if self.landing >= 0 and landed.Contains(l) {
                 self.homes[l] = Home.Slot(Near(self.landing, 0));
@@ -2702,6 +2750,12 @@ extend Gen {
                         edit self.Reaches("nx_str_cmp");
                         edit self.Back(held);
                         edit self.a.Widen(accumulator, 4, true, accumulator);
+                        if self.Ranked(p, t.back, d) {
+                            // En los avisos, como si se hubieran comparado los bytes: sin signo, y con el cero en medio.
+                            edit self.a.Set(second, -9223372036854775808);
+                            edit self.a.Alu(asm.Xor, 8, accumulator, Rm.Reg(second));
+                            edit self.a.Alu(asm.Cmp, 8, accumulator, Rm.Reg(second));
+                        }
                         edit self.a.Jump(t.m.Symbol);
                     },
                     _ => {}
@@ -2830,6 +2884,18 @@ extend Gen {
         let f = self.f;
         let d = x.Dst();
         let t = if d >= 0 then p.Funcs[f].Locals[d].Type else 0;
+        if self.sorted >= 0 {
+            self.sorted = -1;
+            match x {
+                Inst.Bin(_, op, _, _, _) => {
+                    edit self.Verdict(p, d, if op == Bin.Lt then asm.Below else if op == Bin.Le then asm.NotAbove else if op == Bin.Gt then asm.Above else if op == Bin.Ge then asm.NotBelow else if op == Bin.Eq then asm.Same else asm.NotSame);
+                },
+                _ => {
+                    Fail("falta la pregunta");
+                }
+            }
+            return;
+        }
         match x {
             Inst.Runs(_, _, _) => {},
             Inst.Const(_, v) => {
@@ -4612,7 +4678,7 @@ extend Gen {
             edit self.a.Call(g);
         } else {
             if hidden {
-                edit self.a.Hidden();
+                edit self.a.Hidden(ints - 1);
             }
             edit self.Reaches(name);
         }
@@ -4780,7 +4846,7 @@ extend Gen {
     // Con la dirección ya en su registro.
     fn Copies(self: edit, p: view Program, t: view I64) {
         if IsText(p, t) {
-            edit self.a.Hidden();
+            edit self.a.Hidden(1);
             edit self.Reaches("nx_str_copy");
         } else {
             edit self.Glued(0, t);
@@ -5083,6 +5149,61 @@ fn Having(arm: view Bool, all: view List<I64>) -> List<I64> {
     return all.Filter(fn [copy arm](r: view I64) -> Bool {
         return arm or r < 16;
     });
+}
+
+// De cada registro de cada local (`l * 2`, y uno más si es el segundo), los que valen lo mismo que él en algún sitio: si uno acaba donde empieza el
+// otro, que sea el mismo.
+fn Wants(code: view List<Inst>, live: view List<Bool>, kinds: view List<I64>) -> List<List<I64>> {
+    var out: List<List<I64>> = core.FillList([], kinds.Len() * 2 + 2);
+    for i in 0..<code.Len() {
+        if not live[i] {
+            continue;
+        }
+        var pairs: List<I64> = [];
+        match code[i] {
+            Inst.Ref(d, q) => {
+                if kinds[q.Base] == 3 and q.Proj.Len() == 1 and (q.Proj[0] == Proj.At(Opnd.Const(Value.Int(Num(false, 0)))) or q.Proj[0] == Proj.Past(Opnd.Const(Value.Int(Num(false, 0))), 0)) {
+                    pairs = [d * 2, q.Base * 2];
+                }
+            },
+            Inst.Len(d, q) => {
+                if kinds[q.Base] == 3 and q.Proj.IsEmpty() {
+                    pairs = [d * 2, q.Base * 2 + 1];
+                }
+            },
+            Inst.Slice(d, q, at, n) => {
+                if kinds[d] == 3 {
+                    let l = LocalOf(n);
+                    if l >= 0 and kinds[l] == 1 {
+                        pairs = [d * 2 + 1, l * 2];
+                    }
+                    if kinds[q.Base] == 3 and q.Proj.IsEmpty() and at == Opnd.Const(Value.Int(Num(false, 0))) {
+                        edit pairs.Append([d * 2, q.Base * 2]);
+                    }
+                }
+            },
+            Inst.Copy(d, q) => {
+                if q.Proj.IsEmpty() and kinds[d] == kinds[q.Base] {
+                    pairs = [d * 2, q.Base * 2, d * 2 + 1, q.Base * 2 + 1];
+                }
+            },
+            Inst.Store(q, Opnd.Local(l)) => {
+                if q.Proj.IsEmpty() and kinds[q.Base] == kinds[l] {
+                    pairs = [q.Base * 2, l * 2, q.Base * 2 + 1, l * 2 + 1];
+                }
+            },
+            _ => {}
+        }
+        for k in 0..<pairs.Len() / 2 {
+            let a = pairs[k * 2];
+            let b = pairs[k * 2 + 1];
+            if a != b and out[a].Len() < 8 and out[b].Len() < 8 {
+                edit out[a].Push(b);
+                edit out[b].Push(a);
+            }
+        }
+    }
+    return out;
 }
 
 fn Friends(p: view Program, code: view List<Inst>, live: view List<Bool>, deep: view List<I64>) -> List<alloc.Friend> {
@@ -5520,7 +5641,7 @@ extend Gen {
     fn Run(self: edit, p: view Program, name: view String, all: view List<Datum>) {
         edit self.Given(p, all);
         if name == "nx_sb_done" or name == "nx_str_concat" or name == "nx_str_copy" or name == "nx_str_i64" or name == "nx_str_u64" {
-            edit self.a.Hidden();
+            edit self.a.Hidden(all.Len() - 1);
         }
         edit self.Reaches(name);
     }
@@ -5629,21 +5750,33 @@ extend Gen {
         let m = edit self.Reach(p, q);
         let out = edit self.a.Label();
         let end = edit self.a.Label();
-        edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
-        edit self.a.Test(8, accumulator, accumulator);
-        edit self.a.JumpIf(asm.NotLess, out);
-        edit self.a.Shift(5, 8, accumulator, 56);
-        edit self.a.AluK(asm.And, 4, Rm.Reg(accumulator), 127);
-        edit self.a.Lea(third, m);
+        // Si va en registros, directo a ellos; salvo que con alguno se diga dónde está el texto.
+        var start = third;
+        var count = accumulator;
+        match self.HomeOf(d) {
+            Home.Pair(a, b) => {
+                if not Touches(m, a) and not Touches(m, b) {
+                    start = a;
+                    count = b;
+                }
+            },
+            _ => {}
+        }
+        edit self.a.Load(count, 8, false, Beyond(m, 16));
+        edit self.a.JumpSign(count, false, out);
+        edit self.a.Top(count);
+        edit self.a.Lea(start, m);
         edit self.a.Jump(end);
         edit self.a.Here(out);
-        edit self.a.Load(accumulator, 8, false, Beyond(m, 8));
-        edit self.a.Load(third, 8, false, m);
+        edit self.a.Load(count, 8, false, Beyond(m, 8));
+        edit self.a.Load(start, 8, false, m);
         edit self.a.Here(end);
         match self.HomeOf(d) {
             Home.Pair(a, b) => {
-                edit self.a.Move(a, third);
-                edit self.a.Move(b, accumulator);
+                if start != a {
+                    edit self.a.Move(a, third);
+                    edit self.a.Move(b, accumulator);
+                }
             },
             _ => {
                 let to = self.Slot(d);
@@ -6313,6 +6446,20 @@ extend Gen {
         let m = edit self.Reach(p, q);
         edit self.a.LoadF(r, IsWide(p, t), m);
     }
+    // ¿Solo quiere saber cómo queda con cero la que va detrás de `at`?
+    fn Ranked(self: view, p: view Program, at: view I64, d: view I64) -> Bool {
+        if at + 1 >= p.Funcs[self.f].Code.Len() or self.targets[at + 1] > 0 or self.reads[d] != 1 {
+            return false;
+        }
+        return match p.Funcs[self.f].Code[at + 1] {
+            Inst.Bin(_, op, Opnd.Local(l), Opnd.Const(Value.Int(n)), _) => {
+                value: l == d and n.Abs == 0 and IsCompare(op);
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
     fn Order(self: edit, p: view Program, d: view I64, a: view Place, b: view Place) {
         let t = TypeOf(p, p.Funcs[self.f], a);
         let real = IsFloat(p, t);
@@ -6361,11 +6508,16 @@ extend Gen {
             edit self.a.Flip(second);
             edit self.a.Flip(third);
             edit self.a.Alu(asm.Cmp, 8, second, Rm.Reg(third));
+            edit self.tails.Push(Tail(slow, 44, Loc(0, 0, 0), Opnd.Const(Value.Unit), Mem(0, -1, 0, 0, join), "", self.pc, [], -1));
+            if self.Ranked(p, self.pc, d) {
+                edit self.a.Here(join);
+                self.sorted = d;
+                return;
+            }
             edit self.a.SetIf(asm.Above, accumulator);
             edit self.a.SetIf(asm.Below, second);
             edit self.a.Alu(asm.Sub, 8, accumulator, Rm.Reg(second));
             edit self.a.Here(join);
-            edit self.tails.Push(Tail(slow, 44, Loc(0, 0, 0), Opnd.Const(Value.Unit), Mem(0, -1, 0, 0, join), "", self.pc, [], -1));
             edit self.Keep(p, d, accumulator);
             return;
         }
