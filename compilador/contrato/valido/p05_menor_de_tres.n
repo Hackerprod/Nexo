@@ -1,0 +1,93 @@
+// El menor o el mayor de tres, cuando uno sale de la vuelta de antes: en todos los tamaños, con empates y en los bordes.
+//> 3 1 6 0 9
+//> 127 -5 -128
+//> [5, 1, -9223372036854775808, -9223372036854775805, -9223372036854775802]
+//> 10 -2
+//> 0.75 NaN -0.0
+fn Row(prev: view List<U32>, cur: edit List<U32>, a: view List<U8>, c: view U8) {
+    for j in 1..<cur.Len() {
+        let del = prev[j] + 1;
+        let ins = cur[j - 1] + 1;
+        let sub = prev[j - 1] + (if a[j - 1] == c then U32(0) else U32(1));
+        var v = if del < ins then del else ins;
+        if sub < v {
+            v = sub;
+        }
+        cur[j] = v;
+    }
+}
+
+fn Distance(a: view String, b: view String) -> U32 {
+    let x = a.ToBytes();
+    let y = b.ToBytes();
+    var prev: List<U32> = [];
+    for j in 0..=x.Len() {
+        edit prev.Push(U32(j));
+    }
+    var cur = prev;
+    for i in 0..<y.Len() {
+        cur[0] = U32(i + 1);
+        Row(prev, edit cur, x, y[i]);
+        prev = cur;
+    }
+    return prev[x.Len()];
+}
+
+fn Most(xs: view List<I8>, ys: view List<I8>) -> I8 {
+    var best: I8 = -128;
+    for i in 0..<xs.Len() {
+        var v = if best >= xs[i] then best else xs[i];
+        if ys[i] > v {
+            v = ys[i];
+        }
+        best = v;
+    }
+    return best;
+}
+
+fn Falls(xs: view List<I64>, ys: view List<I64>) -> List<I64> {
+    var out: List<I64> = [];
+    var last = 9223372036854775807;
+    for i in 0..<xs.Len() {
+        var v = if last <= xs[i] then last else xs[i];
+        if ys[i] <= v {
+            v = ys[i];
+        }
+        edit out.Push(v);
+        last = v.WrappingAdd(3);
+    }
+    return out;
+}
+
+fn Mixed(xs: view List<I64>, ys: view List<I64>) -> I64 {
+    // El mayor de un menor: aquí el orden sí importa.
+    var last = 0;
+    for i in 0..<xs.Len() {
+        var v = if last < xs[i] then last else xs[i];
+        if ys[i] > v {
+            v = ys[i];
+        }
+        last = v + 1;
+    }
+    return last;
+}
+
+fn Halves(xs: view List<F64>, ys: view List<F64>) -> F64 {
+    var last = 1.0;
+    for i in 0..<xs.Len() {
+        var v = if last < xs[i] then last else xs[i];
+        if ys[i] < v {
+            v = ys[i];
+        }
+        last = v;
+    }
+    return last;
+}
+
+fn Main() {
+    Print("{Distance("", "abc")} {Distance("gato", "pato")} {Distance("desarrollar", "enrollarse")} {Distance("aaaaaaaa", "aaaaaaaa")} {Distance("compilador de Nexo", "el copiador anexo")}");
+    Print("{Most([-128, 3, 127, 5], [-128, 4, -1, 127])} {Most([-5, -7], [-6, -5])} {Most([], [])}");
+    Print(Falls([5, 1, 9223372036854775807, -3, 0], [5, 2, -9223372036854775808, -3, 7]));
+    Print("{Mixed([5, 1, 9, 2], [0, 4, 4, 9])} {Mixed([-5, -1], [-9, -3])}");
+    Print("{Halves([0.5, 0.0 / 0.0, 2.0], [3.0, 0.25, 0.75])} {Halves([0.0 / 0.0], [7.0])} {Halves([-0.0], [0.0])}");
+}

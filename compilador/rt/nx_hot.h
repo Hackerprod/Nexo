@@ -7,7 +7,7 @@ static void* nx_hot_at(int i) {
 #ifdef NX_THREADS
     case 0: return &nx_gate; case 1: return &nx_self;
 #endif
-    case 2: return &nx_argc; case 3: return &nx_argv; case 4: return nx_obuf; case 5: return &nx_olen; case 6: return &nx_no_out; case 7: return &nx_tty;
+    case 2: return &nx_argc; case 3: return &nx_argv; case 4: return &nx_obuf; case 5: return &nx_olen; case 6: return &nx_no_out; case 7: return &nx_tty;
     case 8: return &nx_here; case 9: return &nx_opened; case 10: return &nx_open_n; case 11: return &nx_open_c; case 12: return &nx_stack_limit; case 13: return &nx_keeps;
     case 14: return &nx_raw_spare; case 15: return &nx_last; case 16: return &nx_exits; case 17: return &nx_mock_count;
 #ifdef NX_USE_app_interrupt

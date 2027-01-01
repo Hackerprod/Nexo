@@ -133,9 +133,14 @@ static const nx_hot_host* nx_host;
 #define nx_mock_used ((int64_t*)nx_host->at(26))
 #define nx_cut NX_OF(27, nx_cuts)
 #define nx_hot_hold() nx_host->hold()
-typedef char nx_hot_obuf[65536];
 #else
 #define NX_OWN(...) __VA_ARGS__
+#endif
+#define NX_OUT_ROOM 65536
+#ifdef NX_THREADS /* cada hilo pide el suyo la primera vez que escribe: casi ninguno lo hace */
+typedef char* nx_hot_obuf;
+#else
+typedef char nx_hot_obuf[NX_OUT_ROOM];
 #endif
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
@@ -319,7 +324,7 @@ NX_OWN(NX_STATE int nx_argc;)
 NX_OWN(NX_STATE char** nx_argv;)
 
 /* ---- Salida con búfer ---- */
-NX_OWN(NX_STATE NX_LOCAL char nx_obuf[65536];)
+NX_OWN(NX_STATE NX_LOCAL nx_hot_obuf nx_obuf;)
 NX_OWN(NX_STATE NX_LOCAL size_t nx_olen;)
 NX_OWN(NX_STATE nx_bool nx_no_out;) /* se abrió sin salida, como un programa de ventanas: lo que escribe no va a ningún sitio */
 static nx_bool nx_out_failed(void) { return ferror(stdout) && !nx_no_out; }
@@ -350,9 +355,12 @@ static void nx_out_flush(void) { nx_write_all(stdout, nx_obuf, nx_olen); nx_olen
 #endif
 static void nx_out_bytes(const char* p, nx_i64 len) {
   size_t n = (size_t)len;
-  if (n > sizeof nx_obuf - nx_olen) {
+#ifdef NX_THREADS
+  if (NX_UNLIKELY(!nx_obuf) && !(nx_obuf = (char*)malloc(NX_OUT_ROOM))) { nx_out(p, n); return; }
+#endif
+  if (n > NX_OUT_ROOM - nx_olen) {
     size_t old = nx_olen; nx_olen = 0; nx_out(nx_obuf, old);
-    if (n >= sizeof nx_obuf) { nx_out(p, n); return; }
+    if (n >= NX_OUT_ROOM) { nx_out(p, n); return; }
   }
   if (n) memcpy(nx_obuf + nx_olen, p, n);
   nx_olen += n;

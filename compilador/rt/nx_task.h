@@ -39,6 +39,7 @@ static void nx_far_work(nx_i64 home) {
   nx_hot_sit(&nx_tk); nx_hot_came(-1); nx_hot_back();
   b->run(b); b->drop(b);
   nx_task_close(); nx_out_flush(); nx_hot_leave(); NX_SHOW(nx_homes[home].gone, 1);
+  free(nx_obuf); nx_obuf = 0;
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_free(nx_tk.quits.p); nx_str_drop(&nx_last.detail);
   if (nx_tk.leave) nx_tk.leave();
   nx_heap_leave();

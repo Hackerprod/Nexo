@@ -288,6 +288,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Verdicts(p);
     edit w.Echoes(p);
     edit w.Nudges(p);
+    edit w.Latest(p);
     edit w.Bury(p);
     edit w.Merge(p);
     edit w.Chill(p);
@@ -6780,6 +6781,152 @@ extend Work {
             };
         }
         return none;
+    }
+    // El menor de tres, `menor(menor(a, b), c)`, cuando `b` sale de la vuelta de antes: primero los dos que no esperan a nadie, y `b` al final. Así de una vuelta
+    // a otra solo hay una elección, y no dos.
+    fn Latest(self: edit, p: view Program) {
+        edit self.Look(p);
+        edit self.Needs();
+        let f = Func("", self.params, 0, self.locals, self.code, self.locs, -1, -1, -1);
+        var made = core.FillList(-1, self.locals.Len());
+        // De cada local que se escribe varias veces, los que se le ponen.
+        var given: Map<I64, List<I64>> = map.New();
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if not self.live[i] or d < self.params or not self.plain[d] {
+                continue;
+            }
+            if self.writes[d] == 1 {
+                made[d] = i;
+                continue;
+            }
+            match self.code[i] {
+                Inst.Store(_, Opnd.Local(v)) => {
+                    edit given.EditOr(d, [], fn [copy v](l: edit) {
+                        edit l.Push(v);
+                    });
+                },
+                _ => {}
+            }
+        }
+        for i in 0..<self.code.Len() {
+            if not self.live[i] or i + 1 >= self.code.Len() {
+                continue;
+            }
+            let one = match flow.ChoiceAt(p, f, self.live, self.targets, i + 1) {
+                Some(c) => {
+                    value: c;
+                },
+                None => {
+                    continue;
+                }
+            };
+            let e = one.End;
+            if e + 1 >= self.code.Len() or self.targets[e] != 1 or self.targets[i + 1] != 0 or self.targets[e + 1] != 0 {
+                continue;
+            }
+            let two = match flow.MaybeAt(p, f, self.targets, e + 1) {
+                Some(c) => {
+                    value: c;
+                },
+                None => {
+                    continue;
+                }
+            };
+            let v = one.Dst;
+            let down = self.Least(p, i, one.Yes, one.No);
+            if two.Dst != v or down == 0 or down != self.Least(p, e, two.Yes, Opnd.Local(v)) or self.reads[LocalOf(one.If)] != 1 or self.reads[LocalOf(two.If)] != 1 {
+                continue;
+            }
+            if one.Yes == Opnd.Local(v) or one.No == Opnd.Local(v) or self.Waits(two.Yes, v, made, given, 0) {
+                continue;
+            }
+            let yes = self.Waits(one.Yes, v, made, given, 0);
+            if yes == self.Waits(one.No, v, made, given, 0) {
+                continue;
+            }
+            let late = if yes then one.Yes else one.No;
+            let soon = if yes then one.No else one.Yes;
+            let op = if down < 0 then Bin.Lt else Bin.Gt;
+            let t = self.locals[v].Type;
+            self.code[i] = Inst.Bin(LocalOf(one.If), op, soon, two.Yes, t);
+            self.code[i + 2] = Inst.Store(At(v), soon);
+            self.code[i + 4] = Inst.Store(At(v), two.Yes);
+            self.code[e] = Inst.Bin(LocalOf(two.If), op, late, Opnd.Local(v), t);
+            self.code[e + 2] = Inst.Store(At(v), late);
+        }
+    }
+    // La pregunta de `i` elige `yes` y si no `no`, enteros: -1 si sale el menor, 1 si el mayor, y 0 si es otra cosa.
+    fn Least(self: view, p: view Program, i: view I64, yes: view Opnd, no: view Opnd) -> I64 {
+        return match self.code[i] {
+            Inst.Bin(c, op, a, b, t) => {
+                let next = match self.code[i + 1] {
+                    Inst.Br(Opnd.Local(d), _, _) => {
+                        value: d;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                let way = match op {
+                    Bin.Lt or Bin.Le => {
+                        value: -1;
+                    },
+                    Bin.Gt or Bin.Ge => {
+                        value: 1;
+                    },
+                    _ => {
+                        value: 0;
+                    }
+                };
+                let whole = match p.Types[t] {
+                    TyDef.Int(_) => {
+                        value: self.Single(a) and self.Single(b);
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                value: if c != next or not self.plain[c] or self.writes[c] != 1 or not whole then 0 else if a == yes and b == no then way else if a == no and b == yes then -way else 0;
+            },
+            _ => {
+                value: 0;
+            }
+        };
+    }
+    fn Single(self: view, o: view Opnd) -> Bool {
+        return match o {
+            Opnd.Local(l) => {
+                value: self.plain[l];
+            },
+            _ => {
+                value: true;
+            }
+        };
+    }
+    // ¿Sale de un local en el que se guarda `v`, o sea, de lo que salió la vez de antes?
+    fn Waits(self: view, o: view Opnd, v: view I64, made: view List<I64>, given: view Map<I64, List<I64>>, deep: view I64) -> Bool {
+        let l = LocalOf(o);
+        if l < 0 or deep > 4 {
+            return false;
+        }
+        if l == v or (given.Get(l)).Or([]).Contains(v) {
+            return true;
+        }
+        if made[l] < 0 {
+            return false;
+        }
+        return match self.code[made[l]] {
+            Inst.Bin(_, _, a, b, _) => {
+                value: self.Waits(a, v, made, given, deep + 1) or self.Waits(b, v, made, given, deep + 1);
+            },
+            Inst.Store(q, x) => {
+                value: q.Proj.IsEmpty() and self.Waits(x, v, made, given, deep + 1);
+            },
+            _ => {
+                value: false;
+            }
+        };
     }
     // `x += if c then 1 else 0`: en vez de hacer el uno o el cero y sumarlo, se elige entre `x` y `x + 1`, que ya está hecho cuando se sabe `c`. Y se vuelve a
     // preguntar, que es gratis y no espera a que `c` sea un número.

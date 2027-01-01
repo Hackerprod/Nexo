@@ -399,7 +399,7 @@ static int64_t nx_net_flush(NxNet *c) {
 }
 /* Trae algo cifrado. Que corten sin despedirse no es un final: puede faltar algo. */
 static int64_t nx_net_pull(NxNet *c) {
-    static NX_LOCAL char chunk[NX_NET_CHUNK];
+    char chunk[NX_NET_CHUNK];
     int64_t got = nx_net_fetch(c, chunk);
     if (got > 0) { nx_tls_feed(c->tls, chunk, got); return 0; }
     return got ? got : NX_CUT;
