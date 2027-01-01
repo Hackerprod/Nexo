@@ -65,4 +65,4 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - run: lscpu | grep "Model name"; cd compilador/pruebas/asm; gcc -O2 m.c v.S -o m && ./m; gcc -O2 mm.c mm.S -o mm && ./mm
+      - run: lscpu | grep "Model name"; cd compilador/pruebas/asm; gcc -O2 m.c v.S -o m && ./m; gcc -O2 mm.c mm.S -o mm && ./mm; gcc -O2 fw.c fw.S -o fw && ./fw
