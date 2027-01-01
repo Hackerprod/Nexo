@@ -171,6 +171,10 @@ fn Both(src: view String, tmp: view String, seed: view I64, modes: view List<Str
     if a.Err.Contains("se agotó la pila de llamadas") {
         return Skipped();
     }
+    // Estropeado se ha podido quedar sin `Main`: está bien escrito, pero no hay nada que ejecutar.
+    if a.Code == 1 and a.Err.StartsWith("error[NX-E0112]") {
+        return Skipped();
+    }
     let ran = Outcome("", a.Code == 0);
     match env.Get("NEXO_OTRO") {
         Some(other) => {
