@@ -37,7 +37,7 @@ concurrency:
 jobs:
   perfil:
     name: perfil (${{ inputs.equipos }})
-    if: ${{ inputs.pruebas != 'asm' }}
+    if: ${{ inputs.pruebas != 'asm' && !startsWith(inputs.pruebas, 'ab ') }}
     runs-on: ${{ inputs.equipos == 'linux-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     defaults:
@@ -55,6 +55,19 @@ jobs:
       - name: Dónde se va el tiempo
         if: always()
         run: sh pruebas/perfil.sh
+
+  ab:
+    if: ${{ startsWith(inputs.pruebas, 'ab ') }}
+    strategy:
+      matrix:
+        n: [1, 2]
+    runs-on: ${{ inputs.equipos == 'linux-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: bash compilador/pruebas/ab.sh ${{ inputs.pruebas }}
 
   asm:
     if: ${{ inputs.pruebas == 'asm' }}
