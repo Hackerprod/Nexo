@@ -1,0 +1,66 @@
+// Lo que va de un número a otro cuando los dos salen del mismo: bucles de ocho en ocho, y los bordes donde la suma daría la vuelta.
+//x 101
+//> 2606 16924 7827
+//> true false false true
+//> 8 8
+//> 95 53603
+//> 20020 3276 1029 1030
+//~ fallo: índice 64 fuera de rango (longitud 64) en p05_distancias.n:13:15
+fn Eight(a: view List<I64>, v: view U32) -> I64 {
+    var sum = 0;
+    let from = I64(v) * 8;
+    for j in from..<from + 8 {
+        sum = sum * 3 + a[j];
+    }
+    return sum;
+}
+
+fn Loose(x: view I64) -> Bool {
+    // Aquí la suma sí puede dar la vuelta: no se puede dar por hecho.
+    return x.WrappingAdd(8) > x;
+}
+
+fn Back(v: view U16) -> I64 {
+    let x = I64(v);
+    let low = x - 3;
+    let high = x + 5;
+    return if low < high then high - low else -1;
+}
+
+fn Twice(n: view I64) -> I64 {
+    var last = 0;
+    var out = 0;
+    for i in 0..<n {
+        let a = i % 7;
+        let b = a + 2;
+        // `last` es de la vuelta de antes: no tiene que ver con este `a`.
+        out = out * 2 + (if last < b then 1 else 0) + (if last == a then 4 else 0);
+        last = b;
+        out = out % 1000003;
+    }
+    return out;
+}
+
+fn Turns(v: view U8, far: view I64) -> I64 {
+    var n = 0;
+    var i = I64(v);
+    let top = i + 20;
+    while i < top {
+        i += far;
+        n += 1;
+    }
+    return n * 1000 + i;
+}
+
+fn Main() {
+    var a: List<I64> = [];
+    for i in 0..<64 {
+        edit a.Push(i * i % 11);
+    }
+    Print("{Eight(a, 0)} {Eight(a, 3)} {Eight(a, 7)}");
+    Print("{Loose(1)} {Loose(9223372036854775807)} {Loose(9223372036854775800)} {Loose(9223372036854775799)}");
+    Print("{Back(0)} {Back(65535)}");
+    Print("{Twice(5)} {Twice(100)}");
+    Print("{Turns(0, 1)} {Turns(255, 7)} {Turns(9, 20)} {Turns(9, 21)}");
+    Print(Eight(a, 8));
+}

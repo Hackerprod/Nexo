@@ -254,6 +254,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     // Cada respuesta que solo mira el salto de detrás, en un local suyo.
     edit w.Verdicts(p);
     let fair = edit w.Numbered(p, j.wide[2]);
+    edit w.Distances(p);
     edit w.Bounds(p, same, fair);
     edit w.Limits(p);
     edit w.Hoist(p, false);
@@ -3856,6 +3857,17 @@ struct Loop {
 }
 
 // Lo que va delante de una instrucción.
+struct Away {
+    pub Of: I64;
+    pub By: I64;
+}
+
+extend Away {
+    fn More(self: view, n: view I64) -> Away {
+        return if self.Of == -2 then Away(-2, 0) else Away(self.Of, self.By + n);
+    }
+}
+
 struct Extra {
     at: I64;
     code: List<Inst>;
@@ -6632,6 +6644,142 @@ extend Work {
         edit self.locals.Push(Local(t, true, None));
         edit code.Push(Inst.Ref(self.locals.Len() - 1, q));
         return Place(self.locals.Len() - 1, []);
+    }
+    // Dos números que salen del mismo sumando lo que se sabe: lo que va de uno a otro, y cuál es mayor, también se sabe. Un bucle de `i * 8` a `i * 8 + 8` da
+    // ocho vueltas, y no hay que preguntarlo.
+    fn Distances(self: edit, p: view Program) {
+        if self.small.IsEmpty() {
+            return;
+        }
+        edit self.Look(p);
+        let before = self.Before();
+        var made = core.FillList(-1, self.locals.Len());
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if self.live[i] and d >= self.params and self.plain[d] and self.writes[d] == 1 {
+                made[d] = i;
+            }
+        }
+        for i in 0..<self.code.Len() {
+            if not self.live[i] {
+                continue;
+            }
+            let new = match self.code[i] {
+                Inst.Bin(d, op, a, b, t) => {
+                    let asks = [Bin.Lt, Bin.Le, Bin.Gt, Bin.Ge, Bin.Eq, Bin.Ne].Contains(op);
+                    if p.Types[t] != TyDef.Int(ir.IntKind.I64) or not asks and op != Bin.WrapSub and op != Bin.Sub {
+                        continue;
+                    }
+                    let x = self.From(a, i, made, before, 0);
+                    let y = self.From(b, i, made, before, 0);
+                    if x.Of == -2 or x.Of != y.Of {
+                        continue;
+                    }
+                    let far = x.By - y.By;
+                    let yes = match op {
+                        Bin.Lt => {
+                            value: far < 0;
+                        },
+                        Bin.Le => {
+                            value: far <= 0;
+                        },
+                        Bin.Gt => {
+                            value: far > 0;
+                        },
+                        Bin.Ge => {
+                            value: far >= 0;
+                        },
+                        Bin.Eq => {
+                            value: far == 0;
+                        },
+                        _ => {
+                            value: far != 0;
+                        }
+                    };
+                    value: if asks then Inst.Const(d, Value.Bool(yes)) else Inst.Const(d, Value.Int(ir.Whole(far)));
+                },
+                Inst.Br(Opnd.Local(c), yes, no) => {
+                    if i == 0 or self.targets[i] > 0 {
+                        continue;
+                    }
+                    value: match self.code[i - 1] {
+                        Inst.Const(d, Value.Bool(is)) => {
+                            value: if d == c then Inst.Jump(if is then yes else no) else self.code[i];
+                        },
+                        _ => {
+                            value: self.code[i];
+                        }
+                    };
+                },
+                _ => {
+                    continue;
+                }
+            };
+            self.code[i] = new;
+        }
+    }
+    // De qué local sale, y cuánto más vale: de -1 si es un número, y de -2 si no se sabe. El local del que sale se escribe una vez, así que donde valen los dos
+    // vale para los dos lo mismo.
+    fn From(self: view, o: view Opnd, at: view I64, made: view List<I64>, before: view List<List<I64>>, deep: view I64) -> Away {
+        let none = Away(-2, 0);
+        let l = match o {
+            Opnd.Const(Value.Int(n)) => {
+                return if n.Abs < 1000000 then Away(-1, ValueOf(n)) else none;
+            },
+            _ => {
+                value: LocalOf(o);
+            }
+        };
+        if l < 0 or not self.plain[l] or deep > 6 {
+            return none;
+        }
+        if made[l] >= 0 {
+            let next = match self.code[made[l]] {
+                Inst.Store(q, x) => {
+                    value: if q.Proj.IsEmpty() then self.From(x, made[l], made, before, deep + 1) else none;
+                },
+                Inst.Const(_, Value.Int(n)) => {
+                    value: if n.Abs < 1000000 then Away(-1, ValueOf(n)) else none;
+                },
+                Inst.Bin(_, Bin.WrapAdd, x, Opnd.Const(Value.Int(n)), t) => {
+                    value: if self.Tiny(l) and n.Abs < 1000000 and self.locals[l].Type == t then (self.From(x, made[l], made, before, deep + 1)).More(ValueOf(n)) else none;
+                },
+                _ => {
+                    value: none;
+                }
+            };
+            // Un número escrito en el código lo es en todas partes; lo demás, del que se escribe una vez.
+            return if next.Of == -2 then Away(l, 0) else next;
+        }
+        if l < self.params {
+            return if self.writes[l] == 0 then Away(l, 0) else none;
+        }
+        // Se escribe varias veces: por el único camino hacia atrás, quizá lo último que se le ha puesto.
+        var i = at;
+        var passed: List<I64> = [];
+        for _ in 0..<12 {
+            if i == 0 or before[i].Len() != 1 {
+                return none;
+            }
+            i = before[i][0];
+            let d = self.code[i].Dst();
+            if d != l {
+                if d >= 0 {
+                    edit passed.Push(d);
+                }
+                continue;
+            }
+            return match self.code[i] {
+                Inst.Store(q, x) => {
+                    let it = if q.Proj.IsEmpty() then self.From(x, i, made, before, deep + 1) else none;
+                    value: if passed.Contains(it.Of) then none else it;
+                },
+                _ => {
+                    value: none;
+                }
+            };
+        }
+        return none;
     }
     // `x += if c then 1 else 0`: en vez de hacer el uno o el cero y sumarlo, se elige entre `x` y `x + 1`, que ya está hecho cuando se sabe `c`. Y se vuelve a
     // preguntar, que es gratis y no espera a que `c` sea un número.
