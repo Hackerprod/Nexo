@@ -403,6 +403,16 @@ pub fn High(a: edit Asm, signed: view Bool, to: view I64, x: view I64, y: view I
     W(edit a, (if signed then 2604694528 else 2613083136) + R(y) * 65536 + R(x) * 32 + R(to));
 }
 
+pub fn Split(a: edit Asm, whole: view Bool, signed: view Bool, size: view I64, to: view I64, x: view I64, y: view I64) with no_io {
+    let n = From(edit a, R(x));
+    let over = R(y);
+    let got = if whole then R(to) else near;
+    W(edit a, 448792576 + Wide(size) + (if signed then 1024 else 0) + over * 65536 + n * 32 + got);
+    if not whole {
+        W(edit a, 453017600 + Wide(size) + over * 65536 + n * 1024 + near * 32 + R(to));
+    }
+}
+
 pub fn AluShift(a: edit Asm, op: view I64, x: view I64, y: view I64, n: view I64) with no_io {
     let from = From(edit a, R(x));
     W(edit a, (if op == asm.Add then 2336227328 else 3393191936) + (if x == y then from else R(y)) * 65536 + n * 1024 + from * 32 + R(x));
@@ -805,6 +815,8 @@ pub fn Test(a: edit Asm, size: view I64, x: view I64, y: view I64) with no_io {
         if size < 4 {
             W(edit a, 1392508928 + (size * 8 - 1) * 1024 + R(x) * 32 + value);
             ReckonK(edit a, asm.Cmp, 4, value, value, 0);
+        } else if size == 8 and a.Last == logic and IsFlagged(a, x) {
+            // Lo que la acaba de dejar ahí ya lo ha dicho.
         } else {
             ReckonK(edit a, asm.Cmp, size, R(x), R(x), 0);
         }
@@ -867,7 +879,7 @@ fn How(a: view Asm, how: view I64) -> I64 {
             value: 12;
         }
     };
-    if last == none or last == plus and (how == 6 or how == 7) or last == logic and how != 4 and how != 5 and how != 8 and how != 9 {
+    if last == none or last == plus and (how == 6 or how == 7) or last == logic and how != 4 and how != 5 and how != 8 and how != 9 and how < 12 {
         Fail("nadie ha puesto el aviso {how}");
     }
     return said;

@@ -150,6 +150,25 @@ pub fn Evened(p: move Program) -> Program with no_io {
     return move p;
 }
 
+// Un salto que se va a `to` si `of` es menor que `least`, o mayor si no `below`; si no, sigue en `next`. `cond`, dónde lo pregunta.
+struct End {
+    of: I64;
+    cond: I64;
+    to: I64;
+    next: I64;
+    below: Bool;
+    least: I64;
+}
+
+// `of < limit`, y a dónde va con cada respuesta.
+struct Until {
+    of: I64;
+    limit: Opnd;
+    int: I64;
+    yes: I64;
+    no: I64;
+}
+
 struct Job {
     p: Program;
     bytes: I64;
@@ -249,6 +268,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Cuts(p, j.rows);
     edit w.Joined(p);
     edit w.Abreast(p, j.wide);
+    edit w.Ends(p);
     if edit w.Seeks(p, j.lanes) {
         edit w.Hoist(p, true);
     }
@@ -258,6 +278,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
         edit w.Hoist(p, true);
     }
     edit w.Settle(p);
+    edit w.Spans(p, j.wide);
     edit w.Echoes(p);
     edit w.Bury(p);
     edit w.Merge(p);
@@ -6123,6 +6144,81 @@ extend Work {
         }
     }
     // Buscar un byte, o el primero que no lo es: después de mirar uno, los demás de 16 en 16.
+    // Un bucle que pregunta `k < a` al acabar la vuelta y `k < b` al empezarla, y sale igual por las dos: detrás de la primera vez, basta una con el menor.
+    fn Ends(self: edit, p: view Program) {
+        for round in 0..<8 {
+            edit self.Look(p);
+            var did = false;
+            for l in self.Loops() {
+                if self.Clean(l) and edit self.End(p, l) {
+                    did = true;
+                    break;
+                }
+            }
+            if not did {
+                return;
+            }
+        }
+    }
+    fn End(self: edit, p: view Program, l: view Loop) -> Bool {
+        let h = l.head;
+        let e = l.end;
+        if e < h + 4 or self.targets[h + 1] > 0 or self.targets[h + 2] != 1 or self.targets[e] > 0 {
+            return false;
+        }
+        let top = self.Asks(h);
+        let low = self.Asks(e - 1);
+        if top.of < 0 or low.of != top.of or low.int != top.int or top.yes != h + 2 or low.yes != h or top.no != low.no {
+            return false;
+        }
+        var changes = core.FillList(false, self.locals.Len());
+        for i in h..=e {
+            let d = self.code[i].Dst();
+            if self.live[i] and d >= 0 {
+                changes[d] = true;
+            }
+            if i < e and self.live[i] and hot.Nexts(self.code[i], i).Contains(h) {
+                return false;
+            }
+        }
+        if not self.Stays(top.limit, changes) or not self.Stays(low.limit, changes) {
+            return false;
+        }
+        let less = self.locals.Len();
+        edit self.locals.Push(Local(self.locals[self.code[h].Dst()].Type, false, None));
+        let short = self.locals.Len();
+        edit self.locals.Push(Local(top.int, false, None));
+        let code = [Inst.Store(At(short), top.limit), Inst.Bin(less, Bin.Lt, low.limit, top.limit, top.int), Inst.Br(Opnd.Local(less), -4, -5), Inst.Store(At(short), low.limit)];
+        self.code[e - 1] = Inst.Bin(self.code[e - 1].Dst(), Bin.Lt, Opnd.Local(top.of), Opnd.Local(short), top.int);
+        self.code[e] = Inst.Br(Opnd.Local(self.code[e - 1].Dst()), h + 2, low.no);
+        edit self.Insert([Extra(h, code)], -1);
+        return true;
+    }
+    // La pregunta `of < limit` de `i`, que solo mira el salto de detrás.
+    fn Asks(self: view, i: view I64) -> Until {
+        let none = Until(-1, Number1(), -1, -1, -1);
+        if not self.live[i] or not self.live[i + 1] {
+            return none;
+        }
+        match self.code[i] {
+            Inst.Bin(c, Bin.Lt, Opnd.Local(k), n, t) => {
+                if c < self.params or self.reads[c] != 1 or self.writes[c] != 1 or not self.plain[c] or not self.plain[k] {
+                    return none;
+                }
+                return match self.code[i + 1] {
+                    Inst.Br(Opnd.Local(d), yes, no) => {
+                        value: if d == c and yes != no then Until(k, n, t, yes, no) else none;
+                    },
+                    _ => {
+                        value: none;
+                    }
+                };
+            },
+            _ => {
+                return none;
+            }
+        }
+    }
     fn Seeks(self: edit, p: view Program, lanes: view I64) -> Bool {
         edit self.Look(p);
         var any = false;
@@ -6525,6 +6621,94 @@ extend Work {
         return e;
     }
     // La copia de un número que cambia sobra si nadie la mira después de que cambie.
+    // Salir a un sitio si es menor que `low` y al mismo si es mayor que `high` es salir si `x - low`, sin signo, pasa de `high - low`.
+    fn Spans(self: edit, p: view Program, wide: view List<I64>) {
+        edit self.Look(p);
+        var any = false;
+        for i in 1..<self.code.Len() {
+            let one = self.EndAt(p, i);
+            if one.to < 0 or one.next != i + 1 or i + 2 >= self.code.Len() or self.targets[i + 1] > 1 or self.targets[i + 2] > 0 {
+                continue;
+            }
+            let two = self.EndAt(p, i + 2);
+            if two.to != one.to or two.of != one.of or two.below == one.below or self.gone[i] {
+                continue;
+            }
+            let low = if one.below then one.least else two.least;
+            let high = if one.below then two.least else one.least;
+            if low < 0 or high < low {
+                continue;
+            }
+            // En un registro, los que no tienen signo llevan ceros por delante: con ocho bytes no hay que recortar la resta.
+            let t = self.locals[one.of].Type;
+            let u = match p.Types[t] {
+                TyDef.Int(k) => {
+                    value: if k.Signed() and k != ir.IntKind.I64 then -1 else wide[2];
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if u < 0 {
+                continue;
+            }
+            edit self.locals.Push(Local(u, false, None));
+            let d = self.locals.Len() - 1;
+            self.code[i - 1] = Inst.Bin(d, Bin.WrapSub, Opnd.Local(one.of), Opnd.Const(Value.Int(ir.Whole(low))), u);
+            self.gone[i] = true;
+            self.code[i + 1] = Inst.Bin(two.cond, Bin.Gt, Opnd.Local(d), Opnd.Const(Value.Int(ir.Whole(high - low))), u);
+            self.code[i + 2] = Inst.Br(Opnd.Local(two.cond), two.to, two.next);
+            any = true;
+        }
+        if any {
+            Drop(edit self.Compact());
+        }
+    }
+    // Un salto que se va si un local es menor que `least`, o mayor si no `below`, y si no sigue en `next`.
+    fn EndAt(self: view, p: view Program, i: view I64) -> End {
+        let none = End(-1, -1, -1, -1, false, 0);
+        if not self.live[i] or self.gone[i] or self.gone[i - 1] or self.targets[i] > 0 {
+            return none;
+        }
+        match self.code[i] {
+            Inst.Br(Opnd.Local(c), a, b) => {
+                if c < self.params or self.reads[c] != 1 or self.writes[c] != 1 or not self.plain[c] or a == b {
+                    return none;
+                }
+                match self.code[i - 1] {
+                    Inst.Bin(d, op, Opnd.Local(x), Opnd.Const(Value.Int(n)), t) => {
+                        if d != c or x >= self.plain.Len() or self.locals[x].Type != t or self.locals[x].IsRef or not self.plain[x] or n.Abs >= 4611686018427387904 {
+                            return none;
+                        }
+                        let k = if n.Neg then -I64(n.Abs) else I64(n.Abs);
+                        let leaves = b == i + 1;
+                        let to = if leaves then a else b;
+                        let next = if leaves then b else a;
+                        return match op {
+                            Bin.Lt => {
+                                value: if leaves then End(x, c, to, next, true, k) else End(x, c, to, next, false, k - 1);
+                            },
+                            Bin.Le => {
+                                value: if leaves then End(x, c, to, next, true, k + 1) else End(x, c, to, next, false, k);
+                            },
+                            Bin.Gt => {
+                                value: if leaves then End(x, c, to, next, false, k) else End(x, c, to, next, true, k + 1);
+                            },
+                            Bin.Ge => {
+                                value: if leaves then End(x, c, to, next, false, k - 1) else End(x, c, to, next, true, k);
+                            },
+                            _ => {
+                                value: none;
+                            }
+                        };
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
+        return none;
+    }
     fn Echoes(self: edit, p: view Program) {
         for _ in 0..<4 {
             edit self.Look(p);

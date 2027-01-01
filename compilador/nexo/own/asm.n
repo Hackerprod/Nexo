@@ -251,6 +251,10 @@ extend Asm {
     pub fn AluShift(self: edit, op: view I64, x: view I64, y: view I64, n: view I64) with no_io {
         arm.AluShift(edit self, op, x, y, n);
     }
+    // `x` entre `y`, o lo que sobra si no `whole`, en `to`: solo en arm64, que no se para con -1.
+    pub fn Split(self: edit, whole: view Bool, signed: view Bool, size: view I64, to: view I64, x: view I64, y: view I64) with no_io {
+        arm.Split(edit self, whole, signed, size, to, x, y);
+    }
     // Nadie mira si el producto que se acaba de hacer cabía.
     pub fn Loose(self: edit) with no_io {
         if self.Arm {
