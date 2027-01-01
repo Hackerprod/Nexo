@@ -956,10 +956,10 @@ fn Taken(code: view List<Inst>, from: view I64, to: view I64) -> List<I64> {
 
 // Los locales que pudo tocar la instrucción `at` de una entrada que empieza en `from`: los que nombra, y de los que salieron esos.
 fn Touched(code: view List<Inst>, count: view I64, from: view I64, at: view I64) -> List<I64> {
-    var out = hot.Named(code[at], count);
+    var out = hot.Named(code[at]);
     var i = at - 1;
     while i >= from {
-        let all = hot.Named(code[i], count);
+        let all = hot.Named(code[i]);
         let d = code[i].Dst();
         if d >= 0 and out.Contains(d) {
             for l in all {

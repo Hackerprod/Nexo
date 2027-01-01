@@ -2079,35 +2079,56 @@ extend Gen {
         var lengths: List<I64> = [];
         var given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, friends, hints, wants, Having(self.a.Arm, free), Having(self.a.Arm, kept), Having(self.a.Arm, others));
         if spare and Short(given, kinds, weight, self.needs) {
-            // Falta sitio: lo que se lee solo para compararlo se compara donde está, y su registro es para otro. Solo si así sale de verdad.
+            // Falta sitio: lo que se lee solo para compararlo se compara donde está, y cuántos tiene una vista se mira en el segundo registro de la vista. Su
+            // registro es para otro. Solo si así sale de verdad, y si con el reparto nuevo se va menos a la memoria.
             let first = self.needs;
             let was = kinds;
-            var loads = JoinLists(self.Compared(p, f, live, given, kinds), self.Lengths(p, f, live, given, kinds, first));
-            for round in 0..<3 {
-                if loads.IsEmpty() {
+            let of = self.Lengths(p, f, live, kinds);
+            var best = self.Saves(code, live, often, given, was, []);
+            var all: List<I64> = [];
+            for l in 0..<n {
+                if of[l] >= 0 {
+                    edit all.Push(l);
+                }
+            }
+            for turn in 0..<2 {
+                if turn == 1 {
+                    all = JoinLists(lengths, self.Compared(p, f, live, given, was));
+                }
+                for round in 0..<4 {
+                    if all.IsEmpty() or turn == 1 and all.Len() == lengths.Len() {
+                        break;
+                    }
+                    var less = was;
+                    var more = weight;
+                    var needs = first;
+                    for l in all {
+                        less[l] = 0;
+                        needs[l] = alloc.Need([], false, 0);
+                        if of[l] >= 0 {
+                            more[of[l]] += weight[l];
+                        }
+                    }
+                    let other = alloc.Give(p.Funcs[f], rings, calls, often, needs, less, more, friends, hints, wants, Having(false, free), Having(false, kept), Having(false, others));
+                    let now = self.Compared(p, f, live, other, was);
+                    let right = all.Filter(fn [view now, view of, view other](l: view I64) -> Bool {
+                        return if of[l] >= 0 then other.Second[of[l]] >= 0 else now.Contains(l);
+                    });
+                    if right.Len() < all.Len() {
+                        all = right;
+                        continue;
+                    }
+                    let there = self.Saves(code, live, often, other, was, all);
+                    if there > best or turn == 0 and there == best {
+                        best = there;
+                        given = other;
+                        kinds = less;
+                        self.needs = needs;
+                        lengths = all.Filter(fn [view of](l: view I64) -> Bool {
+                            return of[l] >= 0;
+                        });
+                    }
                     break;
-                }
-                kinds = was;
-                self.needs = first;
-                for l in loads {
-                    kinds[l] = 0;
-                    self.needs[l] = alloc.Need([], false, 0);
-                }
-                given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, friends, hints, wants, Having(false, free), Having(false, kept), Having(false, others));
-                lengths = self.Lengths(p, f, live, given, was, first);
-                let now = JoinLists(self.Compared(p, f, live, given, was), lengths);
-                let right = loads.Filter(fn [view now](l: view I64) -> Bool {
-                    return now.Contains(l);
-                });
-                if right.Len() == loads.Len() {
-                    break;
-                }
-                loads = if round == 1 then [] else right;
-                if loads.IsEmpty() {
-                    lengths = [];
-                    kinds = was;
-                    self.needs = first;
-                    given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, friends, hints, wants, Having(false, free), Having(false, kept), Having(false, others));
                 }
             }
         }
@@ -3766,8 +3787,9 @@ extend Gen {
         edit self.a.Alu(asm.Cmp, size, x, Rm.Reg(y));
         return said;
     }
-    // Los que son cuántos tiene una vista que no cambia y que está entera en dos registros mientras hacen falta: valen lo mismo que el segundo.
-    fn Lengths(self: view, p: view Program, f: view I64, live: view List<Bool>, given: view alloc.Given, kinds: view List<I64>, needs: view List<alloc.Need>) -> List<I64> {
+    // De cada local que es cuántos tiene una vista que no cambia mientras hace falta, esa vista; de los demás, -1. Con la vista entera en dos registros, vale
+    // lo mismo que el segundo.
+    fn Lengths(self: view, p: view Program, f: view I64, live: view List<Bool>, kinds: view List<I64>) -> List<I64> {
         let code = p.Funcs[f].Code;
         var writes = core.FillList(0, kinds.Len());
         for i in 0..<code.Len() {
@@ -3776,22 +3798,58 @@ extend Gen {
                 writes[d] += 1;
             }
         }
-        var out: List<I64> = [];
+        var out = core.FillList(-1, kinds.Len());
         for i in 0..<code.Len() {
             match code[i] {
                 Inst.Len(d, q) => {
                     let b = q.Base;
-                    if not live[i] or not q.Proj.IsEmpty() or kinds[d] != 1 or writes[d] != 1 or kinds[b] != 3 or given.Second[b] < 0 or writes[b] != (if b < p.Funcs[f].Params then 0 else 1) {
-                        continue;
-                    }
-                    if alloc.Covers(needs[b].Stays, needs[d].Stays) {
-                        edit out.Push(d);
+                    if live[i] and q.Proj.IsEmpty() and kinds[d] == 1 and writes[d] == 1 and kinds[b] == 3 and writes[b] == (if b < p.Funcs[f].Params then 0 else 1) and alloc.Covers(self.needs[b].Stays, self.needs[d].Stays) {
+                        out[d] = b;
                     }
                 },
                 _ => {}
             }
         }
         return out;
+    }
+    // Cuántas idas a la memoria ahorra un reparto, más o menos. `apart`: los que no tienen registro porque no les hace falta.
+    fn Saves(self: view, code: view List<Inst>, live: view List<Bool>, often: view List<I64>, given: view alloc.Given, kinds: view List<I64>, apart: view List<I64>) -> I64 {
+        var inside: List<Bool> = core.FillList(false, kinds.Len());
+        for l in 0..<kinds.Len() {
+            inside[l] = given.First[l] >= 0;
+        }
+        for l in apart {
+            inside[l] = true;
+        }
+        var sum = 0;
+        var places: List<Use> = [];
+        for i in 0..<code.Len() {
+            if not live[i] {
+                continue;
+            }
+            code[i].Every(edit places);
+            for u in places {
+                let l = u.At.Base;
+                if kinds[l] > 0 and (inside[l] or InSpot(given.Spots, l, i * 2)) {
+                    // Llegar a un elemento comprobándolo lee los dos.
+                    sum += if kinds[l] == 3 and (not u.At.Proj.IsEmpty() or IsRaw(code[i])) and not alloc.Leaps(code[i], u.At) then often[i] * 2 else often[i];
+                }
+            }
+            let d = code[i].Dst();
+            if d >= 0 and kinds[d] > 0 and (inside[d] or InSpot(given.Spots, d, i * 2)) {
+                sum += often[i];
+            }
+        }
+        for l in 0..<self.needs.Len() {
+            // Uno de los que una llamada no respeta se guarda y se lee alrededor de cada una.
+            if l < given.First.Len() and given.First[l] >= 0 and not Having(false, kept).Contains(given.First[l]) {
+                sum -= self.needs[l].Cost;
+            }
+        }
+        for x in given.Spots {
+            sum -= often[if x.From < 2 then 0 else x.From / 2 - 1];
+        }
+        return sum;
     }
     // Los que se leen de un elemento solo para que la instrucción de detrás los compare con un número o con otro que ya está en un registro. Con ese reparto, la
     // dirección está a mano, así que se comparan con la memoria (`Waits`).
@@ -5267,6 +5325,27 @@ pub fn Kinds(p: view Program, code: view List<Inst>, locals: view List<Local>, l
 
 // De quién le conviene a cada local el mismo registro: del que se copia, o del primer dato de la cuenta que lo hace.
 // Restar y dividir con decimales dejan el resultado donde estaba el primero: si el segundo está ahí, hay que dar un rodeo.
+fn IsRaw(x: view Inst) -> Bool {
+    return match x {
+        Inst.Raw(_, _, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+// ¿Tiene ahí registro solo por un rato?
+fn InSpot(spots: view List<alloc.Spot>, l: view I64, at: view I64) -> Bool {
+    for x in spots {
+        if x.Local == l and x.From <= at and at <= x.To {
+            return true;
+        }
+    }
+    return false;
+}
+
 // ¿Se ha quedado sin registro alguno de los que se usan muchas veces?
 fn Short(given: view alloc.Given, kinds: view List<I64>, weight: view List<I64>, needs: view List<alloc.Need>) -> Bool {
     for l in 0..<kinds.Len() {

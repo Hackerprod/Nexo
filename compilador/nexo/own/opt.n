@@ -436,6 +436,8 @@ struct Work {
     // Los que algún camino lee sin haberlos escrito, como lo que lleva un enum que aún está vacío: empezar a cero les cuenta como otra vez que se escriben.
     blank: List<Bool>;
     live: List<Bool>;
+    // Los saltos a los que se llega.
+    jumps: List<I64>;
     targets: List<I64>;
     blocks: List<Block>;
     of: List<I64>;
@@ -505,7 +507,7 @@ fn Indexed(x: view Inst) -> Bool {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), [], [], []);
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), [], [], []);
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -633,6 +635,7 @@ extend Work {
         let n = self.locals.Len();
         self.live = flow.Live(self.code);
         self.targets = flow.Targets(self.code, self.live);
+        self.jumps = [];
         self.gone = [];
         self.plain = [];
         self.reads = core.FillList(0, n);
@@ -650,6 +653,9 @@ extend Work {
                 continue;
             }
             let x = self.code[i];
+            if Jumps(x) {
+                edit self.jumps.Push(i);
+            }
             let looks = Looks(x);
             x.Every(edit uses);
             let cuts = match x {
@@ -1129,7 +1135,7 @@ extend Work {
             if self.gone[i] or not self.live[i] {
                 continue;
             }
-            for l in hot.Named(self.code[i], n) {
+            for l in hot.Named(self.code[i]) {
                 named[l] += Mentions(self.code[i], l);
             }
             match self.code[i] {
@@ -1192,7 +1198,7 @@ extend Work {
         if not paths.Twice(x) {
             return false;
         }
-        for l in hot.Named(x, self.locals.Len()) {
+        for l in hot.Named(x) {
             if not self.plain[l] {
                 return false;
             }
@@ -1238,18 +1244,36 @@ extend Work {
             edit asks.Push(move ask);
             edit keeps.Push(move keep);
         }
-        var more = true;
-        while more {
-            more = false;
-            for k in 0..<self.blocks.Len() {
-                let b = self.blocks.Len() - 1 - k;
-                var now = self.After(b);
-                for w in 0..<words {
-                    now[w] = now[w].BitAnd(keeps[b][w]).BitOr(asks[b][w]);
-                }
-                if now != self.blocks[b].needs {
-                    self.blocks[b].needs = move now;
-                    more = true;
+        // A qué bloques se va desde cada uno: dos como mucho.
+        var next: List<I64> = [];
+        for b in self.blocks {
+            let all = hot.Nexts(self.code[b.to], b.to);
+            for k in 0..<2 {
+                edit next.Push(if k < all.Len() and all[k] < n then self.of[all[k]] else -1);
+            }
+        }
+        // Cada palabra por su cuenta: casi todos los locales empiezan y acaban en el mismo bloque, y por los suyos no hay que preguntar en los demás.
+        let count = self.blocks.Len();
+        for w in 0..<words {
+            var more = false;
+            for b in 0..<count {
+                self.blocks[b].needs[w] = asks[b][w];
+                more = more or asks[b][w] != 0;
+            }
+            while more {
+                more = false;
+                var b = count - 1;
+                while b >= 0 {
+                    let one = next[b * 2];
+                    let two = next[b * 2 + 1];
+                    let was = self.blocks[b].needs[w];
+                    let some = (if one >= 0 then self.blocks[one].needs[w] else 0).BitOr(if two >= 0 then self.blocks[two].needs[w] else 0);
+                    let now = some.BitAnd(keeps[b][w]).BitOr(was);
+                    if now != was {
+                        self.blocks[b].needs[w] = now;
+                        more = true;
+                    }
+                    b -= 1;
                 }
             }
         }
@@ -2672,9 +2696,18 @@ extend Work {
         for l in 0..<self.locals.Len() {
             edit out.Push(l);
         }
+        // Las que dicen a quién señala uno; las demás, para esto, no cuentan.
+        var points: List<I64> = [];
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if d >= 0 and (Shows(self.code[i]) or self.locals[d].IsRef) {
+                edit points.Push(i);
+            }
+        }
         for _ in 0..<4 {
             let was = out;
-            for x in self.code {
+            for i in points {
+                let x = self.code[i];
                 match x {
                     Inst.Ref(d, q) or Inst.Peek(d, q) or Inst.Slice(d, q, _, _) => {
                         out[d] = if out[d] == d or out[d] == out[q.Base] then out[q.Base] else -1;
@@ -2699,27 +2732,40 @@ extend Work {
                 break;
             }
         }
+        // Casi todas dicen siempre lo mismo: se miran una vez, y las demás, en cada vuelta.
+        var start = core.FillList(true, self.locals.Len());
+        points = [];
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if d < 0 {
+                continue;
+            }
+            match self.code[i] {
+                Inst.Slice(_, _, _, _) or Inst.Peek(_, _) => {},
+                Inst.Ref(_, _) or Inst.Store(_, Opnd.Local(_)) => {
+                    edit points.Push(i);
+                },
+                // Con esto se escribe en lo que señala, no se cambia a qué.
+                Inst.Store(_, _) => {
+                    start[d] = start[d] and self.locals[d].IsRef;
+                },
+                _ => {
+                    start[d] = false;
+                }
+            }
+        }
         var inner = core.FillList(false, self.locals.Len());
         for _ in 0..<3 {
-            var next = core.FillList(true, self.locals.Len());
-            for x in self.code {
+            var next = start;
+            for i in points {
+                let x = self.code[i];
                 let d = x.Dst();
-                if d < 0 {
-                    continue;
-                }
                 let deep = match x {
-                    Inst.Slice(_, _, _, _) or Inst.Peek(_, _) => {
-                        value: true;
-                    },
                     Inst.Ref(_, q) => {
                         value: inner[q.Base] or not Fields(q);
                     },
-                    Inst.Store(q, Opnd.Local(s)) => {
+                    Inst.Store(_, Opnd.Local(s)) => {
                         value: not self.locals[d].IsRef and inner[s];
-                    },
-                    // Con esto se escribe en lo que señala, no se cambia a qué.
-                    Inst.Store(_, _) => {
-                        value: self.locals[d].IsRef;
                     },
                     _ => {
                         value: false;
@@ -3927,10 +3973,7 @@ struct Extra {
 extend Work {
     fn Loops(self: view) -> List<Loop> {
         var out: List<Loop> = [];
-        for i in 0..<self.code.Len() {
-            if not self.live[i] {
-                continue;
-            }
+        for i in self.jumps {
             for t in hot.Nexts(self.code[i], i) {
                 if t > i {
                     continue;
@@ -3954,14 +3997,23 @@ extend Work {
         return out;
     }
     fn Clean(self: view, l: view Loop) -> Bool {
-        for i in 0..<self.code.Len() {
-            if not self.live[i] or i >= l.head and i <= l.end {
+        // Solo se entra saltando: lo de antes sigue por el principio, y lo de después no vuelve sin saltar.
+        for i in self.jumps {
+            if i >= l.head and i <= l.end {
                 continue;
             }
-            for t in hot.Nexts(self.code[i], i) {
-                if t > l.head and t <= l.end {
-                    return false;
-                }
+            match self.code[i] {
+                Inst.Jump(t) => {
+                    if t > l.head and t <= l.end {
+                        return false;
+                    }
+                },
+                Inst.Br(_, a, b) => {
+                    if a > l.head and a <= l.end or b > l.head and b <= l.end {
+                        return false;
+                    }
+                },
+                _ => {}
             }
         }
         return true;
@@ -3972,8 +4024,10 @@ extend Work {
         for round in 0..<12 {
             edit self.Look(p);
             var did = false;
-            for l in self.Loops() {
-                if self.Clean(l) and edit self.Lift(p, l, spots) {
+            let loops = self.Loops();
+            let roots = self.Roots();
+            for l in loops {
+                if self.Clean(l) and edit self.Lift(p, l, roots, spots) {
                     did = true;
                     break;
                 }
@@ -3983,11 +4037,10 @@ extend Work {
             }
         }
     }
-    fn Lift(self: edit, p: view Program, l: view Loop, spots: view Bool) -> Bool {
+    fn Lift(self: edit, p: view Program, l: view Loop, roots: view List<I64>, spots: view Bool) -> Bool {
         let n = self.locals.Len();
         // Quién cambia dentro, y qué partes de la memoria.
         var set = core.FillList(false, n);
-        let roots = self.Roots();
         var hit = core.FillList(false, n);
         var all = false;
         for i in l.head..=l.end {
@@ -8034,6 +8087,7 @@ extend Work {
     }
     fn TurnOne(self: edit, p: view Program) -> Bool {
         edit self.Look(p);
+        var all: List<Extra> = [];
         for l in self.Loops() {
             match self.code[l.end] {
                 Inst.Jump(_) => {},
@@ -8069,10 +8123,16 @@ extend Work {
             }
             let end = edit splice.Inst(self.code[k]);
             self.code[l.end] = end;
-            edit self.Insert([Extra(l.end, move code)], -1);
-            return true;
+            edit all.Push(Extra(l.end, move code));
         }
-        return false;
+        if all.IsEmpty() {
+            return false;
+        }
+        edit all.SortBy(fn(x: view Extra) -> I64 {
+            return x.at;
+        });
+        edit self.Insert(all, -1);
+        return true;
     }
 
     // Lo que se pregunta al empezar cada vuelta y siempre contesta lo mismo, preguntado una vez antes de la primera.
@@ -8871,6 +8931,28 @@ fn Emptying(code: view List<Inst>, at: view I64) -> Option<Empty> {
         _ => {}
     }
     return None;
+}
+
+fn Jumps(x: view Inst) -> Bool {
+    return match x {
+        Inst.Jump(_) or Inst.Br(_, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Shows(x: view Inst) -> Bool {
+    return match x {
+        Inst.Ref(_, _) or Inst.Peek(_, _) or Inst.Slice(_, _, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
 }
 
 fn Moves(x: view Inst) -> Bool {

@@ -370,7 +370,7 @@ pub fn Ready(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>
         if first >= 0 {
             return false;
         }
-        for l in package.hot.Named(code[i], n) {
+        for l in package.hot.Named(code[i]) {
             hot[l] = true;
         }
     }
@@ -394,7 +394,7 @@ pub fn Ready(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool>
         if saves {
             continue;
         }
-        for l in package.hot.Named(x, n) {
+        for l in package.hot.Named(x) {
             if hot[l] and kinds[l] > 0 {
                 return false;
             }
@@ -422,7 +422,7 @@ pub fn Inside(code: view List<Inst>, live: view List<Bool>, cold: view List<Bool
         if not live[i] {
             continue;
         }
-        for l in hot.Named(code[i], count) {
+        for l in hot.Named(code[i]) {
             if cold[i] {
                 inside[l] = true;
             } else {
@@ -463,7 +463,7 @@ pub fn Chill(code: view List<Inst>, locs: view List<Loc>, locals: view List<Loca
         if not live[i] {
             continue;
         }
-        for l in hot.Named(code[i], n) {
+        for l in hot.Named(code[i]) {
             if cold[i] {
                 inside[l] = true;
             } else {

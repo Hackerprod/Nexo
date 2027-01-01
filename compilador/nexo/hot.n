@@ -728,6 +728,8 @@ pub struct Renumber {
     pub Foreign: List<I64>;
     bits: Bool;
     ordered: Bool;
+    // Solo se quiere saber cuáles salen.
+    few: Bool;
     locals: List<I64>;
     order: List<I64>;
     // Lo que va en lugar de un local: otro lugar, donde se le nombra, o un valor, donde se lee. Vacías, nada.
@@ -744,22 +746,23 @@ pub struct Share {
 }
 
 fn NewRenumber(types: view List<I64>, funcs: view List<I64>, bits: view Bool) -> Renumber {
-    return Renumber(types, funcs, [], bits, false, [], [], [], [], []);
+    return Renumber(types, funcs, [], bits, false, false, [], [], [], [], []);
 }
 
 // Con otros números para los tipos, las funciones y los locales.
 pub fn NewShift(types: view List<I64>, funcs: view List<I64>, locals: view List<I64>) -> Renumber with no_io {
-    return Renumber(types, funcs, [], false, true, locals, [], [], [], []);
+    return Renumber(types, funcs, [], false, true, false, locals, [], [], [], []);
 }
 
 // Para copiar el código de una función dentro de otra.
 pub fn NewSplice(locals: view List<I64>, spots: view List<Option<Place>>, values: view List<Option<Opnd>>) -> Renumber with no_io {
-    return Renumber([], [], [], false, true, locals, [], spots, values, []);
+    return Renumber([], [], [], false, true, false, locals, [], spots, values, []);
 }
 
 // Los locales de una instrucción, el que recibe el resultado el primero si lo hay.
-pub fn Named(x: view Inst, count: view I64) -> List<I64> with no_io {
-    var r = NewShift([], [], Minus(count));
+pub fn Named(x: view Inst) -> List<I64> with no_io {
+    var r = NewShift([], [], []);
+    r.few = true;
     Drop(edit r.Inst(x));
     return r.order;
 }
@@ -780,8 +783,37 @@ extend Renumber {
     pub fn Reads(self: edit, l: view I64, v: view Option<Opnd>) with no_io {
         self.values[l] = v;
     }
+    // Casi siempre son pocos: se buscan entre los que ya han salido, sin una lista con sitio para todos los de la función.
+    fn Name(self: edit, l: view I64) {
+        if self.order.Len() < 24 {
+            if not self.order.Contains(l) {
+                edit self.order.Push(l);
+            }
+            return;
+        }
+        if self.locals.IsEmpty() {
+            for k in 0..<self.order.Len() {
+                let at = self.order[k];
+                while self.locals.Len() <= at {
+                    edit self.locals.Push(-1);
+                }
+                self.locals[at] = k;
+            }
+        }
+        while self.locals.Len() <= l {
+            edit self.locals.Push(-1);
+        }
+        if self.locals[l] < 0 {
+            self.locals[l] = self.order.Len();
+            edit self.order.Push(l);
+        }
+    }
     fn L(self: edit, l: view I64) -> I64 {
         if not self.ordered {
+            return l;
+        }
+        if self.few {
+            edit self.Name(l);
             return l;
         }
         if self.locals[l] < 0 {

@@ -1,0 +1,86 @@
+// Bucles con más cosas a mano que registros: lo que se lee solo para compararlo, cuántos tiene una vista y la vista misma dan lo mismo estén donde estén.
+//x 101
+//> 365030
+//> 183
+//> 36401 0 3601
+//> 3
+//~ fallo: índice 5 fuera de rango (longitud 5) en p05_mas_datos_que_registros.n:66:12
+fn Many(a: view List<I64>, b: view List<U32>, c: view String, limits: view Slice<I64>) -> I64 {
+    var x0 = 1;
+    var x1 = 2;
+    var x2 = 3;
+    var x3 = 4;
+    var x4 = 5;
+    var x5 = 6;
+    var seen = 0;
+    for i in 0..<a.Len() {
+        if a[i] < limits[i % limits.Len()] {
+            seen += 1;
+        }
+        if I64(b[i]) > a[i] {
+            x0 += x1;
+        }
+        if b[i] == 7 {
+            x1 += x2 - i;
+        }
+        if limits[i % limits.Len()] != x3 {
+            x2 += 1;
+        }
+        if c.ByteAt(i % c.ByteLen()) == 97 {
+            x3 += x4;
+        }
+        x4 = (x4 * 31 + x5) % 1009;
+        x5 = (x5 + x0) % 997;
+        for k in 0..<limits.Len() {
+            if limits[k] == a[i] {
+                seen += k * x5;
+            }
+            if k + 1 < limits.Len() and limits[k + 1] >= x4 {
+                x2 += x5 % 3;
+            }
+        }
+    }
+    return x0 + x1 * 3 + x2 * 5 + x3 * 7 + x4 * 11 + x5 * 13 + seen * 17;
+}
+
+fn Cut(xs: view List<I64>) -> I64 {
+    // La misma variable, otra vista: cuántos tiene cambia en cada vuelta.
+    var rest = xs[0..<xs.Len()];
+    var sum = 0;
+    while rest.Len() > 2 {
+        let n = rest.Len();
+        for i in 0..<n {
+            if rest[i] > n {
+                sum += rest[i] * n;
+            }
+        }
+        rest = rest[1..<rest.Len() - 1];
+    }
+    return sum * 100 + rest.Len();
+}
+
+fn Out(xs: view Slice<I64>, top: view I64) -> I64 {
+    var n = 0;
+    var last = -1;
+    for i in 0..<top {
+        if xs[i] == last {
+            n += 1;
+        }
+        last = xs[i];
+    }
+    return n;
+}
+
+fn Main() {
+    var a: List<I64> = [];
+    var b: List<U32> = [];
+    for i in 0..<200 {
+        edit a.Push(i * 37 % 101 - 20);
+        edit b.Push(U32(i * 13 % 29));
+    }
+    Print(Many(a, b, "banana y pan", [3, 50, -5, 17, 80][0..<5]));
+    Print(Many([], [], "a", [1][0..<1]));
+    Print("{Cut([5, 9, 1, 7, 3, 12, 8])} {Cut([])} {Cut([4, 4, 4])}");
+    Print(Out([1, 1, 2, 2, 2][0..<5], 5));
+    Print(Out([1, 1, 2, 2, 2][0..<5], 6));
+}

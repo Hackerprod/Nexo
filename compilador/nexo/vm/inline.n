@@ -178,7 +178,7 @@ extend Inliner {
                 },
                 _ => {}
             }
-            let named = hot.Named(x, f.Locals.Len());
+            let named = hot.Named(x);
             let d = x.Dst();
             for l in named {
                 if l >= f.Params {

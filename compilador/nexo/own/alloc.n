@@ -519,7 +519,7 @@ pub struct Given {
 }
 
 // ¿Es de los que llegan a un elemento sin comprobar nada?
-fn Leaps(x: view Inst, q: view Place) -> Bool {
+pub fn Leaps(x: view Inst, q: view Place) -> Bool with no_io {
     let simple = match x {
         Inst.Copy(_, _) or Inst.Store(_, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) => {
             value: true;

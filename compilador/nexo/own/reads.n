@@ -171,7 +171,7 @@ fn Touched(p: view Program, x: view Inst, locals: view List<Local>, from: view L
 
 fn Every(x: view Inst, locals: view List<Local>, from: view List<U64>) -> U64 {
     var out = U64(0);
-    for l in hot.Named(x, locals.Len()) {
+    for l in hot.Named(x) {
         out = out.BitOr(from[l]);
     }
     return out;
