@@ -270,7 +270,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Joined(p);
     edit w.Abreast(p, j.wide);
     edit w.Ends(p);
-    if edit w.Seeks(p, j.lanes, if j.arm then 16 else 0) {
+    if edit w.Seeks(p, j.lanes, 0) {
         edit w.Hoist(p, true);
     }
     edit w.Webs(p);
