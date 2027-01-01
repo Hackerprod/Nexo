@@ -116,14 +116,22 @@ pub struct Asm {
     // En arm64, la última cuenta que deja avisos que aún no ha mirado nadie, y cómo está escrita. Si llega otra antes, se escribe sin ellos.
     pub Loud: I64;
     pub LoudWord: I64;
+    // En arm64, lo último escrito, si lee o escribe un registro entero en un sitio fijo desde otro: dónde está, qué hace y con cuál, y a cuánto del otro. Si
+    // lo siguiente es el sitio de al lado, van los dos en una.
+    pub Lone: I64;
+    pub LoneKind: I64;
+    pub LoneReg: I64;
+    pub LoneDisp: I64;
 }
 
-// `In` = `Base` + `Index` desplazado.
+// `In` = `Base` + `Index` desplazado. Con `Symbol`, a `Disp` de ese símbolo.
 pub struct Reckoned {
     pub In: I64;
     pub Base: I64;
     pub Index: I64;
     pub Shift: I64;
+    pub Symbol: I64;
+    pub Disp: I64;
 }
 
 pub struct Number {
@@ -132,7 +140,7 @@ pub struct Number {
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0, -1, 0, 0, 0);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -226,6 +234,7 @@ extend Asm {
         self.Zeroed = -1;
         self.Flagged = -1;
         self.Loud = -1;
+        self.Lone = -1;
         edit self.Spots.Clear();
     }
     // En arm64, el otro registro del marco, `low` por debajo de rbp. Quien lo pide lo ha guardado.
@@ -669,6 +678,24 @@ extend Asm {
         let far = self.Code.Len() + 2 - to;
         return if to >= 0 and far <= 128 then 256 - far else 0;
     }
+    // A un sitio muy cerca, si el primer bit de un número de 64 está puesto, o si no lo está.
+    pub fn JumpSign(self: edit, r: view I64, on: view Bool, label: view I64) with no_io {
+        if self.Arm {
+            arm.JumpSign(edit self, r, on, label);
+            return;
+        }
+        edit self.Test(8, r, r);
+        edit self.JumpIf(if on then Less else NotLess, label);
+    }
+    // Los siete bits de debajo del primero, como número.
+    pub fn Top(self: edit, r: view I64) with no_io {
+        if self.Arm {
+            arm.Top(edit self, r);
+            return;
+        }
+        edit self.Shift(5, 8, r, 56);
+        edit self.AluK(And, 4, Rm.Reg(r), 127);
+    }
     pub fn JumpIf(self: edit, how: view I64, label: view I64) with no_io {
         if self.Arm {
             arm.JumpIf(edit self, how, label);
@@ -736,9 +763,9 @@ extend Asm {
         edit self.D(0);
     }
     // Quien llama ha puesto en rdi dónde quiere el resultado, y lo demás detrás. C en arm64 lo espera en un registro aparte.
-    pub fn Hidden(self: edit) with no_io {
+    pub fn Hidden(self: edit, n: view I64) with no_io {
         if self.Arm {
-            arm.Hidden(edit self);
+            arm.Hidden(edit self, if n > 7 then 7 else n);
         }
     }
     pub fn Push(self: edit, r: view I64) with no_io {
@@ -882,6 +909,10 @@ extend Asm {
         }
         edit self.Do(0, 3856, 4, 0, Rm.At(from));
         edit self.Do(0, 3857, 4, 0, Rm.At(to));
+    }
+    // En arm64, lo mismo con dos registros, para lo que se ha escrito o se va a leer de ocho en ocho.
+    pub fn Two(self: edit, to: view Mem, from: view Mem) with no_io {
+        arm.Two(edit self, to, from);
     }
     // A cero, sin tocar los avisos de la última comparación.
     pub fn Set0(self: edit, r: view I64) with no_io {

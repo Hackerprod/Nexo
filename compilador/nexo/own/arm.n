@@ -232,7 +232,7 @@ fn Kept(a: edit Asm) {
 fn Made(a: edit Asm, base: view I64, index: view I64, shift: view I64) -> I64 {
     for k in 0..<a.Spots.Len() {
         let s = a.Spots[k];
-        if s.Base == base and s.Index == index and s.Shift == shift {
+        if s.Symbol < 0 and s.Base == base and s.Index == index and s.Shift == shift {
             // La última que se ha usado, detrás.
             Drop(edit a.Spots.RemoveAt(k));
             edit a.Spots.Push(s);
@@ -249,18 +249,41 @@ fn Reached(a: edit Asm, base: view I64, index: view I64, shift: view I64) -> I64
     if had >= 0 {
         return had;
     }
-    // El que no se usa, o el que hace más que no se usa.
-    var to = near;
-    if a.Spots.Len() == 1 and a.Spots[0].In == near {
-        to = second;
-    } else if a.Spots.Len() == 2 {
-        to = a.Spots[0].In;
-        Drop(edit a.Spots.RemoveAt(0));
-    }
+    let to = Room(edit a);
     W(edit a, 2334154752 + index * 65536 + shift * 1024 + base * 32 + to);
     a.Seen = a.Code.Len();
-    edit a.Spots.Push(asm.Reckoned(to, base, index, shift));
+    edit a.Spots.Push(asm.Reckoned(to, base, index, shift, -1, 0));
     return to;
+}
+
+// El registro de los dos de eso que no se usa, o el que hace más que no se usa.
+fn Room(a: edit Asm) -> I64 {
+    if a.Spots.Len() == 2 {
+        let to = a.Spots[0].In;
+        Drop(edit a.Spots.RemoveAt(0));
+        return to;
+    }
+    return if a.Spots.Len() == 1 and a.Spots[0].In == near then second else near;
+}
+
+// ¿Cabe esa distancia en la instrucción que lee o escribe `size` bytes?
+fn Reaches(disp: view I64, size: view I64) -> Bool {
+    return disp >= -256 and disp < 256 or disp >= 0 and disp % size == 0 and disp / size < 4096;
+}
+
+// Un dato fijo del programa: desde la dirección de otro que ya se ha hecho y está cerca, si la hay.
+fn Known(a: edit Asm, m: view Mem, size: view I64) -> Spot {
+    Kept(edit a);
+    for s in a.Spots {
+        if s.Symbol == m.Symbol and Reaches(m.Disp - s.Disp, size) {
+            return Spot(s.In, m.Disp - s.Disp, -1, 0);
+        }
+    }
+    let to = Room(edit a);
+    Symbol(edit a, to, m);
+    a.Seen = a.Code.Len();
+    edit a.Spots.Push(asm.Reckoned(to, to, to, 0, m.Symbol, m.Disp));
+    return Spot(to, 0, -1, 0);
 }
 
 struct Spot {
@@ -320,6 +343,9 @@ fn Symbol(a: edit Asm, to: view I64, m: view Mem) {
 // Un lugar para una instrucción que lee o escribe `size` bytes.
 fn Find(a: edit Asm, m: view Mem, size: view I64) -> Spot {
     if m.Symbol >= 0 {
+        if m.Base >= 0 and m.Index < 0 {
+            return Known(edit a, m, size);
+        }
         Symbol(edit a, near, m);
         return Spot(near, 0, -1, 0);
     }
@@ -342,7 +368,7 @@ fn Find(a: edit Asm, m: view Mem, size: view I64) -> Spot {
         }
         base = Reached(edit a, base, R(m.Index), shift);
     }
-    if m.Disp >= -256 and m.Disp < 256 or m.Disp >= 0 and m.Disp % size == 0 and m.Disp / size < 4096 {
+    if Reaches(m.Disp, size) {
         return Spot(base, m.Disp, -1, 0);
     }
     Step(edit a, near, base, m.Disp);
@@ -352,6 +378,25 @@ fn Find(a: edit Asm, m: view Mem, size: view I64) -> Spot {
 // `op`: 0 escribe, 1 lee sin signo, 2 lee con signo. Los de decimales van con `floats`, y `size` puede ser 16.
 fn Access(a: edit Asm, op: view I64, size: view I64, floats: view Bool, reg: view I64, m: view Mem) {
     let s = Find(edit a, m, size);
+    if s.index < 0 and (size == 16 or size == 8 or size == 4 and op < 2) {
+        let same = ((op * 32 + size) * 2 + (if floats then 1 else 0)) * 32 + s.base;
+        let low = (if s.disp < a.LoneDisp then s.disp else a.LoneDisp);
+        if a.Lone == a.Code.Len() - 4 and a.Lone >= 0 and a.LoneKind == same and low + size == (if s.disp < a.LoneDisp then a.LoneDisp else s.disp) and low % size == 0 and low / size >= -64 and low / size < 64 and (op == 0 or a.LoneReg != reg and (floats or a.LoneReg != s.base)) {
+            let first = if low == s.disp then reg else a.LoneReg;
+            let after = if low == s.disp then a.LoneReg else reg;
+            let form = (if size == 16 then 2 else if size == 8 and not floats then 2 else if size == 8 then 1 else 0) * 1073741824 + (if floats then 67108864 else 0) + (if op > 0 then 4194304 else 0);
+            let at = a.Lone;
+            Patch(edit a, at, 687865856 + form + (if low < 0 then low / size + 128 else low / size) * 32768 + after * 1024 + s.base * 32 + first);
+            // Lo que cambia la primera de las dos ya se había mirado; lo de esta, no.
+            a.Seen = if a.Seen < at then a.Seen else at;
+            a.Lone = -1;
+            return;
+        }
+        a.Lone = a.Code.Len();
+        a.LoneKind = same;
+        a.LoneReg = reg;
+        a.LoneDisp = s.disp;
+    }
     let kind = (if size == 16 then 0 else Log(size)) * 1073741824 + (if floats then 67108864 else 0) + (if size == 16 then op + 2 else op) * 4194304 + s.base * 32 + reg;
     if s.index >= 0 {
         W(edit a, 941647872 + (if s.shift > 0 then 4096 else 0) + s.index * 65536 + kind);
@@ -958,6 +1003,17 @@ pub fn JumpTo(a: edit Asm, reg: view I64) with no_io {
 }
 
 // Pone en un salto cuánto hay hasta su etiqueta, en bytes.
+// A un sitio de aquí mismo si el primer bit está puesto, o si no lo está. No deja avisos.
+pub fn JumpSign(a: edit Asm, r: view I64, on: view Bool, label: view I64) with no_io {
+    edit a.Jumps(label);
+    W(edit a, (if on then 3086483456 else 3069706240) + R(r));
+}
+
+// Los siete bits de debajo del primero.
+pub fn Top(a: edit Asm, r: view I64) with no_io {
+    W(edit a, 3544186880 + 56 * 65536 + 62 * 1024 + R(r) * 32 + R(r));
+}
+
 pub fn Land(a: edit Asm, at: view I64, n: view I64) with no_io {
     let word = Word(a, at);
     if word == 0 {
@@ -967,6 +1023,14 @@ pub fn Land(a: edit Asm, at: view I64, n: view I64) with no_io {
     }
     if word / 67108864 == 5 {
         Patch(edit a, at, word + (n / 4).WrappingU32().BitAnd(67108863).WrappingI64());
+        return;
+    }
+    if word / 33554432 % 64 == 27 {
+        // El que mira un bit: llega menos lejos.
+        if n < -32768 or n >= 32768 {
+            Fail("un salto no llega");
+        }
+        Patch(edit a, at, word + (n / 4).WrappingU32().BitAnd(16383).WrappingI64() * 32);
         return;
     }
     if n < -1048576 or n >= 1048576 {
@@ -1014,9 +1078,9 @@ pub fn JumpAt(a: edit Asm, m: view Mem) with no_io {
     W(edit a, 3592355840 + value * 32);
 }
 
-pub fn Hidden(a: edit Asm) with no_io {
+pub fn Hidden(a: edit Asm, n: view I64) with no_io {
     Copy(edit a, 8, 0);
-    for i in 0..<7 {
+    for i in 0..<n {
         Copy(edit a, i, i + 1);
     }
 }
@@ -1116,6 +1180,18 @@ pub fn Blank(a: edit Asm) with no_io {
 
 pub fn Blanked(a: edit Asm, m: view Mem) with no_io {
     Access(edit a, 0, 16, true, 30, m);
+}
+
+fn Past(m: view Mem, n: view I64) -> Mem {
+    return Mem(m.Base, m.Index, m.Scale, m.Disp + n, m.Symbol);
+}
+
+// Dieciséis bytes que se escribieron, o se van a leer, de ocho en ocho.
+pub fn Two(a: edit Asm, to: view Mem, from: view Mem) with no_io {
+    Access(edit a, 1, 8, false, value, from);
+    Access(edit a, 1, 8, false, other, Past(from, 8));
+    Access(edit a, 0, 8, false, value, to);
+    Access(edit a, 0, 8, false, other, Past(to, 8));
 }
 
 pub fn Both(a: edit Asm, to: view Mem, from: view Mem) with no_io {

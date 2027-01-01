@@ -279,6 +279,8 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     }
     edit w.Settle(p);
     edit w.Spans(p, j.wide);
+    // Los bucles de los que se han hecho dos tienen ahora dos veces la misma pregunta.
+    edit w.Verdicts(p);
     edit w.Echoes(p);
     edit w.Bury(p);
     edit w.Merge(p);
@@ -1367,7 +1369,12 @@ extend Work {
                 }
             });
         }
-        match paths.Follow(self.code, self.locs, self.live, self.targets, self.plain, picks, self.most) {
+        // De los enteros, de qué tipo son.
+        var whole: List<I64> = [];
+        for l in 0..<self.locals.Len() {
+            edit whole.Push(if self.plain[l] and (KindOf(p, self.locals[l].Type)).IsSome() then self.locals[l].Type else -1);
+        }
+        match paths.Follow(self.code, self.locs, self.live, self.targets, self.plain, whole, picks, self.most) {
             Some(r) => {
                 self.code = r.Code;
                 self.locs = r.Locs;
@@ -3191,13 +3198,18 @@ struct Learnt {
     no: U64;
 }
 
-fn FactOf(facts: edit List<Below>, x: view Below) -> U64 {
+// De los que van de `from` en adelante, 64; los demás se dejan para otra vez.
+fn FactOf(facts: edit List<Below>, x: view Below, from: view I64, rest: edit List<Below>) -> U64 {
     for k in 0..<facts.Len() {
         if facts[k] == x {
             return U64(1).ShiftLeft(k);
         }
     }
-    if facts.Len() == 64 {
+    if rest.Contains(x) {
+        return 0;
+    }
+    if rest.Len() < from or facts.Len() == 64 {
+        edit rest.Push(x);
         return 0;
     }
     edit facts.Push(x);
@@ -5666,7 +5678,47 @@ extend Work {
                 self.makers[d] = i;
             }
         }
+        // Solo importan los que se usan de índice.
+        var index = core.FillList(false, n);
+        for x in self.code {
+            match x {
+                Inst.Raw(_, RawOp.Letter, _, args) => {
+                    let l = LocalOf(args[1]);
+                    if l >= 0 {
+                        index[l] = true;
+                    }
+                },
+                _ => {
+                    let q = PlaceIn(x);
+                    if not q.Proj.IsEmpty() {
+                        match q.Proj[0] {
+                            Proj.Index(Opnd.Local(l)) => {
+                                index[l] = true;
+                            },
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        var letters: List<Extra> = [];
+        var kind = 0;
+        var from = 0;
+        while from >= 0 and from < 1024 {
+            from = edit self.BoundsFrom(p, same, fair, from, index, edit letters, edit kind);
+        }
+        if not letters.IsEmpty() {
+            for _ in letters {
+                edit self.locals.Push(Local(kind, false, None));
+            }
+            edit self.Insert(move letters, -1);
+        }
+    }
+    // Lo mismo con 64 cosas que se pueden saber, desde la `from`. Por dónde seguir, o -1 si no hay más.
+    fn BoundsFrom(self: edit, p: view Program, same: view List<Equal>, fair: view List<Bool>, from: view I64, index: view List<Bool>, letters: edit List<Extra>, kind: edit I64) -> I64 {
+        let n = self.locals.Len();
         var facts: List<Below> = [];
+        var rest: List<Below> = [];
         // De cada bloque, lo que se aprende al salir por un lado y por el otro.
         var gains: List<Learnt> = [];
         for b in self.blocks {
@@ -5686,12 +5738,12 @@ extend Work {
                                 let high = if less then y else x;
                                 match low {
                                     Opnd.Local(l) => {
-                                        var still = (less or more) and self.plain[l] and p.Types[t] == TyDef.Int(ir.IntKind.I64);
+                                        var still = (less or more) and self.plain[l] and index[l] and p.Types[t] == TyDef.Int(ir.IntKind.I64);
                                         for k in i..<b.to {
                                             still = still and self.code[k].Dst() != l;
                                         }
                                         if still {
-                                            let bit = FactOf(edit facts, Below(l, self.Whose(p, high)));
+                                            let bit = FactOf(edit facts, Below(l, self.Whose(p, high)), from, edit rest);
                                             if op == Bin.Lt or op == Bin.Gt {
                                                 one.yes = bit;
                                             } else {
@@ -5713,11 +5765,11 @@ extend Work {
         // Lo que se sabe después de hacer la propia cuenta.
         var given: List<U64> = [];
         for i in 0..<self.code.Len() {
-            let of = if self.live[i] then self.MaskAt(p, i) else -1;
-            edit given.Push(if of >= 0 then FactOf(edit facts, Below(self.code[i].Dst(), Bound.Local(of))) else 0);
+            let of = if self.live[i] and self.code[i].Dst() >= 0 and index[self.code[i].Dst()] then self.MaskAt(p, i) else -1;
+            edit given.Push(if of >= 0 then FactOf(edit facts, Below(self.code[i].Dst(), Bound.Local(of)), from, edit rest) else 0);
         }
         if facts.IsEmpty() {
-            return;
+            return -1;
         }
         // Lo que se pierde al cambiar cada local.
         var lost: List<U64> = core.FillList(0, n);
@@ -5771,8 +5823,6 @@ extend Work {
                 }
             }
         }
-        var letters: List<Extra> = [];
-        var kind = 0;
         var signs: List<I64> = core.FillList(-1, n);
         for i in 0..<self.code.Len() {
             if here[i] == 0 or not self.live[i] {
@@ -5864,12 +5914,7 @@ extend Work {
                 };
             }
         }
-        if not letters.IsEmpty() {
-            for _ in letters {
-                edit self.locals.Push(Local(kind, false, None));
-            }
-            edit self.Insert(move letters, -1);
-        }
+        return if rest.Len() > from then from + 64 else -1;
     }
     // Qué es lo que hay a la derecha de «menor que»: lo que mide una vista, que nunca cambia, u otro local.
     fn Whose(self: view, p: view Program, o: view Opnd) -> Bound {
@@ -6103,8 +6148,8 @@ extend Work {
     // Una vista que es otra, y ninguna de las dos cambia: basta una.
     fn Twins(self: edit, p: view Program) {
         edit self.Look(p);
-        var busy = core.FillList(false, self.locals.Len());
-        var splice = Same(self.locals.Len());
+        // De cada vista, la que es: puede serlo de varias.
+        var roots = core.FillList(-1, self.locals.Len());
         var any = false;
         for i in 0..<self.code.Len() {
             if self.gone[i] {
@@ -6112,13 +6157,11 @@ extend Work {
             }
             match CopyAt(self.code[i]) {
                 Some(c) => {
-                    if c.to == c.from or c.to < self.params or busy[c.to] or busy[c.from] or not self.held[c.to] or not self.held[c.from] or self.locals[c.to].Type != self.locals[c.from].Type or not IsView(p, self.locals[c.to].Type) {
+                    if c.to == c.from or c.to < self.params or not self.held[c.to] or not self.held[c.from] or self.locals[c.to].Type != self.locals[c.from].Type or not IsView(p, self.locals[c.to].Type) {
                         continue;
                     }
                     if self.writes[c.to] == 1 and self.writes[c.from] == (if c.from < self.params then 0 else 1) {
-                        busy[c.to] = true;
-                        busy[c.from] = true;
-                        edit splice.Rename(c.to, c.from);
+                        roots[c.to] = c.from;
                         self.gone[i] = true;
                         any = true;
                     }
@@ -6127,10 +6170,56 @@ extend Work {
             }
         }
         if any {
+            var splice = Same(self.locals.Len());
+            for l in 0..<roots.Len() {
+                // Cada una se escribe una sola vez, así que no dan la vuelta.
+                var r = l;
+                while roots[r] >= 0 {
+                    r = roots[r];
+                }
+                if r != l {
+                    edit splice.Rename(l, r);
+                }
+            }
             for i in 0..<self.code.Len() {
                 self.code[i] = edit splice.Inst(self.code[i]);
             }
             Drop(edit self.Compact());
+            edit self.Look(p);
+        }
+        // Un trozo que se hace una vez mide lo que se dijo al hacerlo.
+        var sizes: List<Option<Opnd>> = core.FillList(None, self.locals.Len());
+        for i in 0..<self.code.Len() {
+            match self.code[i] {
+                Inst.Slice(d, _, _, n) => {
+                    if d >= self.params and self.writes[d] == 1 and self.held[d] and IsView(p, self.locals[d].Type) {
+                        let l = LocalOf(n);
+                        if l < 0 or self.plain[l] and self.writes[l] == (if l < self.params then 0 else 1) {
+                            sizes[d] = Some(n);
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        for i in 0..<self.code.Len() {
+            let base = match self.code[i] {
+                Inst.Len(_, q) => {
+                    value: if q.Proj.IsEmpty() then q.Base else -1;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+            if base < 0 {
+                continue;
+            }
+            match sizes[base] {
+                Some(n) => {
+                    self.code[i] = Inst.Store(Place(self.code[i].Dst(), []), n);
+                },
+                None => {}
+            }
         }
     }
     // Lo que ya no lee nadie.

@@ -496,6 +496,9 @@ extend Walk {
                     }
                 };
             },
+            Inst.Raw(_, RawOp.Letter, _, args) => {
+                value: self.Of(args[1], IntKind.I64).low >= 0;
+            },
             _ => {
                 value: false;
             }

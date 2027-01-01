@@ -1,6 +1,6 @@
 // Un valor grande que pasa de un local a otro no se copia si el primero ya no hace falta: los dos son el mismo sitio.
 use package.hot;
-use package.ir.{Arg, At, Inst, Local, Opnd, Place, Program, TyDef, Use};
+use package.ir.{Arg, At, Inst, Local, Opnd, Place, Program, RawOp, TyDef, Use};
 use std.core;
 use std.math;
 
@@ -44,18 +44,52 @@ pub fn Merge(p: view Program, code: view List<Inst>, locals: view List<Local>, p
     if pairs.IsEmpty() or who.Len() > most {
         return None;
     }
-    // A los que alguien puede señalar se los deja estar.
-    var places: List<Use> = [];
-    var shown = core.FillList(false, n);
-    for i in 0..<code.Len() {
-        if live[i] and Shows(p, code[i], locals) {
-            code[i].Every(edit places);
-            for u in places {
-                shown[u.At.Base] = true;
+    let words = (who.Len() + bits - 1) / bits;
+    // A cuáles señala cada vista y cada referencia: mientras ella haga falta, hacen falta ellos.
+    var holds: List<List<U64>> = core.FillList([], n);
+    var again = true;
+    while again {
+        again = false;
+        for i in 0..<code.Len() {
+            if not live[i] {
+                continue;
+            }
+            let v = Aimed(code[i], locals, p);
+            if v.to < 0 {
+                continue;
+            }
+            var mine: List<U64> = if holds[v.to].IsEmpty() then core.FillList(0, words) else holds[v.to];
+            if number[v.from] >= 0 {
+                let k = number[v.from];
+                mine[k / bits] = mine[k / bits].BitOr(U64(1).ShiftLeft(k % bits));
+            }
+            for w in 0..<holds[v.from].Len() {
+                mine[w] = mine[w].BitOr(holds[v.from][w]);
+            }
+            if mine != holds[v.to] {
+                holds[v.to] = move mine;
+                again = true;
             }
         }
     }
-    let words = (who.Len() + bits - 1) / bits;
+    // A los que puede señalar algo más se los deja estar.
+    var places: List<Use> = [];
+    var shown = core.FillList(false, n);
+    for i in 0..<code.Len() {
+        if live[i] and (Aimed(code[i], locals, p)).to < 0 and (Shows(p, code[i], locals) or Saves(p, code[i], locals)) {
+            code[i].Every(edit places);
+            for u in places {
+                shown[u.At.Base] = true;
+                for w in 0..<holds[u.At.Base].Len() {
+                    var left = holds[u.At.Base][w];
+                    while left != 0 {
+                        shown[who[w * bits + math.TrailingZeros(left)]] = true;
+                        left = left.BitAnd(left - 1);
+                    }
+                }
+            }
+        }
+    }
     // Dónde hace falta cada uno, hacia atrás hasta que no cambie nada.
     var before: List<List<U64>> = core.FillList(core.FillList(0, words), code.Len() + 1);
     var more = true;
@@ -75,6 +109,11 @@ pub fn Merge(p: view Program, code: view List<Inst>, locals: view List<Local>, p
                     let k = number[u.At.Base];
                     if k >= 0 and not (u.Write and u.At.Proj.IsEmpty()) {
                         now[k / bits] = now[k / bits].BitOr(U64(1).ShiftLeft(k % bits));
+                    }
+                    if d != u.At.Base {
+                        for w in 0..<holds[u.At.Base].Len() {
+                            now[w] = now[w].BitOr(holds[u.At.Base][w]);
+                        }
                     }
                 }
                 if now != before[i] {
@@ -206,6 +245,55 @@ fn AfterAt(before: view List<List<U64>>, x: view Inst, i: view I64, words: view 
     return out;
 }
 
+// La vista o la referencia que se hace, y de qué local sale. Si no hace ninguna, -1.
+fn Aimed(x: view Inst, locals: view List<Local>, p: view Program) -> Pair {
+    let m = match x {
+        Inst.Peek(d, q) or Inst.Slice(d, q, _, _) or Inst.Ref(d, q) or Inst.Copy(d, q) => {
+            value: Pair(d, q.Base);
+        },
+        Inst.Store(q, Opnd.Local(v)) => {
+            value: if q.Proj.IsEmpty() then Pair(q.Base, v) else Pair(-1, -1);
+        },
+        _ => {
+            value: Pair(-1, -1);
+        }
+    };
+    if m.to < 0 {
+        return m;
+    }
+    return match p.Types[locals[m.to].Type] {
+        TyDef.Slice(_) => {
+            value: m;
+        },
+        _ => {
+            value: match x {
+                // Lo que mira `Peek` no es suyo, aunque sea una lista.
+                Inst.Peek(_, _) => {
+                    value: m;
+                },
+                _ => {
+                    value: if locals[m.to].IsRef then m else Pair(-1, -1);
+                }
+            };
+        }
+    };
+}
+
+// ¿Guarda en algún sitio, que no es un local entero, algo que puede ser una vista?
+fn Saves(p: view Program, x: view Inst, locals: view List<Local>) -> Bool {
+    return match x {
+        Inst.Store(_, Opnd.Local(v)) or Inst.Push(_, Opnd.Local(v)) => {
+            value: locals[v].IsRef or not Owns(p, locals[v].Type, 0);
+        },
+        Inst.MakeEnum(d, _, _) or Inst.MakeList(d, _) or Inst.Copy(d, _) or Inst.Take(d, _) => {
+            value: locals[d].IsRef or not Owns(p, locals[d].Type, 0);
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
 fn MoveAt(p: view Program, locals: view List<Local>, x: view Inst) -> Option<Pair> {
     return match x {
         Inst.Take(d, q) => {
@@ -242,6 +330,10 @@ fn Shows(p: view Program, x: view Inst, locals: view List<Local>) -> Bool {
         Inst.Store(_, _) or Inst.Take(_, _) or Inst.Copy(_, _) or Inst.Const(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Eq(_, _, _) or Inst.Cmp(_, _, _) or Inst.Tag(_, _) or Inst.Len(_, _) or Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) or Inst.Drop(_) or Inst.Push(_, _) or Inst.Print(_) or Inst.Format(_, _) or Inst.Concat(_, _) or Inst.Hash(_, _) or Inst.MakeEnum(_, _, _) or Inst.MakeList(_, _) or Inst.Live(_, _) => {
             value: false;
         },
+        // Solo miran, y lo que dan es un número.
+        Inst.Veil(_, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) or Inst.Raw(_, RawOp.Letter, _, _) or Inst.Raw(_, RawOp.Apart, _, _) or Inst.Extend(_, _) => {
+            value: false;
+        },
         Inst.MakeStruct(d, _) => {
             value: not Owns(p, locals[d].Type, 0);
         },
@@ -260,7 +352,16 @@ fn Shows(p: view Program, x: view Inst, locals: view List<Local>) -> Bool {
                     }
                 };
                 // Ni en lo que da ni en lo que recibe hay dónde guardar una referencia.
-                out = out or l >= 0 and not Owns(p, locals[l].Type, 0);
+                let t = if l < 0 then -1 else (match p.Types[locals[l].Type] {
+                    // Una vista que se da no es de nadie: lo que importa es lo que hay en ella.
+                    TyDef.Slice(e) => {
+                        value: e;
+                    },
+                    _ => {
+                        value: locals[l].Type;
+                    }
+                });
+                out = out or t >= 0 and not Owns(p, t, 0);
             }
             value: out;
         },

@@ -1,0 +1,85 @@
+// Textos cortos y largos que pasan de un local a otro, por caminos distintos, mientras se miran sus bytes: nadie ve el de otro ni el de antes.
+//> =
+//> a=
+//> hola
+//> <ñu>=
+//> una palabra bastante larga
+//> una palabra bastante larga
+//> abcdefghijklmnopqrstuvw
+//> abcdefghijklmnopqrstuvwx
+//> 117/117 un texto que no cabe dentro de su valor|uno117
+//> 117/117 110/110 111/32 116/49 49/101 120/55 117/116 un texto 116|uno117117
+//> truetruefalsefalsefalsetrue falsefalsetruetruefalsetrue
+//> falsetruefalsetruetruefalse falsetruefalsetruetruefalse
+//> truetruefalsefalsefalsetrue falsefalsetruetruefalsetrue
+//> truetruefalsefalsefalsetrue falsefalsetruetruefalsetrue
+//> truetruefalsefalsefalsetrue falsefalsetruetruefalsetrue
+//> truetruefalsefalsefalsetrue falsefalsetruetruefalsetrue
+//> truetruefalsefalsefalsetrue falsefalsetruetruefalsetrue
+//> el segundo, que es largo de verdad / corto!
+//> corto! / el segundo, que es largo de verdad
+//> el segundo, que es largo de verdad / corto!
+//> corto! / el segundo, que es largo de verdad
+fn Clean(s: view String, tail: view String) -> String {
+    var t = s.RemoveSuffix(tail);
+    if t.ByteLen() > 20 {
+        t = t.ToUpper();
+    } else if t.Contains("ñ") {
+        t = "<{t}>";
+    }
+    let low = t.ToLower();
+    return if low == t then "{t}=" else low;
+}
+
+fn Turns(n: view I64) -> String {
+    var a = "uno";
+    var b = "un texto que no cabe dentro de su valor";
+    var out = "";
+    for i in 0..<n {
+        let first = a.ByteAt(i % a.ByteLen());
+        let c = move a;
+        a = move b;
+        b = if i % 3 == 0 then "{c}{first}" else move c;
+        let seen = a.ByteAt(i % a.ByteLen());
+        edit out.Append("{first}/{seen} ");
+        if b.ByteLen() > 30 {
+            b = (b.SliceBytes(0, 9)).Or("no");
+        }
+    }
+    return "{out}{a}|{b}";
+}
+
+fn Ranks(a: view String, b: view String) -> String {
+    return "{a < b}{a <= b}{a > b}{a >= b}{a == b}{a != b}";
+}
+
+struct Pair {
+    name: String;
+    other: String;
+}
+
+fn Swap(p: move Pair) -> Pair {
+    var q = move p;
+    let n = q.name.ByteLen();
+    let old = move q.name;
+    q.name = move q.other;
+    q.other = if n > 5 then old else "{old}!";
+    return q;
+}
+
+fn Main() {
+    for s in ["", "a,", "Hola,", "ñu,", "una palabra bastante larga,", "UNA PALABRA BASTANTE LARGA", "abcdefghijklmnopqrstuvw", "abcdefghijklmnopqrstuvwx,"] {
+        Print(Clean(s, ","));
+    }
+    Print(Turns(1));
+    Print(Turns(7));
+    let words = ["", "abcdefgh", "abcdefgh", "abcdefghi", "abcdefghijklmnopqrstuvwxyz 1", "abcdefghijklmnopqrstuvwxyz 2", "zz", "é"];
+    for i in 0..<words.Len() - 1 {
+        Print("{Ranks(words[i], words[i + 1])} {Ranks(words[i + 1], words[i])}");
+    }
+    var p = Pair("corto", "el segundo, que es largo de verdad");
+    for _ in 0..<4 {
+        p = Swap(move p);
+        Print("{p.name} / {p.other}");
+    }
+}

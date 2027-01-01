@@ -1,9 +1,10 @@
 // Por dónde se pasa. Un resultado que se hace en un sitio y se mira en otro (`Ok(x)`, y luego `?`) deja un salto del que ya se sabe el destino: se va
 // allí de una vez, copiando lo poco que haya en medio. Y lo que está vacío se llegue por donde se llegue no hay que soltarlo.
 use package.hot;
-use package.ir.{Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, TyDef, Use, Value};
+use package.ir.{Bin, Func, Inst, Loc, Local, Num, Opnd, Place, Program, RawOp, TyDef, Use, Value};
 use package.wide;
 use std.core;
+use std.map;
 
 // Cuántas instrucciones se copian como mucho para ahorrarse un salto.
 const span: I64 = comptime 12;
@@ -21,9 +22,81 @@ struct Test {
     same: Bool;
 }
 
+// `local` dice si `left` es menor, mayor o lo que pregunte `op` que `right`.
+struct Ask {
+    local: I64;
+    op: Bin;
+    left: I64;
+    right: I64;
+}
+
+// Entre qué dos números está.
+struct Limit {
+    local: I64;
+    low: I64;
+    high: I64;
+}
+
+// Dos enteros que valen lo mismo. Todos los que valen lo mismo nombran al mismo.
+struct Same {
+    local: I64;
+    of: I64;
+}
+
 struct Env {
     known: List<Known>;
     tests: List<Test>;
+    asks: List<Ask>;
+    limits: List<Limit>;
+    same: List<Same>;
+}
+
+const least: I64 = comptime -9223372036854775808;
+const top: I64 = comptime 9223372036854775807;
+// Cuántas cosas de cada clase se recuerdan por un camino: las últimas.
+const memory: I64 = comptime 16;
+
+fn Nothing() -> Env {
+    return Env([], [], [], [], []);
+}
+
+// El número, si cabe de sobra.
+fn Exact(v: view Value) -> Option<I64> {
+    return match v {
+        Value.Int(n) => {
+            value: if n.Abs >= 4611686018427387904 then None else Some(if n.Neg then -I64(n.Abs) else I64(n.Abs));
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// Lo que contesta siempre quien está entre esos dos.
+fn Sure(op: view Bin, low: view I64, high: view I64, k: view I64) -> Option<Bool> {
+    return match op {
+        Bin.Lt => {
+            value: if high < k then Some(true) else if low >= k then Some(false) else None;
+        },
+        Bin.Ge => {
+            value: if high < k then Some(false) else if low >= k then Some(true) else None;
+        },
+        Bin.Gt => {
+            value: if low > k then Some(true) else if high <= k then Some(false) else None;
+        },
+        Bin.Le => {
+            value: if low > k then Some(false) else if high <= k then Some(true) else None;
+        },
+        Bin.Eq => {
+            value: if high < k or low > k then Some(false) else if low == k and high == k then Some(true) else None;
+        },
+        Bin.Ne => {
+            value: if high < k or low > k then Some(true) else if low == k and high == k then Some(false) else None;
+        },
+        _ => {
+            value: None;
+        }
+    };
 }
 
 struct Path {
@@ -76,13 +149,190 @@ extend Env {
                 i += 1;
             }
         }
+        i = 0;
+        while i < self.asks.Len() {
+            if self.asks[i].local == l or self.asks[i].left == l {
+                Drop(edit self.asks.RemoveAt(i));
+            } else {
+                i += 1;
+            }
+        }
+        // Si era al que nombraban los demás, ahora nombran a uno de ellos.
+        var heir = -1;
+        i = 0;
+        while i < self.same.Len() {
+            let x = self.same[i];
+            if x.local == l or x.of == l and heir < 0 {
+                heir = if x.of == l then x.local else heir;
+                Drop(edit self.same.RemoveAt(i));
+            } else {
+                if x.of == l {
+                    self.same[i].of = heir;
+                }
+                i += 1;
+            }
+        }
+        for k in 0..<self.limits.Len() {
+            if self.limits[k].local == l {
+                Drop(edit self.limits.RemoveAt(k));
+                break;
+            }
+        }
+    }
+    fn Limits(self: view, l: view I64) -> Limit {
+        for x in self.limits {
+            if x.local == l {
+                return x;
+            }
+        }
+        return Limit(l, least, top);
+    }
+    fn Keep(self: edit, x: view Limit) {
+        if x.low == least and x.high == top {
+            return;
+        }
+        for k in 0..<self.limits.Len() {
+            if self.limits[k].local == x.local {
+                self.limits[k] = x;
+                return;
+            }
+        }
+        if self.limits.Len() == memory {
+            Drop(edit self.limits.RemoveAt(0));
+        }
+        edit self.limits.Push(x);
+    }
+    // Lo que se aprende de `l` cuando a `l op k` se contesta eso. De sus copias, también.
+    fn Learn(self: edit, l: view I64, op: view Bin, k: view I64, yes: view Bool) {
+        let root = self.Root(l);
+        var all = [root];
+        for x in self.same {
+            if x.of == root {
+                edit all.Push(x.local);
+            }
+        }
+        for one in all {
+            var at = self.Limits(one);
+            match op {
+                Bin.Lt or Bin.Ge => {
+                    if yes == (op == Bin.Lt) {
+                        at.high = if k - 1 < at.high then k - 1 else at.high;
+                    } else {
+                        at.low = if k > at.low then k else at.low;
+                    }
+                },
+                Bin.Gt or Bin.Le => {
+                    if yes == (op == Bin.Gt) {
+                        at.low = if k + 1 > at.low then k + 1 else at.low;
+                    } else {
+                        at.high = if k < at.high then k else at.high;
+                    }
+                },
+                Bin.Eq or Bin.Ne => {
+                    if yes == (op == Bin.Eq) {
+                        at.low = k;
+                        at.high = k;
+                    }
+                },
+                _ => {}
+            }
+            edit self.Keep(at);
+        }
+    }
+    fn Root(self: view, l: view I64) -> I64 {
+        for x in self.same {
+            if x.local == l {
+                return x.of;
+            }
+        }
+        return l;
+    }
+    // Lo que contesta una pregunta entre enteros, por lo que se sabe de entre qué están o de quién son copia.
+    fn Answer(self: view, op: view Bin, t: view I64, a: view Opnd, b: view Opnd, whole: view List<I64>) -> Option<Value> {
+        match a {
+            Opnd.Local(x) => {
+                if whole[x] == t {
+                    match b {
+                        Opnd.Local(y) => {
+                            if whole[y] == t and self.Root(x) == self.Root(y) {
+                                return match op {
+                                    Bin.Eq or Bin.Le or Bin.Ge => {
+                                        value: Some(Value.Bool(true));
+                                    },
+                                    Bin.Ne or Bin.Lt or Bin.Gt => {
+                                        value: Some(Value.Bool(false));
+                                    },
+                                    _ => {
+                                        value: None;
+                                    }
+                                };
+                            }
+                        },
+                        Opnd.Const(v) => {
+                            match Exact(v) {
+                                Some(k) => {
+                                    let at = self.Limits(x);
+                                    return match Sure(op, at.low, at.high, k) {
+                                        Some(is) => {
+                                            value: Some(Value.Bool(is));
+                                        },
+                                        None => {
+                                            value: None;
+                                        }
+                                    };
+                                },
+                                None => {}
+                            }
+                        }
+                    }
+                }
+            },
+            _ => {}
+        }
+        return None;
+    }
+    // Lo que se sabe de un entero, o lo que pregunta de él, después de la instrucción que lo deja en `d`.
+    fn Then(self: edit, x: view Inst, whole: view List<I64>, of: view I64, was: view Limit) {
+        let d = x.Dst();
+        if of >= 0 {
+            if self.same.Len() == memory {
+                Drop(edit self.same.RemoveAt(0));
+            }
+            edit self.same.Push(Same(d, self.Root(of)));
+            edit self.Keep(Limit(d, was.low, was.high));
+            return;
+        }
+        match x {
+            Inst.Bin(_, op, Opnd.Local(a), Opnd.Const(v), t) => {
+                if a != d and whole[a] == t {
+                    match op {
+                        Bin.Lt or Bin.Le or Bin.Gt or Bin.Ge or Bin.Eq or Bin.Ne => {
+                            match Exact(v) {
+                                Some(k) => {
+                                    if self.asks.Len() == memory {
+                                        Drop(edit self.asks.RemoveAt(0));
+                                    }
+                                    edit self.asks.Push(Ask(d, op, a, k));
+                                },
+                                None => {}
+                            }
+                        },
+                        _ => {}
+                    }
+                }
+            },
+            Inst.Raw(_, RawOp.Letter, _, _) => {
+                edit self.Keep(Limit(d, -1, 255));
+            },
+            _ => {}
+        }
     }
     fn Set(self: edit, l: view I64, v: view Value) {
         edit self.Lose(l);
         edit self.known.Push(Known(l, v));
     }
     // Lo que se sabe después de la instrucción.
-    fn After(self: edit, x: view Inst, plain: view List<Bool>) {
+    fn After(self: edit, x: view Inst, plain: view List<Bool>, whole: view List<I64>) {
         let d = x.Dst();
         if d < 0 {
             return;
@@ -90,7 +340,24 @@ extend Env {
         if not plain[d] {
             return;
         }
-        let v = self.Result(x, plain);
+        let of = match x {
+            Inst.Copy(_, q) => {
+                value: if q.Proj.IsEmpty() and q.Base != d and whole[d] >= 0 and whole[q.Base] == whole[d] then q.Base else -1;
+            },
+            Inst.Store(_, Opnd.Local(a)) => {
+                value: if a != d and whole[d] >= 0 and whole[a] == whole[d] then a else -1;
+            },
+            _ => {
+                value: -1;
+            }
+        };
+        let was = self.Limits(if of >= 0 then of else d);
+        edit self.Mark(x, plain, whole);
+        edit self.Then(x, whole, of, was);
+    }
+    fn Mark(self: edit, x: view Inst, plain: view List<Bool>, whole: view List<I64>) {
+        let d = x.Dst();
+        let v = self.Result(x, plain, whole);
         // Una copia de otro: mientras ninguno cambie, valen lo mismo.
         let from = match x {
             Inst.Copy(_, q) => {
@@ -138,7 +405,7 @@ extend Env {
         }
     }
     // Lo que da, si ya se sabe.
-    fn Result(self: view, x: view Inst, plain: view List<Bool>) -> Option<Value> {
+    fn Result(self: view, x: view Inst, plain: view List<Bool>, whole: view List<I64>) -> Option<Value> {
         match x {
             Inst.Const(_, v) => {
                 return self.Get(Opnd.Const(v));
@@ -166,7 +433,7 @@ extend Env {
                     None => {}
                 }
             },
-            Inst.Bin(_, op, a, b, _) => {
+            Inst.Bin(_, op, a, b, t) => {
                 let u = self.Get(a);
                 let v = self.Get(b);
                 match u {
@@ -180,6 +447,7 @@ extend Env {
                     },
                     None => {}
                 }
+                return self.Answer(op, t, a, b, whole);
             },
             _ => {}
         }
@@ -199,6 +467,12 @@ extend Env {
         for t in found {
             if self.Get(Opnd.Local(t.left)).IsNone() {
                 edit self.known.Push(Known(t.left, t.right));
+            }
+        }
+        for k in 0..<self.asks.Len() {
+            let t = self.asks[k];
+            if t.local == l {
+                edit self.Learn(t.left, t.op, t.right, yes);
             }
         }
         if self.Get(Opnd.Local(l)).IsNone() {
@@ -265,7 +539,7 @@ pub fn Twice(x: view Inst) -> Bool with no_io {
 }
 
 // Desde `at`, sabiendo eso, por dónde se acaba yendo.
-fn Walk(code: view List<Inst>, locs: view List<Loc>, heads: view List<Bool>, plain: view List<Bool>, at: view I64, start: view Env) -> Path {
+fn Walk(code: view List<Inst>, locs: view List<Loc>, heads: view List<Bool>, plain: view List<Bool>, whole: view List<I64>, at: view I64, start: view Env) -> Path {
     var env = start;
     var out = Path([], [], at, false);
     var seen: List<Inst> = [];
@@ -306,7 +580,7 @@ fn Walk(code: view List<Inst>, locs: view List<Loc>, heads: view List<Bool>, pla
                 }
                 edit seen.Push(code[i]);
                 edit where_.Push(locs[i]);
-                edit env.After(code[i], plain);
+                edit env.After(code[i], plain, whole);
                 i += 1;
             }
         }
@@ -318,6 +592,45 @@ fn Trivial(p: view Path, at: view I64) -> Bool {
     return p.to == at and p.code.IsEmpty();
 }
 
+// ¿A `t` solo se llega por el salto de `i`?
+fn Alone(code: view List<Inst>, targets: view List<I64>, i: view I64, t: view I64) -> Bool {
+    if t <= i or targets[t] != 1 {
+        return false;
+    }
+    // Ni por delante, sin saltar.
+    return not hot.Nexts(code[t - 1], t - 1).Contains(t) or t - 1 == i;
+}
+
+// ¿Pregunta `ask` por lo que acaba de contestar `x`, comparando o negando?
+fn Settles(x: view Inst, ask: view Inst) -> Bool {
+    let d = match x {
+        Inst.Bin(d, op, _, _, _) => {
+            value: match op {
+                Bin.Lt or Bin.Le or Bin.Gt or Bin.Ge or Bin.Eq or Bin.Ne => {
+                    value: d;
+                },
+                _ => {
+                    value: -1;
+                }
+            };
+        },
+        Inst.Un(d, false, _, _) => {
+            value: d;
+        },
+        _ => {
+            value: -1;
+        }
+    };
+    return match ask {
+        Inst.Br(Opnd.Local(l), _, _) => {
+            value: l == d and d >= 0;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
 struct Later {
     which: I64;
     after: I64;
@@ -325,7 +638,7 @@ struct Later {
 }
 
 // Da el código nuevo si ha cambiado algo.
-pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>, targets: view List<I64>, plain: view List<Bool>, picks: view List<Bool>, most: view I64) -> Option<Route> with no_io {
+pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>, targets: view List<I64>, plain: view List<Bool>, whole: view List<I64>, picks: view List<Bool>, most: view I64) -> Option<Route> with no_io {
     let n = code.Len();
     var heads = core.FillList(false, n + 1);
     // Desde dónde se vuelve por última vez a cada uno.
@@ -347,7 +660,9 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
     // Los saltos que se escriben van a instrucciones de antes; los que van a un trozo nuevo, a `n + 1 + ` cuál.
     var extra: List<I64> = [];
     var did = false;
-    var env = Env([], []);
+    var env = Nothing();
+    // Lo que se sabe al entrar donde solo se llega por un salto.
+    var given: Map<I64, Env> = map.New();
     for i in 0..<n {
         for x in later {
             if x.after == i - 1 {
@@ -360,13 +675,29 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
             continue;
         }
         if targets[i] > 0 {
-            env = Env([], []);
+            env = match edit given.Remove(i) {
+                Some(e) => {
+                    value: e;
+                },
+                None => {
+                    value: Nothing();
+                }
+            };
         }
         let room = out.Code.Len() + (n - i) < most;
         match code[i] {
             Inst.Jump(t) => {
+                if Alone(code, targets, i, t) {
+                    edit given.Set(t, env);
+                }
+                if room and t > i and not heads[t] and i > 0 and targets[i] == 0 and Settles(code[i - 1], code[t]) {
+                    // La pregunta es lo único que hay allí, y se acaba de contestar aquí.
+                    did = true;
+                    edit out.Add(code[t], locs[i]);
+                    continue;
+                }
                 if room and t > i {
-                    let p = Walk(code, locs, heads, plain, t, env);
+                    let p = Walk(code, locs, heads, plain, whole, t, env);
                     if not Trivial(p, t) {
                         did = true;
                         edit out.Append(p);
@@ -392,6 +723,15 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
                         value: -1;
                     }
                 };
+                if l >= 0 and a != b {
+                    for t in [a, b] {
+                        if Alone(code, targets, i, t) {
+                            var e = env;
+                            edit e.Took(l, t == a, plain);
+                            edit given.Set(t, move e);
+                        }
+                    }
+                }
                 var to = [a, b];
                 var pieces: List<Path> = [];
                 if l >= 0 and room and not picks[i] {
@@ -401,7 +741,7 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
                         }
                         var e = env;
                         edit e.Took(l, k == 0, plain);
-                        let p = Walk(code, locs, heads, plain, to[k], e);
+                        let p = Walk(code, locs, heads, plain, whole, to[k], e);
                         if Trivial(p, to[k]) {
                             continue;
                         }
@@ -441,12 +781,13 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
                 if d >= 0 and plain[d] {
                     match code[i] {
                         Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) => {
-                            new = env.Result(code[i], plain);
+                            new = env.Result(code[i], plain, whole);
                         },
                         _ => {}
                     }
                 }
-                edit env.After(code[i], plain);
+                edit env.After(code[i], plain, whole);
+                let asks = new.IsNone() and room and i + 1 < n and targets[i + 1] > 0 and not heads[i + 1] and Settles(code[i], code[i + 1]);
                 match new {
                     Some(v) => {
                         did = true;
@@ -455,6 +796,10 @@ pub fn Follow(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>
                     None => {
                         edit out.Add(code[i], locs[i]);
                     }
+                }
+                if asks {
+                    did = true;
+                    edit out.Add(code[i + 1], locs[i]);
                 }
             }
         }
