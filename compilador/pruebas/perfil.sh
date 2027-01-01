@@ -5,6 +5,7 @@ M=$(uname -m); [ "$M" = x86_64 ] && M=i386:x86-64
 for x in *-propio.exe *-porc.exe; do
   case $x in envios_*) A=$E;; *MATMUL*) A="MATMUL.bin 512";; *STENCIL*) A="STENCIL.bin 2048 2048";; *LEV*) A="LEV.bin 10000 10000";; *kmp*) A="KMP.bin KMP.pat";; *bfs*) A=BFS.bin;; *radix*) A=RADIX.bin;; *MAP*) A=MAP.bin;; *CRC32*) A=CRC32.bin;; *RLE*) A=RLE.bin;; *) A=;; esac
   perf stat -r 5 -e cycles:u,instructions:u,branch-misses:u ./$x $A 2>&1 > /dev/null | grep -E "cycles|instr|branch|elapsed"
+  for g in stall_frontend:u,stall_backend:u,l1i_cache_refill:u,l1d_cache_refill:u l2d_cache_refill:u,itlb_walk:u,dtlb_walk:u,l1d_tlb_refill:u stall_slot_frontend:u,stall_slot_backend:u,op_spec:u,op_retired:u ld_spec:u,st_spec:u,ldst_align_lat:u,cpu_cycles:u page-faults,cycles:k,instructions:k L1-dcache-load-misses:u,L1-icache-load-misses:u,dTLB-load-misses:u,iTLB-load-misses:u; do perf stat -r 3 -e $g ./$x $A 2>&1 > /dev/null | grep -E "[0-9] +[a-zA-Z0-9_-]+(:u|:k|faults)" | grep -v "not supp" | awk -v x=$x '{print "CUENTA",x,$1,$2}'; done
   perf record -q -F 20000 -e cycles:u -o p.data ./$x $A > /dev/null 2>&1
   echo "=== $x"
   perf script -i p.data -F ip,sym,dso --show-mmap-events 2>/dev/null > p.txt
