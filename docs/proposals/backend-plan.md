@@ -52,6 +52,8 @@ Cada una se cierra con las pruebas enteras en los cuatro sistemas y se une a `ma
   pruebas de recarga pasan con los tres motores, y un cambio pequeño entra en unas 3 décimas de segundo, cuando por C es cerca de 1.
 - **B5**, hecha en Windows x86-64, Linux arm64 y macOS arm64: construyen y recargan sin compilador de C. Lo que cambia entre ellos está en
   «El generador propio» de `ARQUITECTURA.md`.
+- **B6**, en marcha: lo optimizado sale de `own/` donde ya cumple la barra de la sección 4, sistema a sistema, y en los demás sigue por C. Cada uno se enciende en
+  `toolchain.Alone` cuando la cumple en todas las máquinas de GitHub donde se ha medido. Las cifras están en `medidas/velocidad.md`, y los pasos, en `ARQUITECTURA.md`.
 - **Las barras de desarrollo se cumplen** (`medidas/escala.md`, `medidas/velocidad.md`): construir desde cero tarda entre 11 y 16 veces menos que por C y tras un
   cambio, la mitad; y ningún programa de los guardados va más lento que con el C sin optimizar.
 

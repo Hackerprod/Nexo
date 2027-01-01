@@ -271,7 +271,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Joined(p);
     edit w.Abreast(p, j.wide);
     edit w.Ends(p);
-    if edit w.Seeks(p, j.lanes, 0) {
+    if edit w.Seeks(p, j.lanes, if j.arm then 8 else 0) {
         edit w.Hoist(p, true);
     }
     edit w.Webs(p);
@@ -289,6 +289,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Echoes(p);
     edit w.Nudges(p);
     edit w.Latest(p);
+    edit w.Sinks(p);
     edit w.Bury(p);
     edit w.Merge(p);
     edit w.Chill(p);
@@ -2793,7 +2794,7 @@ extend Work {
                 k = 0;
                 while k < facts.checked.Len() {
                     let other = facts.checked[k].list.Base;
-                    if not Scalar(x, self.locals, p) and (r < 0 or roots[other] < 0 or roots[other] == r) {
+                    if not Scalar(x, self.locals, p) and (r < 0 or roots[other] < 0 or roots[other] == r) and not self.StillThere(facts.checked[k].list, x, roots) {
                         Drop(edit facts.checked.RemoveAt(k));
                     } else {
                         k += 1;
@@ -2809,9 +2810,19 @@ extend Work {
                         k += 1;
                     }
                 }
-                edit facts.checked.Clear();
+                var left: List<Checked> = [];
+                for c in facts.checked {
+                    if self.StillThere(c.list, x, roots) {
+                        edit left.Push(c);
+                    }
+                }
+                facts.checked = move left;
             }
         }
+    }
+    // ¿Sigue esa lista donde estaba, y con los mismos elementos, después de `x`? Aunque cambie alguno de ellos.
+    fn StillThere(self: view, list: view Place, x: view Inst, roots: view List<I64>) -> Bool {
+        return Fields(list) and not Grows(x, list, roots, self.asks) and not Lends(self.lent, list, roots);
     }
 
     fn Sure(self: view, p: view Program, q: view Place, facts: view Facts, did: edit Bool) -> Place {
@@ -2961,6 +2972,12 @@ extend Work {
             },
             Inst.Peek(d, q) => {
                 value: Inst.Peek(d, self.Sure(p, q, facts, edit did));
+            },
+            Inst.Take(d, q) => {
+                value: Inst.Take(d, self.Sure(p, q, facts, edit did));
+            },
+            Inst.Drop(q) => {
+                value: Inst.Drop(self.Sure(p, q, facts, edit did));
             },
             _ => {
                 value: x;
@@ -3810,7 +3827,7 @@ fn IsTrunc(x: view Inst, of: view I64) -> Bool {
 
 fn Checks(plain: view List<Bool>, x: view Inst, facts: edit Facts) {
     match x {
-        Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Tag(_, q) or Inst.Len(_, q) or Inst.Ref(_, q) or Inst.Peek(_, q) => {
+        Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Tag(_, q) or Inst.Len(_, q) or Inst.Ref(_, q) or Inst.Peek(_, q) or Inst.Take(_, q) or Inst.Drop(q) => {
             var at = Place(q.Base, []);
             for k in q.Proj {
                 match k {
@@ -3858,6 +3875,39 @@ struct Loop {
 }
 
 // Lo que va delante de una instrucción.
+// Una cuenta con enteros que nunca falla y cuesta una instrucción.
+fn IsSum(x: view Inst) -> Bool {
+    return match x {
+        Inst.Bin(_, Bin.WrapAdd, _, _, _) or Inst.Bin(_, Bin.WrapSub, _, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+}
+
+fn Reads1(code: view List<Inst>, l: view I64) -> Bool {
+    for x in code {
+        if ReadsOf(x).Contains(l) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ¿Se puede pasar de esa instrucción a la que tiene detrás?
+fn Falls(x: view Inst) -> Bool {
+    return match x {
+        Inst.Jump(_) or Inst.Br(_, _, _) or Inst.Ret(_) or Inst.Fault(_) => {
+            value: false;
+        },
+        _ => {
+            value: true;
+        }
+    };
+}
+
 struct Away {
     pub Of: I64;
     pub By: I64;
@@ -6781,6 +6831,155 @@ extend Work {
             };
         }
         return none;
+    }
+    // Lo que se calcula antes de una pregunta y solo usa uno de los dos caminos se calcula al entrar en él: en el otro ni se hace ni ocupa un registro.
+    fn Sinks(self: edit, p: view Program) {
+        edit self.Look(p);
+        edit self.Needs();
+        for b in 0..<self.blocks.Len() {
+            if self.live[self.blocks[b].from] {
+                edit self.Nearest(p, b);
+            }
+        }
+        edit self.Look(p);
+        edit self.Needs();
+        // De cada sitio, lo que se pone delante, en orden.
+        var moved: List<Extra> = [];
+        for b in 0..<self.blocks.Len() {
+            let last = self.blocks[b].to;
+            let sides = match self.code[last] {
+                Inst.Br(_, yes, no) => {
+                    value: [yes, no];
+                },
+                _ => {
+                    continue;
+                }
+            };
+            if not self.live[last] or sides[0] == sides[1] or sides[0] >= self.code.Len() or sides[1] >= self.code.Len() {
+                continue;
+            }
+            // De abajo arriba: al llevarse una, puede irse también la que solo servía para ella.
+            var later = core.FillList(false, self.locals.Len());
+            for l in ReadsOf(self.code[last]) {
+                later[l] = true;
+            }
+            var wrote = core.FillList(false, self.locals.Len());
+            // De cada uno, otro que vale lo mismo al acabar.
+            var equal = core.FillList(-1, self.locals.Len());
+            var gone: List<List<Inst>> = [[], []];
+            var i = last - 1;
+            while i >= self.blocks[b].from {
+                let x = self.code[i];
+                let d = x.Dst();
+                var side = -1;
+                if d >= self.params and self.plain[d] and self.writes[d] == 1 and not later[d] and IsSum(x) {
+                    let yes = self.NeededAt(sides[0], d) or Reads1(gone[0], d);
+                    let no = self.NeededAt(sides[1], d) or Reads1(gone[1], d);
+                    side = if yes and not no then 0 else if no and not yes then 1 else -1;
+                }
+                if side >= 0 {
+                    let to = sides[side];
+                    var good = to > last and self.targets[to] == 1 and (to == last + 1 or not Falls(self.code[to - 1]));
+                    var names = Same(self.locals.Len());
+                    for l in ReadsOf(x) {
+                        // Lo que usa tiene que estar allí de todas formas: si no, ocuparía más que lo que se ahorra.
+                        if equal[l] >= 0 and self.NeededAt(to, equal[l]) {
+                            edit names.Rename(l, equal[l]);
+                        } else {
+                            good = good and not wrote[l] and self.plain[l] and self.NeededAt(to, l);
+                        }
+                    }
+                    if good {
+                        gone[side] = JoinLists([edit names.Inst(x)], gone[side]);
+                        self.gone[i] = true;
+                        i -= 1;
+                        continue;
+                    }
+                }
+                for l in ReadsOf(x) {
+                    later[l] = true;
+                }
+                match x {
+                    Inst.Store(q, Opnd.Local(l)) => {
+                        if d >= 0 and l != d and not wrote[l] and not wrote[d] and self.plain[l] and self.plain[d] and self.locals[l].Type == self.locals[d].Type {
+                            equal[l] = d;
+                        }
+                    },
+                    _ => {}
+                }
+                if d >= 0 {
+                    wrote[d] = true;
+                }
+                i -= 1;
+            }
+            for k in 0..<2 {
+                if not gone[k].IsEmpty() {
+                    edit moved.Push(Extra(sides[k], gone[k]));
+                }
+            }
+        }
+        if moved.IsEmpty() {
+            return;
+        }
+        edit moved.SortBy(fn(e: view Extra) -> I64 {
+            return e.at;
+        });
+        edit self.Insert(moved, -1);
+        edit self.Look(p);
+        edit self.Needs();
+    }
+    // Dentro de un trozo, `x + 8 - 1` es `x + 7`; y detrás de `k = x`, si `x` no hace falta más allá, se usa `k`: así los dos pueden ser el mismo registro.
+    fn Nearest(self: edit, p: view Program, b: view I64) {
+        let from = self.blocks[b].from;
+        let last = self.blocks[b].to;
+        var sums: List<Away> = core.FillList(Away(-2, 0), self.locals.Len());
+        for i in from..=last {
+            let x = self.code[i];
+            match x {
+                Inst.Bin(d, op, Opnd.Local(a), Opnd.Const(Value.Int(n)), t) => {
+                    if (op == Bin.WrapAdd or op == Bin.WrapSub) and p.Types[t] == TyDef.Int(ir.IntKind.I64) and n.Abs < 1000000 and self.plain[d] and self.plain[a] and d >= self.params and self.writes[d] == 1 {
+                        let k = if op == Bin.WrapAdd then ValueOf(n) else -ValueOf(n);
+                        let of = sums[a];
+                        if of.Of >= 0 {
+                            self.code[i] = Inst.Bin(d, Bin.WrapAdd, Opnd.Local(of.Of), Opnd.Const(Value.Int(ir.Whole(of.By + k))), t);
+                            sums[d] = Away(of.Of, of.By + k);
+                        } else if self.writes[a] == (if a < self.params then 0 else 1) {
+                            sums[d] = Away(a, k);
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+        for i in from..<last {
+            let now = self.code[i];
+            match now {
+                Inst.Store(q, Opnd.Local(x)) => {
+                    let k = q.Base;
+                    if not q.Proj.IsEmpty() or not self.plain[k] or not self.plain[x] or x == k or self.locals[x].Type != self.locals[k].Type {
+                        continue;
+                    }
+                    var out = false;
+                    for to in hot.Nexts(self.code[last], last) {
+                        out = out or self.NeededAt(to, x);
+                    }
+                    var some = false;
+                    for j in i + 1..=last {
+                        out = out or self.code[j].Dst() == x or self.code[j].Dst() == k;
+                        some = some or Mentions(self.code[j], x) > 0;
+                    }
+                    if out or not some {
+                        continue;
+                    }
+                    var names = Same(self.locals.Len());
+                    edit names.Rename(x, k);
+                    for j in i + 1..=last {
+                        self.code[j] = edit names.Inst(self.code[j]);
+                    }
+                },
+                _ => {}
+            }
+        }
     }
     // El menor de tres, `menor(menor(a, b), c)`, cuando `b` sale de la vuelta de antes: primero los dos que no esperan a nadie, y `b` al final. Así de una vuelta
     // a otra solo hay una elección, y no dos.

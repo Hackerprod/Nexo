@@ -493,6 +493,20 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
     return out;
 }
 
+// ¿Cae cada rato de `part` dentro de uno de `all`?
+pub fn Covers(all: view List<Stay>, part: view List<Stay>) -> Bool with no_io {
+    for x in part {
+        var inside = false;
+        for y in all {
+            inside = inside or x.From >= y.From and x.To <= y.To;
+        }
+        if not inside {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Cuánto se aprovecha un registro por cada sitio que ocupa.
 fn Worth(weight: view I64, need: view Need, kind: view I64) -> I64 {
     return weight * 1024 / (need.Long() + 8) / (if kind == 3 then 2 else 1);

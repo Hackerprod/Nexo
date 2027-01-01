@@ -1,0 +1,86 @@
+// Una cuenta que solo usa uno de los dos caminos, y un índice ya comprobado mientras se cambian elementos de sitio: da lo mismo, también en los bordes.
+//x 101
+//> 108 310 60 20 48
+//> 9223372036854775805 9223372036854775806 -9223372036854775805 3
+//> 63 [bb, ñ, un texto que no cabe dentro12, 0, a22]
+//> 6 [0, 1, 2, 3, 4, 5]
+//~ fallo: índice 2 fuera de rango (longitud 1) en p05_en_un_solo_camino.n:52:18
+fn Slow(a: view List<I64>, from: view I64) -> I64 {
+    let end = from + 8;
+    let last = end - 1;
+    var j = from;
+    if last < a.Len() and from >= 0 {
+        return a[from] * 100 + a[last];
+    }
+    var sum = 0;
+    while j < end {
+        if j >= 0 and j < a.Len() {
+            sum += a[j];
+        }
+        j += 1;
+    }
+    return sum + end;
+}
+
+fn Wraps(x: view I64, c: view Bool) -> I64 {
+    let y = x.WrappingAdd(5);
+    let z = y.WrappingAdd(-7);
+    let k = x;
+    if c {
+        return z;
+    }
+    return y / 2 - k / 2;
+}
+
+fn Turn(xs: edit List<String>, to: view List<I64>) -> I64 {
+    var moved = 0;
+    for i in 0..<to.Len() {
+        let j = to[i];
+        let one = xs[i];
+        xs[i] = xs[j];
+        xs[j] = one;
+        edit xs[i].Append("{xs[j].ByteLen()}");
+        moved += xs[i].ByteLen();
+    }
+    return moved;
+}
+
+fn Grow(xs: edit List<List<I64>>, i: view I64) -> I64 {
+    // `xs[i]` deja de tener lo que tenía: lo comprobado antes ya no vale para la lista de dentro.
+    let before = xs[i][2];
+    xs[i] = [before];
+    return xs[i][2];
+}
+
+struct Queue {
+    items: List<I64>;
+    seen: List<Bool>;
+}
+
+fn Reach(next: view List<U32>, q: edit Queue, n: view I64) -> I64 {
+    var head = 0;
+    while head < q.items.Len() {
+        let v = q.items[head];
+        head += 1;
+        for j in v * 2..<v * 2 + 2 {
+            let w = I64(next[j]);
+            if w < n and not q.seen[w] {
+                q.seen[w] = true;
+                edit q.items.Push(w);
+            }
+        }
+    }
+    return head;
+}
+
+fn Main() {
+    let a = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    Print("{Slow(a, 0)} {Slow(a, 2)} {Slow(a, 3)} {Slow(a, -3)} {Slow(a, 40)}");
+    Print("{Wraps(9223372036854775807, true)} {Wraps(-9223372036854775808, true)} {Wraps(9223372036854775807, false)} {Wraps(3, false)}");
+    var xs = ["a", "bb", "un texto que no cabe dentro", "", "ñ"];
+    Print("{Turn(edit xs, [2, 2, 0, 3, 1])} {xs}");
+    var q = Queue([0], [true, false, false, false, false, false]);
+    Print("{Reach([1, 2, 3, 9, 0, 4, 4, 4, 5, 1, 0, 0], edit q, 6)} {q.items}");
+    var deep = [[1, 2, 3], [4, 5, 6]];
+    Print(Grow(edit deep, 1));
+}
