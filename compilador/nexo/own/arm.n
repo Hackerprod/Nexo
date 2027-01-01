@@ -420,6 +420,20 @@ pub fn AluShift(a: edit Asm, op: view I64, x: view I64, y: view I64, n: view I64
 }
 
 // `to = x op y`, con todo en registros. Las sumas, las restas y las comparaciones dejan avisos.
+// Aquí va una cuenta que deja avisos. Si los de la anterior no los ha mirado nadie, se escribe sin ellos: hay menos sitios donde hacer las que los dejan.
+fn Loudly(a: edit Asm, word: view I64, to: view I64) {
+    let at = a.Loud;
+    let was = a.LoudWord;
+    if at >= 0 and Word(a, at) == was {
+        // `ands` lleva los dos bits; `adds` y `subs`, uno.
+        let kind = was / 16777216 % 32;
+        Patch(edit a, at, was - (if kind == 10 or kind == 18 then 1610612736 else 536870912));
+    }
+    a.Loud = if to == zero then -1 else a.Code.Len();
+    a.LoudWord = word;
+    W(edit a, word);
+}
+
 fn Reckon(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64, y: view I64) {
     if size < 4 {
         // Arriba del todo, para que los avisos sean los de ese tamaño.
@@ -436,17 +450,17 @@ fn Reckon(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64, 
     let w = Wide(size) + y * 65536 + x * 32;
     match op {
         0 => {
-            W(edit a, 721420288 + w + to);
+            Loudly(edit a, 721420288 + w + to, to);
             a.Last = plus;
             Flags(edit a, size, to);
         },
         5 => {
-            W(edit a, 1795162112 + w + to);
+            Loudly(edit a, 1795162112 + w + to, to);
             a.Last = minus;
             Flags(edit a, size, to);
         },
         7 => {
-            W(edit a, 1795162112 + w + zero);
+            Loudly(edit a, 1795162112 + w + zero, zero);
             a.Last = minus;
         },
         1 => {
@@ -454,7 +468,7 @@ fn Reckon(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64, 
             a.Last = none;
         },
         4 => {
-            W(edit a, 1778384896 + w + to);
+            Loudly(edit a, 1778384896 + w + to, to);
             a.Last = logic;
             Flags(edit a, size, to);
         },
@@ -506,7 +520,12 @@ fn ReckonK(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64,
     if size >= 4 and (op == asm.And or op == asm.Or or op == asm.Xor) {
         let mask = Mask(n, size);
         if mask >= 0 {
-            W(edit a, (if op == asm.And then 1912602624 else if op == asm.Or then 838860800 else 1375731712) + Wide(size) + mask * 1024 + x * 32 + to);
+            let word = (if op == asm.And then 1912602624 else if op == asm.Or then 838860800 else 1375731712) + Wide(size) + mask * 1024 + x * 32 + to;
+            if op == asm.And {
+                Loudly(edit a, word, to);
+            } else {
+                W(edit a, word);
+            }
             a.Last = if op == asm.And then logic else none;
             if op == asm.And {
                 Flags(edit a, size, to);
@@ -521,7 +540,7 @@ fn ReckonK(a: edit Asm, op: view I64, size: view I64, to: view I64, x: view I64,
             // Restar un número negativo es sumar, y deja los mismos avisos.
             let less = adds == (n < 0);
             let part = if far >= 4096 then 4194304 + far / 4096 * 1024 else far * 1024;
-            W(edit a, 822083584 + (if less then 1073741824 else 0) + Wide(size) + part + x * 32 + (if op == asm.Cmp then zero else to));
+            Loudly(edit a, 822083584 + (if less then 1073741824 else 0) + Wide(size) + part + x * 32 + (if op == asm.Cmp then zero else to), if op == asm.Cmp then zero else to);
             a.Last = if adds then plus else minus;
             if op != asm.Cmp {
                 Flags(edit a, size, to);
@@ -827,7 +846,8 @@ pub fn Test(a: edit Asm, size: view I64, x: view I64, y: view I64) with no_io {
 }
 
 // La condición de aquí para una de x86-64, según qué puso los avisos.
-fn How(a: view Asm, how: view I64) -> I64 {
+fn How(a: edit Asm, how: view I64) -> I64 {
+    a.Loud = -1;
     let last = a.Last;
     let said = match how {
         4 => {
@@ -890,13 +910,14 @@ pub fn Flip(a: edit Asm, x: view I64) with no_io {
 }
 
 pub fn SetIf(a: edit Asm, how: view I64, x: view I64) with no_io {
-    let c = How(a, how);
+    let c = How(edit a, how);
     W(edit a, 446629856 + (if c % 2 == 0 then c + 1 else c - 1) * 4096 + R(x));
 }
 
-pub fn MoveIf(a: edit Asm, how: view I64, to: view I64, source: view I64) with no_io {
+pub fn MoveIf(a: edit Asm, how: view I64, to: view I64, source: view I64, size: view I64) with no_io {
     let from = if source == to then R(to) else From(edit a, R(to));
-    W(edit a, 2592079872 + from * 65536 + How(a, how) * 4096 + R(source) * 32 + R(to));
+    let c = How(edit a, how);
+    W(edit a, 444596224 + Wide(size) + from * 65536 + c * 4096 + R(source) * 32 + R(to));
 }
 
 // Los saltos con condición llegan a un mega. En una función enorme, la condición al revés salta por encima de uno que llega a todas partes.
@@ -910,7 +931,7 @@ pub fn JumpIf(a: edit Asm, how: view I64, label: view I64) with no_io {
         a.Zeroed = -1;
         return;
     }
-    let c = How(a, how);
+    let c = How(edit a, how);
     if a.Far {
         W(edit a, 1409286144 + 64 + (if c % 2 == 0 then c + 1 else c - 1));
         Jump(edit a, label);
@@ -921,6 +942,7 @@ pub fn JumpIf(a: edit Asm, how: view I64, label: view I64) with no_io {
 }
 
 pub fn Jump(a: edit Asm, label: view I64) with no_io {
+    a.Loud = -1;
     edit a.Jumps(label);
     W(edit a, 335544320);
 }

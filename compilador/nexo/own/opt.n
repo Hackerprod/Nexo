@@ -6639,11 +6639,11 @@ extend Work {
             if low < 0 or high < low {
                 continue;
             }
-            // En un registro, los que no tienen signo llevan ceros por delante: con ocho bytes no hay que recortar la resta.
+            // En un registro, los que no tienen signo llevan ceros por delante: con cuatro bytes no hay que recortar la resta.
             let t = self.locals[one.of].Type;
             let u = match p.Types[t] {
                 TyDef.Int(k) => {
-                    value: if k.Signed() and k != ir.IntKind.I64 then -1 else wide[2];
+                    value: if k.Bits() == 64 then wide[2] else if k.Signed() then -1 else wide[1];
                 },
                 _ => {
                     value: -1;

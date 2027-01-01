@@ -3390,13 +3390,15 @@ extend Gen {
         let yes = edit self.Quiet(p, c.Yes, third);
         let no = edit self.Quiet(p, c.No, accumulator);
         let to = self.To(c.Dst);
+        let t = p.Funcs[f].Locals[c.Dst].Type;
+        let size = if self.shapes.All[t].Size < 8 and not p.Funcs[f].Locals[c.Dst].IsRef and (KindOf(p, t)).IsSome() and not IsSigned(p, t) then 4 else 8;
         if to == no {
-            edit self.a.MoveIf(how, to, yes);
+            edit self.a.MoveIf(how, to, yes, size);
         } else if to == yes {
-            edit self.a.MoveIf(Not(how), to, no);
+            edit self.a.MoveIf(Not(how), to, no, size);
         } else {
             edit self.a.Move(to, no);
-            edit self.a.MoveIf(how, to, yes);
+            edit self.a.MoveIf(how, to, yes, size);
         }
         edit self.Keep(p, c.Dst, to);
         return c.End;
@@ -3602,23 +3604,27 @@ extend Gen {
         return Rm.Reg(edit self.Float(p, o, t, scratch));
     }
     // Da cómo hay que mirarlo.
-    fn Compare(self: edit, p: view Program, a: view Opnd, b: view Opnd, how: view I64) -> I64 {
+    fn Compare(self: edit, p: view Program, t: view I64, a: view Opnd, b: view Opnd, how: view I64) -> I64 {
         let x = edit self.Int(p, a, accumulator);
+        // En arm64, lo de cuatro bytes se compara como tal: mezclarlo con lo de ocho es más lento.
+        let brief = self.a.Arm and self.shapes.All[t].Size < 8 and (KindOf(p, t)).IsSome();
+        let size = if brief then 4 else 8;
+        let said = if brief and not IsSigned(p, t) then Unsigned(how) else how;
         match Whole(b) {
             Some(n) => {
                 if n == 0 {
                     return edit self.a.Zero(x, how);
                 }
                 if asm.Fits32(n) {
-                    edit self.a.AluK(asm.Cmp, 8, Rm.Reg(x), n);
-                    return how;
+                    edit self.a.AluK(asm.Cmp, size, Rm.Reg(x), n);
+                    return said;
                 }
             },
             None => {}
         }
         let y = edit self.Int(p, b, second);
-        edit self.a.Alu(asm.Cmp, 8, x, Rm.Reg(y));
-        return how;
+        edit self.a.Alu(asm.Cmp, size, x, Rm.Reg(y));
+        return said;
     }
     // ¿Solo quiere `d`, que se lee de ahí, la comparación que viene? Entonces se compara con la memoria, si la otra parte está a mano.
     fn Waits(self: view, p: view Program, d: view I64, t: view I64, m: view Mem) -> Bool {
@@ -3821,7 +3827,7 @@ extend Gen {
                     edit self.Verdict(p, d, seen);
                 },
                 None => {
-                    let seen = edit self.Compare(p, a, b, how);
+                    let seen = edit self.Compare(p, t, a, b, how);
                     edit self.Verdict(p, d, seen);
                 }
             }

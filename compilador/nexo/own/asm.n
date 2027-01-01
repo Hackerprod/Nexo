@@ -113,6 +113,9 @@ pub struct Asm {
     // La cuenta de 64 bits recién escrita que dejó avisos: hasta dónde llega y en qué registro la dejó.
     pub Flagged: I64;
     pub FlagsOf: I64;
+    // En arm64, la última cuenta que deja avisos que aún no ha mirado nadie, y cómo está escrita. Si llega otra antes, se escribe sin ellos.
+    pub Loud: I64;
+    pub LoudWord: I64;
 }
 
 // `In` = `Base` + `Index` desplazado.
@@ -129,7 +132,7 @@ pub struct Number {
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -222,6 +225,7 @@ extend Asm {
         self.ProductEnd = -1;
         self.Zeroed = -1;
         self.Flagged = -1;
+        self.Loud = -1;
         edit self.Spots.Clear();
     }
     // En arm64, el otro registro del marco, `low` por debajo de rbp. Quien lo pide lo ha guardado.
@@ -651,9 +655,10 @@ extend Asm {
         edit self.Do(0, 3984 + how, 1, 0, Rm.Reg(a), 0, true);
         edit self.Do(0, 4022, 4, a, Rm.Reg(a), 0, true);
     }
-    pub fn MoveIf(self: edit, how: view I64, to: view I64, source: view I64) with no_io {
+    // `size`, en arm64: lo que ha salido de una cuenta de cuatro bytes se lee antes así.
+    pub fn MoveIf(self: edit, how: view I64, to: view I64, source: view I64, size: view I64 = 8) with no_io {
         if self.Arm {
-            arm.MoveIf(edit self, how, to, source);
+            arm.MoveIf(edit self, how, to, source, size);
             return;
         }
         edit self.Do(0, 3904 + how, 8, to, Rm.Reg(source));
