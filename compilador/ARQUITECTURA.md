@@ -518,6 +518,7 @@ Lo optimizado pasa antes por `opt.Better`, que da IR como la que recibe. Los pas
 | `opt.n` | El orden de los pasos, y los que miran locales sueltos: campos por su cuenta, lo repetido una vez, lo que no cambia fuera del bucle, elegir sin saltar |
 | `../vm/inline.n`, `fronts.n` | Funciones pegadas en quien las llama: enteras, o solo su principio cuando casi siempre acaban ahí |
 | `ranges.n` | Entre qué dos números está cada local en cada sitio: de ahí sale qué comprobación sobra |
+| `paths.n` | Por dónde se pasa: saltos de los que ya se sabe el destino, y lo que llega vacío y no hay que soltar |
 | `reads.n`, `merge.n` | Qué préstamos solo se miran, y qué valores grandes no hace falta copiar |
 | `quick.n`, `lanes.n`, `twos.n`, `words.n` | Bucles sin comprobar en cada vuelta, de 16 en 16 bytes, campos seguidos a la vez y bytes seguidos de una vez |
 | `steps.n`, `table.n`, `cold.n` | Al escribir: direcciones que avanzan, preguntas seguidas por tabla y lo que solo sirve para fallar, al final |
@@ -527,6 +528,10 @@ Lo optimizado pasa antes por `opt.Better`, que da IR como la que recibe. Los pas
   al entrar y, si no se cumple, se hace el bucle de siempre, que falla en su sitio.
 - **Un paso equivocado no puede salir igual en los dos lados**: `nexo interno corre PROGRAMA` ejecuta en el intérprete la IR ya optimizada, y el contrato y la IR al azar
   comparan eso con lo de sin optimizar.
+- **Lo que pasa de una vuelta a la siguiente es lo que marca el paso de un bucle**, y varios pasos de `opt.n` solo quitan espera de ahí: sumar uno según una pregunta
+  (`Nudges`), el menor de tres (`Latest`), juntar avisos de desborde de dos en dos (`Evenly`). Con decimales no se cambia nunca el orden: se suman de varios en varios
+  solo las cuentas de antes, y el total se hace de uno en uno (`Lane.Sum`).
+- **Lo que da más vueltas tiene antes los registros** (`alloc.n`, con lo que estima `cold.Often`), y la copia lenta de un bucle, casi ninguno.
 - **Una función que se mira para la recarga no se toca** (`apart.Held`): las tablas de un cambio dicen dónde está cada uno de sus locales. Se saca aparte lo que
   da vueltas sin leer, escribir ni esperar; si un bucle escribe solo a veces, el de siempre se queda entero detrás y se vuelve a él justo donde toca. Las funciones que
   solo calculan no se miran, y se optimizan y se pegan como en cualquier ejecutable.
