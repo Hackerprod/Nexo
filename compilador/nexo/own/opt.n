@@ -1479,6 +1479,19 @@ extend Work {
         // Las direcciones que no mira nadie.
         var named = core.FillList(false, self.locals.Len());
         for x in self.code {
+            var uses: List<Use> = [];
+            x.Places(edit uses);
+            for u in uses {
+                let own = match x {
+                    Inst.Ref(d, q) => {
+                        value: u.At.Base == d and q.Base != d;
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
+                named[u.At.Base] = named[u.At.Base] or not own;
+            }
             for l in ReadsOf(x) {
                 named[l] = true;
             }
