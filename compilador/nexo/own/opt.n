@@ -1476,6 +1476,24 @@ extend Work {
     fn Dead(self: edit, p: view Program) -> Bool {
         var did = false;
         let hollow = self.hollow;
+        // Las direcciones que no mira nadie.
+        var named = core.FillList(false, self.locals.Len());
+        for x in self.code {
+            for l in ReadsOf(x) {
+                named[l] = true;
+            }
+        }
+        for i in 0..<self.code.Len() {
+            match self.code[i] {
+                Inst.Ref(d, q) => {
+                    if d >= self.params and not named[d] and Still(q) {
+                        self.gone[i] = true;
+                        did = true;
+                    }
+                },
+                _ => {}
+            }
+        }
         for b in 0..<self.blocks.Len() {
             var now = self.After(b);
             var i = self.blocks[b].to;
