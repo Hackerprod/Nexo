@@ -11,6 +11,7 @@ pub const Rsi: I64 = comptime 6;
 pub const Rdi: I64 = comptime 7;
 
 // Un sitio de la memoria: base + índice * escala + más allá. Sin índice, -1. Con `Symbol`, desde donde esté ese símbolo, y no hay base.
+@derive(PartialEq)
 pub struct Mem {
     pub Base: I64;
     pub Index: I64;
@@ -124,6 +125,10 @@ pub struct Asm {
     pub LoneDisp: I64;
     // Dónde estaba el último sitio al que se puede saltar.
     pub Edge: I64;
+    // Lo último escrito, si es guardar un registro entero: hasta dónde llega, dónde y cuál. Leerlo enseguida es usar ese registro.
+    saved: I64;
+    savedAt: Mem;
+    savedOf: I64;
 }
 
 // `In` = `Base` + `Index` desplazado. Con `Symbol`, a `Disp` de ese símbolo.
@@ -142,7 +147,7 @@ pub struct Number {
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0, -1, 0, 0, 0, 0);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0, -1, 0, 0, 0, 0, -1, Near(0, 0), -1);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -237,6 +242,7 @@ extend Asm {
         self.Flagged = -1;
         self.Loud = -1;
         self.Lone = -1;
+        self.saved = -1;
         self.Edge = self.Code.Len();
         edit self.Spots.Clear();
     }
@@ -484,6 +490,13 @@ extend Asm {
     }
     // Lee un entero de ese tamaño y lo deja en todo el registro.
     pub fn Load(self: edit, to: view I64, size: view I64, signed: view Bool, m: view Mem) with no_io {
+        if size == 8 and self.saved == self.Code.Len() and m == self.savedAt {
+            edit self.Move(to, self.savedOf);
+            if to != self.savedOf and to != m.Base and to != m.Index {
+                self.saved = self.Code.Len();
+            }
+            return;
+        }
         if self.Arm {
             arm.Load(edit self, to, size, signed, m);
             return;
@@ -515,9 +528,14 @@ extend Asm {
     pub fn Store(self: edit, size: view I64, m: view Mem, source: view I64) with no_io {
         if self.Arm {
             arm.Store(edit self, size, m, source);
-            return;
+        } else {
+            edit self.Do(0, if size == 1 then 136 else 137, size, source, Rm.At(m), 0, size == 1);
         }
-        edit self.Do(0, if size == 1 then 136 else 137, size, source, Rm.At(m), 0, size == 1);
+        if size == 8 and m.Symbol < 0 {
+            self.saved = self.Code.Len();
+            self.savedAt = m;
+            self.savedOf = source;
+        }
     }
     pub fn StoreK(self: edit, size: view I64, m: view Mem, n: view I64) with no_io {
         if self.Arm {
