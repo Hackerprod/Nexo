@@ -1266,7 +1266,7 @@ extend Gen {
         var at = 0;
         // Lo pequeño, de ocho en ocho: suele estar recién escrito así, y leer de una vez lo que se ha escrito en dos hace esperar a la máquina.
         let fixed = from.Symbol >= 0 and from.Base >= 0;
-        while size - at >= 16 and (size > 48 or fixed and not self.a.Arm) {
+        while size - at >= 16 and (size > 48 or fixed) {
             edit self.a.Both(Beyond(to, at), Beyond(from, at));
             at += 16;
         }
