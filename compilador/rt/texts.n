@@ -313,6 +313,15 @@ pub fn Add(s: view I64, p: view I64, n: view I64) with unrestricted {
 
 pub fn Append(s: view I64, other: view I64) with unrestricted {
     let n = Length(other);
+    // Uno que va dentro de su valor se copia entero de una vez, sin contar: lo que sobra cae donde aún no hay nada, y lo tapa el siguiente.
+    if Inside(other) and Last(s, 24) {
+        let b = GetI64(s, buffer);
+        let at = GetI64(b, used);
+        Three(At(b, data.WrappingAdd(at)), GetU64(other, 0), GetU64(other, 8), GetU64(other, 16));
+        PutI64(b, used, at.WrappingAdd(n));
+        PutI64(s, count, GetI64(s, count).WrappingAdd(n));
+        return;
+    }
     let b = GetI64(other, buffer);
     // Añadir a uno vacío es quedarse con el otro, si es todo lo que hay en su búfer y no le sobra mucho sitio: un trozo retendría el resto.
     if b > 0 and n > short and Length(s) == 0 and n == GetI64(b, used) and GetI64(b, fits) / 2 <= n + 32 and not Last(s, n) {
