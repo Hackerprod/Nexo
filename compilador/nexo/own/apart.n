@@ -806,5 +806,12 @@ pub fn Faster(p: move Program, guide: edit Guide) -> Program with unrestricted {
     var q = move p;
     Outlined(edit q, edit guide);
     let held = Held(q, guide);
-    return opt.Better(move q, held, false, raw.Host() >= 10);
+    q = opt.Better(move q, held, false, raw.Host() >= 10);
+    let starts = inline.Small(edit q, held);
+    for f in 0..<guide.Hooks.Len() {
+        if held[f] and not starts[f].IsEmpty() {
+            Moved(edit guide.Hooks[f], starts[f]);
+        }
+    }
+    return move q;
 }

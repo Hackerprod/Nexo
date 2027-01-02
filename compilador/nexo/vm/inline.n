@@ -32,6 +32,8 @@ struct Inliner {
     most: I64;
     // Todas, y no solo las pequeñas de `std/`.
     all: Bool;
+    // También con bucles dentro.
+    loops: Bool;
     // Las que solo se llaman desde un sitio, y caben.
     sole: List<Bool>;
     known: List<Known>;
@@ -81,7 +83,7 @@ pub fn Pasted(p: edit Program, sealed: view List<Bool>) -> List<List<I64>> with 
 }
 
 fn Paste1(p: edit Program, sealed: view List<Bool>, size: view I64, all: view Bool, sole: view List<Bool>, held: view List<Bool>) -> List<List<I64>> {
-    var made = Inliner(size, all, sole, [], [], []);
+    var made = Inliner(size, all, all, sole, [], [], []);
     for f in 0..<p.Funcs.Len() {
         edit made.known.Push(Known(if f < sealed.Len() and sealed[f] or f < held.Len() and held[f] then 2 else 0, [], [], [], false, -1));
         edit made.done.Push(f < held.Len() and held[f]);
@@ -94,6 +96,22 @@ fn Paste1(p: edit Program, sealed: view List<Bool>, size: view I64, all: view Bo
         edit made.starts.Push(move same);
     }
     for f in 0..<p.Funcs.Len() {
+        edit made.Into(edit p, f);
+    }
+    return move made.starts;
+}
+
+// En las de `held`, que son las que se miran para la recarga, las pequeñas que solo calculan, ya optimizadas: si una de esas cambia, quien la llama ya se
+// hace de nuevo. Da, de cada una de las de `held`, dónde ha quedado cada instrucción.
+pub fn Small(p: edit Program, held: view List<Bool>) -> List<List<I64>> with no_io {
+    var made = Inliner(most, true, false, [], [], [], []);
+    for f in 0..<p.Funcs.Len() {
+        let mine = f < held.Len() and held[f];
+        edit made.known.Push(Known(if mine then 2 else 0, [], [], [], false, -1));
+        edit made.done.Push(not mine);
+        edit made.starts.Push([]);
+    }
+    for f in 0..<held.Len() {
         edit made.Into(edit p, f);
     }
     return move made.starts;
@@ -160,7 +178,7 @@ extend Inliner {
         var rets = 0;
         for i in 0..<f.Code.Len() {
             let x = f.Code[i];
-            if not Simple(x, i, self.all) {
+            if not Simple(x, i, self.loops) {
                 return no;
             }
             match x {
