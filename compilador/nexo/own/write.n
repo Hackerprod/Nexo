@@ -1112,6 +1112,21 @@ extend Gen {
             }
         }
     }
+    // ¿Puede estar en ese registro?
+    fn Sits(self: view, p: view Program, o: view Opnd, r: view I64) -> Bool {
+        let l = LocalOf(o);
+        if l < 0 {
+            return false;
+        }
+        return match self.homes[l] {
+            Home.Gpr(x) => {
+                value: x == r;
+            },
+            _ => {
+                value: p.Funcs[self.f].Locals[l].IsRef;
+            }
+        };
+    }
     // Dónde está, si es de 64 bits, está en la memoria y la máquina puede hacer cuentas con él desde ahí.
     fn Word(self: view, p: view Program, o: view Opnd) -> Option<Mem> {
         if self.a.Arm {
@@ -3156,6 +3171,15 @@ extend Gen {
                 let whole = TypeOf(p, p.Funcs[f], q);
                 let e = Under(p, whole, Proj.At(from));
                 let size = self.shapes.All[e].Size;
+                // La dirección, ya en su registro, si el que dice cuántos no está en él.
+                let to = match self.HomeOf(d) {
+                    Home.Pair(a, _) => {
+                        value: if self.Sits(p, n, a) then accumulator else a;
+                    },
+                    _ => {
+                        value: accumulator;
+                    }
+                };
                 var b = Near(0, 0);
                 if self.Bare(p, q) {
                     match self.HomeOf(q.Base) {
@@ -3174,23 +3198,24 @@ extend Gen {
                             }
                         },
                         _ => {
-                            edit self.a.Load(second, 8, false, b);
-                            b = Near(second, 0);
+                            let r = if Whole(from) == Some(0) then to else second;
+                            edit self.a.Load(r, 8, false, b);
+                            b = Near(r, 0);
                         }
                     }
                 }
                 match Whole(from) {
                     Some(k) => {
-                        edit self.a.Lea(accumulator, Beyond(b, k * size));
+                        edit self.a.Lea(to, Beyond(b, k * size));
                     },
                     None => {
                         let i = edit self.Int(p, from, third);
                         if Power(size) {
-                            edit self.a.Lea(accumulator, Mem(b.Base, i, size, b.Disp, -1));
+                            edit self.a.Lea(to, Mem(b.Base, i, size, b.Disp, -1));
                         } else {
                             edit self.a.MulK(8, third, Rm.Reg(i), size);
                             edit self.a.Loose();
-                            edit self.a.Lea(accumulator, Mem(b.Base, third, 1, b.Disp, -1));
+                            edit self.a.Lea(to, Mem(b.Base, third, 1, b.Disp, -1));
                         }
                     }
                 }
@@ -3198,10 +3223,10 @@ extend Gen {
                 match self.HomeOf(d) {
                     Home.Pair(a, b) => {
                         edit self.a.Move(b, c);
-                        edit self.a.Move(a, accumulator);
+                        edit self.a.Move(a, to);
                     },
                     Home.Slot(at) => {
-                        edit self.a.Store(8, at, accumulator);
+                        edit self.a.Store(8, at, to);
                         edit self.a.Store(8, Beyond(at, 8), c);
                     },
                     _ => {}
@@ -6727,20 +6752,17 @@ extend Gen {
             let m = edit self.Again(x, third);
             let n = edit self.Again(y, third);
             edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
-            edit self.a.Alu(asm.And, 8, accumulator, Rm.At(Beyond(n, 16)));
-            if self.a.Arm {
-                edit self.a.Test(8, accumulator, accumulator);
-            }
+            edit self.a.Load(second, 8, false, Beyond(n, 16));
+            edit self.a.Test(8, accumulator, second);
             edit self.a.JumpIf(asm.NotLess, slow);
-            edit self.a.Load(accumulator, 8, false, Beyond(m, 16));
-            edit self.a.Alu(asm.Cmp, 8, accumulator, Rm.At(Beyond(n, 16)));
+            edit self.a.Alu(asm.Cmp, 8, accumulator, Rm.Reg(second));
             edit self.a.JumpIf(asm.NotSame, join);
-            edit self.a.Set0(accumulator);
             for k in [1, 0] {
-                edit self.a.Load(second, 8, false, Beyond(m, k * 8));
-                edit self.a.Alu(asm.Xor, 8, second, Rm.At(Beyond(n, k * 8)));
-                edit self.a.Alu(asm.Or, 8, accumulator, Rm.Reg(second));
+                let r = if k == 1 then accumulator else second;
+                edit self.a.Load(r, 8, false, Beyond(m, k * 8));
+                edit self.a.Alu(asm.Xor, 8, r, Rm.At(Beyond(n, k * 8)));
             }
+            edit self.a.Alu(asm.Or, 8, accumulator, Rm.Reg(second));
         }
         if self.a.Arm {
             edit self.a.Test(8, accumulator, accumulator);
