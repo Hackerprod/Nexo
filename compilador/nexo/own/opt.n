@@ -4142,6 +4142,16 @@ extend Work {
                 }
             }
         }
+        // Lo que se busca de 16 en 16 se prepara donde se busca: muchas veces ni se llega.
+        var sought: List<I64> = [];
+        for i in l.head..=l.end {
+            match self.code[i] {
+                Inst.Raw(_, RawOp.Lanes(Lane.Seek(_)), _, v) => {
+                    edit sought.Push(NamedIn(v[1]));
+                },
+                _ => {}
+            }
+        }
         var out: List<Inst> = [];
         var numbers: List<Twin> = [];
         for i in l.head..=l.end {
@@ -4164,7 +4174,7 @@ extend Work {
                 _ => {}
             }
             let d = x.Dst();
-            if d < self.params or not (if spots then self.Locates(p, x) else self.plain[d] or self.Sees(p, x)) or self.writes[d] != 1 {
+            if d < self.params or not (if spots then self.Locates(p, x) else self.plain[d] or self.Sees(p, x)) or self.writes[d] != 1 or sought.Contains(d) and self.reads[d] == 1 {
                 continue;
             }
             let y = self.code[i];
@@ -7128,8 +7138,8 @@ extend Work {
         for i in 0..<self.code.Len() {
             if i == h {
                 edit code.Push(Inst.Bin(stop + 1, Bin.WrapAdd, Opnd.Local(s.step), Opnd.Const(Value.Int(Num(false, U64(near)))), s.int));
-                edit code.Push(Inst.Bin(fits, Bin.Lt, Opnd.Local(stop + 1), s.top, s.int));
                 edit code.Push(Inst.Store(At(stop), s.top));
+                edit code.Push(Inst.Bin(fits, Bin.Lt, Opnd.Local(stop + 1), s.top, s.int));
                 edit code.Push(Inst.Br(Opnd.Local(fits), h + 4, h + 5));
                 edit code.Push(Inst.Store(At(stop), Opnd.Local(stop + 1)));
                 for _ in 0..<n {

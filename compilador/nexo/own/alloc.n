@@ -460,7 +460,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
     }
     for g in left {
         let x = groups[g];
-        Serve(edit waits, Worth(x.weight, x.need, kinds[x.all[0]]), edit taken, kinds, hints, wants, free, kept, others, edit stays, edit out);
+        Serve(edit waits, Worth(x.weight, x.need, kinds[x.all[0]]), edit taken, kinds, hints, wants, free, kept, others, often[0], edit stays, edit out);
         if short[x.all[0]] and not taken[x.all[0]].IsEmpty() {
             continue;
         }
@@ -469,7 +469,7 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
             Within(x.all[0], sites, rings, hard, soft, kinds, edit waits);
             continue;
         }
-        if Seat(x.all, x.need, x.weight, false, kinds, hints, wants, free, kept, others, edit stays, edit out) {
+        if Seat(x.all, x.need, x.weight, false, kinds, hints, wants, free, kept, others, often[0], edit stays, edit out) {
             continue;
         }
         if x.all.Len() == 1 {
@@ -484,12 +484,12 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
             return -Worth(weight[l], needs[l], kinds[l]);
         });
         for l in alone {
-            if not Seat([l], needs[l], weight[l], false, kinds, hints, wants, free, kept, others, edit stays, edit out) and not rings.IsEmpty() {
+            if not Seat([l], needs[l], weight[l], false, kinds, hints, wants, free, kept, others, often[0], edit stays, edit out) and not rings.IsEmpty() {
                 Within(l, sites, rings, hard, soft, kinds, edit waits);
             }
         }
     }
-    Serve(edit waits, 0, edit taken, kinds, hints, wants, free, kept, others, edit stays, edit out);
+    Serve(edit waits, 0, edit taken, kinds, hints, wants, free, kept, others, often[0], edit stays, edit out);
     return out;
 }
 
@@ -654,7 +654,7 @@ fn Without(all: edit List<Stay>, one: view Stay) {
 }
 
 // Da registro a los que esperan y lo aprovechan al menos `worth`.
-fn Serve(waits: edit List<Wait>, worth: view I64, taken: edit List<List<Stay>>, kinds: view List<I64>, hints: view List<I64>, wants: view List<List<I64>>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) {
+fn Serve(waits: edit List<Wait>, worth: view I64, taken: edit List<List<Stay>>, kinds: view List<I64>, hints: view List<I64>, wants: view List<List<I64>>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, entry: view I64, stays: edit List<List<Stay>>, out: edit Given) {
     while not waits.IsEmpty() and waits[waits.Len() - 1].worth >= worth {
         let w = waits[waits.Len() - 1];
         Drop(edit waits.Pop());
@@ -687,7 +687,7 @@ fn Serve(waits: edit List<Wait>, worth: view I64, taken: edit List<List<Stay>>, 
             }
         }
         var one = Given(core.FillList(-1, w.local + 1), core.FillList(-1, w.local + 1), []);
-        if Seat([w.local], w.need, w.gain, w.half, kinds, hints, wants, free, kept, others, edit stays, edit one) {
+        if Seat([w.local], w.need, w.gain, w.half, kinds, hints, wants, free, kept, others, entry, edit stays, edit one) {
             edit out.Spots.Push(Spot(w.fills, w.local, w.ring.From, w.ring.To, one.First[w.local], one.Second[w.local]));
             taken[w.local] = Joined(taken[w.local], w.need.Stays);
             continue;
@@ -752,7 +752,7 @@ fn Wanted(all: view List<I64>, need: view Need, wants: view List<List<I64>>, sta
     return -1;
 }
 
-fn Seat(all: view List<I64>, need: view Need, weight: view I64, half: view Bool, kinds: view List<I64>, hints: view List<I64>, wants: view List<List<I64>>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, stays: edit List<List<Stay>>, out: edit Given) -> Bool {
+fn Seat(all: view List<I64>, need: view Need, weight: view I64, half: view Bool, kinds: view List<I64>, hints: view List<I64>, wants: view List<List<I64>>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, entry: view I64, stays: edit List<List<Stay>>, out: edit Given) -> Bool {
     let kind = if half then 1 else kinds[all[0]];
     // Apartarlo en cada llamada es guardarlo y volver a leerlo: tiene que salir a cuenta.
     let spare = not need.Calls and weight > need.Cost * (if kind == 3 then 4 else 2);
@@ -760,8 +760,10 @@ fn Seat(all: view List<I64>, need: view Need, weight: view I64, half: view Bool,
         return false;
     }
     let base = if kind == 2 then 32 else 0;
+    // Usar uno de los que respeta una llamada es guardarlo al entrar: si las que hay en medio casi nunca se hacen, sale mejor apartar otro en ellas.
+    let dear = need.Calls or need.Cost >= entry and need.Cost > 0;
     var got = -1;
-    for list in [if kind == 2 then others else if need.Calls or need.Cost > 0 then kept else free, if kind == 2 or not spare then [] else if need.Cost > 0 then free else kept] {
+    for list in [if kind == 2 then others else if dear then kept else free, if kind == 2 or not spare then [] else if dear then free else kept] {
         if got < 0 {
             // El que quiere el segundo no se lo queda el primero.
             let held = if kind == 3 then Wanted(all, need, wants, stays, out, list) else -1;

@@ -2093,8 +2093,17 @@ extend Gen {
         let friends = Friends(p, code, live, often);
         let hints = self.Hints(p, p.Funcs[f], live, often);
         let wants = Wants(code, live, kinds);
+        // Los que traen los parámetros, los últimos: quien no los pide se queda con otro, y el parámetro no tiene que moverse.
+        var loose: List<I64> = [];
+        for last in [false, true] {
+            for r in Having(self.a.Arm, free) {
+                if hints[0..<p.Funcs[f].Params * 2].Contains(r) == last {
+                    edit loose.Push(r);
+                }
+            }
+        }
         var lengths: List<I64> = [];
-        var given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, friends, hints, wants, Having(self.a.Arm, free), Having(self.a.Arm, kept), Having(self.a.Arm, others));
+        var given = alloc.Give(p.Funcs[f], rings, calls, often, self.needs, kinds, weight, friends, hints, wants, loose, Having(self.a.Arm, kept), Having(self.a.Arm, others));
         if spare and Short(given, kinds, weight, self.needs) {
             // Falta sitio: lo que se lee solo para compararlo se compara donde está, y cuántos tiene una vista se mira en el segundo registro de la vista. Su
             // registro es para otro. Solo si así sale de verdad, y si con el reparto nuevo se va menos a la memoria.
@@ -2126,7 +2135,7 @@ extend Gen {
                             more[of[l]] += weight[l];
                         }
                     }
-                    let other = alloc.Give(p.Funcs[f], rings, calls, often, needs, less, more, friends, hints, wants, Having(false, free), Having(false, kept), Having(false, others));
+                    let other = alloc.Give(p.Funcs[f], rings, calls, often, needs, less, more, friends, hints, wants, loose, Having(false, kept), Having(false, others));
                     let now = self.Compared(p, f, live, other, was);
                     let right = all.Filter(fn [view now, view of, view other](l: view I64) -> Bool {
                         return if of[l] >= 0 then other.Second[of[l]] >= 0 else now.Contains(l);
@@ -2281,6 +2290,15 @@ extend Gen {
                             out[l * 2 + 1] = if n > 1 then passed[at + 1] else -1;
                         }
                         at += n;
+                    }
+                },
+                // En arm64 lo que se da va en los mismos en que se recibe.
+                Inst.Ret(Opnd.Local(l)) => {
+                    let n = if f.Locals[l].IsRef then 1 else if InMemory(p, f.Locals[l].Type, self.shapes) then 0 else Ints(p, f.Locals[l].Type, self.shapes);
+                    if self.a.Arm and n > 0 and l >= f.Params and worth[l] < often[i] {
+                        worth[l] = often[i];
+                        out[l * 2] = passed[0];
+                        out[l * 2 + 1] = if n > 1 then passed[1] else -1;
                     }
                 },
                 _ => {}
