@@ -112,7 +112,19 @@ se comparan segundo a segundo.
 - Comprobar tarda lo mismo. La memoria de `nexo` al construir desde cero sube como mucho un 25 % (de 32 a 40 MB en envíos), y ya no hace falta la del compilador de C.
 - Con 100.000 líneas, la medida corta: 1,25 s desde cero y entre 1,2 y 1,7 s tras cualquier cambio, también el de un tipo que usan todos. Son 252 MB.
 - No se guarda nada de una vez para otra: siempre se escribe entero, así que da igual qué haya cambiado.
-- Optimizar sigue yendo por C, y tarda lo que antes.
+
+### Lo optimizado
+
+2 de enero de 2027, Linux x86-64, otra máquina virtual con cuatro procesadores. Desde ese día `nexo build` tampoco pasa ahí por C.
+
+| Programa | Por C, la 0.9 | Ahora |
+|---|---:|---:|
+| sintético, 10.369 líneas | 19,66 s | 0,84 s |
+| sintético, 100.017 líneas | 171,7 s | 5,5 s |
+
+- Las dos columnas no son de la misma máquina. Con los 85 programas del repositorio, por turnos en una sola, son 14,5 segundos de procesador en vez de 118,5, y ninguno
+  pasa del 28 % de lo que tarda por C.
+- Con 100.000 líneas son 464 MB, cuando el compilador de C llegaba a 773. Se va en escribir el código el 86 % del tiempo.
 
 ## Windows, en el PC del propietario
 
