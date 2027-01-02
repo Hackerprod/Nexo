@@ -23,6 +23,25 @@ E="$D/envios.csv --formato json --max-rechazos 20000 --registro error"
 for p in $(echo $3 | tr , ' '); do
   case $p in envios) F=/tmp/w1/compilador/ejemplos/validacion/envios/main.n; A=$E;; envios_vistas) F=$B/$p.n; A=$E;; MATMUL) F=$B/bateria/g1/$p/main.n; A="$D/MATMUL.bin 512";; STENCIL) F=$B/bateria/g1/$p/main.n; A="$D/STENCIL.bin 2048 2048";; LEV) F=$B/bateria/g1/$p/main.n; A="$D/LEV.bin 10000 10000";; bfs) F=$B/bateria/g2/$p/main.n; A=$D/BFS.bin;; radix) F=$B/bateria/g2/$p/main.n; A=$D/RADIX.bin;; CRC32|RLE) F=$B/bateria/g3/$p/main.n; A=$D/r.bin;; *) F=$B/$p.n; A=;; esac
   for k in $(echo $V | tr , ' '); do w=${k#v}; m=1; cc=; [ $k = porc ] && { w=1; m=0; }; [ $k = clang ] && { w=1; m=0; cc="NEXO_CC=clang"; }; env $cc NEXO_PROPIO=$m /tmp/w$w/compilador/hecho/nexo build $F -o $D/$p.$k > /dev/null 2>&1 || echo "no construye $p $k"; done
+  if [ "$4" = perf ] && [ "$(uname)" = Darwin ]; then
+    clang -O2 -w -dynamiclib -o $D/pcs.dylib $R/compilador/pruebas/pcs.c
+    for k in $(echo $V | tr , ' '); do w=${k#v}; m=1; [ $k = porc ] && { w=1; m=0; }; NEXO_PROPIO=$m /tmp/w$w/compilador/hecho/nexo build --no-hot $F -o $D/$p.$k.s > /dev/null 2>&1
+      for i in $(seq 1 25); do PCS=$D/pcs.$i DYLD_INSERT_LIBRARIES=$D/pcs.dylib $D/$p.$k.s $A > /dev/null 2>&1; done
+      python3 - $D $p $k <<'P'
+import struct,sys,collections
+d,p,k=sys.argv[1:]; c=collections.Counter(); N=0; out=0
+for i in range(1,26):
+    b=open('%s/pcs.%d'%(d,i),'rb').read(); n,base=struct.unpack('<QQ',b[:16]); n=min(n,len(b)//8-2)
+    for x in struct.unpack('<%dQ'%n,b[16:16+8*n]):
+        N+=1
+        if 0<=x-base<1<<26: c[x-base]+=1
+        else: out+=1
+print('PC ===',p,k,N,'fuera',out)
+for x,v in c.most_common(700): print('PC',k,'%x'%x,v)
+P
+      gzip -9c $D/$p.$k.s | base64 -b 300 | sed "s/^/Y$k /"
+    done; continue
+  fi
   if [ "$4" = perf ]; then
     which perf > /dev/null && perf --version > /dev/null 2>&1 || sudo apt-get install -y -q linux-tools-$(uname -r) linux-tools-common > /dev/null 2>&1; sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0 > /dev/null
     for k in $(echo $V | tr , ' '); do w=${k#v}; m=1; cc=; [ $k = porc ] && { w=1; m=0; }; [ $k = clang ] && { w=1; m=0; cc="NEXO_CC=clang"; }; env $cc NEXO_PROPIO=$m /tmp/w$w/compilador/hecho/nexo build --no-hot $F -o $D/$p.$k.s > /dev/null 2>&1
