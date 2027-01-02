@@ -1,0 +1,23 @@
+use std.map;
+use std.time;
+fn Main() {
+    var t = time.Ticks();
+    var mapa = map.New<I64, I64>();
+    for i in 0..<2000000 { edit mapa.Set(i * 7919 % 100000007, i); }
+    var u = time.Ticks();
+    Print("FASE meter {u - t}");
+    t = time.Ticks();
+    var suma = 0;
+    for i in 0..<8000000 { suma += mapa.GetOr(i * 104729 % 100000007, 1) % 1000; }
+    u = time.Ticks();
+    Print("FASE buscar {u - t}");
+    t = time.Ticks();
+    for i in 0..<1000000 { edit mapa.Remove(i * 2 * 7919 % 100000007); }
+    u = time.Ticks();
+    Print("FASE borrar {u - t}");
+    t = time.Ticks();
+    for i in 0..<2000000 { if mapa.Has(i * 7919 % 100000007) { suma += 1; } }
+    u = time.Ticks();
+    Print("FASE mirar {u - t}");
+    Print("{suma} {mapa.Len()}");
+}
