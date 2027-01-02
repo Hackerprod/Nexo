@@ -229,6 +229,131 @@ fn Kept(a: edit Asm) {
     a.Seen = a.Code.Len();
 }
 
+// Qué escribe una instrucción en la memoria.
+enum Wrote {
+    Nothing,
+    // Desde cuánto más allá de rbp, y cuántos bytes.
+    Stack(I64, I64),
+    Anything
+}
+
+fn Writes(a: view Asm, w: view U32) -> Wrote {
+    if w.ShiftRight(25).BitAnd(5) != 4 {
+        return Wrote.Nothing;
+    }
+    let real = w.ShiftRight(26).BitAnd(1) == 1;
+    let what = w.ShiftRight(22).BitAnd(3);
+    let high = I64(w.ShiftRight(30));
+    var at = 0;
+    var size = 0;
+    match w.ShiftRight(28).BitAnd(3) {
+        1 => {
+            return Wrote.Nothing;
+        },
+        2 => {
+            if what.BitAnd(1) == 1 {
+                return Wrote.Nothing;
+            }
+            if w.ShiftRight(23).BitAnd(3) != 2 {
+                return Wrote.Anything;
+            }
+            let each = if real then (if high == 0 then 4 else if high == 1 then 8 else 16) else if high == 0 then 4 else 8;
+            let far = I64(w.ShiftRight(15).BitAnd(127));
+            at = (if far >= 64 then far - 128 else far) * each;
+            size = each * 2;
+        },
+        3 => {
+            if what != 0 and not (real and what == 2 and high == 0) {
+                return Wrote.Nothing;
+            }
+            size = if what != 0 then 16 else if high == 0 then 1 else if high == 1 then 2 else if high == 2 then 4 else 8;
+            if w.ShiftRight(24).BitAnd(1) == 1 {
+                at = I64(w.ShiftRight(10).BitAnd(4095)) * size;
+            } else if w.ShiftRight(21).BitAnd(1) == 0 and w.ShiftRight(10).BitAnd(3) == 0 {
+                let far = I64(w.ShiftRight(12).BitAnd(511));
+                at = if far >= 256 then far - 512 else far;
+            } else {
+                return Wrote.Anything;
+            }
+        },
+        _ => {
+            return Wrote.Anything;
+        }
+    }
+    let base = I64(w.ShiftRight(5).BitAnd(31));
+    if base == R(asm.Rbp) {
+        return Wrote.Stack(at, size);
+    }
+    return if base == lower and a.Low > 0 then Wrote.Stack(at - a.Low, size) else Wrote.Anything;
+}
+
+fn OnStack(size: view I64, m: view Mem) -> Bool {
+    return size == 8 and m.Base == asm.Rbp and m.Index < 0 and m.Symbol < 0;
+}
+
+// Lo que sigue estando en un registro además de en la pila, después de lo escrito hasta aquí. Las dos últimas instrucciones se miran otra vez: a veces
+// se cambian cuando llega la de detrás.
+fn Listen(a: edit Asm) {
+    let end = a.Code.Len();
+    var q = (if a.Heard > end then end else a.Heard) - 8;
+    while q < end and not a.Doubles.IsEmpty() {
+        if q >= 0 {
+            let w = Word(a, q).WrappingU32();
+            let gone = Changes(w);
+            let wrote = Writes(a, w);
+            var k = 0;
+            while k < a.Doubles.Len() {
+                let d = a.Doubles[k];
+                let over = d.Since > end or d.Since <= q and (gone.ShiftRight(d.In).BitAnd(1) == 1 or (match wrote {
+                    Wrote.Nothing => {
+                        value: false;
+                    },
+                    Wrote.Stack(at, size) => {
+                        value: at < d.At + 8 and d.At < at + size;
+                    },
+                    Wrote.Anything => {
+                        value: true;
+                    }
+                }));
+                if over {
+                    Drop(edit a.Doubles.RemoveAt(k));
+                } else {
+                    k += 1;
+                }
+            }
+        }
+        q += 4;
+    }
+    a.Heard = end;
+}
+
+// El registro que ya tiene lo que hay ahí, o -1.
+fn Double(a: edit Asm, m: view Mem) -> I64 {
+    Listen(edit a);
+    for d in a.Doubles {
+        if d.At == m.Disp {
+            return d.In;
+        }
+    }
+    return -1;
+}
+
+// Lo que hay ahí acaba de quedar también en `r`.
+fn Doubled(a: edit Asm, m: view Mem, r: view I64) {
+    var k = 0;
+    while k < a.Doubles.Len() {
+        if a.Doubles[k].In == r or a.Doubles[k].At == m.Disp or a.Doubles.Len() > 11 {
+            Drop(edit a.Doubles.RemoveAt(k));
+        } else {
+            k += 1;
+        }
+    }
+    if a.Doubles.IsEmpty() {
+        a.Heard = a.Code.Len();
+    }
+    edit a.Doubles.Push(asm.Double(r, m.Disp, a.Code.Len()));
+}
+
 fn Made(a: edit Asm, base: view I64, index: view I64, shift: view I64) -> I64 {
     for k in 0..<a.Spots.Len() {
         let s = a.Spots[k];
@@ -435,8 +560,11 @@ fn Taken(a: edit Asm, size: view I64, b: view Rm) -> I64 {
             value: R(r);
         },
         Rm.At(m) => {
-            Access(edit a, 1, size, false, value, m);
-            value: value;
+            let had = if OnStack(size, m) then Double(edit a, m) else -1;
+            if had < 0 {
+                Access(edit a, 1, size, false, value, m);
+            }
+            value: if had >= 0 then had else value;
         }
     };
 }
@@ -642,6 +770,19 @@ pub fn Set(a: edit Asm, to: view I64, n: view I64) with no_io {
 }
 
 pub fn Load(a: edit Asm, to: view I64, size: view I64, signed: view Bool, m: view Mem) with no_io {
+    if OnStack(size, m) {
+        let had = Double(edit a, m);
+        if had >= 0 {
+            if had != R(to) {
+                Copy(edit a, R(to), had);
+                Noted(edit a, R(to), had);
+            }
+            return;
+        }
+        Access(edit a, 1, size, false, R(to), m);
+        Doubled(edit a, m, R(to));
+        return;
+    }
     Access(edit a, if signed and size < 8 then 2 else 1, size, false, R(to), m);
 }
 
@@ -656,7 +797,13 @@ pub fn Widen(a: edit Asm, to: view I64, size: view I64, signed: view Bool, sourc
 }
 
 pub fn Store(a: edit Asm, size: view I64, m: view Mem, source: view I64) with no_io {
+    if OnStack(size, m) {
+        Listen(edit a);
+    }
     Access(edit a, 0, size, false, R(source), m);
+    if OnStack(size, m) {
+        Doubled(edit a, m, R(source));
+    }
 }
 
 pub fn StoreK(a: edit Asm, size: view I64, where_: view Mem, n: view I64) with no_io {
@@ -871,6 +1018,7 @@ pub fn Lower(a: edit Asm) with no_io {
 pub fn Finish(a: edit Asm) with no_io {
     a.Pooling = false;
     edit a.Spots.Clear();
+    edit a.Doubles.Clear();
     if a.Pool.IsEmpty() {
         return;
     }

@@ -129,6 +129,16 @@ pub struct Asm {
     saved: I64;
     savedAt: Mem;
     savedOf: I64;
+    // En arm64, lo que hay en la pila y además en un registro, y hasta dónde del código se ha mirado que lo sigue estando.
+    pub Doubles: List<Double>;
+    pub Heard: I64;
+}
+
+// Los ocho bytes que están a `At` de rbp, en el registro `In` desde ese sitio del código.
+pub struct Double {
+    pub In: I64;
+    pub At: I64;
+    pub Since: I64;
 }
 
 // `In` = `Base` + `Index` desplazado. Con `Symbol`, a `Disp` de ese símbolo.
@@ -147,7 +157,7 @@ pub struct Number {
 }
 
 pub fn New(arm: view Bool, mac: view Bool) -> Asm with no_io {
-    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0, -1, 0, 0, 0, 0, -1, Near(0, 0), -1);
+    return Asm([], [], [], [], arm, false, 0, mac, -1, 0, 0, false, -1, 0, 0, 0, -1, -1, 0, 0, false, [], 2, 2, false, [], 0, -1, 0, -1, 0, -1, 0, 0, 0, 0, -1, Near(0, 0), -1, [], 0);
 }
 
 pub fn Fits8(n: view I64) -> Bool with no_io {
@@ -245,6 +255,7 @@ extend Asm {
         self.saved = -1;
         self.Edge = self.Code.Len();
         edit self.Spots.Clear();
+        edit self.Doubles.Clear();
     }
     // En arm64, el otro registro del marco, `low` por debajo de rbp. Quien lo pide lo ha guardado.
     pub fn Lower(self: edit, low: view I64) with no_io {
@@ -490,15 +501,15 @@ extend Asm {
     }
     // Lee un entero de ese tamaño y lo deja en todo el registro.
     pub fn Load(self: edit, to: view I64, size: view I64, signed: view Bool, m: view Mem) with no_io {
+        if self.Arm {
+            arm.Load(edit self, to, size, signed, m);
+            return;
+        }
         if size == 8 and self.saved == self.Code.Len() and m == self.savedAt {
             edit self.Move(to, self.savedOf);
             if to != self.savedOf and to != m.Base and to != m.Index {
                 self.saved = self.Code.Len();
             }
-            return;
-        }
-        if self.Arm {
-            arm.Load(edit self, to, size, signed, m);
             return;
         }
         if size == 8 {
@@ -528,9 +539,9 @@ extend Asm {
     pub fn Store(self: edit, size: view I64, m: view Mem, source: view I64) with no_io {
         if self.Arm {
             arm.Store(edit self, size, m, source);
-        } else {
-            edit self.Do(0, if size == 1 then 136 else 137, size, source, Rm.At(m), 0, size == 1);
+            return;
         }
+        edit self.Do(0, if size == 1 then 136 else 137, size, source, Rm.At(m), 0, size == 1);
         if size == 8 and m.Symbol < 0 {
             self.saved = self.Code.Len();
             self.savedAt = m;
