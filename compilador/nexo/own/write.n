@@ -1890,7 +1890,10 @@ extend Gen {
                     }
                 }
                 if detours[i] > 0 and self.Straight(i, detours[i]) {
+                    // Se sigue por donde acaba, aunque lo que ya va aparte acabe ahí también.
                     self.next = detours[i];
+                    falls = true;
+                    onto = detours[i];
                     edit parts.Push(Part(i + 1, detours[i]));
                     past = detours[i];
                 }
