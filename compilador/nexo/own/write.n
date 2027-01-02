@@ -1803,10 +1803,13 @@ extend Gen {
         }
         // Lo que solo hace un camino raro va aparte, detrás de lo demás.
         let detours = if self.easy and not self.framed then chill.Detours(p.Funcs[f].Code, live) else core.FillList(-1, p.Funcs[f].Code.Len());
+        let byways = if self.easy and not self.framed then self.Byways(p.Funcs[f].Code, live, detours, tables) else core.FillList(-1, p.Funcs[f].Code.Len() + 1);
         var parts = [Part(0, p.Funcs[f].Code.Len())];
         var part = 0;
         var past = 0;
         var falls = false;
+        // Por dónde se sigue si no se salta.
+        var onto = 0;
         var i = -1;
         while part < parts.Len() {
             i += 1;
@@ -1826,8 +1829,19 @@ extend Gen {
                 }
                 continue;
             }
-            self.next = if part > 0 and i + 1 == parts[part].to then -1 else i + 1;
+            if byways[i] >= 0 and (part == 0 or i > parts[part].from) {
+                // Lo de antes sigue por aquí, y no por donde acaba.
+                if falls and onto == i {
+                    edit self.a.Jump(self.labels[i]);
+                }
+                edit parts.Push(Part(i, byways[i]));
+                past = byways[i];
+                continue;
+            }
+            let after = if byways[i + 1] >= 0 then byways[i + 1] else i + 1;
+            self.next = if part > 0 and after >= parts[part].to then -1 else after;
             falls = not live[i] or not Ends(p.Funcs[f].Code[i], self.next);
+            onto = after;
             if i < self.turns.Len() and self.turns[i] {
                 if i > 0 and live[i - 1] and not Ends(p.Funcs[f].Code[i - 1], i) {
                     self.pc = i - 1;
@@ -1864,12 +1878,14 @@ extend Gen {
                     }
                     past = i + 2;
                     falls = true;
+                    onto = past;
                     continue;
                 }
                 if self.easy and not self.framed {
                     past = edit self.Chosen(p, f, live, i);
                     if past > i {
                         falls = true;
+                        onto = past;
                         continue;
                     }
                 }
@@ -3476,6 +3492,31 @@ extend Gen {
         }
     }
     // ¿Se puede escribir ese trozo en otro sitio? Sí, si ningún local cambia de lugar entre medias.
+    // Los trozos que se pueden escribir aparte: se entra y se sale de ellos saltando, y nada de lo que va junto se parte.
+    fn Byways(self: view, code: view List<Inst>, live: view List<Bool>, detours: view List<I64>, tables: view List<I64>) -> List<I64> {
+        var out = chill.Byways(code, live, self.asides);
+        for from in 0..<code.Len() {
+            let to = out[from];
+            if to < 0 {
+                continue;
+            }
+            var good = from > 0 and self.Straight(from - 1, to);
+            for k in from - 2..=to {
+                good = good and (k < 0 or k >= tables.Len() or tables[k] == -1);
+            }
+            for i in 0..<detours.Len() {
+                if detours[i] > 0 {
+                    let a = i + 1;
+                    let b = detours[i];
+                    good = good and (b < from or a > to or a <= from and b >= to or a >= from and b <= to);
+                }
+            }
+            if not good {
+                out[from] = -1;
+            }
+        }
+        return out;
+    }
     fn Straight(self: view, at: view I64, to: view I64) -> Bool {
         for k in at + 1..=to {
             if k < self.turns.Len() and self.turns[k] {

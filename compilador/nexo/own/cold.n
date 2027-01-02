@@ -141,6 +141,113 @@ pub fn Detours(code: view List<Inst>, live: view List<Bool>) -> List<I64> with n
     return out;
 }
 
+// En un bucle sin otros dentro, si se puede dar la vuelta sin llamar a nadie, eso es lo de siempre, y lo que acaba en una llamada pasa de vez en cuando.
+// De cada trozo por el que solo se pasa si toca llamar, donde empieza, dónde acaba; en lo demás, -1. Se escribe aparte, y así lo de siempre va seguido.
+pub fn Byways(code: view List<Inst>, live: view List<Bool>, calls: view List<Bool>) -> List<I64> with no_io {
+    let n = code.Len();
+    var out = core.FillList(-1, n + 1);
+    var ends = core.FillList(-1, n + 1);
+    for i in 0..<n {
+        if live[i] {
+            for to in Jumps(code[i]) {
+                if to <= i and ends[to] < i {
+                    ends[to] = i;
+                }
+            }
+        }
+    }
+    var rare = core.FillList(false, n + 1);
+    for h in 0..<n {
+        let end = ends[h];
+        if end < 0 {
+            continue;
+        }
+        var alone = true;
+        for k in h + 1..=end {
+            alone = alone and ends[k] < 0;
+        }
+        if not alone {
+            continue;
+        }
+        // Desde cuáles se acaba la vuelta sin llamar.
+        var easy = core.FillList(false, end - h + 2);
+        var i = end;
+        while i >= h {
+            if live[i] and not calls[i] {
+                easy[i - h] = match code[i] {
+                    Inst.Br(_, a, b) => {
+                        value: Eased(easy, h, end, a) or Eased(easy, h, end, b);
+                    },
+                    Inst.Jump(a) => {
+                        value: Eased(easy, h, end, a);
+                    },
+                    Inst.Ret(_) or Inst.Fault(_) => {
+                        value: false;
+                    },
+                    _ => {
+                        value: easy[i + 1 - h];
+                    }
+                };
+            } else if not live[i] {
+                easy[i - h] = easy[i + 1 - h];
+            }
+            i -= 1;
+        }
+        if not easy[0] {
+            continue;
+        }
+        var usual = core.FillList(false, end - h + 2);
+        usual[0] = true;
+        for k in h..=end {
+            if not usual[k - h] {
+                rare[k] = true;
+                continue;
+            }
+            if not live[k] {
+                usual[k + 1 - h] = true;
+                continue;
+            }
+            match code[k] {
+                Inst.Br(_, a, b) => {
+                    let one = Eased(easy, h, end, a);
+                    let two = Eased(easy, h, end, b);
+                    for to in [a, b] {
+                        if to > k and to <= end and (one == two or Eased(easy, h, end, to)) {
+                            usual[to - h] = true;
+                        }
+                    }
+                },
+                Inst.Jump(a) => {
+                    if a > k and a <= end {
+                        usual[a - h] = true;
+                    }
+                },
+                Inst.Ret(_) or Inst.Fault(_) => {},
+                _ => {
+                    usual[k + 1 - h] = true;
+                }
+            }
+        }
+    }
+    var i = 0;
+    while i < n {
+        if rare[i] {
+            let from = i;
+            while i < n and rare[i] {
+                i += 1;
+            }
+            out[from] = i;
+        } else {
+            i += 1;
+        }
+    }
+    return out;
+}
+
+fn Eased(easy: view List<Bool>, h: view I64, end: view I64, to: view I64) -> Bool {
+    return to == h or to > h and to <= end and easy[to - h];
+}
+
 // Los bucles en los que solo se entra por arriba y los trozos largos sin saltos: los que empiezan antes, antes, y los de fuera antes que los de dentro.
 pub fn Rings(code: view List<Inst>, live: view List<Bool>, often: view List<I64>) -> List<alloc.Ring> with no_io {
     let n = code.Len();
