@@ -172,7 +172,7 @@ programas de `ejemplos/`. Se repite con `ci.yml` y `iguales`, y `pruebas/ordenes
 
 - Vale con `--no-hot`, y con rutas relativas o `--map-path`. Un ejecutable que se puede cambiar en marcha apunta dónde está su código, que es de cada equipo.
 - Con `--debug` también, menos en macOS, donde los símbolos apuntan la hora y la carpeta de paso.
-- Otra versión del compilador de C da otro ejecutable. No se firma nada, así que no hay firma que apartar.
+- Donde se usa un compilador de C, otra versión da otro ejecutable.
 
 ### Perfil de Python
 
@@ -847,11 +847,12 @@ reserva ni falla (M13a queda abierto en eso).
 - `const length: I64` se escribe `length: I64`: es una diferencia elegida, en «Decisiones».
 - `unsafe fn` y los bloques `unsafe { }`: descartados por el propietario. HTTP con TLS escrito en Nexo: propuesto en §12, sin aprobar.
 
-**D17, el compilador en Nexo.** Desde la 0.10 está escrito en Nexo y se construye a sí mismo; Rust ya no hace falta para nada. Los ejecutables salen por C.
+**D17, el compilador en Nexo.** Desde la 0.10 está escrito en Nexo y se construye a sí mismo; Rust ya no hace falta para nada.
 
 - Recarga en caliente (§7): está, con sus tres niveles; lo que se aparta, en «Recarga en caliente». El diseño de H3, cambiar tipos con datos
   vivos, aprobado: `docs/proposals/recarga-h3-datos-vivos.md`.
-- El generador de código propio, sin LLVM ni C (§6). Hasta entonces se compila por medio de C, aceptado por el propietario como paso temporal.
+- El generador de código propio, sin LLVM (§6), escribe los ejecutables en Linux, en Windows y en los Mac con Apple Silicon. Falta quitar el C del todo: construir
+  `nexo` aún lo pide, por lo que queda en `rt/`, y por él van las librerías de C, los módulos de Python, `--cpu` y los Mac con Intel. El plan: `docs/proposals/backend-plan.md`.
 
 ## Recarga en caliente
 

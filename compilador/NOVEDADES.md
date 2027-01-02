@@ -2,13 +2,13 @@
 
 ## Sin publicar
 
-- **`nexo build` en Linux x86-64 ya no necesita un compilador de C**: el código máquina y el ejecutable los escribe Nexo, también lo optimizado. En Windows, en
-  Linux arm64 y en los Mac con Apple Silicon, con `--debug`; lo optimizado sigue ahí por C hasta que vaya igual de rápido. Con `--debug`, un programa pequeño se
-  construye en unas 5 centésimas de segundo. Con `--cc`, `--cpu` o librerías de C sigue yendo por C. Los Mac con Intel, igual. En Windows, si se construye
-  `nexo` sin clang, no lleva esta parte y todo va por C como antes.
+- **`nexo build` ya no necesita un compilador de C** en Linux, en Windows ni en los Mac con Apple Silicon: el código máquina y el ejecutable los escribe Nexo, con
+  `--debug` y optimizado. Con `--debug`, un programa pequeño se construye en unas 5 centésimas de segundo. Con `--cc`, `--cpu` o librerías de C sigue yendo por C,
+  y en los Mac con Intel, siempre. En Windows, si se construye `nexo` sin clang, no lleva esta parte y todo va por C como antes.
 - **Lo optimizado va a la par de lo que daba el compilador de C**, con la misma memoria. En los quince programas que se guardan, medidos en las máquinas de GitHub, la mediana va
   entre la de C y un 2 % por delante, y el que peor sale, un 6 % por detrás. Cien mil líneas se optimizan en unos 5 segundos y medio, cuando por C eran casi tres
   minutos.
+- **Arreglado: un programa optimizado podía no construirse en Linux**, con el aviso «un local sin sitio», si una función tenía muchas cuentas seguidas.
 - **La recarga de esos ejecutables tampoco lo necesita**, ni al cambiar un tipo, y un cambio entra en unas 3 décimas de segundo en vez de 1. Un cambio puede
   usar ya cualquier cosa de la biblioteca, aunque el ejecutable no la usara.
 - **Arreglado: `math.Bits32(0.1)`, con el decimal escrito ahí mismo**, daba otro número en los ejecutables de `--debug` que hace Nexo sin C.

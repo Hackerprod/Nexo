@@ -493,9 +493,9 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `p
 
 ## El generador propio
 
-En Linux, en Windows x86-64 y en macOS arm64, `nexo build --debug` va por `own/`. Lo optimizado, solo en Linux x86-64: en los demás va por `cgen` hasta que ahí
-también iguale a C (`medidas/velocidad.md`). `toolchain.Alone` dice cuándo; `NEXO_PROPIO=0` lo quita y `NEXO_PROPIO=1` lo pone también donde no es lo normal, que es
-como lo prueban `contrato`, `comparar`, `fuzz` y `recarga` en todos. Lo que lleva `--cc` o `--cpu` y los programas con librerías de C van siempre por `cgen`.
+En Linux, en Windows x86-64 y en macOS arm64, `nexo build` va por `own/`, con `--debug` y sin él (`medidas/velocidad.md`). `toolchain.Alone` dice cuándo;
+`NEXO_PROPIO=0` lo quita. `contrato`, `comparar`, `fuzz` y `recarga` prueban los dos en todos los sistemas. Los Mac con Intel, lo que lleva `--cc` o `--cpu` y los programas
+con librerías de C van por `cgen`.
 
 | Módulo | Qué hace |
 |---|---|
@@ -534,10 +534,17 @@ Lo optimizado pasa antes por `opt.Better`, que da IR como la que recibe. Los pas
   solo las cuentas de antes, y el total se hace de uno en uno (`Lane.Sum`).
 - **Una pregunta que contesta lo mismo en todas las vueltas se hace fuera** (`Forks`): el bucle sale dos veces, una por respuesta, si se hace en casi todas las vueltas.
 - **Lo que solo hace falta en un camino se calcula en ese camino** (`Sinks`), y lo que se lee de memoria, lo más cerca de quien lo usa (`Nearest`).
+- **A un sitio al que se llega por varios caminos le vale lo que sabían todos** (`Common`, en `Again`), pero eso no se guarda durante un bucle entero: ocuparía registros.
+- **Lo que solo pasa a veces se escribe detrás** (`cold.Detours` y `cold.Byways`): lo que hace el lado raro de una pregunta, y en un bucle sin otros dentro, lo que solo hace
+  falta cuando toca llamar a alguien. Al acabar un trozo así se salta a donde seguía (`onto`, en `write.n`), también si otro acaba en el mismo sitio.
+- **Un registro de los que respeta una llamada cuesta guardarlo al entrar**: lo tiene quien se usa casi siempre que se entra; los demás, solo si ya lo guarda otro (`Busy`).
+- **Lo que está en la pila y además en un registro se lee del registro** (`Asm.Doubles`). En x86-64 lo sigue `Do`, y lo que se escribe sin pasar por ahí lo olvida todo; en
+  arm64 se mira el código ya escrito (`Listen`). Una etiqueta, una llamada o escribir por una dirección que no es de la pila también lo olvidan.
+- **Un enum que solo se mira no se copia**: se lee su etiqueta y lo que lleva (`Split`), si son números; y el que se hace para un sitio se hace ya en él (`Births`).
 - **Lo que da más vueltas tiene antes los registros** (`alloc.n`, con lo que estima `cold.Often`), y la copia lenta de un bucle, casi ninguno.
 - **Una función que se mira para la recarga no se toca** (`apart.Held`): las tablas de un cambio dicen dónde está cada uno de sus locales. Se saca aparte lo que
   da vueltas sin leer, escribir ni esperar; si un bucle escribe solo a veces, el de siempre se queda entero detrás y se vuelve a él justo donde toca. Las funciones que
-  solo calculan no se miran, y se optimizan y se pegan como en cualquier ejecutable.
+  solo calculan no se miran, y se optimizan y se pegan como en cualquier ejecutable; las pequeñas, también dentro de las que se miran (`inline.Small`).
 - **El runtime ya compilado va dentro de `nexo`** (`runtime/N.o`, `carried.n`), así que no hace falta compilador de C. Con `NEXO_RT` se compila el de esa
   carpeta y se guarda en la caché. El de `nexo` mismo no va dentro: construirlo aún lo pide.
 - **Qué bibliotecas y qué versión de cada símbolo** se leen del propio `nexo` y de las del sistema que tiene cargadas (`toolchain.Machine`), y se guardan.
@@ -561,7 +568,7 @@ Lo optimizado pasa antes por `opt.Better`, que da IR como la que recibe. Los pas
 - **Las funciones de cada tipo** (`glue.n`) se escriben solo si alguien las pide, y una vez.
 - **Un entero en un registro está siempre extendido** a 64 bits según su signo, y `rax`, `rcx`, `rdx`, `xmm0` y `xmm1` son de paso.
 - **Lo prueban** el contrato entero, los programas al azar y la IR al azar, que comparan `nexo run`, con y sin optimizar, C y propio; y `pruebas/generaciones.n`, que `nexo`
-  construido así escriba otra vez el mismo ejecutable.
+  construido así escriba otra vez el mismo ejecutable, también optimizado por sí mismo.
 
 ## Programas grandes
 
