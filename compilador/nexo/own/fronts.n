@@ -326,6 +326,10 @@ fn Harmless(p: view Program, f: view Func, x: view Inst) -> Bool {
         Inst.Const(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) or Inst.Store(_, _) or Inst.Copy(_, _) or Inst.Len(_, _) or Inst.Tag(_, _) => {
             value: true;
         },
+        // Leer un byte de un texto, que fuera de él da -1.
+        Inst.CallExt(_, name, _) => {
+            value: name == "text_byte_at" or name == "text_byte_len";
+        },
         _ => {
             value: false;
         }

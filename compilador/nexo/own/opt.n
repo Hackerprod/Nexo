@@ -2424,13 +2424,79 @@ struct Said {
     yes: Bool;
 }
 
+// Lo que se sabe se llegue por donde se llegue.
+fn Common(known: view List<Option<Facts>>, before: view List<I64>) -> Facts {
+    var out = Facts([], [], []);
+    for k in 0..<before.Len() {
+        match known[before[k]] {
+            Some(f) => {
+                out = if k == 0 then Facts(f.had, f.checked, []) else Both(out, f);
+            },
+            None => {
+                return Facts([], [], []);
+            }
+        }
+    }
+    return out;
+}
+
+fn Both(a: view Facts, b: view Facts) -> Facts {
+    var out = Facts([], [], []);
+    for h in a.had {
+        var found = false;
+        for o in b.had {
+            found = found or o.at == h.at and Alike(o.x, h.x);
+        }
+        if found {
+            edit out.had.Push(h);
+        }
+    }
+    for c in a.checked {
+        var found = false;
+        for o in b.checked {
+            found = found or o.index == c.index and o.list == c.list;
+        }
+        if found {
+            edit out.checked.Push(c);
+        }
+    }
+    return out;
+}
+
 extend Work {
-    // Lo que ya está calculado y sigue valiendo se usa. A un bloque al que solo se llega desde otro le vale lo que sabía ese.
+    // Lo que ya está calculado y sigue valiendo se usa. A un bloque al que solo se llega desde otro le vale lo que sabía ese, y al que se llega desde varios,
+    // lo que sabían todos.
     // ¿Solo dice dónde están los bytes de un texto, en un local que no se vuelve a escribir?
     fn Sees(self: view, p: view Program, x: view Inst) -> Bool {
         return match x {
             Inst.Peek(d, _) => {
                 value: self.held[d] and self.writes[d] == 1 and d >= self.params and IsView(p, self.locals[d].Type);
+            },
+            _ => {
+                value: false;
+            }
+        };
+    }
+
+    // ¿Mira un byte de una vista que se pone una vez, en un sitio que es un número?
+    fn Lettered(self: view, x: view Inst) -> Bool {
+        return match x {
+            Inst.Raw(_, _, _, args) => {
+                value: match args[0] {
+                    Opnd.Local(v) => {
+                        value: v < self.held.Len() and self.held[v] and self.writes[v] == 1 and v >= self.params and (match args[1] {
+                            Opnd.Local(l) => {
+                                value: self.plain[l];
+                            },
+                            _ => {
+                                value: true;
+                            }
+                        });
+                    },
+                    _ => {
+                        value: false;
+                    }
+                };
             },
             _ => {
                 value: false;
@@ -2484,6 +2550,8 @@ extend Work {
         let roots = self.Roots();
         var from = self.Alones();
         let within = self.Within(edit from);
+        let before = self.Befores(from);
+        let loops = self.Loops();
         self.lent = [];
         for i in 0..<self.code.Len() {
             match self.code[i] {
@@ -2498,7 +2566,7 @@ extend Work {
         var known: List<Option<Facts>> = core.FillList(None, self.blocks.Len());
         for b in 0..<self.blocks.Len() {
             // Solo si va antes: así ya se sabe.
-            var facts = if from[b] >= 0 and from[b] < b then (known[from[b]]).Or(Facts([], [], [])) else Facts([], [], []);
+            var facts = if from[b] >= 0 and from[b] < b then (known[from[b]]).Or(Facts([], [], [])) else self.Recent(Common(known, before[b]), loops, self.blocks[b].from);
             // A la entrada de un bucle, lo que ninguna de sus vueltas cambia.
             match within[b] {
                 Some(l) => {
@@ -2686,6 +2754,50 @@ extend Work {
             }
         }
         return from;
+    }
+
+    // De lo que se sabe, lo que se ha hecho sin un bucle entero por medio: guardarlo mientras da vueltas ocupa un registro que le hace más falta a él.
+    fn Recent(self: view, facts: move Facts, loops: view List<Loop>, at: view I64) -> Facts {
+        var first = 0;
+        for l in loops {
+            if l.end < at and l.head > first {
+                first = l.head;
+            }
+        }
+        if first == 0 {
+            return move facts;
+        }
+        var had: List<Had> = [];
+        for h in facts.had {
+            if self.makers[h.at] >= first {
+                edit had.Push(h);
+            }
+        }
+        return Facts(move had, facts.checked, []);
+    }
+    // De los trozos a los que se llega desde varios, todos de antes: cuáles son.
+    fn Befores(self: view, from: view List<I64>) -> List<List<I64>> {
+        var out: List<List<I64>> = core.FillList([], self.blocks.Len());
+        var back = core.FillList(false, self.blocks.Len());
+        for b in 0..<self.blocks.Len() {
+            let last = self.blocks[b].to;
+            for t in hot.Nexts(self.code[last], last) {
+                if t < self.code.Len() {
+                    let k = self.of[t];
+                    if k == 0 or k <= b {
+                        back[k] = true;
+                    } else if from[k] < 0 and not out[k].Contains(b) {
+                        edit out[k].Push(b);
+                    }
+                }
+            }
+        }
+        for b in 0..<self.blocks.Len() {
+            if back[b] {
+                out[b] = [];
+            }
+        }
+        return out;
     }
 
     // De los trozos con los que empieza un bucle: el bucle, y en `from`, desde cuál se entra en él, si es uno solo.
@@ -3575,6 +3687,10 @@ fn Repeats(w: view Work, p: view Program, x: view Inst) -> Bool {
         Inst.Bin(_, _, _, _, _) or Inst.Un(_, _, _, _) or Inst.Cast(_, _, _) or Inst.Trunc(_, _, _) => {
             value: w.OnlyPlain(x);
         },
+        // Los bytes de un texto no cambian: si cambia él, la vista es otra.
+        Inst.Raw(_, RawOp.Letter, _, _) => {
+            value: w.Lettered(x);
+        },
         Inst.Len(_, _) or Inst.Tag(_, _) => {
             value: true;
         },
@@ -3622,6 +3738,16 @@ fn Alike(a: view Inst, b: view Inst) -> Bool {
             value: match b {
                 Inst.Un(_, o, z, u) => {
                     value: op == o and t == u and x == z;
+                },
+                _ => {
+                    value: false;
+                }
+            };
+        },
+        Inst.Raw(_, RawOp.Letter, _, one) => {
+            value: match b {
+                Inst.Raw(_, RawOp.Letter, _, two) => {
+                    value: one == two;
                 },
                 _ => {
                     value: false;
