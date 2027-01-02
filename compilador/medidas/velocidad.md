@@ -332,26 +332,32 @@ la lectura en C y en Rust; «ahora», escrita en Nexo. La entrada es un archivo 
 
 ## Lo que escribe el generador propio
 
-30 de diciembre de 2026, Linux x86-64, cuatro procesadores Intel Xeon a 2,1 GHz. Los programas de siempre, sin tocarlos. Milisegundos de procesador, la mediana de cinco
-vueltas por turnos. «C» es lo mismo por C con `clang -O3`, que es lo que sale de `nexo build`.
+1 de enero de 2027, fb0ed007, en las máquinas de GitHub: el trabajo `velocidad` de `ci.yml`. Los programas de siempre, sin tocarlos, con la recarga en caliente, que es
+lo normal. Cada cifra es lo que tarda por C (`clang -O3`) entre lo que tarda el propio, con la mediana de cada uno y las vueltas por turnos: por encima de 1, el propio
+va más rápido. Cada columna es una máquina distinta.
 
-| Programa | Propio | C | × |
-|---|---:|---:|---:|
-| CRC32 | 185 | 184 | 1,01 |
-| MATMUL | 111 | 98 | 1,13 |
-| kmp | 192 | 152 | 1,26 |
-| claves | 1098 | 808 | 1,36 |
-| listas | 978 | 701 | 1,39 |
-| radix | 108 | 71 | 1,53 |
-| palabras | 584 | 368 | 1,59 |
-| bfs | 206 | 129 | 1,60 |
-| envíos con vistas | 138 | 78 | 1,76 |
-| RLE | 129 | 51 | 2,55 |
-| cuerpos | 482 | 186 | 2,59 |
-| MAP | 480 | 178 | 2,70 |
-| STENCIL | 277 | 83 | 3,33 |
-| LEV | 661 | 173 | 3,82 |
-| envíos | 493 | 97 | 5,07 |
+| Programa | Linux | Linux | Linux | Windows | Windows | Linux arm64 | Linux arm64 | Mac M1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| envíos, copiando las claves | 1,067 | 1,058 | 1,069 | 0,995 | 1,110 | 0,935 | 0,951 | 1,085 |
+| envíos, con vistas | 1,079 | 1,074 | 1,079 | 1,144 | 1,135 | 0,916 | 0,909 | 0,907 |
+| palabras | 1,068 | 1,041 | 1,061 | 0,938 | 1,219 | 0,915 | 0,915 | 0,797 |
+| claves | 0,986 | 0,974 | 0,989 | 0,981 | 0,964 | 0,974 | 0,994 | 1,102 |
+| listas | 1,024 | 1,021 | 1,023 | 1,002 | 0,974 | 1,017 | 1,017 | 1,069 |
+| MATMUL | 1,007 | 1,003 | 1,006 | 1,012 | 1,000 | 1,001 | 1,000 | 0,975 |
+| STENCIL | 0,956 | 0,949 | 1,065 | 1,006 | 0,950 | 1,002 | 1,015 | 0,965 |
+| LEV | 1,413 | 1,390 | 1,413 | 1,356 | 1,243 | 1,129 | 1,129 | 1,392 |
+| BFS | 1,023 | 0,990 | 0,998 | 1,000 | 1,009 | 1,105 | 1,030 | 0,880 |
+| RADIX | 1,027 | 0,988 | 0,941 | 1,033 | 1,043 | 1,088 | 1,089 | 1,074 |
+| KMP | 1,028 | 0,996 | 1,043 | 0,923 | 0,892 | 1,011 | 1,016 | 1,007 |
+| MAP | 1,019 | 1,013 | 1,023 | 1,018 | 0,967 | 1,008 | 1,036 | 0,993 |
+| CRC32 | 0,986 | 1,003 | 1,010 | 0,999 | 1,007 | 0,996 | 0,997 | 0,985 |
+| RLE | 1,006 | 1,026 | 1,059 | 0,991 | 0,982 | 1,015 | 1,072 | 1,009 |
+| cuerpos | 1,010 | 1,011 | 1,012 | 0,988 | 0,979 | 0,985 | 0,985 | 0,783 |
+| **Mediana** | 1,023 | 1,011 | 1,023 | 1,000 | 1,000 | 1,002 | 1,015 | 0,993 |
+| **El peor** | 0,956 | 0,949 | 0,941 | 0,923 | 0,892 | 0,915 | 0,909 | 0,783 |
 
-- La mediana es 1,60. El generador propio aún no optimiza nada: por eso solo se usa con `--debug`, donde lo que hay enfrente es el C sin optimizar, que tarda más en
-  todos ellos. `nexo build` sigue por C hasta que se cumpla la barra de `docs/proposals/backend-plan.md`.
+- **En Linux x86-64 se cumple la barra** de `docs/proposals/backend-plan.md` en todas las máquinas, y por eso `nexo build` ya no pasa ahí por C. En los demás la mediana
+  iguala a la de C, pero algún programa se acerca al 10 % por detrás o lo pasa: siguen por C hasta que tengan margen.
+- La memoria es la misma, con 0,2 o 0,3 MB de diferencia en Linux. El p95 también va a la par.
+- En el Mac las máquinas de GitHub son virtuales y varían mucho de una vuelta a otra: el p95 llega a doblar la mediana, también por C.
+- Lo que era el 30 de diciembre, antes de optimizar nada: una mediana de 0,63 y el peor, envíos, en 0,20.
