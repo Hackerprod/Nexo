@@ -774,6 +774,17 @@ fn Wanted(all: view List<I64>, need: view Need, wants: view List<List<I64>>, sta
     return -1;
 }
 
+// Los que ya se guardan, porque los usa alguien.
+fn Busy(all: view List<I64>, stays: view List<List<Stay>>) -> List<I64> {
+    var out: List<I64> = [];
+    for r in all {
+        if not stays[r].IsEmpty() {
+            edit out.Push(r);
+        }
+    }
+    return out;
+}
+
 fn Seat(all: view List<I64>, need: view Need, weight: view I64, half: view Bool, kinds: view List<I64>, hints: view List<I64>, wants: view List<List<I64>>, free: view List<I64>, kept: view List<I64>, others: view List<I64>, entry: view I64, stays: edit List<List<Stay>>, out: edit Given) -> Bool {
     let kind = if half then 1 else kinds[all[0]];
     // Apartarlo en cada llamada es guardarlo y volver a leerlo: tiene que salir a cuenta.
@@ -784,8 +795,10 @@ fn Seat(all: view List<I64>, need: view Need, weight: view I64, half: view Bool,
     let base = if kind == 2 then 32 else 0;
     // Usar uno de los que respeta una llamada es guardarlo al entrar: si las que hay en medio casi nunca se hacen, sale mejor apartar otro en ellas.
     let dear = need.Calls or need.Cost >= entry and need.Cost > 0;
+    // Y uno que aún no guarda nadie se guarda y se devuelve, aunque casi no se use: si no lo paga, a la memoria. En arm64 se guardan de dos en dos.
+    let saved = if weight > entry * (if kept.Len() > 6 then 1 else 2) then kept else Busy(kept, stays);
     var got = -1;
-    for list in [if kind == 2 then others else if dear then kept else free, if kind == 2 or not spare then [] else if dear then free else kept] {
+    for list in [if kind == 2 then others else if dear then saved else free, if kind == 2 or not spare then [] else if dear then free else saved] {
         if got < 0 {
             // El que quiere el segundo no se lo queda el primero.
             let held = if kind == 3 then Wanted(all, need, wants, stays, out, list) else -1;
