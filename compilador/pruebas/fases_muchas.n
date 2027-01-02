@@ -1,0 +1,29 @@
+use std.console;
+use std.map;
+use std.time;
+
+fn Montar() -> String {
+    var semilla = 12345;
+    var texto = "";
+    for i in 0..<2000000 {
+        semilla = (semilla * 1103515245 + 12345) % 2147483648;
+        let n = semilla / 65536 % 50000;
+        edit texto.Append(if i % 3 == 0 then "Palabra{n} " else "p{n}, ");
+    }
+    return texto;
+}
+fn Partir(texto: view String) -> I64 {
+    var letras = 0;
+    for palabra in texto.Words() {
+        letras += palabra.ByteLen();
+    }
+    return letras;
+}
+fn Main() {
+    var letras = 0;
+    for i in 0..<60 {
+        let texto = Montar();
+        letras += Partir(texto);
+    }
+    Print("{letras}");
+}
