@@ -794,3 +794,66 @@ P("", 0.5, i)
 >>> oye d 50 300.0 1 p0p1
 >>> fin
 >>> oye fin
+=== funciones pequeñas dentro de otras
+>>> programa
+use std.console;
+struct Box { wide: I64; high: I64; }
+fn Double(n: view I64) -> I64 { return n * 2; }
+fn Area(b: view Box) -> I64 { return Double(b.wide) * b.high; }
+fn Edge(n: view I64, top: view I64) -> I64 { return if n > top then top else n; }
+fn Total(all: view List<Box>, top: view I64) -> I64 {
+    var t = 0;
+    for b in all { t += Edge(Area(b), top); }
+    return t;
+}
+fn Main() {
+    var all: List<Box> = [];
+    var n = 0;
+    while true {
+        match console.ReadLine() {
+            Ok(Some(_)) => {
+                n += 1;
+                edit all.Push(Box(n, n + 1));
+                Print("{Double(n)} {Area(all[0])} {Total(all, 20)}");
+            }
+            _ => { break; }
+        }
+    }
+    Print("fin {n}");
+}
+>>> di a
+>>> oye 2 4 4
+>>> cambia
+return n * 2;
+>>> por
+return n * 3;
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye 9 6 44
+>>> cambia
+return if n > top then top else n;
+>>> por
+return if n > top then top - 1 else n + 1;
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye 15 6 83
+>>> cambia
+Double(b.wide) * b.high;
+>>> por
+Double(b.wide) - b.high;
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye 21 1 56
+>>> cambia
+return n * 3;
+>>> por
+return if n > 8 then 100 / (n - 8) else n;
+>>> aviso applied
+>>> sigue
+>>> di a
+>>> oye 100 -1 19
+>>> fin
+>>> oye fin …

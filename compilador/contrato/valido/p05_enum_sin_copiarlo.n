@@ -1,0 +1,91 @@
+// Un enum que solo se mira no se copia entero, y el que se hace para un sitio se hace ya ahí: lo que había antes se ha leído primero.
+//> 242288
+//> 12508 16
+//> -1 8
+//> 0 8
+//> 94 8
+//> Some(5) None None Some(-7) [None, None, None]
+//> 30000 100 -1 3
+use std.map;
+
+enum Shape {
+    Empty,
+    Dot(I64),
+    Box(I64, I64),
+    Real(F64)
+}
+
+struct Cell {
+    shape: Shape;
+    times: I64;
+}
+
+fn Area(s: view Shape) -> I64 {
+    return match s {
+        Shape.Empty => {
+            value: 0;
+        },
+        Shape.Dot(n) => {
+            value: n;
+        },
+        Shape.Box(a, b) => {
+            value: a * b;
+        },
+        Shape.Real(x) => {
+            value: I64(x * 2.0);
+        }
+    };
+}
+
+// El de antes, y el nuevo en su sitio.
+fn Put(all: edit List<Cell>, i: view I64, with_: view I64) -> I64 {
+    let was = all[i].shape;
+    let n = match was {
+        Shape.Box(a, b) => {
+            value: a - b;
+        },
+        Shape.Dot(a) => {
+            value: a * 100;
+        },
+        Shape.Real(x) => {
+            value: I64(x);
+        },
+        Shape.Empty => {
+            value: -1;
+        }
+    };
+    all[i].shape = if with_ % 4 == 0 then Shape.Empty else if with_ % 4 == 1 then Shape.Dot(n) else if with_ % 4 == 2 then Shape.Box(with_, n) else Shape.Real(0.5 + F64(n));
+    all[i].times += 1;
+    return n;
+}
+
+fn Last(xs: edit List<Option<I64>>, i: view I64) -> Option<I64> {
+    let old = xs[i];
+    xs[i] = None;
+    return old;
+}
+
+fn Main() {
+    var all: List<Cell> = [Cell(Shape.Box(9, 4), 0), Cell(Shape.Dot(3), 0), Cell(Shape.Empty, 0), Cell(Shape.Real(6.5), 0)];
+    var t = 0;
+    for k in 0..<40 {
+        t = (t * 31 + Put(edit all, (k * 7 + k / 5) % 4, k * 3 + 1) + Area(all[k % 4].shape)) % 1000003;
+    }
+    Print("{t}");
+    for c in all {
+        Print("{Area(c.shape)} {c.times}");
+    }
+    var xs: List<Option<I64>> = [Some(5), None, Some(-7)];
+    Print("{Last(edit xs, 0)} {Last(edit xs, 0)} {Last(edit xs, 1)} {Last(edit xs, 2)} {xs}");
+    var m = map.New<I64, I64>();
+    for i in 0..<300 {
+        edit m.Set(i * 37 % 1009, i);
+    }
+    var left = 0;
+    for i in 0..<300 {
+        if i % 3 != 0 {
+            left += (edit m.Remove(i * 37 % 1009)).Or(-1000);
+        }
+    }
+    Print("{left} {m.Len()} {m.GetOr(37, -1)} {m.GetOr(111, -1)}");
+}

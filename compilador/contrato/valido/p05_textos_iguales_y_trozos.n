@@ -1,0 +1,48 @@
+// Comparar textos cortos, largos y de los dos, y hacer trozos de una vista cuando lo que dice cuántos hay está donde iría la dirección.
+//> : 1
+//> ab: 3
+//> ba: 4
+//> a: 2
+//> AR: 10
+//> RA: 0
+//> veintitrés bytes justos: 6
+//> un texto que no cabe dentro de su valor: 8
+//> un texto que no cabe dentro de su valor: 8
+//> 8 true true
+//> 603710 0 115
+fn Same(a: view String, all: view List<String>) -> I64 {
+    var n = 0;
+    for i in 0..<all.Len() {
+        if all[i] == a {
+            n += i + 1;
+        }
+    }
+    return n;
+}
+
+fn Sum(s: view Slice<U8>) -> I64 {
+    var t = 0;
+    for b in s {
+        t = t * 3 + I64(b);
+    }
+    return t % 1000003;
+}
+
+fn Deep(s: view Slice<U8>, n: view I64) -> I64 {
+    if n >= s.Len() {
+        return 7;
+    }
+    return (Sum(s[0..<n]) * 5 + Sum(s[n..<s.Len()]) + Deep(s[1..<s.Len()], n) + Deep(s[0..<s.Len() - 1], n + 1)) % 1000003;
+}
+
+fn Main() {
+    let long = "un texto que no cabe dentro de su valor";
+    var all: List<String> = ["", "a", "ab", "ba", "ab ", "veintitrés bytes justos", "veintitrés bytes justoz", long, "{long}!", "AR"];
+    for a in ["", "ab", "ba", "a", "AR", "RA", "veintitrés bytes justos", long, "{"un texto que no cabe"} dentro de su valor"] {
+        Print("{a}: {Same(a, all)}");
+    }
+    let cut = (all[8].SliceBytes(0, all[8].ByteLen() - 1)).Or("?");
+    Print("{Same(cut, all)} {cut == long} {(cut.SliceBytes(0, 2)).Or("") == "un"}");
+    let bytes = "trocear bytes".ToBytes();
+    Print("{Deep(bytes[0..<9], 2)} {Sum(bytes[3..<3])} {Sum(bytes[12..<13])}");
+}

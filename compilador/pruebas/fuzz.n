@@ -301,6 +301,16 @@ fn TestLasCuentasAlAzarCoinciden() {
     ayuda.NoneWrong(wrong, count);
 }
 
+// Las que han sacado algún fallo, aunque no estén entre las de cada día.
+@test(timeout: 600, memory: 8000)
+fn TestLasCuentasQueFallaron() {
+    let tmp = test.TempDir();
+    for seed in [8, 69, 211658] {
+        let r = Both(cuentas.Program(seed), tmp, seed, []);
+        test.Check(r.why.IsEmpty(), "cuentas {seed}: {r.why}");
+    }
+}
+
 // Hechos de IR, sin pasar por el comprobador (`nexo/azar.n`): valores de tipos que nadie escribiría.
 @test(timeout: 3600, memory: 8000)
 fn TestLaIrAlAzarCoincide() {
