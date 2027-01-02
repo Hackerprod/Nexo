@@ -1,7 +1,7 @@
 // Lo que solo se hace para fallar: preparar el mensaje y salir. Va al final de la función, y lo que necesita se aparta a la memoria al entrar ahí. Así
 // no ocupa registros ni se cuela entre lo que se hace siempre.
 use package.hot;
-use package.ir.{Bin, Func, Inst, Loc, Local, Opnd, Place, Value};
+use package.ir.{Bin, Func, Inst, Loc, Local, Opnd, Place, RawOp, Value};
 use package.own.alloc;
 use std.core;
 
@@ -379,7 +379,7 @@ pub fn Often(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>,
                 } else {
                     // Si nada más lo dice: dos números suelen ser distintos, y no negativos.
                     // Y un bucle del que se han hecho dos, el rápido y el de siempre, va por el rápido, que es el que está primero.
-                    let spare = if left != right then 0 else if Spare(loops, asks, i, b) or Twin(code, locs, far, i, b) then 2 else if Spare(loops, asks, i, a) then 1 else 0;
+                    let spare = if left != right then 0 else if Spare(loops, asks, i, b) or Twin(code, locs, far, i, b) or asks[b] > 1 and Broad(code, far, i, b) then 2 else if Spare(loops, asks, i, a) then 1 else 0;
                     let odd = if left != right then 0 else if spare > 0 then spare else Odd(code, i);
                     let part = if spare > 0 then 64 else 8;
                     for k in 0..<2 {
@@ -409,6 +409,31 @@ pub fn Often(code: view List<Inst>, locs: view List<Loc>, live: view List<Bool>,
 fn Spare(loops: view List<I64>, asks: view List<I64>, i: view I64, to: view I64) -> Bool {
     let near = if to + 4 < loops.Len() then to + 4 else loops.Len() - 1;
     return to > i + 1 and asks[to] > 1 and loops[to] > loops[i + 1] and loops[near] > loops[to];
+}
+
+// ¿Hay antes de `to` un bucle que va de varios en varios, y poco después uno? Ese es el de siempre, con sus propias preguntas delante.
+fn Broad(code: view List<Inst>, far: view List<I64>, i: view I64, to: view I64) -> Bool {
+    var h = to;
+    while h < code.Len() and h < to + 48 and far[h] < 0 {
+        h += 1;
+    }
+    if h >= code.Len() or far[h] < 0 {
+        return false;
+    }
+    var k = i + 1;
+    while k < to and far[k] < 0 {
+        k += 1;
+    }
+    while k < to {
+        match code[k] {
+            Inst.Raw(_, RawOp.Lanes(_), _, _) => {
+                return true;
+            },
+            _ => {}
+        }
+        k += 1;
+    }
+    return false;
 }
 
 // ¿Hay en `to` un bucle hecho de los mismos sitios del programa que lo que va antes, ya sin dar vueltas? Es el de siempre, para cuando no se puede el rápido.
