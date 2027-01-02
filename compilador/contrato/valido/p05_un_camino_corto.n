@@ -1,0 +1,75 @@
+// En un bucle, los caminos que se juntan en unas pocas cuentas y otra pregunta pueden llevárselas cada uno: el resultado, lo que falla y dónde no cambian.
+//x 101
+//> 23:11:12
+//> :0:0
+//> :1:2
+//> 0 7 79 9244
+//> 3 180
+//~ fallo: desbordamiento al multiplicar en p05_un_camino_corto.n:62:14
+fn Width(b: view I64) -> I64 {
+    if b < 128 {
+        return 1;
+    }
+    return if b < 2048 then 2 else 3;
+}
+
+fn Walk(xs: view List<I64>) -> String {
+    var at = 0;
+    var total = 0;
+    var steps = "";
+    while at < xs.Len() {
+        let x = xs[at];
+        var by = 1;
+        if x >= 128 {
+            by = Width(x);
+            edit steps.Append("{by}");
+        } else if x < 0 {
+            total -= 1;
+            by = 2;
+        }
+        total += by;
+        at += by;
+    }
+    return "{steps}:{total}:{at}";
+}
+
+fn Three(n: view I64) -> I64 {
+    var k = 0;
+    var out = 0;
+    while k < n {
+        if k % 3 == 0 {
+            out += 7;
+        } else if k % 3 == 1 {
+            out = out * 2 - k;
+        } else {
+            out -= 1;
+        }
+        k += 1;
+    }
+    return out;
+}
+
+fn Most(n: view I64) -> I64 {
+    var at = 1;
+    var step = 1;
+    var turns = 0;
+    while turns < n {
+        if turns % 2 == 0 {
+            step = 3;
+        } else {
+            step = at / 2 + 1;
+        }
+        at = at * step;
+        turns += 1;
+    }
+    return at;
+}
+
+fn Main() {
+    Print(Walk([1, 2, 200, 3, 4, -5, 6, 7, 5000, 1, 1, 1]));
+    Print(Walk([]));
+    Print(Walk([-1]));
+    Print("{Three(0)} {Three(1)} {Three(10)} {Three(31)}");
+    Print("{Most(1)} {Most(4)}");
+    Print("{Most(40)}");
+}

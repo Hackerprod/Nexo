@@ -1,0 +1,153 @@
+// Lo que un bucle va sumando en el mismo sitio de la memoria puede quedarse en un registro hasta salir, si nadie más mira ese sitio entre medias: sale lo mismo.
+//> todos
+//> desde aquí
+//> 0.0 1.0 0
+//> todos
+//> 1.0 0.75 1
+//> desde aquí
+//> 4.0 0.75 1
+//> 4.0 3.0 0
+//> -2.0 0.0 0
+//> todos
+//> 7.0 2.390625 0
+//> 4.75 -0.421875 0
+//> desde aquí
+//> 17.0 2.390625 0
+//> 21.0 -0.421875 0
+//> 80.0 41.0 0
+//> 50.0 26.0 0
+//> 20.0 11.0 0
+//> -10.0 -4.0 0
+//> -40.0 -19.0 0
+//> todos
+//> 135.0 36.79360580444336 1
+//> 166.75 24.35610580444336 1
+//> 237.3125 10.50063705444336 1
+//> 375.796875 -4.506931304931641 1
+//> 633.14453125 -20.450580596923828 1
+//> desde aquí
+//> 276.0 36.79360580444336 1
+//> 672.0 24.35610580444336 1
+//> 1902.5 10.50063705444336 1
+//> 6015.75 -4.506931304931641 1
+//> 20262.625 -20.450580596923828 1
+//> 20.0 40.0 64.0
+//> 10.0 1.0 0
+//> 0.0 1.0 0
+//> 0.0 1.0 0
+//> 16.0 1.0 0
+//> 0.0 1000.0 0
+//> 10.75 -2.0 0
+struct Ball {
+    x: F64;
+    y: F64;
+    vx: F64;
+    vy: F64;
+    hits: U64;
+    mass: F64;
+}
+
+fn Balls(n: view I64) -> List<Ball> {
+    var out: List<Ball> = [];
+    for i in 0..<n {
+        let k = F64(i);
+        edit out.Push(Ball(k, k * 0.5, 0.0, 1.0, 0, 1.0 + k));
+    }
+    return out;
+}
+
+// El de fuera y los de detrás nunca son el mismo.
+fn Pairs(bs: edit List<Ball>) {
+    for i in 0..<bs.Len() {
+        for j in i + 1..<bs.Len() {
+            let dx = bs[i].x - bs[j].x;
+            let dy = bs[i].y - bs[j].y;
+            bs[i].vx -= dx * bs[j].mass;
+            bs[i].vy -= dy * bs[j].mass;
+            bs[i].hits = bs[i].hits.BitXor(U64(j));
+            bs[j].vx += dx * bs[i].mass;
+            bs[j].vy += dy * bs[i].mass;
+            bs[j].hits = bs[j].hits.BitXor(U64(i + 1));
+        }
+    }
+}
+
+// Aquí el de dentro pasa por el de fuera: lo que guarda uno lo lee el otro.
+fn Everyone(bs: edit List<Ball>) {
+    for i in 0..<bs.Len() {
+        for j in 0..<bs.Len() {
+            bs[i].vx += bs[j].vx * 0.5 + 1.0;
+            bs[j].vy -= bs[i].vy * 0.25;
+            bs[i].hits = bs[i].hits.BitXor(bs[j].hits.ShiftRight(1).BitOr(1));
+        }
+    }
+}
+
+// Y aquí empieza en él mismo.
+fn FromHere(bs: edit List<Ball>) {
+    for i in 0..<bs.Len() {
+        for j in i..<bs.Len() {
+            bs[i].vx += 1.0;
+            bs[j].vx = bs[j].vx * 2.0;
+        }
+    }
+}
+
+// Uno que lo mira a mitad, y otro que se va antes de acabar.
+fn Watched(bs: edit List<Ball>, k: view I64, stop: view F64) -> F64 {
+    var seen = 0.0;
+    for j in 0..<bs.Len() {
+        bs[k].vx += bs[j].mass;
+        seen += bs[bs.Len() - 1].vx;
+        if seen > stop {
+            break;
+        }
+    }
+    return seen;
+}
+
+struct Total {
+    sum: F64;
+    low: F64;
+    count: U64;
+}
+
+fn Join(t: edit Total, xs: view List<F64>) {
+    for x in xs {
+        t.sum += x;
+        t.count = t.count.BitXor(3);
+        if x < t.low {
+            t.low = x;
+        }
+    }
+}
+
+fn Show(bs: view List<Ball>) {
+    for b in bs {
+        Print("{b.vx} {b.vy} {b.hits}");
+    }
+}
+
+fn Main() {
+    for n in [0, 1, 2, 5] {
+        var bs = Balls(n);
+        Pairs(edit bs);
+        Pairs(edit bs);
+        Show(bs);
+        Print("todos");
+        Everyone(edit bs);
+        Show(bs);
+        Print("desde aquí");
+        FromHere(edit bs);
+        Show(bs);
+    }
+    var bs = Balls(4);
+    Print("{Watched(edit bs, 3, 1000.0)} {Watched(edit bs, 3, 30.0)} {Watched(edit bs, 0, 50.0)}");
+    Show(bs);
+    var t = Total(0.0, 1000.0, 0);
+    Join(edit t, []);
+    Print("{t.sum} {t.low} {t.count}");
+    Join(edit t, [1.5, -2.0, 3.25]);
+    Join(edit t, [8.0]);
+    Print("{t.sum} {t.low} {t.count}");
+}

@@ -4280,6 +4280,7 @@ extend Work {
         for round in 0..<8 {
             edit self.Look(p);
             var did = false;
+            let roots = self.Roots();
             for l in self.Loops() {
                 if not self.Clean(l) or not self.Calm(p, l) {
                     continue;
@@ -4297,7 +4298,7 @@ extend Work {
                         _ => {
                             value: false;
                         }
-                    }) and self.Resting(p, l, s, all) {
+                    }) and self.Resting(p, l, s, all, roots) {
                         edit chosen.Push(s);
                     }
                 }
@@ -4342,9 +4343,21 @@ extend Work {
                         }
                     }
                 }
-                let more = last.Len();
                 let end = l.end;
                 let head = l.head;
+                let out = match self.code[end] {
+                    Inst.Br(_, a, b) => {
+                        value: if a == head then b else a;
+                    },
+                    _ => {
+                        value: end + 1;
+                    }
+                };
+                // Si al salir no se va a lo de detrás, hace falta un salto.
+                if out != end + 1 {
+                    edit last.Push(Inst.Jump(0));
+                }
+                let more = last.Len();
                 edit self.Look(p);
                 // Detrás primero: lo de delante no se mueve.
                 edit self.Insert([Extra(end + 1, move last)], -1);
@@ -4352,6 +4365,10 @@ extend Work {
                     if i < head or i > end {
                         self.code[i] = Past(self.code[i], end + 1, end + 1 + more);
                     }
+                }
+                if out != end + 1 {
+                    self.code[end + more] = Inst.Jump(out + more);
+                    self.code[end] = Past(self.code[end], out + more, end + 1);
                 }
                 edit self.Look(p);
                 edit self.Insert([Extra(head, move first)], end);
@@ -4363,11 +4380,11 @@ extend Work {
             }
         }
     }
-    // ¿Se sale solo por el final, a lo que viene detrás, y nada de dentro puede fallar ni mirar la memoria sin decir dónde?
+    // ¿Se sale solo por el final, hacia delante, y nada de dentro puede fallar ni mirar la memoria sin decir dónde?
     fn Calm(self: view, p: view Program, l: view Loop) -> Bool {
         match self.code[l.end] {
             Inst.Br(_, a, b) => {
-                if not (a == l.head and b == l.end + 1 or b == l.head and a == l.end + 1) {
+                if not (a == l.head and b > l.end or b == l.head and a > l.end) or l.end + 1 >= self.code.Len() {
                     return false;
                 }
             },
@@ -4459,7 +4476,7 @@ extend Work {
         return out;
     }
     // ¿Es siempre el mismo sitio, y ningún otro de los que se tocan en el bucle lo pisa?
-    fn Resting(self: view, p: view Program, l: view Loop, s: view Spot, all: view List<Spot>) -> Bool {
+    fn Resting(self: view, p: view Program, l: view Loop, s: view Spot, all: view List<Spot>, roots: view List<I64>) -> Bool {
         let q = s.place;
         if not s.always or s.size < 1 or not self.locals[q.Base].IsRef or q.Proj.IsEmpty() or not Fields(q) or not self.Set(q.Base, l.head) {
             return false;
@@ -4475,7 +4492,8 @@ extend Work {
             return false;
         }
         for o in all {
-            if o == s {
+            // Lo que cuelga de otro sitio no puede ser ese.
+            if o == s or roots[q.Base] >= 0 and roots[o.place.Base] >= 0 and roots[q.Base] != roots[o.place.Base] {
                 continue;
             }
             if o.size < 0 or o.place.Proj.IsEmpty() or TypeAt(p, self.locals, Head(o.place)) != whole {
@@ -4491,6 +4509,61 @@ extend Work {
             }
         }
         return true;
+    }
+    // Cuánto más que `of` es `what` en `at`, si viene de sumarle algo por el único camino que llega ahí; si no se sabe, un número muy negativo.
+    fn Further(self: view, what: view Opnd, of: view Opnd, at: view I64) -> I64 {
+        let none = -1000000000000;
+        var now = what;
+        var more = 0;
+        var k = at;
+        while now != of {
+            k -= 1;
+            // Aquí se llega solo desde la de antes.
+            let only = k >= 0 and (match self.code[k] {
+                Inst.Jump(_) or Inst.Ret(_) or Inst.Fault(_) => {
+                    value: false;
+                },
+                Inst.Br(_, a, b) => {
+                    value: self.targets[k + 1] == 1 and a != b and (a == k + 1 or b == k + 1);
+                },
+                _ => {
+                    value: self.targets[k + 1] == 0;
+                }
+            });
+            if not only {
+                return none;
+            }
+            let d = self.code[k].Dst();
+            if d < 0 or Opnd.Local(d) != now and Opnd.Local(d) != of {
+                continue;
+            }
+            if Opnd.Local(d) == of {
+                return none;
+            }
+            let from = match self.code[k] {
+                Inst.Store(_, v) => {
+                    value: v;
+                },
+                Inst.Copy(_, q) => {
+                    value: if q.Proj.IsEmpty() then Opnd.Local(q.Base) else Opnd.Const(Value.Unit);
+                },
+                Inst.Bin(_, Bin.Add, v, Opnd.Const(Value.Int(n)), _) or Inst.Bin(_, Bin.WrapAdd, v, Opnd.Const(Value.Int(n)), _) => {
+                    if n.Neg or n.Abs > 1000000 {
+                        return none;
+                    }
+                    more += I64(n.Abs);
+                    value: v;
+                },
+                _ => {
+                    value: Opnd.Const(Value.Unit);
+                }
+            };
+            if from == Opnd.Const(Value.Unit) {
+                return none;
+            }
+            now = from;
+        }
+        return more;
     }
     // ¿Señala `r` a un elemento de una lista, y `o` empieza más allá y solo se aleja?
     fn Beyond(self: view, r: view I64, o: view Place, l: view Loop) -> Bool {
@@ -4562,7 +4635,7 @@ extend Work {
             Some(x) => {
                 match two {
                     Some(y) => {
-                        if x.list != y.list or x.index != y.index or y.more <= x.more {
+                        if x.list != y.list or y.more + self.Further(y.index, x.index, b) <= x.more {
                             return false;
                         }
                     },
