@@ -284,6 +284,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
         edit w.Evenly(p);
     }
     edit w.Settle(p);
+    edit w.Accrues(p);
     edit w.Spans(p, j.wide);
     // Los bucles de los que se han hecho dos tienen ahora dos veces la misma pregunta.
     edit w.Verdicts(p);
@@ -450,6 +451,8 @@ struct Work {
     lent: List<Arg>;
     // De los que se escriben una vez con una cuenta, si es de dos números pequeños y no negativos (`Ranged.Small`).
     small: List<Bool>;
+    // Para `Insert`: de qué línea es cada una de las nuevas, si no son todas de la que tienen detrás.
+    sites: List<Loc>;
 }
 
 struct Block {
@@ -509,7 +512,7 @@ fn Indexed(x: view Inst) -> Bool {
 }
 
 fn NewWork(f: view Func) -> Work {
-    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), [], [], []);
+    return Work(f.Code.Len() * 2 + 200, f.Code, f.Locs, f.Locals, f.Params, [], [], [], [], [], [], [], [], [], [], [], [], [], [], Same(f.Locals.Len()), [], [], [], []);
 }
 
 fn Same(n: view I64) -> Renumber {
@@ -3991,6 +3994,59 @@ struct Extra {
     code: List<Inst>;
 }
 
+// Un sitio de la memoria que toca un bucle: dónde lo hace por primera vez, dónde lo guarda por última, y si alguna de las veces pasa en todas las vueltas.
+@derive(PartialEq)
+struct Spot {
+    place: Place;
+    size: I64;
+    at: I64;
+    last: I64;
+    saves: Bool;
+    always: Bool;
+}
+
+// El elemento `index + more` de una lista.
+struct RowAt {
+    list: I64;
+    index: Opnd;
+    more: I64;
+}
+
+fn Row(x: view Inst) -> Option<RowAt> {
+    match x {
+        Inst.Ref(_, q) => {
+            if q.Proj.Len() == 1 {
+                match q.Proj[0] {
+                    Proj.At(o) => {
+                        return Some(RowAt(q.Base, o, 0));
+                    },
+                    Proj.Past(o, k) => {
+                        return Some(RowAt(q.Base, o, k));
+                    },
+                    _ => {}
+                }
+            }
+        },
+        _ => {}
+    }
+    return None;
+}
+
+// Un salto a `from`, a `to`.
+fn Past(x: view Inst, from: view I64, to: view I64) -> Inst {
+    return match x {
+        Inst.Jump(t) => {
+            value: Inst.Jump(if t == from then to else t);
+        },
+        Inst.Br(c, a, b) => {
+            value: Inst.Br(c, if a == from then to else a, if b == from then to else b);
+        },
+        _ => {
+            value: x;
+        }
+    };
+}
+
 extend Work {
     fn Loops(self: view) -> List<Loop> {
         var out: List<Loop> = [];
@@ -4217,6 +4273,322 @@ extend Work {
             }
         }
         return true;
+    }
+    // Un campo que en cada vuelta se lee, se cambia y se guarda otra vez en el mismo sitio se queda en un registro, y se guarda al salir: así una vuelta no
+    // espera a que la memoria le dé lo que acaba de escribir la anterior.
+    fn Accrues(self: edit, p: view Program) {
+        for round in 0..<8 {
+            edit self.Look(p);
+            var did = false;
+            for l in self.Loops() {
+                if not self.Clean(l) or not self.Calm(p, l) {
+                    continue;
+                }
+                let all = self.Spots(p, l);
+                var chosen: List<Spot> = [];
+                for s in all {
+                    if s.saves and (match self.code[s.at] {
+                        Inst.Copy(d, _) => {
+                            value: self.plain[d] and IsScalar(p, self.locals[d].Type);
+                        },
+                        Inst.Raw(_, RawOp.Lanes(Lane.Load), _, _) => {
+                            value: true;
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    }) and self.Resting(p, l, s, all) {
+                        edit chosen.Push(s);
+                    }
+                }
+                // Cada uno ocupa un registro en todo el bucle.
+                if chosen.IsEmpty() or chosen.Len() > 4 {
+                    continue;
+                }
+                var first: List<Inst> = [];
+                var last: List<Inst> = [];
+                for s in chosen {
+                    let load = self.code[s.at];
+                    let keep = self.locals.Len();
+                    edit self.locals.Push(Local(self.locals[load.Dst()].Type, false, None));
+                    for i in l.head..=l.end {
+                        let x = self.code[i];
+                        match x {
+                            Inst.Copy(d, q) => {
+                                if q == s.place {
+                                    edit first.Append(if i == s.at then [Inst.Copy(keep, q)] else []);
+                                    self.code[i] = Inst.Copy(d, At(keep));
+                                }
+                            },
+                            Inst.Raw(d, RawOp.Lanes(Lane.Load), Some(q), more) => {
+                                if q == s.place {
+                                    edit first.Append(if i == s.at then [Inst.Raw(keep, RawOp.Lanes(Lane.Load), Some(q), more)] else []);
+                                    self.code[i] = Inst.Copy(d, At(keep));
+                                }
+                            },
+                            Inst.Store(q, v) => {
+                                if q == s.place {
+                                    edit last.Append(if i == s.last then [Inst.Store(q, Opnd.Local(keep))] else []);
+                                    self.code[i] = Inst.Store(At(keep), v);
+                                }
+                            },
+                            Inst.Raw(d, RawOp.Lanes(Lane.Save), Some(q), v) => {
+                                if q == s.place {
+                                    edit last.Append(if i == s.last then [Inst.Raw(d, RawOp.Lanes(Lane.Save), Some(q), [Opnd.Local(keep)])] else []);
+                                    self.code[i] = Inst.Store(At(keep), v[0]);
+                                }
+                            },
+                            _ => {}
+                        }
+                    }
+                }
+                let more = last.Len();
+                let end = l.end;
+                let head = l.head;
+                edit self.Look(p);
+                // Detrás primero: lo de delante no se mueve.
+                edit self.Insert([Extra(end + 1, move last)], -1);
+                for i in 0..<self.code.Len() {
+                    if i < head or i > end {
+                        self.code[i] = Past(self.code[i], end + 1, end + 1 + more);
+                    }
+                }
+                edit self.Look(p);
+                edit self.Insert([Extra(head, move first)], end);
+                did = true;
+                break;
+            }
+            if not did {
+                return;
+            }
+        }
+    }
+    // ¿Se sale solo por el final, a lo que viene detrás, y nada de dentro puede fallar ni mirar la memoria sin decir dónde?
+    fn Calm(self: view, p: view Program, l: view Loop) -> Bool {
+        match self.code[l.end] {
+            Inst.Br(_, a, b) => {
+                if not (a == l.head and b == l.end + 1 or b == l.head and a == l.end + 1) {
+                    return false;
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+        for i in l.head..=l.end {
+            let good = self.live[i] and (match self.code[i] {
+                Inst.Copy(_, q) or Inst.Store(q, _) or Inst.Ref(_, q) or Inst.Raw(_, RawOp.Lanes(_), Some(q), _) => {
+                    value: Still(q);
+                },
+                Inst.Raw(_, RawOp.Lanes(_), None, _) or Inst.Jump(_) or Inst.Br(_, _, _) => {
+                    value: true;
+                },
+                Inst.CallExt(_, name, _) => {
+                    value: name.StartsWith("math_");
+                },
+                x => {
+                    value: Pure(p, x);
+                }
+            });
+            if not good or i < l.end and (match self.code[i] {
+                Inst.Jump(a) => {
+                    value: a <= i or a > l.end;
+                },
+                Inst.Br(_, a, b) => {
+                    value: a <= i or a > l.end or b <= i or b > l.end;
+                },
+                _ => {
+                    value: false;
+                }
+            }) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // Los sitios de la memoria que toca un bucle, cada uno una vez.
+    fn Spots(self: view, p: view Program, l: view Loop) -> List<Spot> {
+        var out: List<Spot> = [];
+        var always = true;
+        for i in l.head..=l.end {
+            if i > l.head and self.targets[i] > 0 or hot.Nexts(self.code[i], i).Len() != 1 {
+                always = false;
+            }
+            var saves = false;
+            let q = match self.code[i] {
+                Inst.Copy(_, q) or Inst.Raw(_, RawOp.Lanes(Lane.Load), Some(q), _) => {
+                    value: q;
+                },
+                Inst.Store(q, _) or Inst.Raw(_, RawOp.Lanes(Lane.Save), Some(q), _) => {
+                    saves = true;
+                    value: q;
+                },
+                _ => {
+                    continue;
+                }
+            };
+            if q.Proj.IsEmpty() and self.plain[q.Base] {
+                continue;
+            }
+            let size = match self.code[i] {
+                Inst.Raw(d, RawOp.Lanes(Lane.Load), _, _) => {
+                    value: p.Layout(self.locals[d].Type).Size;
+                },
+                Inst.Raw(_, RawOp.Lanes(_), _, v) => {
+                    value: p.Layout(self.locals[NamedIn(v[0])].Type).Size;
+                },
+                _ => {
+                    value: if TypeAt(p, self.locals, q) < 0 then -1 else p.Layout(TypeAt(p, self.locals, q)).Size;
+                }
+            };
+            var seen = false;
+            for k in 0..<out.Len() {
+                if out[k].place == q and out[k].size == size {
+                    seen = true;
+                    out[k].always = out[k].always or always;
+                    if saves {
+                        out[k].saves = true;
+                        out[k].last = i;
+                    }
+                }
+            }
+            if not seen {
+                edit out.Push(Spot(q, size, i, i, saves, always));
+            }
+        }
+        return out;
+    }
+    // ¿Es siempre el mismo sitio, y ningún otro de los que se tocan en el bucle lo pisa?
+    fn Resting(self: view, p: view Program, l: view Loop, s: view Spot, all: view List<Spot>) -> Bool {
+        let q = s.place;
+        if not s.always or s.size < 1 or not self.locals[q.Base].IsRef or q.Proj.IsEmpty() or not Fields(q) or not self.Set(q.Base, l.head) {
+            return false;
+        }
+        for i in l.head..=l.end {
+            if self.code[i].Dst() == q.Base {
+                return false;
+            }
+        }
+        let whole = TypeAt(p, self.locals, Head(q));
+        let from = FieldAt(p, whole, q);
+        if from < 0 {
+            return false;
+        }
+        for o in all {
+            if o == s {
+                continue;
+            }
+            if o.size < 0 or o.place.Proj.IsEmpty() or TypeAt(p, self.locals, Head(o.place)) != whole {
+                return false;
+            }
+            let to = FieldAt(p, whole, o.place);
+            if to < 0 {
+                return false;
+            }
+            // Otros campos del mismo struct, o de otro; o los mismos, de uno que nunca es ese.
+            if to < from + s.size and from < to + o.size and not (o.place.Proj.Len() <= 2 and self.Beyond(q.Base, o.place, l)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    // ¿Señala `r` a un elemento de una lista, y `o` empieza más allá y solo se aleja?
+    fn Beyond(self: view, r: view I64, o: view Place, l: view Loop) -> Bool {
+        var m = o.Base;
+        // En cada vuelta se puede apuntar aparte dónde está el de ahora.
+        for i in l.head..=l.end {
+            match self.code[i] {
+                Inst.Ref(d, v) => {
+                    if d == o.Base and self.writes[d] == 1 and v.Proj == [Proj.Past(Opnd.Const(Value.Int(Num(false, 0))), 0)] {
+                        m = v.Base;
+                    }
+                },
+                _ => {}
+            }
+        }
+        if o.Proj.Len() == 2 and (match o.Proj[0] {
+            Proj.Past(Opnd.Const(Value.Int(n)), k) => {
+                value: not (n.Abs == 0) or k != 0;
+            },
+            _ => {
+                value: true;
+            }
+        }) {
+            return false;
+        }
+        var a = -1;
+        var b = -1;
+        for i in 0..<self.code.Len() {
+            if self.code[i].Dst() == r {
+                if a >= 0 {
+                    return false;
+                }
+                a = i;
+            }
+            if self.code[i].Dst() == m {
+                if i >= l.head and i <= l.end {
+                    // En el bucle, solo hacia delante.
+                    let on = match self.code[i] {
+                        Inst.Ref(_, v) => {
+                            value: v.Base == m and v.Proj.Len() == 1 and (match v.Proj[0] {
+                                Proj.Past(Opnd.Const(Value.Int(n)), k) => {
+                                    value: n.Abs == 0 and k > 0;
+                                },
+                                _ => {
+                                    value: false;
+                                }
+                            });
+                        },
+                        _ => {
+                            value: false;
+                        }
+                    };
+                    if not on {
+                        return false;
+                    }
+                } else if b >= 0 {
+                    return false;
+                } else {
+                    b = i;
+                }
+            }
+        }
+        if a < 0 or b < 0 {
+            return false;
+        }
+        let one = Row(self.code[a]);
+        let two = Row(self.code[b]);
+        match one {
+            Some(x) => {
+                match two {
+                    Some(y) => {
+                        if x.list != y.list or x.index != y.index or y.more <= x.more {
+                            return false;
+                        }
+                    },
+                    None => {
+                        return false;
+                    }
+                }
+                // Los dos salen del mismo índice de la misma lista: van en el mismo trozo, y entre uno y otro no cambia nada.
+                for i in (if a < b then a else b)..=(if a < b then b else a) {
+                    let c = self.code[i].Dst();
+                    if c == x.list or Opnd.Local(c) == x.index or Ends(self.code[i]) or i != a and i != b and self.targets[i] > 0 or self.targets[if a < b then b else a] > 0 {
+                        return false;
+                    }
+                    match self.code[i] {
+                        Inst.Ref(_, _) or Inst.Bin(_, _, _, _, _) or Inst.Const(_, _) or Inst.Copy(_, _) or Inst.Raw(_, RawOp.Lanes(_), _, _) => {},
+                        _ => {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            },
+            None => {
+                return false;
+            }
+        }
     }
     // ¿Sale el bucle al llegar un contador a su tope? Los demás suelen dar pocas vueltas.
     fn Counts(self: view, l: view Loop) -> Bool {
@@ -4469,6 +4841,7 @@ extend Work {
         var doors: List<I64> = [];
         // De qué instrucción sale cada una, o -1.
         var origin: List<I64> = [];
+        var fresh = 0;
         var e = 0;
         for i in 0..<n {
             edit doors.Push(code.Len());
@@ -4484,7 +4857,8 @@ extend Work {
                             value: x;
                         }
                     });
-                    edit locs.Push(self.locs[i]);
+                    edit locs.Push(if fresh < self.sites.Len() then self.sites[fresh] else self.locs[i]);
+                    fresh += 1;
                     edit origin.Push(-1);
                 }
                 e += 1;
@@ -4520,6 +4894,7 @@ extend Work {
         }
         self.code = move code;
         self.locs = move locs;
+        edit self.sites.Clear();
     }
 
     // Formas de hacer algo de uno en uno que se pueden hacer de una vez.
@@ -8169,6 +8544,24 @@ extend Work {
                     }
                 }
             }
+            // Donde acaba lo que solo elige entre dos valores: eso se escribe sin saltar, y el procesador no tiene que adivinar nada.
+            let f = Func("", self.params, 0, self.locals, self.code, self.locs, -1, -1, -1);
+            var picks = core.FillList(false, self.code.Len() + 1);
+            for i in self.jumps {
+                match self.code[i] {
+                    Inst.Br(_, _, _) => {
+                        if self.live[i] and inside[i] {
+                            match flow.ChoiceAt(p, f, self.live, self.targets, i) {
+                                Some(c) => {
+                                    picks[c.End] = true;
+                                },
+                                None => {}
+                            }
+                        }
+                    },
+                    _ => {}
+                }
+            }
             var all: List<Extra> = [];
             for i in self.jumps {
                 let to = match self.code[i] {
@@ -8179,7 +8572,7 @@ extend Work {
                         value: -1;
                     }
                 };
-                if to < 0 or to == i + 1 or not inside[i] or not inside[to] {
+                if to < 0 or to == i + 1 or not inside[i] or not inside[to] or picks[to] {
                     continue;
                 }
                 var end = to;
@@ -8207,6 +8600,7 @@ extend Work {
                 var code: List<Inst> = [];
                 for k in to..<end {
                     edit code.Push(edit splice.Inst(self.code[k]));
+                    edit self.sites.Push(self.locs[k]);
                     let d = self.code[k].Dst();
                     if d >= 0 {
                         edit splice.Reads(d, None);
