@@ -534,7 +534,8 @@ fn Made(kind: view I64, o: view Options) -> Result<Bytes, String> {
     let c = if Windows() then Need(Clang(o), Missing())? else Chosen(o)?;
     let code = package.own.rest.Source(kind);
     var flags = ["-std=gnu11", "-O2", "-ffunction-sections", "-fdata-sections", "-fno-common", "-fno-strict-aliasing", "-ffp-contract=off", "-w"];
-    edit flags.Append(if Windows() then ["-D_UCRT", "-D__USE_MINGW_ANSI_STDIO=0"] else if Mac() then ["-fPIC", "-fno-asynchronous-unwind-tables"] else ["-fPIC", "-ftls-model=local-exec", "-fno-asynchronous-unwind-tables"]);
+    // En Windows, sin la hora en que se compila: si no, `nexo` no saldría igual dos veces.
+    edit flags.Append(if Windows() then ["-D_UCRT", "-D__USE_MINGW_ANSI_STDIO=0", "-mno-incremental-linker-compatible"] else if Mac() then ["-fPIC", "-fno-asynchronous-unwind-tables"] else ["-fPIC", "-ftls-model=local-exec", "-fno-asynchronous-unwind-tables"]);
     if Linux() and Arm() {
         // Si no, las cuentas entre hilos llaman a una biblioteca del compilador, que aquí no se enlaza.
         edit flags.Push("-mno-outline-atomics");

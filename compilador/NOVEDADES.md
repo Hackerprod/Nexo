@@ -9,6 +9,7 @@
   entre la de C y un 2 % por delante, y el que peor sale, un 6 % por detrás. Cien mil líneas se optimizan en unos 5 segundos y medio, cuando por C eran casi tres
   minutos.
 - **Arreglado: un programa optimizado podía no construirse en Linux**, con el aviso «un local sin sitio», si una función tenía muchas cuentas seguidas.
+- **Arreglado: en Windows, construir `nexo` dos veces daba dos archivos distintos**, porque uno de sus trozos llevaba la hora. Los programas ya salían iguales.
 - **La recarga de esos ejecutables tampoco lo necesita**, ni al cambiar un tipo, y un cambio entra en unas 3 décimas de segundo en vez de 1. Un cambio puede
   usar ya cualquier cosa de la biblioteca, aunque el ejecutable no la usara.
 - **Arreglado: `math.Bits32(0.1)`, con el decimal escrito ahí mismo**, daba otro número en los ejecutables de `--debug` que hace Nexo sin C.
