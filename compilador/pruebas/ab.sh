@@ -1,4 +1,5 @@
 # ab.sh ab SHA,SHA… PROG,PROG…: los mismos programas con dos versiones del generador, por turnos en la misma máquina
+case "$3" in *.n) exec bash compilador/pruebas/fases.sh "$@";; esac
 grep -m1 "model name" /proc/cpuinfo || lscpu | grep "Model name"
 R=$PWD; D=/tmp/datos; mkdir -p $D; i=0; V=porc
 for s in $(echo $2 | tr , ' '); do i=$((i+1)); git worktree add -f /tmp/w$i $s > /dev/null 2>&1; (cd /tmp/w$i && sed -i 's/Machine()?, o.Debug)/Machine()?, true)/' compilador/nexo/toolchain.n && sh compilador/construir.sh > /tmp/w$i.log 2>&1 || tail -5 /tmp/w$i.log) & V=$V,v$i; done; wait

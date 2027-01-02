@@ -1,0 +1,68 @@
+use std.console;
+use std.map;
+use std.time;
+
+fn Montar() -> String {
+    var semilla = 12345;
+    var texto = "";
+    for i in 0..<2000000 {
+        semilla = (semilla * 1103515245 + 12345) % 2147483648;
+        let n = semilla / 65536 % 50000;
+        edit texto.Append(if i % 3 == 0 then "Palabra{n} " else "p{n}, ");
+    }
+    return texto;
+}
+fn Partir(texto: view String) -> I64 {
+    var letras = 0;
+    for palabra in texto.Words() {
+        letras += palabra.ByteLen();
+    }
+    return letras;
+}
+fn Limpiar(texto: view String) -> I64 {
+    var letras = 0;
+    for palabra in texto.Words() {
+        let limpia = palabra.RemoveSuffix(",").ToLower();
+        letras += limpia.ByteLen();
+    }
+    return letras;
+}
+fn Contar(texto: view String) -> Map<String, I64> {
+    var veces = map.New<String, I64>();
+    for palabra in texto.Words() {
+        let limpia = palabra.RemoveSuffix(",").ToLower();
+        edit veces.EditOr(limpia, 0, fn(n: edit) { n += 1; });
+    }
+    return veces;
+}
+fn Main() {
+    var t = time.Ticks();
+    let texto = Montar();
+    var u = time.Ticks();
+    Print("FASE montar {u - t}");
+    t = time.Ticks();
+    let a = Partir(texto);
+    u = time.Ticks();
+    Print("FASE partir {u - t}");
+    t = time.Ticks();
+    let b = Limpiar(texto);
+    u = time.Ticks();
+    Print("FASE limpiar {u - t}");
+    t = time.Ticks();
+    let veces = Contar(texto);
+    u = time.Ticks();
+    Print("FASE contar {u - t}");
+    t = time.Ticks();
+    var pares = veces.Entries();
+    u = time.Ticks();
+    Print("FASE entradas {u - t}");
+    t = time.Ticks();
+    edit pares.SortBy(fn(p: view) { return p.Key; });
+    u = time.Ticks();
+    Print("FASE claves {u - t}");
+    t = time.Ticks();
+    edit pares.SortBy(fn(p: view) { return p.Value; }, descending: true);
+    u = time.Ticks();
+    Print("FASE valores {u - t}");
+    Print("{a} {b} {pares.Len()} {pares[0].Key}");
+}
