@@ -776,6 +776,14 @@ extend Renumber {
     pub fn Rename(self: edit, l: view I64, to: view I64) with no_io {
         self.locals[l] = to;
     }
+    // Sitio para `count` locales: los nuevos, como están.
+    pub fn Grow(self: edit, count: view I64) with no_io {
+        for l in self.locals.Len()..<count {
+            edit self.locals.Push(l);
+            edit self.spots.Push(None);
+            edit self.values.Push(None);
+        }
+    }
     pub fn Now(self: view, l: view I64) -> I64 with no_io {
         return self.locals[l];
     }

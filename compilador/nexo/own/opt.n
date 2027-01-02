@@ -291,6 +291,7 @@ fn One(p: view Program, j: view Job, f: view I64) -> Func {
     edit w.Nudges(p);
     edit w.Latest(p);
     edit w.Sinks(p);
+    edit w.Tails(p);
     edit w.Bury(p);
     edit w.Merge(p);
     edit w.Chill(p);
@@ -8154,6 +8155,99 @@ extend Work {
         });
         edit self.Insert(all, -1);
         return true;
+    }
+
+    // En un bucle, un salto a unas pocas instrucciones que acaban en otra pregunta: se ponen ahí mismo, con lo que ya se sabe, y se ahorra el salto.
+    fn Tails(self: edit, p: view Program) {
+        for _ in 0..<2 {
+            edit self.Look(p);
+            var inside = core.FillList(false, self.code.Len());
+            for l in self.Loops() {
+                if l.end - l.head < 200 {
+                    for i in l.head..=l.end {
+                        inside[i] = true;
+                    }
+                }
+            }
+            var all: List<Extra> = [];
+            for i in self.jumps {
+                let to = match self.code[i] {
+                    Inst.Jump(t) => {
+                        value: t;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                if to < 0 or to == i + 1 or not inside[i] or not inside[to] {
+                    continue;
+                }
+                var end = to;
+                while end < to + 5 and paths.Twice(self.code[end]) and not Moves(self.code[end]) and (end == to or self.targets[end] == 0) {
+                    end += 1;
+                }
+                let asks = match self.code[end] {
+                    Inst.Br(Opnd.Local(c), _, _) => {
+                        value: if self.targets[end] == 0 and end > to then c else -1;
+                    },
+                    _ => {
+                        value: -1;
+                    }
+                };
+                if asks < 0 {
+                    continue;
+                }
+                var splice = Same(self.locals.Len());
+                edit self.Said(i, edit splice);
+                if self.plain[asks] and self.reads[asks] == 1 and self.code[end - 1].Dst() == asks {
+                    edit self.locals.Push(self.locals[asks]);
+                    edit splice.Grow(self.locals.Len());
+                    edit splice.Rename(asks, self.locals.Len() - 1);
+                }
+                var code: List<Inst> = [];
+                for k in to..<end {
+                    edit code.Push(edit splice.Inst(self.code[k]));
+                    let d = self.code[k].Dst();
+                    if d >= 0 {
+                        edit splice.Reads(d, None);
+                    }
+                }
+                self.code[i] = edit splice.Inst(self.code[end]);
+                edit all.Push(Extra(i, move code));
+            }
+            if all.IsEmpty() {
+                return;
+            }
+            edit self.Insert(all, -1);
+        }
+    }
+    // Los números que acaban de ponerse en un local antes de `at`, en el mismo trozo: quien lo lea ahí lee el número.
+    fn Said(self: view, at: view I64, splice: edit Renumber) {
+        var changed: List<I64> = [];
+        var i = at - 1;
+        while i >= 0 and i > at - 8 and not Ends(self.code[i]) {
+            match self.code[i] {
+                Inst.Store(q, Opnd.Const(Value.Int(n))) => {
+                    if q.Proj.IsEmpty() and self.plain[q.Base] and not changed.Contains(q.Base) {
+                        edit splice.Reads(q.Base, Some(Opnd.Const(Value.Int(n))));
+                    }
+                },
+                Inst.Const(d, Value.Int(n)) => {
+                    if self.plain[d] and not changed.Contains(d) {
+                        edit splice.Reads(d, Some(Opnd.Const(Value.Int(n))));
+                    }
+                },
+                _ => {}
+            }
+            let d = self.code[i].Dst();
+            if d >= 0 {
+                edit changed.Push(d);
+            }
+            if self.targets[i] > 0 {
+                break;
+            }
+            i -= 1;
+        }
     }
 
     // Un bucle pequeño que en cada vuelta pregunta algo que siempre contesta lo mismo: se pregunta una vez antes de entrar, y hay un bucle para cada respuesta.
