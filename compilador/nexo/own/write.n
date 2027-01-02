@@ -2291,6 +2291,15 @@ extend Gen {
                         }
                         at += n;
                     }
+                    // En arm64 lo que da una llamada llega en los mismos.
+                    if self.a.Arm and d >= f.Params and not f.Locals[d].IsRef and not InMemory(p, f.Locals[d].Type, self.shapes) {
+                        let n = Ints(p, f.Locals[d].Type, self.shapes);
+                        if n > 0 and worth[d] < often[i] {
+                            worth[d] = often[i];
+                            out[d * 2] = passed[0];
+                            out[d * 2 + 1] = if n > 1 then passed[1] else -1;
+                        }
+                    }
                 },
                 // En arm64 lo que se da va en los mismos en que se recibe.
                 Inst.Ret(Opnd.Local(l)) => {

@@ -671,9 +671,26 @@ extend Work {
                     value: false;
                 }
             };
+            // A una llamada se le da la vista, y no dónde está, si no se pide prestada.
+            var given = false;
+            var near: List<I64> = [];
+            match x {
+                Inst.Call(_, _, args) => {
+                    given = true;
+                    for a in args {
+                        match a {
+                            Arg.Ref(q) => {
+                                edit near.Push(q.Base);
+                            },
+                            _ => {}
+                        }
+                    }
+                },
+                _ => {}
+            }
             for u in uses {
                 // Lo que se hace con los elementos de una vista no la cambia a ella, ni nadie se queda con dónde está.
-                let through = IsView(p, self.locals[u.At.Base].Type) and (not u.At.Proj.IsEmpty() or cuts and not u.Write);
+                let through = IsView(p, self.locals[u.At.Base].Type) and (not u.At.Proj.IsEmpty() or cuts and not u.Write or given and not near.Contains(u.At.Base));
                 if not through and (u.Write and not u.At.Proj.IsEmpty() or not Watches(x)) {
                     self.held[u.At.Base] = false;
                 }
@@ -6749,6 +6766,13 @@ extend Work {
     // Una vista que es otra, y ninguna de las dos cambia: basta una.
     fn Twins(self: edit, p: view Program) {
         edit self.Look(p);
+        self.makers = core.FillList(-1, self.locals.Len());
+        for i in 0..<self.code.Len() {
+            let d = self.code[i].Dst();
+            if d >= 0 and self.live[i] {
+                self.makers[d] = i;
+            }
+        }
         // De cada vista, la que es: puede serlo de varias.
         var roots = core.FillList(-1, self.locals.Len());
         var any = false;
@@ -6767,7 +6791,22 @@ extend Work {
                         any = true;
                     }
                 },
-                None => {}
+                None => {
+                    // Un trozo que va de la primera a la última.
+                    let from = match self.code[i] {
+                        Inst.Slice(_, _, _, _) => {
+                            value: self.Mate(p, self.code[i]);
+                        },
+                        _ => {
+                            value: -1;
+                        }
+                    };
+                    if from >= 0 {
+                        roots[self.code[i].Dst()] = from;
+                        self.gone[i] = true;
+                        any = true;
+                    }
+                }
             }
         }
         if any {
