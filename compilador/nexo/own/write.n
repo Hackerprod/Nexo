@@ -2037,12 +2037,13 @@ extend Gen {
             code[i].Every(edit places);
             for u in places {
                 let l = u.At.Base;
-                weight[l] += often[i];
+                // Uno de dos registros, entero, ahorra dos viajes a la memoria.
+                weight[l] += often[i] * (if kinds[l] == 3 and alloc.Whole(code[i], u.At) then 2 else 1);
                 self.reads[l] += 1;
             }
             let d = code[i].Dst();
             if d >= 0 {
-                weight[d] += often[i];
+                weight[d] += often[i] * (if kinds[d] == 3 then 2 else 1);
             }
         }
         // Lo que se da a quien siga por aquí tiene que estar en algún sitio.
@@ -3950,7 +3951,7 @@ extend Gen {
                 let l = u.At.Base;
                 if kinds[l] > 0 and (inside[l] or InSpot(given.Spots, l, i * 2)) {
                     // Llegar a un elemento comprobándolo lee los dos.
-                    sum += if kinds[l] == 3 and (not u.At.Proj.IsEmpty() or IsRaw(code[i])) and not alloc.Leaps(code[i], u.At) then often[i] * 2 else often[i];
+                    sum += if kinds[l] == 3 and alloc.Whole(code[i], u.At) then often[i] * 2 else often[i];
                 }
             }
             let d = code[i].Dst();
@@ -5443,17 +5444,6 @@ pub fn Kinds(p: view Program, code: view List<Inst>, locals: view List<Local>, l
 
 // De quién le conviene a cada local el mismo registro: del que se copia, o del primer dato de la cuenta que lo hace.
 // Restar y dividir con decimales dejan el resultado donde estaba el primero: si el segundo está ahí, hay que dar un rodeo.
-fn IsRaw(x: view Inst) -> Bool {
-    return match x {
-        Inst.Raw(_, _, _, _) => {
-            value: true;
-        },
-        _ => {
-            value: false;
-        }
-    };
-}
-
 // ¿Tiene ahí registro solo por un rato?
 fn InSpot(spots: view List<alloc.Spot>, l: view I64, at: view I64) -> Bool {
     for x in spots {

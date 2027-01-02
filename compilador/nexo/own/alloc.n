@@ -361,6 +361,8 @@ struct Site {
     fills: Bool;
     // ¿Hace falta entero? A un elemento de una vista que no se comprueba se llega solo con su dirección.
     whole: Bool;
+    // ¿Lee los dos?
+    both: Bool;
 }
 
 // Los que van juntos.
@@ -538,6 +540,19 @@ pub fn Leaps(x: view Inst, q: view Place) -> Bool with no_io {
     });
 }
 
+// ¿Hacen falta los dos registros de una vista? Para saber cuántos tiene, o llegar a un elemento sin comprobar nada, basta uno.
+pub fn Whole(x: view Inst, q: view Place) -> Bool with no_io {
+    let raw = match x {
+        Inst.Raw(_, _, _, _) => {
+            value: true;
+        },
+        _ => {
+            value: false;
+        }
+    };
+    return (raw or not q.Proj.IsEmpty()) and not Leaps(x, q);
+}
+
 // Dónde se usa cada local que podría ir en un registro.
 fn Sites(f: view Func, often: view List<I64>, kinds: view List<I64>) -> List<List<Site>> {
     var out: List<List<Site>> = core.FillList([], kinds.Len());
@@ -549,12 +564,12 @@ fn Sites(f: view Func, often: view List<I64>, kinds: view List<I64>) -> List<Lis
         f.Code[i].Every(edit places);
         for u in places {
             if kinds[u.At.Base] > 0 {
-                edit out[u.At.Base].Push(Site(i, often[i], Fills(u, f.Locals), kinds[u.At.Base] != 3 or not Leaps(f.Code[i], u.At)));
+                edit out[u.At.Base].Push(Site(i, often[i], Fills(u, f.Locals), kinds[u.At.Base] != 3 or not Leaps(f.Code[i], u.At), kinds[u.At.Base] == 3 and Whole(f.Code[i], u.At)));
             }
         }
         let d = f.Code[i].Dst();
         if d >= 0 and kinds[d] > 0 {
-            edit out[d].Push(Site(i, often[i], true, true));
+            edit out[d].Push(Site(i, often[i], true, true, kinds[d] == 3));
         }
     }
     return out;
@@ -613,7 +628,7 @@ fn Within(l: view I64, sites: view List<List<Site>>, rings: view List<Ring>, har
         for s in all {
             if s.at >= r.From and s.at <= r.To {
                 half = half and not s.whole;
-                gain += s.often;
+                gain += s.often * (if s.both then 2 else 1);
                 fills = fills or s.fills;
             }
         }
