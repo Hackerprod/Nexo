@@ -472,6 +472,13 @@ pub fn Give(f: view Func, rings: view List<Ring>, calls: view List<I64>, often: 
             continue;
         }
         if Seat(x.all, x.need, x.weight, false, kinds, hints, wants, free, kept, others, often[0], edit stays, edit out) {
+            // Ya lo tiene para siempre: no le hace falta otro en ningún bucle.
+            if short[x.all[0]] {
+                let l = x.all[0];
+                waits = waits.Filter(fn [copy l](w: view Wait) -> Bool {
+                    return w.local != l;
+                });
+            }
             continue;
         }
         if x.all.Len() == 1 {
