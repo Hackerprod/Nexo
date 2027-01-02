@@ -1964,6 +1964,23 @@ fn PartsOf(p: view Program, t: view I64) -> List<I64> {
     return if out.Len() > 12 then [] else out;
 }
 
+fn OfNumbers(p: view Program, all: view List<I64>) -> Bool {
+    for t in all {
+        match p.Types[t] {
+            TyDef.Int(_) or TyDef.Bool or TyDef.F32 or TyDef.F64 or TyDef.Unit => {},
+            TyDef.Struct(_, _, false) => {
+                if not OfNumbers(p, PartsOf(p, t)) or PartsOf(p, t).IsEmpty() {
+                    return false;
+                }
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 fn IntOf(p: view Program) -> I64 {
     for t in 0..<p.Types.Len() {
         match p.Types[t] {
@@ -2062,6 +2079,10 @@ extend Work {
                     match x {
                         Inst.MakeEnum(_, _, _) => {
                             gain[d] += deep[i];
+                        },
+                        // Leer de un sitio lo que lleva, y no él entero. Con partes que son números no importa leer las de otro caso.
+                        Inst.Copy(_, q) or Inst.Take(_, q) => {
+                            can[d] = not q.Proj.IsEmpty() and parts[d].Len() <= 4 and OfNumbers(p, parts[d]);
                         },
                         _ => {
                             can[d] = false;
@@ -2408,6 +2429,29 @@ extend Dealt {
         let b = if from.Proj.IsEmpty() then self.First(from.Base) else -1;
         if a < 0 and b < 0 {
             return false;
+        }
+        if a >= 0 and b < 0 {
+            let offs = match self.shares[to.Base] {
+                Some(s) => {
+                    value: s.Offs;
+                },
+                None => {
+                    value: [];
+                }
+            };
+            if not offs.IsEmpty() {
+                let whole = edit splice.Place(from);
+                edit self.Out(Inst.Tag(a, whole), at);
+                for v in 0..<offs.Len() {
+                    let end = if v + 1 < offs.Len() then offs[v + 1] else self.parts[to.Base].Len();
+                    for k in offs[v]..<end {
+                        var part = whole;
+                        edit part.Proj.Push(Proj.Payload(v, k - offs[v]));
+                        edit self.Out(Inst.Copy(a + k, part), at);
+                    }
+                }
+                return true;
+            }
         }
         for k in 0..<self.parts[if a >= 0 then to.Base else from.Base].Len() {
             if a >= 0 {
@@ -8409,7 +8453,8 @@ extend Work {
             }
             edit self.locals.Push(Local(u, false, None));
             let d = self.locals.Len() - 1;
-            self.code[i - 1] = Inst.Bin(d, Bin.WrapSub, Opnd.Local(one.of), Opnd.Const(Value.Int(ir.Whole(low))), u);
+            // Desde cero no hay nada que restar: es el mismo, visto sin signo.
+            self.code[i - 1] = if low == 0 then Inst.Trunc(d, Opnd.Local(one.of), t) else Inst.Bin(d, Bin.WrapSub, Opnd.Local(one.of), Opnd.Const(Value.Int(ir.Whole(low))), u);
             self.gone[i] = true;
             self.code[i + 1] = Inst.Bin(two.cond, Bin.Gt, Opnd.Local(d), Opnd.Const(Value.Int(ir.Whole(high - low))), u);
             self.code[i + 2] = Inst.Br(Opnd.Local(two.cond), two.to, two.next);

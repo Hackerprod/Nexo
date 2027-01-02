@@ -1817,6 +1817,7 @@ extend Gen {
             }
         }
         // Lo que solo hace un camino raro va aparte, detrás de lo demás.
+        let born = if self.easy and not self.framed then self.Births(p, f, live) else core.FillList(-1, p.Funcs[f].Code.Len());
         let detours = if self.easy and not self.framed then chill.Detours(p.Funcs[f].Code, live) else core.FillList(-1, p.Funcs[f].Code.Len());
         let byways = if self.easy and not self.framed then self.Byways(p.Funcs[f].Code, live, detours, tables) else core.FillList(-1, p.Funcs[f].Code.Len() + 1);
         var parts = [Part(0, p.Funcs[f].Code.Len())];
@@ -1912,7 +1913,12 @@ extend Gen {
                     edit parts.Push(Part(i + 1, detours[i]));
                     past = detours[i];
                 }
-                if self.easy {
+                if born[i] == -2 {
+                    continue;
+                }
+                if born[i] >= 0 {
+                    edit self.Born(p, p.Funcs[f].Code[i], p.Funcs[f].Code[born[i]]);
+                } else if self.easy {
                     let over = i < self.asides.Len() and self.asides[i];
                     let held = if over then edit self.Across(p.Funcs[f].Code[i].Dst()) else [];
                     edit self.Inst(p, p.Funcs[f].Code[i]);
@@ -3958,6 +3964,83 @@ extend Gen {
             }
         }
         return out;
+    }
+    // Un enum que se hace para dejarlo en un sitio y nada más se hace ya ahí. De cada `Store` así, quién lo hace; de ese, -2; de los demás, -1.
+    fn Births(self: view, p: view Program, f: view I64, live: view List<Bool>) -> List<I64> {
+        let code = p.Funcs[f].Code;
+        var out = core.FillList(-1, code.Len());
+        for i in 0..<code.Len() {
+            if not live[i] {
+                continue;
+            }
+            match code[i] {
+                Inst.MakeEnum(l, _, ops) => {
+                    if self.reads[l] != 1 or self.shapes.All[p.Funcs[f].Locals[l].Type].Close {
+                        continue;
+                    }
+                    var fixed = true;
+                    var plain = true;
+                    for o in ops {
+                        match o {
+                            Opnd.Const(Value.Str(_)) => {
+                                plain = false;
+                            },
+                            Opnd.Const(_) => {},
+                            Opnd.Local(x) => {
+                                fixed = false;
+                                plain = plain and (KindOf(p, p.Funcs[f].Locals[x].Type)).IsSome();
+                            }
+                        }
+                    }
+                    var j = i + 1;
+                    while plain and j < code.Len() and live[j] and self.targets[j] == 0 and (fixed or j == i + 1 and not (j < self.turns.Len() and self.turns[j])) {
+                        let done = match code[j] {
+                            Inst.Store(q, Opnd.Local(x)) => {
+                                value: x == l and not q.Proj.IsEmpty();
+                            },
+                            Inst.Br(_, _, _) or Inst.Jump(_) => {
+                                value: true;
+                            },
+                            _ => {
+                                value: false;
+                            }
+                        };
+                        if done {
+                            match code[j] {
+                                Inst.Store(_, _) => {
+                                    out[j] = i;
+                                    out[i] = -2;
+                                },
+                                _ => {}
+                            }
+                            break;
+                        }
+                        j += 1;
+                    }
+                },
+                _ => {}
+            }
+        }
+        return out;
+    }
+    fn Born(self: edit, p: view Program, to: view Inst, made: view Inst) {
+        match to {
+            Inst.Store(q, _) => {
+                match made {
+                    Inst.MakeEnum(l, v, ops) => {
+                        let t = p.Funcs[self.f].Locals[l].Type;
+                        let s = self.shapes.All[t];
+                        let at = edit self.Reach(p, q);
+                        edit self.a.StoreK(self.TagSize(t, v), Beyond(at, s.Tag), v);
+                        for k in 0..<ops.Len() {
+                            edit self.Put(p, Beyond(at, s.Offs[v][k]), ops[k], Under(p, t, Proj.Payload(v, k)));
+                        }
+                    },
+                    _ => {}
+                }
+            },
+            _ => {}
+        }
     }
     // Cuántas idas a la memoria ahorra un reparto, más o menos. `apart`: los que no tienen registro porque no les hace falta.
     fn Saves(self: view, code: view List<Inst>, live: view List<Bool>, often: view List<I64>, given: view alloc.Given, kinds: view List<I64>, apart: view List<I64>) -> I64 {
