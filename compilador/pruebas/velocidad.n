@@ -5,6 +5,7 @@ use package.ayuda;
 use package.pares;
 use std.test;
 use std.text;
+use std.time;
 
 @test(timeout: 900)
 fn TestNexoSigueCercaDeLosDemas() {
@@ -43,4 +44,29 @@ fn TestNexoSigueCercaDeLosDemas() {
         }
     }
     test.Check(bad.IsEmpty(), "Nexo va peor que cuando se midió (medidas/velocidad.md):\n{text.Join(bad, "\n")}");
+}
+
+// `nexo run` frente al mismo programa ya construido. No compara con otros: avisa de que `nexo` ha salido peor construido, que no cambia ningún resultado.
+@test(timeout: 300)
+fn TestNexoRunSigueCercaDeLoConstruido() {
+    let dir = test.TempDir();
+    let source = ayuda.Put(dir, "cuentas.n", "fn Fib(n: view I64) -> I64 {{\n    return if n < 2 then n else Fib(n - 1) + Fib(n - 2);\n}}\nfn Main() {{\n    var xs: List<I64> = [];\n    var x = 7;\n    for _ in 0..<300000 {{\n        x = (x * 1103515245 + 12345) % 2147483648;\n        edit xs.Push(x % 1000);\n    }}\n    var t = 0;\n    for _ in 0..<40 {{\n        for v in xs {{\n            t += if v > 500 then v else -v;\n        }}\n    }}\n    Print(\"{{t}} {{Fib(30)}}\");\n}}\n");
+    let exe = ayuda.Built(source, "{dir}/cuentas", ["--debug", "--no-hot"]);
+    var least: List<I64> = [0, 0];
+    var ratio = 0.0;
+    for turn in 0..<12 {
+        for who in 0..<2 {
+            let start = time.Ticks();
+            let r = ayuda.Ran(if who == 0 then ayuda.Program(exe, []) else ayuda.Order(["run", source]));
+            let took = time.Ticks() - start;
+            AssertEq(r.Code, 0);
+            least[who] = if turn == 0 or took < least[who] then took else least[who];
+        }
+        ratio = F64(least[1]) / F64(least[0]);
+        if turn >= 2 and ratio < 12.0 {
+            break;
+        }
+    }
+    Print("nexo run tarda {text.Fixed(ratio, 1)} veces lo que tarda construido");
+    test.Check(ratio < 12.0, "nexo run tarda {text.Fixed(ratio, 1)} veces lo que tarda el mismo programa construido, con tope 12");
 }
