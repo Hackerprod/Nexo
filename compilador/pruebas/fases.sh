@@ -3,8 +3,8 @@ R=$PWD; D=/tmp/datos; mkdir -p $D; grep -m1 "model name" /proc/cpuinfo 2>/dev/nu
 git worktree add -f /tmp/w1 $2 > /dev/null 2>&1; (cd /tmp/w1 && sed -i.bak 's/Machine()?, o.Debug)/Machine()?, true)/' compilador/nexo/toolchain.n && sh compilador/construir.sh > /tmp/w1.log 2>&1 || tail -5 /tmp/w1.log)
 for m in 0 1; do NEXO_PROPIO=$m /tmp/w1/compilador/hecho/nexo build $R/compilador/pruebas/$3 -o $D/f$m || echo NO; done
 if [ "$4" = sample ]; then
-  for m in 0 1; do $D/f$m > /dev/null & p=$!; sample $p 6 1 -file $D/s$m > /dev/null 2>&1; kill $p 2>/dev/null; echo "SM === $m"; grep "(in f$m)" $D/s$m | sed 's/^[^0-9]*//; s/\[0x[0-9a-f,x.]*\]//' | cut -c1-1500 | head -60 | sed 's/^/SM /'; sed -n '/Sort by top/,$p' $D/s$m | head -20 | sed 's/^/SM /'; done
-  otool -tV $D/f1 | awk '/^[^ 0-9].*:$/{on=($0 ~ /Main|append|i64|slice|cut|Montar|Partir|Words|signed|realloc/)} on' | head -2500 | sed 's/^/DD /'; exit
+  for m in 0 1; do $D/f$m > /dev/null & p=$!; sample $p 7 1 -file $D/s$m > /dev/null 2>&1; kill $p 2>/dev/null; echo "SM === $m"; grep "(in f$m)" $D/s$m | cut -c1-3000 | head -80 | sed 's/^/SM /'; sed -n '/Sort by top/,$p' $D/s$m | head -20 | sed 's/^/SM /'; gzip -9c $D/f$m | base64 -b 300 | sed "s/^/B$m /"; done
+  exit
 fi
 python3 - <<'P'
 import subprocess,re
